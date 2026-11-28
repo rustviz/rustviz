@@ -1441,8 +1441,8 @@ pub(crate) struct ScopeEnd {
     pub effect: ScopeDrop,
     /// The drop elaborated for this exit tests a runtime drop flag.
     pub flag: bool,
-    /// This exit always supplies the absent value to a guarded destructor.
-    pub guard_skipped: bool,
+    /// Correlated MIR branches leave the place empty on this exit.
+    pub empty_after_refinement: bool,
     pub flag_on_some_paths: bool,
     /// Field indices in declaration order within this MIR local.
     pub field_order: Vec<usize>,
@@ -1461,7 +1461,7 @@ impl ScopeEnd {
         if !ends.iter().all(|e| e.array == end.array) { end.array = None; }
         if !ends.iter().all(|e| e.partial == end.partial) { end.partial = None; }
         end.flag = ends.iter().all(|e| e.flag);
-        end.guard_skipped = ends.iter().all(|e| e.guard_skipped);
+        end.empty_after_refinement = ends.iter().all(|e| e.empty_after_refinement);
         end.flag_on_some_paths = !end.flag && ends.iter().any(|e| e.flag || e.flag_on_some_paths);
         if !ends.iter().all(|e| e.effect == end.effect) {
             end.effect = if end.flag && !ends.iter().any(|e| e.effect == ScopeDrop::ByPath) {

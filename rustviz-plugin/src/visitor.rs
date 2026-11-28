@@ -2358,7 +2358,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let order: BTreeMap<_, _> = self.scope_names(from, end).into_iter().map(|(i, n)| (n, i)).collect();
     for (local, name, effect) in &exit_facts {
       let (local, name) = (*local, *name);
-      if (!effect.effect.runs() && !effect.has_value && !effect.guard_skipped) || moved_some.contains(name) || self.skip_raps.contains(name) { continue; }
+      if (!effect.effect.runs() && !effect.has_value && !effect.empty_after_refinement) || moved_some.contains(name) || self.skip_raps.contains(name) { continue; }
       if let Some(rd) = self.raps.place(local, name).filter(|rd| rd.rap.owner_local() == Some(local) && !rd.rap.never_drops()) {
         if let Some(&i) = order.get(name) {
           let root = self.body_facts.and_then(|f| f.bindings.locals.get(&local))

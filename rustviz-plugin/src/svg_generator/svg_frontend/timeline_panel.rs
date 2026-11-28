@@ -2080,9 +2080,9 @@ fn scope_end_message(
             || never_drops;
         let end = visualization_data.row_layout.scope_ends.get(id);
         let effect = end.map(|end| end.effect);
-        if end.is_some_and(|end| end.guard_skipped) {
+        if end.is_some_and(|end| end.empty_after_refinement) {
             let name = styled_name_html(&name);
-            return (format!("{name} goes out of scope. It no longer holds a resource on this path, so there is nothing to drop here."), false);
+            return (format!("{name} goes out of scope. If its value was moved out before this exit, there is nothing to drop here."), false);
         }
         // For named places the destructor's own state decides the mark.
         // Replay is still used for synthetic columns and special exit
@@ -3257,7 +3257,11 @@ fn render_dot(
                 Event::StaticBorrow { is, .. } | Event::MutableBorrow { is, .. } if stored.is_none() => {
                     let holder = styled_name_html(&is.name());
                     let adverb = if mutable { "mutably" } else { "immutably" };
-                    let noun = if crate::svg_generator::data::holds_copy_value(is) { "value" } else { "resource" };
+                    let holds_value = match is {
+                        ResourceTy::Value(rap) => holder_holds_value(visualization_data, rap),
+                        _ => crate::svg_generator::data::holds_copy_value(is),
+                    };
+                    let noun = if holds_value { "value" } else { "resource" };
                     data.title = format!("{holder} holds a {noun} that {adverb} borrows {place} ({holder} isn't a reference itself)");
                 }
                 Event::StaticReacquire { from, .. } | Event::MutableReacquire { from, .. }
@@ -5038,6 +5042,12 @@ fn holder_never_borrows(visualization_data: &VisualizationData, rap: &ResourceAc
     visualization_data.timelines.get(rap.hash()).is_none_or(|t| !borrows(&t.history))
 }
 
+fn holder_holds_value(vd: &VisualizationData, rap: &ResourceAccessPoint) -> bool {
+    vd.fn_source_lines.get(rap.hash()).and_then(|&function|
+        vd.state_table.column_needs_drop(function, rap.name(), rap.owner_local()))
+        .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
+}
+
 // Title for a vertical timeline segment. Routes around the generic
 // `state.print_message_with_name` for closure bindings so the
 // FullPrivilege segment reads as "f owns a closure (which owns a
@@ -5102,20 +5112,21 @@ fn timeline_segment_title(
     // its value, not the data it borrows.
     if rap.holds_borrow() {
         if let State::FullPrivilege { .. } = state {
+            let holds_value = holder_holds_value(visualization_data, rap);
             if let Some(copy) = option_ref_copy(visualization_data, rap.hash(), rap.name(), line) {
-                return hover_messages::state_value_holds_loans(rap.name(), copy, &[], false, rap.holds_value());
+                return hover_messages::state_value_holds_loans(rap.name(), copy, &[], false, holds_value);
             }
             if visualization_data.row_layout.closure_result_holders.contains(rap.hash()) {
-                return hover_messages::state_value_holds_loans(rap.name(), rap.is_copy_owner(), &[], false, rap.holds_value());
+                return hover_messages::state_value_holds_loans(rap.name(), rap.is_copy_owner(), &[], false, holds_value);
             }
             // `let mut refs = Vec::new();` starts out holding no
             // reference; `refs.push(&s)` stores one later (#392).
             if holder_starts_empty(visualization_data, rap) {
                 if !holder_never_borrows(visualization_data, rap) {
-                    return hover_messages::state_holder_starts_empty(rap.name(), rap.holds_value());
+                    return hover_messages::state_holder_starts_empty(rap.name(), holds_value);
                 }
             } else {
-                return hover_messages::state_holder_full_privilege(rap.name(), rap.holds_value());
+                return hover_messages::state_holder_full_privilege(rap.name(), holds_value);
             }
         }
     }
@@ -12387,6 +12398,8 @@ fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, event
 /// The ownership clause for a cell with its whole value.
 fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line: FunctionStart, cell: &crate::facts::table::Cell, row: Option<usize>) -> String {
     let name = rap.name();
+    let holds_value = || vd.state_table.column_needs_drop(fn_line, name, cell.local)
+        .map_or_else(|| holder_holds_value(vd, rap), |needs_drop| !needs_drop);
     if let Some(copy) = cell.option_ref_copy()
         .or_else(|| vd.row_layout.closure_result_holders.contains(rap.hash()).then_some(rap.is_copy_owner()))
     {
@@ -12401,14 +12414,15 @@ fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line:
                 _ => {}
             }
         }
-        return hover_messages::state_value_holds_loans(name, copy, &lenders.into_iter().collect::<Vec<_>>(), temporary, rap.holds_value());
+        return hover_messages::state_value_holds_loans(name, copy, &lenders.into_iter().collect::<Vec<_>>(), temporary, holds_value());
     } else if cell.holder_type == Some(crate::facts::schema::HolderType::Primitive) {
         return hover_messages::state_full_privilege_copyable(name);
     } else if rap.holds_borrow() && !cell.borrowed_from.is_empty() {
+        let holds_value = holds_value();
         // An iterator can borrow data through raw pointers.
         let from = display_loan_sources(vd, fn_line, name, &cell.borrowed_from);
         if cell.holds.iter().any(|&id| vd.row_layout.uncertain_projected_stores.contains(&(*rap.hash(), id))) {
-            let mut title = hover_messages::state_holder_starts_empty(name, rap.holds_value());
+            let mut title = hover_messages::state_holder_starts_empty(name, holds_value);
             title.push_str(&hover_messages::state_holder_tracks(name, &from));
             return title;
         }
@@ -12421,18 +12435,18 @@ fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line:
         if !constraints.is_empty() {
             let actual = display_loan_sources(vd, fn_line, name, &cell.borrowed_from.difference(&constraints).copied().collect());
             let mut title = if actual.is_empty() && vd.row_layout.enum_reference_holders.get(rap.hash()) == Some(&true) {
-                hover_messages::state_holder_full_privilege(name, rap.holds_value())
+                hover_messages::state_holder_full_privilege(name, holds_value)
             } else if actual.is_empty() {
-                hover_messages::state_holder_starts_empty(name, rap.holds_value())
+                hover_messages::state_holder_starts_empty(name, holds_value)
             } else {
-                hover_messages::state_holder_borrows_from(name, &actual, rap.holds_value())
+                hover_messages::state_holder_borrows_from(name, &actual, holds_value)
             };
             title.push_str(&hover_messages::state_holder_tracks(name, &display_loan_sources(vd, fn_line, name, &constraints)));
             return title;
         }
-        return hover_messages::state_holder_borrows_from(name, &from, rap.holds_value());
+        return hover_messages::state_holder_borrows_from(name, &from, holds_value);
     } else if vd.row_layout.enum_reference_holders.get(rap.hash()) == Some(&false) {
-        return hover_messages::state_holder_starts_empty(name, rap.holds_value());
+        return hover_messages::state_holder_starts_empty(name, holds_value());
     }
     timeline_segment_title(&State::FullPrivilege { s: LineState::Full }, rap, vd, row)
 }

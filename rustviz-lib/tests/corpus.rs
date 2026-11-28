@@ -8114,7 +8114,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Partial move from o to s",
             "s goes out of scope. Its resource is dropped.",
-            "o goes out of scope. No payload remains to drop. None carries no payload.",
+            // The initialized Some reaches the test for its Result payload.
+            "o goes out of scope. No payload remains to drop. None carries no payload. Rust tracks this with a runtime drop flag.",
             "Partial immutable borrow from r to t",
             "t immutably borrows a resource",
             "r goes out of scope. Its resource is dropped (including the String it holds, whichever variant it is).",
@@ -14283,7 +14284,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "x's resource is moved",
             "x is passed to push by mutable reference (as self, implicitly borrowed). push may read or write it",
             "x's resource is mutably borrowed by push; x can't be used while the borrow is live",
-            "x goes out of scope. No resource is dropped.",
+            "x goes out of scope. No resource is dropped. Rust tracks this with a runtime drop flag.",
             "s acquires ownership from the caller",
             "s is the owner of the resource",
             "s goes out of scope. Its resource is dropped.",
@@ -17288,7 +17289,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s goes out of scope. Its resource is dropped.",
             "opt goes out of scope. No value inside opt remains to drop here. No resource is dropped. None carries no payload.",
             "k goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
-            "r goes out of scope. Its resource is dropped (including the String it holds, whichever variant it is). Rust tracks this with a runtime drop flag.",
+            "r goes out of scope. Its resource is dropped (including the String it holds, whichever variant it is).",
             "p.a goes out of scope. No value inside p.a remains to drop here. No resource is dropped. None carries no payload.",
             // The failed and successful pattern exits are pinned separately by dot ID below.
             "s isn't moved in any of the branches above",
@@ -17305,7 +17306,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "This segment leads into the Ok(n) branch.",
         ],
         must_not_contain: &[
-            "o goes out of scope. Its resource is dropped (including the String it holds, if any).",],
+            "o goes out of scope. Its resource is dropped (including the String it holds, if any).",
+            // The Err-only unwind bypasses the flag for Ok's payload.
+            "r goes out of scope. Its resource is dropped (including the String it holds, whichever variant it is). Rust tracks this with a runtime drop flag.",
+        ],
     },
     // ─── `keep(&mut v, &x)` may store `&x` (x a reference) (#960) ───
     TooltipExpect {
@@ -28910,7 +28914,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Calling c consumes it on the branch that exits here",
             "c was consumed on every path that completes the block at runtime. The borrow checker rejects uses of c after the block",
-            "c goes out of scope. No resource is dropped.",
+            "c goes out of scope. No resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
         must_not_contain: &["c isn't moved in any of the branches above", "c goes out of scope. Its 1 captured resource is dropped."],
     },
@@ -29190,6 +29194,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "moved's contents were moved out, so moved can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when moved is dropped",
             "nested is partially moved: **nested was moved out, so nested can't be used as a whole",
             "maybe_nested may be partially moved: **maybe_nested may have been moved out, so maybe_nested can't be used as a whole",
+            // The normal exit tests the flag for the nested Box payload.
+            "maybe_nested goes out of scope. Any remaining initialized fields that need dropping are dropped. Rust tracks this with a runtime drop flag.",
             "moved goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
             "text acquires ownership of the resource the `?` takes out of *moved's `Ok`",
         ],
@@ -50719,12 +50725,14 @@ fn issue_1969_flags_follow_the_exit() {
     // This return is reached exclusively from the None discriminator edge.
     check_review_tip(&svg, "o@L24:dot:owner_go_out_of_scope", &["None carries no payload"], &["runtime drop flag"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00277").timeline_panel_string();
-    // Both tests read the same unchanged argument. The return can only
-    // see true at the inner test, where the already-dropped pair stays absent.
+    // Both tests read the same unchanged argument. The return still tests
+    // the pair's drop flag, which this path supplies as false.
     for place in ["p", "p.a", "p.b"] {
         check_review_tip(&svg, &format!("{place}@L19:dot:"),
-            &[&format!("The borrow checker can't prove that {place} holds a value"), "nothing to drop here"],
-            &["Its resource is dropped here", "runtime drop flag"]);
+            &[&format!("The borrow checker can't prove that {place} holds a value"),
+                "If its value was moved out before this exit, there is nothing to drop here.",
+                "Rust tracks this with a runtime drop flag."],
+            &["Its resource is dropped here", "It no longer holds a resource on this path"]);
     }
     let svg = run_with_local_backend("edition2024/rv3_1969_00283").timeline_panel_string();
     // On the normal exit, the repeated flag skips the only path moving s4.
@@ -50759,6 +50767,14 @@ fn issue_1969_reference_holder_with_drop_glue() {
     check_review_tip(&svg, "vr@L28:dot:", &["vr holds a resource that immutably borrows s's resource"],
         &["vr holds a value"]);
     check_review_tip(&svg, "vr@L28-30:line:", &["vr holds a resource that borrows from s"], &["vr holds a value"]);
+}
+
+#[test]
+fn issue_1969_union_reference_holder_has_no_drop_glue() {
+    let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
+    // Slots contains arrays of shared references and has no Drop impl.
+    check_review_tip(&svg, "slots@L30-32:line:", &["slots holds a value that borrows from a"],
+        &["slots holds a resource"]);
 }
 
 #[test]
@@ -50851,11 +50867,10 @@ fn issue_1969_review_end_names_the_reaching_value() {
     // h's disjoint fields are separate loans even though both borrow s.
     check_review_tip(&svg, "r>s@L44:arrow:static_die",
         &["no longer restricts access to s"], &["r's shared borrow of s ends"]);
-    // On the `flag` path h.0 holds `other`, not a loan of s, so h.0's end
-    // may only be stated conditionally. (Before the rebase onto #1965/#1970
-    // this arrow was not drawn at all; the hedged arrow is also true.)
+    // black_box uses the tuple's fields. h.0 keeps the original loan of s
+    // only when the assignment in the flag arm did not replace it.
     check_review_tip(&svg, "h.0>s@L54:arrow:static_die",
-        &["If h.0 holds a shared borrow affecting s"], &["h.0's shared borrow of s ends"]);
+        &["If h.0 holds a shared borrow affecting s, that borrow ends here"], &["h.0's shared borrow of s ends"]);
     check_review_tip(&svg, "h.1>s@L54:arrow:static_die",
         &["no longer restricts access to s"], &["h.0's shared borrow"]);
 }

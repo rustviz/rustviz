@@ -495,7 +495,8 @@ fn folded_scope_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, switches: &[Sw
 /// Tag each original Drop before rustc elaborates its ladder. Original
 /// SourceInfo can be shared; child scopes preserve its lint root and
 /// distinguish those drops across CFG simplification. Only switches on
-/// elaboration-created Booleans count as flag tests.
+/// elaboration-created Booleans count as flag tests. Keep these tests
+/// before runtime constant propagation, which can erase constant flags.
 fn tested_drop_flags<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> BTreeMap<Location, Vec<Place<'tcx>>> {
     let mut body = original.clone();
     let mut owners = BTreeMap::new();
@@ -549,12 +550,14 @@ fn tested_drop_flags<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> BTreeMap
             let data = &body[bb];
             let term = data.terminator();
             if term.source_info.scope != end.source_info.scope || data.is_cleanup != block.is_cleanup { continue; }
-            let mut record = |p: Place<'tcx>| {
-                let p = match pointers.get(&p.local) {
-                    Some(owner) if p.projection.first() == Some(&ProjectionElem::Deref) =>
-                        owner.project_deeper(p.projection, tcx),
-                    _ => p,
-                };
+            let mut record = |mut p: Place<'tcx>| {
+                // For a nested Box the owner may itself be reached through
+                // a pointer temporary created by the same lowering pass.
+                for _ in 0..pointers.len() {
+                    let Some(owner) = pointers.get(&p.local) else { break; };
+                    if p.projection.first() != Some(&ProjectionElem::Deref) { break; }
+                    p = owner.project_deeper(p.projection, tcx);
+                }
                 if !places.contains(&p) { places.push(p); }
             };
             if let TerminatorKind::Drop { place, .. } = term.kind { record(place); }
@@ -4934,6 +4937,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 || guarded.iter().any(|&p| place_under(p, place) || place_under(place, p))
         })
     };
+    let scope_tests_flag = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool,
+                            loc: Location, place: Place<'tcx>| {
+        guarded_places(loc).is_some_and(|guarded| guarded.iter().any(|&part| {
+            if !place_under(part, place) && !place_under(place, part) { return false; }
+            // An open enum drop branches on the discriminant before
+            // checking a payload's flag. An initialized discriminant
+            // can rule out that variant even when the drop is shared
+            // with exits where the variant is possible.
+            !part.iter_projections().any(|(base, elem)| {
+                let ProjectionElem::Downcast(..) = elem else { return false; };
+                let variant = base.project_deeper(&[elem], tcx);
+                let LookupResult::Exact(root) = rt_md.rev_lookup.find(base) else { return false; };
+                let LookupResult::Exact(variant) = rt_md.rev_lookup.find(variant.as_ref()) else { return false; };
+                let state = rt.state(at, after, root);
+                state.may_init && !state.may_uninit && !rt.state(at, after, variant).may_init
+            })
+        }))
+    };
     let variant_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, drop_at: Option<Location>, root: MovePathIndex, name: &str| {
         let place = rt_md.move_paths[root].place;
         let ty = place.ty(&body.local_decls, tcx).ty;
@@ -5073,7 +5094,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 && columns.iter().any(|(_, p, n)| *n == col.name && p.local == place.local
                     && p.projection.starts_with(place.projection)));
             let drops_resource = needs_drop && rest_how(rt, at, after, m) != "nothing_to_drop";
-            let mut split = PartialDrop { flag: drop_at.is_some_and(|loc| tests_flag(loc, place)), drops_resource, incomplete: hidden && drops_resource, ..PartialDrop::default() };
+            let mut split = PartialDrop { flag: drop_at.is_some_and(|loc| scope_tests_flag(rt, at, after, loc, place)), drops_resource, incomplete: hidden && drops_resource, ..PartialDrop::default() };
             let mut flagged_fields = Vec::new();
             let mut observed_enums = BTreeSet::new();
             for (paths, conditional) in [(st.sub_moved, false), (st.sub_maybe, true)] {
@@ -5537,7 +5558,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
                         || target.is_some() && !closure_has_no_return(tcx, func))),
                 partial: parts.iter().position(|(l, col, _)| *l == local && col == name).map(|i| parts.swap_remove(i).2),
-                array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, guard_skipped: false,
+                array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
                 field_order: place.projection.iter().filter_map(|e| match e {
                     ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
                 }).collect(),
@@ -5589,7 +5610,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             "nothing_to_drop" if site.is_some() && !wording.state(sites, after, path).may_init => {
                                 end.effect = ScopeDrop::Empty;
                                 end.has_value = false;
-                                end.guard_skipped = true;
+                                end.empty_after_refinement = true;
                             }
                             "drops" => {
                                 end.effect = ScopeDrop::Whole;
@@ -5598,12 +5619,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         }
                     }
                 }
-                // A compiler-emitted test can execute even when the
-                // incoming edge always supplies the same value. An empty
-                // enum can bypass a flag for its payload entirely.
-                end.flag = !end.guard_skipped && tests_flag(loc, *place)
-                    && (end.effect != ScopeDrop::Empty || !end.has_value && site.is_some()
-                        && guarded_places(loc).is_some_and(|guarded| guarded.iter().any(|&p| same_place(p, *place))));
+                end.flag = scope_tests_flag(rt, sites, after, loc, *place);
                 if state.may_uninit {
                     for &at in sites {
                         end.moved |= may_after(&rt_moved_entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), at, after).contains(&path);
