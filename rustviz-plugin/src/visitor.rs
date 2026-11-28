@@ -610,7 +610,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         });
         let mark = self.preprocessed_events.len();
         let loans = self.outer_loans(outer);
-        let bound = self.register_iflet_let_bindings(let_expr, None, walk.body_end).0;
+        let bound = self.register_iflet_let_bindings(let_expr, None, walk.body_end, true).0;
         self.record_chain_effects(mark, outer, expr, walk, true, &loans);
         if check_after {
           walk.checks += 1;
@@ -692,8 +692,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     for ev in events.iter().copied() {
       // What the event does to the place it takes from.
       match ev {
-        ExternalEvent::Move { from: from @ ResourceTy::Value(rap), to, .. } if is_outer(from) =>
-          push(ChainEffectKind::Move { rap: rap.clone(), to: to.clone(), binding, how: how_moved(rap, to) }),
+        ExternalEvent::Move { from: from @ ResourceTy::Value(rap), to, id, .. } if is_outer(from) =>
+          push(ChainEffectKind::Move { rap: rap.clone(), to: to.clone(), binding, how:
+            self.chain_payload_moves.get(id).cloned().map(ChainFailHow::Payload).unwrap_or_else(|| how_moved(rap, to)) }),
         // An outer closure that can only be called once: the call
         // moves it (#579).
         ExternalEvent::ClosureCall { closure: c @ ResourceTy::Value(rap), .. } if is_outer(c) =>
@@ -5757,7 +5758,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                   if !pat_is_irrefutable(let_expr.pat, self.tcx.typeck(let_expr.pat.hir_id.owner)) {
                     walk.checks += 1;
                   }
-                  bindings = self.register_iflet_let_bindings(let_expr, None, body_end).0;
+                  bindings = self.register_iflet_let_bindings(let_expr, None, body_end, false).0;
                 } else if is_let_chain(cond) {
                   // `while let A = x && cond` (#198): register each
                   // `let`'s bindings like a lone while-let's. The loop
@@ -6970,15 +6971,19 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               }
             }
           }
-          else if let Some(end_line) = self.field_write_loan_end(lhs_expr, &lhs_rap, &ref_data, line_num) {
-            // `hold.r = &t;` where `hold` held `&s`: the field no
-            // longer points to s, but `hold`'s type has one lifetime
-            // for the field's reference, so the borrow checker keeps
-            // s borrowed until the loan's last use (#531). Drawn on
-            // the lender's column only, like #512's stored borrows.
+          else if let Some((loan, ends)) = self.field_write_releases(lhs_expr, expr.span, &lhs_rap, &ref_data) {
+            // The overwritten field can't return its old reference.
+            // Place this lender-side release on each of the loan's MIR
+            // edges once the visitor has built the enclosing branches.
             let place = ResourceTy::Index(lhs_rap.clone(), lhs_rap.name().to_owned(), PlaceWrite::Update);
-            let die = if ref_data.ref_mutability { Evt::MDie } else { Evt::SDie };
-            self.add_ev(end_line, die, to_ro, place, false);
+            let die = if matches!(loan.kind, "mut" | "unique") { Evt::MDie } else { Evt::SDie };
+            let id = *self.unique_id;
+            self.defer_old_ends = true;
+            self.add_ev(ends[0].row, die, to_ro, place, false);
+            self.defer_old_ends = false;
+            self.end_loans.insert(id, vec![loan.loan]);
+            self.drawn_references.ends.insert(id, ends);
+            self.row_layout.lender_only_field_releases.insert(id);
           }
           else {
             // `o = &q;` ends the old loan where the borrow checker
@@ -7647,7 +7652,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         scrutinee_moves = self.tuple_scrutinee_moves(let_expr.init);
         iflet_tuple = Some(let_expr);
         let body_end = span_end_line(&if_expr.span, &self.tcx);
-        let (bound, first_in_branch) = self.register_iflet_let_bindings(let_expr, None, body_end);
+        let (bound, first_in_branch) = self.register_iflet_let_bindings(let_expr, None, body_end, false);
         // Copies out of the scrutinee stay before the split (#496).
         if_lo = first_in_branch;
         bound
