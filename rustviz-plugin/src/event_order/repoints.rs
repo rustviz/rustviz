@@ -26,6 +26,27 @@ pub(crate) struct DrawnReferenceEffects<'a, 'tcx> {
 }
 
 impl<'a, 'tcx> DrawnReferenceEffects<'a, 'tcx> {
+    /// The renderer can strengthen an end only when it identifies the
+    /// release and the reaching value of this exact column at that point.
+    pub fn named_release(&self, id: usize, loan: usize, column: &ResourceAccessPoint, effects: &ReferenceEffects<'a, 'tcx>) -> bool {
+        let local = column.scope_local();
+        let matches = |end: &Boundary<'_>| end.loan == loan && end.release && end.fact.wording_end_places.iter().any(|p| {
+            match self.slots.get(column.hash()) {
+                Some(Some(slot)) => p.local == slot.local && p.projection == slot.projection,
+                Some(None) => false,
+                None => !column.is_member() && p.projection.is_empty() && local.is_some_and(|l| l.index() == p.local),
+            }
+        });
+        if let Some([end]) = self.ends.get(&id).map(Vec::as_slice) {
+            return matches(end);
+        }
+        // Some ends use a formatting or call temporary, so ordinary
+        // placement has no named origin at that point. A single release
+        // still identifies the MIR edge without a source-row lookup.
+        let mut releases = effects.ends(loan).filter(|end| end.release);
+        releases.next().is_some_and(|end| releases.next().is_none() && matches(&end))
+    }
+
     pub fn install(
         &mut self,
         event: usize,

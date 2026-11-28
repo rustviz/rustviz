@@ -533,9 +533,17 @@ pub struct IteratorDrop {
     pub after_item: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PreviousOption {
+    NoneOnAllPaths,
+    NoneOrMoved,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct AssignmentWrite {
     pub at: rustc_middle::mir::Location,
+    pub checked_index: bool,
+    pub previous_option: Option<PreviousOption>,
     pub row: usize,
     pub runs: bool,
     pub skipped: bool,
@@ -565,6 +573,7 @@ pub(crate) struct ReplacementDrop {
     pub may_be_refilled: bool,
     pub moved_columns: Vec<WriteColumn>,
     pub box_parts: bool,
+    pub box_has_allocation: bool,
     pub box_payload_maybe_moved: bool,
     pub contents_gone: bool,
     pub partial: Option<PartialDrop>,
@@ -945,6 +954,9 @@ pub struct LoanInfo {
     /// The borrowed place as the source writes it (`s`, `p.a`, `v[_]`,
     /// `*b`, `(o as Some).0`).
     pub lender: String,
+    /// The issued borrow is of the contents of a Box.
+    #[serde(skip)]
+    pub(crate) box_payload: bool,
     /// Field suffix of a temporary lender, resolved on its MIR type.
     /// The root is identified by lender_local even with identical source text.
     #[serde(skip)]
@@ -1423,12 +1435,14 @@ pub(crate) struct ScopeEnd {
     pub payload_moved: bool,
     pub payload_maybe: bool,
     pub box_contents_need_drop: Option<bool>,
+    pub box_has_allocation: bool,
     pub row: usize,
     pub site: Option<rustc_span::Span>,
     pub effect: ScopeDrop,
-    /// At a shared destructor this can be true even when this particular
-    /// exit always (or never) supplies the value.
+    /// The drop elaborated for this exit tests a runtime drop flag.
     pub flag: bool,
+    /// Correlated MIR branches leave the place empty on this exit.
+    pub empty_after_refinement: bool,
     pub flag_on_some_paths: bool,
     /// Field indices in declaration order within this MIR local.
     pub field_order: Vec<usize>,
@@ -1447,11 +1461,12 @@ impl ScopeEnd {
         if !ends.iter().all(|e| e.array == end.array) { end.array = None; }
         if !ends.iter().all(|e| e.partial == end.partial) { end.partial = None; }
         end.flag = ends.iter().all(|e| e.flag);
+        end.empty_after_refinement = ends.iter().all(|e| e.empty_after_refinement);
         end.flag_on_some_paths = !end.flag && ends.iter().any(|e| e.flag || e.flag_on_some_paths);
         if !ends.iter().all(|e| e.effect == end.effect) {
             end.effect = if end.flag && !ends.iter().any(|e| e.effect == ScopeDrop::ByPath) {
                 ScopeDrop::Conditional
-            } else if ends.iter().all(|e| e.site.is_none()) {
+            } else if same_site {
                 ScopeDrop::ByPath
             } else { return None };
         }
@@ -1664,6 +1679,9 @@ pub struct Ev {
     /// an opaque call or an ambiguous reaching definition.
     #[serde(skip)]
     pub exact_end_places: Vec<EndPlace>,
+    /// Named holders whose reaching value at this release proves this loan.
+    #[serde(skip)]
+    pub(crate) wording_end_places: Vec<EndPlace>,
     /// A mutable owned local is initialized and unrestricted on this successor.
     #[serde(skip)]
     pub lender_writable: bool,
@@ -1716,7 +1734,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
-            end_places: vec![], exact_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
+            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },
         };

@@ -6019,7 +6019,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     writes.filter(|other| (other.runs && !other.skipped) == (write.runs && !write.skipped))
       .all(|other| other.dest == write.dest && other.direct == write.direct
         && other.staged_move == write.staged_move && other.self_assignment == write.self_assignment
-        && other.replacing == write.replacing).then_some(write)
+        && other.replacing == write.replacing
+        && other.checked_index == write.checked_index
+        && other.previous_option == write.previous_option).then_some(write)
   }
 
   pub(crate) fn write_rap(&self, column: &crate::facts::WriteColumn) -> Option<ResourceAccessPoint> {
@@ -6038,6 +6040,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       if matches!(event, ExternalEvent::Move { to, .. } | ExternalEvent::Copy { to, .. }
         | ExternalEvent::Bind { to, .. } if to.extract_rap().is_some_and(|r| destinations.contains(r.hash()))) {
         self.row_layout.assignment_stores.insert(event.get_id(), point);
+      }
+      if write.checked_index && matches!(event,
+        ExternalEvent::Move { to, .. } | ExternalEvent::Copy { to, .. } | ExternalEvent::Bind { to, .. }
+        | ExternalEvent::StaticBorrow { to, .. } | ExternalEvent::MutableBorrow { to, .. }
+          if to.extract_rap().is_some_and(|r| destinations.contains(r.hash()))) {
+        self.row_layout.checked_index_stores.insert(event.get_id());
       }
     }
   }
@@ -6823,6 +6831,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     {
       let argument_loan = self.argument_loan(arg.span);
       let projected = argument_loan.and_then(|loan| Some((loan.loan, loan.projected.clone()?)));
+      let reference_argument = slots.span.and_then(|span|
+        crate::facts::call_wording::reference_argument(self.tcx, self.mir_body, span, slots.index));
       // `point(&mut hold, &t)` where point's signature lets it store
       // `&t` in `hold`: t stays borrowed past the call (#513).
       // `store(&mut r, b.as_str())`: the reference a call returns,
@@ -6831,6 +6841,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       for (from_ro, place, destination, end_line, loan, replaces, holder, returned_at) in stored.iter().cloned() {
         let mutable = arg_mut == Mutability::Mut;
         let id = *self.unique_id;
+        if let Some((effect, _)) = reference_argument {
+          self.row_layout.reference_arguments.insert(id, effect);
+        }
         let loans = vec![loan];
         self.stored_borrows.push(StoredBorrow {
           holder, at: line_num, until: end_line, lender: from_ro.real_name(), is_mut: mutable, id, loans, returned_at,
@@ -6922,6 +6935,33 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         _ => from_ro,
       };
       let id = *self.unique_id;
+      if let Some((effect, at)) = reference_argument {
+        use crate::facts::call_wording::{self, ReferenceArgument};
+        self.row_layout.reference_arguments.insert(id, effect);
+        let destination = match self.mir_body[at.block].terminator().kind {
+          rustc_middle::mir::TerminatorKind::Call { destination, .. }
+            if matches!(effect, ReferenceArgument::Replace | ReferenceArgument::Take) =>
+              call_wording::binding_place(self.mir_body, &self.raps.bindings, destination).or_else(|| {
+                use crate::facts::value_flow::ReturnPart;
+                let (local, path) = self.body_facts?.value_flow.direct_result_binding(at)?;
+                let mut name = self.raps.bindings.locals.get(&local)?.clone();
+                for part in path {
+                  use std::fmt::Write;
+                  match part {
+                    ReturnPart::Array(i) => write!(name, "[{i}]").ok()?,
+                    ReturnPart::Tuple(i) => write!(name, ".{i}").ok()?,
+                    ReturnPart::Field(_, field) => write!(name, ".{field}").ok()?,
+                    ReturnPart::Variant(..) => break,
+                  }
+                }
+                Some(name)
+              }),
+          _ => None,
+        };
+        if let Some(destination) = destination {
+          self.row_layout.mem_transfers.insert(id, destination);
+        }
+      }
       if let Some(slot) = joined_argument {
         self.argument_slots.insert(id, slot);
       }
@@ -12906,7 +12946,12 @@ pub fn match_rhs_closure(&mut self, lhs: ResourceTy, rhs: &'tcx Expr<'tcx>, clos
         if let ExternalEvent::StaticDie { of_ref_var: o, .. } | ExternalEvent::MutableDie { of_ref_var: o, .. } = &mut die {
           *o = of_ref_var;
         }
-        if let Some(loan) = loan { self.end_loans.insert(*self.unique_id, vec![loan]); }
+        if let Some(loan) = loan {
+          self.end_loans.insert(*self.unique_id, vec![loan]);
+          let proven = lhs.extract_rap().is_some_and(|holder|
+              self.drawn_references.named_release(*self.unique_id, loan, holder, &self.reference_effects));
+          self.row_layout.named_loan_ends.insert(*self.unique_id, proven);
+        }
         self.add_external_event(die_line, die);
         *self.unique_id += 1;
       }
@@ -13912,6 +13957,33 @@ pub fn print_out_of_scope(&mut self){
         }
         if !loans.is_empty() {
           for id in first_id..*self.unique_id {
+            self.drawn_references.bind_end(id, &loans, rd.borrow_span, *from_ro.hash(), from_ro.ref_local(),
+              matches!(end, End::Arrow(_) | End::LoopExit { .. }), &self.reference_effects);
+            if let [loan] = loans.as_slice() {
+              if matches!(end, End::Arrow(_)) {
+                let proven = self.drawn_references.named_release(id, *loan, &from_ro, &self.reference_effects);
+                // An earlier holder provides context for the no-move
+                // explanation only. The reaching value decides whether
+                // the end may name that holder.
+                let previous = facts.is_some_and(|facts| {
+                  let Some(info) = facts.loans.iter().find(|info| info.loan == *loan) else { return false };
+                  let Some(holder) = from_ro.scope_local() else { return false };
+                  let direct = info.direct_locals.contains(&holder) && (from_ro.is_closure()
+                    || from_ro.is_ref() && !facts.loans.iter().any(|other|
+                      other.loan != *loan && other.direct_locals.contains(&holder)));
+                  direct || facts.call_relationships.calls.iter().any(|call| {
+                    call.return_lender.as_ref().is_some_and(|lender|
+                      info.lender_local.is_some_and(|local| local.index() == lender.local))
+                      && call.holders.as_ref().and_then(|holders| holders.result.as_ref()).is_some_and(|result|
+                        result.slots.iter().any(|slot| slot.place.local == holder.index()
+                          && slot.place.projection.is_empty() && slot.loans.len() == 1 && slot.loans.contains(loan)))
+                  })
+                });
+                if proven || previous {
+                  self.row_layout.named_loan_ends.insert(id, proven);
+                }
+              }
+            }
             if loans.iter().all(|id| self.stored_unique_captures.contains(&(*from_ro.hash(), *id))) {
               self.row_layout.stored_loans.insert(id, crate::event_order::StoredLoan::UniqueCapture);
             }
@@ -13921,8 +13993,6 @@ pub fn print_out_of_scope(&mut self){
                 self.row_layout.stored_loans.insert(id, crate::event_order::StoredLoan::SharedInput { mutable: true, binding: false });
               }
             }
-            self.drawn_references.bind_end(id, &loans, rd.borrow_span, *from_ro.hash(), from_ro.ref_local(),
-              matches!(end, End::Arrow(_) | End::LoopExit { .. }), &self.reference_effects);
             self.end_loans.insert(id, loans.clone());
           }
         }

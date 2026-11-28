@@ -231,7 +231,10 @@ fn scope_review_folded_continue_is_excluded_from_the_ordinary_drop() {
         assert_eq!(early.effect, ScopeDrop::Empty);
         let ordinary = ends.iter().find(|e| e.site.is_none()).unwrap();
         assert_eq!(ordinary.effect, ScopeDrop::Whole);
-        assert!(ordinary.flag, "the shared destructor tests the initialization flag");
+        // The shared MIR switch still runs on each edge. Only its result
+        // is fixed: the ordinary exit supplies true, the continue false.
+        assert!(ordinary.flag, "the ordinary exit tests the shared drop flag");
+        assert!(early.flag, "the continue tests the shared drop flag");
     });
 }
 

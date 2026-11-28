@@ -263,6 +263,13 @@ impl ValueFlow {
         }))
     }
 
+    pub fn direct_result_binding(&self, at: Location) -> Option<(Local, &[ReturnPart])> {
+        unique(self.results.get(&at)?.iter().filter_map(|destination| match destination {
+            Destination::Binding(binding, path) => Some((*binding, path.as_slice())),
+            _ => None,
+        }))
+    }
+
     fn try_output(&self, destinations: &BTreeSet<Destination>) -> Option<&BTreeSet<Destination>> {
         unique(destinations.iter().filter_map(|destination| match destination {
             Destination::Argument(at, 0, None) => self.try_outputs.get(at),
@@ -893,7 +900,10 @@ fn collect_blocks<'tcx>(
         };
         out.operands.calls.entry(span_at(at)).or_default().push(call);
         if let Some(next) = target {
-            results.push((at, *next, *destination, call.callable_result));
+            use super::call_wording::{ReferenceArgument, mem_operation};
+            let bindings = call.callable_result || matches!(def.and_then(|def| mem_operation(tcx, def)),
+                Some(ReferenceArgument::Take | ReferenceArgument::Replace));
+            results.push((at, *next, *destination, bindings));
             // Rust's deref/index coercions can introduce a new temporary
             // reference. The borrow checker ties its lifetime to the
             // receiver's loan through these trait signatures.

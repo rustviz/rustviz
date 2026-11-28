@@ -821,9 +821,10 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "s is passed to as_str by shared reference (as self, implicitly borrowed). as_str may read it",
             "Immutable borrow from s to t: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver",
-            "If t holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            "t's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
-        must_not_contain: &["t is the owner of the resource", "L3 s's resource is no longer immutably borrowed"],
+        must_not_contain: &["t is the owner of the resource", "L3 s's resource is no longer immutably borrowed",
+            "If t holds a shared borrow affecting s"],
         ..E
     },
     // ─── Chapter 9: errors ────────────────────────────────────────────
@@ -1082,7 +1083,7 @@ const BOOK: &[Snippet] = &[
             "L4 inc's value is mutably borrowed for the call inc(). inc can't be used while the borrow is live",
             "L5 inc's value is mutably borrowed for the call inc(). inc can't be used while the borrow is live",
             "inc is passed to the call inc() by mutable reference. The call may read or write it",
-            "If inc holds a mutable borrow affecting count, that borrow ends here. It no longer restricts access to count",
+            "inc's mutable borrow of count ends. This borrow no longer restricts access to count. Ending the borrow doesn't move the value",
         ],
         must_not_contain: &["Return mutably borrowed resource from inc to count", "inc is passed to inc by mutable reference"],
         ..E
@@ -1178,7 +1179,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Closure capture (immutable borrow) from list to only_borrows",
             "L5 Calling only_borrows borrows only_borrows by shared reference as the receiver. The call may read through it. list's resource is being shared by one or more variables. only_borrows holds a shared borrow. When the call returns, its receiver borrow ends",
-            "If only_borrows holds a shared borrow affecting list, that borrow ends here. It no longer restricts access to list",
+            "only_borrows's shared borrow of list ends. This borrow no longer restricts access to list. Ending the borrow doesn't move the resource",
             "list goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &["only_borrows is passed to only_borrows by shared reference"],

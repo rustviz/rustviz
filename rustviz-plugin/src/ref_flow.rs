@@ -372,6 +372,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let shares = |t: Ty<'tcx>| shares_in(t, &regions);
     let mut flows = Vec::new();
     for (index, (input, arg)) in sig.inputs().iter().zip(args).enumerate() {
+      if index != 0 && def_id.is_some_and(|def| self.tcx.is_diagnostic_item(rustc_span::Symbol::intern("mem_replace"), def)) {
+        continue;
+      }
       let (place, content, place_mut) = match input.kind() {
         ty::Ref(r, inner, m) => (regions.contains(r), shares(*inner), m.is_mut()),
         _ => (false, shares(*input), false),
@@ -443,6 +446,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if !lenders.contains(&b.lender) { lenders.push(b.lender); }
       }
       return (lenders, false);
+    }
+    if self.mir_call(call).and_then(|call| call.callee).is_some_and(|def| self.tcx.is_diagnostic_item(rustc_span::Symbol::intern("mem_replace"), def))
+      && self.tcx.typeck(call.hir_id.owner).expr_ty(call).is_ref() {
+      let lender = self.call_relationship(call).and_then(|record| record.return_lender.as_ref())
+        .and_then(|place| self.raps.place(rustc_middle::mir::Local::from_usize(place.local), &place.name))
+        .map(|data| ResourceTy::Value(data.rap.clone()));
+      return (lender.clone().into_iter().collect(), lender.is_none());
     }
     self.lenders_of_flows(self.call_arg_flows(call).unwrap_or_default())
   }

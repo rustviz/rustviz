@@ -236,6 +236,7 @@ struct BodyTable {
     parents: BTreeMap<String, String>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<String>>,
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
+    column_drop_glue: BTreeMap<String, BTreeMap<Local, bool>>,
     boxes: BTreeSet<String>,
     uniform_option_refs: BTreeMap<String, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
@@ -971,6 +972,16 @@ impl StateTable {
         self.bodies.get(&function.body).is_some_and(|b| b.boxes.contains(column))
     }
 
+    pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
+        let types = self.bodies.get(&function.body)?.column_drop_glue.get(column)?;
+        if let Some(local) = local {
+            return types.get(&local).copied();
+        }
+        let mut values = types.values().copied();
+        let first = values.next()?;
+        values.all(|needs_drop| needs_drop == first).then_some(first)
+    }
+
     /// The event's column can be absent from either side (a new binding,
     /// or one whose scope ends on the same row). Require agreement across
     /// available snapshots if both sides have a binding.
@@ -1153,6 +1164,10 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         rows.insert(r.line, rc);
     }
     let array_lengths = b.columns.iter().filter_map(|c| Some(((c.local, c.name.clone()), c.array_len?))).collect();
+    let mut column_drop_glue = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for c in &b.columns {
+        column_drop_glue.entry(c.name.clone()).or_default().insert(c.local, c.needs_drop);
+    }
     let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.name.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
     let hidden_fields = b.columns.iter().filter(|c| c.hidden_fields).map(|c| c.name.clone()).collect();
@@ -1184,7 +1199,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let call_returns = b.call_relationships.calls.iter().filter(|call| call.can_return).map(|call| call.location).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
-    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
+    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
 }
 
 fn body_joins(b: &BodyFacts) -> BodyJoins {
@@ -1225,7 +1240,7 @@ mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -1303,6 +1318,7 @@ mod tests {
                 line: 3,
                 col: 5,
                 lender: "s".into(),
+                box_payload: false,
                 columns: vec!["s".into()],
                 whole: BTreeSet::from(["s".into()]),
                 direct_holder: Some("r".into()),
