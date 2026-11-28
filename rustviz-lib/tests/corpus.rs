@@ -6261,11 +6261,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // neither "No resource is dropped" nor an unconditional drop is
         // right.
         must_contain: &[
-            "Move from x to a",
+            "Move from the value inside x to a. a acquires ownership of the resource.",
             "Move from a to consume",
             "x goes out of scope. A value inside x may have been moved out above. Rust uses drop flags to drop the values that are still there. None carries no payload. For Some, a runtime drop flag tracks whether x still holds its String payload.",
         ],
-        must_not_contain: &[
+        must_not_contain: &["Move from x to a",
             "=x goes out of scope. Its resource is dropped.",
             "x goes out of scope. No resource is dropped.",
         ],
@@ -9187,12 +9187,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "edition2024/if_let_chain_else_move",
         must_contain: &[
-            "Move from x to a",
+            "Move from the value inside x to a. a acquires ownership of the resource.",
             "Move from a to consume",
-            "x may have been moved: when the condition moves x to a and then turns out false, the else branch runs after that move, so x can't be used here. When the condition fails after that move, a goes out of scope and its resource is dropped.",
+            "the value inside x may have been moved: when the condition moves the value inside x to a and then turns out false, the else branch runs after that move, so the value inside x can't be used here. When the condition fails after that move, a goes out of scope and its resource is dropped.",
             "x goes out of scope. No value inside x remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
         ],
-        must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.",
+        must_not_contain: &["Move from x to a","payload was moved out. Rust tracks the move with a runtime drop flag.",
             "=x goes out of scope. Its resource (including the String it holds, if any) is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag).",
             // The condition, not a branch, may have moved it (maintainer, #581).
             "only if no branch above moved it",
@@ -9206,11 +9206,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "edition2024/if_let_chain_no_else_move",
         must_contain: &[
-            "Move from x to a",
-            "x may have been moved: when the condition moves x to a and then turns out false, the body is skipped but the move has happened, so x can't be used after the if. When the condition fails after that move, a goes out of scope and its resource is dropped.",
+            "Move from the value inside x to a. a acquires ownership of the resource.",
+            "the value inside x may have been moved: when the condition moves the value inside x to a and then turns out false, the body is skipped but the move has happened, so the value inside x can't be used after the if. When the condition fails after that move, a goes out of scope and its resource is dropped.",
             "x goes out of scope. No value inside x remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
         ],
-        must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.",
+        must_not_contain: &["Move from x to a","payload was moved out. Rust tracks the move with a runtime drop flag.",
             "=x goes out of scope. Its resource (including the String it holds, if any) is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag).",
             // The condition, not a branch, may have moved it (maintainer, #581).
             "only if no branch above moved it",
@@ -9274,11 +9274,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "edition2024/if_let_chain_field_move",
         must_contain: &[
-            "p.name may have been moved: when the condition moves p.name to a and then turns out false, the else branch runs after that move, so p.name can't be used here. When the condition fails after that move, a goes out of scope and its resource is dropped.",
+            "the value inside p.name may have been moved: when the condition moves the value inside p.name to a and then turns out false, the else branch runs after that move, so the value inside p.name can't be used here. When the condition fails after that move, a goes out of scope and its resource is dropped.",
             "p goes out of scope. No value inside p.name remains to drop here. p.id is dropped. p.name's None variant carries no payload. For p.name's Some variant, the String payload was moved out.",
             "p.name goes out of scope. No value inside p.name remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
         ],
-        must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.", "Rust uses drop flags to drop the values that are still there.", "only if no branch above moved it", "moved out in at least one branch above"],
+        must_not_contain: &["the condition moves p.name to a","payload was moved out. Rust tracks the move with a runtime drop flag.", "Rust uses drop flags to drop the values that are still there.", "only if no branch above moved it", "moved out in at least one branch above"],
     },
     TooltipExpect {
         name: "edition2024/if_let_chain_closure_move",
@@ -10568,11 +10568,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/if_let_chain_assign_owner",
         must_contain: &[
             "z may have been assigned a new resource: when the condition assigns to z and then turns out false, the else branch runs after that assignment, so here z holds either its previous resource or the new one. When the assignment runs, it drops z's previous resource.",
-            "y may have been moved: when the condition moves y to a and then turns out false, the else branch runs after that move, so y can't be used here",
+            "the value inside y may have been moved: when the condition moves the value inside y to a and then turns out false, the else branch runs after that move, so the value inside y can't be used here",
             // z holds a String on every path: no drop flag.
             "z goes out of scope. Its resource is dropped.",
         ],
-        must_not_contain: &[
+        must_not_contain: &["the condition moves y to a",
             "z may have been moved",
             "z goes out of scope. Its resource is dropped here only if",
             "only if no branch above moved it",
@@ -11076,10 +11076,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "edition2024/if_let_chain_reused_name",
         must_contain: &[
-            "p may have been moved: when the condition moves p to a and then turns out false, the else branch runs after that move, so p can't be used here. When the condition fails after that move, a goes out of scope and its resource is dropped.",
+            "the value inside p may have been moved: when the condition moves the value inside p to a and then turns out false, the else branch runs after that move, so the value inside p can't be used here. When the condition fails after that move, a goes out of scope and its resource is dropped.",
             "p goes out of scope. No value inside p remains to drop here. No resource is dropped. None carries no payload. For Some, the String payload was moved out.",
         ],
-        must_not_contain: &["payload was moved out. Rust tracks the move with a runtime drop flag.",
+        must_not_contain: &["the condition moves p to a","payload was moved out. Rust tracks the move with a runtime drop flag.",
             "=p goes out of scope. Its resource (including the String it holds, if any) is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag).",
             "=p goes out of scope. Its resource is dropped.",
             // The word order before #660 moved the parenthetical.
@@ -11092,11 +11092,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "edition2024/if_let_chain_shadowing_binding",
         must_contain: &[
-            "p may have been moved: when the condition moves p to a₂ and then turns out false, the else branch runs after that move, so p can't be used here. When the condition fails after that move, a₂ goes out of scope and its resource is dropped.",
+            "the value inside p may have been moved: when the condition moves the value inside p to a₂ and then turns out false, the else branch runs after that move, so the value inside p can't be used here. When the condition fails after that move, a₂ goes out of scope and its resource is dropped.",
             "a goes out of scope. Its resource is dropped.",
         ],
-        must_not_contain: &[
-            "=p may have been moved: when the condition moves p to a₂ and then turns out false, the else branch runs after that move, so p can't be used here",
+        must_not_contain: &["the condition moves p to a₂",
+            "=the value inside p may have been moved: when the condition moves the value inside p to a₂ and then turns out false, the else branch runs after that move, so the value inside p can't be used here",
         ],
     },
     // #630: what a returning branch declared is dropped at the
@@ -19884,11 +19884,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // and matching goes on with x moved (a `Drop`-printing type prints
         // the drop before the `_` arm runs). main refused the program.
         must_contain: &[
-            "x may have been moved: when the guard on line 5 moves x to a and then turns out false, matching goes on with the next pattern after that move, so x can't be used here (the borrow checker counts every later arm as one that may run after a failed guard). When the guard fails after that move, a goes out of scope and its resource is dropped.",
+            "the value inside x may have been moved: when the guard on line 5 moves the value inside x to a and then turns out false, matching goes on with the next pattern after that move, so the value inside x can't be used here (the borrow checker counts every later arm as one that may run after a failed guard). When the guard fails after that move, a goes out of scope and its resource is dropped.",
             "x may be partially moved above, so it can't be used as a whole after the match. If execution reaches the end of x's scope while it still holds its resource (including the String it holds, if any), it is dropped there.",
             "x goes out of scope. A value inside x may have been moved out above. Rust uses drop flags to drop the values that are still there. None carries no payload. For Some, a runtime drop flag tracks whether x still holds its String payload.",
         ],
-        must_not_contain: &[
+        must_not_contain: &["the guard on line 5 moves x to a",
             "x may have been moved above, so it can't be used after",
             "can't be used after the if",
         ],
@@ -22314,7 +22314,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from x to h.0",
             "x's resource is immutably borrowed by h.0; x is read-only while the borrow is live",
             "If h.0 holds a shared borrow affecting x, that borrow ends here. It no longer restricts access to x",
-            "Copy from r to h2.0",
+            "Immutable reborrow from r to h2.0",
             "Immutable borrow from x to p.0",
             "Move from name to p.1",
             "Immutable borrow from x to o.h.0",
@@ -22326,6 +22326,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=Move from name to p",
             "=Move from rm to w",
             "rm's mutable borrow ends",
+            "Copy from r to h2.0",
         ],
     },
     TooltipExpect {
@@ -23847,12 +23848,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from y6 to r6",
             "If r6 holds a shared borrow affecting a6, that borrow ends here. It no longer restricts access to a6",
             "If r6 holds a shared borrow affecting b6, that borrow ends here. It no longer restricts access to b6",
-            "Copy from x7 to h7.r",
+            "Immutable reborrow from x7 to h7.r",
             // (A field holds one reference: one return names both, #1354.)
             "The reference in h7.r no longer keeps t7 or s7 borrowed. The borrow checker can still restrict both through other references",
             "Copy from x8 to r8",
         ],
         must_not_contain: &[
+            "Copy from x7 to h7.r",
             "r2's shared borrow of x2 ends",
             "r3's mutable borrow of x3 ends",
             "r4's shared borrow of x4 ends",
@@ -24112,18 +24114,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "struct_literal_ref_unused_1310",
-        // #1310: a reference field given a copy of another reference in
+        // #1310: a reference field given a shared reborrow in
         // a literal the program never uses again: the borrow ends at the
         // literal (the struct has no Drop impl), and so does n's loan.
         // main drew i.p's borrow, and n borrowed, to the end of the fn.
         // With `impl Drop` (h) it does last to the scope end.
         must_contain: &[
-            "i.p is initialized with a copy of first",
+            "Immutable reborrow from first to i.p",
+            "i.p holds an immutable reference; it can read the borrowed value",
             "i.p's immutable borrow ends",
             "t.0's immutable borrow ends",
             "i5.p's immutable borrow ends",
             "j6.p's immutable borrow ends",
-            // Q7 (P2-1b, ends from the facts): first is copied into the field, which gives n back; first's own borrow ends at the copy.
+            // The field reborrows through first, and the underlying
+            // restriction on n ends once the field's reborrow is unused.
             "If i.p holds a shared borrow affecting n, that borrow ends here. It no longer restricts access to n",
             "first's immutable borrow ends",
             "n's resource is no longer immutably borrowed",
@@ -24133,6 +24137,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // (Where the borrows end is pinned by
         // `unused_struct_literal_ends_its_field_borrow`.)
         must_not_contain: &[
+            "i.p is initialized with a copy of first",
+            "Copy from first to i.p",
             "first's shared borrow of n ends",
             "j6.p's shared borrow of n6 ends",
             "i6.p's shared borrow of n6 ends",
@@ -28153,17 +28159,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "downgraded_ref_unused_end_1571",
-        // #1571: an unused shared reference holding a mutable loan,
-        // declared in an arm (`let r3 = downgrade(&mut s2);`, or a copy
-        // `let r = r0;` in a loop there): its end is a mutable borrow's,
-        // as the dot above says. Main said "immutable borrow ends".
+        // #1571: r3's last use ends the underlying mutable loan. At r's
+        // last use, the copy in r0 can still carry the original loan.
         must_contain: &[
             "r3's mutable borrow ends",
-            "r's mutable borrow ends",
+            "r's shared reference stops being used here. The original mutable borrow continues through another reference.",
         ],
         must_not_contain: &[
             "=r3's immutable borrow ends",
             "=r's immutable borrow ends",
+            "=r's mutable borrow ends",
         ],
     },
     TooltipExpect {
@@ -29264,7 +29269,129 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &["The following applies only if the pattern matches. x2 immutably borrows a resource"],
         must_not_contain: &["=x2 immutably borrows a resource"],
     },
+    TooltipExpect {
+        // MIR moves the Some payload and creates a fresh shared borrow
+        // through r3 for the else arm's aggregate.
+        name: "edition2024/progen_1967_6607_let_chain_projected_release",
+        must_contain: &[
+            "Immutable reborrow from m to r3",
+            "Immutable reborrow from r3 to h.r",
+            "Move from the value inside o to x2. x2 acquires ownership of the resource.",
+        ],
+        must_not_contain: &[
+            "h.r is the owner of the resource",
+            "Copy from r3 to h.r",
+            "h.r is initialized with a copy of r3",
+            "Move from o to x2",
+            "when the condition moves o to x2",
+            "r3's resource is captured (immutably borrowed) by closure c2",
+        ],
+    },
+    TooltipExpect {
+        // The loop copies the &String installed by the shared reborrow
+        // in this arm. It never copies the earlier downgrade result.
+        name: "edition2024/progen_1968_6607_repointed_copy_hold_end",
+        must_contain: &["Copy from r to r3"],
+        must_not_contain: &["r3's mutable borrow ends"],
+    },
+    TooltipExpect {
+        name: "rv3_issues/1742_copy_chain_over_four",
+        must_contain: &[
+            "q4's reference is copied (not the resource it points to)",
+            "q4's shared reference stops being used here. The original mutable borrow continues through another reference.",
+        ],
+        must_not_contain: &[
+            "q4's mutable borrow ends", "q5's mutable borrow ends",
+            "q6's mutable borrow ends", "q7's mutable borrow ends",
+        ],
+    },
+    TooltipExpect {
+        name: "known_bugs/1823_shared_ref_of_mut_hedge",
+        must_contain: &[
+            "r20's shared reference stops being used here. Through the reborrow, the borrow checker still restricts access to the possible lenders.",
+            "The shared reborrow stored in v20 ends. The borrow checker releases the restrictions tied to its possible referents.",
+        ],
+        must_not_contain: &[
+            "r20's mutable borrow ends", "r20's immutable borrow ends",
+            "v20's mutable borrow ends", "v20's immutable borrow ends",
+        ],
+    },
+    TooltipExpect {
+        name: "rv3_issues/1732_choose_id_two_lenders",
+        must_contain: &[
+            "r's shared reference stops being used here. Through the reborrow, the borrow checker still restricts access to the possible lenders.",
+        ],
+        must_not_contain: &["r's mutable borrow ends"],
+    },
 ];
+
+#[test]
+fn progen_6607_projected_reborrow_and_payload_marks() {
+    let svg = run_with_local_backend("edition2024/progen_1967_6607_let_chain_projected_release").timeline_panel_string();
+    // The closure captures a reborrow on the success leg. The aggregate
+    // independently makes a reborrow, which ends on the else leg.
+    let capture = tooltip_of_id(&svg, "r3@L11:dot:").expect("closure capture dot on r3");
+    assert!(capture.contains("the resource r3 points to is captured by closure c2 (an immutable reborrow through r3)"), "{capture}");
+    let release = tooltip_of_id(&svg, "m@L13:dot:").expect("lender endpoint on the else leg");
+    assert!(release.contains("h.r no longer borrows the resource m points to"), "{release}");
+    let payload = tooltip_of_id(&svg, "o@L12:dot:").expect("payload effect on the failing leg");
+    assert!(payload.contains("when the condition moves the value inside o to x2"), "{payload}");
+    assert!(payload.contains("x2 goes out of scope and its resource is dropped"), "{payload}");
+}
+
+#[test]
+fn progen_6607_repointed_copy_stops_using_a_shared_reference() {
+    let svg = run_with_local_backend("edition2024/progen_1968_6607_repointed_copy_hold_end").timeline_panel_string();
+    let end = tooltip_of_id(&svg, "r3@L25:dot:").expect("the copied reference's last use");
+    assert!(end.contains("r3's shared reference stops being used here. The borrow continues through another reference."), "{end}");
+    assert!(!end.contains("r3's mutable borrow ends"), "{end}");
+}
+
+#[test]
+fn progen_6607_compact_join_preserves_the_owner_clause() {
+    let svg = run_with_local_backend("edition2024/progen_1968_6607_conditional_shared_end_before_move").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|tip|
+        tip == "This segment leads from the if let branch to where the branches join. v is the owner of the resource"));
+}
+
+#[test]
+fn progen_6607_overwritten_field_only_releases_its_old_lender() {
+    let svg = run_with_local_backend("known_bugs/1580_repoint_later_use").timeline_panel_string();
+    let old = tooltip_of_id(&svg, "s@L22:dot:").expect("old lender's release");
+    assert!(old.contains("The shared borrow of s ends. This borrow no longer restricts access to s."), "{old}");
+    let field = tooltip_of_id(&svg, "h.r@L22:dot:").expect("current reference's last use");
+    assert!(field.contains("h.r's shared borrow of t ends. This borrow no longer restricts access to t."), "{field}");
+    assert!(!field.contains("The shared borrow of s ends"), "{field}");
+}
+
+#[test]
+fn progen_6607_field_release_has_normal_and_return_legs() {
+    let svg = run_with_local_backend("edition2024/progen_6607_field_release_with_return").timeline_panel_string();
+    // Each println! ends the borrow of s on its own MIR return edge.
+    // Only the first format call uses the replacement reference to t.
+    for row in [9, 11, 14] {
+        let lender = tooltip_of_id(&svg, &format!("s@L{row}:dot:")).expect("lender's release on this leg");
+        assert!(lender.contains("The shared borrow of s ends. This borrow no longer restricts access to s."), "L{row}: {lender}");
+    }
+    let field = tooltip_of_id(&svg, "h.r@L9:dot:").expect("replacement reference's last use");
+    assert!(field.contains("h.r's shared borrow of t ends"), "{field}");
+    assert!(!field.contains("The shared borrow of s ends"), "{field}");
+}
+
+#[test]
+fn progen_6607_projected_copy_preserves_ownership_at_release() {
+    let svg = run_with_local_backend("edition2024/progen_1968_6607_projected_copy_release").timeline_panel_string();
+    // MIR copies h.r; the shared loan is live up to the read. The lender
+    // is still owned by s2, and rustc permits exclusive access afterwards.
+    let incoming = tooltip_of_id(&svg, "s2@L15:branch_line:partial_privilege").expect("lender segment before the copy");
+    assert!(incoming.contains("s2 is the owner of the resource"), "{incoming}");
+    assert!(incoming.contains("s2 stays borrowed while h.r is in use"), "{incoming}");
+    let outgoing = tooltip_of_id(&svg, "s2@L16-17:branch_line:full_privilege").expect("lender segment after the copy");
+    assert_eq!(outgoing, "s2 is the owner of the resource");
+    let end = tooltip_of_id(&svg, "s2@L16:dot:").expect("lender's release at the copy");
+    assert!(end.contains("s2's resource is no longer immutably borrowed"), "{end}");
+    assert!(end.contains("s2 is the owner of the resource"), "{end}");
+}
 
 #[test]
 fn unreachable_closure_preserves_enclosing_facts_1935() {
@@ -33992,10 +34119,10 @@ fn issue_1935_box_column_reaches_the_allocation_drop() {
 }
 
 #[test]
-fn issue_1935_unused_field_copy_ends_once() {
+fn issue_1935_unused_field_reborrow_ends_once() {
     let svg = render_cell("rv3_1935_38").unwrap().timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    // MIR stages the shared reference into h.r. The only subsequent
+    // MIR reborrows through r and stages the new reference into h.r. The only subsequent
     // place use of h is of h.n on the failed edge of the let-else.
     let ends: Vec<_> = doc.descendants().filter(|node| {
         node.attribute("data-rv-kind") == Some("dot")
@@ -34006,10 +34133,11 @@ fn issue_1935_unused_field_copy_ends_once() {
     }).collect();
     assert_eq!(ends.len(), 1, "h.r has one holding to end");
     assert_eq!(ends[0].attribute("data-rv-line"), Some("7"));
+    assert!(timeline_tooltips(&svg).iter().any(|tip| tip == "Immutable reborrow from r to h.r"));
     check_review_tip(&svg, "h.r@L7:dot:", &[
-        "h.r is initialized with a copy of r",
+        "h.r holds an immutable reference; it can read the borrowed resource",
         "h.r has no further use. The enclosing value can keep the shared borrow live.",
-    ], &["h.r's immutable borrow ends", "no longer restricts"]);
+    ], &["h.r is initialized with a copy of r", "h.r's immutable borrow ends", "no longer restricts"]);
 }
 
 #[test]
@@ -43497,8 +43625,8 @@ fn branch_local_ref_ends_with_scope() {
         // h's old loan of b ends where the old value is dropped (24); the
         // new one at h's drop (37).
         ("assign_branch_struct_fields_1483",
-         // (Q7, P2-1b: r's own borrow ends where `H(r)` copies it.)
-         &["r@L29:dot:duplicate+static_die", "r@L30:dot:ref_go_out_of_scope", "h.0@L24:dot:static_die+branch",
+         // `H(r)` stages a shared reborrow before moving it into the field.
+         &["r@L29:dot:static_lend+static_die", "r@L30:dot:ref_go_out_of_scope", "h.0@L24:dot:static_die+branch",
            "h.0@L37:dot:static_die+ref_go_out_of_scope", "h2.0@L52:dot:static_die+ref_go_out_of_scope",
            // (P2-1b review: m.0 reborrows r at `M(r)`, which keeps r's loan
            // live after r's scope: r goes out of scope still lent to m.0.)
@@ -43743,7 +43871,7 @@ fn struct_lines_after_maybe_moves_1568_1583() {
     assert_eq!(line_state_at(&svg, "c2.r", 31), None, "c2.r's line runs past c2's move");
     assert_eq!(line_state_at(&svg, "g2.r", 56), None, "g2.r's line runs past g2's move");
     // (k is never used: rustc ends k.r's borrow where k is made, L39.)
-    for id in ["c2.r@L31:dot:static_die\"", "k.r@L39:dot:copy+static_die"] {
+    for id in ["c2.r@L31:dot:static_die\"", "k.r@L39:dot:static_borrow+static_die"] {
         assert!(svg.contains(&format!("data-rv-id=\"{}", id)), "copied_ref_field_end_1568: no element {}", id);
     }
     assert!(!svg.contains("data-rv-id=\"k.r@L42:"), "k.r's end is drawn below its column");
@@ -44225,7 +44353,7 @@ fn ordered_rows_keep_the_source_read_and_the_previous_field_value() {
     assert_drawn_sequence("rv3_issues/1747_holder_overwritten_if", "hold.r", "7",
         &["hold.r's immutable borrow ends", "hold.r immutably borrows a resource"]);
     assert_drawn_sequence("rv3_issues/1766_overwrite_sibling_field_same_row", "other", "6",
-        &["other's reference is copied", "other's immutable borrow ends"]);
+        &["the resource other points to is immutably borrowed by h.a", "other's immutable borrow ends"]);
     // The macro reads **b through the holder; return paths read x and
     // release its loan before its StorageDead, even across drawing lists.
     assert_drawn_sequence("advanced_deref3", "b", "12", &["println! borrows **b for formatting through an implicit shared reference", "b's mutable borrow ends"]);

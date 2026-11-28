@@ -49,6 +49,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 pub use schema::*;
 pub(crate) use rows::real_successor_blocks;
+pub(crate) use places::variant_pattern_move;
 pub(crate) use body::{loop_enters_pattern, reference_argument_source, staged_residual_drop, terminal_argument};
 
 pub(crate) fn is_vec_expansion(tcx: TyCtxt<'_>, expansion: rustc_span::hygiene::ExpnId) -> bool {

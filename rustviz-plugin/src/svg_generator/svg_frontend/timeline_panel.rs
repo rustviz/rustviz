@@ -3494,6 +3494,23 @@ fn render_dot(
             }
         }
         let rap = &visualization_data.timelines[hash].resource_access_point;
+        let id = event.get_id();
+        if layout.projected_copy_releases.contains(&id) && !rap.is_ref()
+            && matches!(event, Event::StaticReacquire { .. })
+        {
+            let table = &visualization_data.state_table;
+            if let Some((&function, &point)) = visualization_data.fn_source_lines.get(hash).zip(layout.segment_points.get(&id)) {
+                if let Some(cell) = table.segment_point_cell(function, rap.name(), point)
+                    .filter(|c| c.init == Init::Own && !c.may && c.lent.is_empty())
+                {
+                    // The stroke immediately after this dot is already
+                    // unrestricted. Keep the ownership clause on the dot.
+                    if !data.title.ends_with('.') { data.title.push('.'); }
+                    data.title.push(' ');
+                    data.title.push_str(&owner_value_title(rap, visualization_data, function, cell, None));
+                }
+            }
+        }
         let stacked = visualization_data.row_layout.stack_points.contains_key(&event.get_id());
         if matches!(event, Event::Acquire { from, .. }
             if matches!(from, ResourceTy::Anonymous) || from.extract_rap().is_some_and(|r| r.is_fn())) {
@@ -4750,7 +4767,7 @@ fn closure_reborrow_lend_title(event: &Event, visualization_data: &Visualization
     if !to.is_closure() {
         return None;
     }
-    let reborrow = visualization_data.external_events.iter().any(|(_, ev)| match ev {
+    let reborrow = all_external_events(visualization_data).into_iter().any(|(_, ev)| match ev {
         ExternalEvent::StaticBorrow { id: i, is_reborrow, .. }
         | ExternalEvent::MutableBorrow { id: i, is_reborrow, .. } => *i == id && *is_reborrow,
         _ => false,
@@ -10182,7 +10199,7 @@ fn render_branches(
 ) {
     if rap.is_fn() { return; }
     for (k, (_, ev)) in history.iter().enumerate() {
-        let Event::Branch { branch_history, split_point, merge_point, ty, fork_above, id, .. } = ev else { continue };
+        let Event::Branch { branch_history, split_point, merge_point, ty, fork_above, id, join, .. } = ev else { continue };
         // Maybe-initialized as the conditional starts (#244): where an
         // arm hasn't assigned s yet, s may or may not hold a value.
         let entry_init = init_after(maybe_init.then_some(InitJoin::Maybe { moved: false }), &history[..k]);
@@ -10293,6 +10310,20 @@ fn render_branches(
                     .is_some_and(|&i| dots.dots[i].events.contains(&rv_attrs::MOVE))
             };
             let explain_boundary = |seg: &mut BranchSeg, joining| {
+                let compact_owner_join = joining && !rap.is_ref() && !rap.is_closure()
+                    && matches!(seg.state, State::FullPrivilege { s: LineState::Gray })
+                    && rv_attrs::line_of(*split_point, &visualization_data.row_lines)
+                        .is_some_and(|line| rv_attrs::line_of(*merge_point, &visualization_data.row_lines) == Some(line));
+                if compact_owner_join {
+                    if let Some((&function, source)) = visualization_data.fn_source_lines.get(hash).zip(branch.source) {
+                        let cell = visualization_data.state_table.arm_boundary_cell(function, rap.name(), source, true)
+                            .or_else(|| join.as_ref().map(|j| &j.cell));
+                        if let Some(cell) = cell.filter(|c| c.init == Init::Own && !c.may) {
+                            seg.title.push(' ');
+                            seg.title.push_str(&owner_value_title(rap, visualization_data, function, cell, None));
+                        }
+                    }
+                }
                 let gray_join = joining && rap.is_mutref() && matches!(seg.state, State::FullPrivilege { s: LineState::Gray }
                     | State::PartialPrivilege { s: LineState::Gray });
                 if rap.is_ref() && (!state_is_dashed(&seg.state) || gray_join) {
@@ -11306,13 +11337,27 @@ fn leg_table_pieces(
                 let owns_row = source.and_then(|source| table.arm_owns_row(function, source, src)).unwrap_or(!short_circuit);
                 (owns_row && on_arm).then(|| table.cell(function, rap.name(), src, floor)).flatten()
             };
+            // A shared source row or a reconverging arm can lack a
+            // row snapshot of its own. After a release on this leg,
+            // prefer its actual MIR edge to the arm's entry state.
+            let after_release = || {
+                use crate::facts::schema::SegmentPoint;
+                history.iter().rev().filter(|(at, _)| *at == row).find_map(|(_, event)| {
+                    if !matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
+                        return None;
+                    }
+                    let &point @ SegmentPoint::Edge { .. } =
+                        visualization_data.row_layout.segment_points.get(&event.get_id())? else { return None };
+                    table.segment_point_cell(function, rap.name(), point).cloned()
+                })
+            };
             let stacked = rl.get(row + 1).is_some_and(Option::is_none);
             let cell = if stacked {
                 segment_interval_cell(rap, visualization_data, row, history)
                     .or(one_line)
                     .or_else(|| (!on_arm || history.is_empty()).then(boundary).flatten())
             } else {
-                one_line.or_else(own_row).or_else(|| {
+                one_line.or_else(own_row).or_else(after_release).or_else(|| {
                     // A call in this arm can share a source row with
                     // another arm or fork. Above its release dot, the
                     // call's own input still restricts the reference.

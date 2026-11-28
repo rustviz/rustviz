@@ -6449,6 +6449,7 @@ fn cond_move_parts(my_name: &String, to: &[String], how: &ChainFailHow, cond: &s
     }
     let name = match how {
         ChainFailHow::Out(place) => styled_name_html(place),
+        ChainFailHow::Payload(place) => place.clone(),
         _ => styled_name_html(my_name),
     };
     // A call of an FnOnce closure moves it into the call (#579).

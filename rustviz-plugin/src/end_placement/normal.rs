@@ -1,7 +1,7 @@
 //! Project a normal borrow boundary onto the leg containing its MIR edge.
 use super::{branch_at, endpoints, identify_end, insert, remove_except_reserved, templates_in, Path, Site};
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::{EndPlace, Ev, Fact};
+use crate::facts::{DropRoute, EndPlace, Ev, Fact};
 use crate::svg_generator::data::{BranchType, ExternalEvent, ResourceTy};
 use crate::svg_generator::hover_messages::styled_name_html;
 use rustc_middle::mir::{Local, Location, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
@@ -166,13 +166,25 @@ impl ExprVisitor<'_, '_> {
     let mut placed = BTreeSet::new();
     let mut calls = BTreeSet::new();
     let mut put = Vec::new();
+    let mut split_fields = BTreeSet::new();
+    let mut split_boundaries = BTreeMap::new();
     'slots: for (line, template, origin) in &slots {
       if !origin.is_empty()
         || matches!(template, ExternalEvent::StaticDie { exhaustion, .. } | ExternalEvent::MutableDie { exhaustion, .. } if !exhaustion.is_empty())
       {
         continue;
       }
-      let (ResourceTy::Value(holder), to) = endpoints(template) else { continue };
+      let (from, to) = endpoints(template);
+      let field_releases = match from {
+        ResourceTy::Index(..) if self.row_layout.lender_only_field_releases.contains(&template.get_id()) =>
+          self.drawn_references.ends.get(&template.get_id()),
+        _ => None,
+      };
+      let holder = match from {
+        ResourceTy::Value(holder) => holder,
+        ResourceTy::Index(holder, ..) if field_releases.is_some() => holder,
+        _ => continue,
+      };
       if to.extract_rap().is_some_and(|l| l.is_fn()) {
         continue;
       }
@@ -186,6 +198,7 @@ impl ExprVisitor<'_, '_> {
           || (!holder.is_member() && holder.owner_local() == Some(local))
       };
       let mut sites = BTreeMap::<(Site, bool), &Ev>::new();
+      let mut exit_sites = BTreeMap::new();
       let mut fieldless_edges = Vec::new();
       let mut vacant_lenders = BTreeSet::new();
       let mut qualified = BTreeMap::new();
@@ -200,7 +213,11 @@ impl ExprVisitor<'_, '_> {
           Fact::HoldEnd { loan, to_line, .. } => (loan, to_line, true),
           _ => continue,
         };
-        if id != loan || e.drop_route != crate::facts::DropRoute::Normal {
+        if id != loan || e.drop_route != DropRoute::Normal && field_releases.is_none() {
+          continue;
+        }
+        if field_releases.is_some_and(|ends| hold || !ends.iter().any(|end|
+          end.fact.occurrence == e.occurrence && end.fact.drop_route == e.drop_route)) {
           continue;
         }
         let caller = matches!(to, ResourceTy::Caller) && e.caller_slot.as_ref().is_some_and(&belongs);
@@ -211,6 +228,9 @@ impl ExprVisitor<'_, '_> {
           continue;
         }
         let (mut s, entry) = self.normal_fork_site(facts, &switches, row, e, next);
+        if e.drop_route != DropRoute::Normal && s.path.is_empty() {
+          continue;
+        }
         if let Some(&(branch, a)) = s.path.last() {
           let (_, ExternalEvent::Branch { branches, branch_type, .. }) =
             branch_at(self.preprocessed_events, branch, &mut Vec::new()).unwrap()
@@ -236,7 +256,7 @@ impl ExprVisitor<'_, '_> {
             // The selected successor belongs to a decision with no leg in this drawing.
             continue;
           }
-          if entry {
+          if entry && e.drop_route == DropRoute::Normal {
             if let Some(cases) = branches[a].source.and_then(|arm| self.fork_end_cases(arm, loan)) {
               qualified.insert((branch, a), cases);
             }
@@ -267,7 +287,9 @@ impl ExprVisitor<'_, '_> {
               }
               continue;
             }
-            s.row = if !e.continuing_places.is_empty() { row } else { branch_type.get_start_end(a).0 };
+            if !caller {
+              s.row = if !e.continuing_places.is_empty() { row } else { branch_type.get_start_end(a).0 };
+            }
             s.before = branches[a].e_data.iter().find(|(l, _)| *l >= s.row).map(|(_, e)| e.get_id());
           }
         }
@@ -282,7 +304,13 @@ impl ExprVisitor<'_, '_> {
         {
           continue;
         }
-        if sites.insert((s, hold), e).is_some_and(|other| other.occurrence != e.occurrence) {
+        if e.drop_route != DropRoute::Normal {
+          // An exit-only release cannot establish or invalidate coverage
+          // of the normal arms. Draw it only at its own located boundary.
+          exit_sites.entry((s, hold)).and_modify(|point: &mut Option<&Ev>| {
+            if point.is_some_and(|old| old.occurrence != e.occurrence) { *point = None; }
+          }).or_insert(Some(e));
+        } else if sites.insert((s, hold), e).is_some_and(|other| other.occurrence != e.occurrence) {
           continue 'slots;
         }
       }
@@ -345,7 +373,39 @@ impl ExprVisitor<'_, '_> {
         .filter(|e| e.drop_route == crate::facts::DropRoute::Normal && matches!(e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
         .all(|e| sites.iter().any(|((_, hold), end)| !hold && end.occurrence == e.occurrence)
           || represented.values().any(|end| end.occurrence == e.occurrence));
-      if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork {
+      let covers_releases = || events()
+        .filter(|e| e.drop_route == crate::facts::DropRoute::Normal && matches!(e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
+        .all(|e| sites.values().any(|end| end.occurrence == e.occurrence));
+      // A nested fork can end an incoming caller slot after a direct
+      // reborrow for a call. No separate holder for that reborrow has
+      // to be drawn to locate the caller's end.
+      let caller_fork = matches!(to, ResourceTy::Caller) && sites.keys().any(|(site, _)| site.path.len() > 1)
+        && sites.iter().all(|((site, hold), e)| {
+          !hold && !site.path.is_empty() && e.caller_slot.as_ref().is_some_and(&belongs)
+        }) && covers_releases();
+      let field_fork = sites.len() > 1 && sites.keys().any(|(site, _)| !site.path.is_empty())
+        && field_releases.is_some_and(|ends| ends.iter().filter(|end| end.fact.drop_route == DropRoute::Normal)
+          .all(|end| sites.values().any(|edge| edge.occurrence == end.fact.occurrence)));
+      // The loan ends on the edge that makes a subsequent move legal.
+      // A use on a different leg cannot keep this lender borrowed into
+      // the arm that moves it.
+      let body = &self.bwf.body;
+      let issued = self.bwf.borrow_set.location_map().get_index(loan).and_then(|(_, data)| data.borrowed_place().as_local());
+      let before_move = sites.len() > 1 && issued.is_some() && issued == to.extract_rap().and_then(|rap| rap.owner_local())
+        && sites.values().any(|end| {
+          let Some(next) = end.occurrence.successor else { return false };
+          if facts.entered(end.location, Some(next)).is_none() { return false; }
+          let blocks = &body.basic_blocks;
+          let dom = blocks.dominators();
+          // A FalseEdge can target this arm for borrow checking. Only
+          // executable predecessors can reach the move in the drawing.
+          let forced = blocks.predecessors()[next.block].iter().all(|&pred| pred == end.location.block
+            || !crate::facts::real_successor_blocks(body, pred).contains(&next.block)
+            || dom.dominates(next.block, pred));
+          forced && events().any(|event| event.place_local == issued && matches!(event.fact, Fact::Move { .. })
+            && next.dominates(event.location, dom))
+        }) && covers_releases();
+      if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork && !before_move {
         continue;
       }
       if let Some(sibling_calls) = sibling_calls {
@@ -376,6 +436,11 @@ impl ExprVisitor<'_, '_> {
       let original = template.get_id();
       removed.insert(original);
       let mut dests: Vec<_> = sites.into_iter().collect();
+      if field_fork {
+        split_fields.insert(original);
+        self.row_layout.lender_only_field_releases.remove(&original);
+        dests.extend(exit_sites.into_iter().filter_map(|(site, edge)| Some((site, edge?))));
+      }
       // Retain the original reservation when this arrow still occupies its row.
       dests.sort_by_key(|((s, _), _)| s.row != *line);
       let mut first = true;
@@ -478,6 +543,24 @@ impl ExprVisitor<'_, '_> {
           }
         }
         self.row_layout.record_arm_point(e.get_id(), edge);
+        if field_fork {
+          if let Some(boundary) = field_releases.and_then(|ends| ends.iter().find(|end|
+            end.fact.occurrence == edge.occurrence && end.fact.drop_route == edge.drop_route)) {
+            split_boundaries.insert(e.get_id(), vec![*boundary]);
+            // On a sibling path the original reference can still be
+            // in the field. Give its holder a dot only on those edges.
+            if facts.direct_releases.contains_key(&boundary.key()) {
+              if let ExternalEvent::StaticDie { from, .. } | ExternalEvent::MutableDie { from, .. } = &mut e {
+                *from = ResourceTy::Value(holder.clone());
+              }
+            } else {
+              self.row_layout.lender_only_field_releases.insert(e.get_id());
+            }
+            if let Some(title) = self.edge_release_title(facts, &e, &[*boundary]) {
+              self.row_layout.joined_end_titles.insert(e.get_id(), title);
+            }
+          }
+        }
         // The write can already occupy stacked rows of its own. The end
         // follows those effects, so it cannot keep the template's earlier
         // arrow reservation on that source line.
@@ -519,6 +602,8 @@ impl ExprVisitor<'_, '_> {
     }
     self.name_fork_call_ends(&calls);
     self.row_layout.fieldless_lenders.extend(fieldless_lenders);
+    self.drawn_references.ends.retain(|id, _| !split_fields.contains(id));
+    self.drawn_references.ends.extend(split_boundaries);
     remove_except_reserved(self.preprocessed_events, self.event_line_map, &removed, &reserved);
     for (s, e, stack) in put {
       insert(self.preprocessed_events, self.event_line_map, &s.path, s.before, (s.row, e), stack);

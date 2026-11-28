@@ -8429,7 +8429,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut points = BTreeSet::from([SegmentPoint::Before(Location::START)]);
     for row in &out_rows {
         let effects: Vec<_> = row.facts.iter().filter(|e| e.drop_route == DropRoute::Normal).collect();
-        if !effects.first().is_some_and(|first| effects.iter().any(|e| e.location != first.location)) {
+        // A transfer and a release on its outgoing edge are distinct
+        // drawing boundaries even when they share one MIR instruction.
+        let transfer_releases = effects.iter().any(|e| matches!(e.fact, Fact::Copy { .. } | Fact::Move { .. }))
+            && effects.iter().any(|e| matches!(e.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }));
+        if !transfer_releases && !effects.first().is_some_and(|first| effects.iter().any(|e| e.location != first.location)) {
             continue;
         }
         for event in effects {
@@ -8486,24 +8490,31 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let has_repoints = out_rows.iter().flat_map(|r| &r.facts).any(|e| matches!(e.fact, Fact::Repoint { .. }));
     let mut direct_releases = BTreeMap::new();
     if let Some(t) = table.filter(|_| has_repoints) {
-        let slots: BTreeSet<_> = out_rows.iter().flat_map(|r| &r.facts).filter_map(|e| {
+        let slots: BTreeMap<_, _> = out_rows.iter().flat_map(|r| &r.facts).filter_map(|e| {
             if !matches!(e.fact, Fact::Repoint { .. }) { return None; }
             let StatementKind::Assign(write) = &body[e.location.block].statements[e.location.statement_index].kind else { return None };
-            write.0.as_local()
+            let slot = tcx.erase_and_anonymize_regions(write.0);
+            Some((EndPlace::new(tcx, slot, String::new()), slot))
         }).collect();
         for end in out_rows.iter().flat_map(|r| &r.facts) {
             let Fact::BorrowEnd { loan, .. } = end.fact else { continue };
             let [p] = end.end_places.as_slice() else { continue };
-            let holder = Local::from_usize(p.local);
-            if !p.projection.is_empty() || !slots.contains(&holder) { continue; }
+            let mut slot = p.clone();
+            slot.name.clear();
+            let Some(&holder) = slots.get(&slot) else { continue };
             let at = end.occurrence.at;
             // An unused reference can end at the exit of the very store
             // that installs it. At a call the holder supplied its operand.
             let before = if body[at.block].statements.get(at.statement_index).is_some_and(|stmt|
-                matches!(&stmt.kind, StatementKind::Assign(write) if write.0.as_local() == Some(holder))) {
+                matches!(&stmt.kind, StatementKind::Assign(write) if tcx.erase_and_anonymize_regions(write.0) == holder)) {
                 at.successor_within_block()
             } else { at };
-            if stores.direct_borrow(before, holder.into()).is_some_and(|issue| taken_at(loan) == Some(issue)) {
+            let direct_loan = if holder.projection.is_empty() {
+                stores.direct_borrow(before, holder).is_some_and(|issue| taken_at(loan) == Some(issue))
+            } else {
+                direct.before(before, holder).definite_loan() == Some(loan)
+            };
+            if direct_loan {
                 let key = (loan, end.occurrence);
                 direct_releases.insert(key, usable_after_release.contains(&key));
             }
