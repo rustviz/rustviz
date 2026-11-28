@@ -1716,7 +1716,14 @@ fn render_branch_dots(
         } else if visualization_data.row_layout.ended_at_fork.contains(&(event.get_id(), *hash)) {
             Some(hover_messages::state_ref_borrow_ended(&is.real_name()))
         } else if item_stopped_in_every_arm {
-            Some(iterator_item_stop_title(rap, "on any branch above"))
+            let mut title = iterator_item_stop_title(rap, "on any branch above");
+            if join.is_some_and(|j| j.shared_ref_unchanged.is_some()) {
+                title.push_str("&lt;br&gt;");
+                title.push_str(&hover_messages::event_dot_branch_merge_unchanged(rap.name()));
+                title.push_str("&lt;br&gt;");
+                title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
+            }
+            Some(title)
         } else if borrow_ended_in_every_arm {
             let mut title = hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name());
             if rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
@@ -1736,6 +1743,10 @@ fn render_branch_dots(
             Some(title)
         } else if ended_before() {
             Some(hover_messages::event_dot_branch_merge_borrow_ended_before(&is.real_name()))
+        } else if item_stopped_before && join.is_some_and(|j| j.shared_ref_unchanged.is_some()) {
+            let moved = hover_messages::event_dot_branch_merge_unchanged(rap.name());
+            let reference = hover_messages::event_dot_unchanged_shared_reference(rap.name());
+            Some(format!("{moved}&lt;br&gt;{reference}"))
         } else if rap.is_ref() && init.is_some() && !mixed_moved {
             join_has_line.then(hover_messages::event_dot_branch_merge_conditional_ends)
         } else if !staged && join.is_some_and(|j| j.cell.init == Init::Maybe
@@ -3843,7 +3854,9 @@ fn iterator_item_stopped(history: &[(usize, Event)], layout: &crate::event_order
 fn iterator_item_stop_title(rap: &ResourceAccessPoint, path: &str) -> String {
     let name = styled_name_html(rap.name());
     let mut title = format!("{name} has no further use of this reference {path}. The iterator still keeps the collection borrowed.");
-    if !rap.is_mutref() {
+    if rap.is_mutref() {
+        title.push_str(&format!(" {name} holds a mutable reference, which allows reading and writing its referent while in use."));
+    } else {
         title.push_str(&format!(" {name} holds a shared reference, which allows reading its referent while in use."));
     }
     title
