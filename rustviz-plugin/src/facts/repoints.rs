@@ -370,6 +370,19 @@ impl<'a, 'tcx> IncomingStores<'a, 'tcx> {
                                 None
                             }
                         }
+                        TerminatorKind::Call { ref func, ref args, .. } if exposed
+                            && matches!(slot.projection.as_slice(), [ProjectionElem::Field(..)])
+                            && body.local_decls[slot.local].ty.is_closure()
+                            && func.const_fn_def().is_some_and(|(def, _)| tcx.trait_of_assoc(def) == tcx.lang_items().fn_mut_trait())
+                            && args.first().and_then(|arg| arg.node.place())
+                                .and_then(|arg| super::call_wording::operand_borrow(body, at, arg))
+                                .is_some_and(|(_, place)| place.as_local() == Some(slot.local)) =>
+                        {
+                            // A closure's own call can change the referent
+                            // of a captured borrow, but cannot replace the
+                            // compiler-generated reference in its environment.
+                            None
+                        }
                         TerminatorKind::Goto { .. } | TerminatorKind::SwitchInt { .. }
                         | TerminatorKind::FalseEdge { .. } | TerminatorKind::FalseUnwind { .. }
                         | TerminatorKind::Assert { .. } => None,

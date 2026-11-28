@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashSet};
 pub(super) struct HolderPath<'a, 'tcx> {
     pub tcx: TyCtxt<'tcx>,
     pub borrowed_slots: BTreeSet<rustc_middle::mir::Local>,
+    pub writable_slots: BTreeSet<rustc_middle::mir::Local>,
     pub runs: &'a BTreeSet<rustc_middle::mir::BasicBlock>,
     pub body: &'a Body<'tcx>,
 }
@@ -24,6 +25,8 @@ pub(super) struct Trace {
     /// The reaching value comes from the loan's actual borrow instruction
     /// through copies, moves or a reborrow of the same referent.
     pub exact: bool,
+    /// A copy, move or projected reborrow keeps the issuing borrow live.
+    pub retains_issue: bool,
 }
 
 impl<'tcx> HolderPath<'_, 'tcx> {
@@ -91,6 +94,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
         carries: &impl Fn(Place<'tcx>, Location) -> bool,
     ) -> Trace {
         let mut direct = true;
+        let mut retains_issue = true;
         let mut issued_here = false;
         let mut path = Vec::new();
         let mut cursor = (point, place);
@@ -100,6 +104,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
             // An indirect write could replace an address-taken slot without
             // assigning its local. Its origin still gives possible lenders.
             direct &= slot.projection.is_empty() && !self.borrowed_slots.contains(&slot.local);
+            retains_issue &= !self.writable_slots.contains(&slot.local);
             let name = named(slot);
             let mut definition = None;
 
@@ -132,6 +137,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
                             }
                             definition = Some(term);
                             direct = false;
+                            retains_issue = false;
                             // A result may keep the arguments' loans. Attribute
                             // it only when a single argument carried this loan.
                             break unique(args.iter().filter_map(|a| a.node.place()).filter(|p| carries(*p, term)))
@@ -161,6 +167,8 @@ impl<'tcx> HolderPath<'_, 'tcx> {
                         }
                         direct &= matches!(&pair.1, Rvalue::Use(_))
                             || matches!(&pair.1, Rvalue::Ref(_, _, place) if place.projection.as_slice() == [ProjectionElem::Deref]);
+                        retains_issue &= matches!(&pair.1, Rvalue::Use(_))
+                            || matches!(&pair.1, Rvalue::Ref(_, _, place) if rest.is_empty() && place.is_indirect());
                         break self.source(&pair.1, rest, |p| carries(p, at)).filter(|p| carries(*p, at)).map(|p| (at, p));
                     }
                     _ => {}
@@ -176,7 +184,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
             let Some(source) = source else { break };
             cursor = source;
         }
-        Trace { steps: path, exact: direct && issued_here }
+        Trace { steps: path, exact: direct && issued_here, retains_issue: retains_issue && issued_here }
     }
 
     /// The value tested by an enum switch. Its payload can still carry a

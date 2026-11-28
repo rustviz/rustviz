@@ -2198,6 +2198,12 @@ pub struct RowLayout {
     /// Projected moves into `?` whose residual edge drops the remaining Box.
     pub(crate) try_box_drops: BTreeSet<usize>,
     pub(crate) call_store_notes: BTreeMap<usize, String>,
+    pub(crate) reference_arguments: BTreeMap<usize, crate::facts::call_wording::ReferenceArgument>,
+    pub(crate) mem_transfers: BTreeMap<usize, String>,
+    pub(crate) checked_index_stores: BTreeSet<usize>,
+    /// A proved holder, or a possibly different reaching value of a
+    /// holder that previously carried the loan.
+    pub(crate) named_loan_ends: BTreeMap<usize, bool>,
     pub(crate) argument_results: BTreeSet<usize>,
     pub(crate) transfer_stack: BTreeSet<usize>,
     transfer_order: BTreeSet<(usize, usize)>,
@@ -2350,6 +2356,10 @@ impl RowLayout {
         self.returned_call_titles.append(&mut other.returned_call_titles);
         self.try_box_drops.append(&mut other.try_box_drops);
         self.call_store_notes.append(&mut other.call_store_notes);
+        self.reference_arguments.append(&mut other.reference_arguments);
+        self.mem_transfers.append(&mut other.mem_transfers);
+        self.checked_index_stores.append(&mut other.checked_index_stores);
+        self.named_loan_ends.append(&mut other.named_loan_ends);
         self.argument_results.append(&mut other.argument_results);
         self.transfer_stack.append(&mut other.transfer_stack);
         self.transfer_order.append(&mut other.transfer_order);
@@ -2558,6 +2568,7 @@ mod tests {
                 transfer_paths: Vec::new(),
                 end_places: Vec::new(),
                 exact_end_places: Vec::new(),
+                wording_end_places: Vec::new(),
                 lender_writable: false,
                 continuing_places: Vec::new(),
                 fieldless_operand: None,

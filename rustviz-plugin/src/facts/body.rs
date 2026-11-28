@@ -1724,14 +1724,14 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
 
 /// A None constructor stored directly, or staged immediately before the
 /// old value's Drop terminator and installed on its normal return edge.
-fn assigned_none<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, lhs: Place<'tcx>, rv: &Rvalue<'tcx>) -> bool {
+pub(super) fn assigned_none<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, lhs: Place<'tcx>, rv: &Rvalue<'tcx>) -> bool {
     let none = |rv: &Rvalue<'tcx>| matches!(rv, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Adt(def, variant, ..)
         if tcx.is_lang_item(tcx.adt_def(def).variant(variant).def_id, rustc_hir::LangItem::OptionNone)));
     if none(rv) { return true; }
@@ -2369,6 +2369,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut wording_init = repeated_comparisons.then(|| {
         MaybeInitializedPlaces::new(tcx, wording_body, &rt_md).iterate_to_fixpoint(tcx, wording_body, None)
             .into_results_cursor(wording_body)
+    });
+    let mut scope_wording = repeated_arguments.then(|| Flow {
+        unwind_from: None,
+        body: wording_body,
+        md: &rt_md,
+        init: MaybeInitializedPlaces::new(tcx, wording_body, &rt_md).exclude_inactive_in_otherwise()
+            .iterate_to_fixpoint(tcx, wording_body, None).into_results_cursor(wording_body),
+        uninit: MaybeUninitializedPlaces::new(tcx, wording_body, &rt_md).mark_inactive_variants_as_uninit()
+            .include_inactive_in_otherwise().iterate_to_fixpoint(tcx, wording_body, None).into_results_cursor(wording_body),
+        ever: EverInitializedPlaces::new(wording_body, &rt_md).iterate_to_fixpoint(tcx, wording_body, None).into_results_cursor(wording_body),
     });
     let rt_unassigned_entry = maybe_unassigned_entry(&rt_body, &rt_md);
     let mut rt = Flow {
@@ -3072,6 +3082,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             line: cx.row_of(*loc),
             col: cx.rows.col.get(loc).copied().unwrap_or(0),
             lender,
+            box_payload: bp.iter_projections().last().is_some_and(|(base, step)|
+                step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box()),
             projected: cx.names.projected(tcx, body, bp),
             payload: cx.names.payload(tcx, body, bp),
             temp_borrow: bp.as_local().filter(|_| source == "temporary")
@@ -3149,6 +3161,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             line,
             col,
             lender: u.lender.clone(),
+            box_payload: u.place.is_some_and(|p| p.iter_projections().last().is_some_and(|(base, step)|
+                step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box())),
             temp_fields: None, temp_borrow: None,
             projected: u.place.and_then(|p| cx.names.projected(tcx, body, p)),
             payload: u.place.and_then(|p| cx.names.payload(tcx, body, p)),
@@ -3485,12 +3499,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             untracked.get(loan - base).and_then(|u| u.at)
         }
     };
+    let addressed = super::repoints::addressed_slots(tcx, body);
     let source_slots = super::holder_path::HolderPath {
         tcx, body, runs: &runs,
         borrowed_slots: rustc_mir_dataflow::impls::borrowed_locals(body).iter().collect(),
+        writable_slots: addressed.iter().map(|p| p.local).collect(),
     };
     let mut stores = {
-        let addressed = super::repoints::addressed_slots(tcx, body);
         let mut preds: BTreeMap<Location, Vec<Location>> = BTreeMap::new();
         for &loc in cx.rows.row.keys().filter(|l| executes_at(l.block)) {
             for next in executed_successors(loc) { preds.entry(next).or_default().push(loc); }
@@ -3884,12 +3899,22 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for (bb, data) in body.basic_blocks.iter_enumerated() {
             if !runs.contains(&bb) { continue; }
             let term = data.terminator();
-            let TerminatorKind::Call { args, destination, target: Some(return_to), .. } = &term.kind else { continue };
+            let TerminatorKind::Call { func, args, destination, target: Some(return_to), .. } = &term.kind else { continue };
             let loc = Location { block: bb, statement_index: data.statements.len() };
             let successor = Location { block: *return_to, statement_index: 0 };
             let before = t.start_index(loc);
             let after = t.start_index(successor);
             let dest_ty = decl_place_ty(tcx, body, *destination);
+            if dest_ty.is_ref() && func.const_fn_def().is_some_and(|(def, _)| tcx.is_diagnostic_item(rustc_span::Symbol::intern("mem_replace"), def)) {
+                let prior = args.first().and_then(|arg| arg.node.place())
+                    .and_then(|arg| super::call_stores::swap_slot(&stores, &source_slots, loc, tcx.mk_place_deref(arg)))
+                    .and_then(|slot| direct.before(loc, slot).definite_loan())
+                    .and_then(|loan| bwf.borrow_set.location_map().get_index(loan))
+                    .map(|(_, borrow)| borrow.borrowed_place());
+                if let Some(call) = call_relationships.calls.iter_mut().find(|call| call.location == loc) {
+                    call.return_lender = prior.and_then(|place| Some(EndPlace::new(tcx, place, cx.name(place)?)));
+                }
+            }
             let returned = held_by_place(*destination, after);
             let stored = if cx.name(*destination).is_some() {
                 Some((*destination, loc))
@@ -4201,6 +4226,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut places = BTreeSet::new();
         let mut transfers = BTreeSet::new();
         let mut exact = BTreeSet::new();
+        let mut retained = BTreeSet::new();
         if let Some(t) = table {
             let issued = if bi.index() < base {
                 bwf.borrow_set.location_map().get_index(bi.index()).map(|(at, _)| *at)
@@ -4227,6 +4253,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let mut record = |trace: super::holder_path::Trace| {
                 let mut path = trace.steps;
                 if let Some(last) = path.first().filter(|_| trace.exact) { exact.insert(last.place.clone()); }
+                if let Some(last) = path.first().filter(|_| trace.retains_issue) { retained.insert(last.place.clone()); }
                 if let Some(last) = path.first() { places.insert(last.place.clone()); }
                 if path.len() > 1 {
                     path.reverse();
@@ -4266,7 +4293,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
-        (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot, exact.into_iter().collect())
+        (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot, exact.into_iter().collect(), retained)
     };
     // Direct holders and projected origins are now known. Resolve each
     // edge at its MIR location, including call argument temporaries.
@@ -4307,7 +4334,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
-        let (mut places, paths, caller_slot, exact) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
+        let (mut places, paths, caller_slot, exact, retained) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
         if places.is_empty() && unused.contains(loan) {
             if let Some(param) = untracked[*loan - base].param {
                 places.push(EndPlace::new(tcx, Place::from(param), cx.names.locals[&param].clone()));
@@ -4341,7 +4368,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         if let Some(inputs) = drop_inputs.get(&at) {
             for &(source, field) in inputs {
-                let (fields, _, _, _) = end_provenance(&mut flow, source, BorrowIndex::from_usize(*loan), li, Some(field));
+                let (fields, ..) = end_provenance(&mut flow, source, BorrowIndex::from_usize(*loan), li, Some(field));
                 explicit_drop_ends.entry((at, *loan)).or_default().extend(fields);
             }
         }
@@ -4351,6 +4378,37 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 Some(EndPlace::new(tcx, place, cx.name(place)?)));
         }
         ev.exact_end_places = exact;
+        if li.runs && executes_at(at.block) && ev.drop_route != DropRoute::Unwind {
+            let borrowed = bwf.borrow_set.location_map().get_index(*loan).map(|(_, data)| data.borrowed_place());
+            ev.wording_end_places = columns.iter().chain(&synth).filter_map(|(_, p, name)| {
+                let named = places.iter().any(|slot| slot.matches(tcx, *p));
+                if !named && !holder_places.get(loan).is_some_and(|slots| slots.iter().any(|(slot, _)|
+                    same_place(*slot, *p))) { return None; }
+                let proves = match decl_place_ty(tcx, body, *p).kind() {
+                    TyKind::Ref(..) => {
+                        let origins = direct.before(at, *p);
+                        retained.iter().any(|slot| slot.matches(tcx, *p))
+                            || origins.definite_loan() == Some(*loan) || (|| {
+                            let (next, slot) = origins.definite_call()?;
+                            let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
+                            let call = call_relationships.call(body.terminator_loc(*block))?;
+                            let lender = call.return_lender.as_ref()?;
+                            let t = table?;
+                            Some(lender.matches(tcx, borrowed?) && held_by_place(slot, t.start_index(next)).contains(loan))
+                        })() == Some(true)
+                    }
+                    TyKind::Closure(def, args) if named => call_relationships.captures.iter().any(|capture| {
+                        if capture.closure != *def || capture.issue != li.issue || li.issue.is_none() { return false; }
+                        let field = rustc_abi::FieldIdx::from_usize(capture.field);
+                        let ty = args.as_closure().upvar_tys()[capture.field];
+                        let slot = tcx.mk_place_field(*p, field, ty);
+                        direct.before(at, slot).definite_loan() == Some(*loan)
+                    }),
+                    _ => false,
+                };
+                proves.then(|| EndPlace::new(tcx, *p, name.clone()))
+            }).collect();
+        }
         if let Some((local, successor)) = bwf.borrow_set.location_map().get_index(*loan)
             .and_then(|(_, data)| data.borrowed_place().as_local()).zip(ev.occurrence.successor)
         {
@@ -4458,7 +4516,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let to_col = cx.rows.col.get(&s).copied().unwrap_or(0);
                         let mut f = cx.ev(loc, Fact::HoldEnd { loan: l.loan, holder: h.clone(), to_line, to_col });
                         f.1.occurrence.successor = Some(s);
-                        let (_, paths, _, _) = end_provenance(&mut flow, loc, bi, l, Some(hp));
+                        let (_, paths, ..) = end_provenance(&mut flow, loc, bi, l, Some(hp));
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
                         if executable.contains(&s) {
                             for &slot in &slots {
@@ -4865,8 +4923,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // their own. A lost field and all its descendants count only once.
     let rt_doms = rt_body.basic_blocks.dominators();
     let tested_flags = std::cell::OnceCell::new();
+    let box_has_allocation = |ty: rustc_middle::ty::Ty<'tcx>| ty.boxed_ty().is_some_and(|ty| {
+        let ty = tcx.erase_and_anonymize_regions(ty);
+        tcx.layout_of(typing_env.as_query_input(ty)).is_ok_and(|layout| layout.size.bytes() != 0)
+    });
+    let guarded_places = |loc| tested_flags.get_or_init(|| tested_drop_flags(tcx, body)).get(&loc);
     let tests_flag = |loc: Location, place: Place<'tcx>| {
-        tested_flags.get_or_init(|| tested_drop_flags(tcx, body)).get(&loc).is_some_and(|guarded| {
+        guarded_places(loc).is_some_and(|guarded| {
             matches!(body[loc.block].terminator().kind, TerminatorKind::Drop { place: root, .. } if same_place(root, place))
                 || guarded.iter().any(|&p| place_under(p, place) || place_under(place, p))
         })
@@ -5474,12 +5537,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
                         || target.is_some() && !closure_has_no_return(tcx, func))),
                 partial: parts.iter().position(|(l, col, _)| *l == local && col == name).map(|i| parts.swap_remove(i).2),
-                array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false,
+                array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, guard_skipped: false,
                 field_order: place.projection.iter().filter_map(|e| match e {
                     ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
                 }).collect(),
                 moved: false, unassigned: false, has_value: state.may_init,
                 box_contents_need_drop: place.ty(&body.local_decls, tcx).ty.boxed_ty().map(|ty| ty_info(ty).1),
+                box_has_allocation: box_has_allocation(place.ty(&body.local_decls, tcx).ty),
                 payload_moved: exact && state.may_init && state.payload_moved, payload_maybe: exact && state.may_init && state.payload_maybe,
             };
             if needs_drop && !storage {
@@ -5492,7 +5556,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         _ => ScopeDrop::Empty,
                     }
                 };
-                end.flag = tests_flag(loc, *place);
                 let ty = place.ty(&body.local_decls, tcx).ty;
                 if exact && state.may_init && !state.may_uninit {
                     if matches!(ty.kind(), TyKind::Array(..)) && drop_how(&state) == "drops_rest" {
@@ -5519,6 +5582,28 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         end.partial = None;
                     }
                 }
+                if end.effect == ScopeDrop::Conditional && rt.unwind_from.is_none() {
+                    if let Some(wording) = scope_wording.as_mut().filter(|f| sites.iter().all(|at|
+                        f.body.basic_blocks.dominators().is_reachable(at.block))) {
+                        match rest_how(wording, sites, after, path) {
+                            "nothing_to_drop" if site.is_some() && !wording.state(sites, after, path).may_init => {
+                                end.effect = ScopeDrop::Empty;
+                                end.has_value = false;
+                                end.guard_skipped = true;
+                            }
+                            "drops" => {
+                                end.effect = ScopeDrop::Whole;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                // A compiler-emitted test can execute even when the
+                // incoming edge always supplies the same value. An empty
+                // enum can bypass a flag for its payload entirely.
+                end.flag = !end.guard_skipped && tests_flag(loc, *place)
+                    && (end.effect != ScopeDrop::Empty || !end.has_value && site.is_some()
+                        && guarded_places(loc).is_some_and(|guarded| guarded.iter().any(|&p| same_place(p, *place))));
                 if state.may_uninit {
                     for &at in sites {
                         end.moved |= may_after(&rt_moved_entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), at, after).contains(&path);
@@ -5602,6 +5687,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     [at] => Some(*at),
                     _ => None,
                 });
+                let previous_option = drop_at.and_then(|at| {
+                    let mut sites = runtime_locations(at).map(|site|
+                        super::runtime::previous_option(tcx, &rt_body, site, *lhs, &executes, &rt_md));
+                    let first = sites.next()??;
+                    sites.all(|option| option == Some(first)).then_some(first)
+                });
                 let replacing = drop_at.and_then(|at| {
                     let sites: Vec<_> = runtime_locations(at).collect();
                     if sites.is_empty() { return None; }
@@ -5627,8 +5718,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         how == "drops_rest" && place.ty(&body.local_decls, tcx).ty.is_box()
                             && exact(tcx.mk_place_deref(place)).is_some_and(|p| !rt.state(&sites, false, p).may_init)
                     };
-                    let how = exact(*lhs).map_or("drops", |path| rest_how(&mut rt, &sites, false, path));
+                    let how = if previous_option.is_some() { "nothing_to_drop" }
+                        else { exact(*lhs).map_or("drops", |path| rest_how(&mut rt, &sites, false, path)) };
                     let box_parts = lhs.ty(&body.local_decls, tcx).ty.is_box() && how == "drops_rest";
+                    let box_has_allocation = box_parts && box_has_allocation(lhs.ty(&body.local_decls, tcx).ty);
                     let box_payload_maybe_moved = box_parts && exact(tcx.mk_place_deref(*lhs)).is_some_and(|p| {
                         let state = rt.state(&sites, false, p);
                         state.may_init && state.may_uninit && ty_info(tcx.mk_place_deref(*lhs).ty(&body.local_decls, tcx).ty).1
@@ -5644,7 +5737,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             flag: flag(place), drops_resource: true, incomplete: true, ..PartialDrop::default()
                         }))
                     };
-                    let partial = if contents_gone { None } else { detail(*lhs, how) };
+                    let partial = if contents_gone || previous_option.is_some() { None } else { detail(*lhs, how) };
                     let fields = if how == "nothing_to_drop" || contents_gone || dest.is_none() {
                         Vec::new()
                     } else {
@@ -5704,7 +5797,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     Some(ReplacementDrop {
                         how, empty, flag: flag_for_whole, may_have_moved: may_have_moved(*lhs), may_be_refilled,
                         moved_columns, contents_gone, partial, fields, inputs,
-                        box_parts: box_parts && !contents_gone, box_payload_maybe_moved,
+                        box_parts: box_parts && !contents_gone, box_has_allocation, box_payload_maybe_moved,
                     })
                 });
                 let span = st.source_info.span.with_parent(None);
@@ -5740,6 +5833,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 };
                 writes.entry(span).or_default().push(AssignmentWrite {
                     at: loc, row: cx.rows.event_row.get(&loc).copied().unwrap_or_else(|| cx.row_of(loc)),
+                    checked_index: super::indexed::checked_store(tcx, body, loc, resolved),
+                    previous_option,
                     runs: executes_at(loc.block),
                     skipped: skipped_closure_returns.contains_key(&loc.block),
                     copy: ty_info(lhs.ty(&body.local_decls, tcx).ty).0, direct: same_place(resolved, *lhs),

@@ -47,12 +47,17 @@ enum Path {
     StagedReborrow,
 }
 
-impl Origins<'_> {
+impl<'tcx> Origins<'tcx> {
     /// A direct reference slot has one value regardless of the incoming path.
     pub fn definite_loan(&self) -> Option<usize> {
         (!self.unknown && !self.may_be_absent && !self.unpictured
             && self.calls.is_empty() && self.loans.len() == 1)
             .then(|| self.loans.first().copied()).flatten()
+    }
+
+    pub fn definite_call(&self) -> Option<(Location, Place<'tcx>)> {
+        let [call] = self.calls.as_slice() else { return None };
+        (!self.unknown && !self.may_be_absent && !self.unpictured && self.loans.is_empty()).then_some(*call)
     }
 
     fn record(&mut self, id: usize, path: Path) {
