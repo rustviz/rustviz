@@ -33,6 +33,7 @@ impl ExprVisitor<'_, '_> {
     let mut copied_loans = BTreeMap::new();
     let mut placed = BTreeSet::new();
     for (row, ev, orig) in &slots {
+      if self.row_layout.iterator_item_stops.contains(&ev.get_id()) { continue; }
       let Some((r, to)) = ends(ev) else { continue };
       if to.extract_rap().is_some_and(|l| l.is_fn()) {
         continue;
@@ -174,7 +175,7 @@ impl ExprVisitor<'_, '_> {
                   .iter()
                   .any(|p| other.fact.transfer_paths.iter().any(|route| connects(route, giver, p)))
             });
-          if own && !own_slot && !handed_on && !item_end(fact, giver, to) {
+          if own && !own_slot && !handed_on && fact.continuing_iterator.is_none() {
             continue;
           }
           let key = (site.path.clone(), giver.clone(), *loan);
@@ -216,7 +217,7 @@ impl ExprVisitor<'_, '_> {
         // One drawn release can stand for several loans only at the
         // same boundary, with the same holder and the same end kind.
         copies.entry((path.clone(), holder.clone(), edge.fact.location, edge.fact.occurrence.successor, edge.own))
-          .or_insert_with(|| (giver, holder, edge, Vec::new())).3.push(edge.loan);
+          .or_insert_with(|| (giver, edge, Vec::new())).2.push(edge.loan);
       }
       let list = events_at(self.preprocessed_events, orig).unwrap();
       let before = list.iter().position(|(_, e)| e.get_id() == ev.get_id()).unwrap();
@@ -239,7 +240,7 @@ impl ExprVisitor<'_, '_> {
         remove.insert(ev.get_id());
       }
       let mut reused = false;
-      for (giver, holder, edge, ids) in copies.into_values() {
+      for (giver, edge, ids) in copies.into_values() {
         let mut site = edge.site.clone();
         let own = edge.own;
         let stack = move_slot && site.row == *row && !reused;
@@ -253,9 +254,8 @@ impl ExprVisitor<'_, '_> {
           id
         };
         copied_loans.insert(newid, ids);
-        let project_item = item_end(edge.fact, &holder, to);
         let mut copy = ev.clone();
-        if own && !own_slot && !project_item {
+        if own && !own_slot {
           copy = ExternalEvent::RefDie {
             slot: slot_id,
             from: ResourceTy::Value(giver),
@@ -273,6 +273,9 @@ impl ExprVisitor<'_, '_> {
             }
             _ => unreachable!(),
           }
+        }
+        if edge.fact.continuing_iterator.is_some() {
+          self.row_layout.iterator_item_stops.insert(newid);
         }
         if site.before.is_none() {
           let list = events_at(self.preprocessed_events, &site.path).unwrap();
@@ -439,17 +442,6 @@ fn covers_paths(
     });
   }
   fallthrough
-}
-
-// This binding was produced by the hidden iterator. Its own end gives
-// back access through the borrowed reference even on a back edge where
-// the iterator still holds the caller loan.
-fn item_end(fact: &Ev, holder: &EndPlace, to: &ResourceTy) -> bool {
-  to.is_ref()
-    && fact
-      .transfer_paths
-      .iter()
-      .any(|p| p.last().is_some_and(|s| s.place == *holder) && p.iter().any(|s| s.place.name == "<iterator>"))
 }
 
 fn connects(path: &[HolderStep], from: &EndPlace, to: &EndPlace) -> bool {

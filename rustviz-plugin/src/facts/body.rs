@@ -1727,7 +1727,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -3503,6 +3503,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     };
     let addressed = super::repoints::addressed_slots(tcx, body);
+    let collection_place = |loan: usize| {
+        let place = if loan < base {
+            bwf.borrow_set.location_map().get_index(loan)?.1.borrowed_place()
+        } else {
+            let origin = &untracked[loan - base];
+            origin.place.or_else(|| origin.param.map(|p| tcx.mk_place_deref(Place::from(p))))?
+        };
+        let ty = place.ty(body, tcx).ty;
+        super::iterators::collection_type(tcx, ty, true).then_some(place)
+    };
     let source_slots = super::holder_path::HolderPath {
         tcx, body, runs: &runs,
         borrowed_slots: rustc_mir_dataflow::impls::borrowed_locals(body).iter().collect(),
@@ -4379,6 +4389,37 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if let Some(to) = ev.occurrence.successor.filter(|s| executed_successors(ev.location).contains(s)) {
             ev.fieldless_operand = source_slots.fieldless_operand(ev.location, to).and_then(|place|
                 Some(EndPlace::new(tcx, place, cx.name(place)?)));
+            if ev.drop_route == DropRoute::Normal && !for_loops.is_empty() {
+                if let Some(place) = collection_place(*loan) {
+                    let place = resolve_temp_deref(tcx, body, place);
+                    inscope.seek_before_primary_effect(to);
+                    let mut overlaps = false;
+                    let mut shared_holders = BTreeSet::new();
+                    for other in inscope.get().iter() {
+                        let (_, borrow) = bwf.borrow_set.location_map().get_index(other.index()).unwrap();
+                        let borrowed = resolve_temp_deref(tcx, body, borrow.borrowed_place());
+                        overlaps |= places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap);
+                        if borrowed == place && borrow.kind() == BorrowKind::Shared {
+                            shared_holders.extend(holder_places.get(&other.index()).into_iter().flatten()
+                                .filter(|(holder, _)| holder.as_local().is_some_and(|local| body.local_decls[local].ty.is_ref())
+                                    && direct.before(to, *holder).definite_loan() == Some(other.index()))
+                                .map(|(_, name)| name.clone()));
+                        }
+                    }
+                    ev.collection_shared_holder = shared_holders.pop_first().filter(|_| shared_holders.is_empty());
+                    let tracked = match move_data.rev_lookup.find(place.as_ref()) {
+                        LookupResult::Exact(path) => Some((path, true)),
+                        LookupResult::Parent(path) => path.map(|path| (path, false)),
+                    };
+                    ev.collection_released = !overlaps && tracked.is_some_and(|(path, exact)| {
+                        let state = flow.state(&[to], false, path);
+                        // An untracked projection has no tracked descendants.
+                        // A sibling move can leave its ancestor partly moved.
+                        state.may_init && !state.may_uninit && !state.payload_maybe && !state.payload_moved
+                            && (!exact || state.word() == "own")
+                    });
+                }
+            }
         }
         ev.exact_end_places = exact;
         if li.runs && executes_at(at.block) && ev.drop_route != DropRoute::Unwind {
@@ -4479,6 +4520,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 continue;
             }
             let bi = BorrowIndex::from_usize(l.loan);
+            let collection_loan = !for_loops.is_empty() && collection_place(l.loan).is_some();
             let mut holders = holder_places.get(&l.loan).cloned().unwrap_or_default();
             for (_, p, name) in columns.iter().chain(&synth) {
                 if l.via_call.contains(name) && !holders.contains(&(*p, name.clone())) {
@@ -4488,6 +4530,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let refs: Vec<_> = holders.iter().filter(|(p, _)| decl_place_ty(tcx, body, *p).is_ref()).collect();
             for (hp, h) in &holders {
                 let hp = *hp;
+                let mut item_iterators = for_loops.iter().filter(|it| collection_loan && hp.projection.is_empty()
+                    && decl_place_ty(tcx, body, hp).is_ref()
+                    && it.bindings.iter().any(|b| b.local == hp.local && held_by(hp.local, t.mid_index(b.at)).contains(&l.loan)));
+                let iterator = item_iterators.next().filter(|_| item_iterators.next().is_none())
+                    .and_then(|it| Some((it.storage, move_data.rev_lookup.find_local(it.storage)?)));
                 let mut slots = Vec::new();
                 direct_holders::reference_slots(tcx, body, hp, &array_offsets, &mut slots);
                 for (&loc, &row) in &cx.rows.row {
@@ -4522,6 +4569,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let (_, paths, ..) = end_provenance(&mut flow, loc, bi, l, Some(hp));
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
                         if executable.contains(&s) {
+                            if let Some((storage, path)) = iterator {
+                                if held_by(storage, t.mid_index(loc)).contains(&l.loan)
+                                    && held_by(storage, t.start_index(s)).contains(&l.loan)
+                                    && flow.state(&[loc], true, path).word() == "own"
+                                {
+                                    f.1.continuing_iterator = Some(storage);
+                                }
+                            }
                             for &slot in &slots {
                                 let origin = definite_origins.entry((loc, slot))
                                     .or_insert_with(|| direct.before(loc, slot).definite_loan());
@@ -9184,7 +9239,7 @@ fn field_paths_with<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, nam
 /// `place` with a leading dereference of a MIR temporary replaced by the
 /// user place the temporary refers to: `**_t` is `*gx` when the body's only
 /// assignment of `_t` is `_t = &gx`; `*_t` is `*r` when it is `_t = copy r`.
-pub(super) fn resolve_temp_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Place<'tcx> {
+pub(crate) fn resolve_temp_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Place<'tcx> {
     resolve_deref(tcx, body, place, false)
 }
 

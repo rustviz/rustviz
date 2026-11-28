@@ -1139,7 +1139,7 @@ const BOOK: &[Snippet] = &[
             "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v",
             // x's borrow of v, on the `for` line (#1347).
             "Mutable borrow from v to x",
-            "x has no further use of this reference on this path. The iterator still keeps the collection borrowed.",
+            "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a mutable reference, which allows reading and writing its referent while in use.",
             "L5 v's resource is no longer mutably borrowed",
             "v goes out of scope. Its resource is dropped.",
         ],

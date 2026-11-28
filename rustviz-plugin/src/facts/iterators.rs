@@ -133,11 +133,17 @@ pub(super) fn collect<'tcx>(
 }
 
 fn known_collection<'tcx>(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>) -> bool {
-    match ty.peel_refs().kind() {
+    collection_type(tcx, ty.peel_refs(), ty.is_ref())
+}
+
+/// `Result` has an item mapping here only for its borrowed traversal.
+/// A MIR borrow names the referent's type, so its caller supplies that context.
+pub(super) fn collection_type<'tcx>(tcx: TyCtxt<'tcx>, ty: ty::Ty<'tcx>, borrowed: bool) -> bool {
+    match ty.kind() {
         ty::Array(..) | ty::Slice(..) => true,
         ty::Adt(def, _) => tcx.is_diagnostic_item(Symbol::intern("Vec"), def.did())
             || tcx.is_lang_item(def.did(), LangItem::Option)
-            || (ty.is_ref() && tcx.is_diagnostic_item(Symbol::intern("Result"), def.did())),
+            || (borrowed && tcx.is_diagnostic_item(Symbol::intern("Result"), def.did())),
         _ => false,
     }
 }

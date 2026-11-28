@@ -15537,19 +15537,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `v.iter()` head's own give-back on the `for` row (#868).
         must_contain: &[
             "Immutable borrow from v to a",
-            "If a holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "a's immutable borrow ends",
-            "If b holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "b's immutable borrow ends",
+            "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v.",
+            "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use.",
+            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "b has no further use of this reference on this path. The iterator still keeps the collection borrowed. b holds a shared reference, which allows reading its referent while in use.",
             "Immutable borrow from v to d",
-            "If d holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "d's immutable borrow ends",
+            "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use.",
             "Mutable borrow from w to c",
-            "If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w",
-            "c's mutable borrow ends",
+            "The iterator's mutable borrow of w ends on this path. This borrow no longer restricts access to w.",
+            "c has no further use of this reference on this path. The iterator still keeps the collection borrowed. c holds a mutable reference, which allows reading and writing its referent while in use.",
             "w's resource is no longer mutably borrowed",
             "Immutable borrow from u to s",
-            "The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u.",
+            "s's shared borrow ends. The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u.",
             "When the iterator runs out of items, its shared borrow of u ends. This borrow no longer restricts access to u",
             "u's resource is no longer immutably borrowed",
             "u goes out of scope. Its resource is dropped (including every String it holds).",
@@ -15684,7 +15683,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is immutably borrowed by the `for` loop's iterator; s is read-only until the loop ends",
             // `w` points into words, but which element isn't drawn.
             "w is bound to an immutable reference; it can read the borrowed resource",
-            "w's immutable borrow ends",
+            "w has no further use of this reference on this path. The iterator still keeps the collection borrowed. w holds a shared reference, which allows reading its referent while in use.",
             "name is bound to an immutable reference",
             "t is bound to a mutable reference",
             "n is bound to a copyable value",
@@ -16101,15 +16100,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm`, which also
         // checks that e's loan doesn't end at the `continue` (#872).
         must_contain: &[
-            "If a holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "a's immutable borrow ends",
-            "If d holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
-            "d's immutable borrow ends",
+            "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v.",
+            "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use.",
+            "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
+            "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use.",
             "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
             "w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
             "w's immutable borrow ends",
             "If r holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s",
-            "a isn't moved in any of the branches above",
             "w isn't moved in any of the branches above",
         ],
         must_not_contain: &[
@@ -16683,7 +16681,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // printed nothing false that a tooltip check can forbid.
         must_contain: &[
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
-            "x's immutable borrow ends",
+            "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a shared reference, which allows reading its referent while in use.",
             "v's resource is no longer immutably borrowed",
             "r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
             "r's immutable borrow ends",
@@ -19339,7 +19337,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is modified through e",
             "s's resource is no longer mutably borrowed",
             "the value e points to is modified through *e",
-            "e's mutable borrow ends",
+            "e has no further use of this reference on this path. The iterator still keeps the collection borrowed. e holds a mutable reference, which allows reading and writing its referent while in use.",
             "y no longer borrows the resource t points to",
             "t's mutable borrow ends",
             "The old value at *u is dropped and the replacement is stored there",
@@ -19787,7 +19785,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `&mut Vec`, or `self.a.iter_mut()`) and `*x` / `*y` from a zip
         // weren't drawn on the column they write into, and each tuple
         // binding's end drew an arrow to nowhere ("e's mutable borrow ends
-        // (what it borrows from isn't shown)"; e's own dot says it ends).
+        // (what it borrows from isn't shown)").
         // The rows are pinned by the row test below.
         must_contain: &[
             "self.b is immutably borrowed by the `for` loop's iterator until the loop ends",
@@ -19802,7 +19800,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the resource a points to is modified through x",
             "the resource b points to is modified through y",
             "the resource v points to is modified through e",
-            "e's mutable borrow ends",
+            "e has no further use of this reference on this path. The iterator still keeps the collection borrowed. e holds a mutable reference, which allows reading and writing its referent while in use.",
         ],
         must_not_contain: &[
             "self.b's resource is no longer immutably borrowed",
@@ -24435,7 +24433,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Mutable borrow from v to x",
             "When the iterator runs out of items, its mutable borrow of v ends. This borrow no longer restricts access to v",
             "Immutable borrow from v to y",
-            "If y holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v",
+            "y has no further use of this reference on this path. The iterator still keeps the collection borrowed. y holds a shared reference, which allows reading its referent while in use.",
             "Immutable borrow from q.items to s",
             "When the iterator runs out of items, its shared borrow of q.items ends. This borrow no longer restricts access to q.items",
             "Mutable borrow from v to z",
@@ -28512,7 +28510,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `in_loop`: the loop's own binding i, copied into r in the `else`
         // arm, ends its own borrow in each arm (r gives v back); it isn't
         // "read the next time round" (that's a new i).
-        must_contain: &["i's immutable borrow ends", "i's borrow ended in each branch above"],
+        must_contain: &["i has no further use of this reference on this path. The iterator still keeps the collection borrowed. i holds a shared reference, which allows reading its referent while in use.", "i has no further use of this reference on any branch above. The iterator still keeps the collection borrowed. i holds a shared reference, which allows reading its referent while in use."],
         must_not_contain: &[],
     },
     TooltipExpect {
@@ -29330,6 +29328,42 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &["r's mutable borrow ends"],
     },
+    TooltipExpect {
+        name: "one_line_diverging_arm_1295",
+        must_contain: &["i has no further use of this reference on this path. The iterator still keeps the collection borrowed. i holds a shared reference, which allows reading its referent while in use."],
+        must_not_contain: &["If i holds a shared borrow affecting the data behind v, that borrow ends here. It no longer restricts access"],
+    },
+    TooltipExpect {
+        name: "rv3_facts_review_1854",
+        must_contain: &[
+            "x has no further use of this reference on this path. The iterator still keeps the collection borrowed. x holds a shared reference, which allows reading its referent while in use.",
+            "y has no further use of this reference on this path. The iterator still keeps the collection borrowed. y holds a shared reference, which allows reading its referent while in use.",
+        ],
+        must_not_contain: &["If x holds a shared borrow affecting the data behind xs, that borrow ends here. It no longer restricts access"],
+    },
+    TooltipExpect {
+        name: "rv3_iterator_item_1972",
+        must_contain: &[
+            "by_ref has no further use of this reference on this path. The iterator still keeps the collection borrowed. by_ref holds a shared reference, which allows reading its referent while in use.",
+            "by_iter has no further use of this reference on this path. The iterator still keeps the collection borrowed. by_iter holds a shared reference, which allows reading its referent while in use.",
+            "left has no further use of this reference on this path. The iterator still keeps the collection borrowed. left holds a shared reference, which allows reading its referent while in use.",
+            "right has no further use of this reference on this path. The iterator still keeps the collection borrowed. right holds a shared reference, which allows reading its referent while in use.",
+            "enumerated has no further use of this reference on this path. The iterator still keeps the collection borrowed. enumerated holds a shared reference, which allows reading its referent while in use.",
+            "by_mut has no further use of this reference on this path. The iterator still keeps the collection borrowed. by_mut holds a mutable reference, which allows reading and writing its referent while in use.",
+            "inner has no further use of this reference on this path. The iterator still keeps the collection borrowed. inner holds a mutable reference, which allows reading and writing its referent while in use.",
+            "outer has no further use of this reference on this path. The iterator still keeps the collection borrowed. outer holds a mutable reference, which allows reading and writing its referent while in use.",
+        ],
+        must_not_contain: &[
+            "If by_ref holds a shared borrow affecting *xs, that borrow ends here. It no longer restricts access",
+            "by_iter's immutable borrow ends",
+            "left's immutable borrow ends",
+            "right's immutable borrow ends",
+            "enumerated's immutable borrow ends",
+            "by_mut's mutable borrow ends",
+            "inner's mutable borrow ends",
+            "outer's mutable borrow ends",
+        ],
+    },
 ];
 
 #[test]
@@ -29398,6 +29432,146 @@ fn progen_6607_projected_copy_preserves_ownership_at_release() {
     let end = tooltip_of_id(&svg, "s2@L16:dot:").expect("lender's release at the copy");
     assert!(end.contains("s2's resource is no longer immutably borrowed"), "{end}");
     assert!(end.contains("s2 is the owner of the resource"), "{end}");
+}
+
+#[test]
+fn issue_1972_break_and_continue_have_different_ends() {
+    let svg = run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string();
+    for row in [40, 43] {
+        check_review_tip(&svg, &format!("item@L{row}:dot:"), &[
+            "item has no further use of this reference on this path. The iterator still keeps the collection borrowed.",
+        ], &["no longer restricts access", "item's mutable borrow ends"]);
+    }
+    // A write after the last item use compiles in the break arm. The
+    // same write before continue or after the final body use is E0503.
+    check_review_tip(&svg, "item@L35:dot:", &[
+        "The borrow of this slice element through item ends here.",
+        "The iterator's mutable borrow of what xs points to ends on this path. This borrow no longer restricts access to what xs points to.",
+    ], &["The iterator still keeps the collection borrowed.", "item's mutable borrow of what xs points to ends"]);
+    check_review_tip(&svg, "owned_item@L60:dot:", &[
+        "owned_item has no further use of this reference on this path. The iterator still keeps the collection borrowed.",
+    ], &["no longer restricts access"]);
+}
+
+#[test]
+fn issue_1972_method_iterator_exhaustion_keeps_the_release() {
+    let svg = run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string();
+    // The next call keeps xs borrowed on the backedge. The None edge
+    // permits the write on line 25.
+    check_review_tip(&svg, "by_mut@L23:dot:", &["The iterator still keeps the collection borrowed."],
+        &["no longer restricts access"]);
+    check_review_tip(&svg, "xs@L24:dot:", &[
+        "When the iterator runs out of items, its mutable borrow of what xs points to ends.",
+        "This borrow no longer restricts access to what xs points to",
+    ], &["The iterator's mutable borrow of what xs points to ends on this path"]);
+}
+
+#[test]
+fn issue_1972_exhaustion_leaves_a_separate_shared_loan() {
+    let svg = run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string();
+    // Moving the write before the last use of saved is E0506.
+    check_review_tip(&svg, "values@L71:dot:", &[
+        "When the iterator runs out of items, its shared borrow of values ends. This borrow no longer restricts access to values.",
+        "saved's shared borrow still prevents writes to values.",
+    ], &["values is no longer immutably borrowed", "values is writable", "values's value is no longer immutably borrowed"]);
+}
+
+#[test]
+fn issue_1972_borrowed_result_keeps_the_loan_until_exhaustion() {
+    let svg = run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string();
+    // rustc permits replacing each Result after exhaustion. The same
+    // assignment in the body after the item use is E0506.
+    for (item, row) in [("shared_item", 79), ("mutable_item", 83)] {
+        check_review_tip(&svg, &format!("{item}@L{row}:dot:"),
+            &["The iterator still keeps the collection borrowed."],
+            &["no longer restricts access"]);
+    }
+}
+
+#[test]
+fn issue_1972_exhaustion_releases_the_initialized_field() {
+    let svg = run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string();
+    // The borrowck MIR moves pair.other. Pushing to pair.items still
+    // compiles after iteration, while pushing on the backedge is E0502.
+    check_review_tip(&svg, "pair.items@L98:dot:", &[
+        "pair.items's resource is no longer immutably borrowed",
+        "When the iterator runs out of items, its shared borrow of pair.items ends. This borrow no longer restricts access to pair.items",
+    ], &["shared borrow of pair ends", "pair is no longer immutably borrowed"]);
+}
+
+#[test]
+fn issue_1972_a_shared_adapter_release_belongs_to_the_none_edge() {
+    let svg = run_with_local_backend("ref_into_adapter_1076").timeline_panel_string();
+    check_review_tip(&svg, "b@L2:dot:", &["through a copy of b, until the loop ends"],
+        &["borrow of what b points to ends", "no longer restricts access"]);
+    check_review_tip(&svg, "b@L4:dot:", &[
+        "the `for` loop's iterator no longer borrows the resource b points to",
+        "When the iterator runs out of items, the borrow checker no longer restricts access to what b points to through this iterator.",
+    ], &["ends on this path"]);
+}
+
+#[test]
+fn issue_1972_a_write_on_the_break_path_keeps_both_ends() {
+    // Each mutation runs while the item is still usable. A following
+    // write to the collection compiles on the break path.
+    for (fixture, dot, mutation, item_end, iterator_end) in [
+        ("p4_owner_segments_review", "x@L9:dot:", "modified through *x", "x's mutable borrow ends.",
+            "The iterator's mutable borrow of v ends on this path."),
+        ("edition2024/progen_1906_review_iterator_break", "e@L5:dot:", "push may read or write", "e's mutable borrow ends.",
+            "The iterator's mutable borrow of o ends on this path."),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tip = tooltip_of_id(&svg, dot).expect("write dot");
+        let write = tip.find(mutation).expect(&tip);
+        let item = tip.find(item_end).expect(&tip);
+        assert!(write < item && tip.contains(iterator_end), "{tip}");
+        assert!(!tip.contains("The iterator still keeps the collection borrowed."), "{tip}");
+    }
+}
+
+#[test]
+fn issue_1972_same_row_read_and_write_keep_their_own_boundaries() {
+    let svg = run_with_local_backend("rv3_iterator_item_1972").timeline_panel_string();
+    // The len call finishes, then the collection can be borrowed for
+    // push on the break path. The other leg still goes round again.
+    let item = tooltip_of_id(&svg, "word@L104:dot:static_lend").expect("item's read dot");
+    let release = tooltip_of_id(&svg, "words@L104:dot:static_reacquire").expect("collection's release dot");
+    let read = item.find("len may read through it").expect(&item);
+    let item_end = item.find("word's shared borrow ends.").expect(&item);
+    let iterator_end = release.find("The iterator's shared borrow of words ends on this path.").expect(&release);
+    let write = release.find("words is passed to push by mutable reference").expect(&release);
+    assert!(read < item_end && iterator_end < write);
+    assert!(!item.contains("word's shared borrow of words"));
+}
+
+#[test]
+fn issue_1972_an_iterator_release_cannot_replace_an_item_stop() {
+    let svg = run_with_local_backend("rv3_facts_review_1854").timeline_panel_string();
+    // The item is done after evaluating len. The edge back to next
+    // keeps the borrow live, while the break edge releases the iterator.
+    check_review_tip(&svg, "y@L86:dot:static_lend", &[
+        "y has no further use of this reference on this path. The iterator still keeps the collection borrowed.",
+    ], &["no longer restricts access"]);
+    check_review_tip(&svg, "v@L88:dot:static_reacquire", &[
+        "When the iterator runs out of items, its shared borrow of what v points to ends.",
+    ], &["y's shared borrow of what v points to", "ends on this path"]);
+}
+
+#[test]
+fn issue_1972_last_use_preserves_binding_and_permission_clauses() {
+    // Formatting borrows a and neither branch moves it. The deref
+    // used for d.len() neither moves nor reassigns d's shared reference.
+    let svg = run_with_local_backend("if_exit_borrow_end").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    for clause in ["a isn't moved in any of the branches above",
+        "None of the branches above assigned d. It still holds its shared reference"] {
+        assert!(tips.iter().any(|tip| tip.contains(clause)), "missing {clause}");
+    }
+    let svg = run_with_local_backend("for_break_borrow_end").timeline_panel_string();
+    check_review_tip(&svg, "c@L29:dot:", &[
+        "c has no further use of this reference on this path. The iterator still keeps the collection borrowed.",
+        "c holds a mutable reference, which allows reading and writing its referent while in use.",
+    ], &["no longer restricts access to w"]);
 }
 
 #[test]
@@ -32473,26 +32647,29 @@ fn reference_copied_out_of_a_holder_returns_at_its_last_use() {
 fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
     let rv = run_with_local_backend("for_break_borrow_end");
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    for (arrow, after) in [
-        ("If a holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v", "println!(\"{}\", a);"),
-        ("If b holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v", "println!(\"{}\", b);"),
-        ("If d holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v", "_ => println!(\"{}\", d),"),
-        ("If c holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w", "println!(\"short\");"),
+    for (lender, kind, after) in [
+        ("v", "shared", "println!(\"{}\", a);"),
+        ("v", "shared", "println!(\"{}\", b);"),
+        ("v", "shared", "_ => println!(\"{}\", d),"),
+        ("w", "mutable", "println!(\"short\");"),
     ] {
         let row = code_row_y(&code, after);
         let closes: Vec<f64> = code_rows_y(&code, "}").into_iter().filter(|y| *y > row).collect();
         let (if_close, loop_close) = (closes[0], closes[1]);
-        let rows: Vec<f64> = arrow_points(&timeline, arrow).iter().map(|pts| pts[0].1).collect();
+        let end = format!("When the iterator runs out of items, its {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}");
+        let rows: Vec<f64> = dots_listing_tooltip(&timeline, &end).into_iter().map(|p| p.1).collect();
         assert!(rows.iter().any(|y| (y - loop_close).abs() < 1.0),
-            "{arrow}: not on the loop's closing row (y={loop_close}): {rows:?}");
+            "{end}: not on the loop's closing row (y={loop_close}): {rows:?}");
         assert!(rows.iter().all(|y| (y - if_close).abs() > 1.0),
-            "{arrow}: on the `if`'s closing row (y={if_close}), above the loop's end: {rows:?}");
+            "{end}: on the `if`'s closing row (y={if_close}), above the loop's end: {rows:?}");
     }
-    let d_ends: Vec<f64> = arrow_points(&timeline, "If d holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v").iter().map(|pts| pts[0].1).collect();
+    let d_ends: Vec<f64> = dots_listing_tooltip(&timeline, "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v.")
+        .into_iter().map(|p| p.1).collect();
     let (brk, cont) = (code_row_y(&code, "0 => break,"), code_row_y(&code, "1 => continue,"));
     assert!(d_ends.iter().any(|y| (y - brk).abs() < 1.0), "d's borrow doesn't end in the `break` arm (y={brk}): {d_ends:?}");
     assert!(d_ends.iter().all(|y| (y - cont).abs() > 1.0), "d's borrow ends in the `continue` arm (y={cont}): {d_ends:?}");
-    let early = arrow_points(&timeline, "The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u.");
+    check_review_tip(&timeline, "d@L22:dot:", &["The iterator still keeps the collection borrowed."], &["no longer restricts access"]);
+    let early = arrow_points(&timeline, "s's shared borrow ends. The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u.");
     assert_eq!(early.len(), 1);
     assert_eq!(early[0][0].1, code_row_y(&code, "return s.len();"));
     let exhausted = dots_listing_tooltip(&timeline, "When the iterator runs out of items, its shared borrow of u ends. This borrow no longer restricts access to u");
@@ -32528,9 +32705,11 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
     let breaks = code_rows_y(&code, "break;");
     let r_uses = code_rows_y(&code, "println!(\"{}\", r);");
     let (cont, ret) = (code_row_y(&code, "continue;"), code_row_y(&code, "return 0;"));
+    let loop_ends = dots_listing_tooltip(&timeline, "The iterator's shared borrow of v ends on this path. This borrow no longer restricts access to v.");
+    for row in [breaks[0], r_uses[0]] {
+        assert!(loop_ends.iter().any(|p| (p.1 - row).abs() < 1.0), "missing iterator release at {row}: {loop_ends:?}");
+    }
     for (arrow, row, at) in [
-        ("If a holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v", breaks[0], "the `break`"),
-        ("If d holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v", r_uses[0], "the `break` arm's last use of r"),
         ("r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource", r_uses[0], "the `break` arm's last use of r"),
         ("w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource", cont, "the `continue`"),
         ("If r holds a shared borrow affecting the data behind s, that borrow ends here. It no longer restricts access to the data behind s", ret, "the `return`"),
@@ -32539,8 +32718,8 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
         assert!(rows.iter().any(|y| (y - row).abs() < 1.0), "{arrow}: no end at {at} (y={row}): {rows:?}");
         assert!(rows.iter().any(|y| *y > row + 1.0), "{arrow}: no end on the path that skips the `if`, below y={row}: {rows:?}");
     }
-    let e_ends = ends("If e holds a shared borrow affecting v, that borrow ends here. It no longer restricts access to v");
-    assert!(e_ends.iter().all(|y| (y - cont).abs() > 1.0), "e's loan ends at the `continue` (y={cont}): {e_ends:?}");
+    assert!(loop_ends.iter().all(|p| (p.1 - cont).abs() > 1.0), "v's loan ends at the `continue` (y={cont}): {loop_ends:?}");
+    check_review_tip(&timeline, "e@L25:dot:", &["The iterator still keeps the collection borrowed."], &["no longer restricts access"]);
     let q_ends = ends("q's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource");
     assert!(q_ends.iter().all(|y| (y - breaks[2]).abs() > 1.0), "q's borrow ends at the `break` (y={}), after its last use: {q_ends:?}", breaks[2]);
 }
@@ -46280,7 +46459,8 @@ fn formatting_precedes_item_end_1884() {
     let svg = run_with_local_backend("loop_panic_exhaustion_1884").timeline_panel_string();
     let tip = tooltip_of_id(&svg, "x@L5:dot:").unwrap();
     let read = tip.find("panic! borrows x through an implicit shared reference").unwrap();
-    let end = tip.find("x's immutable borrow ends").unwrap();
+    let end = tip.find("The borrow of this slice element through x ends here").unwrap();
+    assert!(!tip.contains("x's shared borrow of what xs points to ends"), "{tip}");
     assert!(read < end, "borrow ended before formatting: {tip}");
 }
 
@@ -46807,7 +46987,7 @@ fn p4_arm_identity_capture_ends_on_the_pattern_edge() {
 fn p4_arm_identity_continue_ends_the_iterator_item() {
     let svg = run_with_local_backend("let_temp_dropped_at_break").timeline_panel_string();
     // Continue ends this iteration's binding. The iterator can supply the next one.
-    check_review_tip(&svg, "xs@L12:dot:", &["The borrow of this slice element through x ends here"], &["x no longer borrows the value xs points to"]);
+    check_review_tip(&svg, "x@L12:dot:", &["The iterator still keeps the collection borrowed."], &["no longer restricts access"]);
     assert!(tooltip_of_id(&svg, "xs@L12:stop_bar").is_some());
 }
 

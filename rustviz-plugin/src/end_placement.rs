@@ -93,51 +93,75 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   ) -> Option<BTreeSet<crate::facts::Occurrence>> {
     use crate::facts::repoints::occurrence_precedes;
     use crate::facts::DropRoute;
-    use crate::svg_generator::hover_messages::loan_kind_word;
-    use rustc_middle::mir::TerminatorKind;
+    use crate::svg_generator::hover_messages::{loan_kind_word, styled_name_html};
+    use rustc_middle::mir::{Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+    use rustc_middle::ty::TyKind;
 
-    let (Some(facts), Some(local), [loan], Some(owner)) =
-      (self.body_facts, item.ref_local(), loans, lender.extract_rap()) else { return None };
-    let info = facts.loans.iter().find(|l| l.loan == *loan && l.source == "borrow")?;
-    let kind = loan_kind_word(info)?;
-    let place = self.fork_lender(info)?;
-    if owner.is_ref() || !(iter.borrows_collection || iter.moves_references) || !iter.loans.contains(loan)
-      || info.lender_local != owner.scope_local() || info.lender_local.is_none() {
-      return None;
-    }
+    let (Some(facts), Some(local)) = (self.body_facts, item.ref_local()) else { return None };
+    let mut candidates = facts.loans.iter().filter(|l| loans.contains(&l.loan) && iter.loans.contains(&l.loan)
+      && !facts.loans.iter().any(|child| loans.contains(&child.loan) && iter.loans.contains(&child.loan)
+        && child.made_through.contains(&l.loan)));
+    let info = candidates.next().filter(|_| candidates.next().is_none())?;
+    let loan = info.loan;
     let body = &self.bwf.body;
     let switches = self.branch_switches();
     let in_slot = |end: Boundary<'_>, slot: rustc_middle::mir::Local| {
       matches!(end.fact.end_places.as_slice(), [p] if p.local == slot.index() && p.projection.is_empty())
     };
+    let iterator_holder = |end: Boundary<'_>| end.fact.end_places.iter().any(|p|
+      p.local == iter.storage.index() && p.projection.is_empty());
     let loop_release = |end: Boundary<'_>| {
-      if !end.release || !in_slot(end, iter.storage) { return None; }
+      if !end.release || !iterator_holder(end) { return None; }
       let edge = exhaustion.get(&end.fact.occurrence.successor?)?;
       dominates(body, iter.next, end.fact.occurrence.at).then_some(edge)
     };
-    let boundaries: Vec<_> = self.reference_effects.ends(*loan)
+    let boundaries: Vec<_> = self.reference_effects.ends(loan)
       .filter(|end| end.fact.drop_route == DropRoute::Normal
         && !facts.inline_holder_ends.iter().any(|(_, fact)| std::ptr::eq(fact, end.fact)))
       .collect();
-    let mut exhaustions = BTreeMap::new();
-    for end in boundaries.iter().copied() {
-      if let Some(edge) = loop_release(end) {
-        let (site, _) = self.normal_fork_site(facts, &switches, edge.closing_row, end.fact, edge.closing_row);
-        exhaustions.insert(end.key(), site);
-      }
-    }
-    if exhaustions.is_empty() { return None; }
-    let branch_exhaustion = exhaustions.values().any(|site| !site.path.is_empty());
-    let iterator_holder = |end: Boundary<'_>| end.fact.end_places.iter().any(|p|
-      p.local == iter.storage.index() && p.projection.is_empty());
-    // A release carried only by hidden storage needs a lender mark on
-    // its actual leg. Where the loop shares the parent column, retain
-    // the existing exit layout for releases with no unique drawn item.
-    let can_place_early_release = |end: Boundary<'_>|
-      in_slot(end, local) || branch_exhaustion && iterator_holder(end);
-    if boundaries.iter().any(|&end| end.release && !exhaustions.contains_key(&end.key()) && !can_place_early_release(end)) {
-      return None;
-    }
+    let collection_stops = boundaries.iter().any(|end| in_slot(*end, local)
+      && end.fact.continuing_iterator == Some(iter.storage));
+    let lender_column = lender.extract_rap()
+      .filter(|rap| rap.scope_local().is_some() && rap.scope_local() == info.lender_local);
+    let release_lender = lender_column.map(|_| lender.clone()).or_else(|| {
+      let local = info.lender_local?;
+      let name = facts.bindings.locals.get(&local)?;
+      let rap = &self.raps.place(local, name)?.rap;
+      Some(if rap.is_ref() { ResourceTy::Deref(rap.clone()) } else { ResourceTy::Value(rap.clone()) })
+    });
+    let borrowed_place = self.bwf.borrow_set.location_map().get_index(loan)
+      .map(|(_, borrow)| borrow.borrowed_place())
+      .or_else(|| {
+        if info.source == "caller" {
+          return Some(self.tcx.mk_place_deref(Place::from(info.lender_local?)));
+        }
+        let at = info.issue?;
+        let StatementKind::Assign(assign) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+        let Rvalue::Ref(_, _, place) = assign.1 else { return None };
+        Some(crate::facts::resolve_temp_deref(self.tcx, body, place))
+      });
+    let release_title = release_lender.as_ref().and_then(|lender| {
+      let place = self.fork_lender(info).or_else(|| {
+        let rap = lender.extract_rap().filter(|rap| rap.is_ref())?;
+        let place = borrowed_place?;
+        (rap.ref_local() == Some(place.local) && place.projection.as_slice() == [ProjectionElem::Deref])
+          .then(|| format!("what {} points to", styled_name_html(rap.name())))
+      })?;
+      Some((loan_kind_word(info)?, place))
+    });
+    let legacy_release = lender_column.is_some_and(|owner| !owner.is_ref())
+      && (iter.borrows_collection || iter.moves_references) && info.source == "borrow" && release_title.is_some();
+    if !legacy_release && !collection_stops { return None; }
+    // The item template can be retired only when its releases have a
+    // replacement. An adapter can carry the collection loan without
+    // having a named head, and the None edge can name several holders.
+    release_title.as_ref()?;
+    let has_exhaustion = boundaries.iter().any(|&end| loop_release(end).is_some());
+    if !has_exhaustion && !collection_stops { return None; }
+
+    let slice_item = borrowed_place.is_some_and(|place| matches!(place.ty(body, self.tcx).ty.kind(), TyKind::Slice(_)))
+      && (iter.direct_items || iter.slice_iter) && iter.bindings.iter().any(|b| b.local == local && b.part.as_deref() == Some("")
+        && b.derefs == 0 && matches!(b.access, crate::facts::IteratorInput::Move | crate::facts::IteratorInput::Copy));
 
     let mut releases = BTreeMap::<(Site, bool, bool), Vec<Boundary<'a>>>::new();
     let mut stops = BTreeMap::<Site, Vec<Boundary<'a>>>::new();
@@ -146,9 +170,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         Fact::BorrowEnd { to_line, .. } | Fact::HoldEnd { to_line, .. } => to_line,
         _ => continue,
       };
-      if let Some(site) = exhaustions.remove(&end.key()) {
+      if let Some(edge) = loop_release(end) {
+        let (site, _) = self.normal_fork_site(facts, &switches, edge.closing_row, end.fact, edge.closing_row);
         releases.entry((site, true, false)).or_default().push(end);
-      } else if in_slot(end, local) || end.release && can_place_early_release(end) {
+      } else if in_slot(end, local) || end.release && iterator_holder(end) {
         let (site, entry) = self.normal_fork_site(facts, &switches, end.row, end.fact, next);
         if !entry && end.fact.location == body.terminator_loc(end.fact.location.block)
           && matches!(body[end.fact.location.block].terminator().kind, TerminatorKind::SwitchInt { .. })
@@ -158,12 +183,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         }
         if end.release {
           releases.entry((site, false, in_slot(end, local))).or_default().push(end);
-        } else {
+        } else if end.fact.continuing_iterator == Some(iter.storage) || has_exhaustion && iter.moves_references {
           // A child stored on this path, including in another traversal,
           // can still return to the item.
           // A child issued on a sibling leg does not delay this stop.
           let awaits_child = facts.loans.iter().any(|child| child.lender_local == Some(local)
-            && child.made_through.contains(loan)
+            && child.made_through.contains(&loan)
             && (!child.direct_locals.is_empty() || !child.holder_stores.is_empty()
               || facts.iterators.iter().any(|nested| nested.loans.contains(&child.loan)))
             && child.issue.is_some_and(|issue| dominates(body, issue, end.fact.occurrence.at))
@@ -176,7 +201,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       }
     }
 
+    if releases.is_empty() && stops.is_empty() { return None; }
+
     for ((site, exhausted, from_item), ends) in releases {
+      let Some(((kind, place), to)) = release_title.as_ref().zip(release_lender.as_ref()) else { continue };
       if exhausted && self.drawn_references.ends.iter().any(|(id, placed)|
         (self.row_layout.iterator_end_notes.contains_key(id) || self.row_layout.aggregate_titles.contains_key(id))
           && ends.iter().all(|end| placed.iter().any(|old| old.key() == end.key())))
@@ -186,28 +214,67 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let id = *self.unique_id;
       *self.unique_id += 1;
       let from = if from_item { ResourceTy::Value(item.clone()) } else { ResourceTy::Anonymous };
-      let to = lender.clone();
-      let event = if kind == "mutable" {
+      let to = to.clone();
+      let exhaustion = if exhausted && to.is_ref() {
+        ends.iter().filter_map(|end| exhaustion.get(&end.fact.occurrence.successor?).cloned()).collect()
+      } else {
+        Vec::new()
+      };
+      let event = if *kind == "mutable" {
         ExternalEvent::MutableDie { slot: id, from, to, id, static_lender: None, still_borrowed_by: Vec::new(),
-          of_ref_var: false, exhaustion: Vec::new() }
+          of_ref_var: false, exhaustion }
       } else {
         ExternalEvent::StaticDie { slot: id, from, to, id, static_lender: None, still_borrowed_by: Vec::new(),
-          of_ref_var: false, exhaustion: Vec::new() }
+          of_ref_var: false, exhaustion }
       };
+      let access = format!(" This borrow no longer restricts access to {place}");
+      let shared_holder = ends[0].fact.collection_shared_holder.as_ref()
+        .filter(|holder| ends.iter().all(|end| end.fact.collection_shared_holder.as_ref() == Some(*holder)));
+      let other_borrow = shared_holder.map(|holder| {
+        let holder = styled_name_html(holder);
+        format!(". {holder}'s shared borrow still prevents writes to {place}.")
+      }).unwrap_or_default();
       if exhausted {
-        let title = if iter.moves_references {
+        let title = if iter.moves_references || info.source == "caller" {
           format!("When the iterator runs out of items, the borrow checker no longer restricts access to {place} through this iterator.")
         } else {
-          format!("When the iterator runs out of items, its {kind} borrow of {place} ends. This borrow no longer restricts access to {place}")
+          format!("When the iterator runs out of items, its {kind} borrow of {place} ends.{access}{other_borrow}")
         };
-        if ends.iter().all(|end| facts.usable_after_release.contains(&end.key())) {
+        if ends.iter().all(|end| facts.usable_after_release.contains(&end.key())
+          || end.fact.collection_released && lender_column.is_some_and(|rap| rap.is_member())) {
           self.row_layout.iterator_end_notes.insert(id, title);
         } else {
           self.row_layout.aggregate_titles.insert(id, title);
         }
       } else {
-        self.row_layout.aggregate_titles.insert(id,
-          format!("The iterator's {kind} borrow of {place} ends on this path. This borrow no longer restricts access to {place}."));
+        let mut title = format!("The iterator's {kind} borrow of {place} ends on this path.{access}{other_borrow}");
+        if shared_holder.is_none() { title.push('.'); }
+        if from_item {
+          let name = styled_name_html(item.name());
+          if slice_item {
+            title = format!("The borrow of this slice element through {name} ends here. {title}");
+          } else {
+            let kind = if item.is_mutref() { "mutable" } else { "shared" };
+            title = format!("{name}'s {kind} borrow ends. {title}");
+          }
+        }
+        self.row_layout.aggregate_titles.insert(id, title);
+        // An item can stop before the decision while the collection's
+        // release belongs to one arm. Its binding can still reach the
+        // join unchanged, even though this arrow starts at the iterator.
+        if !from_item {
+          let mut events = &mut *self.preprocessed_events;
+          for &(branch_id, arm) in &site.path {
+            let Some((_, ExternalEvent::Branch { join_id, live_vars, branches, .. })) =
+              events.iter_mut().find(|(_, e)| e.get_id() == branch_id) else { break };
+            if join_id.and_then(|id| facts.joins.get(&id))
+              .is_some_and(|join| join.unchanged_shared_refs.contains_key(&local))
+              && !branches.iter().any(|branch| branch.decl_vars.contains(item)) {
+              live_vars.insert(item.clone());
+            }
+            events = &mut branches[arm].e_data;
+          }
+        }
       }
       self.insert_iterator_end(site, event, ends);
     }
@@ -217,7 +284,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       *self.unique_id += 1;
       let event = ExternalEvent::RefDie { slot: id, from: ResourceTy::Value(item.clone()), to: ResourceTy::Anonymous,
         num_curr_borrowers: 1, id };
-      if iter.borrows_collection {
+      if ends.iter().all(|end| end.fact.continuing_iterator == Some(iter.storage)) {
         self.row_layout.iterator_item_stops.insert(id);
       }
       stop_edges.extend(ends.iter().map(|end| end.fact.occurrence));
