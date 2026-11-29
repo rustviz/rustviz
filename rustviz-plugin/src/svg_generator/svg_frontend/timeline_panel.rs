@@ -3272,6 +3272,8 @@ fn render_dot(
                         data.title = title;
                     } else if let Some(title) = deep_lend_title(event, visualization_data) {
                         data.title = title;
+                    } else if let Some(title) = variant_payload_release_title(event, visualization_data, hash) {
+                        data.title = title;
                     } else {
                         let may_be_none = matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                             && option_ref_copy(visualization_data, hash, &name, Some(*line_number)).is_some()
@@ -3881,6 +3883,32 @@ fn field_lenders_dot_title(event: &Event, name: &String, vd: &VisualizationData)
     } else {
         hover_messages::event_dot_field_lenders_borrow(name, &f.lenders, mutable)
     })
+}
+
+/// The payload label already names the place whose borrow ended.
+fn variant_payload_release_title(event: &Event, vd: &VisualizationData, hash: &u64) -> Option<String> {
+    let (from, id, still_borrowed_by, mutable) = match event {
+        Event::StaticReacquire { from, is: ResourceTy::DerefField(..), id, still_borrowed_by, .. } =>
+            (from, id, still_borrowed_by, false),
+        Event::MutableReacquire { from, is: ResourceTy::DerefField(..), id, still_borrowed_by, .. } =>
+            (from, id, still_borrowed_by, true),
+        _ => return None,
+    };
+    let [loan] = vd.state_table.end_loans.get(id)?.as_slice() else { return None };
+    let function = *vd.fn_source_lines.get(hash)?;
+    let loan = vd.state_table.loan(function, *loan)?;
+    let place = &loan.reference_label.as_ref()?.text;
+    if still_borrowed_by.is_empty() {
+        let kind = hover_messages::loan_kind_word(loan)?;
+        let layout = &vd.row_layout;
+        if loan.runs && layout.named_loan_ends.get(id) == Some(&true) && !layout.uncertain_store_ends.contains(id) {
+            Some(format!("The {kind} borrow of {} ends here", styled_name_html(place)))
+        } else {
+            Some(hover_messages::conditional_loan_end(&from.name(), &styled_name_html(place), kind))
+        }
+    } else {
+        Some(hover_messages::event_dot_reacquire_still_borrowed(place, &from.name(), still_borrowed_by, mutable, false, true))
+    }
 }
 
 // A borrow's end on a line where the same reference's borrow of another
@@ -12699,15 +12727,20 @@ fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line:
         {
             match loan.source {
                 "borrow" => {
-                    let place = loan.projected.as_ref().map(hover_messages::projected_place_html)
-                        .unwrap_or_else(|| styled_name_html(loan.reference_label.as_ref().unwrap_or(&loan.lender)));
-                    lenders.insert(Some(place));
+                    let (container, field, place) = loan.reference_place_order();
+                    if let Some(projected) = &loan.projected {
+                        let place = hover_messages::projected_place_html(projected);
+                        lenders.insert((place.clone(), None, place));
+                    } else {
+                        lenders.insert((styled_name_html(container), field, styled_name_html(place)));
+                    }
                 }
                 "temporary" => temporary = true,
                 _ => {}
             }
         }
-        return hover_messages::state_value_holds_loans(name, copy, &lenders.into_iter().collect::<Vec<_>>(), temporary, holds_value());
+        let lenders: Vec<_> = lenders.into_iter().map(|(_, _, place)| Some(place)).collect();
+        return hover_messages::state_value_holds_loans(name, copy, &lenders, temporary, holds_value());
     } else if cell.holder_type == Some(crate::facts::schema::HolderType::Primitive) {
         return hover_messages::state_full_privilege_copyable(name);
     } else if rap.holds_borrow() && !cell.borrowed_from.is_empty() {
@@ -13353,8 +13386,7 @@ fn reference_segment(
     }).collect();
     let may_lend = cell.may_lend || loans.iter().any(|(l, _)| cell.maybe_replaced_references.contains(&l.loan));
     let nested = loans.iter().any(|(l, target)| *target == NestedReferent && matches!(l.kind, "mut" | "unique"));
-    let place_label = |loan| table.loan(function, loan).map(|info|
-        info.reference_label.as_ref().unwrap_or(&info.lender));
+    let place_label = |loan| table.loan(function, loan).map(|info| info.reference_place());
     // Lent::holder is a display preference. Only a single current carrier
     // with matching direct-reference provenance can be named as borrower.
     let holder = |l: &Lent| -> Option<&ResourceAccessPoint> {
@@ -13512,20 +13544,27 @@ fn reference_segment(
         return (partial, title);
     }
     if !loans.is_empty() {
-        let parts: Vec<_> = loans.iter().filter_map(|(l, _)| {
-            Some((place_label(l.loan)?.clone(), matches!(l.kind, "mut" | "unique")))
+        let mut parts: Vec<_> = loans.iter().filter_map(|(l, _)| {
+            let info = table.loan(function, l.loan)?;
+            Some((info, matches!(l.kind, "mut" | "unique")))
         }).collect();
-        let kinds = |kind| parts.iter().filter(|(_, mutable)| *mutable == kind)
-            .map(|(p, _)| styled_name_html(p)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" and ");
+        if parts.iter().any(|(info, _)| info.reference_label.is_some()) {
+            parts.sort_by_key(|(info, _)| info.reference_place_order());
+        }
+        let named_parts = || parts.iter().map(|(info, mutable)| (info.reference_place().to_owned(), *mutable)).collect::<Vec<_>>();
+        let kinds = |kind| parts.iter().filter(|(_, mutable)| *mutable == kind).map(|(info, _)| {
+            let (container, field, place) = info.reference_place_order();
+            (styled_name_html(container), field, styled_name_html(place))
+        }).collect::<BTreeSet<_>>().into_iter().map(|(_, _, place)| place).collect::<Vec<_>>().join(" and ");
         let named = holder(loans[0].0).filter(|h| loans.iter().all(|(l, _)| holder(l) == Some(*h)));
         // A bare reference can carry different loans on alternative
         // paths. Several distinct loan IDs do not prove several referents.
         let direct_borrower = named.filter(|h| !may_lend && (!h.is_ref() || loans.len() == 1)
             && loans.iter().all(|(l, _)| direct(l, h)));
         let title = if !may_lend && loans.iter().all(|(l, _)| l.iterator.is_some()) {
-            hover_messages::state_mut_ref_fields_borrowed_by_loop_iterator(name, &parts)
+            hover_messages::state_mut_ref_fields_borrowed_by_loop_iterator(name, &named_parts())
         } else if let Some(h) = direct_borrower {
-            hover_messages::state_mut_ref_fields_borrowed_by(name, &parts, h.name())
+            hover_messages::state_mut_ref_fields_borrowed_by(name, &named_parts(), h.name())
         } else {
             let mut title = held;
             for (exclusive, kind) in [(true, "exclusively"), (false, "immutably")] {

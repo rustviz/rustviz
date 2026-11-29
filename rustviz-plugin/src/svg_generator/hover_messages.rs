@@ -2191,14 +2191,13 @@ pub fn event_dot_reacquire_deep(pointer: &str, borrower: &String, holds_value: b
 // borrow ends (`n` in `while let Some(n) = it.next()`, #575): n's part
 // of the borrow is given back, but `holders` (`it`) still hold it, so
 // the lender is still borrowed.
-// `of_ref_var`: the lender is a reference variable x borrowed itself
-// (`look(&x)` while `let rr = &x;` is live, #974), as in
-// event_dot_static_lend_ref_var: "x is no longer borrowed by look, …".
-pub fn event_dot_reacquire_still_borrowed(my_name: &String, from_name: &String, holders: &[String], mutable: bool, holds_value: bool, of_ref_var: bool) -> String {
+// `named_place` means the label already names the borrowed place. This
+// includes a reference binding borrowed by `look(&x)` (#974).
+pub fn event_dot_reacquire_still_borrowed(my_name: &String, from_name: &String, holders: &[String], mutable: bool, holds_value: bool, named_place: bool) -> String {
     let holders: Vec<String> = holders.iter()
         .map(|n| if n == LOOP_ITERATOR_HOLDER { n.clone() } else { styled_name_html(n) })
         .collect();
-    let subject = if of_ref_var {
+    let subject = if named_place {
         styled_name_html(my_name)
     } else {
         format!("{}'s {}", styled_name_html(my_name), held(holds_value))

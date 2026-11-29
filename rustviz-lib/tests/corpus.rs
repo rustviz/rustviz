@@ -45921,13 +45921,104 @@ fn explicit_callable_arguments_restrict_the_lender_1901() {
 #[test]
 fn closure_result_names_the_variant_payload_1901() {
     let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    // MIR borrows the Some payload through option. The callback returns
+    // that reference, and black_box(result) is its last use.
     for (id, clause) in [
-        ("option>result@L100:arrow:static_borrow", "Some variant in *option"),
+        ("option>result@L100:arrow:static_borrow", "keeps the shared borrow of"),
         ("result>option@L101:arrow:static_die", "no longer restricts access to"),
         ("result@L100-101:line:full_privilege", "The borrow checker keeps"),
     ] {
-        check_review_tip(&svg, id, &[clause, "Some variant in *option"], &["(*option as Some).0"]);
+        check_review_tip(&svg, id, &[clause, "the value inside the Some that option points to"],
+            &["field 0 of the", "variant in *", "as Some", ").0"]);
     }
+    check_review_tip(&svg, "option@L101:dot:static_reacquire",
+        &["If result holds a shared borrow affecting the value inside the Some that option points to, that borrow ends here"],
+        &["field 0 of the", "variant in *", "points to's value", "The shared borrow of the value inside"]);
+}
+
+#[test]
+fn variant_payload_labels_use_declared_fields_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    let must_not_contain = ["field 0 of the", "variant in *", "as Many", "as Named", "as Some", ").0"];
+    // Each pair holds two MIR field loans through input until its last use.
+    check_review_tip(&svg, "input@L7-9:line:",
+        &["the first value inside the Many that input points to", "the second value inside the Many that input points to"],
+        &must_not_contain);
+    // The loans of Named select the entire pair and its first element,
+    // respectively. The Some payload is borrowed directly from owner.
+    check_review_tip(&svg, "input@L13-15:line:",
+        &["the pair field inside the Named that input points to is mutably borrowed by pair"],
+        &["part of the pair field", "as Named", ").0"]);
+    check_review_tip(&svg, "input@L19-21:line:",
+        &["part of the pair field inside the Named that input points to is mutably borrowed by left"], &must_not_contain);
+    check_review_tip(&svg, "result@L28-29:line:",
+        &["The borrow checker keeps the value inside owner's Some borrowed while result is in use"], &must_not_contain);
+}
+
+#[test]
+fn variant_payload_labels_follow_declaration_order_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    // MIR field indices are zero-based. The second loan outlives the first.
+    check_review_tip(&svg, "input@L50-52:line:",
+        &["the second value inside the Many that input points to is mutably borrowed by second"],
+        &["the first value"]);
+    let third = "the third value inside the Many that input points to";
+    let fourth = "the fourth value inside the Many that input points to";
+    check_review_tip(&svg, "input@L37-39:line:",
+        &[&format!("{third} and {fourth} as exclusively borrowed"), &format!("{third} and {fourth} can't be used directly")],
+        &[&format!("{fourth} and {third}"), "as Many", ").2", ").3"]);
+}
+
+#[test]
+fn variant_payload_labels_use_a_number_after_fifth_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    // MIR borrows fields at indices 4 and 5.
+    check_review_tip(&svg, "input@L43-45:line:",
+        &["the fifth value inside the Many that input points to and the value 6 inside the Many that input points to"],
+        &["and value 6", "the sixth value", "field 5 of", "as Many", ").5"]);
+}
+
+#[test]
+fn variant_payload_labels_keep_both_references_to_the_enum_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    // The payload is reached by dereferencing both mutable references.
+    check_review_tip(&svg, "input@L56-58:line:",
+        &["the value inside the Some reached by following both references from input is mutably borrowed by number"],
+        &["reached through input", "the Some that input points to", "**input", "as Some", ").0"]);
+}
+
+#[test]
+fn variant_payload_labels_distinguish_a_reference_from_its_referent_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    // The String is the whole referent. The i32 is a part of the referent.
+    let referent = "the value reached by following the reference inside the Some that input points to";
+    check_review_tip(&svg, "input@L62-64:line:",
+        &[&format!("{referent} is immutably borrowed by text")],
+        &["part of the value inside the Some", "as Some", ").0", &format!("part of {referent}")]);
+    check_review_tip(&svg, "input@L68-70:line:",
+        &[&format!("part of {referent} is immutably borrowed by first")],
+        &["part of the value inside the Some", "as Some", ").0"]);
+}
+
+#[test]
+fn variant_payload_release_dot_respects_a_conditional_holder_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    // maybe_keep can return None. Rustc still treats the payload as
+    // borrowed until the last use of result.
+    for id in ["result>option@L81:arrow:static_die", "option@L81:dot:static_reacquire"] {
+        check_review_tip(&svg, id,
+            &["If result holds a shared borrow affecting the value inside the Some that option points to, that borrow ends here"],
+            &["The shared borrow of the value inside the Some that option points to ends here", "as Some", ").0"]);
+    }
+}
+
+#[test]
+fn variant_payload_labels_describe_a_positional_container_1901() {
+    let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
+    // MIR selects the first tuple field before downcasting to Some.
+    check_review_tip(&svg, "input@L86-88:line:",
+        &["the value inside the Some in the first field of the value reached by following input is mutably borrowed by number"],
+        &["input.0", "as Some", ").0"]);
 }
 
 #[test]
@@ -47592,7 +47683,8 @@ fn p4_reference_segments_pin_review_wording() {
     check_review_tip(&svg, "slot@L74-78:line:",
         &["**slot is mutably borrowed by kept"], &["the value slot points to is mutably borrowed"]);
     check_review_tip(&svg, "input@L84-85:line:",
-        &["field 0 of the Only variant"], &["the value input points to is mutably borrowed", "as Only"]);
+        &["the value inside the Only that input points to is mutably borrowed by number"],
+        &["the value input points to is mutably borrowed", "field 0 of the", "variant in *", "as Only", ").0"]);
     check_review_tip(&svg, "r@L91-93:line:",
         &["A mutable borrow of r.items is reserved", "Shared reads of r.items are allowed until the call starts"],
         &["r.items as immutably borrowed"]);
@@ -47634,7 +47726,8 @@ fn p4_reference_segments_pin_review_existing_programs() {
 
     let svg = run_with_local_backend("rv3_call_holder_review").timeline_panel_string();
     check_review_tip(&svg, "self@L7-8:line:",
-        &["the flagged field of the Occupied variant", "borrowed by flagged"], &["(*self as Occupied)"]);
+        &["the flagged field inside the Occupied that self points to is mutably borrowed by flagged"],
+        &["flagged field of the Occupied variant", "variant in *", "as Occupied"]);
 
     let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
