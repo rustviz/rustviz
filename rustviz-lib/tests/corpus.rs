@@ -34479,6 +34479,24 @@ fn corpus_1907_geometry() {
 }
 
 #[test]
+fn deferred_binding_starts_at_its_storage_live_1966() {
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_11_arrow_along_leg")
+        .timeline_panel_string();
+    // MIR opens s2's storage at the declaration. The first store is on
+    // the following row, so only that mark can claim ownership.
+    check_review_tip(&svg, "s2@L4:dot:declare", &["s2 has no value yet"],
+        &["acquires ownership", "is the owner"]);
+    check_review_tip(&svg, "s2@L4-5:line:full_privilege_uninit", &["s2 has no value yet"],
+        &["is the owner"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let (x, y, _) = drawn_clauses(&svg, "s2", "4").into_iter()
+        .find(|(_, _, tip)| tip.contains("s2 has no value yet")).unwrap();
+    assert!(geometry.main_segments("s2", "full_privilege_uninit").any(|(start, _)|
+        common::geometry::near(start, (f64::from(x), f64::from(y)))));
+}
+
+#[test]
 fn let_chain_owner_continues_on_its_enclosing_arm_1966() {
     // v.first()? sends None out of the function. On the continuing arm
     // the later let chain only borrows v for last(). A mutable borrow
@@ -50072,7 +50090,10 @@ fn issue_1962_neighboring_else_remains_shared_until_its_call() {
     // A write after the first arm's call compiles. A write before the
     // else arm's call fails with E0502. A shared read compiles on both.
     assert!(then_arm.0.contains(":full_privilege") && then_arm.1.contains("can read and write"), "{then_arm:?}");
-    assert!(else_arm.0.ends_with(":partial_privilege")
+    // This interval is beside the then arm's code. The dashed style
+    // marks that skipped row, and the tooltip describes the else path.
+    assert!(else_arm.0.ends_with(":full_privilege_gray")
+        && else_arm.1.contains("The underlined code is not part of that branch")
         && else_arm.1.contains("can only use it the way a shared reference can")
         && !else_arm.1.contains("can read and write"), "{else_arm:?}");
 }
@@ -50126,12 +50147,14 @@ fn issue_1962_same_lifetime_does_not_make_a_parameter_a_carrier() {
 #[test]
 fn issue_1962_empty_one_line_arm_uses_its_own_reference_state() {
     let svg = run_with_local_backend("known_bugs/1823_shared_ref_of_mut_siblings").timeline_panel_string();
-    let legs: Vec<_> = rv_elements(&svg, "p10@L108:branch_line:").into_iter()
+    let legs: Vec<_> = rv_elements(&svg, "p10@L108:branch_line:full_privilege").into_iter()
         .filter(|(id, _, (left, right), _)| !id.contains('/') && *right - *left < 4.0).collect();
     // Inserting p10.clear() before &b10 compiles. Inserting it before
     // r10 on the other arm conflicts with the reborrow used by r10.
-    let [else_arm] = legs.as_slice() else { panic!("expected the else arm's vertical stroke: {legs:?}") };
-    assert!(else_arm.0.contains(":full_privilege") && else_arm.1.contains("can read and write"), "{else_arm:?}");
+    let else_arm: Vec<_> = legs.iter().filter(|(id, ..)| !id.contains("_gray")).collect();
+    let [else_arm] = else_arm.as_slice() else { panic!("expected the else arm's own stroke: {legs:?}") };
+    assert_review_title(&else_arm.1, &["p10 holds a mutable reference", "can read and write"],
+        &["can't be read", "borrow through r10"]);
     check_review_tip(&svg, "p10@L108:branch_line:revoked_privilege",
         &["tracks this borrow through r10"], &["can read and write"]);
 }

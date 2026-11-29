@@ -127,6 +127,7 @@ On dots (`Event`):
 | Event | Meaning on that column |
 |---|---|
 | `acquire` | gets a new value: from a constructor, a function, or moved from another variable |
+| `declare` | a binding begins without a value |
 | `copy` | gets a copy of another variable's value (a `Copy` type) |
 | `duplicate` | its value is copied to another variable or function (a `Copy` type, or `.clone()`) |
 | `move` | its value moves out (to a variable or function); the column ends unless it gets a new value |

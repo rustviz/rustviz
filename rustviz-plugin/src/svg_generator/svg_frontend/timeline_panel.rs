@@ -5593,9 +5593,19 @@ fn render_dots_string(
 ) -> DotLayer {
     let mut dots = DotLayer::default();
     for (hash, timeline) in &visualization_data.timelines {
-        if !timeline.resource_access_point.is_fn() {
-            render_dot(hash, &timeline.history, &resource_owners_layout[hash], visualization_data, &mut dots, false);
+        let rap = &timeline.resource_access_point;
+        if rap.is_fn() { continue; }
+        let column = &resource_owners_layout[hash];
+        if let Some(row) = visualization_data.row_layout.deferred_storage_starts.get(hash)
+            .and_then(|line| visualization_data.row_lines.iter().position(|source| *source == Some(*line)))
+            .filter(|row| !timeline.history.iter().any(|(at, _)| at == row)
+                && timeline.states.iter().any(|(top, bottom, state)| top == row && top < bottom
+                    && matches!(state, State::FullPrivilege { s: LineState::Uninit })))
+        {
+            dots.add_event(*hash, column.x_val, get_y_axis_pos(row), column,
+                hover_messages::state_uninitialized(rap.name()), false, None, "declare", row);
         }
+        render_dot(hash, &timeline.history, column, visualization_data, &mut dots, false);
     }
     dots
 }
@@ -11362,6 +11372,7 @@ fn leg_table_pieces(
 ) -> Vec<(usize, usize, State, Option<String>, bool)> {
     let lined = match state {
         State::FullPrivilege { s: LineState::Uninit } => read_dashed,
+        State::FullPrivilege { s: LineState::Gray } | State::PartialPrivilege { s: LineState::Gray } => rap.is_ref(),
         State::FullPrivilege { s } | State::PartialPrivilege { s } => !matches!(s, LineState::Gray | LineState::Uninit),
         State::RevokedPrivilege { .. } => true,
         _ => false,
@@ -11452,18 +11463,29 @@ fn leg_table_pieces(
             // connector that is already carrying its result.
             let cell = cell.filter(|c| c.init != Init::Unassigned
                 || matches!(state, State::FullPrivilege { s: LineState::Uninit }));
-            let (mut st, title) = reference_segment(state, rap, visualization_data, cell.as_ref());
+            let gray = matches!(state, State::FullPrivilege { s: LineState::Gray }
+                | State::PartialPrivilege { s: LineState::Gray });
+            let proved = cell.as_ref().is_some_and(|cell| cell.local == rap.scope_local()
+                && cell.local.is_some() && cell.reference_type.is_some() && cell.init.has_value());
+            let (mut st, title) = if gray && !proved {
+                (state.clone(), None)
+            } else {
+                let input = if gray { convert_back(state) } else { state.clone() };
+                let (state, title) = reference_segment(&input, rap, visualization_data, cell.as_ref());
+                (state, Some(title))
+            };
             let revoked = |st: &State| matches!(st, State::RevokedPrivilege { .. });
             // Gray identifies skipped source rows. Keep explaining the
             // state of this reference on the arm to which the leg belongs.
-            if padding && (revoked(state) || revoked(&st)) {
+            if gray && padding {
+                st = state.clone();
+            } else if padding && (revoked(state) || revoked(&st)) {
                 st = if rap.is_mutref() && !matches!(st, State::PartialPrivilege { .. }) {
                     State::FullPrivilege { s: LineState::Gray }
                 } else {
                     State::PartialPrivilege { s: LineState::Gray }
                 };
             }
-            let title = Some(title);
             if let Some(last) = out.last_mut().filter(|l| l.5 == from_arm && l.2 == st && l.3 == title) {
                 last.1 = w[1];
             } else {

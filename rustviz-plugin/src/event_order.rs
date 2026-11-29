@@ -2725,6 +2725,8 @@ pub(crate) enum StoredLoan {
 pub struct RowLayout {
     /// A presentation column backed by a compiler temporary or ABI place.
     pub(crate) synthetic_places: BTreeMap<u64, TransientPlace>,
+    /// A displayed deferred binding's executable MIR storage start, by column.
+    pub(crate) deferred_storage_starts: BTreeMap<u64, usize>,
     pub(crate) temp_drop_flags: BTreeSet<usize>,
     pub(crate) temp_scope_ends: BTreeMap<usize, crate::facts::TempValue>,
     pub(crate) loop_scope_owns: BTreeSet<usize>,
@@ -2893,6 +2895,7 @@ impl RowLayout {
     }
 
     pub fn append(&mut self, other: &mut Self) {
+        self.deferred_storage_starts.append(&mut other.deferred_storage_starts);
         self.branch_loop_targets.append(&mut other.branch_loop_targets);
         self.stack_points.append(&mut other.stack_points);
         self.uncertain_store_ends.append(&mut other.uncertain_store_ends);

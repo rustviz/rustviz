@@ -239,6 +239,9 @@ pub struct BodyFacts {
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
     pub(crate) scope_ends: ScopeEnds,
+    /// Executable StorageLive spans for named MIR locals.
+    #[serde(skip)]
+    pub(crate) storage_starts: BTreeMap<Local, BTreeSet<rustc_span::Span>>,
     #[serde(skip)]
     pub(crate) value_flow: super::value_flow::ValueFlow,
     /// Complete sources of a joined reference operand, keyed by its MIR call

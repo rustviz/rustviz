@@ -5598,11 +5598,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     let mut live_storage: BTreeSet<_> = body.args_iter().collect();
     let mut declared_storage = BTreeSet::new();
+    let mut storage_starts = BTreeMap::<_, BTreeSet<_>>::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
         for stmt in &data.statements {
             if let StatementKind::StorageLive(local) = stmt.kind {
                 if checked.contains(&bb) { declared_storage.insert(local); }
-                if executes_at(bb) { live_storage.insert(local); }
+                if executes_at(bb) {
+                    live_storage.insert(local);
+                    if scope_ends.boundaries.contains_key(&local) {
+                        storage_starts.entry(local).or_default().insert(stmt.source_info.span);
+                    }
+                }
             }
             if let StatementKind::StorageDead(local) = stmt.kind {
                 if checked.contains(&bb) && !executes_at(bb)
@@ -9158,6 +9164,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     BodyFacts {
         writes,
         scope_ends,
+        storage_starts,
         call_relationships,
         value_flow,
         joined_argument_loans,
