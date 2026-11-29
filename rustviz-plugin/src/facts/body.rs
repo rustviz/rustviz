@@ -3556,28 +3556,32 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let Some(place) = place else { continue };
         direct.issues.entry(taken_at(l.loan)).or_default().push((place, l.loan));
     }
-    let mut exact_reborrow_parents = BTreeMap::new();
-    for loan in loans.iter().filter(|l| l.runs && !l.issuance_path.is_empty() && l.through.is_some()) {
-        let Some(at) = loan.issue else { continue };
-        let Some(statement) = body[at.block].statements.get(at.statement_index) else { continue };
-        let StatementKind::Assign(assign) = &statement.kind else { continue };
-        let Rvalue::Ref(_, _, place) = assign.1 else { continue };
-        if place.projection.as_slice() != [ProjectionElem::Deref] { continue; }
-        let Some(issue) = stores.direct_borrow(at, place.local.into()) else { continue };
-        if let Some(id) = bwf.borrow_set.location_map().get_index_of(&issue) {
-            exact_reborrow_parents.insert(loan.loan, id);
-        }
-    }
-    let mut joined_argument_loans = BTreeMap::new();
+    let mut joined_arguments = BTreeMap::new();
     for &bb in body.basic_blocks.reverse_postorder().iter().filter(|bb| runs.contains(bb)) {
-        let TerminatorKind::Call { args, target: Some(_), .. } = &body[bb].terminator().kind else { continue };
+        let TerminatorKind::Call { args, .. } = &body[bb].terminator().kind else { continue };
         let at = body.terminator_loc(bb);
         for (index, arg) in args.iter().enumerate() {
             if !arg.node.ty(&body.local_decls, tcx).is_ref() { continue; }
             let Some(place) = arg.node.place() else { continue };
             let sources = direct.before(at, place);
             if sources.loans.len() > 1 && !sources.unknown && !sources.unpictured && sources.calls.is_empty() {
-                joined_argument_loans.insert((at, index), sources.loans);
+                let reborrows = sources.loans.iter().filter_map(|&id| {
+                    let issue = taken_at(id)?;
+                    let StatementKind::Assign(assign) = &body[issue.block].statements.get(issue.statement_index)?.kind
+                        else { return None };
+                    let Rvalue::Ref(_, _, borrowed) = assign.1 else { return None };
+                    let projection = borrowed.projection.strip_suffix(&[ProjectionElem::Deref])?;
+                    let slot = Place { local: borrowed.local, projection: tcx.mk_place_elems(projection) };
+                    let name = cx.name(slot)?;
+                    let parents = direct.before(issue, slot);
+                    let definite_parent = parents.definite_loan();
+                    Some((id, super::schema::JoinedReborrow {
+                        holder: EndPlace::new(tcx, slot, name),
+                        parents: parents.loans,
+                        definite_parent,
+                    }))
+                }).collect();
+                joined_arguments.insert((at, index), super::schema::JoinedArgument { loans: sources.loans, reborrows });
             }
         }
     }
@@ -4374,6 +4378,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut reassign_drop_holders = BTreeMap::<_, BTreeSet<_>>::new();
     let mut reassign_drop_loans = BTreeMap::<_, BTreeSet<_>>::new();
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut named_shared_loans = BTreeMap::<_, BTreeSet<_>>::new();
+    for li in &loans {
+        if li.kind == "shared" && !li.direct_locals.is_empty() {
+            if let Some(local) = bwf.borrow_set.location_map().get_index(li.loan)
+                .and_then(|(_, data)| data.borrowed_place().as_local())
+            {
+                named_shared_loans.entry(local).or_default().insert(li.loan);
+            }
+        }
+    }
+    let mut shared_after_release = BTreeMap::new();
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
@@ -4448,6 +4463,32 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         state.may_init && !state.may_uninit && !state.payload_maybe && !state.payload_moved
                             && (!exact || state.word() == "own")
                     });
+                }
+            }
+            if let Some((t, (_, borrow))) = table.zip(bwf.borrow_set.location_map().get_index(*loan)) {
+                let place = borrow.borrowed_place();
+                if ev.drop_route == DropRoute::Normal && borrow.kind() == BorrowKind::Shared
+                    && place.as_local().is_some_and(|local| named_shared_loans.get(&local).is_some_and(|ids| ids.len() > 1))
+                {
+                    inscope.seek_before_primary_effect(to);
+                    let mut remaining = BTreeSet::new();
+                    let complete = inscope.get().iter().filter(|id| id.index() != *loan).all(|id| {
+                        let (_, other) = bwf.borrow_set.location_map().get_index(id.index()).unwrap();
+                        let borrowed = resolve_temp_deref(tcx, body, other.borrowed_place());
+                        if !places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap) { return true; }
+                        if borrowed != place || other.kind() != BorrowKind::Shared { return false; }
+                        let mut holders = holder_places.get(&id.index()).into_iter().flatten().filter(|(slot, _)| {
+                            decl_place_ty(tcx, body, *slot).is_ref()
+                                && held_by_place(*slot, t.start_index(to)).contains(&id.index())
+                                && direct.before(to, *slot).definite_loan() == Some(id.index())
+                        }).peekable();
+                        if holders.peek().is_none() { return false; }
+                        remaining.extend(holders.map(|(slot, name)| EndPlace::new(tcx, *slot, name.clone())));
+                        true
+                    });
+                    if complete {
+                        shared_after_release.insert((*loan, ev.occurrence), remaining.into_iter().collect());
+                    }
                 }
             }
         }
@@ -8939,9 +8980,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         scope_ends,
         call_relationships,
         value_flow,
-        joined_argument_loans,
-        exact_reborrow_parents,
+        joined_arguments,
         usable_after_release,
+        shared_after_release,
         segment_points,
         residual_drops,
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),

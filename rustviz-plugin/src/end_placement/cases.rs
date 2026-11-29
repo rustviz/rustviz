@@ -137,30 +137,38 @@ impl ExprVisitor<'_, '_> {
             if alt.runtime == AltRuntime::Possible && alt.brk.is_some() =>
           {
             let Some(&slot) = self.argument_slots.get(id) else { continue };
-            let Some(holder) = from.extract_rap().and_then(|r| r.ref_local()) else { continue };
-            let Some(reborrow) = facts.loans.iter().find(|l| Some(l.loan) == alt.reborrow && l.lender_local == Some(holder)) else { continue };
+            let Some(holder) = from.extract_rap() else { continue };
+            let Some(reborrow) = facts.loans.iter().find(|l| Some(l.loan) == alt.reborrow) else { continue };
             calls.entry(slot).or_default().push((holder, to, alt, reborrow));
           }
           _ => {}
         }
       }
       for (slot @ (at, _), operands) in calls {
-        let Some(sources) = facts.joined_argument_loans.get(&slot) else { continue };
+        let Some(argument) = facts.joined_arguments.get(&slot) else { continue };
+        let sources = &argument.loans;
         let TerminatorKind::Call { target: Some(target), .. } = body[at.block].terminator().kind else { continue };
         let successor = Some(target.start_location());
         let ends = |loan| self.reference_effects.ends(loan)
           .filter(|end| end.release && end.fact.drop_route == crate::facts::DropRoute::Normal);
         let at_call = |end: &Ev| end.occurrence.at == at && end.occurrence.successor == successor;
-        for &(holder, func, alt, reborrow) in &operands {
-          if !sources.contains(&reborrow.loan) || !ends(reborrow.loan).any(|e| at_call(e.fact)) { continue; }
-          let &[parent] = reborrow.made_through.as_slice() else { continue };
+        let origins = operands.iter().flat_map(|operand @ (_, _, _, reborrow)| {
+          argument.reborrows.get(&reborrow.loan).into_iter().flat_map(move |origin| {
+            origin.parents.iter().filter(|id| reborrow.made_through.contains(id))
+              .map(move |&parent| (operand, origin, parent))
+          })
+        });
+        for (&(holder, func, alt, reborrow), origin, parent) in origins {
+          if !Self::end_slot_matches(facts, &origin.holder, holder) || !ends(reborrow.loan).any(|e| at_call(e.fact)) {
+            continue;
+          }
           let Some(loan) = facts.loans.iter().find(|l| l.loan == parent) else { continue };
           let Some(kind) = borrow_kind(loan.kind) else { continue };
           let Some(lender_local) = self.bwf.borrow_set.location_map().get_index(parent).and_then(|(_, data)| data.borrowed_place().as_local()) else { continue };
           let mut slots = events.iter().filter_map(|(row, event)| {
             let (ExternalEvent::StaticDie { from: ResourceTy::Value(from), to: ResourceTy::Value(to), still_borrowed_by, id, .. }
               | ExternalEvent::MutableDie { from: ResourceTy::Value(from), to: ResourceTy::Value(to), still_borrowed_by, id, .. }) = event else { return None };
-            if from.ref_local() != Some(holder) || to.is_member() || to.owner_local() != Some(lender_local)
+            if from != holder || to.is_member() || to.owner_local() != Some(lender_local)
               || !still_borrowed_by.is_empty() || self.end_loans.get(id).is_none_or(|ids| ids != &[parent]) {
               return None;
             }
@@ -182,7 +190,7 @@ impl ExprVisitor<'_, '_> {
           let func = styled_name_html(&func.name());
           let holder_name = styled_name_html(from.name());
           let what = if to.drops_nothing() { "value" } else { "resource" };
-          let exact = facts.exact_reborrow_parents.get(&reborrow.loan) == Some(&parent);
+          let exact = origin.definite_parent == Some(parent);
           let lender = styled_name_html(to.name());
           let mut title = if exact {
             format!("{holder_name}'s {kind} borrow of {lender} ends when {func} returns{selected}.")
@@ -197,7 +205,7 @@ impl ExprVisitor<'_, '_> {
               chosen.switch == edge.switch && chosen.successor != edge.successor)
               && ends(parent).any(|e| e.fact.occurrence.at == edge.switch
                 && e.fact.occurrence.successor == Some(edge.successor.start_location())
-                && e.fact.exact_end_places.iter().any(|p| p.local == holder.index() && p.projection.is_empty())))
+                && e.fact.exact_end_places.contains(&origin.holder)))
           });
           if exact && others().all(has_bypass) {
             let other_alt = (sources.len() == 2).then(|| {

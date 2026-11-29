@@ -895,7 +895,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// value's borrow ends and drop, which come first on the dot (#1097).
   pub deferred_holder_borrows: Option<Vec<(String, &'tcx Expr<'tcx>)>>,
   /// (local, occurrence) pairs with a path-specific write note (#796).
-  pub dead_loan_checked: BTreeSet<(Local, rustc_middle::mir::Location)>,
+  pub dead_loan_checked: BTreeMap<(Local, rustc_middle::mir::Location), Option<(usize, usize)>>,
 
 
   // Moves made in a branch that breaks out of a labeled block.
@@ -1352,7 +1352,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       arm_frames: Vec::new(),
       defer_old_ends: false,
       deferred_holder_borrows: None,
-      dead_loan_checked: BTreeSet::new(),
+      dead_loan_checked: BTreeMap::new(),
       break_moves: Vec::new(),
       loop_given: Vec::new(),
       loop_maybe_entry: Vec::new(),
@@ -2344,7 +2344,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       _ => expr.span,
     };
     let Some(dead) = self.dead_loan_at_write(local, site, line) else { return };
-    if !self.dead_loan_checked.insert((local, dead.location)) { return; }
+    let write = (local, dead.location);
+    if self.dead_loan_checked.contains_key(&write) { return; }
     let lender = self.raps.bindings.locals[&local].clone();
     // Keep ids unique, as in `propagate_struct_transfer`: most callers
     // bump unique_id after handing us the event, so the note took the
@@ -2356,6 +2357,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     let id = *self.unique_id;
     *self.unique_id += 1;
+    self.dead_loan_checked.insert(write, dead.before_repoint.then_some((dead.loan, id)));
     self.add_external_event(line, ExternalEvent::DeadLoanNote {
       ro: r.clone(), lender, borrower: dead.borrower, repoint: dead.repoint, id,
     });
@@ -14050,7 +14052,7 @@ pub fn print_out_of_scope(&mut self){
     if let Some(facts) = facts {
       crate::event_order::order_body(self, facts);
     }
-    note_later_borrowers_in_arms(self.preprocessed_events, false);
+    note_later_borrowers_in_arms(self.preprocessed_events, false, &self.drawn_references.checked_shared_ends);
     // (With the retired loans in `borrow_map` meanwhile, under keys of
     // their own: `w.len()` while an earlier `r` of a reused name still
     // borrows w.)
@@ -14842,9 +14844,9 @@ fn set_stored_moved_to(events: &mut [(usize, ExternalEvent)], id: usize, holders
 /// `x2`'s borrow copied to the start of the `else` arm in `if c {
 /// use(x2); } else { use(r); }` (#1425) said s was no longer borrowed
 /// while r still was, until its end in the arm (#1440).
-fn note_later_borrowers_in_arms(events: &mut [(usize, ExternalEvent)], in_arm: bool) {
+fn note_later_borrowers_in_arms(events: &mut [(usize, ExternalEvent)], in_arm: bool, checked_ends: &BTreeSet<usize>) {
   if in_arm {
-    note_later_borrowers(events);
+    note_later_borrowers(events, checked_ends);
   }
   for (_, e) in events.iter_mut() {
     let ExternalEvent::Branch { branches, branch_type, .. } = e else { continue };
@@ -14852,13 +14854,13 @@ fn note_later_borrowers_in_arms(events: &mut [(usize, ExternalEvent)], in_arm: b
       continue;
     }
     for b in branches.iter_mut() {
-      note_later_borrowers_in_arms(&mut b.e_data, true);
+      note_later_borrowers_in_arms(&mut b.e_data, true, checked_ends);
     }
   }
 }
 
 /// `note_later_borrowers_in_arms` on one arm's events.
-fn note_later_borrowers(events: &mut [(usize, ExternalEvent)]) {
+fn note_later_borrowers(events: &mut [(usize, ExternalEvent)], checked_ends: &BTreeSet<usize>) {
   let end = |e: &ExternalEvent| match e {
     ExternalEvent::StaticDie { from: ResourceTy::Value(r), to: ResourceTy::Value(l), .. } if r != l => Some((r.clone(), *l.hash())),
     _ => None,
@@ -14893,7 +14895,8 @@ fn note_later_borrowers(events: &mut [(usize, ExternalEvent)]) {
   let mut notes: Vec<(usize, Vec<String>)> = Vec::new();
   for (i, (line, e)) in events.iter().enumerate() {
     let Some((a, l)) = end(e) else { continue };
-    if matches!(e, ExternalEvent::StaticDie { still_borrowed_by, .. } if !still_borrowed_by.is_empty()) {
+    if checked_ends.contains(&e.get_id())
+      || matches!(e, ExternalEvent::StaticDie { still_borrowed_by, .. } if !still_borrowed_by.is_empty()) {
       continue;
     }
     let sources = copied_from(*a.hash());

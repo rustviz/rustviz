@@ -48340,6 +48340,23 @@ fn joined_call_keeps_release_text_on_the_return_edge_1884() {
 }
 
 #[test]
+fn write_before_repoint_keeps_the_explanation_after_the_release_1884() {
+    let svg = run_with_local_backend("edition2024/nested_write_before_repoint_1884").timeline_panel_string();
+    // The inner if successor skips the last use of the old reference.
+    // Rustc accepts the write on that path, before r is overwritten.
+    check_review_tip(&svg, "r>s@L11:arrow:static_die",
+        &["r's shared borrow of s ends", "This borrow no longer restricts access to s"], &[]);
+    assert!(rv_elements(&svg, "r>s@L13:arrow:static_die").is_empty());
+    check_review_tip(&svg, "s@L11:dot:",
+        &["s's resource is no longer immutably borrowed", "s is passed to push by mutable reference",
+            "r is given a new reference on line 12 before it is used again",
+            "s stays borrowed only on paths that skip line 12"],
+        &["r was given a new reference"]);
+    let dot = tooltip_of_id(&svg, "s@L11:dot:").unwrap();
+    assert!(dot.find("no longer immutably borrowed").unwrap() < dot.find("is mutably borrowed by push").unwrap(), "{dot}");
+}
+
+#[test]
 fn adjacent_forks_return_on_each_reading_leg_1884() {
     let svg = run_with_local_backend("edition2024/normal_fork_ends_1884").timeline_panel_string();
     // Each arm of the first decision reads r. The second decision, which

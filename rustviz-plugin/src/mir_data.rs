@@ -29,6 +29,9 @@ type Origin = <RustcFacts as FactTypes>::Origin;
 #[derive(Clone, Debug)]
 pub struct DeadLoanWrite {
     pub location: Location,
+    pub loan: usize,
+    /// A single MIR write followed by the replacement on its normal continuation.
+    pub before_repoint: bool,
     /// RAP name of the reference that held the loan.
     pub borrower: String,
     /// Where `borrower` is given a new reference on the write's path,
@@ -722,7 +725,26 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 (true, _, false, 1) => Some((*later.first()?, false)),
                 _ => continue,
             };
-            return Some(DeadLoanWrite { location: writes[0].0, borrower: borrower.clone(), repoint });
+            // The wording names a particular later replacement. Retain it
+            // after placing the release only when the write's normal
+            // continuation necessarily reaches that store.
+            let location = writes[0].0;
+            let before_repoint = writes.len() == 1 && repoint.is_some_and(|(_, before)| !before) && {
+                let mut next = location;
+                let mut seen = BTreeSet::new();
+                loop {
+                    if !seen.insert(next) { break false; }
+                    if stmt_assigns(next, holder) { break true; }
+                    if next.statement_index < body[next.block].statements.len() {
+                        next = next.successor_within_block();
+                    } else {
+                        let successors = crate::facts::real_successor_blocks(body, next.block);
+                        let [block] = successors.as_slice() else { break false };
+                        next = block.start_location();
+                    }
+                }
+            };
+            return Some(DeadLoanWrite { location, loan: b.index(), before_repoint, borrower: borrower.clone(), repoint });
         }
         None
     }

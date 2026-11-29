@@ -30,6 +30,19 @@ pub struct CrateFacts {
     pub errors: Vec<String>,
 }
 
+pub(crate) struct JoinedArgument {
+    pub loans: BTreeSet<usize>,
+    /// The named slot that supplied each reborrow and the reference
+    /// generations that can reach it on that argument's history.
+    pub reborrows: BTreeMap<usize, JoinedReborrow>,
+}
+
+pub(crate) struct JoinedReborrow {
+    pub holder: EndPlace,
+    pub parents: BTreeSet<usize>,
+    pub definite_parent: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extraction {
     pub inner: String,
@@ -248,13 +261,14 @@ pub struct BodyFacts {
     /// Complete sources of a joined reference operand, keyed by its MIR call
     /// and argument index. Missing entries include opaque or unknown sources.
     #[serde(skip)]
-    pub(crate) joined_argument_loans: BTreeMap<(Location, usize), BTreeSet<usize>>,
-    /// The one loan that supplied the whole reference at reborrow issuance.
-    #[serde(skip)]
-    pub(crate) exact_reborrow_parents: BTreeMap<usize, usize>,
+    pub(crate) joined_arguments: BTreeMap<(Location, usize), JoinedArgument>,
     /// Normal loan ends that leave the initialized lender unrestricted.
     #[serde(skip)]
     pub(crate) usable_after_release: BTreeSet<(usize, Occurrence)>,
+    /// Other shared references proven to keep the same owned place
+    /// restricted at this release. Missing keys have no complete proof.
+    #[serde(skip)]
+    pub(crate) shared_after_release: BTreeMap<(usize, Occurrence), Vec<EndPlace>>,
     /// Number of owned resource fields in the binding's closure type.
     #[serde(skip)]
     pub closure_captures: BTreeMap<String, usize>,
