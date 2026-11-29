@@ -4,6 +4,155 @@ use super::*;
 use rustc_hir::{intravisit, Expr, ExprKind, HirId, Node, StmtKind};
 use rustc_middle::middle::region::ScopeData;
 
+/// The owned fields for which the renderer can register a column.
+fn member_places<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, out: &mut Vec<Place<'tcx>>) {
+    let ty = place.ty(body, tcx).ty;
+    let fields = match *ty.kind() {
+        TyKind::Tuple(fields) => fields.iter().collect::<Vec<_>>(),
+        TyKind::Adt(def, args) if def.is_struct() && !crate::expr_visitor_utils::ty_is_special_owner(&ty) =>
+            def.non_enum_variant().fields.iter().map(|field| field.ty(tcx, args)).collect(),
+        _ => return,
+    };
+    for (index, ty) in fields.into_iter().enumerate() {
+        let field = tcx.mk_place_field(place, index.into(), ty);
+        out.push(field);
+        member_places(tcx, body, field, out);
+    }
+}
+
+pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, TempInfo>,
+    borrows: impl Iterator<Item = Place<'tcx>>,
+) -> BTreeMap<TransientPlace, Place<'tcx>> {
+    let args: BTreeSet<_> = cx.body.args_iter().filter(|arg| !cx.names.locals.contains_key(arg)).collect();
+    let mut places: Vec<_> = args.iter().copied().map(Place::from).collect();
+    places.extend(borrows.filter(|place| args.contains(&place.local) && !place.is_indirect()));
+    for temp in temps.values().filter(|temp| temp.expression.is_some() || temp.iterator_binding.is_some()) {
+        let root = Place::from(temp.local);
+        places.push(root);
+        if temp.extended {
+            member_places(cx.tcx, cx.body, root, &mut places);
+        }
+    }
+    places.into_iter().map(|place| (TransientPlace::new(cx.tcx, place), place)).collect()
+}
+
+/// A field without its own move path inherits its nearest tracked parent's
+/// shallow initialization. A moved sibling does not move this field.
+pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 'tcx>,
+    place: Place<'tcx>, sites: &[Location], after: bool,
+) -> Option<SyntheticCell> {
+    let (path, exact) = match flow.md.rev_lookup.find(place.as_ref()) {
+        LookupResult::Exact(path) => (path, true),
+        LookupResult::Parent(Some(path)) => (path, false),
+        LookupResult::Parent(None) => return None,
+    };
+    let mut state = flow.state(sites, after, path);
+    if !exact {
+        state.sub_moved.clear();
+        state.sub_maybe.clear();
+    }
+    let ty = place.ty(flow.body, tcx).ty;
+    let reference_type = match *ty.kind() {
+        TyKind::Ref(_, referent, mutability) => Some(ReferenceType {
+            mutable: mutability.is_mut(),
+            referent_needs_drop: referent.needs_drop(tcx, TypingEnv::post_analysis(tcx, flow.body.source.def_id())),
+        }),
+        _ => None,
+    };
+    let places = |paths: Vec<MovePathIndex>| paths.into_iter()
+        .map(|p| TransientPlace::new(tcx, flow.md.move_paths[p].place)).collect();
+    Some(SyntheticCell {
+        init: super::super::table::Init::parse(state.word())?,
+        reference_type,
+        absent: places(state.sub_moved),
+        maybe_absent: places(state.sub_maybe),
+        lent: Vec::new(),
+        may_lend: false,
+        holds: BTreeSet::new(),
+    })
+}
+
+/// Locate the nearest merge feeding this drop through a suffix that cannot
+/// change the dropped place or issue a loan. Cross earlier destructors of
+/// other locals on their normal edges only.
+fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Location,
+    executes: &BTreeSet<BasicBlock>,
+) -> Vec<(Location, Location)> {
+    let mut at = drop;
+    let mut seen = BTreeSet::new();
+    while seen.insert(at) {
+        if let Some(index) = at.statement_index.checked_sub(1) {
+            let stmt = &body[at.block].statements[index];
+            let preserves_place = match &stmt.kind {
+                StatementKind::Nop | StatementKind::FakeRead(_) => true,
+                StatementKind::StorageDead(local) | StatementKind::StorageLive(local) => *local != place.local,
+                StatementKind::Assign(write) => write.0.as_local().is_some_and(|local| local != place.local)
+                    && matches!(write.1, Rvalue::Use(Operand::Constant(_))),
+                _ => false,
+            };
+            if preserves_place {
+                at.statement_index = index;
+                continue;
+            }
+            break;
+        }
+        let mut incoming = body.basic_blocks.predecessors()[at.block].iter().copied()
+            .filter(|p| executes.contains(p) && real_successor_blocks(body, *p).contains(&at.block));
+        let Some(first) = incoming.next() else { break };
+        if let Some(second) = incoming.next() {
+            return [first, second].into_iter().chain(incoming)
+                .map(|p| (body.terminator_loc(p), at)).collect();
+        }
+        if !matches!(body[first].terminator().kind, TerminatorKind::Goto { .. })
+            && !matches!(body[first].terminator().kind, TerminatorKind::Drop { place: prior, target, .. }
+                if prior.local != place.local && target == at.block)
+        {
+            break;
+        }
+        at = body.terminator_loc(first);
+    }
+    Vec::new()
+}
+
+pub(super) fn shared_cleanup<'a, 'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 'tcx>,
+    dropped: Place<'tcx>, places: impl Iterator<Item = (&'a TransientPlace, Place<'tcx>)>,
+    drops: &[Location], executes: &BTreeSet<BasicBlock>,
+    original: impl Fn(Location) -> Location,
+) -> Vec<(TransientPlace, BTreeMap<SegmentPoint, TempRemainder>)> {
+    let mut inputs = BTreeMap::<_, Vec<_>>::new();
+    for &drop in drops {
+        let edges = shared_cleanup_edges(rt.body, dropped, drop, executes);
+        if edges.is_empty() { return Vec::new(); }
+        for (from, to) in edges {
+            let point = SegmentPoint::Edge { from: original(from), to: original(to) };
+            inputs.entry(point).or_default().push(from);
+        }
+    }
+    let env = TypingEnv::post_analysis(tcx, rt.body.source.def_id());
+    places.filter_map(|(key, place)| {
+        let ty = place.ty(rt.body, tcx).ty;
+        if !ty.needs_drop(tcx, env) { return None; }
+        let path = rt.md.rev_lookup.find(place.as_ref());
+        let legs = inputs.iter().map(|(&point, sites)| {
+            let remainder = match path {
+                LookupResult::Exact(path) => remainder(tcx, rt, sites, true, path, None),
+                LookupResult::Parent(Some(path)) => {
+                    let state = rt.state(sites, true, path);
+                    let value = match (state.may_init, state.may_uninit) {
+                        (false, _) => TempValue::Empty,
+                        (true, true) => TempValue::Conditional,
+                        (true, false) => TempValue::Whole,
+                    };
+                    TempRemainder { value, absent: Vec::new(), maybe_absent: Vec::new() }
+                }
+                LookupResult::Parent(None) => return None,
+            };
+            Some((point, remainder))
+        }).collect::<Option<_>>()?;
+        Some((key.clone(), legs))
+    }).collect()
+}
+
 #[derive(Default)]
 struct Expressions<'tcx> {
     at: BTreeMap<Span, Vec<&'tcx Expr<'tcx>>>,

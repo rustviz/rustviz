@@ -3059,6 +3059,7 @@ pub enum Event {
     // Mirrors the ExternalEvent Branch
     Branch {
       join: Option<std::rc::Rc<crate::facts::table::JoinCell>>,
+      synthetic_maybe_init: bool,
       is: ResourceTy,
       branch_history: Vec<BranchData>,
       ty: BranchType,
@@ -5139,8 +5140,9 @@ impl VisualizationData {
             _ => scope_end.get_id(),
         };
         let temporary_end = self.row_layout.direct_temporary_ends.get(&scope_id);
+        let synthetic = self.row_layout.synthetic_places.get(hash);
         let (local, scope) = if let Some(temporary) = temporary_end {
-            if rap.owner_local() != Some(temporary.local) { return None; }
+            if synthetic?.local != temporary.local { return None; }
             (temporary.local, None)
         } else {
             let local = rap.scope_local()?;
@@ -5154,6 +5156,7 @@ impl VisualizationData {
         let function = *self.fn_source_lines.get(hash)?;
         let cell_at = |point| self.state_table.segment_point_cell(function, rap.name(), point)
             .filter(|cell| cell.local == Some(local));
+        let synthetic_at = |point| self.state_table.synthetic_point_cell(function, synthetic?, point);
         let ordinary_cell = |point| cell_at(point).filter(|cell|
             cell.init == Init::Own && cell.parts.is_none() && !cell.may_lend
                 && rap.is_ref() == cell.reference_type.is_some());
@@ -5163,7 +5166,10 @@ impl VisualizationData {
             State::PartialPrivilege { s: LineState::Full }
         };
         let unrestricted = |point| {
-            if scope.is_none() { return Some(access(true)); }
+            if scope.is_none() {
+                let cell = synthetic_at(point)?;
+                return (cell.init == Init::Own && cell.lent.is_empty()).then(|| access(true));
+            }
             let cell = ordinary_cell(point).filter(|cell| cell.lent.is_empty())?;
             Some(access(cell.reference_type.is_none_or(|kind| kind.mutable)))
         };
@@ -5205,7 +5211,8 @@ impl VisualizationData {
                 // the temporary until the remaining fields are dropped.
                 Event::Move { id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }
                     if scope.is_none() && definition.is_some() && loan.is_none()
-                    && self.row_layout.direct_moves.get(id).is_some_and(|&(source, _)| source == local) => continue,
+                    && self.row_layout.direct_moves.get(id).is_some_and(|&(source, point)|
+                        source == local && synthetic_at(point).is_some_and(|cell| cell.init == Init::Partly)) => continue,
                 Event::StaticDie { id, .. } | Event::MutableDie { id, .. } if rap.is_ref() && loan.is_none() => {
                     let (point, start) = definition?;
                     let boundary = self.row_layout.direct_reference_ends.get(id)?;
@@ -5232,7 +5239,14 @@ impl VisualizationData {
                         let [lent] = cell.lent.as_slice() else { return None };
                         if lent.loan != boundary.loan || lent.kind != boundary.kind { return None; }
                         cell.reference_type.is_none_or(|kind| kind.mutable)
-                    } else { true };
+                    } else {
+                        let cell = synthetic_at(boundary.point)?;
+                        let [lent] = cell.lent.as_slice() else { return None };
+                        if cell.init != Init::Own || lent.loan != boundary.loan || lent.kind != boundary.kind {
+                            return None;
+                        }
+                        true
+                    };
                     loan = Some(boundary.loan);
                     match (boundary.kind, event) {
                         ("shared", Event::StaticLend { .. }) => access(false),
@@ -5260,6 +5274,14 @@ impl VisualizationData {
             (from, state) = (*row, next);
         }
         if loan.is_some() || receipts.is_empty()
+            || temporary_end.is_some_and(|end| synthetic_at(SegmentPoint::Before(end.at))
+                .is_none_or(|cell| !matches!(cell.init, Init::Own | Init::Partly)))
+            || temporary_end.zip(synthetic).is_some_and(|(end, place)| {
+                self.state_table.synthetic_cleanup_inputs(function, place, end.at).is_some_and(|inputs|
+                    inputs.values().any(|leg| !leg.before.init.has_value() || leg.after.init.has_value()
+                        || matches!(leg.remainder.value,
+                            crate::facts::TempValue::Empty | crate::facts::TempValue::Conditional)))
+            })
             || temporary_end.and_then(|end| end.continuing_loan).is_some_and(|id| released != Some(id))
             || match state {
                 State::ResourceMoved { .. } => scope.is_none_or(|scope| scope.has_value),
@@ -6615,6 +6637,8 @@ impl Visualizable for VisualizationData {
                     b_history.push((line_number,  
                         Event::Branch {
                                         join: join_id.and_then(|id| self.state_table.join_cell(*body, id, rap)).cloned().map(std::rc::Rc::new),
+                                        synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(rap.hash()))
+                                            .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(*body, join, place)),
                                         is: is.clone(),
                                         branch_history: new_branches, 
                                         ty: branch_type.clone(), 
@@ -6885,6 +6909,8 @@ impl Visualizable for VisualizationData {
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 
                                         join: join_id.and_then(|id| self.state_table.join_cell(body, id, var)).cloned().map(std::rc::Rc::new),
+                                        synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(var.hash()))
+                                            .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(body, join, place)),
                                         is,
                                         branch_history: branch_history, 
                                         ty: branch_type.clone(), 

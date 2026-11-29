@@ -3974,7 +3974,7 @@ fn branch_maybe_held(event: &Event) -> bool {
 }
 
 fn branch_initialization(event: &Event) -> Option<InitJoin> {
-    let Event::Branch { join, is, branch_history, maybe_init, .. } = event else { return None };
+    let Event::Branch { join, synthetic_maybe_init, is, branch_history, maybe_init, .. } = event else { return None };
     if let Some(j) = join {
         if j.cell.init != Init::Maybe || j.cell.always_assigned { return None; }
         if let Some(mixed) = j.cell.mixed_init.filter(|_| !j.change.entry_own) {
@@ -3987,7 +3987,10 @@ fn branch_initialization(event: &Event) -> Option<InitJoin> {
         return (j.cell.cause == Some("unassigned") && j.change.wrote)
             .then_some(InitJoin::Maybe { moved: false });
     }
-    // Transient values still use their own display lifecycle.
+    if *synthetic_maybe_init {
+        return Some(InitJoin::Maybe { moved: false });
+    }
+    // Some transient joins still lack a resolved compiler boundary.
     if is.extract_rap().is_some_and(is_branch_temp_col) {
         return branches_init_join(*maybe_init, branch_history);
     }
@@ -13988,6 +13991,7 @@ mod tests {
     fn branch(arms: Vec<BranchData>) -> Vec<(usize, Event)> {
         let mut events = vec![(0, Event::Branch {
             join: None,
+            synthetic_maybe_init: false,
             is: ResourceTy::Anonymous,
             branch_history: arms,
             ty: BranchType::Match(Vec::new(), Vec::new()),

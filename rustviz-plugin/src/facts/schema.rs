@@ -260,6 +260,10 @@ pub struct BodyFacts {
     /// effects. The source-row layout need not split at these points.
     #[serde(skip)]
     pub(crate) window_only_points: BTreeSet<SegmentPoint>,
+    /// Executable inputs to a shared destructor, keyed by the dropped
+    /// place and the compiler edge that enters its common cleanup.
+    #[serde(skip)]
+    pub(crate) synthetic_cleanup: SyntheticCleanup,
     /// Compiler places behind projected reference columns, keyed by their
     /// parent local and display column.
     #[serde(skip)]
@@ -742,6 +746,8 @@ pub struct JoinEdge {
     pub from: Location,
     pub runs: bool,
     pub state: BTreeMap<String, &'static str>,
+    #[serde(skip)]
+    pub(crate) synthetic: SyntheticCells,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
@@ -928,6 +934,23 @@ pub(crate) enum SegmentPoint {
     After(Location),
     Edge { from: Location, to: Location },
 }
+
+pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, TempRemainder>>;
+
+/// The borrow-checker's state of a compiler place with a synthetic column.
+/// Drop remainders are kept separately because only executable paths drop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SyntheticCell {
+    pub init: crate::facts::table::Init,
+    pub reference_type: Option<ReferenceType>,
+    pub absent: Vec<TransientPlace>,
+    pub maybe_absent: Vec<TransientPlace>,
+    pub lent: Vec<Lent>,
+    pub may_lend: bool,
+    pub holds: BTreeSet<usize>,
+}
+
+pub(crate) type SyntheticCells = BTreeMap<TransientPlace, SyntheticCell>;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
@@ -1214,6 +1237,8 @@ pub struct MixedInit {
 /// States of the columns after a row, as the next row sees them.
 #[derive(Serialize, Clone, Default)]
 pub struct State {
+    #[serde(skip)]
+    pub(crate) synthetic: SyntheticCells,
     /// The MIR local for the active place on a presentation column. A boundary
     /// reached with different sibling bindings has no single local for it.
     #[serde(skip)]

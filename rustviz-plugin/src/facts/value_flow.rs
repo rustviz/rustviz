@@ -3,6 +3,7 @@
 //! an operand: the MIR location and operand index do.
 
 use super::places::Names;
+use super::TransientPlace;
 use crate::svg_generator::data::TryMove;
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
@@ -175,7 +176,7 @@ pub(crate) struct ValueFlow {
     // Only argument drawing can use operands on borrowck-only paths.
     imaginary: Operands,
     try_inputs: HashMap<Span, Vec<(Read, TryMove)>>,
-    owned_parameter_borrows: BTreeMap<Local, (Local, bool)>,
+    owned_parameter_borrows: BTreeMap<Local, TransientPlace>,
     results: BTreeMap<Location, BTreeSet<Destination>>,
     try_outputs: BTreeMap<Location, BTreeSet<Destination>>,
     try_returns: HashMap<Span, Vec<Option<Vec<ReturnPart>>>>,
@@ -344,9 +345,8 @@ impl ValueFlow {
     pub fn try_input(&self, span: Span) -> Option<&(Read, TryMove)> {
         unique(self.try_inputs.get(&span.source_callsite().with_parent(None))?.iter())
     }
-    pub fn own_parameter_borrow(&self, binding: Local, parameter: Local) -> Option<bool> {
-        let &(argument, whole) = self.owned_parameter_borrows.get(&binding)?;
-        (argument == parameter).then_some(whole)
+    pub fn own_parameter_place(&self, binding: Local, parameter: Local) -> Option<&TransientPlace> {
+        self.owned_parameter_borrows.get(&binding).filter(|place| place.local == parameter)
     }
 }
 
@@ -786,7 +786,7 @@ fn collect_blocks<'tcx>(
                         })
                     {
                         if let Some(binding) = a.0.as_local().filter(|l| names.locals.contains_key(l)) {
-                            out.owned_parameter_borrows.insert(binding, (p.local, p.projection.is_empty()));
+                            out.owned_parameter_borrows.insert(binding, TransientPlace::new(tcx, *p));
                         }
                     }
                     if let Some(source) = source(*p, at) {

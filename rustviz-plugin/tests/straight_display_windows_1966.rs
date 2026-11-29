@@ -116,3 +116,33 @@ fn conditional_temporary_window(keep: bool) {
     };
     see(kept);
 }
+
+fn projected_parameter_window((ref kept, moved): (String, String)) {
+    consume(moved);
+    see(kept);
+}
+
+fn projected_extended_window() {
+    let r = &pair().1;
+    see(r);
+}
+
+struct Guard<'a>(&'a std::cell::Cell<u8>, u8);
+
+impl Drop for Guard<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() * 10 + self.1);
+    }
+}
+
+fn shared_temporary_cleanup(flag: bool) -> u8 {
+    let trace = std::cell::Cell::new(0);
+    {
+        let _guard = if flag {
+            &(Guard(&trace, 1), 0).0
+        } else {
+            &(Guard(&trace, 2), 0).0
+        };
+    }
+    trace.get()
+}

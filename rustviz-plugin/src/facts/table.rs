@@ -12,7 +12,7 @@ use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State};
+use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, TempRemainder, TransientPlace};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,7 +37,11 @@ pub enum Init {
 }
 
 impl Init {
-    fn parse(s: &str) -> Option<Init> {
+    pub(crate) fn has_value(self) -> bool {
+        matches!(self, Init::Own | Init::Partly | Init::Maybe)
+    }
+
+    pub(super) fn parse(s: &str) -> Option<Init> {
         Some(match s {
             "own" => Init::Own,
             "moved" => Init::Moved,
@@ -234,6 +238,9 @@ struct BodyTable {
     rows: BTreeMap<usize, RowCells>,
     successor_counts: BTreeMap<rustc_middle::mir::Location, usize>,
     segment_points: BTreeMap<SegmentPoint, Cells>,
+    synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
+    synthetic_cleanup: BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
+    synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
     call_returns: BTreeSet<rustc_middle::mir::Location>,
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
     arm_boundaries: FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaryCells>>,
@@ -270,6 +277,20 @@ struct ArmBoundaryCells {
 struct LoopBreakCells {
     jump: rustc_hir::HirId,
     before_shared_storage_ends: Option<(BTreeSet<Local>, Cells)>,
+}
+
+#[derive(Debug)]
+struct SyntheticJoin {
+    entry: SyntheticCells,
+    joined: SyntheticCells,
+    executable: Vec<SyntheticCells>,
+}
+
+#[derive(Debug)]
+pub(crate) struct SyntheticCleanupLeg {
+    pub before: SyntheticCell,
+    pub after: SyntheticCell,
+    pub remainder: TempRemainder,
 }
 
 type ScopePartials = BTreeMap<(Option<(rustc_span::BytePos, rustc_span::BytePos)>, rustc_middle::mir::Local, String), Option<PartialDrop>>;
@@ -516,6 +537,44 @@ impl StateTable {
 
     pub(crate) fn segment_point_cell(&self, function: FunctionStart, column: &str, point: SegmentPoint) -> Option<&Cell> {
         self.bodies.get(&function.body)?.segment_points.get(&point)?.get(column)
+    }
+
+    pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
+        point: SegmentPoint,
+    ) -> Option<&SyntheticCell> {
+        self.bodies.get(&function.body)?.synthetic_points.get(&point)?.get(place)
+    }
+
+    /// The checked state and runtime remainder for each executable input
+    /// to the same destructor, including its normal successor.
+    pub(crate) fn synthetic_cleanup_inputs(&self, function: FunctionStart, place: &TransientPlace,
+        drop: Location,
+    ) -> Option<&BTreeMap<SegmentPoint, SyntheticCleanupLeg>> {
+        self.bodies.get(&function.body)?.synthetic_cleanup.get(&(drop, place.clone()))
+    }
+
+    /// Every executable input either made this value or left its slot
+    /// untouched. A checked-only path does not count as a runtime choice.
+    pub(crate) fn synthetic_join_maybe_assigned(&self, body: DefId, branch: rustc_hir::HirId,
+        place: &TransientPlace,
+    ) -> bool {
+        let Some(join) = self.bodies.get(&body).and_then(|body| body.synthetic_joins.get(&branch))
+            else { return false };
+        if join.entry.get(place).is_none_or(|cell| cell.init != Init::Unassigned)
+            || join.joined.get(place).is_none_or(|cell| cell.init != Init::Maybe)
+        {
+            return false;
+        }
+        let mut made = false;
+        let mut skipped = false;
+        for edge in &join.executable {
+            match edge.get(place).map(|cell| cell.init) {
+                Some(Init::Own) => made = true,
+                Some(Init::Unassigned) => skipped = true,
+                _ => return false,
+            }
+        }
+        made && skipped
     }
 
     pub(crate) fn reference_target(&self, function: FunctionStart, column: &str, cell: &Cell, loan: usize) -> Option<ReferenceTarget> {
@@ -1257,7 +1316,41 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let call_returns = b.call_relationships.calls.iter().filter(|call| call.can_return).map(|call| call.location).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
-    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, loop_breaks, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
+    let synthetic_points = b.segment_points.iter().filter(|(_, state)| !state.synthetic.is_empty())
+        .map(|(&point, state)| (point, state.synthetic.clone())).collect();
+    let synthetic_cleanup = b.synthetic_cleanup.iter().filter_map(|((drop, place), inputs)| {
+        let at = |point| b.segment_points.get(&point)?.synthetic.get(place);
+        let before = at(SegmentPoint::Before(*drop))?;
+        let after = at(SegmentPoint::After(*drop))?;
+        if after.init.has_value() { return None; }
+        let legs = inputs.iter().map(|(&point, remainder)| {
+            let mut input = at(point)?.clone();
+            // The shared suffix cannot change this place or issue a loan.
+            // A restriction present at both ends of the suffix survives.
+            input.lent.retain(|loan| before.lent.iter().any(|live| live.loan == loan.loan));
+            input.holds.retain(|loan| before.holds.contains(loan));
+            let mut after = after.clone();
+            if !input.init.has_value() {
+                after.init = input.init;
+            }
+            Some((point, SyntheticCleanupLeg { before: input, after, remainder: remainder.clone() }))
+        }).collect::<Option<_>>()?;
+        Some(((*drop, place.clone()), legs))
+    }).collect();
+    let synthetic_joins = b.joins.iter().filter_map(|(&id, join)| {
+        let entry = &b.branch_entries.get(&id)?.synthetic;
+        (!entry.is_empty()).then(|| (id, SyntheticJoin {
+            entry: entry.clone(),
+            joined: join.state.synthetic.clone(),
+            executable: join.incoming.iter().filter(|edge| edge.runs).map(|edge| edge.synthetic.clone()).collect(),
+        }))
+    }).collect();
+    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
+        synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
+        drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, loop_breaks, first_line: b.first_line,
+        last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places,
+        array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
+        hidden_fields, dead_lines: b.dead_lines.clone() }
 }
 
 fn body_joins(b: &BodyFacts) -> BodyJoins {
@@ -1316,6 +1409,7 @@ mod tests {
             exact_reborrow_parents: Default::default(),
             usable_after_release: Default::default(),
             segment_points: Default::default(),
+            synthetic_cleanup: Default::default(),
             window_only_points: Default::default(),
             reference_fields: Default::default(),
             moved_call_field_ends: Default::default(),

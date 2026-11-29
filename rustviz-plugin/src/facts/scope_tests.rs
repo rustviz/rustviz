@@ -307,6 +307,103 @@ fn with_display_windows(
     });
 }
 
+#[test]
+fn issue_1966_synthetic_parameter_has_its_abi_projection() {
+    use super::table::Init;
+    use rustc_middle::mir::Location;
+    with_fixture_layout("straight_display_windows_1966", "projected_parameter_window", "(parameter)", |vd, hash| {
+        let place = &vd.row_layout.synthetic_places[&hash];
+        assert_eq!(place.local.index(), 1, "the caller's tuple is the first MIR argument");
+        assert_eq!(place.projection, [EndProjection::Field(0)]);
+        let cell = vd.state_table.synthetic_point_cell(vd.fn_source_lines[&hash], place,
+            SegmentPoint::Before(Location::START)).expect("the parameter field is initialized on entry");
+        assert_eq!(cell.init, Init::Own);
+    });
+}
+
+#[test]
+fn issue_1966_synthetic_extended_field_has_its_own_loan() {
+    use super::table::Init;
+    with_fixture_layout("straight_display_windows_1966", "projected_extended_window", "(temporary).1", |vd, hash| {
+        let place = &vd.row_layout.synthetic_places[&hash];
+        assert_eq!(place.projection, [EndProjection::Field(1)]);
+    });
+    with_fixture_body("straight_display_windows_1966", "projected_extended_window", |_, facts| {
+        let local = facts.temps.iter().find(|temp| temp.extended).expect("the tuple temporary").local;
+        let place = TransientPlace { local, projection: vec![EndProjection::Field(1)] };
+        let sibling = TransientPlace { local, projection: vec![EndProjection::Field(0)] };
+        let loan = facts.loans.iter().find(|loan| loan.lender_local == Some(local))
+            .expect("borrow of the second field");
+        let cells = &facts.segment_points[&SegmentPoint::After(loan.issue.unwrap())].synthetic;
+        let read = |key| cells.get(key).expect("field boundary");
+        assert_eq!(read(&place).init, Init::Own);
+        assert!(read(&place).lent.iter().any(|lent| lent.loan == loan.loan && lent.kind == "shared"));
+        assert_eq!(read(&sibling).init, Init::Own);
+        assert!(read(&sibling).lent.is_empty());
+    });
+}
+
+#[test]
+fn issue_1966_synthetic_cleanup_keeps_each_incoming_edge() {
+    use super::table::{FunctionStart, Init, StateTable};
+    with_fixture_body("straight_display_windows_1966", "shared_temporary_cleanup", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let body = &bwf.body;
+        let check = |facts: &BodyFacts, table: &StateTable| {
+            let function = FunctionStart { body: facts.def_id, line: facts.first_line };
+            let mut checked = 0;
+            for (bb, block) in body.basic_blocks.iter_enumerated() {
+                let TerminatorKind::Drop { place, .. } = block.terminator().kind else { continue };
+                if block.is_cleanup || !facts.temporary(place.local).is_some_and(|temp| temp.conditional) { continue; }
+                let drop = body.terminator_loc(bb);
+                let key = TransientPlace::new(tcx, place);
+                let cell = |point| table.synthetic_point_cell(function, &key, point).expect("cleanup boundary");
+                assert!(facts.joins.keys().any(|&join|
+                    table.synthetic_join_maybe_assigned(facts.def_id, join, &key)),
+                    "the conditional joins a creation edge and an untouched edge");
+                let inputs = table.synthetic_cleanup_inputs(function, &key, drop).expect("shared cleanup inputs");
+                let field = TransientPlace { local: place.local, projection: vec![EndProjection::Field(0)] };
+                let field_inputs = table.synthetic_cleanup_inputs(function, &field, drop)
+                    .expect("the shared drop also ends the projected guard");
+                assert_eq!(inputs.len(), 2);
+                assert_eq!(field_inputs.len(), 2);
+                assert_eq!(cell(SegmentPoint::Before(drop)).init, Init::Maybe);
+                assert!(!cell(SegmentPoint::After(drop)).init.has_value());
+                for (&point, leg) in inputs {
+                    let incoming = cell(point);
+                    let projected = &field_inputs[&point];
+                    assert_eq!(projected.remainder.value, leg.remainder.value);
+                    assert_eq!(projected.before.init, leg.before.init);
+                    assert!(!projected.after.init.has_value());
+                    assert!(!leg.after.init.has_value());
+                    match leg.remainder.value {
+                        TempValue::Whole => {
+                            assert_eq!(incoming.init, Init::Own);
+                            assert!(!incoming.holds.is_empty(), "the guard keeps its borrow through cleanup");
+                            assert_eq!(leg.before.init, Init::Own);
+                            assert!(!leg.before.holds.is_empty(), "the destructor uses this guard's borrow");
+                        }
+                        TempValue::Empty => {
+                            assert_eq!(incoming.init, Init::Unassigned);
+                            assert!(incoming.holds.is_empty());
+                            assert_eq!(leg.before.init, Init::Unassigned);
+                            assert!(leg.before.holds.is_empty());
+                        }
+                        other => panic!("the edge identifies a whole or absent guard, got {other:?}"),
+                    }
+                }
+                assert!(inputs.values().any(|leg| leg.remainder.value == TempValue::Whole));
+                assert!(inputs.values().any(|leg| leg.remainder.value == TempValue::Empty));
+                checked += 1;
+            }
+            assert_eq!(checked, 2);
+        };
+        let rebuilt = body::body_facts(tcx, bwf, "shared_temporary_cleanup".to_owned());
+        let table = StateTable::from_facts(&CrateFacts { version: VERSION, bodies: vec![rebuilt], errors: Vec::new() });
+        check(facts, &table);
+    });
+}
+
 fn check_owner_arm_join(name: &str, arm: usize, expected: crate::svg_generator::data::State) {
     use crate::svg_generator::data::{Event, State};
     use crate::svg_generator::svg_frontend::timeline_panel::arm_end_state;

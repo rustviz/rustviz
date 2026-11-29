@@ -4689,6 +4689,9 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
         self.mark_owner_type(&col, ty);
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+        self.row_layout.synthetic_places.insert(*col_rap.hash(), crate::facts::TransientPlace {
+          local: parameter, projection: Vec::new(),
+        });
         self.mark_parameter_scope_end(parameter, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();
         self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: Some(ParamRest { fn_name, parts: Vec::new() }) });
@@ -4704,10 +4707,10 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         facts.bindings.declarations.get(&id).copied()
       });
       let ty = binding.map_or_else(|| typeck.pat_ty(pat), |local| self.tcx.erase_and_anonymize_regions(self.mir_body.local_decls[local].ty));
-      let own_param = binding.and_then(|local| self.body_facts?.value_flow.own_parameter_borrow(local, parameter))
-        .map(|whole| OwnParam {
+      let parameter_place = binding.and_then(|local| self.body_facts?.value_flow.own_parameter_place(local, parameter));
+      let own_param = parameter_place.map(|place| OwnParam {
           fn_name: self.tcx.item_name(param.hir_id.owner.to_def_id()).to_string(),
-          whole,
+          whole: place.projection.is_empty(),
           drops: ty.builtin_deref(false).is_some_and(|t| self.needs_drop(t, param.hir_id.owner)),
         });
       let line_num = span_to_line(&param.span, &self.tcx);
@@ -4772,6 +4775,9 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+              if let Some(place) = parameter_place {
+                self.row_layout.synthetic_places.insert(*col_rap.hash(), place.clone());
+              }
               self.mark_parameter_scope_end(parameter, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;
@@ -11037,6 +11043,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     self.raps.get_mut(&tmp_name).unwrap().temp_owner = owner;
     let tmp = self.raps.get(&tmp_name).unwrap().rap.to_owned();
+    if let Some(local) = tmp.owner_local() {
+      self.row_layout.synthetic_places.insert(*tmp.hash(), crate::facts::TransientPlace {
+        local, projection: Vec::new(),
+      });
+    }
     let line = expr_to_line(expr, &self.tcx);
     // `Some(make());`: a constructor isn't an actor (#768); once its
     // arguments are visited, what was moved into it (a call's result, a
@@ -12659,6 +12670,20 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       Some(ResourceAccessPoint::Owner(o)) => o.local = local,
       Some(ResourceAccessPoint::Struct(s)) => s.local = local,
       _ => {}
+    }
+    if let Some(local) = local {
+      let ty = self.mir_body.local_decls[local].ty;
+      self.register_temporary_place(name, ty, crate::facts::TransientPlace { local, projection: Vec::new() });
+    }
+  }
+
+  fn register_temporary_place(&mut self, name: &str, ty: rustc_middle::ty::Ty<'tcx>, place: crate::facts::TransientPlace) {
+    let Some(column) = self.raps.get(name) else { return };
+    self.row_layout.synthetic_places.insert(*column.rap.hash(), place.clone());
+    for (index, (field, ty)) in self.member_fields(ty).into_iter().enumerate() {
+      let mut member = place.clone();
+      member.projection.push(crate::facts::EndProjection::Field(index));
+      self.register_temporary_place(&format!("{name}.{field}"), ty, member);
     }
   }
 

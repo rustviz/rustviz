@@ -5609,6 +5609,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let runtime_sites = |at| runtime_locations(at).collect::<Vec<_>>();
     let (mut temps, promoted_operands) = temporaries::collect(&cx, &mut rt, runtime_sites,
         &bwf.promoted.raw, conditional_creation, temp_holders, for_iter);
+    let synthetic_places = temporaries::synthetic_places(&cx, &temps, bwf.borrow_set.location_map()
+        .values().map(|borrow| borrow.borrowed_place()));
+    let synthetic_locals: BTreeSet<_> = synthetic_places.keys().map(|place| place.local).collect();
+    let mut synthetic_cleanup = SyntheticCleanup::new();
     folded.retain(|at, exits| {
         let block = &rt_body[at.block];
         let local = match block.statements.get(at.statement_index).map(|s| &s.kind) {
@@ -6346,6 +6350,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let at_reassign = drops_at_reassign(*place, *target);
                 let runtime = runtime_locations(loc).collect::<Vec<_>>();
                 if runtime.is_empty() { continue; }
+                if synthetic_locals.contains(&place.local) {
+                    let children = synthetic_places.iter().filter(|(_, projected)| place_under(**projected, *place))
+                        .map(|(key, &projected)| (key, projected));
+                    for (key, inputs) in temporaries::shared_cleanup(tcx, &mut rt, *place, children,
+                        &runtime, &executes, original_location)
+                    {
+                        synthetic_cleanup.insert((loc, key), inputs);
+                    }
+                }
                 let early_exit = cx.rows.early_exit.get(&loc).map(|(r, _)| *r);
                 let exit = cx.rows.exit_site.get(&loc).copied();
                 let shared = cx.rows.shared_exits.get(&loc).map(Vec::as_slice).unwrap_or_default();
@@ -6510,7 +6523,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             _ => {}
         }
     }
-    let temps = temps.into_values().map(|mut t| {
+    let temps: Vec<_> = temps.into_values().map(|mut t| {
         t.drop_lines.sort_unstable();
         t.drop_lines.dedup();
         t
@@ -6796,6 +6809,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     returned_arguments.retain(|_, argument| argument.is_some());
+    let synthetic_lenders: BTreeMap<_, Vec<_>> = bwf.borrow_set.location_map().iter().enumerate()
+        .filter_map(|(id, (_, borrow))| {
+            let borrowed = borrow.borrowed_place();
+            let places: Vec<_> = synthetic_places.iter().filter(|(key, place)| key.local == borrowed.local
+                && places_conflict(tcx, body, borrowed, **place, PlaceConflictBias::Overlap))
+                .map(|(key, _)| key).collect();
+            (!places.is_empty()).then_some((id, places))
+        }).collect();
     let mut state_at = |exits: &[Location], after: bool, imaginary: bool, runtime: Option<&[Location]>,
                         adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
         let edge_to = match point {
@@ -7130,6 +7151,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         st.holder_types = holder_types.into_iter().filter_map(|(name, ty)| Some((name, ty?))).collect();
         st.reference_types = reference_slots.iter().filter_map(|(slot, name, kind)|
             (st.locals.get(*name) == Some(&Some(slot.local))).then_some(((*name).clone(), *kind))).collect();
+        st.synthetic = synthetic_places.iter().filter_map(|(key, &place)| {
+            let cell = temporaries::synthetic_cell(tcx, &mut flow, place, exits, after)?;
+            Some((key.clone(), cell))
+        }).collect();
         // Loans in scope where the next row starts on the same path: in
         // scope after the exit and still at the successor (a loan whose last
         // use is on this row is out of scope there; another path's loan
@@ -7289,6 +7314,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 _ if l.two_phase && activation.get(&l.loan).is_none_or(|a| !reached(*a)) => "reserved",
                 _ => "mut",
             };
+            for key in synthetic_lenders.get(&l.loan).into_iter().flatten() {
+                if let Some(cell) = st.synthetic.get_mut(*key).filter(|cell| cell.init.has_value()) {
+                    cell.lent.push(Lent { loan: l.loan, kind, holder: holder.clone(), ..Default::default() });
+                }
+            }
             for c in &l.columns {
                 // Only columns that hold a value can be lent.
                 if matches!(st.state.get(c), Some(&"own" | &"partly" | &"maybe")) {
@@ -7616,6 +7646,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }));
             if fieldless || may_skip(exits, after, &ids, imaginary, &|_, _| false) {
                 st.may_lend.insert(name.clone());
+            }
+        }
+        for (key, cell) in &mut st.synthetic {
+            if !cell.lent.is_empty() {
+                let exclusive = cell.lent.iter().any(|l| matches!(l.kind, "mut" | "unique"));
+                let ids = cell.lent.iter().filter(|l| matches!(l.kind, "mut" | "unique") == exclusive)
+                    .map(|l| l.loan).collect();
+                cell.may_lend = may_skip(exits, after, &ids, imaginary, &|_, _| false);
+            }
+            if let Some(t) = table.filter(|_| cell.init.has_value()) {
+                let place = synthetic_places[key];
+                let origins = regions_of(decl_place_ty(tcx, body, place));
+                let next = edge_to.map(|to| held_in(&origins, t.start_index(to)));
+                for &at in exits {
+                    let held = held_in(&origins, if after { t.mid_index(at) } else { t.start_index(at) });
+                    cell.holds.extend(held.intersection(&published)
+                        .filter(|id| next.as_ref().is_none_or(|next| next.contains(id))));
+                }
             }
         }
         st
@@ -8544,10 +8592,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let runtime: Vec<Location> = runtime_edge(from).collect();
             // A sole checked predecessor includes its normal return effect
             // at the destination (a Call initializes its result there).
-            let mut edge_state = if unshared && preds.len() == 1 {
-                state.state.clone()
+            let (mut edge_state, synthetic) = if unshared && preds.len() == 1 {
+                (state.state.clone(), state.synthetic.clone())
             } else {
-                state_at(&[from], true, !edge_runs(from), Some(&runtime), None, None).state
+                let edge = state_at(&[from], true, !edge_runs(from), Some(&runtime), None,
+                    (!synthetic_places.is_empty()).then_some(SegmentPoint::Edge { from, to: at }));
+                (edge.state, edge.synthetic)
             };
             match body[from.block].terminator().kind {
                 TerminatorKind::Call { destination, target: Some(target), .. }
@@ -8561,7 +8611,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 _ => {}
             }
-            JoinEdge { from, runs: executable, state: edge_state }
+            JoinEdge { from, runs: executable, state: edge_state, synthetic }
         }).collect();
         for (_, place, name) in columns.iter().chain(&synth) {
             if state.locals.get(name) != Some(&Some(place.local)) { continue; }
@@ -8735,6 +8785,36 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .filter(|store| store.complete && !store.place.projection.is_empty())
             .map(|store| SegmentPoint::After(store.occurrence.at)))
         .filter(|point| !points.contains(point)).collect();
+    let mut synthetic_points = BTreeSet::new();
+    for temp in &temps {
+        if !synthetic_locals.contains(&temp.local) { continue; }
+        synthetic_points.extend(temp.created_at.iter().copied().map(SegmentPoint::After));
+        synthetic_points.extend(temp.moves.iter().map(|transfer| SegmentPoint::After(transfer.at)));
+        synthetic_points.extend(temp.root_ends.values().flat_map(|ends| ends.keys())
+            .map(|end| SegmentPoint::Before(end.at)));
+    }
+    for event in out_rows.iter().flat_map(|r| &r.facts) {
+        match &event.fact {
+            Fact::TempDrop { .. } if event.drop_route != DropRoute::Unwind => {
+                synthetic_points.insert(SegmentPoint::Before(event.occurrence.at));
+            }
+            Fact::BorrowEnd { loan, .. } if synthetic_lenders.contains_key(loan) => {
+                if let Some(to) = event.occurrence.successor {
+                    synthetic_points.insert(SegmentPoint::Edge { from: event.occurrence.at, to });
+                }
+            }
+            Fact::Borrow { loan, .. } if synthetic_lenders.contains_key(loan) => {
+                synthetic_points.insert(SegmentPoint::After(event.occurrence.at));
+            }
+            _ => {}
+        }
+    }
+    for ((drop, _), inputs) in &synthetic_cleanup {
+        synthetic_points.extend([SegmentPoint::Before(*drop), SegmentPoint::After(*drop)]);
+        synthetic_points.extend(inputs.keys().copied());
+    }
+    let window_only_points: BTreeSet<_> = window_only_points.into_iter()
+        .chain(synthetic_points.into_iter().filter(|point| !points.contains(point))).collect();
     let mut segment_points = BTreeMap::new();
     for point in points.into_iter().chain(window_only_points.iter().copied()) {
         let call_result = |at: Location| {
@@ -9020,6 +9100,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         exact_reborrow_parents,
         usable_after_release,
         segment_points,
+        synthetic_cleanup,
         window_only_points,
         moved_call_field_ends,
         reference_fields: {

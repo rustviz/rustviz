@@ -99,6 +99,7 @@ struct TemporaryWindow<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DirectTemporaryEnd {
     pub(crate) local: Local,
+    pub(crate) at: Location,
     pub(crate) continuing_loan: Option<usize>,
 }
 
@@ -1778,6 +1779,12 @@ impl<'tcx> Order<'_, 'tcx> {
         let (E::StaticBorrow { to, .. } | E::MutableBorrow { to, .. } | E::Bind { to, .. }
             | E::Copy { to, .. } | E::Move { to, .. }) = event else { return None };
         let rap = to.extract_rap()?;
+        if let Some(place) = layout.synthetic_places.get(rap.hash())
+            .filter(|place| place.projection.is_empty())
+        {
+            let [created] = self.facts.temporary(place.local)?.created_at.as_slice() else { return None };
+            return Some(SegmentPoint::After(*created));
+        }
         if rap.is_member() {
             if !rap.is_ref() || rap.is_mutref() { return None; }
             let slot = self.reference_slot(rap)?;
@@ -1797,9 +1804,6 @@ impl<'tcx> Order<'_, 'tcx> {
                 }).collect();
             let at = stores.first().filter(|_| stores.len() == 1)?;
             return Some(SegmentPoint::After(*at));
-        }
-        if let Some(window) = rap.owner_local().and_then(|local| self.direct_temporary_storage(local)) {
-            return Some(SegmentPoint::After(window.created));
         }
         let local = rap.scope_local()?;
         if let Some(store) = self.references.installs.get(&event.get_id())
@@ -1913,7 +1917,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let local = ro.owner_local()?;
         let window = self.direct_temporary_storage(local)?;
         (window.partial_move.is_some() == partial)
-            .then_some(DirectTemporaryEnd { local, continuing_loan: window.continuing_loan })
+            .then_some(DirectTemporaryEnd { local, at: window.drop, continuing_loan: window.continuing_loan })
     }
 
     /// A projected temporary may be displayed as a synthetic column. Its
@@ -2675,6 +2679,8 @@ pub(crate) enum StoredLoan {
 /// Coincident effects on one column can include a dot without an arrow.
 #[derive(Default, Debug)]
 pub struct RowLayout {
+    /// A presentation column backed by a compiler temporary or ABI place.
+    pub(crate) synthetic_places: BTreeMap<u64, TransientPlace>,
     pub(crate) temp_drop_flags: BTreeSet<usize>,
     pub(crate) temp_scope_ends: BTreeMap<usize, crate::facts::TempValue>,
     pub(crate) loop_scope_owns: BTreeSet<usize>,
@@ -2860,6 +2866,7 @@ impl RowLayout {
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
         self.direct_loan_boundaries.append(&mut other.direct_loan_boundaries);
         self.direct_temporary_ends.append(&mut other.direct_temporary_ends);
+        self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
         self.reference_results.append(&mut other.reference_results);
         self.reference_result_stages.append(&mut other.reference_result_stages);
