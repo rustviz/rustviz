@@ -2561,10 +2561,13 @@ pub fn render_svg(
     let mut fact_failure_note = String::new();
     if !fact_errors.is_empty() {
         fact_failure_note.push_str("\n    <g class=\"rv-fact-failure\" fill=\"var(--rv-code)\" font-family=\"sans-serif\" font-size=\"14\">");
-        let lines = std::iter::once("RustViz hit an internal error while analysing these bodies.")
-            .chain(fact_errors.iter().map(|error| error.func.as_str()))
-            .chain(std::iter::once("This figure may be incomplete. Please report it."));
+        // Student-facing: say "functions", and never print compiler paths such as `f::{closure#0}`.
+        let funcs: Vec<String> = fact_errors.iter().map(|error| fact_failure_label(&error.func)).collect();
+        let lines = std::iter::once("RustViz hit an internal error while analysing these functions:".to_owned())
+            .chain(funcs)
+            .chain(std::iter::once("This figure may be incomplete. Please report it.".to_owned()));
         for line in lines {
+            let line = line.as_str();
             code_panel_width = code_panel_width.max(line.chars().count() as i32 * 10 + 40);
             height += 20;
             let escaped = handlebars::html_escape(line);
@@ -2714,5 +2717,24 @@ mod tests {
         let arms = [arm(vec![(8, end)], BTreeMap::new())];
         assert_eq!(rows_below_late_arm_events(&arms, &HashSet::from([holder]), 6), 3);
         assert_eq!(rows_below_late_arm_events(&arms, &HashSet::new(), 6), 0);
+    }
+}
+
+/// A function name for the internal-error note: `outer::{closure#0}` becomes
+/// "a closure in `outer`", and other paths keep their last segments.
+fn fact_failure_label(func: &str) -> String {
+    match func.find("::{closure") {
+        Some(i) => format!("a closure in `{}`", &func[..i]),
+        None => format!("`{func}`"),
+    }
+}
+
+#[cfg(test)]
+mod fact_failure_label_tests {
+    use super::fact_failure_label;
+    #[test]
+    fn closures_and_functions_read_like_source() {
+        assert_eq!(fact_failure_label("question_mark"), "`question_mark`");
+        assert_eq!(fact_failure_label("closure_never_returns::{closure#0}"), "a closure in `closure_never_returns`");
     }
 }
