@@ -3652,6 +3652,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             if let Some(holder) = label { holder_places.entry(loan).or_default().push(holder); }
         }
     }
+    let mut retained_fields = BTreeMap::<usize, Vec<Place<'tcx>>>::new();
     for install in &installations {
         let Some((shown, name)) = drawn_slot(install.place) else { continue };
         let alias = if install.place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..)))
@@ -3668,6 +3669,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let kind = const_kind(decl_place_ty(tcx, body, install.place));
         let at = install.occurrence.at;
         let held = table.map_or_else(BTreeSet::new, |t| held_by_place(install.place, t.mid_index(at)));
+        if install.place == shown && !shown.projection.is_empty() {
+            for &id in install.retained.keys().filter(|id| held.contains(id)) {
+                let fields = retained_fields.entry(id).or_default();
+                if !fields.contains(&shown) {
+                    fields.push(shown);
+                }
+            }
+        }
         for &id in install.loans.iter().chain(install.retained.keys().filter(|id| !install.loans.contains(id) && held.contains(id))) {
             let Some(loan) = loans.iter_mut().find(|l| l.loan == id) else { continue };
             let direct = install.loans.contains(&id);
@@ -3692,6 +3701,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     let mut definite_reborrow_sources = BTreeMap::new();
+    let mut reborrow_parents = BTreeMap::new();
     if let Some(t) = table {
         let lmap = bwf.borrow_set.location_map();
         for l in loans.iter_mut() {
@@ -3711,12 +3721,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let refp = Place { local: bp.local, projection: tcx.mk_place_elems(&bp.projection[..last_deref]) };
             let mut v: Vec<usize> = held_by_place(refp, t.start_index(loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
             v.sort();
-            if (bp.projection.as_slice() == [ProjectionElem::Deref]
-                || l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref))
-                && decl_place_ty(tcx, body, refp).is_ref()
-            {
+            if decl_place_ty(tcx, body, refp).is_ref() {
                 if let Some(id) = direct.before(loc, refp).definite_loan().filter(|id| v.contains(id)) {
-                    definite_reborrow_sources.insert(l.loan, id);
+                    reborrow_parents.insert(l.loan, id);
+                    if bp.projection.as_slice() == [ProjectionElem::Deref]
+                        || l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref)
+                    {
+                        definite_reborrow_sources.insert(l.loan, id);
+                    }
                 }
             }
             l.made_through = v;
@@ -4389,6 +4401,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     let mut shared_after_release = BTreeMap::new();
+    let mut retained_field_ends = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut call_result_ends = BTreeMap::<_, BTreeSet<_>>::new();
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
@@ -4403,6 +4417,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 else { places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|") };
         }
         let at = ev.location;
+        if let Some(t) = table {
+            for &slot in retained_fields.get(loan).into_iter().flatten() {
+                if !held_by_place(slot, t.start_index(at)).contains(loan) { continue; }
+                let origins = direct.before(at, slot);
+                if origins.complete() && origins.retained.contains_key(loan) {
+                    if let Some(name) = cx.name(slot) {
+                        retained_field_ends.entry((*loan, ev.occurrence)).or_default()
+                            .insert(EndPlace::new(tcx, slot, name));
+                    }
+                }
+            }
+        }
         if let TerminatorKind::Drop { place, target, .. } = body[at.block].terminator().kind {
             let exit = ev.drop_route == DropRoute::Unwind || cx.rows.early_exit.contains_key(&at)
                 || cx.rows.shared_exits.contains_key(&at);
@@ -4507,9 +4533,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             let (next, slot) = origins.definite_call()?;
                             let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
                             let call = call_relationships.call(body.terminator_loc(*block))?;
-                            let lender = call.return_lender.as_ref()?;
                             let t = table?;
-                            Some(lender.matches(tcx, borrowed?) && held_by_place(slot, t.start_index(next)).contains(loan))
+                            if !held_by_place(slot, t.start_index(next)).contains(loan) { return None; }
+                            if let Some(lender) = &call.return_lender {
+                                return Some(lender.matches(tcx, borrowed?));
+                            }
+                            if call_holders.get(&call.location).and_then(|h| h.result.as_ref()).is_some_and(|result| {
+                                result.argument_loans.contains(loan) && result.slots.iter().any(|result_slot| {
+                                    result_slot.place.matches(tcx, *p) && result_slot.loans.contains(loan)
+                                })
+                            }) {
+                                call_result_ends.entry((*loan, ev.occurrence)).or_default()
+                                    .insert(EndPlace::new(tcx, *p, name.clone()));
+                            }
+                            None
                         })() == Some(true)
                     }
                     TyKind::Closure(def, args) if named => call_relationships.captures.iter().any(|capture| {
@@ -8981,6 +9018,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         call_relationships,
         value_flow,
         joined_arguments,
+        retained_field_ends,
+        call_result_ends,
         usable_after_release,
         shared_after_release,
         segment_points,
@@ -9005,6 +9044,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         inline_holder_ends,
         definite_hold_origins,
         definite_reborrow_sources,
+        reborrow_parents,
         column_places,
         evaluated_spans,
         implicit_mut_reborrows,

@@ -30,8 +30,10 @@ type Origin = <RustcFacts as FactTypes>::Origin;
 pub struct DeadLoanWrite {
     pub location: Location,
     pub loan: usize,
-    /// A single MIR write followed by the replacement on its normal continuation.
-    pub before_repoint: bool,
+    pub holder: Local,
+    /// A single MIR write where the old reference has no later use or is
+    /// replaced on the normal continuation.
+    pub proved_explanation: bool,
     /// RAP name of the reference that held the loan.
     pub borrower: String,
     /// Where `borrower` is given a new reference on the write's path,
@@ -744,7 +746,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                     }
                 }
             };
-            return Some(DeadLoanWrite { location, loan: b.index(), before_repoint, borrower: borrower.clone(), repoint });
+            let no_further_use = writes.len() == 1 && repoint.is_none()
+                && body[location.block].statements.get(location.statement_index).is_some_and(|statement| {
+                    matches!(&statement.kind, StatementKind::Assign(assign)
+                        if matches!(assign.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, _)))
+                });
+            return Some(DeadLoanWrite {
+                location, loan: b.index(), holder, proved_explanation: before_repoint || no_further_use,
+                borrower: borrower.clone(), repoint,
+            });
         }
         None
     }

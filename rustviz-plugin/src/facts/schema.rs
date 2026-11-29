@@ -262,6 +262,14 @@ pub struct BodyFacts {
     /// and argument index. Missing entries include opaque or unknown sources.
     #[serde(skip)]
     pub(crate) joined_arguments: BTreeMap<(Location, usize), JoinedArgument>,
+    /// Projected reference values which keep a parent loan live through a
+    /// reborrow, even when the parent is only one of several reaching values.
+    #[serde(skip)]
+    pub(crate) retained_field_ends: BTreeMap<(usize, Occurrence), BTreeSet<EndPlace>>,
+    /// Releases through a slot whose reaching call result carries the
+    /// restriction in borrowck, with no established runtime lender.
+    #[serde(skip)]
+    pub(crate) call_result_ends: BTreeMap<(usize, Occurrence), BTreeSet<EndPlace>>,
     /// Normal loan ends that leave the initialized lender unrestricted.
     #[serde(skip)]
     pub(crate) usable_after_release: BTreeSet<(usize, Occurrence)>,
@@ -321,6 +329,10 @@ pub struct BodyFacts {
     /// A whole-pointee reborrow's one proven reference origin at issuance.
     #[serde(skip)]
     pub(crate) definite_reborrow_sources: BTreeMap<usize, usize>,
+    /// The definite reference value used for a reborrow, including when
+    /// the child borrows a projection of the original referent.
+    #[serde(skip)]
+    pub(crate) reborrow_parents: BTreeMap<usize, usize>,
     #[serde(skip)]
     pub evaluated_spans: Vec<rustc_span::Span>,
     /// Mutable reborrows of a whole referent at the operand's MIR source span.

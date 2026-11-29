@@ -895,7 +895,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// value's borrow ends and drop, which come first on the dot (#1097).
   pub deferred_holder_borrows: Option<Vec<(String, &'tcx Expr<'tcx>)>>,
   /// (local, occurrence) pairs with a path-specific write note (#796).
-  pub dead_loan_checked: BTreeMap<(Local, rustc_middle::mir::Location), Option<(usize, usize)>>,
+  pub dead_loan_checked: BTreeMap<(Local, rustc_middle::mir::Location), Option<(usize, Local, usize)>>,
 
 
   // Moves made in a branch that breaks out of a labeled block.
@@ -2357,7 +2357,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     let id = *self.unique_id;
     *self.unique_id += 1;
-    self.dead_loan_checked.insert(write, dead.before_repoint.then_some((dead.loan, id)));
+    self.dead_loan_checked.insert(write, dead.proved_explanation.then_some((dead.loan, dead.holder, id)));
     self.add_external_event(line, ExternalEvent::DeadLoanNote {
       ro: r.clone(), lender, borrower: dead.borrower, repoint: dead.repoint, id,
     });

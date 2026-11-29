@@ -48,10 +48,13 @@ enum Path {
 }
 
 impl<'tcx> Origins<'tcx> {
+    pub fn complete(&self) -> bool {
+        !self.unknown && !self.may_be_absent && !self.unpictured && self.calls.is_empty()
+    }
+
     /// A direct reference slot has one value regardless of the incoming path.
     pub fn definite_loan(&self) -> Option<usize> {
-        (!self.unknown && !self.may_be_absent && !self.unpictured
-            && self.calls.is_empty() && self.loans.len() == 1)
+        (self.complete() && self.loans.len() == 1)
             .then(|| self.loans.first().copied()).flatten()
     }
 

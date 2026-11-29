@@ -6408,7 +6408,7 @@ impl Visualizable for VisualizationData {
           vec![(line_num, Event::ReslicedInPlace { lender: lender.clone(), mutable: *mutable, part: *part })]
         },
         ExternalEvent::DeadLoanNote{ lender, borrower, repoint, id, .. } => {
-          let release_drawn = self.row_layout.repoint_write_notes.contains(id);
+          let release_drawn = self.row_layout.fork_write_notes.contains(id);
           vec![(line_num, Event::DeadLoanNote { lender: lender.clone(), borrower: borrower.clone(), repoint: *repoint, release_drawn, shown: false })]
         },
         ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
@@ -6948,7 +6948,7 @@ impl Visualizable for VisualizationData {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::PassRestDrop { parts }, line_number);
             },
             ExternalEvent::DeadLoanNote{ro, lender, borrower, repoint, id} => {
-                let release_drawn = self.row_layout.repoint_write_notes.contains(&id);
+                let release_drawn = self.row_layout.fork_write_notes.contains(&id);
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadLoanNote { lender, borrower, repoint, release_drawn, shown: false }, line_number);
             },
             ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {

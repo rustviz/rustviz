@@ -65,6 +65,7 @@ pub(super) fn release_title(holder: Option<&str>, lender: &str, kind: &str) -> S
 
 pub(super) struct ForkCases {
   pub text: String,
+  pub ends: BTreeSet<crate::facts::Occurrence>,
   pub calls: BTreeSet<Location>,
   pub common_holder: Option<rustc_middle::mir::Local>,
 }
@@ -301,7 +302,8 @@ impl ExprVisitor<'_, '_> {
         return None;
       }
       holders.insert(local);
-      boundaries.insert((end.occurrence.at, end.occurrence.successor?));
+      end.occurrence.successor?;
+      boundaries.insert(end.occurrence);
       let name = styled_name_html(&holder.name);
       let test = styled_name_html(&snippet(body.source_info(entry.switch).span)?);
       let term = body[end.location.block].terminator();
@@ -344,6 +346,7 @@ impl ExprVisitor<'_, '_> {
     }
     (boundaries.len() > 1).then(|| ForkCases {
       text: cases.join(". "),
+      ends: boundaries,
       calls,
       common_holder: (holders.len() == 1).then(|| *holders.first().unwrap()),
     })
