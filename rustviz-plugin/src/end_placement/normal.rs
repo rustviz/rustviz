@@ -1,5 +1,5 @@
 //! Project a normal borrow boundary onto the leg containing its MIR edge.
-use super::{branch_at, endpoints, events_at, identify_end, insert, remove_except_reserved, templates_in, Path, Site};
+use super::{branch_at, dominates, endpoints, events_at, identify_end, insert, remove_except_reserved, templates_in, Path, Site};
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::repoints::Boundary;
 use crate::facts::{DropRoute, EndPlace, Ev, Fact, Occurrence, StoredOperand};
@@ -65,7 +65,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         && matches!(end.end_places.as_slice(), [place] if {
           let local = Local::from_usize(place.local);
           if place.projection.is_empty() {
-            matches!(body.local_decls[local].ty.kind(), rustc_middle::ty::Ref(_, _, rustc_hir::Mutability::Mut))
+            body.local_decls[local].ty.is_ref()
           } else {
             self.raps.place(local, &place.name).is_some_and(|slot|
               slot.rap.is_mutref() && Self::end_slot_matches(facts, place, &slot.rap))
@@ -74,6 +74,16 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         && ends.clone().any(|other| {
           matches!(other.fact, Fact::BorrowEnd { loan: id, .. } if id == loan)
             && other.drop_route == DropRoute::Normal && call_return(body, other)
+            && (end.end_places.iter().any(|place|
+              !place.projection.is_empty() || body.local_decls[Local::from_usize(place.local)].ty.ref_mutability()
+                == Some(rustc_hir::Mutability::Mut))
+              || other.occurrence.successor.is_some_and(|next| {
+                facts.switches.iter().filter_map(|test| test.branch)
+                  .any(|branch| {
+                    let tests = facts.tests_of(branch);
+                    tests.len() > 1 && tests.iter().all(|&test| dominates(body, next, test))
+                  })
+              }))
             && (end.end_places == other.end_places || moved_release(self.tcx, body, other)
               .is_some_and(|(from, _)| matches!(end.end_places.as_slice(), [place] if place == from)))
             && crate::facts::real_successor_blocks(body, end.location.block).into_iter().any(|bb| {
@@ -874,6 +884,86 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         self.fork_return_slots(facts, &switches, &slots, loan, to)
       } else { BTreeMap::new() };
       let events = || facts.rows.iter().flat_map(|row| &row.facts);
+      let body = &self.bwf.body;
+      // A call in the condition can release the loan before later
+      // operands lend the same place again. An earlier exit can also
+      // end it, on an edge that bypasses this call and its fork.
+      let mut before_fork = sites.iter().filter(|((site, hold), end)|
+        !hold && site.path.is_empty() && call_return(body, end)
+          && site.before.and_then(|id| switches.get(&id)).is_some_and(|tests| tests.len() > 1));
+      let incoming = before_fork.next().filter(|((_, _), call)| before_fork.next().is_none() &&
+        events().filter(|end| matches!(end.fact, Fact::BorrowEnd { loan: id, .. } if id == loan)).all(|end| {
+          if end.occurrence == call.occurrence { return true; }
+          let Some(next) = end.occurrence.successor else { return false; };
+          if !dominates(body, end.location, call.location)
+            || !labeled_breaks.contains(&end.occurrence)
+            || !matches!(end.end_places.as_slice(), [place] if belongs(place))
+          {
+            return false;
+          }
+          let mut work = vec![next.block];
+          let mut seen = BTreeSet::new();
+          while let Some(block) = work.pop() {
+            if block == call.location.block { return false; }
+            if seen.insert(block) {
+              work.extend(crate::facts::real_successor_blocks(body, block));
+            }
+          }
+          true
+        }));
+      if let Some(((site, _), end)) = incoming.filter(|(_, end)|
+        matches!(end.end_places.as_slice(), [place] if belongs(place)))
+      {
+        let original = template.get_id();
+        fallthrough_releases.insert(original);
+        for (site, edge, bypass) in std::iter::once((site, *end, false)).chain(
+          sites.iter().filter(|(_, edge)| labeled_breaks.contains(&edge.occurrence))
+            .map(|((site, _), edge)| (site, *edge, true)),
+        ) {
+          let mut event = template.clone();
+          identify_end(&mut event, bypass, vec![loan], self.unique_id, &mut self.end_loans);
+          let id = event.get_id();
+          if let Some(fork) = site.before.filter(|_| !bypass) {
+            self.row_layout.end_before_fork.insert(id, fork);
+            self.row_layout.pre_chain_releases.insert(id);
+          }
+          self.row_layout.record_arm_point(id, edge);
+          split_boundaries.insert(id, vec![Boundary { loan, fact: edge, release: true, row: site.row }]);
+          let stays = !bypass && site.matches(self.preprocessed_events, origin, *line, original);
+          if !bypass && !stays {
+            removed.insert(original);
+          }
+          if !stays {
+            put.push((site.clone(), event, true));
+          }
+        }
+        continue;
+      }
+      let post_store = sites.first_key_value().filter(|((site, hold), end)| sites.len() == 1 && !hold
+        && !site.path.is_empty() && facts.direct_releases.contains_key(&(loan, end.occurrence))
+        && matches!(end.exact_end_places.as_slice(), [place] if belongs(place))
+        && self.drawn_references.replaced_by.values().any(|store|
+          store.destination.as_local().is_some_and(|local| holder.ref_local() == Some(local))
+            && store.installed.contains(&loan)
+            && self.reference_effects.earlier_copy_end(self.tcx, body, *store).is_some())
+        && events().filter(|e| matches!(e.fact, Fact::BorrowEnd { loan: id, .. } if id == loan))
+          .all(|e| e.occurrence == end.occurrence));
+      if let Some(((site, _), end)) = post_store {
+        if matches!(end.end_places.as_slice(), [place] if belongs(place)) {
+          let id = template.get_id();
+          let boundary = crate::facts::repoints::Boundary { loan, fact: end, release: true, row: site.row };
+          if !site.matches(self.preprocessed_events, origin, *line, id) {
+            removed.insert(id);
+            put.push((site.clone(), template.clone(), true));
+          }
+          if let Some(fork) = site.before {
+            self.row_layout.end_before_fork.insert(id, fork);
+          }
+          self.row_layout.record_arm_point(id, end);
+          self.drawn_references.ends.insert(id, vec![boundary]);
+          continue;
+        }
+      }
       // A fieldless variant cannot hand back a payload. Retire its outer
       // template only after accounting for every other normal end of this
       // loan in a sibling's named reference. An outer bypass may have no

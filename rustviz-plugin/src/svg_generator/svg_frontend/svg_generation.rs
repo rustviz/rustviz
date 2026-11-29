@@ -1849,7 +1849,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     // each dot in the body's semantic order, including off-map call uses.
     let sequence: HashMap<_, _> = visualization_data.preprocess_external_events.iter()
         .enumerate().map(|(i, (_, e))| (e.get_id(), i)).collect();
-    let mut placed = Vec::new();
+    let mut placed: Vec<(usize, ExternalEvent)> = Vec::new();
     let mut stacked_stores = BTreeSet::new();
     let mut i: usize = 0;
     let size: usize = visualization_data.preprocess_external_events.len();
@@ -1938,6 +1938,18 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     // further down, inside an arm (#1417).
     let mut split_rows: Option<(usize, usize)> = None;
     while i < size {
+        let layout = &visualization_data.row_layout;
+        let release_row = match &visualization_data.preprocess_external_events[i].1 {
+            ExternalEvent::Branch { id, .. }
+                if layout.pre_chain_releases.iter().any(|end| layout.end_before_fork.get(end) == Some(id)) =>
+            {
+                placed.iter().filter_map(|(row, event)| {
+                    let end = event.get_id();
+                    (layout.pre_chain_releases.contains(&end) && layout.end_before_fork.get(&end) == Some(id)).then_some(*row)
+                }).max()
+            }
+            _ => None,
+        };
         let (line_num, event) = visualization_data.preprocess_external_events.get_mut(i).unwrap();
         let mut branch_line = 0;
         if skippable_ev.contains(&event.get_id()) {
@@ -1955,10 +1967,18 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
         match event {
             // need to mutate line numbers of events inside the branch
             ExternalEvent::Branch { branches, split_point, merge_point, branch_type, live_vars, id, .. } => {
+                let gaps = OneLineArmGaps::of(branches, branch_type, *merge_point, *line_num, live_vars, &line_insertion_map, &visualization_data.binding_columns, &visualization_data.arrow_tracks, false, one_row_per_arm.contains(id), one_row_per_arm, &visualization_data.row_layout);
+                if let Some(end) = release_row {
+                    let row = *split_point + extra_lines;
+                    let padding = (end + 1 + usize::from(gaps.fork_above)).saturating_sub(row);
+                    if padding > 0 {
+                        *line_insertion_map.entry(row).or_default() += padding;
+                        extra_lines += padding;
+                    }
+                }
                 split_rows = (*merge_point > *split_point).then_some((*split_point, extra_lines));
                 *split_point += extra_lines;
                 branch_line = *line_num + extra_lines;
-                let gaps = OneLineArmGaps::of(branches, branch_type, *merge_point, *line_num, live_vars, &line_insertion_map, &visualization_data.binding_columns, &visualization_data.arrow_tracks, false, one_row_per_arm.contains(id), one_row_per_arm, &visualization_data.row_layout);
                 let extra_before = extra_lines;
                 let fork_row = *split_point - usize::from(gaps.fork_above);
                 for (j, branch) in branches.iter_mut().enumerate() {
