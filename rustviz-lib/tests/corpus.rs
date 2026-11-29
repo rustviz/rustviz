@@ -31460,6 +31460,34 @@ fn two_ends_one_line_first_names_other_1440() {
     }
 }
 
+#[test]
+fn ordered_shared_releases_have_distinct_dots_in_the_same_arm_1884() {
+    for (fixture, lender, bypass, called) in [
+        ("edition2024/two_ends_one_line_still_borrowed_1440", "s5", "r5", "x5"),
+        ("ref_reassigned_other_ref_dead_1439", "s9", "r9", "x9"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let first = format!("{lender}'s resource is no longer borrowed by {bypass}, but is still immutably borrowed by {called}");
+        let last = format!("{lender}'s resource is no longer immutably borrowed");
+        // The test skips every use of the first reference on this arm.
+        // The other still restricts writes until the formatting call.
+        let ends = dots_listing_tooltip(&svg, &first);
+        let &[(x, y)] = ends.as_slice() else { panic!("{fixture}: missing the bypass release: {ends:?}") };
+        assert!(dots_with_tooltip(&svg, &last).iter().any(|&(other_x, later_y)| other_x == x && later_y > y),
+            "{fixture}: the bypass and call-return marks must have separate positions");
+        assert!(dots_where(&svg, |tips| tips.contains(&first) && tips.contains(&last)).is_empty());
+    }
+}
+
+#[test]
+fn a_caller_slot_join_explains_the_ends_and_the_unmoved_reference_1884() {
+    let svg = run_with_local_backend("edition2024/normal_fork_ends_1884").timeline_panel_string();
+    // Both String methods reborrow s. Its borrow ends on both legs, and
+    // reading s after either call is legal because those calls don't move it.
+    check_review_tip(&svg, "s@L34:dot:branch_join",
+        &["s's borrow ended in each branch above", "s isn't moved on the paths that reach this join"], &[]);
+}
+
 /// #1443: the dead-loan note is on the dot of the write it explains
 /// (`let m8 = &mut s8;`), not a dot of its own on a row above it.
 #[test]

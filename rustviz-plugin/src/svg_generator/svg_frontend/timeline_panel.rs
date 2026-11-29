@@ -1757,6 +1757,13 @@ fn render_branch_dots(
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
             }
+            let caller_slot_kept = join.is_some_and(|j| j.cell.init == Init::Own && !j.change.moved)
+                && branch_history.iter().all(|arm| arm.e_data.iter().any(|(_, end)|
+                    layout.retained_caller_slots.contains(&end.get_id())));
+            if caller_slot_kept && !unchanged_at_fork && !unchanged_after_handoff {
+                let name = styled_name_html(rap.name());
+                title.push_str(&format!("&lt;br&gt;{name} isn't moved on the paths that reach this join"));
+            }
             if unchanged_after_handoff {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));

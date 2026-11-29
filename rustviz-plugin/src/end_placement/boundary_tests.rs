@@ -669,6 +669,77 @@ fn direct_bypass_ends_on_the_switch_successor_1884() {
 }
 
 #[test]
+fn an_arm_local_mutable_generation_releases_at_its_only_call_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fork_reassign_after_bypass_1884.rs");
+  // The then arm stores the borrow of next in r, then reborrows it for
+  // push. The else arm uses the earlier loan of text from the same slot.
+  check_body(PATH, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = slots.iter().filter(|(_, event, _)| {
+      let (from, to) = endpoints(event);
+      from.real_name() == "r" && to.real_name() == "next"
+    });
+    let (row, event, path) = releases.next().expect("one release for the installed generation");
+    assert_eq!(*row, 10);
+    assert!(releases.next().is_none());
+    assert!(matches!(path.as_slice(), [(_, 0)]));
+    let edge = visitor.row_layout.arm_end_occurrences.get(&event.get_id()).expect("placed at the call return");
+    assert_eq!((edge.at.block.index(), edge.at.statement_index), (8, 14));
+    assert_eq!(edge.successor.unwrap().block.index(), 9);
+  });
+}
+
+#[test]
+fn a_condition_generation_releases_in_its_body_and_through_the_alternative_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/chain_assigns_ref_603.rs");
+  check_condition_generation(PATH, "s", [(8, 4, 9), (13, 4, 14)]);
+}
+
+#[test]
+fn a_condition_call_result_keeps_its_release_through_the_alternative_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/chain_assigns_call_ref_1068.rs");
+  check_condition_generation(PATH, "v", [(13, 4, 14), (18, 4, 19)]);
+}
+
+fn check_condition_generation(path: &str, lender: &str, expected: [(usize, usize, usize); 2]) {
+  check_body(path, "main", |visitor, _| {
+    let mut releases = Vec::new();
+    let mut paths = vec![(&*visitor.preprocessed_events, Vec::new())];
+    while let Some((events, path)) = paths.pop() {
+      for (_, event) in events {
+        match event {
+          ExternalEvent::Branch { branches, .. } => paths.extend(branches.iter().enumerate().map(|(arm, data)| {
+            let mut path = path.clone();
+            path.push(arm);
+            (&data.e_data, path)
+          })),
+          ExternalEvent::StaticDie { from, to, .. }
+            if from.real_name() == "r" && to.real_name() == lender =>
+            releases.push((path.clone(), event.get_id(), false)),
+          ExternalEvent::OrAltBorrow { ro, into, end: true, .. }
+            if ro.name() == lender && into.name() == "r" =>
+            releases.push((path.clone(), event.get_id(), true)),
+          _ => {}
+        }
+      }
+    }
+    releases.sort();
+    let [(then_path, then, false), (else_path, other, true)] = releases.as_slice()
+    else { panic!("the joined release must retain the existing alternative: {releases:?}") };
+    assert_eq!(then_path, &[0]);
+    assert_eq!(else_path, &[1]);
+    // The first test can skip the store into r. Either generation can
+    // reach the else call, but the then call always uses the new value.
+    for (event, (at, stmt, successor)) in [*then, *other].into_iter().zip(expected) {
+      let edge = visitor.row_layout.arm_end_occurrences.get(&event).expect("the generation's call-return edge");
+      assert_eq!((edge.at.block.index(), edge.at.statement_index), (at, stmt));
+      assert_eq!(edge.successor.unwrap().block.index(), successor);
+    }
+  });
+}
+
+#[test]
 fn copied_generations_stop_at_their_own_call_returns_1884() {
   const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_issues/1847_join_copied_both_ways.rs");
   check_body(PATH, "copied_both_ways", |visitor, _| {
@@ -927,6 +998,92 @@ fn shared_reborrow_of_a_caller_slot_releases_on_each_nested_leg_1884() {
 }
 
 #[test]
+fn a_caller_reference_releases_after_each_sibling_call_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ended_borrow_join_legs_1370.rs");
+  check_body(PATH, "if_else", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = Vec::new();
+    for (row, event, path) in slots {
+      let (from, to) = endpoints(&event);
+      if from.real_name() != "s" || !matches!(to, ResourceTy::Caller) { continue; }
+      let [(_, arm)] = path.as_slice() else { panic!("release outside the fork") };
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { panic!("the caller release needs its own MIR edge") };
+      let edge = end.fact.occurrence;
+      assert!(end.release && end.fact.drop_route == crate::facts::DropRoute::Normal);
+      releases.push((*arm, row, edge.at.block.index(), edge.at.statement_index, edge.successor.unwrap().block.index()));
+    }
+    // Each call reborrows the caller's reference. Its normal return is
+    // the last use of that reference on the corresponding arm.
+    releases.sort_unstable();
+    assert_eq!(releases, [(0, 18, 1, 3, 2), (1, 20, 3, 3, 4)]);
+  });
+}
+
+#[test]
+fn a_caller_reference_releases_when_a_condition_call_is_skipped_or_returns_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/chain_last_use_borrow_end_1279.rs");
+  check_body(PATH, "chain_param", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = Vec::new();
+    for (_, event, path) in slots {
+      let (from, to) = endpoints(&event);
+      if from.real_name() != "r1" || !matches!(to, ResourceTy::Caller) { continue; }
+      let [(_, arm)] = path.as_slice() else { panic!("release outside the fork") };
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { panic!("the condition needs both actual release edges") };
+      let edge = end.fact.occurrence;
+      assert!(end.release && end.fact.drop_route == crate::facts::DropRoute::Normal);
+      releases.push((*arm, edge.at.block.index(), edge.at.statement_index, edge.successor.unwrap().block.index()));
+    }
+    // None skips bump entirely. Some calls bump before its result is
+    // tested, so even a later false result reaches the else arm released.
+    assert_eq!(releases, [(0, 2, 5, 3), (1, 0, 2, 9)]);
+  });
+}
+
+#[test]
+fn a_shared_reborrow_through_a_shared_reference_ends_on_both_legs_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shared_reborrow_end_in_arm_then_fn_1532.rs");
+  check_body(PATH, "run", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = Vec::new();
+    for (_, event, path) in slots {
+      let (from, to) = endpoints(&event);
+      if from.real_name() != "r2" || to.real_name() != "r" { continue; }
+      let [(_, arm)] = path.as_slice() else { panic!("release outside the fork") };
+      let edge = visitor.row_layout.arm_end_occurrences.get(&event.get_id()).expect("the reborrow's ending edge");
+      releases.push((*arm, edge.at.block.index(), edge.at.statement_index, edge.successor.unwrap().block.index()));
+    }
+    // MIR reborrows the referent of r. The conditional skips the only
+    // use of r2 on its true edge and returns from _print on the false leg.
+    assert_eq!(releases, [(0, 0, 5, 1), (1, 4, 4, 5)]);
+  });
+}
+
+#[test]
+fn the_unmoved_caller_slot_releases_on_each_bypass_of_a_move_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/arm_local_ref_caller_end_1502.rs");
+  check_body(PATH, "tuple_arms", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = Vec::new();
+    for (_, event, path) in slots {
+      if endpoints(&event).0.real_name() != "m" { continue; }
+      let [(_, arm)] = path.as_slice() else { panic!("release outside the match") };
+      let edge = visitor.row_layout.arm_end_occurrences.get(&event.get_id()).expect("the caller slot's release");
+      releases.push((*arm, edge.at.block.index(), edge.at.statement_index, edge.successor.unwrap().block.index()));
+    }
+    // Only the middle arm moves the value into m2. The FakeRead after
+    // that move ends its use in m2. The other arms end the loan in m.
+    assert_eq!(releases, [(0, 2, 0, 7), (2, 3, 1, 5)]);
+  });
+}
+
+#[test]
 fn releasing_one_shared_loan_keeps_the_sibling_loan_live_1884() {
   check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/overlapping_shared_fork_1884.rs"), "nested", |visitor, facts| {
     let mut slots = Vec::new();
@@ -947,6 +1104,35 @@ fn releasing_one_shared_loan_keeps_the_sibling_loan_live_1884() {
       }).expect("the bypass release belongs to the inner successor");
       assert_eq!(event, &[continuing]);
     }
+  });
+}
+
+#[test]
+fn each_sibling_release_keeps_the_other_loan_only_where_it_is_used_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/two_ends_one_line_still_borrowed_1440.rs");
+  check_body(PATH, "other_arm_end_while_shared", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = Vec::new();
+    for (_, event, path) in slots {
+      let ExternalEvent::StaticDie { from, to, still_borrowed_by, .. } = &event else { continue };
+      if to.real_name() != "s5" { continue; }
+      let [(_, arm)] = path.as_slice() else { panic!("release outside the fork") };
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { panic!("the release needs its own MIR edge") };
+      assert!(end.release && end.fact.drop_route == crate::facts::DropRoute::Normal);
+      let edge = end.fact.occurrence;
+      releases.push((*arm, edge.at.block.index(), edge.successor.unwrap().block.index(),
+        from.real_name(), still_borrowed_by.join(", ")));
+    }
+    // The condition skips one reference's use. On that successor the
+    // other reference still borrows s5 until its formatting call returns.
+    assert_eq!(releases, [
+      (0, 1, 2, "r5".to_owned(), "x5".to_owned()),
+      (0, 4, 5, "x5".to_owned(), String::new()),
+      (1, 1, 6, "x5".to_owned(), "r5".to_owned()),
+      (1, 8, 9, "r5".to_owned(), String::new()),
+    ]);
   });
 }
 

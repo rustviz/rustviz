@@ -2547,6 +2547,8 @@ pub struct RowLayout {
     pub(crate) fork_arrow_titles: BTreeMap<usize, String>,
     /// Call-return arrows that cross from the receiver leg to a caller slot.
     pub(crate) stored_caller_releases: BTreeSet<usize>,
+    /// Normal call returns that leave the incoming reference in its slot.
+    pub(crate) retained_caller_slots: BTreeSet<usize>,
     /// Existing release arrows matched to the normal end of a copied loan.
     pub(crate) copy_release_arrows: BTreeSet<usize>,
     /// A path stops using this slot at a copy of its reference.
@@ -2663,6 +2665,7 @@ impl RowLayout {
         self.assignment_order.append(&mut other.assignment_order);
         self.fork_arrow_titles.append(&mut other.fork_arrow_titles);
         self.stored_caller_releases.append(&mut other.stored_caller_releases);
+        self.retained_caller_slots.append(&mut other.retained_caller_slots);
         self.copy_release_arrows.append(&mut other.copy_release_arrows);
         self.fork_copy_stops.append(&mut other.fork_copy_stops);
         self.fork_end_cases.append(&mut other.fork_end_cases);
@@ -2752,6 +2755,10 @@ impl RowLayout {
         if let Some(to) = edge.occurrence.successor {
             self.segment_points.insert(id, SegmentPoint::Edge { from: edge.occurrence.at, to });
         }
+    }
+
+    pub(crate) fn stack_arm_ends(&mut self, group: usize, ends: &[(usize, &Ev)]) {
+        self.stack_points.extend(ends.iter().map(|&(id, edge)| (id, (group, fact_point(edge)))));
     }
 
     pub(crate) fn has_arm_point(&self, id: usize) -> bool {
