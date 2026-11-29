@@ -1,9 +1,9 @@
 //! Several condition edges can enter one drawn arm. Find the loan boundary
 //! on each incoming history before attributing the end to a particular slot.
 use super::{Boundary, ExprVisitor, Path};
-use crate::facts::{real_successor_blocks, Ev, Fact, SourceArm, SwitchEdge};
+use crate::facts::{real_successor_blocks, Ev, Fact, LoanInfo, SourceArm, SwitchEdge};
 use crate::svg_generator::data::{AltRuntime, ExternalEvent, ResourceTy};
-use crate::svg_generator::hover_messages::{break_alt_if_suffix, styled_name_html};
+use crate::svg_generator::hover_messages::{borrow_end_movement, borrow_end_restored, break_alt_if_suffix, styled_name_html};
 use rustc_middle::mir::{Body, Location, Operand, Rvalue, StatementKind, TerminatorKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,7 +40,7 @@ pub(super) fn borrow_kind(kind: &str) -> Option<&'static str> {
   }
 }
 
-pub(super) fn call_title(holder: &str, lender: &str, kind: &str, exact: bool) -> String {
+pub(super) fn call_title(holder: &str, lender: &str, kind: &str, exact: bool, loan: &LoanInfo) -> String {
   let mut text = if exact {
     format!("{holder}'s {kind} borrow of {lender} ends")
   } else {
@@ -50,7 +50,8 @@ pub(super) fn call_title(holder: &str, lender: &str, kind: &str, exact: bool) ->
   if exact {
     // The teaching clause the ordinary end title carries: a reference
     // ending is not the lender being moved.
-    text.push_str(". Ending the borrow doesn't move the value");
+    text.push_str(". ");
+    text.push_str(&borrow_end_movement(loan.borrowed_noun()));
   }
   text
 }
@@ -100,6 +101,7 @@ impl ExprVisitor<'_, '_> {
       return None;
     }
     let loan = facts.loans.iter().find(|l| l.loan == first.loan)?;
+    self.bwf.borrow_set.location_map().get_index(loan.loan)?;
     let kind = borrow_kind(loan.kind)?;
     let lender = self.fork_lender(loan)?;
     let (from, to) = super::endpoints(event);
@@ -123,23 +125,13 @@ impl ExprVisitor<'_, '_> {
     let named_holder = holder.map(|(r, _)| r.name().as_str());
     let mut title = payload.unwrap_or_default();
     title.push_str(&release_title(named_holder, &lender, kind));
-    let body = &self.bwf.body;
-    let borrowed = self.bwf.borrow_set.location_map().get_index(loan.loan)?.1.borrowed_place();
-    let noun = if borrowed.ty(body, self.tcx).ty.needs_drop(self.tcx, body.typing_env(self.tcx)) {
-      "resource"
-    } else {
-      "value"
-    };
-    title.push_str(&format!(" Ending the borrow doesn't move the {noun}."));
+    let noun = loan.borrowed_noun();
+    title.push_str(&format!(" {}.", borrow_end_movement(noun)));
 
     let restored = to.extract_rap().filter(|rap| {
       loan.lender_local.is_some_and(|local| self.raps.place(local, &loan.lender).is_some_and(|slot| &slot.rap == *rap))
         && ends.iter().all(|end| facts.usable_after_release.contains(&(loan.loan, end.fact.occurrence)))
-    }).map(|rap| {
-      let noun = if rap.drops_nothing() { "value" } else { "resource" };
-      let adverb = if kind == "mutable" { "mutably" } else { "immutably" };
-      format!("{lender}'s {noun} is no longer {adverb} borrowed")
-    });
+    }).map(|_| borrow_end_restored(&lender, kind == "mutable", noun));
     Some((title, restored))
   }
 
@@ -228,7 +220,7 @@ impl ExprVisitor<'_, '_> {
           if slots.next().is_some() { continue; }
           let func = styled_name_html(&func.name());
           let holder_name = styled_name_html(from.name());
-          let what = if to.drops_nothing() { "value" } else { "resource" };
+          let noun = loan.borrowed_noun();
           // Multiple exits can supply separate reborrows of the same
           // generation. They share the parent's return at the call.
           let tied = |id| argument.reborrows.get(&id).is_some_and(|other|
@@ -267,11 +259,10 @@ impl ExprVisitor<'_, '_> {
           if exact {
             title.push_str(&format!(" This borrow no longer restricts access to {lender}."));
           }
-          title.push_str(&format!(" Ending the borrow doesn't move the {what}"));
-          let restored = (exact && facts.usable_after_release.contains(&(parent, boundary.occurrence))).then(|| {
-            let kind = if kind == "mutable" { "mutably" } else { "immutably" };
-            format!("{lender}'s {what} is no longer {kind} borrowed")
-          });
+          title.push(' ');
+          title.push_str(&borrow_end_movement(noun));
+          let restored = (exact && facts.usable_after_release.contains(&(parent, boundary.occurrence)))
+            .then(|| borrow_end_restored(&lender, kind == "mutable", noun));
           self.row_layout.joined_end_titles.insert(id, (title, restored));
         }
       }
@@ -458,7 +449,7 @@ impl ExprVisitor<'_, '_> {
       let Some(l) = self.fork_lender(loan) else { continue };
       let Some(kind) = borrow_kind(loan.kind) else { continue };
       let exact = edge.exact_end_places.iter().any(|p| p.local == local.index() && p.projection.is_empty());
-      let text = call_title(&h, &l, kind, exact);
+      let text = call_title(&h, &l, kind, exact, loan);
       self.row_layout.fork_arrow_titles.insert(ev.get_id(), text);
     }
   }

@@ -3274,6 +3274,8 @@ fn render_dot(
                         data.title = title;
                     } else if let Some(title) = variant_payload_release_title(event, visualization_data, hash) {
                         data.title = title;
+                    } else if let Some(title) = owner_release_title(event, &mut name, visualization_data) {
+                        data.title = title;
                     } else {
                         let may_be_none = matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                             && option_ref_copy(visualization_data, hash, &name, Some(*line_number)).is_some()
@@ -5218,6 +5220,26 @@ fn holder_holds_value(vd: &VisualizationData, rap: &ResourceAccessPoint) -> bool
 fn binding_drop_glue(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Option<crate::facts::table::ColumnDropGlue> {
     let function = *vd.fn_source_lines.get(rap.hash())?;
     vd.state_table.column_drop_glue(function, rap.name(), rap.owner_local())
+}
+
+fn owner_release_title(event: &Event, name: &mut String, vd: &VisualizationData) -> Option<String> {
+    let (Event::StaticReacquire { is, still_borrowed_by, .. }
+        | Event::MutableReacquire { is, still_borrowed_by, .. }) = event else { return None };
+    if !still_borrowed_by.is_empty() { return None; }
+    let noun = match is {
+        ResourceTy::Value(owner) if !owner.is_ref() => binding_drop_glue(vd, owner)?.glue.noun(),
+        ResourceTy::Deref(owner) if !owner.is_ref() => {
+            // This dot names the Box payload. Its drop glue can differ from the Box's.
+            let function = *vd.fn_source_lines.get(owner.hash())?;
+            let [id] = vd.state_table.end_loans.get(&event.get_id())?.as_slice() else { return None };
+            let loan = vd.state_table.loan(function, *id)?;
+            if !loan.box_payload || loan.lender_local != owner.owner_local() { return None; }
+            loan.borrowed_noun()
+        }
+        _ => return None,
+    };
+    let lender = styled_name_html(event.deref_name(name));
+    Some(hover_messages::borrow_end_restored(&lender, matches!(event, Event::MutableReacquire { .. }), noun))
 }
 
 // Title for a vertical timeline segment. Routes around the generic
@@ -7799,8 +7821,11 @@ fn render_generic_arrow(
             // is known even when no single loan describes the holder's path.
             let kind_of = |id| lookup(id).and_then(hover_messages::loan_kind_word);
             let kind = ids.first().and_then(|id| kind_of(*id)).filter(|k| ids.iter().all(|id| kind_of(*id) == Some(*k)));
-            if let Some(kind) = layout.available_after_store_end.get(&id).and_then(|id| kind_of(*id)) {
-                hover_messages::arrow_repoint_release(from, to, kind)
+            if let Some((released, kind)) = layout.available_after_store_end.get(&id).and_then(|id| {
+                let released = lookup(*id)?;
+                Some((released, hover_messages::loan_kind_word(released)?))
+            }) {
+                hover_messages::arrow_repoint_release(from, to, kind, released)
             } else {
                 hover_messages::arrow_end_title(from, to, static_lender.as_ref(), *of_ref_var, loan, kind,
                     layout.pattern_payloads.get(&id), layout.named_loan_ends.get(&id).copied())
@@ -7810,10 +7835,11 @@ fn render_generic_arrow(
             visualization_data.row_layout.result_lend_titles.get(&external_event.get_id())),
     };
 
-    if layout.copy_release_arrows.contains(&id) && !title.contains("Ending the borrow doesn't move the") {
-        let noun = if crate::svg_generator::data::borrowed_place_holds_value(to) { "value" } else { "resource" };
+    let movement_prefix = hover_messages::BORROW_END_MOVEMENT;
+    if let Some(movement) = layout.copy_release_movement.get(&id).filter(|_| !title.contains(movement_prefix)) {
         if !title.ends_with('.') { title.push('.'); }
-        title.push_str(&format!(" Ending the borrow doesn't move the {noun}"));
+        title.push(' ');
+        title.push_str(movement);
     }
     let projected = layout.projected_loan_places.get(&id)
         .map(|(_, place)| hover_messages::projected_place_html(place));
@@ -7822,14 +7848,19 @@ fn render_generic_arrow(
         // A proven release can refine who borrows what. The ordinary
         // arrow's distinction between ending a loan and moving its
         // referent still applies, with the noun selected for that type.
-        let movement = ["Ending the borrow doesn't move the resource", "Ending the borrow doesn't move the value"]
-            .into_iter().find(|clause| !end.contains("Ending the borrow doesn't move the")
-                && (title.contains(*clause) || layout.fork_arrow_titles.get(&id).is_some_and(|text| text.contains(*clause))));
+        let movement = if end.contains(movement_prefix) {
+            None
+        } else {
+            title.split_once(movement_prefix)
+                .or_else(|| layout.fork_arrow_titles.get(&id)?.split_once(movement_prefix))
+                .map(|(_, rest)| rest.trim_end_matches('.').to_owned())
+        };
         title.clone_from(end);
         if let Some(clause) = movement {
             if !title.ends_with('.') { title.push('.'); }
             title.push(' ');
-            title.push_str(clause);
+            title.push_str(movement_prefix);
+            title.push_str(&clause);
         }
     } else if let Some(operand) = layout.aggregate_titles.get(&id).or_else(|| layout.call_slot_ends.get(&id)) {
         title.clone_from(operand);

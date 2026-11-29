@@ -2798,8 +2798,8 @@ pub struct RowLayout {
     pub(crate) fork_arrow_titles: BTreeMap<usize, String>,
     /// Call-return arrows that cross from the receiver leg to a caller slot.
     pub(crate) stored_caller_releases: BTreeSet<usize>,
-    /// Existing release arrows matched to the normal end of a copied loan.
-    pub(crate) copy_release_arrows: BTreeSet<usize>,
+    /// Movement clause for release arrows matched to the normal end of a copied loan.
+    pub(crate) copy_release_movement: BTreeMap<usize, String>,
     /// A path stops using this slot at a copy of its reference.
     /// Whether the borrow itself ends on the statement that copies the reference.
     pub(crate) fork_copy_stops: BTreeMap<usize, bool>,
@@ -2926,7 +2926,7 @@ impl RowLayout {
         self.assignment_order.append(&mut other.assignment_order);
         self.fork_arrow_titles.append(&mut other.fork_arrow_titles);
         self.stored_caller_releases.append(&mut other.stored_caller_releases);
-        self.copy_release_arrows.append(&mut other.copy_release_arrows);
+        self.copy_release_movement.append(&mut other.copy_release_movement);
         self.fork_copy_stops.append(&mut other.fork_copy_stops);
         self.fork_end_cases.append(&mut other.fork_end_cases);
         self.fork_end_approach.append(&mut other.fork_end_approach);

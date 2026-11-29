@@ -49053,13 +49053,14 @@ fn p4_iterator_storage_excludes_a_consumed_adapter_loan() {
 
 #[test]
 fn proven_fork_end_keeps_the_borrow_end_teaching_clause_1884() {
-    // An ended `&mut` borrow is not a move of the lender (2.x text, kept).
+    // Ending the mutable borrow leaves the String in s2.
     let svg = run_with_local_backend("branch_legs_table_review_1866").timeline_panel_string();
     let ends = rv_elements(&svg, "m>s2@");
     assert!(!ends.is_empty());
     for (_, tip, ..) in ends.iter().filter(|(id, ..)| id.contains(":arrow:mutable_die")) {
         assert!(tip.contains("m's mutable borrow of s2 ends. This borrow no longer restricts access to s2"), "{tip}");
-        assert!(tip.contains("Ending the borrow doesn't move the value"), "{tip}");
+        assert!(tip.contains("Ending the borrow doesn't move the resource"), "{tip}");
+        assert!(!tip.contains("Ending the borrow doesn't move the value"), "{tip}");
     }
 }
 
@@ -49410,6 +49411,49 @@ fn b6_review_qualified_ends_keep_the_leg_state() {
     let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_26_arrow_along_leg").timeline_panel_string();
     check_review_tip(&svg, "s2@L10-14:branch_line:full_privilege",
         &["s2 is the owner of the resource"], &["mutably borrowed"]);
+}
+
+#[test]
+fn issue_2006_qualified_string_release_names_the_resource() {
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_26_arrow_along_leg").timeline_panel_string();
+    for id in ["s2@L14:dot:mutable_reacquire", "m4@L14:dot:mutable_die"] {
+        check_review_tip(&svg, id,
+            &["This borrow no longer restricts access to s2", "Ending the borrow doesn't move the resource"],
+            &["Ending the borrow doesn't move the value"]);
+    }
+}
+
+#[test]
+fn issue_2006_shared_call_release_names_the_string_resource() {
+    let svg = run_with_local_backend("edition2024/normal_fork_ends_1884").timeline_panel_string();
+    // The shared reborrow of *s is last used by the calls on these paths.
+    for id in ["r>s@L31:arrow:static_die", "r>s@L32:arrow:static_die", "r>s@L39:arrow:static_die"] {
+        check_review_tip(&svg, id,
+            &["shared borrow of what s points to ends", "Ending the borrow doesn't move the resource"],
+            &["Ending the borrow doesn't move the value"]);
+    }
+}
+
+#[test]
+fn issue_2006_box_payload_release_names_the_i32_value() {
+    let svg = run_with_local_backend("loan_end_drop_wording_2006").timeline_panel_string();
+    check_review_tip(&svg, "inner>boxed@L17:arrow:mutable_die",
+        &["borrow of *boxed ends", "Ending the borrow doesn't move the value"],
+        &["Ending the borrow doesn't move the resource"]);
+    check_review_tip(&svg, "boxed@L17:dot:mutable_reacquire",
+        &["*boxed's value is no longer mutably borrowed"], &["*boxed's resource"]);
+}
+
+#[test]
+fn issue_2006_generic_release_uses_the_available_drop_evidence() {
+    let svg = run_with_local_backend("loan_end_drop_wording_2006").timeline_panel_string();
+    check_review_tip(&svg, "borrowed>item@L5:arrow:mutable_die",
+        &["Ending the borrow doesn't move what was borrowed"],
+        &["Ending the borrow doesn't move the value", "Ending the borrow doesn't move the resource"]);
+    check_review_tip(&svg, "item@L5:dot:mutable_reacquire",
+        &["item is no longer mutably borrowed"], &["item's value", "item's resource"]);
+    check_review_tip(&svg, "read>count@L11:arrow:mutable_die",
+        &["Ending the borrow doesn't move the value"], &["Ending the borrow doesn't move the resource"]);
 }
 
 #[test]
@@ -52312,8 +52356,8 @@ fn issue_1986_unconstrained_type_parameter_uses_value_wording() {
         &["value acquires ownership of a value from the caller"], &["resource", "is bound to"]);
     check_review_tip(&svg, "value@L11-12:line:", &["value holds a value"], &["resource"]);
     check_review_tip(&svg, "value@L12:dot:",
-        &["value's value is immutably borrowed", "value's value is no longer immutably borrowed"],
-        &["resource"]);
+        &["value's value is immutably borrowed", "value is no longer immutably borrowed"],
+        &["resource", "value's value is no longer immutably borrowed"]);
     check_review_tip(&svg, "value@L13:dot:owner_go_out_of_scope",
         &["value goes out of scope. Rust drops its value if its concrete type needs drop."],
         &["resource", "nothing to drop", "needs no drop"]);
@@ -52333,10 +52377,11 @@ fn issue_1986_generic_replacement_drops_and_temporary_borrows() {
         &["Rust drops the old value at previous if its concrete type needs drop, then stores the replacement there"],
         &["resource", "nothing to drop"]);
     // identity's result is held in a let-extended MIR temporary. The
-    // shared borrow can end without moving that temporary's value.
+    // shared borrow can end without moving the temporary. Its T may or
+    // may not need drop.
     check_review_tip(&svg, "borrowed>(temporary)@L73:arrow:static_die",
-        &["borrowed's shared borrow of (temporary) ends", "Ending the borrow doesn't move the value"],
-        &["doesn't move the resource"]);
+        &["borrowed's shared borrow of (temporary) ends", "Ending the borrow doesn't move what was borrowed"],
+        &["doesn't move the value", "doesn't move the resource"]);
     check_review_tip(&svg, "(temporary)@L72:dot:acquire",
         &["(temporary) acquires ownership of a value", "it lives until the end of the enclosing block"],
         &["resource"]);
