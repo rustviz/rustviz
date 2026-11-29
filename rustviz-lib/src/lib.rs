@@ -50,7 +50,10 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -570,6 +573,9 @@ const RUNNER_TIMEOUT_SENTINEL: &str = "rustviz-runner: compile timed out";
 /// and discarded.
 const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
 
+const RUNNER_POLL_INTERVAL: Duration = Duration::from_millis(20);
+const RUNNER_CLEANUP_GRACE: Duration = Duration::from_secs(1);
+
 fn run_sandboxed(
     cmd: Command,
     code_str: &str,
@@ -588,22 +594,40 @@ fn run_sandboxed(
     Ok(output.stdout)
 }
 
-/// Read `r` to EOF on a background thread, keeping at most `limit` bytes.
-fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut buf = [0u8; 16 * 1024];
-        loop {
-            match r.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let room = limit.saturating_sub(kept.len());
-                    kept.extend_from_slice(&buf[..n.min(room)]);
-                }
+struct PipeDrain {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    worker: thread::JoinHandle<()>,
+}
+
+impl PipeDrain {
+    /// Read to EOF in the background, keeping at most `limit` bytes.
+    fn spawn(mut reader: impl Read + Send + 'static, limit: usize) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let shared = Arc::downgrade(&bytes);
+        let worker = thread::spawn(move || {
+            let mut buf = [0u8; 16 * 1024];
+            loop {
+                let n = match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
+                let Some(bytes) = shared.upgrade() else {
+                    break;
+                };
+                let mut kept = bytes.lock().unwrap();
+                let room = limit.saturating_sub(kept.len());
+                kept.extend_from_slice(&buf[..n.min(room)]);
             }
-        }
-        kept
-    })
+        });
+        Self { bytes, worker }
+    }
+
+    /// Take the bytes already read, even if a process still holds the pipe.
+    fn into_bytes(self) -> Vec<u8> {
+        std::mem::take(&mut *self.bytes.lock().unwrap())
+    }
 }
 
 /// Run `cmd` with `code_str` on stdin. The deadline covers the launcher
@@ -613,11 +637,11 @@ fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::Joi
 ///   child that writes more than a pipe buffer before exiting can't
 ///   deadlock against us.
 /// * On Unix and Windows the launcher and its descendants run in their
-///   own process group or job, which is stopped at the deadline or on
-///   cancellation. Launchers that daemonize their payload
-///   (e.g. `docker run`, whose container outlives a killed client) must
-///   also be bounded from the inside; `rv-runner.sh` wraps the plugin in
-///   `timeout` for that reason.
+///   own process group or job, which is stopped when the launcher exits,
+///   at the deadline, or on cancellation. Launchers that daemonize their
+///   payload (e.g. `docker run`, whose container outlives a killed client)
+///   must also be bounded from the inside; `rv-runner.sh` wraps the plugin
+///   in `timeout` for that reason.
 fn run_with_deadline(
     mut cmd: Command,
     code_str: &str,
@@ -659,10 +683,10 @@ fn run_with_deadline(
             let _ = s.write_all(&input);
         }
     });
-    let out = drain_stream(child.stdout.take().expect("piped stdout"), stream_limit);
-    let err = drain_stream(child.stderr.take().expect("piped stderr"), stream_limit);
+    let out = PipeDrain::spawn(child.stdout.take().expect("piped stdout"), stream_limit);
+    let err = PipeDrain::spawn(child.stderr.take().expect("piped stderr"), stream_limit);
 
-    let status = loop {
+    let launcher_exit = loop {
         if cancelled.load(Ordering::Relaxed) {
             break Err(Box::new(interrupted()) as Box<dyn Error>);
         }
@@ -670,37 +694,77 @@ fn run_with_deadline(
         if remaining.is_zero() {
             break Err(Box::new(RvError::Timeout));
         }
-        match child.try_wait() {
-            Ok(Some(status)) if writer.is_finished() && out.is_finished() && err.is_finished() => break Ok(status),
-            Ok(_) => thread::sleep(remaining.min(Duration::from_millis(20))),
+        #[cfg(unix)]
+        let exited = launcher_exited(&child);
+        #[cfg(not(unix))]
+        let exited = child.try_wait().map(|status| status.is_some());
+        match exited {
+            Ok(true) => break Ok(()),
+            Ok(false) => thread::sleep(remaining.min(RUNNER_POLL_INTERVAL)),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            // An external reaper may already have collected the child.
+            #[cfg(unix)]
+            Err(e) if e.raw_os_error() == Some(libc::ECHILD) => return Err(Box::new(e)),
             Err(e) => break Err(Box::new(e)),
         }
     };
-    let status = match status {
-        Ok(status) => status,
-        Err(e) => {
-            #[cfg(unix)]
-            kill_process_group(&child);
-            #[cfg(windows)]
-            job.terminate();
-            let _ = child.kill();
-            let _ = child.wait();
-            // An escaped descendant may still own a pipe. Joining its
-            // reader or writer here would undo the deadline.
-            return Err(e);
+
+    // A descendant can hold a pipe or a crate file open after the launcher exits.
+    // Stop the tree before waiting for EOF or removing the crate.
+    let cleanup_deadline = Instant::now() + RUNNER_CLEANUP_GRACE;
+    #[cfg(unix)]
+    kill_process_group(&child);
+    #[cfg(windows)]
+    job.terminate(cleanup_deadline);
+    if let Err(e) = launcher_exit {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
+    let status = child.wait()?;
+
+    // A process outside the tree can still hold a pipe. Preserve the output
+    // already read if the workers cannot finish within the grace period.
+    let drain_deadline = deadline.min(cleanup_deadline);
+    while !(writer.is_finished() && out.worker.is_finished() && err.worker.is_finished()) {
+        let remaining = drain_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || cancelled.load(Ordering::Relaxed) {
+            break;
         }
+        thread::sleep(remaining.min(RUNNER_POLL_INTERVAL));
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Box::new(interrupted()));
+    }
+    Ok(Output { status, stdout: out.into_bytes(), stderr: err.into_bytes() })
+}
+
+#[cfg(unix)]
+fn launcher_exited(child: &std::process::Child) -> io::Result<bool> {
+    // Keep the launcher waitable until we have signalled its process group.
+    // Reaping first could let the OS reuse the PID as another group's ID.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: The buffer is writable and child.id() is the launched child ID.
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id() as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
     };
-    let _ = writer.join();
-    let stdout = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
-    Ok(Output { status, stdout, stderr })
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(info.si_signo != 0)
+    }
 }
 
 #[cfg(unix)]
 fn kill_process_group(child: &std::process::Child) {
     // process_group(0) above made the child's pid its pgid.
     let pgid = child.id() as libc::pid_t;
-    // SAFETY: plain syscall; a stale pgid just yields ESRCH.
+    // SAFETY: The unreaped child reserves the PID used as the group ID.
     unsafe {
         libc::kill(-pgid, libc::SIGKILL);
     }
@@ -866,8 +930,6 @@ mod tests {
             ("printf result", None, RUNNER_TIMEOUT),
             ("echo 'error[E0382]: borrow of moved value' >&2; exit 1", Some(ErrorKind::DoesNotCompile), RUNNER_TIMEOUT),
             ("sleep 2", Some(ErrorKind::Timeout), Duration::from_millis(100)),
-            // The launcher exits successfully, but its child inherits the pipes.
-            ("sleep 2 &", Some(ErrorKind::Timeout), Duration::from_millis(100)),
         ] {
             let temp = tempdir().unwrap();
             let root = temp.path().to_path_buf();
@@ -886,6 +948,103 @@ mod tests {
             }
             assert!(!root.exists(), "render left {} behind", root.display());
         }
+    }
+
+    #[cfg(any(unix, windows))]
+    fn runner_fixture_command(mode: &str, ready: &Path) -> Command {
+        let mut cmd = Command::new(env::current_exe().unwrap());
+        cmd.args(["--exact", "tests::runner_fixture", "--nocapture"])
+            .env("RV_TEST_RUNNER_MODE", mode)
+            .env("RV_TEST_RUNNER_READY", ready);
+        cmd
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn runner_fixture() {
+        let Ok(mode) = env::var("RV_TEST_RUNNER_MODE") else {
+            return;
+        };
+        let ready = env::var_os("RV_TEST_RUNNER_READY").unwrap();
+        let ready = Path::new(&ready);
+        if mode == "descendant" {
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                options.share_mode(0);
+            }
+            let _locked = options.open("src/lib.rs").unwrap();
+            fs::write(ready, "").unwrap();
+            thread::sleep(Duration::from_secs(10));
+            return;
+        }
+        // The descendant has inherited the launcher pipes and opened the
+        // crate before the launcher can exit.
+        let mut descendant = runner_fixture_command("descendant", ready).spawn().unwrap();
+        while !ready.exists() {
+            assert!(descendant.try_wait().unwrap().is_none());
+            thread::sleep(Duration::from_millis(10));
+        }
+        if mode == "wait" {
+            assert!(descendant.wait().unwrap().success());
+        } else {
+            print!("launcher output");
+            io::stdout().flush().unwrap();
+            std::process::exit(0);
+        }
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn local_render_finishes_when_descendant_holds_the_pipes() {
+        let work = tempdir().unwrap();
+        let temp = tempfile::tempdir_in(work.path()).unwrap();
+        let root = temp.path().to_path_buf();
+        let ready = work.path().join("descendant-ready");
+        let timeout = Duration::from_secs(3);
+        let start = Instant::now();
+        let result = run_local_in(
+            temp,
+            "fn main() {}",
+            |cwd| {
+                let mut cmd = runner_fixture_command("exit", &ready);
+                cmd.current_dir(cwd);
+                cmd
+            },
+            timeout,
+            &AtomicBool::new(false),
+        );
+        assert!(ready.exists(), "the descendant never opened the crate");
+        let stdout = result.expect("the launcher exited before the deadline");
+        assert!(stdout.ends_with(b"launcher output"), "{stdout:?}");
+        assert!(start.elapsed() < timeout, "render waited for the deadline");
+        assert!(!root.exists(), "render left {} behind", root.display());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn timeout_terminates_the_job_and_releases_the_crate() {
+        let work = tempdir().unwrap();
+        let temp = tempfile::tempdir_in(work.path()).unwrap();
+        let root = temp.path().to_path_buf();
+        let ready = work.path().join("descendant-ready");
+        let result = run_local_in(
+            temp,
+            "fn main() {}",
+            |cwd| {
+                let mut cmd = runner_fixture_command("wait", &ready);
+                cmd.current_dir(cwd);
+                cmd
+            },
+            Duration::from_secs(3),
+            &AtomicBool::new(false),
+        );
+        assert!(ready.exists(), "the descendant never opened the crate");
+        let error = result.unwrap_err();
+        assert_eq!(error_kind(error.as_ref()), ErrorKind::Timeout, "{error}");
+        assert!(!root.exists(), "render left {} behind", root.display());
     }
 
     /// Pin: the channel from `rust-toolchain.toml` parses as a

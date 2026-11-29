@@ -71,14 +71,13 @@ impl Job {
         Ok((child, Self(job)))
     }
 
-    pub(super) fn terminate(&self) {
+    pub(super) fn terminate(&self, until: Instant) {
         // SAFETY: The handle is a live job. No new members can run after termination.
         if unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) } == 0 {
             return;
         }
         // Windows can still be closing file handles after termination is
         // requested. Give the job a bounded chance to release the crate.
-        let until = Instant::now() + Duration::from_secs(1);
         let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         while Instant::now() < until {
             // SAFETY: The handle and writable buffer match the information class.
@@ -94,7 +93,8 @@ impl Job {
             if ok == 0 || info.ActiveProcesses == 0 {
                 return;
             }
-            thread::sleep(Duration::from_millis(10));
+            let remaining = until.saturating_duration_since(Instant::now());
+            thread::sleep(remaining.min(Duration::from_millis(10)));
         }
     }
 }
@@ -135,68 +135,4 @@ unsafe fn own_handle(handle: HANDLE) -> io::Result<OwnedHandle> {
     }
     // SAFETY: The caller supplied a newly created, valid handle.
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{error_kind, run_local_in, ErrorKind};
-    use std::{env, fs, os::windows::fs::OpenOptionsExt, path::Path, sync::atomic::AtomicBool};
-
-    fn fixture(mode: &str, ready: &Path) -> Command {
-        let mut cmd = Command::new(env::current_exe().unwrap());
-        cmd.args([
-            "--exact",
-            "runner_windows::tests::runner_fixture",
-            "--nocapture",
-        ])
-        .env("RV_TEST_JOB_MODE", mode)
-        .env("RV_TEST_JOB_READY", ready);
-        cmd
-    }
-
-    #[test]
-    fn runner_fixture() {
-        let mode = env::var("RV_TEST_JOB_MODE").unwrap_or_default();
-        if mode.is_empty() {
-            return;
-        }
-        let ready = env::var_os("RV_TEST_JOB_READY").unwrap();
-        let ready = Path::new(&ready);
-        if mode == "launcher" {
-            // Deliberately leave a descendant holding both output pipes.
-            let _ = fixture("descendant", ready).spawn().unwrap();
-        } else {
-            let _locked = fs::OpenOptions::new()
-                .read(true)
-                .share_mode(0)
-                .open("src/lib.rs")
-                .unwrap();
-            fs::write(ready, "").unwrap();
-            thread::sleep(Duration::from_secs(10));
-        }
-    }
-
-    #[test]
-    fn timeout_terminates_the_job_and_releases_the_crate() {
-        let work = tempfile::tempdir().unwrap();
-        let temp = tempfile::tempdir_in(work.path()).unwrap();
-        let root = temp.path().to_path_buf();
-        let ready = work.path().join("descendant-ready");
-        let result = run_local_in(
-            temp,
-            "fn main() {}",
-            |cwd| {
-                let mut cmd = fixture("launcher", &ready);
-                cmd.current_dir(cwd);
-                cmd
-            },
-            Duration::from_secs(3),
-            &AtomicBool::new(false),
-        );
-        assert!(ready.exists(), "the descendant never opened the crate");
-        let error = result.unwrap_err();
-        assert_eq!(error_kind(error.as_ref()), ErrorKind::Timeout, "{error}");
-        assert!(!root.exists(), "render left {} behind", root.display());
-    }
 }
