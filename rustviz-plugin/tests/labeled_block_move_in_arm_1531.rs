@@ -23,3 +23,12 @@ fn param(m: &mut String, c: bool, d: bool) {
     }
 }
 fn main() {}
+
+fn top_level(skip: bool) {
+    let mut text = String::new();
+    let reference = &mut text;
+    'block: {
+        if skip { break 'block; }
+        drop(reference);
+    }
+}
