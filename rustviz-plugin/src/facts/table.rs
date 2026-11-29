@@ -256,6 +256,7 @@ struct ArmBoundaryCells {
     own_rows: BTreeSet<usize>,
     entry: Option<Cells>,
     join: Option<Cells>,
+    join_runs: bool,
 }
 
 type ScopePartials = BTreeMap<(Option<(rustc_span::BytePos, rustc_span::BytePos)>, rustc_middle::mir::Local, String), Option<PartialDrop>>;
@@ -621,6 +622,15 @@ impl StateTable {
         let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
         let cells = if joining { &bounds.join } else { &bounds.entry };
         cells.as_ref()?.get(column)
+    }
+
+    pub(crate) fn executable_arm_join_cell(
+        &self, function: FunctionStart, arm: SourceArm,
+        column: &crate::svg_generator::data::ResourceAccessPoint,
+    ) -> Option<&Cell> {
+        let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
+        let cell = bounds.join.as_ref()?.get(column.name())?;
+        (bounds.join_runs && cell.local == Some(column.scope_local()?)).then_some(cell)
     }
 
     pub(crate) fn returns_from_call(&self, function: FunctionStart, at: rustc_middle::mir::Location) -> bool {
@@ -1170,6 +1180,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             own_rows: bounds.own_rows.clone(),
             entry: bounds.entry.as_ref().map(cells_of),
             join: bounds.join.as_ref().map(cells_of),
+            join_runs: bounds.join_runs,
         })).collect())
     }).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|

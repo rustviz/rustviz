@@ -257,14 +257,15 @@ fn straight_display_reference_end_names_the_definition() {
     });
 }
 
-fn with_display_windows(
-    name: &str, column: &str,
-    check: impl Fn(&[(usize, usize, crate::svg_generator::data::State)], &[(usize, crate::svg_generator::data::Event)]) + Send,
+fn with_fixture_layout(
+    fixture: &str, name: &str, column: &str,
+    check: impl Fn(crate::svg_generator::data::VisualizationData, u64) + Send,
 ) {
     use crate::facts::table::{FunctionStart, StateTable};
     use crate::svg_generator::{data::VisualizationData, svg_frontend::svg_generation::render_svg};
 
-    with_fixture_visitor("straight_display_windows_1966", name, move |v| {
+    let src = std::fs::read_to_string(format!("{}/tests/{fixture}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    with_fixture_visitor(fixture, name, move |v| {
         v.emit_borrow_ends();
         v.mark_temp_moves(0);
         let facts = v.facts.unwrap();
@@ -286,8 +287,16 @@ fn with_display_windows(
             event_line_map: std::mem::take(v.event_line_map),
             ..Default::default()
         };
-        let src = include_str!("../../tests/straight_display_windows_1966.rs");
-        render_svg(src, src, &mut vd, &HashSet::new());
+        render_svg(&src, &src, &mut vd, &HashSet::new());
+        check(vd, hash);
+    });
+}
+
+fn with_display_windows(
+    name: &str, column: &str,
+    check: impl Fn(&[(usize, usize, crate::svg_generator::data::State)], &[(usize, crate::svg_generator::data::Event)]) + Send,
+) {
+    with_fixture_layout("straight_display_windows_1966", name, column, move |vd, hash| {
         let timeline = &vd.timelines[&hash];
         let windows = vd.straight_display_windows(&hash, timeline)
             .unwrap_or_else(|| panic!("missing MIR-backed display windows for {name}.{column}"));
@@ -296,6 +305,38 @@ fn with_display_windows(
         assert!(timeline.states.iter().map(layout).eq(windows.iter().map(layout)));
         check(&windows, &timeline.history);
     });
+}
+
+fn check_owner_arm_join(name: &str, arm: usize, expected: crate::svg_generator::data::State) {
+    use crate::svg_generator::data::{Event, State};
+    use crate::svg_generator::svg_frontend::timeline_panel::arm_end_state;
+
+    with_fixture_layout("arm_join_boundaries_1966", name, "value", move |vd, hash| {
+        let timeline = &vd.timelines[&hash];
+        let mut event = timeline.history.iter().find_map(|(_, event)| {
+            matches!(event, Event::Branch { .. }).then(|| event.clone())
+        }).expect("a fork on the owner's column");
+        let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
+        // The incoming edge must give the connector its own state, even
+        // when no replayed span supplies an end for this arm.
+        branch_history[arm].states = vec![(0, 0, State::Invalid)];
+        assert_eq!(arm_end_state(&vd, &timeline.resource_access_point, &event, arm), expected);
+    });
+}
+
+#[test]
+fn owner_arm_join_follows_its_guard_cleanup_1966() {
+    use crate::svg_generator::data::{LineState, State};
+    // The guard's Drop runs while the String is mutably borrowed. At the
+    // join the owner is whole and can be used to append to that String.
+    check_owner_arm_join("owner_after_arm_cleanup", 1, State::FullPrivilege { s: LineState::Full });
+}
+
+#[test]
+fn owner_arm_join_has_no_value_after_its_move_1966() {
+    use crate::svg_generator::data::State;
+    // The argument of drop consumes this String only on the first arm.
+    check_owner_arm_join("owner_moved_before_join", 0, State::OutOfScope);
 }
 
 #[test]

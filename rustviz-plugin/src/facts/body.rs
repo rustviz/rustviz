@@ -8432,6 +8432,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let snapshot = state_at(&entries, true, false, None, None, Some(SegmentPoint::Edge { from: entries[0], to: at }));
                         bounds.join_references_only = drop_holders_at_reassign.is_empty()
                             && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
+                        bounds.join_runs = entries.iter().copied().all(edge_executes);
                         bounds.join = Some(snapshot);
                     }
                 }

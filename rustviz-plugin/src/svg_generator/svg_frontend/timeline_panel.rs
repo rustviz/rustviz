@@ -1617,8 +1617,8 @@ fn render_branch_dots(
         // where that line ends (another arm moved s, #1297) and where
         // the column goes on after the join, dotted: the legs end at the
         // join dot, not in mid-line (#1371).
-        let join_has_line = branch_history.iter().any(|b| {
-            let end = arm_end_state(rap, b, branch_history, ty);
+        let join_has_line = branch_history.iter().enumerate().any(|(arm, b)| {
+            let end = arm_end_state(visualization_data, rap, event, arm);
             !b.diverges && seg_drawn(rap, &end)
         });
         // `None`: no join dot at all (the all-moved case below).
@@ -1920,7 +1920,7 @@ fn render_branch_dots(
             // the arms; the scope-end dot says why nothing is
             // dropped there (`all_moved_at_end`).
             let checked_leg = branch_history.iter().enumerate().any(|(arm, b)| !b.diverges
-                && seg_drawn(rap, &arm_end_state(rap, b, branch_history, ty))
+                && seg_drawn(rap, &arm_end_state(visualization_data, rap, event, arm))
                 && visualization_data.row_layout.unreachable_arms.contains(&(event.get_id(), arm)));
             join.filter(|j| {
                 let needs_end = if rap.is_member() {
@@ -3855,9 +3855,40 @@ fn iterator_item_stop_title(rap: &ResourceAccessPoint, path: &str) -> String {
     title
 }
 
-/// The state an arm reaches its conditional's join in, for drawing: the
-/// arm's last state, except for a reference whose borrow ended in the arm
-/// (`end_outer_borrows_in_arms`), which reaches the join with the dashed
+/// A whole owner can run through a join connector if its own normal MIR
+/// edges still hold it after cleanup. The release mark starts the
+/// usable segment at the seam between the arm's column and connector.
+fn owner_arm_join_state(
+    vd: &VisualizationData, rap: &ResourceAccessPoint, branch: &BranchData,
+    column_bottom: usize,
+) -> Option<State> {
+    if branch.diverges || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure) {
+        return None;
+    }
+    let function = *vd.fn_source_lines.get(rap.hash())?;
+    let cell = vd.state_table.executable_arm_join_cell(function, branch.source?, rap)?;
+    let ((row, last), earlier) = branch.e_data.split_last()?;
+    if cell.init == Init::Moved && !cell.borrowck_maybe {
+        let Event::Move { id, .. } = last else { return None };
+        let (local, _) = vd.row_layout.direct_moves.get(id)?;
+        return (cell.local == Some(*local)).then_some(State::OutOfScope);
+    }
+    if cell.init != Init::Own || cell.parts.is_some() || cell.may || cell.may_lend
+        || !cell.lent.is_empty() || cell.unnamed_maybe || cell.manually_taken.is_some()
+    {
+        return None;
+    }
+    // A shared dot can also depict a transfer. Its connector needs a
+    // display boundary that accounts for all the effects on that dot.
+    (*row == column_bottom && matches!(last, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
+        && !earlier.iter().any(|(at, _)| at == row))
+        .then_some(State::FullPrivilege { s: LineState::Full })
+}
+
+/// The state an arm reaches its conditional's join in, for drawing. A
+/// normal owner join can read the incoming edge directly. The other
+/// connectors use the arm's last span. A reference whose borrow ended in the arm
+/// (`end_outer_borrows_in_arms`) can reach the join with the dashed
 /// "r's borrow has ended on this path" rest of the arm (#495). Every arm
 /// that gets to the join has that rest, down to the join dot, which says
 /// "r's borrow ended in each branch above". An arm whose borrow ends on its
@@ -3868,7 +3899,13 @@ fn iterator_item_stop_title(rap: &ResourceAccessPoint, path: &str) -> String {
 /// path (that join dot is drawn): an arm beside one that moved r has no
 /// join to go on to. Likewise an arm that ends with a conditional of its
 /// own whose every arm ended the borrow (#1326).
-fn arm_end_state(rap: &ResourceAccessPoint, branch: &BranchData, branch_history: &[BranchData], ty: &BranchType) -> State {
+pub(crate) fn arm_end_state(vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event, index: usize) -> State {
+    let Event::Branch { branch_history, ty, split_point, merge_point, .. } = event else { unreachable!() };
+    let branch = &branch_history[index];
+    if let Some(state) = owner_arm_join_state(vd, rap, branch, branch_column_rows(*split_point, *merge_point).1)
+    {
+        return state;
+    }
     let end = branch.states.last().map_or(State::OutOfScope, |s| s.2.clone());
     if !rap.is_ref() || branch.diverges {
         return end;
@@ -10377,7 +10414,7 @@ fn render_branches(
             // arms' rows unless the state has no inactive look (a lent
             // owner's dotted line, #1333).
             let passive_dashed = state_is_dashed(&branch_state_converter(&parent_active));
-            let end_state = arm_end_state(rap, branch, branch_history, ty);
+            let end_state = arm_end_state(visualization_data, rap, ev, i);
 
             // A diverging arm stops on its exit row instead of joining.
             // For separate arm rows, a matched MIR exit can land on the

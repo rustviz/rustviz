@@ -685,6 +685,9 @@ pub struct ArmBoundaries {
     pub(crate) own_rows: BTreeSet<usize>,
     pub entry: Option<State>,
     pub join: Option<State>,
+    /// At least one normal incoming edge belongs to this arm, and all
+    /// edges contributing to its join snapshot execute on some path.
+    pub(crate) join_runs: bool,
     pub(crate) join_references_only: bool,
 }
 
