@@ -8597,7 +8597,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let (_, borrow) = self.bwf.borrow_set.location_map().get_index(loan.loan)?;
     let place = borrow.borrowed_place();
     let label = match &loan.reference_label {
-      Some(label) => label.clone(),
+      Some(label) => label.text.clone(),
       None if place.projection.iter().all(|elem| matches!(elem, ProjectionElem::Deref | ProjectionElem::Field(..))) =>
         loan.lender.clone(),
       None => return None,

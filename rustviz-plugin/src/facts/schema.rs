@@ -949,6 +949,14 @@ pub(crate) enum SegmentPoint {
     Edge { from: Location, to: Location },
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct VariantFieldLabel {
+    pub text: String,
+    pub container: String,
+    /// The field's index in the variant declaration.
+    pub field: Option<usize>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
     #[serde(skip)]
@@ -957,7 +965,7 @@ pub struct LoanInfo {
     #[serde(serialize_with = "optional_local", skip_serializing_if = "Option::is_none")]
     pub lender_local: Option<rustc_middle::mir::Local>,
     #[serde(skip)]
-    pub(crate) reference_label: Option<String>,
+    pub(crate) reference_label: Option<VariantFieldLabel>,
     #[serde(skip)]
     pub(crate) reference_drop_holders: BTreeSet<String>,
     #[serde(skip)]
@@ -1089,6 +1097,16 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    pub(crate) fn reference_place(&self) -> &str {
+        self.reference_label.as_ref().map_or(&self.lender, |label| &label.text)
+    }
+
+    pub(crate) fn reference_place_order(&self) -> (&str, Option<usize>, &str) {
+        self.reference_label.as_ref().map_or((&self.lender, None, &self.lender), |label| {
+            (&label.container, label.field, &label.text)
+        })
+    }
+
     pub(crate) fn alternative_to(&self, other: &Self) -> bool {
         self.issuance_path.iter().any(|a| other.issuance_path.iter()
             .any(|b| a.switch == b.switch && a.successor != b.successor))
