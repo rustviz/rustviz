@@ -3191,10 +3191,9 @@ pub enum Event {
     // the field's column by `note_member_borrows` (a column-only
     // note: no state change). `to`: who borrows the struct.
     LentWithParent { parent: String, to: String, mutable: bool, projected: bool },
-    // See ExternalEvent::DeadLoanNote. `shown`: the column is drawn
-    // borrowed at the write (set while computing its states); a note
-    // on a column that isn't is dropped then.
-    DeadLoanNote { lender: String, borrower: String, repoint: Option<(usize, bool)>, shown: bool },
+    // See ExternalEvent::DeadLoanNote. Keep the note if the loan is
+    // drawn across the write or its proven release is drawn earlier.
+    DeadLoanNote { lender: String, borrower: String, repoint: Option<(usize, bool)>, release_drawn: bool, shown: bool },
     // SPECIAL CASE: use only to initialize a fn's paramter
     // Requires param to be Owner, StaticRef, or MutRef (cannot be Function)
     // (`own_param`, `in_pattern`: see ExternalEvent::InitRefParam)
@@ -6025,8 +6024,8 @@ impl Visualizable for VisualizationData {
                     if line_start.0 != *l {
                         line_start = (*l, previous_state.clone());
                     }
-                    if let Event::DeadLoanNote { shown, .. } = e {
-                        *shown = self.dead_loan_note_shown(&previous_state, hash)
+                    if let Event::DeadLoanNote { release_drawn, shown, .. } = e {
+                        *shown = *release_drawn || self.dead_loan_note_shown(&previous_state, hash)
                             || (call_lent == Some(*l) && self.dead_loan_note_shown(&line_start.1, hash));
                     }
                     call_lent = call_lend_line(&last_lend, e, *l);
@@ -6178,8 +6177,8 @@ impl Visualizable for VisualizationData {
                     if line_start.0 != *l {
                         line_start = (*l, previous_state.clone());
                     }
-                    if let Event::DeadLoanNote { shown, .. } = e {
-                        *shown = self.dead_loan_note_shown(&previous_state, hash)
+                    if let Event::DeadLoanNote { release_drawn, shown, .. } = e {
+                        *shown = *release_drawn || self.dead_loan_note_shown(&previous_state, hash)
                             || (call_lent == Some(*l) && self.dead_loan_note_shown(&line_start.1, hash));
                     }
                     call_lent = call_lend_line(&last_lend, e, *l);
@@ -6404,8 +6403,9 @@ impl Visualizable for VisualizationData {
         ExternalEvent::ReslicedInPlace{ lender, mutable, part, .. } => {
           vec![(line_num, Event::ReslicedInPlace { lender: lender.clone(), mutable: *mutable, part: *part })]
         },
-        ExternalEvent::DeadLoanNote{ lender, borrower, repoint, .. } => {
-          vec![(line_num, Event::DeadLoanNote { lender: lender.clone(), borrower: borrower.clone(), repoint: *repoint, shown: false })]
+        ExternalEvent::DeadLoanNote{ lender, borrower, repoint, id, .. } => {
+          let release_drawn = self.row_layout.fork_write_notes.contains(id);
+          vec![(line_num, Event::DeadLoanNote { lender: lender.clone(), borrower: borrower.clone(), repoint: *repoint, release_drawn, shown: false })]
         },
         ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
           vec![(line_num, Event::ChainFailUse { uses: uses.clone(), definite: *definite, path: *path, is_ref: ro.is_ref(), pointee_value: ro.points_to_value() })]
@@ -6943,8 +6943,9 @@ impl Visualizable for VisualizationData {
             ExternalEvent::PassRestDrop{ro, parts, ..} => {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::PassRestDrop { parts }, line_number);
             },
-            ExternalEvent::DeadLoanNote{ro, lender, borrower, repoint, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadLoanNote { lender, borrower, repoint, shown: false }, line_number);
+            ExternalEvent::DeadLoanNote{ro, lender, borrower, repoint, id} => {
+                let release_drawn = self.row_layout.fork_write_notes.contains(&id);
+                maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadLoanNote { lender, borrower, repoint, release_drawn, shown: false }, line_number);
             },
             ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
                 let (is_ref, pointee_value) = (ro.is_ref(), ro.points_to_value());

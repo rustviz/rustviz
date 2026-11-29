@@ -29,6 +29,11 @@ type Origin = <RustcFacts as FactTypes>::Origin;
 #[derive(Clone, Debug)]
 pub struct DeadLoanWrite {
     pub location: Location,
+    pub loan: usize,
+    pub holder: Local,
+    /// A single MIR write where the old reference has no later use or is
+    /// replaced on the normal continuation.
+    pub proved_explanation: bool,
     /// RAP name of the reference that held the loan.
     pub borrower: String,
     /// Where `borrower` is given a new reference on the write's path,
@@ -705,7 +710,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                     if matches!(st.kind, StatementKind::StorageDead(d) if d == holder) { continue; }
                 }
                 if stmt_assigns(l, holder) {
-                    later.insert(self.location_to_line(l, bwf));
+                    later.insert(l);
                     continue;
                 }
                 if uses(l) {
@@ -716,13 +721,36 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
             // Only a single line is named: with several (`if a { c = &y; }
             // else { c = &z; }`) no one line is the reason.
-            let repoint = match (old_value, earlier.len(), used, later.len()) {
+            let later_rows: BTreeSet<_> = later.iter().map(|&store| self.location_to_line(store, bwf)).collect();
+            let repoint = match (old_value, earlier.len(), used, later_rows.len()) {
                 (false, 1, _, _) => Some((*earlier.first()?, true)),
                 (true, _, false, 0) => None,
-                (true, _, false, 1) => Some((*later.first()?, false)),
+                (true, _, false, 1) => Some((*later_rows.first()?, false)),
                 _ => continue,
             };
-            return Some(DeadLoanWrite { location: writes[0].0, borrower: borrower.clone(), repoint });
+            // The wording names a particular later replacement. Retain it
+            // after placing the release only when the write's normal
+            // continuation necessarily reaches that store.
+            let location = writes[0].0;
+            // This proves the replacement on the write's path. Another
+            // path can still use the old reference and reach the same store.
+            let before_repoint = writes.len() == 1 && repoint.is_some_and(|(_, before)| !before)
+                && later.len() == 1 && later.first().is_some_and(|store| {
+                    if store.block == location.block {
+                        location.statement_index < store.statement_index
+                    } else {
+                        crate::facts::all_normal_paths_reach(body, location.block, store.block)
+                    }
+                });
+            let no_further_use = writes.len() == 1 && repoint.is_none()
+                && body[location.block].statements.get(location.statement_index).is_some_and(|statement| {
+                    matches!(&statement.kind, StatementKind::Assign(assign)
+                        if matches!(assign.1, Rvalue::Ref(_, BorrowKind::Mut { .. }, _)))
+                });
+            return Some(DeadLoanWrite {
+                location, loan: b.index(), holder, proved_explanation: before_repoint || no_further_use,
+                borrower: borrower.clone(), repoint,
+            });
         }
         None
     }
