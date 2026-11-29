@@ -44236,6 +44236,9 @@ fn stored_shared_reference_releases_original_mutable_borrow_1884() {
     ], &["v's mutable borrow of s"]);
 }
 
+/// Borrow-checking MIR calls `String::len` with `a5` and then with `b5`.
+/// The two normal return edges end their respective uses. A write to
+/// `s5` between the calls is rejected, and a write after `b5.len()` passes.
 #[test]
 fn copied_generations_stop_after_their_uses_1884() {
     let svg = run_with_local_backend("rv3_issues/1847_join_copied_both_ways").timeline_panel_string();
@@ -44479,9 +44482,8 @@ fn code_panel_names_from_utf8_1631() {
 
 /// #1612, #1615: a reference whose arms leave it in different states
 /// (assigned in some, re-pointed in one) had no dot where its legs meet.
-/// Each such join now has one, saying only that the conditional ends
-/// there: nothing about which paths get there (`returns`' inner `else`
-/// returns) or what they left in the reference.
+/// Each such join has a dot. The copied-reference case also has a
+/// compiler-proven shared borrow end on both reaching paths.
 #[test]
 fn fallback_join_dots_1612() {
     let svg = run_with_local_backend("join_dot_fallback_1612").timeline_panel_string();
@@ -44501,8 +44503,9 @@ fn fallback_join_dots_1612() {
     }
     // #1847: every path ends the shared borrow of s5 (the else arm never
     // uses a5), so this join keeps that true conclusion.
-    let tip = tip("a5@L44:dot:branch_join").unwrap();
-    assert!(tip.contains("has ended on every path above") && !tip.contains("The conditional above ends here"), "{tip}");
+    check_review_tip(&svg, "a5@L44:dot:branch_join", &[
+        "The shared borrow of s5 has ended on every path above",
+    ], &["The conditional above ends here", "a5 still borrows s5", "The shared borrow of s5 continues"]);
 }
 
 /// #1866 (P1-6): `ym` is assigned after the arms of `ym = Some(if .. { ..
