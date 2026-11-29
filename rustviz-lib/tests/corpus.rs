@@ -43978,6 +43978,35 @@ fn stored_borrow_ends_on_the_push_return_1884() {
 }
 
 #[test]
+fn direct_fork_end_precedes_the_bypass_body_1884() {
+    // Rustc allows text.push() before the then arm's println! but
+    // rejects it before the else arm's use of r.
+    let svg = run_with_local_backend("fork_reassign_after_bypass_1884").timeline_panel_string();
+    for row in [8, 12] {
+        check_review_tip(&svg, &format!("r>text@L{row}:arrow:mutable_die"), &[
+            "r's mutable borrow of text ends. This borrow no longer restricts access to text.",
+            "Ending the borrow doesn't move the resource",
+        ], &[]);
+    }
+    assert!(rv_elements(&svg, "r>text@L9:arrow:mutable_die").is_empty());
+}
+
+#[test]
+fn direct_fork_end_names_the_holder_on_both_arms_1884() {
+    // Rustc accepts s.push() on the bypass and rejects it before the
+    // sibling's last r.len(). Both releases belong to the loan of s in r.
+    let svg = run_with_local_backend("rv3_issues/1695_mut_read_then_oneline_if").timeline_panel_string();
+    let ends = rv_elements(&svg, "r>s@L4:arrow:mutable_die");
+    assert_eq!(ends.len(), 2, "one release on each arm: {ends:?}");
+    for (_, tip, ..) in ends {
+        assert_review_title(&tip, &[
+            "r's mutable borrow of s ends. This borrow no longer restricts access to s.",
+            "Ending the borrow doesn't move the resource",
+        ], &["If r holds a borrow affecting s"]);
+    }
+}
+
+#[test]
 fn forked_reborrow_copy_releases_only_from_the_last_holder_1884() {
     // MIR copies r into _r2 on this arm. There is one release of the
     // shared reborrow, after that copy. A write through m after the copy

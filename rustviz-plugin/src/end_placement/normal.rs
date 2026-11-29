@@ -967,6 +967,26 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // the arm that moves it.
       let body = &self.bwf.body;
       let issued = self.bwf.borrow_set.location_map().get_index(loan).and_then(|(_, data)| data.borrowed_place().as_local());
+      // With a single MIR decision, a direct loan can end on entry to
+      // one arm and on the last call's return on the other. Ending the
+      // bypass at a later overwrite would leave the lender restricted
+      // even during the arm's earlier statements.
+      let entry_and_call = same_slot_fork && holder.is_ref() && sites.len() == 2
+        && fieldless_edges.is_empty()
+        && matches!(to, ResourceTy::Value(lender) if issued.is_some() && issued == lender.owner_local())
+        && sites.iter().all(|((site, _), end)| {
+          site.path.len() == 1 && matches!(end.exact_end_places.as_slice(), [place] if belongs(place))
+        })
+        && sites.iter().any(|((site, _), end)| {
+          let (branch, arm) = site.path[0];
+          let Some(test) = switches.get(&branch).filter(|tests| tests.len() == 1).map(|tests| tests[0])
+          else { return false };
+          end.location == test && facts.entered(test, end.occurrence.successor).is_some()
+            && sites.iter().any(|((other, _), release)| {
+              matches!(other.path.as_slice(), [(id, other_arm)] if *id == branch && *other_arm != arm)
+                && call_return(body, release)
+            })
+        }) && covers_releases();
       let before_move = sites.len() > 1 && issued.is_some() && issued == to.extract_rap().and_then(|rap| rap.owner_local())
         && sites.values().any(|end| {
           let Some(next) = end.occurrence.successor else { return false };
@@ -982,7 +1002,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             && next.dominates(event.location, dom))
         }) && covers_releases();
       if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork
-        && !before_move && !jump_fork && !receiver_fork && !joined_holder_fork {
+        && !before_move && !jump_fork && !receiver_fork && !joined_holder_fork && !entry_and_call {
         continue;
       }
       if let Some(sibling_calls) = sibling_calls {
@@ -1125,7 +1145,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           }
         }
         self.row_layout.record_arm_point(e.get_id(), edge);
-        if jump_fork || receiver_fork || caller_reborrow || joined_holder_fork {
+        if jump_fork || receiver_fork || caller_reborrow || joined_holder_fork || entry_and_call {
           if let Some(boundary) = self.reference_effects.ends(loan).find(|end|
             end.release && end.fact.occurrence == edge.occurrence && end.fact.drop_route == edge.drop_route) {
             split_boundaries.insert(e.get_id(), vec![boundary]);
