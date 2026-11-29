@@ -137,6 +137,9 @@ pub(crate) struct CallRelationship {
     pub row: usize,
     pub kind: CallKind,
     pub can_return: bool,
+    /// Borrowck loans on this call's executable normal return edge.
+    #[serde(skip)]
+    pub return_loans: Option<BTreeSet<usize>>,
     callee: Option<String>,
     pub return_sources: Option<BTreeSet<ReturnSource>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -374,6 +377,7 @@ pub(super) fn collect<'tcx>(
             row: row(location),
             kind,
             can_return: target.is_some() && (local.is_none() || return_sources.is_some()),
+            return_loans: None,
             callee: callee.map(|id| tcx.def_path_str(id)),
             return_sources: target.and(return_sources),
             return_payloads: if target.is_some() { return_payloads } else { Vec::new() },

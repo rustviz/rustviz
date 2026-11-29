@@ -3375,6 +3375,16 @@ fn render_dot(
             | Event::MutableReacquire { from: ResourceTy::Value(callee), id, .. } = event
         {
             if callee.is_fn() {
+                use crate::event_order::FieldCallReturn;
+                match layout.field_call_returns.get(id) {
+                    Some(FieldCallReturn::Restricted) => {
+                        let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
+                        let callee = styled_name_html(callee.name());
+                        data.title = format!("{callee}'s shared borrow of {lender} ends. This borrow no longer restricts access to {lender}. Another borrow of {lender} is still live, so access to it is still restricted.");
+                    }
+                    Some(FieldCallReturn::Unknown) => data.title.clear(),
+                    _ => {}
+                }
                 if let Some(holder) = layout.shared_through_call.get(id) {
                     let name = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
                     let holder = styled_name_html(holder);
@@ -10526,17 +10536,26 @@ fn render_branches(
                 }
                 let gray_join = joining && rap.is_mutref() && matches!(seg.state, State::FullPrivilege { s: LineState::Gray }
                     | State::PartialPrivilege { s: LineState::Gray });
-                if rap.is_ref() && (!state_is_dashed(&seg.state) || gray_join) {
+                let gray_field_join = joining && !rap.is_mutref() && visualization_data.row_layout.released_reference_fields.contains(hash)
+                    && matches!(seg.state, State::PartialPrivilege { s: LineState::Gray });
+                if rap.is_ref() && (!state_is_dashed(&seg.state) || gray_join || gray_field_join) {
                     let cell = visualization_data.fn_source_lines.get(rap.hash()).zip(branch.source)
                         .and_then(|(&function, source)| visualization_data.state_table.arm_boundary_cell(
                             function, rap.name(), source, joining))
                         .filter(|cell| matches!(cell.init, Init::Own | Init::Partly));
                     if let Some(cell) = cell {
                         let layout = convert_back(&seg.state);
-                        let (state, title) = reference_segment(&layout, rap, visualization_data, Some(cell));
-                        if !gray_join || matches!(state, State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }) {
-                            seg.state = state;
-                            seg.title = if gray_join { format!("{} {title}", seg.title) } else { title };
+                        if gray_field_join {
+                            if cell.init == Init::Own && !cell.may && cell.reference_type.is_some_and(|kind| !kind.mutable) {
+                                let name = styled_name_html(rap.name());
+                                seg.title.push_str(&format!(" {name} holds an immutable reference, which allows reading its referent while in use."));
+                            }
+                        } else {
+                            let (state, title) = reference_segment(&layout, rap, visualization_data, Some(cell));
+                            if !gray_join || matches!(state, State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }) {
+                                seg.state = state;
+                                seg.title = if gray_join { format!("{} {title}", seg.title) } else { title };
+                            }
                         }
                     }
                 }
@@ -12802,9 +12821,12 @@ fn owner_loan_title(
     let possible_sources = holder.and_then(|h| cell.holder_sources.get(h));
     let read_only = whole && !rap.may_have_interior_mut();
     let drop_holder = table.shared_drop_holder(fn_line, name, cell);
+    let field_release_carriers = |loan: &crate::facts::schema::Lent|
+        vd.row_layout.field_release_loans.get(&(fn_line.body.index, loan.loan));
+    let has_field_release = loans.iter().any(|loan| field_release_carriers(loan).is_some());
     // A holder can keep a loan live for borrow checking while it holds
     // no reference (first() returns None) or points somewhere else.
-    let checked_carrier = arm && !exclusive && kept_by.is_some() && drop_holder.is_none();
+    let checked_carrier = !exclusive && (has_field_release || arm && kept_by.is_some()) && drop_holder.is_none();
     let checker_shared = |checker: &str| {
         let place = if rap.holds_value() { "value" } else { "resource" };
         let name = styled_name_html(name);
@@ -12892,8 +12914,12 @@ fn owner_loan_title(
     let ambiguous = !exclusive && possible_sources.is_some_and(|sources| sources.len() > 1)
         && holder.is_some_and(|h| holder_rap(h).is_some_and(|r| r.is_ref())
             && loans.iter().all(|loan| table.loan(fn_line, loan.loan).is_some_and(|info| info.via_call.iter().any(|p| p == h))));
-    let duration_holder = kept_by.or_else(|| exact_holder.filter(|_| holder.is_some_and(|h|
-        loans.iter().all(|loan| loan.forwarded_to.contains(h)))));
+    let field_carrier = loans.first().and_then(|loan| field_release_carriers(loan))
+        .and_then(|names| names.first().filter(|_| names.len() == 1))
+        .filter(|name| loans.iter().all(|loan| field_release_carriers(loan).is_some_and(|holders| holders.len() == 1 && holders.contains(*name))
+            && cell.holder_sources.get(*name).is_some_and(|sources| sources.contains(&loan.loan))));
+    let duration_holder = field_carrier.map(String::as_str).or(kept_by)
+        .or_else(|| exact_holder.filter(|_| holder.is_some_and(|h| loans.iter().all(|loan| loan.forwarded_to.contains(h)))));
     let duration = duration_holder.filter(|_| whole && !imaginary && !cell.may_lend && drop_holder.is_none())
         .map(|h| {
             if ambiguous {
@@ -12928,7 +12954,8 @@ fn owner_loan_title(
     }).and_then(|r| display_place(vd, fn_line, name, r)) {
         title.push_str(&hover_messages::state_through(&r));
     }
-    let keep_ownership = ambiguous && duration.is_some()
+    let keep_ownership = has_field_release
+        || ambiguous && duration.is_some()
         || arm && !exclusive && !reserved && !imaginary && !iterator && !cell.may_lend
             && exact_holder.is_none() && drop_holder.is_none();
     (state, title, whole, keep_ownership)

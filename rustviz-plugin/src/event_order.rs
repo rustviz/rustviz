@@ -57,6 +57,8 @@ struct Order<'a, 'tcx> {
     references: &'a DrawnReferenceEffects<'a, 'tcx>,
     closure_arrivals: &'a BTreeMap<usize, Location>,
     transfers: &'a BTreeMap<usize, crate::facts::value_flow::Site>,
+    shared_call_sites: &'a BTreeMap<usize, Location>,
+    call_field_arrivals: &'a BTreeMap<usize, usize>,
     let_else_branches: &'a BTreeSet<usize>,
     arm_bindings: &'a BTreeMap<usize, Vec<(usize, rustc_middle::mir::Local)>>,
 }
@@ -1251,6 +1253,46 @@ impl<'tcx> Order<'_, 'tcx> {
         }
     }
 
+    /// A field's borrowck origin can outlive the value in its slot. Use
+    /// the return edge for the lender's permissions, without treating
+    /// the origin as proof of what the field points to.
+    fn note_field_call_return(&self, event: &E, layout: &mut RowLayout) {
+        let E::PassByStaticReference { from: ResourceTy::Value(lender), id, stored_in, result_keeps_borrow: false, .. } = event else { return };
+        if stored_in.0.is_some() || lender.is_ref() || !self.spans.contains_key(id) { return; }
+        let Some(local) = lender.scope_local() else { return };
+        let restricts = |loan: &LoanInfo| loan.lender_local == Some(local) && loan.columns.contains(lender.name());
+        let body = self.body.source.def_id().index;
+        if !layout.field_release_loans.range((body, 0)..=(body, usize::MAX))
+            .any(|(&(_, id), _)| self.loan(id).is_some_and(restricts)) {
+            return;
+        }
+        let live = self.shared_call_sites.get(id)
+            .and_then(|&at| self.facts.call_relationships.call(at)?.return_loans.as_ref());
+        let state = match live {
+            Some(loans) if loans.iter().any(|&id| self.loan(id).is_some_and(restricts)) => FieldCallReturn::Restricted,
+            Some(_) => FieldCallReturn::Released,
+            None => FieldCallReturn::Unknown,
+        };
+        layout.field_call_returns.insert(*id, state);
+    }
+
+    fn describe_call_field_arrival(&self, event: &E, layout: &mut RowLayout) {
+        use crate::svg_generator::hover_messages::{call_constraint_borrow, styled_name_html};
+        let E::StaticBorrow { from, to, via: Some(via), id, .. } = event else { return };
+        let ResourceTy::Value(lender) = from else { return };
+        let Some(&loan) = self.call_field_arrivals.get(id) else { return };
+        let Some(holders) = layout.field_release_loans.get(&(self.body.source.def_id().index, loan)) else { return };
+        let name = styled_name_html(lender.name());
+        let duration = holders.first().filter(|_| holders.len() == 1)
+            .map_or(String::new(), |holder| format!(" while {} is in use", styled_name_html(holder)));
+        let mut title = call_constraint_borrow(via, from, to, false, None);
+        title.push_str(&format!(" The borrow checker keeps {name} shared{duration}."));
+        if !lender.is_ref() && !lender.may_have_interior_mut() {
+            title.push_str(&format!(" {name} is read-only while the borrow is live."));
+        }
+        layout.aggregate_titles.insert(*id, title);
+    }
+
     fn destructor_before_release(
         &self,
         drop: &E,
@@ -1859,6 +1901,8 @@ impl<'tcx> Order<'_, 'tcx> {
         for (line, indices) in lines {
             for &i in &indices {
                 let event = &events[i].1;
+                self.note_field_call_return(event, layout);
+                self.describe_call_field_arrival(event, layout);
                 if end(event) {
                     self.describe_holder_end(event, indices.iter().map(|&i| &events[i].1), layout);
                 }
@@ -2111,6 +2155,8 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
         facts,
         spans: &visitor.event_spans,
         transfers: &visitor.transfer_sites,
+        shared_call_sites: &visitor.shared_call_sites,
+        call_field_arrivals: &visitor.call_field_arrivals,
         field_overwrite_ends: &visitor.field_overwrite_ends,
         ends: &visitor.end_loans,
         issues: &visitor.aggregate_issues,
@@ -2277,6 +2323,12 @@ pub struct RowLayout {
     pub(crate) shared_projected_calls: BTreeSet<usize>,
     pub(crate) restored: BTreeSet<(usize, usize)>,
     pub(crate) ended_before_call: BTreeMap<usize, BTreeSet<String>>,
+    /// Call marks on a column with an independently released field loan.
+    pub(crate) field_call_returns: BTreeMap<usize, FieldCallReturn>,
+    /// The borrowck loans released independently of their projected slots.
+    /// The carriers describe lifetime dependencies, not value provenance.
+    pub(crate) field_release_loans: BTreeMap<(rustc_hir::def_id::DefIndex, usize), BTreeSet<String>>,
+    pub(crate) released_reference_fields: BTreeSet<u64>,
     pub(crate) shared_through_call: BTreeMap<usize, String>,
     pub(crate) ended_at_fork: BTreeSet<(usize, u64)>,
     pub(crate) after_destructor: BTreeMap<usize, String>,
@@ -2345,6 +2397,13 @@ pub(crate) struct AssignmentOccurrence {
     pub drop: Option<rustc_middle::mir::Location>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FieldCallReturn {
+    Unknown,
+    Released,
+    Restricted,
+}
+
 #[derive(Debug)]
 pub(crate) struct DroppedFieldLoan {
     pub(crate) field: String,
@@ -2388,6 +2447,9 @@ impl RowLayout {
         self.fieldless_lenders.append(&mut other.fieldless_lenders);
         self.scope_end_ids.append(&mut other.scope_end_ids);
         self.holder_handoff_titles.append(&mut other.holder_handoff_titles);
+        self.field_call_returns.append(&mut other.field_call_returns);
+        self.field_release_loans.append(&mut other.field_release_loans);
+        self.released_reference_fields.append(&mut other.released_reference_fields);
         self.shared_through_call.append(&mut other.shared_through_call);
         self.result_lend_titles.append(&mut other.result_lend_titles);
         self.temp_drop_flags.append(&mut other.temp_drop_flags);

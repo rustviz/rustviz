@@ -451,6 +451,8 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   pub tcx: TyCtxt<'tcx>, // type context
   pub event_spans: HashMap<usize, rustc_span::Span>,
   pub(crate) transfer_sites: BTreeMap<usize, Site>,
+  pub(crate) shared_call_sites: BTreeMap<usize, Location>,
+  pub(crate) call_field_arrivals: BTreeMap<usize, usize>,
   pub(crate) argument_slots: BTreeMap<usize, (rustc_middle::mir::Location, usize)>,
   /// Ends drawn for the previous fields of an overwritten whole value.
   pub field_overwrite_ends: BTreeSet<usize>,
@@ -1246,6 +1248,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       effects,
       event_spans: HashMap::new(),
       transfer_sites: BTreeMap::new(),
+      shared_call_sites: BTreeMap::new(),
+      call_field_arrivals: BTreeMap::new(),
       argument_slots: BTreeMap::new(),
       field_overwrite_ends: BTreeSet::new(),
       emitting_expr: None,
@@ -3994,6 +3998,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// shared reference to a value with interior mutability (#1149).
   pub fn add_pass_by_sref_ev_full(&mut self, line_num: usize, func: ResourceTy, arg: ResourceTy, implicit: ImplicitRef, refcell_borrow_mut: bool, pointee_interior_mut: bool, of_ref_var: bool, deep: Option<DeepPlace>) {
     let id = *self.unique_id;
+    if matches!(implicit, ImplicitRef::Receiver { .. } | ImplicitRef::Comparison { .. }) {
+      if let Some(at) = self.emitting_expr.and_then(|expr| self.mir_call(expr)?.site).map(|site| site.at) {
+        self.shared_call_sites.insert(id, at);
+      }
+    }
     self.add_external_event(line_num, ExternalEvent::PassByStaticReference {
       from: arg, to: func, id, implicit, refcell_borrow_mut, pointee_interior_mut, result_keeps_borrow: false, stored_in: StoredIn::default(), break_alt: None, still_borrowed_by: Vec::new(), of_ref_var, deep,
     });
@@ -5225,12 +5234,29 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let is_field = |place: &crate::facts::EndPlace| {
       self.raps.place(Local::from_usize(place.local), &place.name).is_some_and(|binding| &binding.rap == field)
     };
+    let find_loan = |at| {
+      let explicit = old.borrow_span.and_then(|span| self.loan_at_span(span)).map(|loan| loan.loan);
+      let dom = body.basic_blocks.dominators();
+      let mut loans = facts.loans.iter().filter(|loan| explicit.is_none_or(|id| id == loan.loan)
+        && is_lender(loan) && loan.issue.is_some_and(|issue| issue.dominates(at, dom))
+        && store.is_none_or(|store| !store.installed.contains(&loan.loan))
+        && self.reference_effects.ends(loan.loan).any(|end| end.release && end.fact.end_places.iter().any(|p|
+          store.map_or_else(|| is_field(p), |store| p.matches(self.tcx, store.destination)))));
+      loans.next().filter(|_| loans.next().is_none())
+    };
     let (at, loan) = if let Some(store) = store {
       // An overwrite of a result tied to several inputs has a separate
       // holder boundary and release for each possible lender.
-      let [id] = store.incoming? else { return None };
-      let loan = facts.loans.iter().find(|loan| loan.loan == *id && !store.installed.contains(id) && is_lender(loan))?;
-      (store.fact.occurrence.at, loan)
+      let at = store.fact.occurrence.at;
+      let loan = match store.incoming {
+        Some([id]) => facts.loans.iter().find(|loan| loan.loan == *id && !store.installed.contains(id) && is_lender(loan)),
+        // An opaque call can prevent tracing the overwritten value.
+        // The borrow checker's release edges still identify which
+        // restriction ended, even if the field's referent is unknown.
+        None => find_loan(at),
+        _ => None,
+      };
+      (at, loan?)
     } else {
       let mut writes = [lhs.span, assignment].into_iter()
         .flat_map(|span| facts.writes.get(&span.with_parent(None)).into_iter().flatten())
@@ -5241,12 +5267,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       {
         return None;
       }
-      let explicit = old.borrow_span.and_then(|span| self.loan_at_span(span)).map(|loan| loan.loan);
-      let dom = body.basic_blocks.dominators();
-      let mut loans = facts.loans.iter().filter(|loan| explicit.is_none_or(|id| id == loan.loan)
-        && is_lender(loan) && loan.issue.is_some_and(|issue| issue.dominates(first.at, dom))
-        && self.reference_effects.ends(loan.loan).any(|end| end.release && end.fact.end_places.iter().any(is_field)));
-      (first.at, loans.next().filter(|_| loans.next().is_none())?)
+      (first.at, find_loan(first.at)?)
     };
     let destination = store.map(|store| crate::facts::EndPlace::new(self.tcx, store.destination, String::new()));
     let ends: Vec<_> = self.reference_effects.ends(loan.loan).filter(|end| {
@@ -6972,7 +6993,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
           let pointee_interior_mut = !of_ref_var && matches!(&from_ro, ResourceTy::Value(r) if r.is_ref())
             && !matches!(arg.kind, ExprKind::AddrOf(..))
             && arg_ty.builtin_deref(true).is_some_and(|t| self.ty_has_interior_mut(t, arg.hir_id.owner) == InteriorMut::Yes);
-          self.add_pass_by_sref_ev_full(line_num, to_ro, from_ro, ImplicitRef::No, false, pointee_interior_mut, of_ref_var, deep)
+          if let Some(at) = slots.span.and_then(|span| self.body_facts?.value_flow.call(span, slots.callee)?.site).map(|site| site.at) {
+            self.shared_call_sites.insert(id, at);
+          }
+          self.add_pass_by_sref_ev_full(line_num, to_ro, from_ro, ImplicitRef::No, false, pointee_interior_mut, of_ref_var, deep);
         }
         Mutability::Mut => {
           let ends_at_call = self.call_argument_site(arg).is_some_and(|key| self.facts.is_some_and(|b| b.short_call_borrows.contains(&key)));
@@ -9649,9 +9673,32 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             leg.is_some_and(|span| span.contains(end.span))).collect();
         let entered: Vec<_> = normal.iter().copied().filter(|end| leg.is_some_and(|span| end.legs.contains(&span))).collect();
         let candidates = if !entered.is_empty() { &entered } else if !within_leg.is_empty() { &within_leg } else { &normal };
+        let mut inline_exit = false;
         // An inline exit can represent the end of its enclosing column.
         let end = if candidates.is_empty() {
             crate::facts::ScopeEnd::across(&ends).or_else(|| {
+                // A fork can already show some of this place's scope
+                // exits. Only the remaining MIR occurrences can end the
+                // enclosing column (e.g. a break after a conditional continue).
+                let mut drawn = BTreeSet::new();
+                let mut pending = vec![self.preprocessed_events.as_slice()];
+                while let Some(events) = pending.pop() {
+                    for (_, event) in events {
+                        match event {
+                            ExternalEvent::Branch { branches, .. } =>
+                                pending.extend(branches.iter().map(|arm| arm.e_data.as_slice())),
+                            ExternalEvent::GoOutOfScope { ro: place, exit_site: Some(site), .. }
+                                if place == &ro => { drawn.insert(*site); }
+                            _ => {}
+                        }
+                    }
+                }
+                let remaining: Vec<_> = ends.iter().copied().filter(|end|
+                    end.site.is_none_or(|site| !drawn.contains(&site))).collect();
+                let end = crate::facts::ScopeEnd::at_inline_exit(&remaining);
+                inline_exit = end.is_some();
+                end
+            }).or_else(|| {
                 // All returns diverge before the closing brace. A Copy
                 // column can still label its binding's scope without
                 // claiming that an instruction executes at the brace.
@@ -9672,12 +9719,12 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
         // explain what happened to the binding on its actual exit.
         let early_drop = end.as_ref().is_some_and(|end| end.site.is_some() && matches!(end.effect,
             crate::facts::ScopeDrop::Whole | crate::facts::ScopeDrop::Remaining | crate::facts::ScopeDrop::Conditional));
-        if (ends.is_empty() || early_drop) && facts.scope_ends.unreached_boundaries.contains(&local) {
+        if !inline_exit && (ends.is_empty() || early_drop) && facts.scope_ends.unreached_boundaries.contains(&local) {
             let boundary = facts.scope_ends.boundaries[&local].source_callsite();
             line = self.tcx.sess.source_map().lookup_char_pos(boundary.hi()).line;
             self.row_layout.unreachable_scope_ends.insert(id, true);
         } else if let Some(end) = end {
-            line = if self.dead_ends.contains_key(&layout_end) { layout_end } else { end.boundary };
+            line = if inline_exit { end.row } else if self.dead_ends.contains_key(&layout_end) { layout_end } else { end.boundary };
             exit_site = end.site;
             self.row_layout.scope_ends.insert(id, end);
         } else if !self.dead_ends.contains_key(&layout_end) {
@@ -10392,6 +10439,7 @@ fn draw_holder_borrows(&mut self, lhs: &ResourceTy, lenders: &[ResourceTy], rd: 
 /// `O { inner: mk(&t), .. }`, #638).
 pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'tcx>, func: String, line_num: usize) {
   let ResourceTy::Value(ResourceAccessPoint::Struct(st)) = lhs else { return };
+    let call_result = self.call_relationship(call).and_then(|call| call.holders.as_ref()?.result.as_ref());
   // `opart(&s)?` (#1352): the value bound is what the `?` yields.
   let try_expr = self.try_of_operand(call);
   let ty = self.tcx.typeck(call.hir_id.owner).expr_ty(try_expr.unwrap_or(call));
@@ -10444,8 +10492,23 @@ pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'
       passed_on: passed_on.clone(),
     };
     let to = ResourceTy::Value(frap.clone());
+    let result_slot = call_result.and_then(|result| {
+      let mut slots = result.slots.iter().filter(|slot| self.raps
+        .place(Local::from_usize(slot.place.local), &slot.place.name).is_some_and(|rd| rd.rap == frap));
+      let slot = slots.next().filter(|_| slots.next().is_none())?;
+      Some((result, slot))
+    });
     for (lender, is_mut) in lenders.iter().zip(kinds) {
       let id = *self.unique_id;
+      if let (false, Some((result, slot)), ResourceTy::Value(lender), Some(facts)) =
+        (is_mut, result_slot, lender, self.body_facts) {
+        let mut loans = slot.loans.intersection(&result.argument_loans).filter(|&&id|
+          facts.loans.iter().any(|loan| loan.loan == id && loan.lender_local.is_some() && loan.lender_local == lender.scope_local()
+            && loan.columns.contains(lender.name())));
+        if let Some(&loan) = loans.next().filter(|_| loans.next().is_none()) {
+          self.call_field_arrivals.insert(id, loan);
+        }
+      }
       let ev = if is_mut {
         ExternalEvent::MutableBorrow { from: lender.clone(), to: to.clone(), is_partial: false, is_reborrow: false, break_alt: None, via: Some(via.clone()), id, of_ref_var: false }
       } else {
@@ -14222,7 +14285,7 @@ pub fn print_out_of_scope(&mut self){
       });
     }
     let mut noted: HashMap<usize, Vec<String>> = HashMap::new();
-    note_sharers_in(self.preprocessed_events, &sharers, &self.row_layout.ended_before_call, &mut Vec::new(), &mut noted);
+    note_sharers_in(self.preprocessed_events, &sharers, &self.row_layout, &mut Vec::new(), &mut noted);
     // A borrow end between two variables is listed by line too.
     for evs in self.event_line_map.values_mut() {
       for e in evs.iter_mut() {
@@ -14915,7 +14978,7 @@ fn note_later_borrowers(events: &mut [(usize, ExternalEvent)]) {
 
 /// `note_sharers_across_calls` over `events`, branches included.
 /// The borrow ends it notes are recorded in `noted`, by event id.
-fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], ended: &BTreeMap<usize,BTreeSet<String>>, path: &mut Vec<crate::facts::SourceArm>, noted: &mut HashMap<usize, Vec<String>>) {
+fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], layout: &crate::event_order::RowLayout, path: &mut Vec<crate::facts::SourceArm>, noted: &mut HashMap<usize, Vec<String>>) {
   // The lenders a call whose result keeps the borrow has borrowed so
   // far, with its line.
   let mut kept: Vec<(usize, String)> = Vec::new();
@@ -14925,7 +14988,8 @@ fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], en
     }
     match ev {
       ExternalEvent::PassByStaticReference { from: ResourceTy::Value(lender), stored_in, result_keeps_borrow, still_borrowed_by, of_ref_var, id, .. }
-        if stored_in.0.is_none() && !*result_keeps_borrow && (!lender.is_ref() || *of_ref_var) =>
+        if stored_in.0.is_none() && !*result_keeps_borrow && (!lender.is_ref() || *of_ref_var)
+          && !layout.field_call_returns.contains_key(id) =>
       {
         // Each fn's visitor runs this over the events of the fns
         // visited before it too; its sharers are on its own lines, so
@@ -14934,7 +14998,7 @@ fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], en
           .filter(|s| {
             let started = s.from < *line
               || (s.from_kept_call && s.from == *line && kept.iter().any(|(l, n)| l == line && n == lender.name()));
-            !ended.get(id).is_some_and(|names|names.contains(&s.name)) && started && s.to >= *line && s.moved.is_none_or(|m| m >= *line) && !s.in_gap(*line, path)
+            !layout.ended_before_call.get(id).is_some_and(|names|names.contains(&s.name)) && started && s.to >= *line && s.moved.is_none_or(|m| m >= *line) && !s.in_gap(*line, path)
               && s.lenders.iter().any(|l| l == lender.name())
           })
           .map(|s| s.name.clone())
@@ -14980,7 +15044,7 @@ fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], en
       ExternalEvent::Branch { branches, .. } => {
         for b in branches.iter_mut() {
           if let Some(arm) = b.source { path.push(arm); }
-          note_sharers_in(&mut b.e_data, sharers, ended, path, noted);
+          note_sharers_in(&mut b.e_data, sharers, layout, path, noted);
           if b.source.is_some() { path.pop(); }
         }
       }

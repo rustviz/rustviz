@@ -1557,7 +1557,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         self.visit_expr(inner);
         if let Some(name) = user_macro_name(expr.span) {
           let formatting = matches!(expr.span.desugaring_kind(), Some(rustc_span::DesugaringKind::FormatLiteral { .. }));
-          self.macro_borrows_arg(inner, expr.span, name, formatting);
+          self.macro_borrows_arg(inner, expr, name, formatting);
         }
       }
       ExprKind::AddrOf(_, _, inner)
@@ -1654,7 +1654,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// event; for `s.len()`, `x + 1`, etc. the visit of `arg` already
   /// records what the expression itself does. Repeated arguments
   /// (`println!("{} {}", x, x)`) collapse to one dot.
-  fn macro_borrows_arg(&mut self, arg: &'tcx Expr<'tcx>, borrow: rustc_span::Span, name: String, formatting: bool) {
+  fn macro_borrows_arg(&mut self, arg: &'tcx Expr<'tcx>, borrow: &Expr<'tcx>, name: String, formatting: bool) {
     let Some(from) = place_rap(arg, &self.tcx, &self.raps) else { return };
     self.add_fn(name.clone());
     let line_num = expr_to_line(arg, &self.tcx);
@@ -1681,7 +1681,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       },
       _ => None,
     };
-    let operand = crate::facts::call_wording::macro_operand(self.tcx, self.mir_body, borrow,
+    let operand = crate::facts::call_wording::macro_operand(self.tcx, self.mir_body, borrow.span,
       arg.span, typeck.expr_ty(arg), binding);
     let place = operand.and_then(|_| self.tcx.sess.source_map().span_to_snippet(arg.span).ok());
     let slot = operand == Some(true);
@@ -1694,6 +1694,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     if !already {
       // format_args! takes `&arg`; the user didn't write the `&`.
       let id = *self.unique_id;
+      // The format argument can pass through other calls before the
+      // expanded consumer returns. Stay inside this macro invocation.
+      let expansion = borrow.span.source_callsite();
+      let consumer = self.tcx.hir_parent_iter(borrow.hir_id).filter_map(|(_, node)| {
+        let rustc_hir::Node::Expr(expr) = node else { return None };
+        Some(expr)
+      }).take_while(|expr| expr.span.from_expansion() && expr.span.source_callsite().source_equal(expansion))
+        .filter(|expr| matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..))).last();
+      if let Some(at) = consumer.and_then(|expr| self.mir_call(expr)?.site).map(|site| site.at) {
+        self.shared_call_sites.insert(id, at);
+      }
       self.add_external_event(line_num, ExternalEvent::PassByStaticReference { from, to, id, implicit, refcell_borrow_mut: false, pointee_interior_mut: false, result_keeps_borrow: false, stored_in: StoredIn::default(), break_alt: None, still_borrowed_by: Vec::new(), of_ref_var: slot, deep });
       *self.unique_id += 1;
     }
@@ -6996,6 +7007,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             self.end_loans.insert(id, vec![loan.loan]);
             self.drawn_references.ends.insert(id, ends);
             self.row_layout.lender_only_field_releases.insert(id);
+            let carriers = self.row_layout.field_release_loans.entry((self.mir_body.source.def_id().index, loan.loan)).or_default();
+            if let Some(holder) = lhs_rap.scope_local().and_then(|local| self.raps.bindings.locals.get(&local)) {
+              carriers.insert(holder.clone());
+            }
+            self.row_layout.released_reference_fields.insert(*lhs_rap.hash());
           }
           else {
             // `o = &q;` ends the old loan where the borrow checker
