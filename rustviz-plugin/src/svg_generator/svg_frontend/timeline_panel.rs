@@ -1506,7 +1506,8 @@ fn render_branch_dots(
             // dot that starts the column below the arms' stop bars (#1296).
             if let Some((exhausted, live)) = break_join_dot(visualization_data, rap, event) {
                 let carried = match live.as_slice() {
-                    [arm] if branch_history.len() == 2 && branch_history.iter().all(|b| b.exits.as_slice() == [BranchExit::Break]) => {
+                    [arm] if branch_history.len() == 2 && branch_history[0].break_jump.zip(branch_history[1].break_jump)
+                        .is_some_and(|((_, a), (_, b))| a == b) => {
                         let b = &branch_history[*arm];
                         b.source_span.and_then(|span| {
                             let f = *visualization_data.fn_source_lines.get(hash)?;
@@ -3892,8 +3893,8 @@ pub(crate) fn break_join_dot(
         let state = vd.exhaustion_state(rap, *id)?;
         return seg_drawn(rap, &state).then_some((true, Vec::new()));
     }
-    if let Some(carrying) = vd.owner_break_join_arms(rap, *id, branch_history) {
-        return (carrying.len() == branch_history.len()).then_some((false, carrying));
+    if let Some((all_carry, carrying)) = vd.owner_break_join_arms(rap, *id, branch_history) {
+        return all_carry.then_some((false, carrying));
     }
     None
 }
@@ -10655,11 +10656,32 @@ fn render_branches(
                             let cell = visualization_data.state_table.segment_point_cell(function, rap.name(), point)?;
                             (cell.local == Some(local)).then_some((*row, point, cell))
                         }).flatten();
+                    let owner_store = (!rap.is_ref() && !rap.is_closure()
+                        && matches!(leading_state, State::FullPrivilege { s: LineState::Uninit }))
+                        .then(|| {
+                            let function = *visualization_data.fn_source_lines.get(hash)?;
+                            let source = branch.source?;
+                            let table = &visualization_data.state_table;
+                            let local = rap.scope_local()?;
+                            let join = table.executable_arm_join_cell(function, source, rap)?;
+                            if join.init != Init::Own { return None; }
+                            let (row, event) = branch.e_data.iter().enumerate().rev().find(|(index, (_, event))|
+                                event_dot_y(&branch.e_data, *index) as f64 == column_top_y
+                                    && matches!(event, Event::Acquire { .. } | Event::Copy { .. }
+                                        | Event::StaticBorrow { .. } | Event::MutableBorrow { .. }))?.1;
+                            let point = *visualization_data.row_layout.direct_receipts.get(&event.get_id())?;
+                            let cell = table.segment_point_cell(function, rap.name(), point)?;
+                            (cell.local == Some(local) && cell.init == Init::Own).then_some((*row, point, cell))
+                        }).flatten();
                     let state = if move_effect.is_some_and(|(_, _, cell)| cell.init == Init::Moved && !cell.borrowck_maybe) {
                         State::OutOfScope
                     } else if stopped {
                         end_state.clone()
                     } else if let Some((_, cell)) = ref_store {
+                        display_cell(cell)
+                    } else if let Some((_, _, cell)) = owner_store {
+                        // The raised fork's diagonal ends at the store.
+                        // The next interval carries the value stored on this arm.
                         display_cell(cell)
                     } else if is_active && matches!(leading_state, State::FullPrivilege { s: LineState::Uninit })
                         && matches!(branch.entry_state, Some(State::FullPrivilege { s: LineState::Uninit }))
@@ -10690,7 +10712,9 @@ fn render_branches(
                             } else {
                                 explain_boundary(seg, false);
                             }
-                        } else if let Some((row, point, cell)) = move_effect.filter(|(_, _, cell)| has_partial_move(cell)) {
+                        } else if let Some((row, point, cell)) = owner_store
+                            .or_else(|| move_effect.filter(|(_, _, cell)| has_partial_move(cell)))
+                        {
                             let table = &visualization_data.state_table;
                             let function = visualization_data.fn_source_lines[hash];
                             let cell_for = |name: &str| table.segment_point_cell(function, name, point)
@@ -10700,7 +10724,7 @@ fn render_branches(
                             {
                                 seg.state = state;
                                 seg.title = title;
-                                if rap.holds_borrow() {
+                                if owner_store.is_none() && rap.holds_borrow() {
                                     seg.title.push_str(". Its enum type can hold references.");
                                 }
                             }
@@ -11580,7 +11604,8 @@ fn leg_table_pieces(
             };
             let stacked = rl.get(row + 1).is_some_and(Option::is_none);
             let cell = if stacked {
-                segment_interval_cell(rap, visualization_data, row, history)
+                visualization_data.stacked_reference_end_input(rap, history, row).cloned()
+                    .or_else(|| segment_interval_cell(rap, visualization_data, row, history))
                     .or(one_line)
                     .or_else(|| (!on_arm || history.is_empty()).then(boundary).flatten())
             } else {
@@ -12321,13 +12346,12 @@ fn render_timeline(
                 _ => pieces.push((w[0], w[1], st, title, restart_y, dead.is_some())),
             }
         }
-        // A compiler-confirmed drop can be the next mark on an inserted
-        // row, below the source snapshot that already saw it execute.
-        // Carry an existing stroke to that mark using the destructor input.
+        // A source snapshot can include cleanup before its display mark.
+        // Carry the existing stroke to that mark using the cleanup input.
         if owner && states.get(index + 1).is_some_and(|(_, _, state)| matches!(state, State::OutOfScope))
             && pieces.last().is_some_and(|piece| piece.1 == *seg_end && !piece.5 && seg_drawn(rap, &piece.2))
         {
-            if let Some((point, cell)) = visualization_data.stacked_drop_input(rap, history, *seg_end) {
+            if let Some((point, cell)) = visualization_data.scope_mark_input(rap, history, *seg_end) {
                 let layout = display_cell(cell);
                 if let Some((state, title)) = owner_segment(rap, visualization_data, *seg_end, &layout, true, Some(point), false) {
                     let last = pieces.last_mut().unwrap();
@@ -12397,7 +12421,29 @@ fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, ro
         if let Some(cell) = reference_result_input(rap, vd, row, history) {
             return Some(cell.clone());
         }
-        segment_interval_cell(rap, vd, row, history)
+        let cell = vd.stacked_reference_end_input(rap, history, row).cloned()
+            .or_else(|| segment_interval_cell(rap, vd, row, history));
+        let receipt = || {
+            // This row can include the input of another stacked effect.
+            // Once the pictured receipt has executed, read its own store.
+            let local = cell.as_ref().filter(|cell| cell.init == Init::Unassigned)?.local?;
+            let mut marks = history.iter().filter(|(at, _)| *at == row).map(|(_, event)| {
+                if !matches!(event, Event::Acquire { .. } | Event::Copy { .. }
+                    | Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
+                    || event.boundary_place()?.ref_local() != Some(local)
+                {
+                    return None;
+                }
+                vd.row_layout.direct_receipts.get(&event.get_id()).copied()
+            });
+            let point = marks.next()??;
+            if !marks.all(|mark| mark == Some(point)) { return None; }
+            let function = *vd.fn_source_lines.get(rap.hash())?;
+            vd.state_table.segment_point_cell(function, rap.name(), point)
+                .filter(|cell| cell.local == Some(local) && cell.init == Init::Own && cell.reference_type.is_some())
+                .cloned()
+        };
+        receipt().or(cell)
     } else {
         let function = *vd.fn_source_lines.get(rap.hash())?;
         let src = rv_attrs::line_of(row, &vd.row_lines)?;

@@ -5718,6 +5718,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     [_] if site.is_none() && rt.unwind_from.is_none() => Some(loc),
                     _ => None,
                 },
+                exit_input: match sites {
+                    [input] if site.is_some() && rt.unwind_from.is_none() => {
+                        let input = original_location(*input);
+                        Some(if after { SegmentPoint::After(input) } else { SegmentPoint::Before(input) })
+                    }
+                    _ => None,
+                },
                 definitely_initialized: state.word() == "own",
                 optional_unwind: rt.unwind_from.is_some_and(|at| matches!(&body[at.block].terminator().kind,
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
@@ -8891,10 +8898,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     Some(SegmentPoint::Edge { from: at, to: event.occurrence.successor? }),
                 _ => None,
             }
-        }).chain(loans.iter().flat_map(|loan| &loan.holder_stores)
+        }).chain(out_rows.iter().flat_map(|row| &row.facts)
+            .filter(|event| event.drop_route == DropRoute::Normal
+                && matches!(event.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. })
+                && (!event.end_places.is_empty() || !event.wording_end_places.is_empty()))
+            .map(|event| SegmentPoint::Before(event.occurrence.at)))
+        .chain(loans.iter().flat_map(|loan| &loan.holder_stores)
             .filter(|store| store.complete && !store.place.projection.is_empty())
             .map(|store| SegmentPoint::After(store.occurrence.at)))
-        .chain(scope_ends.normal_drop_points().map(SegmentPoint::Before))
+        .chain(scope_ends.initialized_inputs())
         .filter(|point| !points.contains(point)).collect();
     let mut synthetic_points = BTreeSet::new();
     for temp in &temps {

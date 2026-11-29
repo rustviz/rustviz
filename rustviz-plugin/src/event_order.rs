@@ -86,6 +86,7 @@ pub(crate) struct DirectLoanBoundary {
 pub(crate) struct DirectReferenceEnd {
     pub(crate) local: Local,
     pub(crate) store: Location,
+    pub(crate) at: Location,
     /// Normal storage boundary proved to follow this release, when its
     /// scope mark was emitted first.
     pub(crate) before_scope: Option<Location>,
@@ -2151,7 +2152,7 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A plotted end of the reference itself, including caller references
     /// and opaque call results for which there is no issuing borrow store.
-    fn reference_stop(&self, event: &E, point: Option<SegmentPoint>, arm: Option<crate::facts::SourceArm>) -> Option<Local> {
+    fn reference_stop(&self, event: &E, point: Option<SegmentPoint>, arm: Option<crate::facts::SourceArm>) -> Option<(Local, Location)> {
         let id = event.get_id();
         let holder = endpoints(event).0.extract_rap().filter(|rap| rap.is_ref())?;
         let slot = self.reference_slot(holder)?;
@@ -2181,7 +2182,7 @@ impl<'tcx> Order<'_, 'tcx> {
         let first = selected.next()?.fact;
         (first.stopped_references.contains(&slot) && selected.all(|end|
             end.fact.occurrence == first.occurrence && end.fact.stopped_references.contains(&slot)))
-            .then_some(slot.local)
+            .then_some((slot.local, first.occurrence.at))
     }
 
     /// A single MIR release or holder end for this particular reference
@@ -2240,6 +2241,7 @@ impl<'tcx> Order<'_, 'tcx> {
         generations.all(|other| other == (store, end)).then(|| DirectReferenceEnd {
             local: slot.local,
             store: store.at,
+            at: end.at,
             before_scope: scope.filter(|&scope| crate::facts::repoints::occurrence_precedes(self.body, end, scope)),
         })
     }
@@ -2539,8 +2541,8 @@ impl<'tcx> Order<'_, 'tcx> {
             }
             for event in indices.iter().map(|&i| &events[i].1).filter(|event| end(event)) {
                 let id = event.get_id();
-                if let Some(local) = self.reference_stop(event, layout.segment_points.get(&id).copied(), source) {
-                    layout.reference_stops.insert(id, local);
+                if let Some(stop) = self.reference_stop(event, layout.segment_points.get(&id).copied(), source) {
+                    layout.reference_stops.insert(id, stop);
                 }
             }
             if top_level && straight_line {
@@ -2940,7 +2942,7 @@ pub struct RowLayout {
     pub(crate) direct_receipts: BTreeMap<usize, SegmentPoint>,
     pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
     pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
-    pub(crate) reference_stops: BTreeMap<usize, Local>,
+    pub(crate) reference_stops: BTreeMap<usize, (Local, Location)>,
     pub(crate) direct_loan_boundaries: BTreeMap<usize, DirectLoanBoundary>,
     pub(crate) direct_temporary_ends: BTreeMap<usize, DirectTemporaryEnd>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,

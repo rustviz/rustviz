@@ -4884,30 +4884,99 @@ impl VisualizationData {
         exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
     }
 
-    /// The last inserted display interval before an exact destructor.
-    /// Its source row may already describe the state after the destructor.
-    pub(crate) fn stacked_drop_input(&self, rap: &ResourceAccessPoint,
+    /// The last display interval before an exact scope mark. The source
+    /// snapshot can already be past the destructor or storage end.
+    pub(crate) fn scope_mark_input(&self, rap: &ResourceAccessPoint,
         history: &[(usize, Event)], row: usize,
     ) -> Option<(SegmentPoint, &Cell)> {
-        if self.row_lines.get(row + 1) != Some(&None) || history.iter().any(|(at, _)| *at == row) {
+        if history.iter().any(|(at, _)| *at == row) {
             return None;
         }
         let local = rap.scope_local()?;
         let mut ends = history.iter().filter_map(|(at, event)| match event {
-            Event::OwnerGoOutOfScope { ro, id, early: None, exit_site: None, .. }
+            Event::OwnerGoOutOfScope { ro, id, early: None, .. }
                 if *at == row + 1 && ro.scope_local() == Some(local) => self.row_layout.scope_ends.get(id),
             _ => None,
         });
         let end = ends.next()?;
-        if ends.next().is_some() || end.effect != crate::facts::schema::ScopeDrop::Whole
-            || !end.is_exact_initialized_normal()
-        {
-            return None;
-        }
-        let point = SegmentPoint::Before(end.normal_occurrence?);
+        if ends.next().is_some() { return None; }
+        let point = end.display_input()?;
         let function = *self.fn_source_lines.get(rap.hash())?;
         let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
         (cell.local == Some(local) && cell.init == Init::Own).then_some((point, cell))
+    }
+
+    /// Use the matched release's input on the inserted interval leading
+    /// into the release. The source row's snapshot can already be past it.
+    pub(crate) fn stacked_reference_end_input(&self, rap: &ResourceAccessPoint,
+        history: &[(usize, Event)], row: usize,
+    ) -> Option<&Cell> {
+        if !rap.is_ref() || self.row_lines.get(row + 1) != Some(&None)
+            || history.iter().any(|(at, _)| *at == row)
+        {
+            return None;
+        }
+        let end = history.iter().filter_map(|(at, _)| (*at > row).then_some(*at)).min()?;
+        if self.row_lines.get(row + 1..=end)?.iter().any(Option::is_some) { return None; }
+        let marks = || history.iter().filter(|(at, _)| *at == end).map(|(_, event)| event);
+        let release_local = |event: &Event| {
+            if !matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. }) { return None; }
+            event.boundary_place()?.ref_local()
+        };
+        let mut locals = marks().filter_map(release_local);
+        let local = locals.next().filter(|first| locals.all(|local| local == *first))?;
+        let mut ends = marks().filter(|event| release_local(event) == Some(local)).filter_map(|event| {
+            let id = event.get_id();
+            self.row_layout.reference_stops.get(&id).map(|&(local, at)| (local, SegmentPoint::Before(at))).or_else(|| {
+                let end = self.row_layout.direct_reference_ends.get(&id)?;
+                let point = if end.store == end.at { SegmentPoint::After(end.at) } else { SegmentPoint::Before(end.at) };
+                Some((end.local, point))
+            })
+        });
+        let release = ends.next().filter(|&first| first.0 == local && ends.all(|other| other == first));
+        let scope = || {
+            let mut scopes = marks().filter_map(|event| {
+                let Event::RefGoOutOfScope { local: Some(ending), early: None, id, .. } = event else { return None; };
+                let end = self.row_layout.scope_ends.get(id)?;
+                (*ending == local && end.is_exact_initialized_normal()).then_some(end.normal_occurrence?)
+            });
+            let at = scopes.next().filter(|_| scopes.next().is_none())?;
+            Some((local, SegmentPoint::Before(at)))
+        };
+        let function = *self.fn_source_lines.get(rap.hash())?;
+        let initialized = |(_, point)| self.state_table.segment_point_cell(function, rap.name(), point)
+            .filter(|cell| cell.local == Some(local) && cell.init == Init::Own && cell.reference_type.is_some()
+                && (end == row + 1 || cell.lent.is_empty()));
+        release.and_then(initialized).or_else(|| scope().and_then(initialized))
+    }
+
+    /// An arm's display rows can outnumber the source rows that carry
+    /// its facts. On a row with no mark for this place, follow the
+    /// compiler continuation to the next numbered row of the same arm.
+    fn arm_window_cell(&self, function: crate::facts::table::FunctionStart, column: &str, row: usize,
+        (first, last): (usize, usize), history: &[(usize, Event)], path: &[SourceArm],
+    ) -> Option<Cell> {
+        let line = |row| crate::svg_generator::svg_frontend::rv_attrs::line_of(row, &self.row_lines);
+        let source = line(row)?;
+        let floor = line(first)?;
+        let table = &self.state_table;
+        let ordinary = || table.arm_segment_cell(function, column, source, floor, line(row + 1), path);
+        if self.row_lines.get(row + 1) != Some(&None) {
+            return ordinary();
+        }
+        let has_mark = history.iter().any(|(at, event)| match event {
+            Event::Branch { split_point, merge_point, .. } =>
+                line(*split_point) == Some(source) || line(*merge_point) == Some(source),
+            _ => line(*at) == Some(source),
+        });
+        ordinary().or_else(|| {
+            if has_mark { return None; }
+            let following = self.row_lines.get(row + 1..=last)?.iter().find_map(|row| *row)?;
+            let arm = *path.last()?;
+            table.arm_segment_cell(function, column, source, floor, Some(following), path)
+                .filter(|cell| cell.init != Init::Unassigned || table.arm_boundary_cell(function, column, arm, false)
+                    .is_some_and(|entry| entry.local.is_some() && entry.local == cell.local && entry.init == Init::Unassigned))
+        })
     }
 
     pub(crate) fn shifted_projected_point<'a>(
@@ -5050,7 +5119,7 @@ impl VisualizationData {
             let ref_local = event.boundary_place().filter(|place| place.is_ref())
                 .and_then(ResourceAccessPoint::scope_local);
             let reference_stop = rap.is_ref() && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
-                && (arm.is_none() && holder_end || self.row_layout.reference_stops.get(&id).copied()
+                && (arm.is_none() && holder_end || self.row_layout.reference_stops.get(&id).map(|&(local, _)| local)
                     .is_some_and(|local| ref_local == Some(local)));
             let reference_store = rap.is_ref() && (matches!(event, Event::InitRefParam { .. })
                 || matches!(event, Event::Acquire { is: ResourceTy::Value(_), .. }
@@ -5095,8 +5164,7 @@ impl VisualizationData {
                         .or_else(|| self.state_table.synthetic_before_arm_code(function, place, arm, source_row))
                         .map(display_synthetic_cell);
                 }
-                let cell = self.state_table.arm_segment_cell(function, rap.name(), source_row,
-                    line(first)?, line(row + 1), path)
+                let cell = self.arm_window_cell(function, rap.name(), row, (first, last), history, path)
                     .or_else(|| self.state_table.before_arm_code(function, rap.name(), arm, source_row).cloned());
                 return cell.as_ref().map(display_cell);
             }
@@ -5112,15 +5180,27 @@ impl VisualizationData {
             self.state_table.segment_cell(function, rap.name(), source_row).as_ref().map(display_cell)
         };
         let stopped_at = |row| reference_boundaries.range(..=row).next_back().is_some_and(|(_, stop)| *stop);
-        let spans: Vec<_> = (top..=bottom).map(|row| {
+        let mut spans = Vec::new();
+        for row in top..=bottom {
+            let previous = spans.last().map(|(_, _, state)| state);
             let state = if pattern_store.is_some_and(|store| row < store)
                 || stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge) {
                 State::OutOfScope
             } else {
-                marks.get(&row).cloned().or_else(|| row_state(row)).unwrap_or(State::OutOfScope)
+                marks.get(&row).cloned().or_else(|| {
+                    // The release can extend a live stroke, but it can't
+                    // start a new stroke after the depicted value is gone.
+                    if !rap.is_ref() || !previous.is_some_and(|state| matches!(state,
+                        State::FullPrivilege { s: LineState::Full | LineState::Gray }
+                        | State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }))
+                    {
+                        return None;
+                    }
+                    self.stacked_reference_end_input(rap, history, row).map(display_cell)
+                }).or_else(|| row_state(row)).unwrap_or(State::OutOfScope)
             };
-            (row, (row + 1).min(bottom), state)
-        }).collect();
+            spans.push((row, (row + 1).min(bottom), state));
+        }
         let spans = spans.chunk_by(|_, next| !collapsed.contains(&next.0))
             .flat_map(clean_states).collect();
         (spans, stopped_at(bottom))
@@ -5130,24 +5210,27 @@ impl VisualizationData {
     /// The result is shared by the join dot and the outgoing span.
     pub(crate) fn owner_break_join_arms(
         &self, rap: &ResourceAccessPoint, id: usize, branch_history: &[BranchData],
-    ) -> Option<Vec<usize>> {
+    ) -> Option<(bool, Vec<usize>)> {
         if branch_history.is_empty() || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure)
         {
             return None;
         }
         let function = *self.fn_source_lines.get(rap.hash())?;
         let target = *self.row_layout.branch_loop_targets.get(&id)?;
+        let mut incoming = 0;
         let mut carrying = Vec::new();
         for (index, arm) in branch_history.iter().enumerate() {
             let (jump, jump_target) = arm.break_jump?;
-            if !arm.diverges || arm.imaginary.is_some() || arm.exits.as_slice() != [BranchExit::Break] || jump_target != target {
+            if !arm.diverges || arm.imaginary.is_some() || arm.exits.as_slice() != [BranchExit::Break] {
                 return None;
             }
+            if jump_target != target { continue; }
+            incoming += 1;
             if self.state_table.whole_owner_on_break(function, target, jump, rap)? {
                 carrying.push(index);
             }
         }
-        Some(carrying)
+        (incoming != 0).then_some((incoming == carrying.len(), carrying))
     }
 
     pub(crate) fn display_loop_exit_state(
@@ -5156,10 +5239,10 @@ impl VisualizationData {
         if on_exhaustion {
             return self.exhaustion_state(rap, id).unwrap_or(State::OutOfScope);
         }
-        let Some(carrying) = self.owner_break_join_arms(rap, id, arms) else {
+        let Some((all_carry, _)) = self.owner_break_join_arms(rap, id, arms) else {
             return State::OutOfScope;
         };
-        if carrying.len() == arms.len() {
+        if all_carry {
             State::FullPrivilege { s: LineState::Full }
         } else {
             // The edges establish that the owner is unusable at the

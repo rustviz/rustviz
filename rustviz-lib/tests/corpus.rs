@@ -51482,6 +51482,131 @@ fn issue_1966_deferred_owner_reaches_the_first_arm_store() {
 }
 
 #[test]
+fn issue_1966_unassigned_result_crosses_a_stacked_arm_row() {
+    let svg = run_with_local_backend("arm_value_after_early_exit_1501").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // On the continuing edges of the inner tests the destinations are
+    // still unassigned. Rustc only initializes them at the later stores.
+    for (name, fork, store) in [("t", 8, 10), ("t2", 20, 23), ("t3", 33, 35)] {
+        let forks = rv_elements(&svg, &format!("{name}@L{fork}:dot:branch"));
+        let stores = rv_elements(&svg, &format!("{name}@L{store}:dot:acquire"));
+        let [(_, _, (_, _), (fy, _))] = forks.as_slice() else { panic!("{forks:?}") };
+        let [(_, _, (x, _), (y, _))] = stores.as_slice() else { panic!("{stores:?}") };
+        let mut spans: Vec<_> = geometry.branch_segments(name).filter(|(start, end, _)| {
+            start.0 == end.0 && common::geometry::near(*end, (*x, end.1)) && *fy < start.1 && end.1 <= *y
+        }).collect();
+        spans.sort_by(|a, b| a.0.1.total_cmp(&b.0.1));
+        assert!(spans.last().is_some_and(|(_, end, _)| common::geometry::near(*end, (*x, *y))), "{name}");
+        assert!(spans.windows(2).all(|pair| common::geometry::near(pair[0].1, pair[1].0)), "{name}: {spans:?}");
+        assert!(rv_elements(&svg, &format!("{name}@")).iter().any(|(id, tip, (left, right), (top, bottom))| {
+            id.contains(":branch_line:full_privilege_uninit") && tip.contains("has no value yet")
+                && *left <= *x && *x <= *right && *fy < *top && common::geometry::near((*x, *bottom), (*x, *y))
+        }), "{name}'s approach explains the unassigned slot");
+    }
+}
+
+#[test]
+fn issue_1966_reference_reaches_its_combined_end_and_scope_mark() {
+    let svg = run_with_local_backend("arm_binding_value_1327").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The pattern installs x7 before it is copied into the arm's result.
+    // The shared reference can be read until the scope mark on that path.
+    let marks = rv_elements(&svg, "x7@L56:dot:static_die+ref_go_out_of_scope");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["x7's immutable borrow ends", "x7 goes out of scope"], &["is dropped"]);
+    assert!(geometry.main_segments("x7", "partial_privilege").any(|(_, end)| {
+        common::geometry::near(end, (*x, *y))
+    }), "the shared-reference stroke must reach its end");
+}
+
+#[test]
+fn issue_1966_reference_reaches_cleanup_across_stacked_rows() {
+    // The pattern installs x in each case and StorageDead ends that
+    // binding's own lifetime. The earlier x has distinct storage in the
+    // tuple match. Creating the closure consumes s without consuming x.
+    for (fixture, row) in [("arm_local_ref_caller_end_1502", 12), ("one_line_move_closure_bindings_1536", 7)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, &format!("x@L{row}:dot:static_die+ref_go_out_of_scope"));
+        let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{fixture}: {marks:?}") };
+        assert_review_title(title, &["x's immutable borrow ends", "x goes out of scope"], &["is dropped"]);
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        assert!(common::geometry::parse(&doc).main_segments("x", "partial_privilege")
+            .any(|(_, end)| common::geometry::near(end, (*x, *y))), "{fixture}");
+    }
+}
+
+#[test]
+fn issue_1966_stacked_reference_receipt_explains_the_value_it_installs() {
+    let svg = run_with_local_backend("arm_local_ref_caller_end_1502").timeline_panel_string();
+    // Both pattern stores initialize a shared reference before the
+    // combined end and scope mark on their own match arm.
+    for segment in ["y@L12:line:partial_privilege", "rest@L23:line:partial_privilege"] {
+        check_review_tip(&svg, segment, &["holds an immutable reference", "it can read"], &["has no value yet"]);
+    }
+}
+
+#[test]
+fn issue_1966_inner_loop_join_uses_only_its_own_breaks() {
+    let svg = run_with_local_backend("break_join_boundaries_1966").timeline_panel_string();
+    let marks = rv_elements(&svg, "text@L47:dot:branch_join");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["text goes on after the loop from the branch that breaks out of it"],
+        &["Both branches break out of the loop"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The inner break carries text to the append after the inner loop.
+    // The labeled outer break skips that append and keeps text too.
+    assert!(common::geometry::parse(&doc).main_segments("text", "full_privilege")
+        .any(|(start, _)| common::geometry::near(start, (*x, *y))));
+}
+
+#[test]
+fn issue_1966_raised_arm_stroke_leaves_its_aggregate_store() {
+    let svg = run_with_local_backend("aggregate_reborrow_1657").timeline_panel_string();
+    let receipt = rv_elements(&svg, "bag@L49:dot:static_borrow+mutable_borrow");
+    let [(_, title, (x, _), (y, _))] = receipt.as_slice() else { panic!("{receipt:?}") };
+    assert_review_title(title, &["immutably borrows first's value", "mutably borrows the data p points to"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The true arm stores Some into bag before its jump. The displayed
+    // receipt ends the unassigned approach and starts the owning stroke.
+    assert!(common::geometry::parse(&doc).branch_segments("bag").any(|(start, end, _)| {
+        common::geometry::near(start, (*x, *y)) && start.0 == end.0 && end.1 > start.1
+    }));
+    assert!(rv_elements(&svg, "bag@L49:branch_line:full_privilege").iter().any(|(_, tip, (left, right), (top, bottom))| {
+        *left <= *x && *x <= *right && common::geometry::near((*x, *top), (*x, *y)) && y < bottom
+            && tip.contains("bag holds a value that borrows from") && !tip.contains("has no value yet")
+    }));
+}
+
+#[test]
+fn issue_1966_copy_value_reaches_its_storage_end() {
+    let svg = run_with_local_backend("for_copy_elems_1372").timeline_panel_string();
+    let marks = rv_elements(&svg, "y@L18:dot:owner_go_out_of_scope");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["y goes out of scope"], &["is dropped"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // Formatting passes a shared reference to y. On the normal return
+    // y remains initialized until StorageDead on the loop backedge.
+    assert!(common::geometry::parse(&doc).main_segments("y", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, (*x, *y))));
+}
+
+#[test]
+fn issue_1966_owned_value_reaches_its_break_drop() {
+    let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
+    let marks = drawn_clauses(&svg, "w", "22");
+    let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains("Its resource is dropped"))
+        .expect("the String is dropped on the break's cleanup path");
+    assert_review_title(title, &["w goes out of scope", "Its resource is dropped"], &["nothing to drop"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The initialized String enters its destructor on the break's
+    // cleanup path. The loop does not start another iteration.
+    assert!(common::geometry::parse(&doc).main_segments("w", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, (f64::from(*x), f64::from(*y)))));
+}
+
+#[test]
 fn issue_1966_multiline_condition_forks_at_its_decision() {
     let svg = run_with_local_backend("rv3_issues/1782_iflet_brace_own_line").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();

@@ -1480,6 +1480,8 @@ pub(crate) struct ScopeArray {
 pub(crate) struct ScopeEnd {
     /// A single executable MIR occurrence on the ordinary continuation.
     pub normal_occurrence: Option<Location>,
+    /// The input specific to a single executable early exit.
+    pub exit_input: Option<SegmentPoint>,
     pub definitely_initialized: bool,
     /// This edge is an alternative to the normal return of a call.
     pub optional_unwind: bool,
@@ -1510,17 +1512,28 @@ pub(crate) struct ScopeEnd {
 
 impl ScopeEnd {
     pub(crate) fn is_exact_initialized_normal(&self) -> bool {
-        self.normal_occurrence.is_some()
-            && self.definitely_initialized
+        self.has_initialized_input() && self.normal_occurrence.is_some()
+    }
+
+    fn has_initialized_input(&self) -> bool {
+        self.definitely_initialized
             && matches!(self.effect, ScopeDrop::Storage | ScopeDrop::Whole)
             && !self.payload_moved && !self.payload_maybe
+    }
+
+    pub(crate) fn display_input(&self) -> Option<SegmentPoint> {
+        self.has_initialized_input().then_some(())?;
+        self.normal_occurrence.map(SegmentPoint::Before).or(self.exit_input)
     }
 
     /// A collapsed column can summarize several incoming edges of one
     /// destructor. Keep only the properties shared by those occurrences.
     pub(crate) fn across(ends: &[&Self]) -> Option<Self> {
         let mut end = (*ends.iter().min_by_key(|e| (e.span, e.boundary, e.row))?).clone();
-        if ends.len() != 1 { end.normal_occurrence = None; }
+        if ends.len() != 1 {
+            end.normal_occurrence = None;
+            end.exit_input = None;
+        }
         end.definitely_initialized = ends.iter().all(|e| e.definitely_initialized);
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
@@ -1576,10 +1589,9 @@ impl ScopeEnds {
         self.places.get(&local).and_then(|paths| paths.get(column)).map_or(&[], Vec::as_slice)
     }
 
-    pub(super) fn normal_drop_points(&self) -> impl Iterator<Item = Location> + '_ {
+    pub(super) fn initialized_inputs(&self) -> impl Iterator<Item = SegmentPoint> + '_ {
         self.places.values().flat_map(|paths| paths.values().flatten())
-            .filter(|end| end.effect == ScopeDrop::Whole && end.is_exact_initialized_normal())
-            .filter_map(|end| end.normal_occurrence)
+            .filter_map(ScopeEnd::display_input)
     }
 
     pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {
