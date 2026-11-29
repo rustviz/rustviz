@@ -3842,7 +3842,11 @@ pub(crate) fn break_join_dot(
     vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
 ) -> Option<(bool, Vec<usize>)> {
     let Event::Branch { id, branch_history, on_exhaustion, .. } = event else { return None };
-    if let Some(carrying) = vd.owner_break_join_arms(rap, *id, branch_history, *on_exhaustion) {
+    if *on_exhaustion {
+        let state = vd.exhaustion_state(rap, *id)?;
+        return seg_drawn(rap, &state).then_some((true, Vec::new()));
+    }
+    if let Some(carrying) = vd.owner_break_join_arms(rap, *id, branch_history) {
         return (carrying.len() == branch_history.len()).then_some((false, carrying));
     }
     None
@@ -10920,25 +10924,35 @@ fn render_branches(
                         [] => None,
                     }.filter(|st| !state_is_dashed(st))
                 };
-                let halves: Vec<((f64, f64), State)> = match after {
-                    Some(st) if st == parent_active => vec![((top, bot), st)],
-                    Some(st) => vec![((top, row_y), parent_active.clone()), ((row_y, bot), st)],
-                    None => vec![((top, row_y), parent_active.clone())],
-                };
-                // After the dashes above it, before any below it and the join.
-                let mut at = segs.iter().position(|s| s.p1.1 >= row_y - 1e-6)
-                    .unwrap_or(segs.len());
-                let mut solid_bot = None;
-                // Not over a stretch the arm already draws solid there.
+                // A stroke below the dot may already show the same
+                // permissions as above it. Fill the uncovered half
+                // where it starts on an existing stroke or mark.
                 let solid_at = |segs: &[BranchSeg], y1: f64, y2: f64| segs.iter().any(|s| {
                     s.p1.0 == branch_x && s.p2.0 == branch_x && !state_is_dashed(&s.state)
                         && s.p1.1.min(s.p2.1) < y2 - 1e-6 && s.p1.1.max(s.p2.1) > y1 + 1e-6
                 });
+                let partial = after.as_ref() == Some(&parent_active) && solid_at(&segs, top, bot);
+                let halves: Vec<((f64, f64), State)> = match after {
+                    Some(st) if st == parent_active && !partial => vec![((top, bot), st)],
+                    Some(st) => vec![((top, row_y), parent_active.clone()), ((row_y, bot), st)],
+                    None => vec![((top, row_y), parent_active.clone())],
+                };
+                let mut at = segs.iter().position(|s| s.p1.1 >= row_y - 1e-6)
+                    .unwrap_or(segs.len());
+                let mut solid_bot = None;
                 for ((y1, y2), st) in halves {
                     if solid_at(&segs, y1, y2) { continue; }
+                    let start = (branch_x, y1);
+                    if partial && !dots.at.contains_key(&(*hash, branch.t_data.x_val, y1 as i64))
+                        && !segs.iter().any(|s| s.p1 == start || s.p2 == start
+                            || s.p1.0 == branch_x && s.p2.0 == branch_x
+                                && s.p1.1.min(s.p2.1) <= y1 && y1 <= s.p1.1.max(s.p2.1))
+                    {
+                        continue;
+                    }
                     let n = segs.len();
                     push_seg_if_renderable(
-                        &mut segs, rap, (branch_x, y1), (branch_x, y2),
+                        &mut segs, rap, start, (branch_x, y2),
                         st, visualization_data, &arm_label, Leg::Column, own_first, own_first,
                     );
                     if segs.len() > n {
@@ -12099,8 +12113,11 @@ fn render_timeline(
             } else if visualization_data.approx_notes.iter().any(|n| matches!(n, ApproxNote::UnreachedValue { hash: h } if h == hash)) {
                 format!("{} is never initialized because a preceding closure call never returns", styled_name_html(rap.name()))
             } else { title };
+            let join_here = dots.at.get(&(*hash, timeline_data.x_val, get_y_axis_pos(w[0])))
+                .is_some_and(|&index| dots.dots[index].events.contains(&rv_attrs::BRANCH_JOIN));
             match pieces.last_mut() {
-                Some(last) if restart_y.is_none() && last.1 == w[0] && last.3 == title && std::mem::discriminant(&last.2) == std::mem::discriminant(&st) => last.1 = w[1],
+                Some(last) if !join_here && restart_y.is_none() && last.1 == w[0] && last.3 == title
+                    && std::mem::discriminant(&last.2) == std::mem::discriminant(&st) => last.1 = w[1],
                 _ => pieces.push((w[0], w[1], st, title, restart_y, dead.is_some())),
             }
         }

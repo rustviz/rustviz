@@ -4874,7 +4874,7 @@ impl VisualizationData {
             | Event::MutableBorrow { .. } => self.row_layout.direct_receipts.get(&id).copied(),
             Event::Move { .. } => self.row_layout.direct_moves.get(&id).map(|&(_, point)| point),
             Event::StaticReacquire { .. } | Event::MutableReacquire { .. } =>
-                self.row_layout.callable_receiver_returns.get(&id).copied()
+                self.row_layout.call_borrow_returns.get(&id).copied()
                     .or_else(|| self.row_layout.direct_loan_boundaries.get(&id).map(|boundary| boundary.point)),
             Event::StaticLend { .. } | Event::MutableLend { .. } => self.row_layout.direct_loan_boundaries.get(&id)
                 .map(|boundary| boundary.point),
@@ -4916,10 +4916,16 @@ impl VisualizationData {
         };
         let mut marks = BTreeMap::new();
         let mut forks = Vec::new();
+        let mut collapsed = BTreeSet::new();
         for (row, event) in history.iter_mut() {
             if let Event::Branch { ty, split_point, merge_point, branch_history, on_exhaustion, join, id, .. } = event {
                 let column = branch_column_rows(*split_point, *merge_point);
                 forks.push((*split_point, *merge_point));
+                if split_point == merge_point {
+                    // Both apexes surround the same row. The arm
+                    // geometry owns the space between them.
+                    collapsed.insert(*split_point);
+                }
                 let source = branch_history.iter().find_map(|arm| arm.source);
                 if let Some(state) = source.and_then(fork_entry) {
                     marks.insert(*split_point, state);
@@ -4936,6 +4942,25 @@ impl VisualizationData {
                     if whole_owner {
                         arm.states = empty_arm_spans(&State::FullPrivilege { s: LineState::Full }, body, column);
                         continue;
+                    }
+                    // An empty arm can have a switch exit without a
+                    // separate join instruction, as on a let-else match.
+                    // Its agreeing exit facts still anchor the connector.
+                    if column.0 == column.1 && arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none() {
+                        if let Some(state) = function.zip(arm.source).and_then(|(function, source)| {
+                            if arm_boundary(source, true).is_some() { return None; }
+                            let local = rap.scope_local()?;
+                            self.state_table.implicit_arm_cell(function, rap.name(), source)
+                                .filter(|cell| {
+                                    let maybe_moved_owner = cell.init == Init::Maybe
+                                        && cell.cause == Some("moved") && cell.reference_type.is_none();
+                                    cell.local == Some(local) && (cell.init == Init::Own || maybe_moved_owner)
+                                })
+                                .as_ref().map(display_cell)
+                        }) {
+                            arm.states = empty_arm_spans(&state, body, column);
+                            continue;
+                        }
                     }
                     let mut arm_path = path.to_vec();
                     arm_path.extend(arm.source);
@@ -4983,7 +5008,8 @@ impl VisualizationData {
                         .map(display_synthetic_cell);
                 }
                 let cell = self.state_table.arm_segment_cell(function, rap.name(), source_row,
-                    line(first)?, line(row + 1), path);
+                    line(first)?, line(row + 1), path)
+                    .or_else(|| self.state_table.before_arm_code(function, rap.name(), arm, source_row).cloned());
                 return cell.as_ref().map(display_cell);
             }
             if let Some(place) = synthetic {
@@ -4999,16 +5025,16 @@ impl VisualizationData {
             };
             (row, (row + 1).min(bottom), state)
         }).collect();
-        clean_states(&spans)
+        spans.chunk_by(|_, next| !collapsed.contains(&next.0))
+            .flat_map(clean_states).collect()
     }
 
     /// The arms carrying a whole owner to this particular loop target.
     /// The result is shared by the join dot and the outgoing span.
     pub(crate) fn owner_break_join_arms(
-        &self, rap: &ResourceAccessPoint, id: usize, branch_history: &[BranchData], on_exhaustion: bool,
+        &self, rap: &ResourceAccessPoint, id: usize, branch_history: &[BranchData],
     ) -> Option<Vec<usize>> {
-        if on_exhaustion || branch_history.is_empty()
-            || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure)
+        if branch_history.is_empty() || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure)
         {
             return None;
         }
@@ -5030,7 +5056,10 @@ impl VisualizationData {
     pub(crate) fn display_loop_exit_state(
         &self, rap: &ResourceAccessPoint, id: usize, arms: &[BranchData], on_exhaustion: bool,
     ) -> State {
-        let Some(carrying) = self.owner_break_join_arms(rap, id, arms, on_exhaustion) else {
+        if on_exhaustion {
+            return self.exhaustion_state(rap, id).unwrap_or(State::OutOfScope);
+        }
+        let Some(carrying) = self.owner_break_join_arms(rap, id, arms) else {
             return State::OutOfScope;
         };
         if carrying.len() == arms.len() {
@@ -5040,6 +5069,12 @@ impl VisualizationData {
             // continuation. A move need not have a common site or target.
             State::ResourceMoved { move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false }
         }
+    }
+
+    pub(crate) fn exhaustion_state(&self, rap: &ResourceAccessPoint, id: usize) -> Option<State> {
+        let function = *self.fn_source_lines.get(rap.hash())?;
+        let target = *self.row_layout.branch_loop_targets.get(&id)?;
+        self.state_table.exhaustion_reference(function, target, rap).map(display_cell)
     }
 
     /// Display straight windows between marks with matching compiler effects.

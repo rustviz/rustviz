@@ -1817,10 +1817,11 @@ impl<'tcx> Order<'_, 'tcx> {
         {
             return Some(SegmentPoint::After(write.store));
         }
-        if let Some(site) = self.transfers.get(&event.get_id())
-            .filter(|site| site.result && locations.contains(&site.at))
-        {
-            return Some(SegmentPoint::After(site.at));
+        if let Some(&site) = self.transfers.get(&event.get_id()).filter(|site| site.result) {
+            let store = self.facts.value_flow.whole_result_store(site, local).unwrap_or(site.at);
+            if locations.contains(&store) {
+                return Some(SegmentPoint::After(store));
+            }
         }
         let mut sites = locations.iter().copied();
         let mut matched = sites.clone().filter(|&at| {
@@ -2806,8 +2807,8 @@ pub struct RowLayout {
     pub(crate) reference_result_stages: BTreeMap<usize, (usize, usize)>,
     pub(crate) aggregate_moves: BTreeMap<usize, (SegmentPoint, usize)>,
     pub(crate) closure_receivers: BTreeMap<usize, String>,
-    /// Normal return of the call paired with this receiver's borrow mark.
-    pub(crate) callable_receiver_returns: BTreeMap<usize, SegmentPoint>,
+    /// Normal return of the call paired with this argument or receiver borrow mark.
+    pub(crate) call_borrow_returns: BTreeMap<usize, SegmentPoint>,
     /// Bindings whose callable representation is unknown in this body.
     pub(crate) opaque_callable_columns: BTreeSet<u64>,
     pub(crate) unique_closure_captures: BTreeSet<usize>,
@@ -2944,7 +2945,7 @@ impl RowLayout {
         self.retained_references.append(&mut other.retained_references);
         self.reassigned_receivers.append(&mut other.reassigned_receivers);
         self.closure_receivers.append(&mut other.closure_receivers);
-        self.callable_receiver_returns.append(&mut other.callable_receiver_returns);
+        self.call_borrow_returns.append(&mut other.call_borrow_returns);
         self.opaque_callable_columns.append(&mut other.opaque_callable_columns);
         self.unique_closure_captures.append(&mut other.unique_closure_captures);
         self.closure_captures.append(&mut other.closure_captures);

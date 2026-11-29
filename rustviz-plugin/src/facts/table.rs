@@ -247,7 +247,7 @@ struct BodyTable {
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
     synthetic_branch_entries: FxIndexMap<rustc_hir::HirId, SyntheticCells>,
     arm_boundaries: FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaryCells>>,
-    loop_breaks: FxIndexMap<rustc_hir::HirId, Vec<LoopBreakCells>>,
+    loops: FxIndexMap<rustc_hir::HirId, LoopCells>,
     /// Column names, in the facts' order.
     columns: Vec<String>,
     parents: BTreeMap<String, String>,
@@ -276,6 +276,12 @@ struct ArmBoundaryCells {
     join_runs: bool,
     synthetic_entry: Option<SyntheticCells>,
     synthetic_join: Option<SyntheticCells>,
+}
+
+#[derive(Debug)]
+struct LoopCells {
+    breaks: Vec<LoopBreakCells>,
+    exhaustion: Vec<Cells>,
 }
 
 #[derive(Debug)]
@@ -484,7 +490,12 @@ impl StateTable {
         }
         if let Some(cell) = row_cell.filter(|cell| {
             body.rows.get(&cell.from_row).is_some_and(|r| {
-                on_path(&r.arm_paths) && (r.arms.is_empty() || r.continues_to == following && following.is_some())
+                if r.arms.is_empty() {
+                    on_path(&r.arm_paths) || !r.jumps
+                        && self.arm_owns_row(function, arm, cell.from_row) == Some(true)
+                } else {
+                    on_path(&r.arm_paths) && r.continues_to == following && following.is_some()
+                }
             })
         }) {
             return Some(cell);
@@ -768,7 +779,7 @@ impl StateTable {
         column: &crate::svg_generator::data::ResourceAccessPoint,
     ) -> Option<bool> {
         let local = column.scope_local()?;
-        let edges = self.bodies.get(&function.body)?.loop_breaks.get(&target)?;
+        let edges = &self.bodies.get(&function.body)?.loops.get(&target)?.breaks;
         agreed(edges.iter().filter(|edge| edge.jump == jump).map(|edge| {
             let (storage_ends, cells) = edge.before_shared_storage_ends.as_ref()?;
             let cell = cells.get(column.name())?;
@@ -780,6 +791,20 @@ impl StateTable {
                 Init::Own if cell.is_unrestricted_owner() => Some(true),
                 _ => None,
             }
+        }))?
+    }
+
+    /// The reference slot carried on the loop's actual exhaustion edges.
+    /// This is separate from the breaks that leave its body.
+    pub(crate) fn exhaustion_reference(
+        &self, function: FunctionStart, target: rustc_hir::HirId,
+        rap: &crate::svg_generator::data::ResourceAccessPoint,
+    ) -> Option<&Cell> {
+        let local = rap.ref_local()?;
+        let edges = &self.bodies.get(&function.body)?.loops.get(&target)?.exhaustion;
+        agreed(edges.iter().map(|cells| {
+            cells.get(rap.name()).filter(|c| c.local == Some(local)
+                && c.init == Init::Own && c.reference_type.is_some())
         }))?
     }
 
@@ -1339,7 +1364,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
         })).collect())
     }).collect();
-    let loop_breaks = b.loops.iter().map(|(&target, state)| {
+    let loops = b.loops.iter().map(|(&target, state)| {
         let breaks = state.edges.iter().filter(|edge| edge.kind == LoopEdgeKind::Break).filter_map(|edge| {
             Some(LoopBreakCells {
                 jump: edge.jump?,
@@ -1347,7 +1372,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                     .map(|ends| (ends.clone(), cells_of(&edge.state))),
             })
         }).collect();
-        (target, breaks)
+        let exhaustion = state.edges.iter().filter(|edge| edge.runs && edge.kind == LoopEdgeKind::Exhaustion)
+            .map(|edge| cells_of(&edge.state)).collect();
+        (target, LoopCells { breaks, exhaustion })
     }).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
@@ -1394,7 +1421,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }).collect();
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
         synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
-        drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loop_breaks, first_line: b.first_line,
+        drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places,
         array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone() }

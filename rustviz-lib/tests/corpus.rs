@@ -29699,6 +29699,10 @@ fn unreachable_return_keeps_normal_scope_end_1935() {
 #[test]
 fn match_guard_can_execute_when_its_body_never_runs_1935() {
     let timeline = run_with_local_backend("rv3_issues/1795_two_failing_guards_assign").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    let violations = common::geometry::check(&common::geometry::parse(&doc));
+    assert!(!violations.iter().any(|(check, detail)| *check == "line-starts-nowhere" && detail.starts_with("z@")),
+        "the guard's z strokes start on the existing timeline: {violations:?}");
     for row in [4, 5] {
         let elements = rv_elements(&timeline, &format!("z@L{row}:dot:"));
         let (_, title, ..) = elements.iter().find(|(id, ..)| id.contains("owner_drop_at_reassign"))
@@ -34326,6 +34330,114 @@ fn callable_receiver_span_uses_the_normal_return_1966() {
     }).collect();
     assert!(after_first_call.iter().any(|node| node.attribute("data-rv-state") == Some("full_privilege")));
     assert!(after_first_call.iter().all(|node| node.attribute("data-rv-state") != Some("revoked_privilege")));
+}
+
+#[test]
+fn call_borrow_ends_on_the_returning_path_1966() {
+    for (fixture, row) in [
+        ("closure_mutex_795", 12),
+        ("closure_rwlock_795", 12),
+        ("rv3_closure_review", 19),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let lines = common::svg::rv_elements(&svg);
+        // rustc accepts borrowing f again immediately after each call.
+        // The None edge of arg? exits and never reaches this segment.
+        let continuation: Vec<_> = lines.iter().filter(|e| e.kind == "line"
+            && e.var.as_deref() == Some("f")
+            && e.line.as_deref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n <= row)
+            && e.line_end.as_deref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n > row))
+            .collect();
+        assert!(!continuation.is_empty() && continuation.iter().all(|e|
+            e.state.as_deref() == Some("full_privilege")), "{fixture}: {continuation:?}");
+    }
+}
+
+#[test]
+fn arm_segment_follows_the_completed_assignment_1966() {
+    let svg = run_with_local_backend("edition2024/progen_1906_2711_01_late_copy").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let (x, y, _) = drawn_clauses(&svg, "s2", "44").into_iter()
+        .find(|(_, _, tip)| tip.contains("s2 acquires ownership"))
+        .expect("the assignment's receive dot");
+    let receipt = (f64::from(x), f64::from(y));
+    assert!(geometry.branch_segments("s2").any(|(start, end, _)| {
+        common::geometry::near(start, receipt) && end.1 > start.1
+    }), "the resulting value must reach its arm's next row");
+    // The assignment's MIR store follows clone. A borrow of s2 on
+    // this arm after that store compiles.
+    let outgoing: Vec<_> = rv_elements(&svg, "s2@L44-45:branch_line:")
+        .into_iter().filter(|(id, _, (left, right), _)|
+            !id.contains('/') && ((*left + *right) / 2.0 - f64::from(x)).abs() < 1.0)
+        .collect();
+    assert!(!outgoing.is_empty(), "the assigned arm needs an outgoing segment");
+    for (id, tip, ..) in outgoing {
+        assert!(id.contains(":full_privilege") && !id.contains("_uninit"), "{id}: {tip}");
+        assert_review_title(&tip, &["s2 is the owner of the resource"], &["s2 has no value yet"]);
+    }
+}
+
+#[test]
+fn unchanged_reference_connects_at_both_fork_apexes_1966() {
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_25_arrow_along_leg").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The comparison and both arms only read or copy these shared
+    // references. Each column reaches the fork and leaves the join.
+    for name in ["a", "b"] {
+        let apex = |event| {
+            let dot = doc.descendants().find(|n| {
+                n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some(name)
+                    && n.attribute("data-rv-line") == Some("7")
+                    && n.attribute("data-rv-event").is_some_and(|list| list.split_whitespace().any(|e| e == event))
+            }).unwrap_or_else(|| panic!("{name}: missing {event} apex"));
+            let center = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
+            (center.attribute("cx").unwrap().parse().unwrap(), center.attribute("cy").unwrap().parse().unwrap())
+        };
+        let split = apex("branch");
+        let join = apex("branch_join");
+        assert!(geometry.main_segments(name, "partial_privilege")
+            .any(|(_, end)| common::geometry::near(end, split)), "{name}: leading segment reaches the split");
+        assert!(geometry.main_segments(name, "partial_privilege")
+            .any(|(start, _)| common::geometry::near(start, join)), "{name}: trailing segment leaves the join");
+    }
+}
+
+#[test]
+fn collapsed_let_else_success_joins_before_the_next_move_1966() {
+    let svg = run_with_local_backend("p4_arm_identity").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The wildcard pattern leaves v intact on success. MIR brings that
+    // value to drop(v), while the failure edge leaves the function.
+    let (x, y, _) = drawn_clauses(&svg, "v", "24").into_iter()
+        .find(|(_, _, tip)| tip.contains("v isn't moved"))
+        .expect("the successful pattern's join is on the let-else row");
+    let join = (f64::from(x), f64::from(y));
+    assert!(geometry.branch_segments("v")
+        .any(|(_, end, _)| common::geometry::near(end, join)), "the success arm reaches its join");
+    assert!(geometry.main_segments("v", "full_privilege")
+        .any(|(start, _)| common::geometry::near(start, join)), "the value leaves the join");
+
+    let svg = run_with_local_backend("known_bugs/1643_join_before_return").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // A borrow of x on the success edge still fails with E0382. The
+    // failure edge returns and drops x if it still owns its resource.
+    let dots = drawn_clauses(&svg, "x", "22");
+    let (x, y, _) = dots.iter().find(|(_, _, tip)| tip.contains("x isn't moved in any of the branches above"))
+        .expect("the maybe-moved owner's join is on the let-else row");
+    let join = (f64::from(*x), f64::from(*y));
+    assert!(geometry.branch_segments("x")
+        .any(|(_, end, _)| common::geometry::near(end, join)), "the success arm reaches its join");
+    assert!(geometry.main_segments("x", "full_privilege_uninit")
+        .any(|(start, _)| common::geometry::near(start, join)), "the restriction leaves the join");
+    let (_, tip) = column_line_at(&svg, "x", 22);
+    assert_review_title(&tip[0], &["x may have been moved out, so it can't be used here"],
+        &["x has no value yet", "x is the owner of the resource"]);
+    assert!(dots.iter().any(|(_, _, tip)| tip.contains("Rust tracks this with a runtime drop flag")),
+        "the failure edge still explains the conditional drop");
 }
 
 fn geometry_repros() -> Vec<String> {
@@ -42158,40 +42270,31 @@ fn a_reference_field_assigned_with_its_struct_keeps_its_line() {
     );
 }
 
-/// #1132 (`branch_mut_lend_move_1132`): a value mutably lent in one branch
-/// and moved in another has no column after the join, also once the
-/// borrow ends (main drew it as "the owner" again when the lending branch
-/// came first). When it is assigned again (`w = String::from("new")`, the
-/// branches the other way round) its column comes back from that row on;
-/// main drew nothing after the assignment. Also #1178: a value lent before
-/// the conditional and moved in a branch where that loan is dead.
+/// A possible move keeps a value unavailable after the join, including
+/// after the loan ends (#1132, #1178). A new assignment restores it.
 #[test]
 fn a_value_lent_in_one_branch_and_moved_in_another_stays_moved() {
-    let rv = run_with_local_backend("branch_mut_lend_move_1132");
-    let els = common::svg::rv_elements(&rv.timeline_panel_string());
-    let line_from = |var: &str, row: usize| els.iter()
-        .filter(|e| e.kind == "line" && e.var.as_deref() == Some(var))
-        .filter(|e| e.line.as_deref().and_then(|l| l.parse::<usize>().ok()).is_some_and(|l| l >= row))
-        .map(|e| e.id.clone())
-        .collect::<Vec<_>>();
-    // s: `if` lends it (L9), `else` moves it (L11), join on L13.
-    assert_eq!(line_from("s", 12), Vec::<String>::new(), "s has a column after the join");
-    // t: `match` arm 0 lends it, arm 1 moves it, join on L23.
-    assert_eq!(line_from("t", 22), Vec::<String>::new(), "t has a column after the join");
-    // w: maybe-moved after L35, assigned again on L36.
-    assert_eq!(line_from("w", 31), vec!["w@L36-37:line:full_privilege".to_string(),
-        "w@L37-38:line:full_privilege".to_string()]);
-    // #1178 (`branch_dead_loan_move_1178`): moved in the `if` after the
-    // loan of it died there; joins on L13 (s) and L24 (u).
-    let rv = run_with_local_backend("branch_dead_loan_move_1178");
-    let els = common::svg::rv_elements(&rv.timeline_panel_string());
-    let line_from = |var: &str, row: usize| els.iter()
-        .filter(|e| e.kind == "line" && e.var.as_deref() == Some(var))
-        .filter(|e| e.line.as_deref().and_then(|l| l.parse::<usize>().ok()).is_some_and(|l| l >= row))
-        .map(|e| e.id.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(line_from("s", 10), Vec::<String>::new(), "s has a column after the join");
-    assert_eq!(line_from("u", 21), Vec::<String>::new(), "u has a column after the join");
+    let later = run_with_local_backend("branch_mut_lend_move_1132").timeline_panel_string();
+    let earlier = run_with_local_backend("branch_dead_loan_move_1178").timeline_panel_string();
+    // A shared read at these boundaries fails with E0382, even after
+    // the last use of the reference that borrowed the value.
+    for (svg, column, row) in [
+        (&later, "s", 13), (&later, "t", 24), (&later, "w", 35),
+        (&earlier, "s", 14), (&earlier, "u", 24),
+    ] {
+        let (state, tips) = column_line_at(svg, column, row);
+        assert_eq!(state, "full_privilege_uninit", "{column} after row {row}");
+        for tip in tips {
+            assert_review_title(&tip, &["may have been moved out", "can't be used here"],
+                &["is the owner of the resource", "has no value yet"]);
+        }
+    }
+    // The assignment on row 36 runs whichever arm the conditional took.
+    let (state, tips) = column_line_at(&later, "w", 36);
+    assert_eq!(state, "full_privilege");
+    for tip in tips {
+        assert_review_title(&tip, &["w is the owner of the resource"], &["may have been moved out"]);
+    }
 }
 
 

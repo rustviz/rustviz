@@ -8469,25 +8469,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         // The arms' join connectors precede the merged state. A loan's
         // holder can still be initialized on one incoming edge only.
-        if !arm_edges.is_empty() {
-            if let Some(boundaries) = arm_boundaries.get_mut(&id) {
-                let mut by_arm = BTreeMap::<_, Vec<_>>::new();
-                for &pred in &incoming {
-                    let arms: BTreeSet<_> = arm_edges.iter().filter_map(|(arm, successor)|
-                        (arm.branch == id && doms.dominates(*successor, pred.block)).then_some(arm.index)).collect();
-                    if let Some(&arm) = arms.first().filter(|_| arms.len() == 1) {
-                        by_arm.entry(arm).or_default().push(pred);
-                    }
-                }
-                for (arm, entries) in by_arm {
-                    if let Some(bounds) = boundaries.get_mut(&arm).filter(|bounds| bounds.entry.is_some()) {
-                        let snapshot = state_at(&entries, true, false, None, None, Some(SegmentPoint::Edge { from: entries[0], to: at }));
-                        bounds.join_references_only = drop_holders_at_reassign.is_empty()
-                            && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
-                        bounds.join_runs = entries.iter().copied().all(edge_executes);
-                        bounds.join = Some(snapshot);
-                    }
-                }
+        let mut by_arm = BTreeMap::<_, Vec<_>>::new();
+        for &pred in if checked_only { &preds } else { &incoming } {
+            let arms: BTreeSet<_> = if checked_only {
+                // A join can be reached only on the borrow checker's CFG,
+                // for example by skipping a consuming call on a break.
+                // Keep that arm's state from its own incoming edge.
+                switches.iter().filter(|exit| exit.branch == Some(id)
+                    && doms.dominates(exit.edge.successor, pred.block))
+                    .filter_map(|exit| exit.arm).collect()
+            } else {
+                arm_edges.iter().filter_map(|(arm, successor)|
+                    (arm.branch == id && doms.dominates(*successor, pred.block)).then_some(arm.index)).collect()
+            };
+            if let Some(&arm) = arms.first().filter(|_| arms.len() == 1) {
+                by_arm.entry(arm).or_default().push(pred);
+            }
+        }
+        for (arm, entries) in by_arm {
+            let bounds = arm_boundaries.entry(id).or_default();
+            let bounds = if checked_only { Some(bounds.entry(arm).or_default()) }
+                else { bounds.get_mut(&arm).filter(|bounds| bounds.entry.is_some()) };
+            if let Some(bounds) = bounds {
+                let point = SegmentPoint::Edge { from: entries[0], to: at };
+                bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
+                bounds.join_runs = entries.iter().copied().all(edge_executes);
+                bounds.join_references_only = drop_holders_at_reassign.is_empty()
+                    && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
             }
         }
         let unshared = preds.len() == block_pred_count;

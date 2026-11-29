@@ -4238,13 +4238,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         if read.exact {
           self.transfer_sites.insert(*self.unique_id, read.site);
         }
-        if !staged {
-          if let [at] = invocations.as_slice() {
-            let point = crate::facts::schema::SegmentPoint::After(*at);
-            if facts.segment_points.contains_key(&point) {
-              self.row_layout.callable_receiver_returns.insert(*self.unique_id, point);
-            }
-          }
+        if let [at] = invocations.as_slice() {
+          self.note_call_borrow_return(*at, row);
         }
         // An unconditional FnMut receiver keeps the call dot's own wording;
         // a staged one (the call may never start) needs the conditional text.
@@ -6728,6 +6723,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let read = value_flow.and_then(|flow| {
       if in_macro { flow.read(arg.span) } else { flow.argument_read(arg.span, slots) }
     });
+    let borrowed_argument = read.as_ref().filter(|read| matches!(read.effect, OperandEffect::Borrow { .. }))
+      .and_then(|read| value_flow?.unique_argument(read, slots));
     let joined_argument = self.break_alt.as_ref().and_then(|_| {
       value_flow?.unique_argument(read.as_ref().filter(|r| r.exact)?, slots)
     });
@@ -6944,6 +6941,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         _ => from_ro,
       };
       let id = *self.unique_id;
+      if let Some((call, _)) = borrowed_argument {
+        self.note_call_borrow_return(call, line_num);
+      }
       if let Some((effect, at)) = reference_argument {
         use crate::facts::call_wording::{self, ReferenceArgument};
         self.row_layout.reference_arguments.insert(id, effect);
@@ -7002,6 +7002,22 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       }
     }
 
+  }
+
+  /// The paired release mark can use the call's single normal return
+  /// when both effects are drawn on the same source row.
+  fn note_call_borrow_return(&mut self, at: rustc_middle::mir::Location, row: usize) {
+    use crate::facts::schema::SegmentPoint;
+    use rustc_middle::mir::TerminatorKind;
+    let Some(facts) = self.body_facts else { return };
+    let Some(call) = facts.call_relationships.call(at) else { return };
+    let TerminatorKind::Call { target: Some(target), .. } = self.mir_body[at.block].terminator().kind else { return };
+    let point = SegmentPoint::After(at);
+    if call.can_return && call.row == row && facts.segment_points.contains_key(&point)
+      && self.mir_body.basic_blocks.predecessors()[target].as_slice() == [at.block]
+    {
+      self.row_layout.call_borrow_returns.insert(*self.unique_id, point);
+    }
   }
 
   /// The call transferred the reference already in this slot.

@@ -70,7 +70,7 @@ pub(crate) enum ReturnPart {
 enum Destination {
     Constructor(Location, usize),
     Argument(Location, usize, Option<usize>),
-    Binding(Local, Vec<ReturnPart>),
+    Binding(Local, Vec<ReturnPart>, Location),
     Return(Vec<ReturnPart>),
 }
 
@@ -259,14 +259,23 @@ impl ValueFlow {
 
     pub fn stored_result(&self, site: Site, local: Local) -> Option<&[ReturnPart]> {
         unique(self.result_destinations(site)?.iter().filter_map(|destination| match destination {
-            Destination::Binding(binding, path) if *binding == local => Some(path.as_slice()),
+            Destination::Binding(binding, path, _) if *binding == local => Some(path.as_slice()),
             _ => None,
         }))
     }
 
     pub fn direct_result_binding(&self, at: Location) -> Option<(Local, &[ReturnPart])> {
         unique(self.results.get(&at)?.iter().filter_map(|destination| match destination {
-            Destination::Binding(binding, path) => Some((*binding, path.as_slice())),
+            Destination::Binding(binding, path, _) => Some((*binding, path.as_slice())),
+            _ => None,
+        }))
+    }
+
+    /// A call may return into a temporary and only later install the
+    /// result in the pictured local. Follow the operand to that store.
+    pub fn whole_result_store(&self, site: Site, local: Local) -> Option<Location> {
+        unique(self.result_destinations(site)?.iter().filter_map(|destination| match destination {
+            Destination::Binding(binding, path, at) if *binding == local && path.is_empty() => Some(*at),
             _ => None,
         }))
     }
@@ -900,10 +909,7 @@ fn collect_blocks<'tcx>(
         };
         out.operands.calls.entry(span_at(at)).or_default().push(call);
         if let Some(next) = target {
-            use super::call_wording::{ReferenceArgument, mem_operation};
-            let bindings = call.callable_result || matches!(def.and_then(|def| mem_operation(tcx, def)),
-                Some(ReferenceArgument::Take | ReferenceArgument::Replace));
-            results.push((at, *next, *destination, bindings));
+            results.push((at, *next, *destination));
             // Rust's deref/index coercions can introduce a new temporary
             // reference. The borrow checker ties its lifetime to the
             // receiver's loan through these trait signatures.
@@ -1001,7 +1007,7 @@ fn collect_blocks<'tcx>(
             if !temporary(place) {
                 if bindings {
                     if let Some(path) = aggregate_path(body, place) {
-                        found.insert(Destination::Binding(place.local, path));
+                        found.insert(Destination::Binding(place.local, path, at));
                     }
                 }
                 continue;
@@ -1036,8 +1042,8 @@ fn collect_blocks<'tcx>(
         read.destinations = trace(read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), false);
         out.operands.reads.entry(span).or_default().push(read);
     }
-    for (at, next, place, bindings) in results {
-        out.results.insert(at, trace(at, Some(next), vec![Target::Store(place)], false, bindings));
+    for (at, next, place) in results {
+        out.results.insert(at, trace(at, Some(next), vec![Target::Store(place)], false, true));
     }
     for (span, at, next, place) in try_results {
         let destinations = trace(at, Some(next), vec![Target::Store(place)], false, true);
