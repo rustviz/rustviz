@@ -11604,7 +11604,7 @@ fn leg_table_pieces(
             };
             let stacked = rl.get(row + 1).is_some_and(Option::is_none);
             let cell = if stacked {
-                visualization_data.stacked_reference_end_input(rap, history, row).cloned()
+                visualization_data.reference_end_input(rap, history, row).cloned()
                     .or_else(|| segment_interval_cell(rap, visualization_data, row, history))
                     .or(one_line)
                     .or_else(|| (!on_arm || history.is_empty()).then(boundary).flatten())
@@ -12348,17 +12348,26 @@ fn render_timeline(
         }
         // A source snapshot can include cleanup before its display mark.
         // Carry the existing stroke to that mark using the cleanup input.
-        if owner && states.get(index + 1).is_some_and(|(_, _, state)| matches!(state, State::OutOfScope))
+        if (owner || rap.is_closure())
+            && states.get(index + 1).is_some_and(|(_, _, state)| matches!(state, State::OutOfScope))
             && pieces.last().is_some_and(|piece| piece.1 == *seg_end && !piece.5 && seg_drawn(rap, &piece.2))
         {
-            if let Some((point, cell)) = visualization_data.scope_mark_input(rap, history, *seg_end) {
+            if let Some((end, point, cell)) = visualization_data.scope_mark_input(rap, history, *seg_end)
+                .filter(|(end, _, _)| states[index + 1].1 >= *end)
+            {
                 let layout = display_cell(cell);
-                if let Some((state, title)) = owner_segment(rap, visualization_data, *seg_end, &layout, true, Some(point), false) {
+                let piece = if owner {
+                    owner_segment(rap, visualization_data, *seg_end, &layout, true, Some(point), false)
+                } else {
+                    let title = timeline_segment_title(&layout, rap, visualization_data, Some(*seg_end));
+                    Some((layout, title))
+                };
+                if let Some((state, title)) = piece {
                     let last = pieces.last_mut().unwrap();
                     if last.2 == state && last.3 == title {
-                        last.1 += 1;
+                        last.1 = end;
                     } else {
-                        pieces.push((*seg_end, *seg_end + 1, state, title, None, false));
+                        pieces.push((*seg_end, end, state, title, None, false));
                     }
                 }
             }
@@ -12421,7 +12430,7 @@ fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, ro
         if let Some(cell) = reference_result_input(rap, vd, row, history) {
             return Some(cell.clone());
         }
-        let cell = vd.stacked_reference_end_input(rap, history, row).cloned()
+        let cell = vd.reference_end_input(rap, history, row).cloned()
             .or_else(|| segment_interval_cell(rap, vd, row, history));
         let receipt = || {
             // This row can include the input of another stacked effect.
@@ -12448,6 +12457,7 @@ fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, ro
         let function = *vd.fn_source_lines.get(rap.hash())?;
         let src = rv_attrs::line_of(row, &vd.row_lines)?;
         vd.state_table.segment_cell(function, rap.name(), src)
+            .or_else(|| vd.reference_end_input(rap, history, row).cloned())
     }
 }
 

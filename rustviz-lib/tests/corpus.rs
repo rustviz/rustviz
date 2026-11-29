@@ -23681,30 +23681,30 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "loop_break_join_1296",
-        // #1296: every branch of the conditional leaves (`break`, `continue`),
-        // and the columns go on after the loop through the `break`s: from a
-        // dot where the conditional ends, not from mid-air. (Main drew no dot
-        // there, so these fail on it; where the lines start is pinned by
-        // `branch_columns_start_and_stop_at_their_marks`.) `j` is dropped by
-        // the `continue` branch, so it goes on from the one `break j`.
+        // The break moves the loop-local j into the result. The continue
+        // executes j's destructor. The outer a survives either break.
         must_contain: &[
-            "No branch above reaches this point: j goes on after the loop from the branch that breaks out of it",
+            "j's resource is moved to the caller",
+            "j goes out of scope. Its resource is dropped.",
             "No branch above reaches this point: a goes on after the loop from the branches that break out of it",
         ],
         must_not_contain: &[
-            "j goes on after the loop from the branches that break out of it",
+            "j goes on after the loop",
         ],
     },
     TooltipExpect {
         name: "loop_break_several_locals",
-        // #1296: `if c { break k; } else { break j; }`: k goes on after the
-        // loop only from `break k` (the other branch drops it, #410).
+        // Both exits move one loop-local into r and drop the other as
+        // its scope ends. The bindings themselves end on either exit.
         must_contain: &[
-            "Both branches break out of the loop. No branch above reaches this point. k goes on after the loop from the if branch",
-            "Both branches break out of the loop. No branch above reaches this point. j goes on after the loop from the else branch",
+            "k's resource is moved to r if the loop ended with break k",
+            "j's resource is moved to r if the loop ended with break j",
+            "k goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
+            "j goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
         ],
         must_not_contain: &[
-            "k goes on after the loop from the branches that break out of it",
+            "k goes on after the loop",
+            "j goes on after the loop",
         ],
     },
     TooltipExpect {
@@ -50197,7 +50197,13 @@ fn approximation_guard_note_follows_the_reachable_call() {
     // NLL MIR has a FalseEdge to the first borrow. Only as_ptr runs
     // on L15. The second borrow is reached after the branch rejoins.
     assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].0.starts_with("cell@L16:dot:static_lend"), "{notes:?}");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let mark = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(&notes[0].0)).unwrap();
+    assert_eq!(mark.attribute("data-rv-var"), Some("cell"));
+    assert_eq!(mark.attribute("data-rv-line"), Some("16"));
+    assert!(mark.attribute("data-rv-event").is_some_and(|events|
+        events.split_whitespace().any(|event| event == "static_lend")), "{notes:?}");
+    assert_review_title(&notes[0].1, &["borrow borrows cell immutably"], &["as_ptr borrows"]);
 }
 
 #[test]
@@ -51538,6 +51544,23 @@ fn issue_1966_reference_reaches_cleanup_across_stacked_rows() {
 }
 
 #[test]
+fn issue_1966_nested_join_crosses_inserted_arm_rows() {
+    let svg = run_with_local_backend("branch_holder_1435").timeline_panel_string();
+    let marks = rv_elements(&svg, "n@L69:dot:branch_join");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["n is bound to a value"], &["no value"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // Both nested arms install the Option before jumping to their
+    // common successor. The enclosing arm carries it past that join.
+    for offset in [15.0, 45.0] {
+        assert!(drawing.branch_segments("n").any(|(start, end, _)| {
+            start.0 == *x && end.0 == *x && start.1 <= y + offset && y + offset <= end.1
+        }), "no enclosing arm stroke at {x}, {}", y + offset);
+    }
+}
+
+#[test]
 fn issue_1966_stacked_reference_receipt_explains_the_value_it_installs() {
     let svg = run_with_local_backend("arm_local_ref_caller_end_1502").timeline_panel_string();
     // Both pattern stores initialize a shared reference before the
@@ -51589,6 +51612,32 @@ fn issue_1966_copy_value_reaches_its_storage_end() {
     // Formatting passes a shared reference to y. On the normal return
     // y remains initialized until StorageDead on the loop backedge.
     assert!(common::geometry::parse(&doc).main_segments("y", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, (*x, *y))));
+}
+
+#[test]
+fn issue_1966_closure_reaches_its_storage_end_across_inserted_rows() {
+    let svg = run_with_local_backend("one_line_move_closure_bindings_1536").timeline_panel_string();
+    let marks = rv_elements(&svg, "f@L23:dot:owner_go_out_of_scope");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["f goes out of scope"], &["its resource is dropped"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The Copy capture initializes the closure once. StorageDead ends
+    // that same binding without a destructor for the captured integer.
+    assert!(common::geometry::parse(&doc).main_segments("f", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, (*x, *y))));
+}
+
+#[test]
+fn issue_1966_loop_reference_reaches_its_release_mark() {
+    let svg = run_with_local_backend("while_let_binding_kinds").timeline_panel_string();
+    let marks = rv_elements(&svg, "a@L13:dot:static_die+ref_go_out_of_scope");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["a's immutable borrow ends", "a goes out of scope"], &["is dropped"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The Some arm initializes a before show(a). A shared read still
+    // compiles immediately before the break that cleans up its slot.
+    assert!(common::geometry::parse(&doc).main_segments("a", "partial_privilege")
         .any(|(_, end)| common::geometry::near(end, (*x, *y))));
 }
 

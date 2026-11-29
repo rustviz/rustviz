@@ -4888,14 +4888,18 @@ impl VisualizationData {
     /// snapshot can already be past the destructor or storage end.
     pub(crate) fn scope_mark_input(&self, rap: &ResourceAccessPoint,
         history: &[(usize, Event)], row: usize,
-    ) -> Option<(SegmentPoint, &Cell)> {
+    ) -> Option<(usize, SegmentPoint, &Cell)> {
         if history.iter().any(|(at, _)| *at == row) {
             return None;
         }
         let local = rap.scope_local()?;
+        let end_row = history.iter().filter_map(|(at, _)| (*at > row).then_some(*at)).min()?;
+        if end_row > row + 1 && self.row_lines.get(row + 1..end_row)?.iter().any(Option::is_some) {
+            return None;
+        }
         let mut ends = history.iter().filter_map(|(at, event)| match event {
             Event::OwnerGoOutOfScope { ro, id, early: None, .. }
-                if *at == row + 1 && ro.scope_local() == Some(local) => self.row_layout.scope_ends.get(id),
+                if *at == end_row && ro.scope_local() == Some(local) => self.row_layout.scope_ends.get(id),
             _ => None,
         });
         let end = ends.next()?;
@@ -4903,21 +4907,20 @@ impl VisualizationData {
         let point = end.display_input()?;
         let function = *self.fn_source_lines.get(rap.hash())?;
         let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
-        (cell.local == Some(local) && cell.init == Init::Own).then_some((point, cell))
+        (cell.local == Some(local) && cell.init == Init::Own).then_some((end_row, point, cell))
     }
 
-    /// Use the matched release's input on the inserted interval leading
+    /// Use the matched release's input on the display interval leading
     /// into the release. The source row's snapshot can already be past it.
-    pub(crate) fn stacked_reference_end_input(&self, rap: &ResourceAccessPoint,
+    pub(crate) fn reference_end_input(&self, rap: &ResourceAccessPoint,
         history: &[(usize, Event)], row: usize,
     ) -> Option<&Cell> {
-        if !rap.is_ref() || self.row_lines.get(row + 1) != Some(&None)
-            || history.iter().any(|(at, _)| *at == row)
-        {
+        if !rap.is_ref() || history.iter().any(|(at, _)| *at == row) {
             return None;
         }
         let end = history.iter().filter_map(|(at, _)| (*at > row).then_some(*at)).min()?;
-        if self.row_lines.get(row + 1..=end)?.iter().any(Option::is_some) { return None; }
+        let stacked = self.row_lines.get(row + 1..=end)?.iter().all(Option::is_none);
+        if end != row + 1 && !stacked { return None; }
         let marks = || history.iter().filter(|(at, _)| *at == end).map(|(_, event)| event);
         let release_local = |event: &Event| {
             if !matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. }) { return None; }
@@ -4947,7 +4950,7 @@ impl VisualizationData {
         let initialized = |(_, point)| self.state_table.segment_point_cell(function, rap.name(), point)
             .filter(|cell| cell.local == Some(local) && cell.init == Init::Own && cell.reference_type.is_some()
                 && (end == row + 1 || cell.lent.is_empty()));
-        release.and_then(initialized).or_else(|| scope().and_then(initialized))
+        release.and_then(initialized).or_else(|| stacked.then(scope).flatten().and_then(initialized))
     }
 
     /// An arm's display rows can outnumber the source rows that carry
@@ -4977,6 +4980,24 @@ impl VisualizationData {
                 .filter(|cell| cell.init != Init::Unassigned || table.arm_boundary_cell(function, column, arm, false)
                     .is_some_and(|entry| entry.local.is_some() && entry.local == cell.local && entry.init == Init::Unassigned))
         })
+    }
+
+    /// An inserted row after a nested join can still belong to the
+    /// enclosing arm. The join supplies the state until another mark on
+    /// that path or the next numbered row.
+    fn stacked_join_cell<'a>(&self, row: usize, history: &'a [(usize, Event)]) -> Option<&'a Cell> {
+        let line = |row| crate::svg_generator::svg_frontend::rv_attrs::line_of(row, &self.row_lines);
+        let source = line(row)?;
+        let (_, join) = history.iter().filter_map(|(at, event)| {
+            let (anchor, join) = match event {
+                Event::Branch { merge_point, join, .. } if *merge_point < row => (*merge_point, join.as_deref()),
+                Event::Branch { split_point, .. } => (*split_point, None),
+                _ => (*at, None),
+            };
+            (anchor <= row && line(anchor) == Some(source)).then_some((anchor, join))
+        }).max_by_key(|(anchor, _)| *anchor)?;
+        let cell = &join?.cell;
+        matches!(cell.init, Init::Own | Init::Partly).then_some(cell)
     }
 
     pub(crate) fn shifted_projected_point<'a>(
@@ -5196,8 +5217,28 @@ impl VisualizationData {
                     {
                         return None;
                     }
-                    self.stacked_reference_end_input(rap, history, row).map(display_cell)
-                }).or_else(|| row_state(row)).unwrap_or(State::OutOfScope)
+                    if self.row_lines.get(row + 1) != Some(&None) && row_state(row).is_some() {
+                        return None;
+                    }
+                    self.reference_end_input(rap, history, row).map(display_cell)
+                }).or_else(|| row_state(row)).or_else(|| {
+                    // The following displayed interval anchors the far
+                    // side of this gap. Reference legs handle their
+                    // borrow-end continuations separately.
+                    let next = row + 1;
+                    if rap.is_ref() || self.row_lines.get(row) != Some(&None) || next >= bottom
+                        || forks.iter().any(|&(split, merge)| split <= next && next < merge)
+                        || !marks.get(&next).cloned().or_else(|| row_state(next)).is_some_and(|state|
+                            !matches!(state, State::OutOfScope | State::ResourceMoved { .. }))
+                    {
+                        return None;
+                    }
+                    let state = display_cell(self.stacked_join_cell(row, history)?);
+                    Some(match arm {
+                        Some((_, (first, last))) if !(first..last).contains(&row) => branch_state_converter(&state),
+                        _ => state,
+                    })
+                }).unwrap_or(State::OutOfScope)
             };
             spans.push((row, (row + 1).min(bottom), state));
         }
