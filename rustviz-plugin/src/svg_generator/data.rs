@@ -140,6 +140,8 @@ pub enum PlaceWrite {
     AssignCopy,
     /// `*r = e` with an owned value over an old value that needs drop.
     AssignDropsOld,
+    /// The old value's drop glue depends on its concrete type.
+    AssignDropsOldIfNeeded,
     /// `*r = e` with an owned value over an old value with nothing to drop.
     AssignOwned,
     /// `*b = e` on a Box whose old contents (which need drop) were
@@ -150,6 +152,8 @@ pub enum PlaceWrite {
     /// moved out on some paths only (#928): a runtime drop flag decides
     /// whether they are dropped. `by_cond`: see `moved_above`.
     AssignMaybeMoved { by_cond: bool, flag: bool },
+    /// An assignment through a union's MIR field projection.
+    UnionField { copy: bool },
 }
 
 impl PlaceWrite {
@@ -500,11 +504,9 @@ pub struct MutRef {         // let (mut) r1 = &mut a;
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,
-    /// True iff the referent type is Copy (`&mut i32`): the reference's
-    /// own tooltips then say "value" rather than "resource", like the
-    /// Copy column it borrows from (#312). Decided by the type, so it
-    /// holds whichever lender the reference is (re)assigned from.
-    pub pointee_copy: bool,
+    /// Whether the reference's referent is called a "value" in tooltips
+    /// (#312, #484). The classification follows the referent's type.
+    pub pointee_value: bool,
     /// Hash of the parent struct when this ref is a struct field
     /// (e.g. `Excerpt { p: &mut x }` makes p a MutRef whose
     /// member_of is Excerpt's hash). None for free-standing refs.
@@ -520,8 +522,8 @@ pub struct StaticRef {                // let (mut) r1 = & a;
     pub name: String,
     pub hash: u64,
     pub is_mut: bool,
-    /// Same as MutRef::pointee_copy (`&i32`; #312).
-    pub pointee_copy: bool,
+    /// Same as MutRef::pointee_value.
+    pub pointee_value: bool,
     /// Same as MutRef::member_of — set when this ref is a struct
     /// field. Lets the layout pass include it in the parent's
     /// bounding box.
@@ -717,7 +719,7 @@ const ALT_ITEM_SEP: char = '\u{1e}';
 /// `split_alternatives` reads it back; only the dot's tooltip uses them.
 pub fn place_with_alternatives(place: &str, ptr: &str, holders: &[ResourceAccessPoint]) -> String {
     let alts: Vec<String> = holders.iter().map(|h| {
-        let (is_ref, value) = if h.is_ref() { (true, h.points_to_copy()) } else { (false, h.holds_value()) };
+        let (is_ref, value) = if h.is_ref() { (true, h.points_to_value()) } else { (false, h.holds_value()) };
         format!("{}{}{}", if is_ref { 'r' } else { 'o' }, if value { 'v' } else { 'r' }, h.name())
     }).collect();
     format!("{place}{ALT_SEP}{ptr}{ALT_SEP}{}", alts.join(&ALT_ITEM_SEP.to_string()))
@@ -753,7 +755,7 @@ fn with_alternatives(msg: String, r: &ResourceAccessPoint, place: &str, write: &
     match write {
         PlaceWrite::Update | PlaceWrite::UpdateValue =>
             hover_messages::event_dot_write_element_one_of(r.name(), &place.to_owned(), r.is_ref(), element_update_holds_value(r, place, write), &ptr, &alts),
-        _ => hover_messages::event_dot_write_one_of(msg, r.name(), r.is_ref(), if r.is_ref() { r.points_to_copy() } else { r.holds_value() }, &ptr, &alts),
+        _ => hover_messages::event_dot_write_one_of(msg, r.name(), r.is_ref(), if r.is_ref() { r.points_to_value() } else { r.holds_value() }, &ptr, &alts),
     }
 }
 
@@ -769,7 +771,7 @@ fn element_update_holds_value(r: &ResourceAccessPoint, place: &str, write: &Plac
     if place.starts_with('*') {
         matches!(write, PlaceWrite::UpdateValue)
     } else if r.is_ref() {
-        r.points_to_copy()
+        r.points_to_value()
     } else {
         r.holds_value()
     }
@@ -1257,11 +1259,10 @@ impl ResourceAccessPoint {
                      | ResourceAccessPoint::Struct(Struct { is_manually_drop: true, .. }))
     }
 
-    /// True iff this is a reference whose referent type is Copy
-    /// (`&i32`, `&mut bool`): what it points to is a "value" (#312).
-    pub fn points_to_copy(&self) -> bool {
-        matches!(self, ResourceAccessPoint::MutRef(MutRef { pointee_copy: true, .. })
-                     | ResourceAccessPoint::StaticRef(StaticRef { pointee_copy: true, .. }))
+    /// Whether this is a reference whose referent is called a value.
+    pub fn points_to_value(&self) -> bool {
+        matches!(self, ResourceAccessPoint::MutRef(MutRef { pointee_value: true, .. })
+                     | ResourceAccessPoint::StaticRef(StaticRef { pointee_value: true, .. }))
     }
 
     /// True iff this is an owner (or struct / field) whose type isn't
@@ -1593,7 +1594,7 @@ impl DeepPlace {
 pub struct CapturedFate {
     pub name: String,
     pub outcomes: std::collections::BTreeSet<crate::facts::call_relationships::CaptureFate>,
-    pub needs_drop: bool,
+    pub(crate) drop_glue: crate::facts::drop_wording::DropGlue,
     pub borrowed: bool,
 }
 
@@ -2433,6 +2434,8 @@ pub enum ExternalEvent {
         flag: bool,
         // This assignment appears in the checked CFG but cannot execute.
         skipped: bool,
+        // The overwritten value may need drop, depending on its concrete type.
+        conditional_type: bool,
     },
     // `ManuallyDrop::drop(&mut md)`: the value inside `md` is dropped
     // by hand. `md` itself stays in scope but must not be used again.
@@ -3131,7 +3134,7 @@ pub enum Event {
     // FullPrivilege. `maybe_moved`: see ExternalEvent::OwnerDropAtReassign.
     // `maybe_init`: see ExternalEvent::OwnerDropAtReassign.
     // `payload`, `loop_head`: see ExternalEvent::OwnerDropAtReassign.
-    OwnerDropAtReassign { maybe_moved: bool, by_cond: bool, loop_head: bool, parts: Option<ReassignParts>, maybe_init: Option<InitBy>, payload: bool, contents_gone: bool, flag: bool, skipped: bool },
+    OwnerDropAtReassign { maybe_moved: bool, by_cond: bool, loop_head: bool, parts: Option<ReassignParts>, maybe_init: Option<InitBy>, payload: bool, contents_gone: bool, flag: bool, skipped: bool, conditional_type: bool },
     // `ManuallyDrop::drop(&mut md)`: the value inside is dropped by
     // hand. The owner is left in a moved-out-like state.
     ManuallyDropByHand,
@@ -3338,15 +3341,13 @@ pub(crate) fn holder_lender_kind(rty: &ResourceTy) -> hover_messages::HolderLend
     }
 }
 
-// Whether `rty` is an owner (`i32`, a Copy struct or field, or a non-Copy
-// one with nothing to drop), whose tooltips say "value" rather than
-// "resource" (#274, #484). A `*r`
-// place isn't: what it holds belongs to r's lender.
-pub(crate) fn holds_copy_value(rty: &ResourceTy) -> bool {
+// Whether the borrowed place is called a value, including when the
+// borrow is of the referent of a reference (#312, #484).
+pub(crate) fn borrowed_place_holds_value(rty: &ResourceTy) -> bool {
     lender_holds_value(rty)
         // A borrow from / returned to a reference r (or `*r`) is of
-        // what r points to (#313), a value if that's Copy (#312).
-        || matches!(rty, ResourceTy::Value(r) | ResourceTy::Deref(r) if r.points_to_copy())
+        // what r points to (#313).
+        || matches!(rty, ResourceTy::Value(r) | ResourceTy::Deref(r) if r.points_to_value())
 }
 
 // Whether the lender `rty` of a borrow holds a "value" (#274, #484): an
@@ -3374,16 +3375,16 @@ pub(crate) fn lender_holds_value(rty: &ResourceTy) -> bool {
 // nothing to drop there although the loan's lender does, so #1233's
 // pointee rule in `borrow_holds_value` doesn't apply.
 fn loan_holds_value(from: &ResourceTy, borrower: &ResourceTy) -> bool {
-    holds_copy_value(from) || (matches!(from, ResourceTy::Anonymous) && borrow_holds_value(from, borrower))
+    borrowed_place_holds_value(from) || (matches!(from, ResourceTy::Anonymous) && borrow_holds_value(from, borrower))
 }
 
 fn borrow_holds_value(from: &ResourceTy, borrower: &ResourceTy) -> bool {
-    holds_copy_value(from)
-        || matches!(borrower, ResourceTy::Value(r) if r.points_to_copy())
+    borrowed_place_holds_value(from)
+        || matches!(borrower, ResourceTy::Value(r) if r.points_to_value())
         || (matches!(from, ResourceTy::Anonymous)
             // A `static` set to `&[3, 4]` borrows a promoted constant,
             // which can't need drop (#1162).
-            && borrower.extract_rap().is_some_and(|r| r.points_to_copy() || r.is_static()))
+            && borrower.extract_rap().is_some_and(|r| r.points_to_value() || r.is_static()))
 }
 
 // The lender of a borrow, when it is a reference r: the borrow is then
@@ -4294,11 +4295,11 @@ impl Event {
             Event::StaticLend{ to: ResourceTy::Anonymous, is, ..} => {
                 let omit_read_only = is.extract_rap()
                     .map_or(true, |r| (r.is_ref() && !r.is_mutref()) || r.may_have_interior_mut());
-                let through_ref = ref_lender(is).map(|r| r.points_to_copy());
+                let through_ref = ref_lender(is).map(|r| r.points_to_value());
                 hover_messages::event_dot_lend_to_undrawn_place(&self.deref_name(my_name), false, omit_read_only, through_ref, is.extract_rap().map_or(false, |r| r.holds_value()))
             }
             Event::MutableLend{ to: ResourceTy::Anonymous, is, ..} => {
-                let through_ref = ref_lender(is).map(|r| r.points_to_copy());
+                let through_ref = ref_lender(is).map(|r| r.points_to_value());
                 hover_messages::event_dot_lend_to_undrawn_place(&self.deref_name(my_name), true, false, through_ref, is.extract_rap().map_or(false, |r| r.holds_value()))
             }
             // arrow going out
@@ -4332,12 +4333,12 @@ impl Event {
             }
             // `v[0]` returned: a copy of the element (#1052).
             Event::Duplicate{ to: ResourceTy::Caller, is: ResourceTy::Index(r, place, _), .. } => {
-                hover_messages::event_dot_copy_element_to_caller(r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_copy() } else { r.holds_value() })
+                hover_messages::event_dot_copy_element_to_caller(r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_value() } else { r.holds_value() })
             }
             // `let first = v[0];`: one element is copied out of the
             // resource v owns (or points to); v keeps all of it.
             Event::Duplicate{ is: ResourceTy::Index(r, place, _), .. } => {
-                hover_messages::event_dot_copy_out_of_element(r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_copy() } else { r.holds_value() })
+                hover_messages::event_dot_copy_out_of_element(r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_value() } else { r.holds_value() })
             }
             // `&self.s` returned: a reborrow through `self` (#784).
             Event::Duplicate { to, is: ResourceTy::DerefField(_, place, _, _), .. } if !matches!(to, ResourceTy::Caller) && place.starts_with("**") =>
@@ -4358,7 +4359,7 @@ impl Event {
                     ResourceTy::Caller => "the caller".to_owned(),
                     _ => to.name(),
                 };
-                hover_messages::event_dot_copy_through_deref_field(r.name(), place, &target, r.points_to_copy())
+                hover_messages::event_dot_copy_through_deref_field(r.name(), place, &target, r.points_to_value())
             }
             Event::Move{ loop_head: LoopHead::Collection | LoopHead::CollectionCopy | LoopHead::Part { .. }, ..} => {
                 hover_messages::event_dot_move_into_loop_iterator(&self.deref_name(my_name))
@@ -4378,7 +4379,7 @@ impl Event {
                         hover_messages::event_dot_copy_ref_to_caller(&self.deref_name(my_name)),
                     ResourceTy::Caller => hover_messages::event_dot_copy_to_caller(&self.deref_name(my_name)),
                     _ if !to.is_closure() && matches!(is, ResourceTy::Value(ResourceAccessPoint::StaticRef(_))) =>
-                        hover_messages::event_dot_ref_copied(my_name, is.extract_rap().map_or(false, |r| r.points_to_copy())),
+                        hover_messages::event_dot_ref_copied(my_name, is.extract_rap().map_or(false, |r| r.points_to_value())),
                     // `if let Some(x) = opt`: only the value inside opt is
                     // copied (#866).
                     _ if *of == CopyOf::Inside => hover_messages::event_dot_copy_inside_to(&self.deref_name(my_name)),
@@ -4402,10 +4403,10 @@ impl Event {
             // Moving a `&mut` moves the reference, not its referent; so
             // does moving a struct with a `&T` field (#637).
             Event::Move{ to, is: ResourceTy::Value(ResourceAccessPoint::MutRef(r)), ..} if !to.is_closure() => {
-                hover_messages::event_dot_ref_moved(my_name, matches!(to, ResourceTy::Caller), r.pointee_copy, true)
+                hover_messages::event_dot_ref_moved(my_name, matches!(to, ResourceTy::Caller), r.pointee_value, true)
             }
             Event::Move{ to, is: ResourceTy::Value(ResourceAccessPoint::StaticRef(r)), ..} if !to.is_closure() => {
-                hover_messages::event_dot_ref_moved(my_name, matches!(to, ResourceTy::Caller), r.pointee_copy, false)
+                hover_messages::event_dot_ref_moved(my_name, matches!(to, ResourceTy::Caller), r.pointee_value, false)
             }
             Event::Move{ is: ResourceTy::Index(_, place, write), ..} if place.starts_with('*') => {
                 hover_messages::event_dot_move_through_element(place, !matches!(write, PlaceWrite::AssignDropsOld))
@@ -4497,7 +4498,7 @@ impl Event {
                         return hover_messages::event_dot_static_lend_ref_var(r.name(), &target_name);
                     }
                     if let Some(r) = ref_lender(is) {
-                        return hover_messages::event_dot_lend_through_ref(r.name(), &target_name, false, r.is_mutref(), r.points_to_copy());
+                        return hover_messages::event_dot_lend_through_ref(r.name(), &target_name, false, r.is_mutref(), r.points_to_value());
                     }
                     hover_messages::event_dot_static_lend(&self.deref_name(my_name), &target_name, omit_read_only, holds_value)
                 }
@@ -4517,7 +4518,7 @@ impl Event {
                 } else if let (true, Some(r)) = (*of_ref_var, ref_lender(is)) {
                     hover_messages::event_dot_mut_lend_ref_var(r.name(), &target_name)
                 } else if let Some(r) = ref_lender(is) {
-                    hover_messages::event_dot_lend_through_ref(r.name(), &target_name, true, r.is_mutref(), r.points_to_copy())
+                    hover_messages::event_dot_lend_through_ref(r.name(), &target_name, true, r.is_mutref(), r.points_to_value())
                 } else {
                     hover_messages::event_dot_mut_lend(&self.deref_name(my_name), &target_name, holds_value)
                 }
@@ -4598,19 +4599,21 @@ impl Event {
                         // `r.n = 2` through a reference to a local struct (#854):
                         // drawn on the field's own column `s.n`, the place
                         // written through is `r.n`.
-                        PlaceWrite::AssignCopy | PlaceWrite::AssignOwned | PlaceWrite::AssignDropsOld
+                        PlaceWrite::AssignCopy | PlaceWrite::AssignOwned | PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded
                         | PlaceWrite::AssignOverMoved | PlaceWrite::AssignMaybeMoved { .. }
                             if r.name().contains('.') && !place.starts_with('*') && !place.starts_with(r.name().as_str()) =>
                             hover_messages::event_dot_assign_through(r.name(), place),
                         PlaceWrite::AssignCopy => place_assign_copy_message(place, from),
-                        PlaceWrite::AssignDropsOld => hover_messages::event_dot_replace_at_place(place),
+                        PlaceWrite::AssignDropsOld => hover_messages::event_dot_replace_at_place(place, false),
+                        PlaceWrite::AssignDropsOldIfNeeded => hover_messages::event_dot_replace_at_place(place, true),
                         PlaceWrite::AssignMaybeMoved { by_cond, flag: true } =>
                             hover_messages::event_dot_owner_drop_at_reassign_maybe_moved(place, "", *by_cond),
                         PlaceWrite::AssignMaybeMoved { flag: false, .. } =>
                             hover_messages::event_dot_owner_drop_at_reassign_if_initialized(place, ""),
                         // The old element has nothing to drop (that's what makes
                         // it AssignOwned): a plain assignment (#484).
-                        PlaceWrite::AssignOwned | PlaceWrite::AssignOverMoved => hover_messages::event_dot_copyable_assign(place),
+                        PlaceWrite::AssignOwned | PlaceWrite::AssignOverMoved | PlaceWrite::UnionField { .. } =>
+                            hover_messages::event_dot_copyable_assign(place),
                         PlaceWrite::Update | PlaceWrite::UpdateValue => hover_messages::event_dot_write_element(r.name(), place, r.is_ref(), element_update_holds_value(r, place, write)),
                     };
                     with_alternatives(msg, r, place, write, alts)
@@ -4641,8 +4644,9 @@ impl Event {
                     };
                     match write {
                         PlaceWrite::AssignCopy => place_assign_copy_message(&self.deref_name(my_name), from),
-                        PlaceWrite::AssignDropsOld =>
-                            hover_messages::event_dot_replace_at_place(&self.deref_name(my_name)),
+                        PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded =>
+                            hover_messages::event_dot_replace_at_place(&self.deref_name(my_name),
+                                matches!(write, PlaceWrite::AssignDropsOldIfNeeded)),
                         // `*b = v` after b's contents were moved out
                         // (#928), on every path or some only.
                         PlaceWrite::AssignOverMoved =>
@@ -4651,10 +4655,11 @@ impl Event {
                             hover_messages::event_dot_box_contents_write_after_move(&self.deref_name(my_name), r.holds_phrase(), Some((by_cond, flag))),
                         // The old value has nothing to drop (that's what
                         // makes it AssignOwned): a plain assignment (#484).
-                        PlaceWrite::AssignOwned => hover_messages::event_dot_copyable_assign(&self.deref_name(my_name)),
+                        PlaceWrite::AssignOwned | PlaceWrite::UnionField { .. } =>
+                            hover_messages::event_dot_copyable_assign(&self.deref_name(my_name)),
                         PlaceWrite::Update | PlaceWrite::UpdateValue if matches!(is, ResourceTy::DerefField(_, place, ..) if place.starts_with("**")) =>
                             format!("the value at {} is modified", hover_messages::styled_name_html(&self.deref_name(my_name))),
-                        PlaceWrite::Update | PlaceWrite::UpdateValue => hover_messages::event_dot_write_through_deref(r.name(), &self.deref_name(my_name), r.points_to_copy()),
+                        PlaceWrite::Update | PlaceWrite::UpdateValue => hover_messages::event_dot_write_through_deref(r.name(), &self.deref_name(my_name), r.points_to_value()),
                     }
                 } else if let Some(call) = rc_call_of(from) {
                     // `let b = Rc::clone(&a);`, `a.clone()`,
@@ -4718,7 +4723,7 @@ impl Event {
                     // `let r = &String::from("a");`: say why this
                     // temporary has a column until the end of the
                     // block (#400).
-                    hover_messages::event_dot_temporary_acquire(&self.deref_name(my_name))
+                    hover_messages::event_dot_temporary_acquire(&self.deref_name(my_name), is_plain(is))
                 } else if let Some(f) = from.callable_result() {
                     let name = hover_messages::styled_name_html(&self.deref_name(my_name));
                     let owns = is.extract_rap().is_some_and(|r| !r.is_ref() && !r.is_copy_owner());
@@ -4769,7 +4774,7 @@ impl Event {
                     // `*r += y` / `r.f += y`: an in-place update; the arrow
                     // shows the copy. `*r` is a Copy value here; `r.f`
                     // is part of what r points to.
-                    _ => hover_messages::event_dot_write_through_deref(r.name(), &deref, matches!(is, ResourceTy::Deref(_)) || r.points_to_copy()),
+                    _ => hover_messages::event_dot_write_through_deref(r.name(), &deref, matches!(is, ResourceTy::Deref(_)) || r.points_to_value()),
                 }
             }
             // `let m = MAX;`: a copy of the constant (#690).
@@ -4844,7 +4849,7 @@ impl Event {
                     hover_messages::event_dot_holder_borrow_caller(&self.deref_name(my_name))
                 } else if is.holds_borrow() {
                     // `refs.push(&mut m)` stores a borrow of m itself (#973).
-                    hover_messages::event_dot_holder_borrow(&self.deref_name(my_name), &from.name(), true, if *of_ref_var { hover_messages::HolderLender::Own } else { holder_lender_kind(from) }, *of_ref_var || holds_copy_value(from), may_be_none, holds_copy_value(is))
+                    hover_messages::event_dot_holder_borrow(&self.deref_name(my_name), &from.name(), true, if *of_ref_var { hover_messages::HolderLender::Own } else { holder_lender_kind(from) }, *of_ref_var || borrowed_place_holds_value(from), may_be_none, borrowed_place_holds_value(is))
                 } else if matches!(is, ResourceTy::Value(r) if r.is_ref() && !r.is_mutref()) {
                     hover_messages::event_dot_mut_borrow_by_shared_ref(&self.deref_name(my_name), *of_ref_var || loan_holds_value(from, is))
                 } else {
@@ -4857,7 +4862,7 @@ impl Event {
                     hover_messages::event_dot_closure_capture_static_borrow(&self.deref_name(my_name), &from.name())
                 } else if is.holds_borrow() {
                     // `refs.push(&x)` stores a borrow of x itself (#973).
-                    hover_messages::event_dot_holder_borrow(&self.deref_name(my_name), &from.name(), false, if *of_ref_var { hover_messages::HolderLender::Own } else { holder_lender_kind(from) }, *of_ref_var || holds_copy_value(from), may_be_none, holds_copy_value(is))
+                    hover_messages::event_dot_holder_borrow(&self.deref_name(my_name), &from.name(), false, if *of_ref_var { hover_messages::HolderLender::Own } else { holder_lender_kind(from) }, *of_ref_var || borrowed_place_holds_value(from), may_be_none, borrowed_place_holds_value(is))
                 } else if matches!(is, ResourceTy::Value(r) if r.is_mutref()) {
                     hover_messages::event_dot_static_borrow_by_mut_ref(&self.deref_name(my_name), *of_ref_var || loan_holds_value(from, is))
                 } else {
@@ -4876,9 +4881,9 @@ impl Event {
                 // itself (#938, #974).
                 let of_ref_var = *of_ref_var && ref_lender(is).is_some();
                 if let (false, Some(r)) = (of_ref_var, ref_lender(is)) {
-                    return hover_messages::event_dot_reacquire_through_ref_still_borrowed(r.name(), &from_name, still_borrowed_by, mutable, r.points_to_copy());
+                    return hover_messages::event_dot_reacquire_through_ref_still_borrowed(r.name(), &from_name, still_borrowed_by, mutable, r.points_to_value());
                 }
-                hover_messages::event_dot_reacquire_still_borrowed(&self.deref_name(my_name), &from_name, still_borrowed_by, mutable, holds_copy_value(is), of_ref_var)
+                hover_messages::event_dot_reacquire_still_borrowed(&self.deref_name(my_name), &from_name, still_borrowed_by, mutable, borrowed_place_holds_value(is), of_ref_var)
             }
             Event::MutableReacquire{ is, of_ref_var: true, ..} if ref_lender(is).is_some() => {
                 hover_messages::event_dot_mut_reacquire_ref_var(ref_lender(is).unwrap().name())
@@ -4893,13 +4898,13 @@ impl Event {
             Event::StaticReacquire{ from, is, ..} | Event::MutableReacquire{ from, is, ..} if ref_lender(is).is_some() => {
                 let r = ref_lender(is).unwrap();
                 let mutable = matches!(self, Event::MutableReacquire { .. });
-                hover_messages::event_dot_reacquire_through_ref(r.name(), borrower_name(from).as_ref(), mutable, r.is_mutref(), r.points_to_copy())
+                hover_messages::event_dot_reacquire_through_ref(r.name(), borrower_name(from).as_ref(), mutable, r.is_mutref(), r.points_to_value())
             }
             Event::StaticReacquire{ is, ..} => {
-                hover_messages::event_dot_static_reacquire(&self.deref_name(my_name), holds_copy_value(is))
+                hover_messages::event_dot_static_reacquire(&self.deref_name(my_name), borrowed_place_holds_value(is))
             }
             Event::MutableReacquire{ is, ..} => {
-                hover_messages::event_dot_mut_reacquire(&self.deref_name(my_name), holds_copy_value(is))
+                hover_messages::event_dot_mut_reacquire(&self.deref_name(my_name), borrowed_place_holds_value(is))
             }
             Event::RefDie {..} => {
               panic!("internal state: a RefDie event has no hover text of its own");
@@ -6359,8 +6364,8 @@ impl Visualizable for VisualizationData {
             }
           }
         },
-        ExternalEvent::OwnerDropAtReassign{ maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, .. } => {
-          vec![(line_num, Event::OwnerDropAtReassign { maybe_moved: *maybe_moved, by_cond: *by_cond, loop_head: *loop_head, parts: parts.clone(), maybe_init: *maybe_init, payload: *payload, contents_gone: *contents_gone, flag: *flag, skipped: *skipped })]
+        ExternalEvent::OwnerDropAtReassign{ maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, conditional_type, .. } => {
+          vec![(line_num, Event::OwnerDropAtReassign { maybe_moved: *maybe_moved, by_cond: *by_cond, loop_head: *loop_head, parts: parts.clone(), maybe_init: *maybe_init, payload: *payload, contents_gone: *contents_gone, flag: *flag, skipped: *skipped, conditional_type: *conditional_type })]
         },
         ExternalEvent::ManuallyDropByHand{..} => {
           vec![(line_num, Event::ManuallyDropByHand)]
@@ -6415,7 +6420,7 @@ impl Visualizable for VisualizationData {
           vec![(line_num, Event::DeadLoanNote { lender: lender.clone(), borrower: borrower.clone(), repoint: *repoint, shown: false })]
         },
         ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
-          vec![(line_num, Event::ChainFailUse { uses: uses.clone(), definite: *definite, path: *path, is_ref: ro.is_ref(), pointee_value: ro.points_to_copy() })]
+          vec![(line_num, Event::ChainFailUse { uses: uses.clone(), definite: *definite, path: *path, is_ref: ro.is_ref(), pointee_value: ro.points_to_value() })]
         },
 
         _ => panic!("internal state: a branch event reached the per-variable event expansion")
@@ -6887,8 +6892,8 @@ impl Visualizable for VisualizationData {
                     }
                 }
             },
-            ExternalEvent::OwnerDropAtReassign{ro, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::OwnerDropAtReassign { maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped }, line_number);
+            ExternalEvent::OwnerDropAtReassign{ro, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, conditional_type, ..} => {
+                maybe_append_event(self, &ResourceTy::Value(ro), Event::OwnerDropAtReassign { maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, conditional_type }, line_number);
             },
             ExternalEvent::ManuallyDropByHand{ro, ..} => {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::ManuallyDropByHand, line_number);
@@ -6954,7 +6959,7 @@ impl Visualizable for VisualizationData {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadLoanNote { lender, borrower, repoint, shown: false }, line_number);
             },
             ExternalEvent::ChainFailUse{ro, uses, definite, path, ..} => {
-                let (is_ref, pointee_value) = (ro.is_ref(), ro.points_to_copy());
+                let (is_ref, pointee_value) = (ro.is_ref(), ro.points_to_value());
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::ChainFailUse { uses, definite, path, is_ref, pointee_value }, line_number);
             },
         }

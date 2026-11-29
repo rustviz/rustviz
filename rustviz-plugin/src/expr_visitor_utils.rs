@@ -345,7 +345,7 @@ fn collect_binding_names(tcx: &TyCtxt, owner: rustc_hir::def_id::LocalDefId) -> 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ColumnKind {
   /// A reference (`&` or `&mut`), and whether it points to a value
-  /// rather than a resource (`ref_pointee_is_copy`): its tooltips say
+  /// rather than a resource (`ref_pointee_holds_value`): its tooltips say
   /// "the borrowed value" or "the borrowed resource" (#484), so a
   /// `&i32` can't share a column with a `&Vec<i32>` (#917).
   Ref(Mutability, bool),
@@ -365,7 +365,7 @@ impl ColumnKind {
   fn of<'tcx>(tcx: TyCtxt<'tcx>, owner: rustc_hir::OwnerId, ty: Ty<'tcx>) -> ColumnKind {
     use rustc_middle::ty::TyKind;
     if let Some(m) = ty.ref_mutability() {
-      return ColumnKind::Ref(m, crate::expr_visitor::ref_pointee_is_copy(tcx, ty, owner));
+      return ColumnKind::Ref(m, crate::expr_visitor::ref_pointee_holds_value(tcx, ty, owner));
     }
     let fields = match ty.kind() {
       TyKind::Adt(adt, _) => adt.is_struct() && !ty_is_special_owner(&ty) && adt.all_fields().next().is_some(),
@@ -2145,15 +2145,7 @@ pub fn typing_env<'tcx>(tcx: TyCtxt<'tcx>, owner: rustc_hir::OwnerId) -> rustc_m
   rustc_middle::ty::TypingEnv::post_analysis(tcx, owner)
 }
 
-/// Whether `ty` has drop glue, in the environment of `owner`: the one
-/// place the plugin asks rustc `needs_drop`. This is the raw answer, which
-/// is host-dependent for the std lock types (`Mutex`, `RwLock`, ...): on
-/// macOS they have drop glue, on Linux and Windows they don't. Wording
-/// that must not depend on the host (what a column holds, "value" or
-/// "resource") goes through `expr_visitor::ty_is_plain`, which adds the
-/// std-lock rule and treats closures by their captures (#813, #822).
-/// Drops that are stated or drawn follow the compiler's real drop glue,
-/// so they use this one.
+/// rustc's conservative drop-glue answer in the enclosing body's environment.
 pub fn needs_drop<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
   needs_drop_in(tcx, ty, typing_env(tcx, owner))
 }

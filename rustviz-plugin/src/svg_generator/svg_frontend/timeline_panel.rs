@@ -1,6 +1,8 @@
 extern crate handlebars;
 use crate::facts::table::{FunctionStart, Init, JoinCell, Why};
 use crate::facts::call_wording::ReferenceArgument;
+use crate::facts::drop_wording::DropGlue;
+use crate::facts::schema::ClosureCaptures;
 use crate::facts::SharedReferenceJoin;
 use crate::svg_generator::data::{state_after_loop_exits, AltRuntime};
 use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, breaks_out_only, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, convert_back, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
@@ -1864,6 +1866,11 @@ fn render_branch_dots(
                 (join.is_some_and(|j| j.change.test_moved)
                     || chain_condition_moved_here(branch_history)).then_some(branch_keyword)
             };
+            let drop_glue = if rap.drops_nothing() {
+                binding_drop_glue(visualization_data, rap).map_or(DropGlue::None, |drop| drop.glue)
+            } else {
+                DropGlue::Known
+            };
             Some(if rap.is_split_scrutinee_temporary() {
                 // A scrutinee temporary an arm's pattern moved (part of)
                 // its value out of (#1386): its drop, on this dot or
@@ -1883,7 +1890,7 @@ fn render_branch_dots(
                 && join.is_some_and(|j| j.cell.init == Init::Partly && j.cell.unnamed_maybe)
             {
                 hover_messages::event_dot_branch_merge_move(
-                    &is.real_name(), rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), by_cond, join_cell,
+                    &is.real_name(), drop_glue, rap.is_mut(), &rap.drop_note(), by_cond, join_cell,
                 )
             } else if let Some(kw) = by_cond.filter(|_| chain_condition_assigned_here(branch_history)) {
                 // It may have been given a new value when it held none
@@ -1929,7 +1936,7 @@ fn render_branch_dots(
                 // drop on the others, nor does a ManuallyDrop (#1147).
                 let move_cell = join_cell.filter(|cell| cell.mixed_init.is_none());
                 hover_messages::event_dot_branch_merge_move(
-                    &is.real_name(), rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), by_cond, move_cell,
+                    &is.real_name(), drop_glue, rap.is_mut(), &rap.drop_note(), by_cond, move_cell,
                 )
             })
         } else if rap.is_ref() && !all_moved && branch_history.iter().filter(|b| !b.diverges).any(|b| {
@@ -2111,6 +2118,7 @@ fn scope_end_message(
             || never_drops;
         let end = visualization_data.row_layout.scope_ends.get(id);
         let effect = end.map(|end| end.effect);
+        let drop_glue = binding_drop_glue(visualization_data, ro);
         if end.is_some_and(|end| end.empty_after_refinement) {
             let name = styled_name_html(&name);
             return (format!("{name} goes out of scope. If its value was moved out before this exit, there is nothing to drop here."), false);
@@ -2123,13 +2131,38 @@ fn scope_end_message(
         if effect == Some(ScopeDrop::ExitStorage) {
             return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
         }
+        if let Some(end) = end.filter(|end| end.effect.runs()
+            && drop_glue.is_some_and(|drop| drop.glue == DropGlue::Conditional)
+            && (!visualization_data.row_layout.opaque_callable_columns.contains(hash)
+                || end.effect != ScopeDrop::Whole))
+        {
+            let mut title = end.partial.as_ref().map_or_else(
+                || hover_messages::event_dot_owner_go_out_of_scope(&name),
+                |split| hover_messages::event_dot_partial_scope_drop(&name, split, true, false),
+            );
+            let drop = match end.effect {
+                ScopeDrop::Whole => "Rust drops its value if its concrete type needs drop.",
+                ScopeDrop::Remaining => "Any remaining initialized parts are dropped if their concrete types need drop.",
+                _ => "Rust drops the value here only if the binding still holds it and its concrete type needs drop.",
+            };
+            if !title.ends_with('.') { title.push('.'); }
+            title.push(' ');
+            title.push_str(drop);
+            return (title, true);
+        }
         if effect == Some(ScopeDrop::ByPath) {
+            if ro.holds_value() {
+                return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
+            }
             return (event.print_message_with_name(&mut name) + ". On paths that still hold a resource, it is dropped.", true);
         }
         let is_closure = ro.is_closure();
         let is_box = matches!(ro, ResourceAccessPoint::Struct(Struct { is_box: true, .. }));
         let partial = end.and_then(|end| end.partial.as_ref());
-        if end.is_some_and(|end| end.effect == ScopeDrop::Storage && end.has_value) && !ro.drops_nothing() && !ro.is_closure() {
+        let storage_without_drop = end.is_some_and(|end| end.effect == ScopeDrop::Storage && end.has_value);
+        let explain_storage = drop_glue.is_some_and(|drop| drop.glue == DropGlue::None
+            && (drop.explain_no_drop_glue || !ro.drops_nothing()));
+        if storage_without_drop && explain_storage && !ro.is_closure() {
             return (hover_messages::event_dot_owner_go_out_of_scope(&name) + ". This value needs no drop glue.", false);
         }
         if let Some(parts) = end.and_then(|end| end.array.as_ref()) {
@@ -2192,8 +2225,11 @@ fn scope_end_message(
             // after an `FnOnce` call used it up or it was moved
             // away (`let g = f;`); then there's nothing left to
             // drop (#271).
-            let move_count = closure_move_capture_count(visualization_data, *hash);
-            if move_count > 0 && end.is_some_and(|e| e.effect == ScopeDrop::Storage && e.has_value) {
+            let captures = closure_captures(visualization_data, *hash);
+            let move_count = captures.resources;
+            if captures.explain_no_drop_glue && storage_without_drop
+                && drop_glue.is_some_and(|drop| drop.glue == DropGlue::None)
+            {
                 return (event.print_message_with_name(&mut name) + ". Its captures need no drop glue.", false);
             }
             let maybe_moved = move_count > 0 && effect.map_or_else(|| !resource_hold && maybe_moved_at_end(history), |h| h == ScopeDrop::Conditional);
@@ -2238,12 +2274,20 @@ fn scope_end_message(
                 hover_messages::event_dot_manually_drop_go_out_of_scope(&name)
             };
         } else if is_plain {
-            // Never a resource: going out of scope drops
-            // nothing, whether or not it was moved earlier.
+            // Account for known cleanup only. An empty place can
+            // explicitly say that nothing is dropped here.
             title = match partial {
                 Some(split) =>
                     hover_messages::event_dot_partial_scope_drop(&name, split, true, false),
-                _ => event.print_message_with_name(&mut name),
+                _ => {
+                    let mut title = event.print_message_with_name(&mut name);
+                    if ro.is_plain_value() && end.is_some_and(|end|
+                        !end.has_value && (end.effect == ScopeDrop::Empty || ro.is_union()))
+                    {
+                        title.push_str(&hover_messages::event_dot_no_resource_dropped_suffix());
+                    }
+                    title
+                }
             };
         } else if history.iter().any(|(l, e)| l == line_number && matches!(e, Event::Move { break_out: true, .. }))
             // Or only a field of it (`break l.name`, #1280), when nothing
@@ -2465,7 +2509,7 @@ fn scope_end_message(
 fn loop_runs_on_owns(line_number: &usize, hash: &u64, history: &[(usize, Event)], resource_hold: bool, visualization_data: &VisualizationData) -> Option<bool> {
     let ro = &visualization_data.timelines[hash].resource_access_point;
     if ro.is_ref() || ro.never_drops() || ro.is_plain_value() || ro.is_union() || ro.is_manually_drop()
-        || (ro.is_closure() && closure_move_capture_count(visualization_data, *hash) == 0)
+        || (ro.is_closure() && closure_captures(visualization_data, *hash).resources == 0)
     {
         return Some(false);
     }
@@ -2498,7 +2542,7 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
         .take_while(|(j, (r, _))| r == row && event_dot_y(history, *j) == here)
         .map(|(j, (_, e))| (j, e));
     if on_dot.clone().next().is_some_and(|(_, e)| layout.restored.contains(&(e.get_id(), event.get_id()))) {
-        return Some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_copy() }));
+        return Some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_value() }));
     }
     let (receipt, acquired) = on_dot.find(|(_, e)| matches!(e, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::Move { .. }
         | Event::StaticBorrow { .. } | Event::MutableBorrow { .. } | Event::Copy { is: ResourceTy::Value(_), .. }
@@ -2547,7 +2591,7 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
         }
     }
     // Some projected marks still lack a matching compiler boundary.
-    readable.then_some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_copy() }))
+    readable.then_some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_value() }))
 }
 
 /// Introduce the closure capture first, then explain that the previous
@@ -2745,8 +2789,10 @@ fn render_dot(
                 let (mut title, dropped) = scope_end_message(hash, history, i, event, line_number, resource_hold, name, visualization_data);
                 let scope = visualization_data.row_layout.scope_ends.get(&event.get_id());
                 if scope.is_some_and(|end| end.flag) && !title.contains("drop flag") {
-                    title.push_str(" Rust tracks this with a runtime drop flag.");
+                    if !title.ends_with('.') { title.push('.'); }
+                    title.push_str(hover_messages::runtime_drop_flag());
                 } else if scope.is_some_and(|end| end.flag_on_some_paths) {
+                    if !title.ends_with('.') { title.push('.'); }
                     title.push_str(" On some paths Rust tracks this with a runtime drop flag.");
                 }
                 if dropped {
@@ -2839,8 +2885,10 @@ fn render_dot(
                         hover_messages::event_dot_staged_drop_if_try_returns(&name, &note, drop.unwrap_or(&crate::facts::StagedDrop::Value))
                     } else if matches!(event, Event::OwnerDropAtReassign { maybe_init: Some(InitBy::IfInitialized), .. }) {
                         hover_messages::event_dot_owner_drop_at_reassign_if_initialized(&name, &note)
+                    } else if let Event::OwnerDropAtReassign { conditional_type: true, parts: None, maybe_init, maybe_moved, .. } = event {
+                        hover_messages::event_dot_replace_if_needed(&name, *maybe_moved || maybe_init.is_some())
                     } else if matches!(event, Event::OwnerDropAtReassign { payload: true, parts: None, maybe_moved: false, maybe_init: None, contents_gone: false, .. }) {
-                        hover_messages::event_dot_replace_at_place(&name)
+                        hover_messages::event_dot_replace_at_place(&name, false)
                     } else if box_paths {
                         // A Box whose contents were moved out, given a
                         // new Box or moved away on some paths only
@@ -3301,7 +3349,7 @@ fn render_dot(
                     let adverb = if mutable { "mutably" } else { "immutably" };
                     let holds_value = match is {
                         ResourceTy::Value(rap) => holder_holds_value(visualization_data, rap),
-                        _ => crate::svg_generator::data::holds_copy_value(is),
+                        _ => crate::svg_generator::data::borrowed_place_holds_value(is),
                     };
                     let noun = if holds_value { "value" } else { "resource" };
                     data.title = format!("{holder} holds a {noun} that {adverb} borrows {place} ({holder} isn't a reference itself)");
@@ -3686,7 +3734,7 @@ fn render_dot(
         }
         if (stacked || layout.field_generations.contains_key(&event.get_id()))
             && matches!(event, Event::StaticBorrow { .. }) && rap.is_ref() && !rap.is_mutref() {
-            let tip = hover_messages::state_static_ref_full_privilege(rap.name(), rap.points_to_copy());
+            let tip = hover_messages::state_static_ref_full_privilege(rap.name(), rap.points_to_value());
             let dot = dots.entry(*hash, timeline_data.x_val, event_y, *line_number, timeline_data);
             if !dot.lines.iter().any(|(_, line)| *line == tip) {
                 dot.lines.push((None, tip));
@@ -4542,7 +4590,8 @@ fn branch_join_message(
             return match is.extract_rap() {
                 // Says whether a later assignment lets it be used again.
                 Some(rap) => hover_messages::event_dot_branch_merge_move(
-                    var_name, rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), None, Some(&j.cell)),
+                    var_name, if rap.drops_nothing() { DropGlue::None } else { DropGlue::Known },
+                    rap.is_mut(), &rap.drop_note(), None, Some(&j.cell)),
                 None => hover_messages::state_maybe(var_name, j.cell.cause),
             },
         // The value of a conditional expression is sometimes staged in an
@@ -4863,7 +4912,7 @@ fn closure_reborrow_lend_title(event: &Event, visualization_data: &Visualization
         return None;
     }
     let r = is.extract_rap()?;
-    Some(hover_messages::event_dot_capture_reborrow_through_ref(r.name(), &to.name(), mutable, r.points_to_copy()))
+    Some(hover_messages::event_dot_capture_reborrow_through_ref(r.name(), &to.name(), mutable, r.points_to_value()))
 }
 
 // Lender-side dots of a method call whose receiver r is a reference to
@@ -4922,7 +4971,7 @@ fn kept_closure_lend_title(event: &Event, name: &String, visualization_data: &Vi
     let r = is.extract_rap()?;
     let holds_value = crate::svg_generator::data::lender_holds_value(is);
     if reborrow {
-        return Some(hover_messages::event_dot_lend_through_ref(r.name(), &to.name(), mutable, r.is_mutref(), r.points_to_copy()));
+        return Some(hover_messages::event_dot_lend_through_ref(r.name(), &to.name(), mutable, r.is_mutref(), r.points_to_value()));
     }
     if mutable {
         return Some(hover_messages::event_dot_mut_lend(name, &to.name(), holds_value));
@@ -4933,18 +4982,11 @@ fn kept_closure_lend_title(event: &Event, name: &String, visualization_data: &Vi
     Some(hover_messages::event_dot_static_lend(name, &to.name(), omit_read_only, holds_value))
 }
 
-// Count of upvars move-captured by the closure identified by
-// `closure_hash`. Zero ⇒ borrow-only or capture-less closure;
-// distinguishes the scope-end "captured resources are dropped"
-// message and the timeline state line ("owns N resources via
-// capture") from their borrow-only fallbacks.
-//
-// A closure moved into this one as a whole (`let h = g;`, #704) brings
-// what it owns along: h owns what g captured by move.
-fn closure_move_capture_count(
+// A closure moved to another binding keeps the fields it owns.
+fn closure_captures(
     visualization_data: &VisualizationData,
     closure_hash: u64,
-) -> usize {
+) -> ClosureCaptures {
     if let Some(count) = visualization_data.fn_source_lines.get(&closure_hash).and_then(|&f| {
         let rap = &visualization_data.timelines.get(&closure_hash)?.resource_access_point;
         visualization_data.state_table.closure_captures(f, rap.name())
@@ -4952,7 +4994,7 @@ fn closure_move_capture_count(
         return count;
     }
     if visualization_data.timelines.get(&closure_hash).is_some_and(|t| t.resource_access_point.drops_nothing()) {
-        return 0;
+        return ClosureCaptures::default();
     }
     let events = all_external_events(visualization_data);
     // A capture by move brings a resource along only if what is moved
@@ -4985,7 +5027,7 @@ fn closure_move_capture_count(
             })
             .sum()
     }
-    count(&events, &owns_resource, closure_hash, 0)
+    ClosureCaptures { resources: count(&events, &owns_resource, closure_hash, 0), ..ClosureCaptures::default() }
 }
 
 /// Every external event, also those inside the branches of a
@@ -5044,7 +5086,7 @@ fn closure_value_title(event: &Event, my_name: &String, visualization_data: &Vis
     let g_rap = g.extract_rap()?;
     let h_rap = h.extract_rap()?;
     // A closure whose captures need no drop glue holds a value, not a resource.
-    let owns = closure_move_capture_count(visualization_data, *g_rap.hash()) > 0 && !g_rap.drops_nothing();
+    let owns = closure_captures(visualization_data, *g_rap.hash()).resources > 0 && !g_rap.drops_nothing();
     Some(match event {
         Event::Duplicate { .. } => hover_messages::event_dot_copy_to(my_name),
         Event::Move { .. } => hover_messages::event_dot_move_to(my_name, !owns),
@@ -5109,6 +5151,11 @@ fn holder_holds_value(vd: &VisualizationData, rap: &ResourceAccessPoint) -> bool
         .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
 }
 
+fn binding_drop_glue(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Option<crate::facts::table::ColumnDropGlue> {
+    let function = *vd.fn_source_lines.get(rap.hash())?;
+    vd.state_table.column_drop_glue(function, rap.name(), rap.owner_local())
+}
+
 // Title for a vertical timeline segment. Routes around the generic
 // `state.print_message_with_name` for closure bindings so the
 // FullPrivilege segment reads as "f owns a closure (which owns a
@@ -5162,11 +5209,7 @@ fn timeline_segment_title(
     if rap.is_closure() {
         if let State::FullPrivilege { .. } = state {
             let name = rap.name().to_owned();
-            let count = closure_move_capture_count(visualization_data, *rap.hash());
-            if count > 0 {
-                return hover_messages::state_closure_full_privilege_with_resource(&name, count);
-            }
-            return hover_messages::state_closure_full_privilege_no_resource(&name);
+            return hover_messages::state_closure_full_privilege(&name, closure_captures(visualization_data, *rap.hash()));
         }
     }
     // A value that holds a borrow (`let it = v.iter();`, #336) owns
@@ -5207,7 +5250,7 @@ fn timeline_segment_title(
     // A non-Copy owner with nothing to drop holds a value too (#484).
     if rap.is_plain_value() {
         match state {
-            State::FullPrivilege { .. } => return hover_messages::state_full_privilege_value(rap.name()),
+            State::FullPrivilege { .. } => return hover_messages::state_full_privilege_value(rap.name(), rap.is_union()),
             State::PartialPrivilege { .. } => return hover_messages::state_partial_privilege(rap.name(), true),
             State::ResourceMoved { dropped_by_hand: false, .. } => return hover_messages::state_value_moved(rap.name(), rap.is_mut()),
             State::RevokedPrivilege { .. } => return hover_messages::state_value_revoked(rap.name()),
@@ -5394,7 +5437,7 @@ fn loop_iterator_ref_title(event: &Event, line: usize, rap: &ResourceAccessPoint
                 return None;
             }
             Some(match lent_place(is)? {
-                None => hover_messages::event_dot_lend_through_ref_to_loop_iterator(rap.name(), is_mut, rap.is_mutref(), rap.points_to_copy()),
+                None => hover_messages::event_dot_lend_through_ref_to_loop_iterator(rap.name(), is_mut, rap.is_mutref(), rap.points_to_value()),
                 Some(place) => hover_messages::event_dot_lend_field_through_ref_to_loop_iterator(place, is_mut, rap.is_mutref()),
             })
         }
@@ -5404,7 +5447,7 @@ fn loop_iterator_ref_title(event: &Event, line: usize, rap: &ResourceAccessPoint
                 return None;
             }
             Some(match lent_place(is)? {
-                None => hover_messages::event_dot_loop_iterator_reacquire_through_ref(rap.name(), rap.points_to_copy()),
+                None => hover_messages::event_dot_loop_iterator_reacquire_through_ref(rap.name(), rap.points_to_value()),
                 Some(place) => hover_messages::event_dot_loop_iterator_reacquire_field_through_ref(place),
             })
         }
@@ -5803,16 +5846,15 @@ fn union_write_title(
         Event::Copy { from, is: ResourceTy::Value(w), id, .. } => (from, *id, w),
         _ => return None,
     };
-    let is_copy = matches!(written.place_write(), PlaceWrite::AssignCopy);
+    let (field, is_copy) = match written.place_write() {
+        PlaceWrite::UnionField { copy } => (true, copy),
+        PlaceWrite::AssignCopy if !rap.union_drop() => (false, true),
+        PlaceWrite::AssignOwned if !rap.union_drop() => (false, false),
+        _ => return None,
+    };
     let history = &visualization_data.timelines.get(&hash)?.history;
     let first = first_value_event_id(history)?;
     if id <= first {
-        return None;
-    }
-    // Assigning a whole union with its own `Drop` impl runs that impl
-    // on the old value (#1146): the drop dot on this line says so, and
-    // "never drops its old contents" would contradict it.
-    if rap.union_drop() && reassign_drop_on_line(history, id) {
         return None;
     }
     let source = match from {
@@ -5820,27 +5862,7 @@ fn union_write_title(
             Some(r.name()),
         _ => None,
     };
-    Some(hover_messages::event_dot_union_write(name, is_copy, source))
-}
-
-// Whether `history` (searched into branches) has a drop at reassignment
-// on the line of the event with id `id`.
-fn reassign_drop_on_line(history: &[(usize, Event)], id: usize) -> bool {
-    fn line_of(h: &[(usize, Event)], id: usize) -> Option<usize> {
-        h.iter().find_map(|(l, e)| match e {
-            Event::Branch { branch_history, .. } => branch_history.iter().find_map(|b| line_of(&b.e_data, id)),
-            Event::Acquire { id: x, .. } | Event::Copy { id: x, .. } if *x == id => Some(*l),
-            _ => None,
-        })
-    }
-    fn has_drop(h: &[(usize, Event)], line: usize) -> bool {
-        h.iter().any(|(l, e)| match e {
-            Event::Branch { branch_history, .. } => branch_history.iter().any(|b| has_drop(&b.e_data, line)),
-            Event::OwnerDropAtReassign { .. } => *l == line,
-            _ => false,
-        })
-    }
-    line_of(history, id).is_some_and(|l| has_drop(history, l))
+    Some(hover_messages::event_dot_union_write(name, is_copy, field, source))
 }
 
 // Whether a column holds a value after `event`, given whether it held
@@ -8408,13 +8430,13 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         // dot tooltip for this event (data.rs).
         // A returned `&T` is a copy of the reference, not of the data.
         // A returned `&mut T` moves the reference, not the data.
-        let ptc = rap.points_to_copy();
+        let points_to_value = rap.points_to_value();
         let message: Box<dyn Fn(&String) -> String> = match external_event {
             ExternalEvent::Copy { from: ResourceTy::Value(ResourceAccessPoint::StaticRef(_)), .. } =>
                 Box::new(hover_messages::event_dot_copy_ref_to_caller),
             ExternalEvent::Copy { .. } => Box::new(hover_messages::event_dot_copy_to_caller),
             ExternalEvent::Move { from: ResourceTy::Value(ResourceAccessPoint::MutRef(_)), .. } =>
-                Box::new(move |name: &String| hover_messages::event_dot_ref_moved(name, true, ptc, true)),
+                Box::new(move |name: &String| hover_messages::event_dot_ref_moved(name, true, points_to_value, true)),
             _ => { let v = rap.holds_value(); Box::new(move |name: &String| hover_messages::event_dot_move_to_caller(name, v)) }
         };
         let title = match external_event {
@@ -8433,13 +8455,13 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
             // is copied, not p's resource (#266).
             ExternalEvent::Copy { from: ResourceTy::DerefField(r, place, _, _), .. } =>
                 hover_messages::event_dot_copy_through_deref_field(
-                    r.name(), place, &"the caller".to_string(), r.points_to_copy()),
+                    r.name(), place, &"the caller".to_string(), r.points_to_value()),
             // `&PRIMES` / `v[0]` returned (#1053, #1052).
             ExternalEvent::Copy { from: ResourceTy::Index(r, place, _), .. } if place.starts_with('&') =>
                 hover_messages::event_dot_static_ref_to_caller(r.name(), place),
             ExternalEvent::Copy { from: ResourceTy::Index(r, place, _), .. } =>
                 hover_messages::event_dot_copy_element_to_caller(
-                    r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_copy() } else { r.holds_value() }),
+                    r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_value() } else { r.holds_value() }),
             // `*b` returned with b a Box: its contents go to the caller,
             // not b (#1191).
             ExternalEvent::Move { from: ResourceTy::Deref(r), .. } | ExternalEvent::Copy { from: ResourceTy::Deref(r), .. } =>
@@ -12275,10 +12297,10 @@ fn render_timeline(
                 let Some(piece) = piece else { continue };
                 piece
             } else if closure_maybe_moved {
-                let count = closure_move_capture_count(visualization_data, *hash);
+                let captures = closure_captures(visualization_data, *hash);
                 let mut title = hover_messages::state_maybe(rap.name(), Some("moved"));
-                if count > 0 {
-                    let capture = hover_messages::state_closure_full_privilege_with_resource(rap.name(), count);
+                if captures.resources + captures.values > 0 {
+                    let capture = hover_messages::state_closure_full_privilege(rap.name(), captures);
                     title.push_str(&format!(". On a path where it still holds the closure, {capture}"));
                 }
                 (State::FullPrivilege { s: LineState::Uninit }, title)
@@ -13280,7 +13302,7 @@ fn reference_segment(
         }
     }
     let readable = || {
-        let value = kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop);
+        let value = kind.map_or_else(|| rap.points_to_value(), |typ| !typ.referent_needs_drop);
         if mutable {
             hover_messages::state_mut_ref_full_privilege(name, value)
         } else {
@@ -13384,7 +13406,7 @@ fn reference_segment(
         let names_borrower = !matches!(to, LentTo::Unknown) && (!may_lend || alt.is_some());
         let extra_binding = binding_shared || exclusive.iter().any(|(_, target)| *target == Coerced);
         let place = if is_binding { LentPlace::RefBinding } else {
-            LentPlace::ThroughRef { pointee_copy: !kind.referent_needs_drop, binding_borrowed: extra_binding }
+            LentPlace::ThroughRef { pointee_value: !kind.referent_needs_drop, binding_borrowed: extra_binding }
         };
         let mut title = if exclusive.iter().all(|(l, _)| l.kind == "unique") {
             hover_messages::state_unique_lent(name, to)

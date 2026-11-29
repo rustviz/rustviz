@@ -32,6 +32,7 @@ pub(crate) use control::{enclosing_arms, location_arms};
 pub(crate) mod call_relationships;
 mod call_stores;
 pub(crate) mod call_wording;
+pub(crate) mod drop_wording;
 mod holder_path;
 mod indexed;
 mod iterators;

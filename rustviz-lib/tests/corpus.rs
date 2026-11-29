@@ -537,7 +537,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c's value is immutably borrowed by set",
             "r's resource is immutably borrowed by borrow_mut",
             "shared's resource is immutably borrowed by borrow",
-            "m's resource is immutably borrowed by lock",
             "s's resource is immutably borrowed by len; s is read-only while the borrow is live",
         ],
         must_not_contain: &[
@@ -1607,13 +1606,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // No per-field timelines for `_a` / `_b` — unions don't
         // have a statically-known active field.
         must_contain: &[
-            "u acquires ownership of a resource",
+            "u is bound to a value",
             // `u._a = y;` — the field write lands on u's column. It's
             // a write, not an initialization (#191).
             "Copy from y to u",
-            "u is assigned a copy of y; writing to a union never drops its old contents",
+            "u is assigned a copy of y. Writing to a union field does not automatically drop its previous contents.",
             // `u._b = 1.5;` — a literal has no source to name.
-            "u is assigned a new value; writing to a union never drops its old contents",
+            "u is assigned a new value. Writing to a union field does not automatically drop its previous contents.",
             // `let x = unsafe { u._a };` — a copy out of u.
             "Copy from u to x",
             "x is initialized with a copy of u",
@@ -1621,11 +1620,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // `let r = unsafe { &u._b };` — u is the lender.
             "Immutable borrow from u to r",
             "If r holds a borrow affecting u, that borrow ends here. It no longer restricts access to u",
-            "u's resource is moved",
+            "u's value is moved",
             "Move from u to show",
             "u goes out of scope. No resource is dropped.",
         ],
         must_not_contain: &[
+            "u acquires ownership of a resource",
+            "u's resource is moved",
             // Pre-fix the AdtKind::Union arm panicked; a renderer
             // that treated unions as structs would create field
             // RAPs `u._a` / `u._b` with their own labels — guard
@@ -1647,7 +1648,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // that acquires from the caller; the match arms copy their
         // payloads out of it.
         must_contain: &[
-            "s is bound to a value from the caller",
+            "s acquires ownership of a value from the caller",
             "Partial copy from s to r",
             "Partial copy from s to w",
             "Move from c to area",
@@ -1687,7 +1688,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "refcell_deref_assign_op",
         // `*c.borrow_mut() += 1`: the method call still produces its
         // normal event on `c`; the temporary `RefMut` gets nothing, and
-        // `c` keeps its resource.
+        // `c` keeps its value.
         must_contain: &[
             "Move from RefCell::new to c",
             "borrow_mut borrows c immutably (a shared borrow); exclusive access to its contents is checked at runtime (a second borrow_mut while this one is live would panic)", // #203
@@ -1695,6 +1696,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         ],
         must_not_contain: &[
             "c goes out of scope. Its resource is dropped.",
+            "c goes out of scope. This value needs no drop glue.",
             "c's resource is moved",
             "c goes out of scope. No resource is dropped.",
         ],
@@ -2656,11 +2658,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "union_manually_drop",
         must_contain: &[
-            "slot acquires ownership of a resource",
-            "slot is assigned a new value; writing to a union never drops its old contents",
+            "slot is bound to a value",
+            "slot is assigned a new value. Writing to a union field does not automatically drop its previous contents.",
             "slot goes out of scope. A union's fields are never dropped automatically.",
         ],
         must_not_contain: &[
+            "slot acquires ownership of a resource",
             "slot goes out of scope. Its resource is dropped.",
             "slot acquires ownership of a new resource; its previous resource is dropped",
             "slot is written to",
@@ -2669,11 +2672,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "union_whole_assign",
         must_contain: &[
-            "u is assigned a copy of y; writing to a union never drops its old contents",
-            "u acquires ownership of a resource; writing to a union never drops its old contents",
+            "u is assigned a copy of y. Writing to a union field does not automatically drop its previous contents.",
+            "u is assigned a new value. This assignment drops nothing.",
             "u goes out of scope. A union's fields are never dropped automatically.",
         ],
         must_not_contain: &[
+            "writing to a union never drops its old contents",
             "u is initialized with a copy of y",
             "u acquires ownership of a new resource; its previous resource is dropped",
             "u goes out of scope. Its resource is dropped.",
@@ -2744,7 +2748,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from z to p.y",
             "n is assigned a new value",
             "n is assigned a copy of m",
-            "b is assigned a new value; writing to a union never drops its old contents",
+            "b is assigned a new value. Writing to a union field does not automatically drop its previous contents.",
         ],
         must_not_contain: &[
             "p.x acquires ownership of a resource",
@@ -2876,13 +2880,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "ManuallyDrop::drop drops the value inside md (by hand)",
             "ManuallyDrop::drop drops the value inside h.a (by hand)",
             // The borrow information stays.
-            "md's resource is mutably borrowed by ManuallyDrop::drop; md can't be used while the borrow is live",
+            "md's value is mutably borrowed by ManuallyDrop::drop; md can't be used while the borrow is live",
             // Still nothing dropped at scope end.
             "md goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically.",
             "h.a goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically.",
             "h.b goes out of scope. Its resource is dropped.",
             // MIR passes a mutable reference and the result owns the String.
-            "m2's resource is mutably borrowed by ManuallyDrop::take; m2 can't be used while the borrow is live",
+            "m2's value is mutably borrowed by ManuallyDrop::take; m2 can't be used while the borrow is live",
             "Move from ManuallyDrop::take to s",
             "ManuallyDrop::take takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged",
             "m2 goes out of scope. Nothing is dropped: a ManuallyDrop never drops the value inside it automatically.",
@@ -3963,7 +3967,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // doesn't initialize `f` (#179's "f is initialized by copy
         // from Anonymous resource").
         must_contain: &[
-            "f acquires ownership from the caller",
+            "f acquires ownership of a value from the caller",
         ],
         must_not_contain: &[
             "f is initialized with a copy of Anonymous resource",
@@ -5138,7 +5142,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "non_copy_struct_move",
         must_contain: &[
-            "p is bound to a value from the caller",
+            "p acquires ownership of a value from the caller",
             "p is bound to a value",
             "p's value is moved",
             "p moves as a whole, so p.x is no longer accessible here. The field is still Copy",
@@ -5192,27 +5196,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q acquired ownership of a resource (in all branches above)",
         ],
     },
-    // std's lock types own an OS synchronization object. Their drop glue
-    // depends on the host's std (pthread on macOS, futex / SRW on Linux
-    // and Windows), so this wording must be the same on every platform:
-    // always "resource", never "value". CI runs Linux, Windows and macOS.
+    // The pinned compiler's needs_drop answer varies by target std.
     TooltipExpect {
         name: "sync_lock_resource",
         must_contain: &[
-            "m acquires ownership of a resource",
-            "m's resource is immutably borrowed by lock",
-            "rw acquires ownership of a resource",
-            "rw's resource is immutably borrowed by read",
-            "cv acquires ownership of a resource",
-            "sh acquires ownership of a resource",
-            // The scope end follows the target std library's drop glue (pinned below).
+            if std::mem::needs_drop::<std::sync::Mutex<i32>>() { "m acquires ownership of a resource" } else { "m is bound to a value" },
+            if std::mem::needs_drop::<std::sync::Mutex<i32>>() { "m's resource is immutably borrowed by lock" } else { "m's value is immutably borrowed by lock" },
+            if std::mem::needs_drop::<std::sync::RwLock<i32>>() { "rw acquires ownership of a resource" } else { "rw is bound to a value" },
+            if std::mem::needs_drop::<std::sync::RwLock<i32>>() { "rw's resource is immutably borrowed by read" } else { "rw's value is immutably borrowed by read" },
+            if std::mem::needs_drop::<std::sync::Condvar>() { "cv acquires ownership of a resource" } else { "cv is bound to a value" },
+            if std::mem::needs_drop::<std::sync::Mutex<i32>>() { "sh acquires ownership of a resource" } else { "sh is bound to a value" },
         ],
         must_not_contain: &[
-            "m is bound to a value",
-            "m's value is immutably borrowed by lock",
-            "rw's value is immutably borrowed by read",
-            "cv is bound to a value",
-            "sh is bound to a value",
+            if std::mem::needs_drop::<std::sync::Mutex<i32>>() { "m's value is immutably borrowed by lock" } else { "m's resource is immutably borrowed by lock" },
+            if std::mem::needs_drop::<std::sync::RwLock<i32>>() { "rw's value is immutably borrowed by read" } else { "rw's resource is immutably borrowed by read" },
         ],
     },
     TooltipExpect {
@@ -7248,7 +7245,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "c acquires ownership from the caller",
             "a acquires ownership from the caller",
-            "c is bound to a value from the caller",
+            "c acquires ownership of a value from the caller",
         ],
     },
     TooltipExpect {
@@ -21346,7 +21343,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "d goes out of scope. Its type implements Drop, so Drop::drop runs on it here, but a union's fields are never dropped automatically.",
             "wd.d goes out of scope. Its type implements Drop, so Drop::drop runs on it here, but a union's fields are never dropped automatically.",
             "d acquires ownership of a new resource; its previous resource is dropped",
-            "d is assigned a new value; writing to a union never drops its old contents",
+            "d is assigned a new value. Writing to a union field does not automatically drop its previous contents.",
             "mu was moved in at least one branch above, so it can't be used after the branches.",
             "If the `?` here returns early, d's resource is dropped. If the `?` succeeds, nothing happens to d here.",
         ],
@@ -21366,7 +21363,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "its resource is dropped when uu goes out of scope",
             "=d goes out of scope. A union's fields are never dropped automatically.",
             "=wd.d goes out of scope. Its resource is dropped.",
-            "d acquires ownership of a resource; writing to a union never drops its old contents",
+            "d acquires ownership of a resource. Writing to a union field does not automatically drop its previous contents.",
         ],
     },
     TooltipExpect {
@@ -22870,7 +22867,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "g goes out of scope. Its 1 captured resource is dropped.",
             "Closure h captures: u (moved)",
             "h goes out of scope. Its 1 captured resource is dropped.",
-            "k owns a closure",
+            "k owns a closure which owns 1 value via capture",
+            "k goes out of scope",
             "k goes out of scope",
             "m's resource is moved",
             "n takes over m's value",
@@ -22886,6 +22884,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=Closure h is bound",
             "k goes out of scope. Its 1 captured resource is dropped.",
             "k owns a closure which owns 1 resource via capture",
+            "k goes out of scope. Its captures need no drop glue.",
             "m's resource is captured (moved) by closure n",
             // The scope ends main drew with no drop.
             "=g goes out of scope",
@@ -29163,18 +29162,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "rv3_wrapped_call_resources",
         // MIR builds each wrapper from the call destination. None has no
-        // payload, a generic result can be u32, and Mutex owns a std
-        // synchronization primitive regardless of the target's drop glue.
+        // payload, and a generic result can be u32. The Mutex noun is
+        // checked against the target's drop glue in the #1986 test.
         must_contain: &[
             "The caller receives a tuple whose first element is the value empty() returns",
             "The caller receives a tuple whose first element is the value generic() returns",
-            "The caller receives a Some value holding the resource c() returns",
             "Move from make to the caller. The caller receives a tuple whose first element is the resource make() returns",
         ],
         must_not_contain: &[
             "the resource empty() returns",
             "the resource generic() returns",
-            "a Some value holding the value c() returns",
             "the value make() returns",
         ],
     },
@@ -51356,6 +51353,144 @@ fn issue_1969_union_reference_holder_has_no_drop_glue() {
     // Slots contains arrays of shared references and has no Drop impl.
     check_review_tip(&svg, "slots@L30-32:line:", &["slots holds a value that borrows from a"],
         &["slots holds a resource"]);
+}
+
+#[test]
+fn issue_1986_union_uses_value_wording() {
+    let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
+    // Slots has only shared-reference arrays. The String and Vec<&String>
+    // in this same fixture need drop.
+    for (id, clause) in [
+        ("slots@L30:dot:acquire", "slots is bound to a value"),
+        ("slots@L33-35:line:full_privilege", "slots holds a value it owns"),
+        ("slots@L34:dot:static_reacquire", "slots's value is no longer immutably borrowed"),
+    ] {
+        check_review_tip(&svg, id, &[clause], &["resource"]);
+    }
+    check_review_tip(&svg, "slots@L35:dot:owner_go_out_of_scope",
+        &["A union's fields are never dropped automatically"], &["resource"]);
+    check_review_tip(&svg, "a@L28:dot:acquire", &["acquires ownership of a resource"], &["bound to a value"]);
+    check_review_tip(&svg, "slots@L90:dot:acquire", &["acquires ownership of a resource"], &["bound to a value"]);
+}
+
+#[test]
+fn issue_1986_borrowed_aggregates_need_no_drop_glue() {
+    let svg = run_with_local_backend("resource_wording_1986").timeline_panel_string();
+    // The place being read is the whole aggregate. References in it do
+    // not contribute their String referents' drop glue.
+    check_review_tip(&svg, "refs_view@L20:dot:copy",
+        &["reference copied out of aliases[0]", "immutably borrows a value and can read it",
+            "Through the array's common lifetime"], &["resource"]);
+    check_review_tip(&svg, "tuple_view@L30:dot:",
+        &["the value tuple_view points to", "inspect may read through it"], &["resource"]);
+    check_review_tip(&svg, "array_view@L37:dot:",
+        &["the value array_view points to", "inspect may read through it"], &["resource"]);
+}
+
+#[test]
+fn issue_1986_unconstrained_type_parameter_uses_value_wording() {
+    let svg = run_with_local_backend("resource_wording_1986").timeline_panel_string();
+    // T can be instantiated both with a reference-only aggregate and
+    // with String. The generic body cannot claim that its T needs drop.
+    check_review_tip(&svg, "value@L11:dot:init_ref_param",
+        &["value acquires ownership of a value from the caller"], &["resource", "is bound to"]);
+    check_review_tip(&svg, "value@L11-12:line:", &["value holds a value"], &["resource"]);
+    check_review_tip(&svg, "value@L12:dot:",
+        &["value's value is immutably borrowed", "value's value is no longer immutably borrowed"],
+        &["resource"]);
+    check_review_tip(&svg, "value@L13:dot:owner_go_out_of_scope",
+        &["value goes out of scope. Rust drops its value if its concrete type needs drop."],
+        &["resource", "nothing to drop", "needs no drop"]);
+}
+
+#[test]
+fn issue_1986_generic_replacement_drops_and_temporary_borrows() {
+    let svg = run_with_local_backend("resource_wording_1986").timeline_panel_string();
+    // MIR drops the initialized destination before each store. The
+    // execution probe observes the old destructor even in a generic body.
+    for row in [54, 58] {
+        check_review_tip(&svg, &format!("slot@L{row}:dot:"),
+            &["Rust drops the old value at *slot if its concrete type needs drop, then stores the replacement there"],
+            &["resource", "nothing to drop"]);
+    }
+    check_review_tip(&svg, "previous@L63:dot:",
+        &["Rust drops the old value at previous if its concrete type needs drop, then stores the replacement there"],
+        &["resource", "nothing to drop"]);
+    // identity's result is held in a let-extended MIR temporary. The
+    // shared borrow can end without moving that temporary's value.
+    check_review_tip(&svg, "borrowed>(temporary)@L73:arrow:static_die",
+        &["borrowed's shared borrow of (temporary) ends", "Ending the borrow doesn't move the value"],
+        &["doesn't move the resource"]);
+    check_review_tip(&svg, "(temporary)@L72:dot:acquire",
+        &["(temporary) acquires ownership of a value", "it lives until the end of the enclosing block"],
+        &["resource"]);
+}
+
+#[test]
+fn issue_1986_preserves_consuming_drop_explanations() {
+    let svg = run_with_local_backend("resource_wording_1986").timeline_panel_string();
+    // The FnOnce body passes its capture by move to std::mem::drop.
+    check_review_tip(&svg, "f@L50:dot:closure_call",
+        &["captured, which f captured, is dropped during the call (cleanup depends on its concrete type)"],
+        &["nothing to drop", "needs no drop"]);
+    // The unpolled future owns its String argument. The generic
+    // consume parameter also moves to std::mem::drop.
+    for (fixture, id, message) in [
+        ("approx_async_135", "fut@L18:dot:move", "fut's resource is moved into drop, which drops it"),
+        ("move_evaluation_review", "value@L3:dot:", "value's value is moved into drop, which drops it"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[message], &["nothing to drop"]);
+    }
+}
+
+#[test]
+fn issue_1986_conditional_generic_drops_explain_the_flag() {
+    // Calling a FnOnce by value moves the binding or field. If the
+    // other arm runs, rustc retains the value and its drop flag.
+    for (fixture, binding, scope) in [
+        ("edition2024/closure_result_1901", "left", 65),
+        ("edition2024/closure_result_1901", "right", 65),
+        ("rv3_issues/1730_fnonce_field_partly_moved", "p.f", 7),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, &format!("{binding}@L{scope}:dot:owner_go_out_of_scope"),
+            &["goes out of scope. Rust drops the value here only if the binding still holds it and its concrete type needs drop.",
+                "Rust tracks this with a runtime drop flag."],
+            &["goes out of scope Rust", "nothing to drop", "needs no drop"]);
+        assert!(timeline_tooltips(&svg).iter().any(|tip| tip.contains(&format!(
+            "At scope end, Rust drops the value if {binding} still holds it and its concrete type needs drop."))),
+            "{fixture}: the join must explain the conditional drop of {binding}");
+    }
+}
+
+#[test]
+fn issue_1986_lock_borrow_and_return_use_the_targets_drop_glue() {
+    let (noun, wrong) = if std::mem::needs_drop::<std::sync::Mutex<i32>>() {
+        ("resource", "value")
+    } else {
+        ("value", "resource")
+    };
+    for (fixture, expected, unexpected) in [
+        ("interior_mut_lend", format!("m's {noun} is immutably borrowed by lock"),
+            format!("m's {wrong} is immutably borrowed by lock")),
+        ("rv3_wrapped_call_resources", format!("The caller receives a Some value holding the {noun} c() returns"),
+            format!("The caller receives a Some value holding the {wrong} c() returns")),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = timeline_tooltips(&svg);
+        assert!(tips.iter().any(|tip| tip.contains(&expected)), "{fixture}: {expected}");
+        assert!(!tips.iter().any(|tip| tip.contains(&unexpected)), "{fixture}: {unexpected}");
+    }
+    let needs_drop = std::mem::needs_drop::<std::sync::RwLock<i32>>();
+    let svg = run_with_local_backend("closure_rwlock_795").timeline_panel_string();
+    let (noun, wrong) = if needs_drop { ("resource", "value") } else { ("value", "resource") };
+    for binding in ["f", "g"] {
+        assert!(timeline_tooltips(&svg).iter().any(|tip| tip.contains(&format!(
+            "{binding} owns a closure which owns 1 {noun} via capture"))), "{binding}");
+        assert!(!timeline_tooltips(&svg).iter().any(|tip| tip.contains(&format!(
+            "{binding} owns a closure which owns 1 {wrong} via capture"))), "{binding}");
+    }
 }
 
 #[test]

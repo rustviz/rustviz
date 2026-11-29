@@ -274,9 +274,9 @@ pub struct BodyFacts {
     /// Normal loan ends that leave the initialized lender unrestricted.
     #[serde(skip)]
     pub(crate) usable_after_release: BTreeSet<(usize, Occurrence)>,
-    /// Number of owned resource fields in the binding's closure type.
+    /// Owned non-Copy, non-reference fields in the binding's closure type.
     #[serde(skip)]
-    pub closure_captures: BTreeMap<String, usize>,
+    pub(crate) closure_captures: BTreeMap<String, ClosureCaptures>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
     /// Named holders still carrying each loan when their destructor runs.
@@ -571,6 +571,8 @@ pub(crate) struct AssignmentWrite {
     pub runs: bool,
     pub skipped: bool,
     pub copy: bool,
+    pub drop_glue: super::drop_wording::DropGlue,
+    pub union_field: bool,
     pub direct: bool,
     pub dest: Option<WriteColumn>,
     pub staged_move: Option<WriteColumn>,
@@ -889,6 +891,11 @@ pub struct ColumnInfo {
     pub kind: &'static str,
     pub copy: bool,
     pub needs_drop: bool,
+    /// Evidence about the type's drop glue for tooltip wording.
+    #[serde(skip)]
+    pub(crate) drop_glue: super::drop_wording::DropGlue,
+    #[serde(skip)]
+    pub(crate) explain_no_drop_glue: bool,
     /// It has fields this body can't name (private to another module):
     /// they have no columns, so its field columns aren't all of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1413,6 +1420,13 @@ pub(crate) enum ScopeDrop {
     Whole,
     Conditional,
     Remaining,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ClosureCaptures {
+    pub resources: usize,
+    pub values: usize,
+    pub explain_no_drop_glue: bool,
 }
 
 impl ScopeDrop {

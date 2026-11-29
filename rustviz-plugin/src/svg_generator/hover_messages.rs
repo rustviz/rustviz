@@ -376,19 +376,19 @@ pub fn state_dropped_by_hand(my_name: &String) -> String {
     )
 }
 
-// A union that already holds a value is written to again (#191):
-// `u.a = 5;`, `u.a = y;`, `u = U { .. };`. It reads like a plain
-// assignment (2026-11-05 decision) plus the clause that states the
-// no-drop fact. `is_copy` is whether the value written is Copy;
-// `source` names the variable it was copied from, if any (a literal
-// or call result has none).
-pub fn event_dot_union_write(my_name: &String, is_copy: bool, source: Option<&String>) -> String {
+// Only a field write has the general no-drop rule. A whole-union
+// assignment reaches this tooltip only for a union without a Drop impl.
+pub fn event_dot_union_write(my_name: &String, is_copy: bool, field: bool, source: Option<&String>) -> String {
     let head = match (is_copy, source) {
         (true, Some(from)) => event_dot_copyable_assign_copy(my_name, from),
-        (true, None) => event_dot_copyable_assign(my_name),
-        (false, _) => event_dot_acquire(my_name),
+        _ => event_dot_copyable_assign(my_name),
     };
-    format!("{0}; writing to a union never drops its old contents", head)
+    let drop = if field {
+        "Writing to a union field does not automatically drop its previous contents."
+    } else {
+        "This assignment drops nothing."
+    };
+    format!("{head}. {drop}")
 }
 
 // An owned (non-ref) function parameter receives its resource from
@@ -396,7 +396,7 @@ pub fn event_dot_union_write(my_name: &String, is_copy: bool, source: Option<&St
 // timeline visually anchors that "from outside this scope" origin;
 // this is its tooltip and the matching dot tooltip.
 pub fn event_dot_owner_init_from_caller_value(my_name: &String) -> String {
-    format!("{0} is bound to a value from the caller", styled_name_html(my_name))
+    format!("{0} acquires ownership of a value from the caller", styled_name_html(my_name))
 }
 
 // A Copy parameter (`n: i32`, `c: bool`, `a: Option<i32>`): the caller's
@@ -516,8 +516,18 @@ pub fn event_dot_ref_init_from_caller(my_name: &String, is_mut: bool) -> String 
 // is drawn on top of the regular Acquire dot at the same position,
 // so this tooltip is the only one a user can hover; it has to
 // communicate both events.
-pub fn event_dot_replace_at_place(place: &str) -> String {
-    format!("The old value at {} is dropped and the replacement is stored there", styled_name_html(place))
+pub fn event_dot_replace_at_place(place: &str, conditional_type: bool) -> String {
+    if conditional_type {
+        return event_dot_replace_if_needed(place, false);
+    }
+    let place = styled_name_html(place);
+    format!("The old value at {place} is dropped and the replacement is stored there")
+}
+
+pub fn event_dot_replace_if_needed(name: &str, maybe_initialized: bool) -> String {
+    let name = styled_name_html(name);
+    let condition = if maybe_initialized { "it is still initialized and " } else { "" };
+    format!("Rust drops the old value at {name} if {condition}its concrete type needs drop, then stores the replacement there.")
 }
 
 pub(crate) fn after_index_check(title: &str) -> String {
@@ -1963,25 +1973,25 @@ pub fn event_dot_copy_ref_to_caller(my_name: &String) -> String {
 // or returned) or copied (`&T` is Copy). Only the reference moves or is
 // copied; the resource it points to stays where it is, still owned by
 // its lender (#178).
-// `pointee_copy`: the referent doesn't need drop, so it's a "value"
+// `pointee_value`: the referent doesn't need drop, so it's a "value"
 // (`&i32`, `&str`), not a "resource" (#551). A `&T` is moved only as
 // a field of a struct that is moved (`let hold = other;`, #637):
 // `other.r` can't be used after that either.
-pub fn event_dot_ref_moved(my_name: &String, to_caller: bool, pointee_copy: bool, is_mut: bool) -> String {
+pub fn event_dot_ref_moved(my_name: &String, to_caller: bool, pointee_value: bool, is_mut: bool) -> String {
     format!(
         "{0}'s {3} reference is moved{1} (not the {2} it points to)",
         styled_name_html(my_name),
         if to_caller { " to the caller" } else { "" },
-        held(pointee_copy),
+        held(pointee_value),
         if is_mut { "mutable" } else { "immutable" }
     )
 }
 
-pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
+pub fn event_dot_ref_copied(my_name: &String, pointee_value: bool) -> String {
     format!(
         "{0}'s reference is copied (not the {1} it points to)",
         styled_name_html(my_name),
-        held(pointee_copy)
+        held(pointee_value)
     )
 }
 
@@ -2060,11 +2070,11 @@ pub(crate) fn event_dot_mutable_callable_lend(name: &str, f: &Function, holds_va
 // be used; during a shared one a `&mut` r is read-only. A `&T` r can't
 // hand out mutable access to its referent, so a mutable borrow from it
 // (`&mut r` on a `let mut r: &T`) borrows the reference r itself.
-// `pointee_copy`: r points to a Copy type, so it's a "value" (#312).
-pub fn event_dot_lend_through_ref(ref_name: &String, target_name: &String, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+// `pointee_value`: r points to something called a "value" (#312, #484).
+pub fn event_dot_lend_through_ref(ref_name: &String, target_name: &String, mutable: bool, ref_is_mut: bool, pointee_value: bool) -> String {
     let r = styled_name_html(ref_name);
     let t = styled_name_html(target_name);
-    let noun = held(pointee_copy);
+    let noun = held(pointee_value);
     match (mutable, ref_is_mut) {
         (true, true) => format!(
             "the {2} {0} points to is mutably borrowed by {1} through {0}; {0} can't be used while the borrow is live",
@@ -2119,9 +2129,9 @@ pub fn event_dot_static_reacquire_ref_var(ref_name: &String) -> String {
 // again": a call can consume r instead (`take(r)` with a generic
 // parameter moves it; #200), and the borrow can live on in the call's
 // result (`let w = first(r);`).
-pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&String>, mutable: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+pub fn event_dot_reacquire_through_ref(ref_name: &String, borrower: Option<&String>, mutable: bool, ref_is_mut: bool, pointee_value: bool) -> String {
     let r = styled_name_html(ref_name);
-    let noun = held(pointee_copy);
+    let noun = held(pointee_value);
     if mutable && !ref_is_mut {
         return event_dot_mut_reacquire_ref_var(ref_name);
     }
@@ -2194,13 +2204,13 @@ pub fn event_dot_reacquire_still_borrowed(my_name: &String, from_name: &String, 
 /// borrow of what it points to (`r = &*m; let r2 = r;`, r2's end on a row
 /// above r's in a `match` arm, #1527): "the resource m points to is no
 /// longer borrowed by r2, but is still immutably borrowed by r".
-pub fn event_dot_reacquire_through_ref_still_borrowed(ref_name: &String, from_name: &String, holders: &[String], mutable: bool, pointee_copy: bool) -> String {
+pub fn event_dot_reacquire_through_ref_still_borrowed(ref_name: &String, from_name: &String, holders: &[String], mutable: bool, pointee_value: bool) -> String {
     let holders: Vec<String> = holders.iter()
         .map(|n| if n == LOOP_ITERATOR_HOLDER { n.clone() } else { styled_name_html(n) })
         .collect();
     format!(
         "the {0} {1} points to is no longer borrowed by {2}, but is still {3} borrowed by {4}",
-        held(pointee_copy),
+        held(pointee_value),
         styled_name_html(ref_name),
         styled_name_html(from_name),
         if mutable { "mutably" } else { "immutably" },
@@ -2249,7 +2259,7 @@ pub fn still_borrowed_with_lend<'a>(still: &'a str, lend: &'a str) -> Option<Str
 // for and can't name (`v.last_mut().unwrap().r = &x`; #282). The
 // restriction on X is the same as for event_dot_static_lend /
 // event_dot_mut_lend. `through_ref`: X is a reference, so what's
-// borrowed is what X points to (Some(pointee_copy); see
+// borrowed is what X points to (Some(pointee_value); see
 // event_dot_lend_through_ref).
 // `lender_holds_value`: X holds a "value" (Copy, or nothing to drop), not
 // a "resource" (#484).
@@ -2257,7 +2267,7 @@ pub fn event_dot_lend_to_undrawn_place(my_name: &String, is_mut: bool, omit_read
     let my_name_fmt = styled_name_html(my_name);
     let kind = if is_mut { "mutably" } else { "immutably" };
     let subject = match through_ref {
-        Some(pointee_copy) => format!("the {} {} points to", held(pointee_copy), my_name_fmt),
+        Some(pointee_value) => format!("the {} {} points to", held(pointee_value), my_name_fmt),
         None => format!("{}'s {}", my_name_fmt, held(lender_holds_value)),
     };
     let base = format!(
@@ -2492,10 +2502,10 @@ pub fn event_dot_acquire(my_name: &String) -> String {
 // at the end of its statement; borrowing it in a `let` extends its
 // lifetime to the end of the enclosing block, which is why it has a
 // column until then.
-pub fn event_dot_temporary_acquire(my_name: &String) -> String {
+pub fn event_dot_temporary_acquire(my_name: &String, holds_value: bool) -> String {
     format!(
-        "{0} acquires ownership of a resource. This temporary value is borrowed by a let, so it lives until the end of the enclosing block, not just to the end of the statement",
-        styled_name_html(my_name)
+        "{0} acquires ownership of a {1}. This temporary value is borrowed by a let, so it lives until the end of the enclosing block, not just to the end of the statement",
+        styled_name_html(my_name), held(holds_value)
     )
 }
 
@@ -2572,7 +2582,7 @@ pub fn event_dot_ref_assign(my_name: &String, from: &ResourceAccessPoint, copied
 pub(crate) fn event_dot_shared_field_reborrow(dest: &ResourceAccessPoint, src: &ResourceAccessPoint) -> String {
     let field = styled_name_html(dest.name());
     let source = styled_name_html(src.name());
-    let holds = state_static_ref_full_privilege(dest.name(), dest.points_to_copy());
+    let holds = state_static_ref_full_privilege(dest.name(), dest.points_to_value());
     format!("{field} is assigned a shared reborrow through {source}. {holds}")
 }
 
@@ -2657,17 +2667,17 @@ pub fn event_dot_write_one_of(msg: String, holder: &String, holder_is_ref: bool,
 // In-place update through a dereference: `*r += 1;`, `r.f += 1;`. The
 // place `*r` / `r.f` is (part of) what r points to (owned by r's lender,
 // or by the Box), so nothing is acquired; the existing resource is
-// modified. `ref_name` is r, `deref_name` is *r / r.f. `pointee_copy`:
+// modified. `ref_name` is r, `deref_name` is *r / r.f. `pointee_value`:
 // r is a reference to a Copy type (`&mut i32`), so what it points to is
 // a "value", as on the lender's own column (#312). An assignment
 // `*r = v` / `r.f = v` reads like a plain assignment instead (the place
 // is the subject; see `event_dot_copyable_assign` and friends).
-pub fn event_dot_write_through_deref(ref_name: &String, deref_name: &String, pointee_copy: bool) -> String {
+pub fn event_dot_write_through_deref(ref_name: &String, deref_name: &String, pointee_value: bool) -> String {
     format!(
         "the {2} {0} points to is modified through {1}",
         styled_name_html(ref_name),
         styled_name_html(deref_name),
-        held(pointee_copy)
+        held(pointee_value)
     )
 }
 
@@ -2857,7 +2867,7 @@ pub fn event_dot_copy_deref_to_caller(ref_name: &String, place: &String) -> Stri
 // with p: &P. The value is read from what p points to (which p
 // doesn't own), so it's phrased like the write case above, including
 // "value" when p points to a Copy type (#312).
-pub fn event_dot_copy_through_deref_field(ref_name: &String, place: &String, target_name: &String, pointee_copy: bool) -> String {
+pub fn event_dot_copy_through_deref_field(ref_name: &String, place: &String, target_name: &String, pointee_value: bool) -> String {
     let place = &displayed_place(place);
     if place.starts_with("**") {
         return format!("{}'s value is copied to {}", styled_name_html(place), styled_name_html(target_name));
@@ -2867,7 +2877,7 @@ pub fn event_dot_copy_through_deref_field(ref_name: &String, place: &String, tar
         styled_name_html(ref_name),
         styled_name_html(place),
         styled_name_html(target_name),
-        held(pointee_copy)
+        held(pointee_value)
     )
 }
 
@@ -4412,8 +4422,9 @@ pub fn state_elems_moved(my_name: &String, moved: &[String], left: &[String], ma
     )
 }
 
-pub fn state_full_privilege_value(my_name: &String) -> String {
-    format!("{0} holds a value", styled_name_html(my_name))
+pub fn state_full_privilege_value(my_name: &String, union: bool) -> String {
+    let ownership = if union { " it owns" } else { "" };
+    format!("{} holds a value{ownership}", styled_name_html(my_name))
 }
 
 pub fn state_full_privilege_copyable(my_name: &String) -> String {
@@ -4427,39 +4438,39 @@ pub fn state_full_privilege_copyable(my_name: &String) -> String {
 
 // FullPrivilege on a reference's lifeline. A reference never owns
 // the resource it points to, so the owner wording above would be
-// false; describe what the reference permits instead. `pointee_copy`:
-// the referent type is Copy (`&mut i32`), so it's "the borrowed
-// value", matching the lender's own column (#312).
-pub fn state_mut_ref_full_privilege(my_name: &String, pointee_copy: bool) -> String {
+// false; describe what the reference permits instead. `pointee_value`
+// names the referent consistently with the lender's own column (#312).
+pub fn state_mut_ref_full_privilege(my_name: &String, pointee_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
     format!(
         "{0} holds a mutable reference; it can read and write the borrowed {1}",
-        my_name_fmt, held(pointee_copy)
+        my_name_fmt, held(pointee_value)
     )
 }
 
-pub fn state_static_ref_full_privilege(my_name: &String, pointee_copy: bool) -> String {
+pub fn state_static_ref_full_privilege(my_name: &String, pointee_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
     format!(
         "{0} holds an immutable reference; it can read the borrowed {1}",
-        my_name_fmt, held(pointee_copy)
+        my_name_fmt, held(pointee_value)
     )
 }
 
-// Closure binding's FullPrivilege state. Two flavours so the
-// timeline tooltip distinguishes a `move ||` (closure owns the
-// captured resources — drop runs at scope-end) from a borrow-only
-// closure (captures a reference; nothing of the resource is owned
-// by the closure value itself). The move-flavoured variant takes
-// the count of move-captured upvars so the tooltip is honest
-// about whether the closure owns one or many resources.
-pub fn state_closure_full_privilege_with_resource(my_name: &String, move_capture_count: usize) -> String {
-    let my_name_fmt = styled_name_html(my_name);
-    let noun = if move_capture_count == 1 { "resource" } else { "resources" };
-    format!(
-        "{0} owns a closure which owns {1} {2} via capture",
-        my_name_fmt, move_capture_count, noun
-    )
+pub(crate) fn state_closure_full_privilege(my_name: &String, captures: crate::facts::schema::ClosureCaptures) -> String {
+    let mut title = format!("{} owns a closure", styled_name_html(my_name));
+    let mut owned = Vec::new();
+    for (count, singular, plural) in [(captures.resources, "resource", "resources"),
+        (captures.values, "value", "values")]
+    {
+        if count > 0 {
+            let noun = if count == 1 { singular } else { plural };
+            owned.push(format!("{count} {noun}"));
+        }
+    }
+    if !owned.is_empty() {
+        title.push_str(&format!(" which owns {} via capture", owned.join(" and ")));
+    }
+    title
 }
 
 // A non-reference variable whose value holds a borrow (`let it =
@@ -4522,7 +4533,7 @@ pub(crate) fn stored_loan_message(detail: crate::event_order::StoredLoan, holder
             }
             if matches!(detail, StoredLoan::Carrier { .. }) {
                 let when = method.map_or_else(String::new, |f| format!("After {}, ", styled_name_html(f)));
-                let noun = held(crate::svg_generator::data::holds_copy_value(holder));
+                let noun = held(crate::svg_generator::data::borrowed_place_holds_value(holder));
                 return format!("{when}{h} holds a {noun} that can contain references ({h} isn't a reference itself). The borrow checker keeps the {kind} borrow of {place} live while {h} is in use");
             }
             let start = match method {
@@ -4620,11 +4631,6 @@ pub fn event_dot_closure_value_acquire(my_name: &String, from_name: &String, is_
 // scope end claims no drop.
 pub fn event_dot_holder_drop_suffix() -> String {
     ". Its resource is dropped, but not the data it borrowed.".to_owned()
-}
-
-pub fn state_closure_full_privilege_no_resource(my_name: &String) -> String {
-    let my_name_fmt = styled_name_html(my_name);
-    format!("{0} owns a closure", my_name_fmt)
 }
 
 // More than one ResourceOwner has access to the underlying resource
@@ -4868,7 +4874,7 @@ pub fn state_repointed_lender(name: &str, holder: &str, value: bool) -> String {
 pub enum LentPlace {
     Owned { holds_value: bool },
     RefBinding,
-    ThroughRef { pointee_copy: bool, binding_borrowed: bool },
+    ThroughRef { pointee_value: bool, binding_borrowed: bool },
 }
 
 /// A revoked-privilege segment. The source can be conditional even
@@ -4883,8 +4889,8 @@ pub fn state_lent_out(name: &str, to: LentTo, place: LentPlace, alt: Option<&cra
     };
     let condition = alt.map_or_else(String::new, break_alt_if_suffix);
     let subject = match place {
-        LentPlace::ThroughRef { pointee_copy, binding_borrowed } => {
-            let pointee = held(pointee_copy);
+        LentPlace::ThroughRef { pointee_value, binding_borrowed } => {
+            let pointee = held(pointee_value);
             let while_live = if matches!(to, LentTo::LoopIterator) {
                 "While the iterator or a reference it yielded keeps the borrow live"
             } else {
@@ -4916,29 +4922,29 @@ pub fn state_lent_out(name: &str, to: LentTo, place: LentPlace, alt: Option<&cra
 // which reads through the copy until the loop ends. b is a shared
 // reference, so it was read-only all along: no "b is read-only until
 // the loop ends".
-pub fn event_dot_lend_through_ref_to_loop_iterator(ref_name: &String, is_mut: bool, ref_is_mut: bool, pointee_copy: bool) -> String {
+pub fn event_dot_lend_through_ref_to_loop_iterator(ref_name: &String, is_mut: bool, ref_is_mut: bool, pointee_value: bool) -> String {
     if !ref_is_mut {
         format!(
             "the {1} {0} points to is immutably borrowed by the `for` loop's iterator, through a copy of {0}, until the loop ends",
-            styled_name_html(ref_name), held(pointee_copy)
+            styled_name_html(ref_name), held(pointee_value)
         )
     } else if is_mut {
         format!(
             "the {1} {0} points to is mutably borrowed by the `for` loop's iterator through {0}; {0} can't be used until the loop ends",
-            styled_name_html(ref_name), held(pointee_copy)
+            styled_name_html(ref_name), held(pointee_value)
         )
     } else {
         format!(
             "the {1} {0} points to is immutably borrowed by the `for` loop's iterator through {0} until the loop ends",
-            styled_name_html(ref_name), held(pointee_copy)
+            styled_name_html(ref_name), held(pointee_value)
         )
     }
 }
 
-pub fn event_dot_loop_iterator_reacquire_through_ref(ref_name: &String, pointee_copy: bool) -> String {
+pub fn event_dot_loop_iterator_reacquire_through_ref(ref_name: &String, pointee_value: bool) -> String {
     format!(
         "the `for` loop's iterator no longer borrows the {1} {0} points to",
-        styled_name_html(ref_name), held(pointee_copy)
+        styled_name_html(ref_name), held(pointee_value)
     )
 }
 
@@ -4988,10 +4994,10 @@ pub fn state_borrowed_by_loop_iterator(my_name: &String, holds_value: bool) -> S
 // through interior mutability (`Cell::set`, #1655), but not `*r = …` or
 // `r.push(…)` (#313). r owns nothing, so the owner's "r's resource is
 // being shared" was wrong.
-pub fn state_mut_ref_partial_privilege(my_name: &String, pointee_copy: bool) -> String {
+pub fn state_mut_ref_partial_privilege(my_name: &String, pointee_value: bool) -> String {
     format!(
         "{0} holds a mutable reference, but the {1} it points to is currently shared through it, so {0} can only use it the way a shared reference can",
-        styled_name_html(my_name), held(pointee_copy)
+        styled_name_html(my_name), held(pointee_value)
     )
 }
 
@@ -5296,8 +5302,8 @@ fn exits_verb(exits: &[BranchExit], plural: bool) -> String {
 // assignment to an immutable one is E0384). `by_cond`: a let-chain's
 // condition, not only a branch, may have moved it (`if let … && { let
 // w = s; … }`, #953); see `branch_merge_moved`.
-pub fn event_dot_branch_merge_move(
-    my_name: &String, value: bool, mutable: bool, note: &str, by_cond: Option<&str>,
+pub(crate) fn event_dot_branch_merge_move(
+    my_name: &String, drop_glue: crate::facts::drop_wording::DropGlue, mutable: bool, note: &str, by_cond: Option<&str>,
     cell: Option<&crate::facts::table::Cell>,
 ) -> String {
     let my_name_fmt = styled_name_html(my_name);
@@ -5315,7 +5321,20 @@ pub fn event_dot_branch_merge_move(
         branch_merge_moved(&my_name_fmt, by_cond)
     };
     let mut out = format!("{moved}{again}.");
-    if value { return out; }
+    use crate::facts::drop_wording::DropGlue;
+    if drop_glue == DropGlue::None { return out; }
+    if drop_glue == DropGlue::Conditional {
+        if reassigned.is_some() {
+            out.push_str(&format!(" If the assignment runs while {my_name_fmt} still holds its old value, Rust drops that value first if its concrete type needs drop."));
+        }
+        if cell.is_some_and(|c| c.unwind_before_write) {
+            out.push_str(&format!(" If a panic unwinds before the assignment, cleanup drops the value {my_name_fmt} still holds if its concrete type needs drop."));
+        }
+        if reassigned != Some(true) {
+            out.push_str(&format!(" At scope end, Rust drops the value if {my_name_fmt} still holds it and its concrete type needs drop."));
+        }
+        return out;
+    }
 
     let (holds, rest) = split_drop_note(note);
     if reassigned.is_some() {
@@ -7181,8 +7200,13 @@ pub fn event_dot_closure_call_once(
         let s = styled_name_html(&fate.name);
         let outcomes = &fate.outcomes;
         let known: Vec<_> = outcomes.iter().filter_map(|outcome| match outcome {
-            Dropped if fate.needs_drop => Some("dropped during the call"),
-            Dropped => Some("consumed during the call (it has nothing to drop)"),
+            Dropped => Some(match fate.drop_glue {
+                crate::facts::drop_wording::DropGlue::Known => "dropped during the call",
+                crate::facts::drop_wording::DropGlue::Conditional =>
+                    "dropped during the call (cleanup depends on its concrete type)",
+                crate::facts::drop_wording::DropGlue::None =>
+                    "consumed during the call (it has nothing to drop)",
+            }),
             Returned => Some("moved out as the call's result"),
             Transferred => Some("transferred out of the closure during the call"),
             ScopeEnd => Some("kept until it goes out of scope (it has nothing to drop)"),
@@ -7337,7 +7361,7 @@ pub fn loan_kind_word(loan: &crate::facts::LoanInfo) -> Option<&'static str> {
 pub fn arrow_repoint_release(from: &ResourceTy, to: &ResourceTy, kind: &str) -> String {
     let holder = styled_name_html(&from.name());
     let lender = styled_name_html(&to.name());
-    let value = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
+    let value = if crate::svg_generator::data::borrowed_place_holds_value(to) { "value" } else { "resource" };
     format!("{holder}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
 }
 
@@ -7379,7 +7403,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
             || l.kind == "unique" && l.direct_holders.contains(&from.name()))
             && (l.lender == to.name() || l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()));
         if l.runs && l.issued_on.is_none() && (temporary.is_some() || named) {
-            let plain = temporary.map_or_else(|| of_ref_var || crate::svg_generator::data::holds_copy_value(to), |(_, glue)| !glue);
+            let plain = temporary.map_or_else(|| of_ref_var || crate::svg_generator::data::borrowed_place_holds_value(to), |(_, glue)| !glue);
             let value = if plain { "value" } else { "resource" };
             let access = if box_payload { &column } else { &place };
             return format!("{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. Ending the borrow doesn't move the {value}");
@@ -7391,7 +7415,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
             let path = if l.issued_on.is_some() || !l.issuance_path.is_empty() {
                 "On this path, "
             } else { "" };
-            let value = held(of_ref_var || crate::svg_generator::data::holds_copy_value(to));
+            let value = held(of_ref_var || crate::svg_generator::data::borrowed_place_holds_value(to));
             let access = if box_payload { &column } else { &place };
             return format!("{path}{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. Ending the borrow doesn't move the {value}");
         }
@@ -7400,7 +7424,7 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
     let mut title = format!("If {holder} holds a {borrow} affecting {place}, that borrow ends here. It no longer restricts access to {place}");
     if named_end == Some(false) && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name()))
     {
-        let value = held(of_ref_var || crate::svg_generator::data::holds_copy_value(to));
+        let value = held(of_ref_var || crate::svg_generator::data::borrowed_place_holds_value(to));
         title.push_str(&format!(". Ending the borrow doesn't move the {value}"));
     }
     title
@@ -7424,7 +7448,7 @@ pub fn event_dot_copy_field_returned(field: &str, parent: &str) -> String {
 /// The copy transfers the shared reference in the element. The borrow
 /// checker may retain extra restrictions from the array's common lifetime.
 pub(crate) fn array_reference_copy(
-    holder: &str, element: &str, lender: &str, mutable: bool, read_only: bool,
+    holder: &str, element: &str, lender: &str, mutable: bool, read_only: bool, holds_value: bool,
     restrictions: &std::collections::BTreeSet<String>,
 ) -> String {
     let holder = styled_name_html(holder);
@@ -7433,7 +7457,7 @@ pub(crate) fn array_reference_copy(
     if mutable {
         title.push_str(&format!(". {holder} gives shared access. The borrow checker keeps the mutable borrow of {lender} live while {holder} is in use"));
     } else {
-        title.push_str(&format!(". {holder} immutably borrows a resource and can read it"));
+        title.push_str(&format!(". {holder} immutably borrows a {} and can read it", held(holds_value)));
         if read_only {
             title.push_str(&format!(". {lender} is read-only while the borrow is live"));
         }
