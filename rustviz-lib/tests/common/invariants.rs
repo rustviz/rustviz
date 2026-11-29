@@ -116,6 +116,16 @@ pub const INVARIANTS: &[(&str, &str)] = &[
       only one can be hovered"),
     ("arrow-misses-target",
      "an arrow to a column ends at none of that column's dots"),
+    ("arrow-without-tooltip",
+     "a drawn arrow has no explanation on its hover target"),
+    ("drop-mark-off-dot",
+     "a dot marked as a drop has no drop triangle inside the dot"),
+    ("call-icon-over-arrow-target",
+     "an arrow points into a call icon that covers its destination dot"),
+    ("unmarked-column-crossing",
+     "a horizontal transfer crosses a column with room for a hop but no nearby arc"),
+    ("detached-literal-end",
+     "a literal borrow end has an arrow with no distinct lender column to connect to"),
     ("outside-figure",
      "an element is drawn outside the timeline's width or height"),
     ("arrow-in-gutter",
@@ -223,7 +233,7 @@ pub struct Fig {
 }
 
 /// Tooltip text without its markup: `<br>` becomes " / ".
-fn plain(t: &str) -> String {
+pub fn plain(t: &str) -> String {
     let t = t.replace("<br>", " / ");
     let mut out = String::with_capacity(t.len());
     let mut in_tag = false;

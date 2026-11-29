@@ -7642,6 +7642,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // only when the branch is taken, so they start `if_ids`; the
     // scrutinee is evaluated either way and stays outside.
     let entry_len = self.in_scope.len();
+    let guard_lo = *self.unique_id;
     let if_lo;
     let if_hash_lo;
     // `if let … = (x, y)` moves `x` and `y` into the tuple even when
@@ -7959,6 +7960,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let if_scope = &(&if_decl | &if_inner) | &scrutinee_temps;
     let else_scope = &else_decl | &else_inner;
 
+    // The arm can leave the iteration even if no outer value changes.
+    // Use executable MIR edges to an enclosing loop's break target.
+    let breaks_loop = !always_matches && [Some(if_expr), else_expr].into_iter().flatten().any(|arm| {
+      self.expr_diverges(arm) && self.facts.is_some_and(|facts| {
+        self.tcx.hir_parent_iter(expr.hir_id).any(|(id, _)| facts.loops.get(&id).is_some_and(|lp|
+          lp.edges.iter().any(|edge| edge.runs && edge.kind == crate::facts::schema::LoopEdgeKind::Break
+            && edge.jump.is_some_and(|jump| jump == arm.hir_id
+              || self.tcx.hir_parent_iter(jump).any(|(parent, _)| parent == arm.hir_id)))))
+      })
+    });
+    let mut guard_columns = HashSet::new();
+    if breaks_loop {
+      for event in self.preprocessed_events.iter().filter(|(_, event)| (guard_lo..if_lo).contains(&event.get_id())) {
+        collect_event_live_vars(std::slice::from_ref(event), &mut guard_columns);
+      }
+      guard_columns = &guard_columns - &(&if_scope | &else_scope);
+    }
+
     // `if cond { … }` / `if let pat = expr { … }` without an
     // `else`. When the body moves a variable that outlives the
     // `if`, the program has two paths: the body ran and moved it,
@@ -8037,15 +8056,23 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // borrows from) forks (#1386).
         #[expect(clippy::disallowed_methods, reason = "any(): order is irrelevant")]
         let takes_temp = scrutinee_temps.iter().any(|t| t.is_split_scrutinee_temporary() && takes_from(&body_ev, t));
-        let drawn_as_branch = !always_matches
-          && (events_move_out_of_outer(&body_ev, &if_scope) || exit_branch
-            || takes_temp
-            || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
-            || (self.expr_diverges(if_expr) && {
-              let sm = self.tcx.sess.source_map();
-              let (split, if_end) = (sm.lookup_char_pos(if_expr.span.lo()).line, sm.lookup_char_pos(if_expr.span.hi()).line);
-              self.borrow_may_end_at_exit(BranchBody::Expr(if_expr), if_expr, split, if_end, &if_scope)
-            }));
+        let drawn_for_effects = events_move_out_of_outer(&body_ev, &if_scope) || exit_branch
+          || takes_temp || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
+          || (self.expr_diverges(if_expr) && {
+            let sm = self.tcx.sess.source_map();
+            let (split, if_end) = (sm.lookup_char_pos(if_expr.span.lo()).line, sm.lookup_char_pos(if_expr.span.hi()).line);
+            self.borrow_may_end_at_exit(BranchBody::Expr(if_expr), if_expr, split, if_end, &if_scope)
+          });
+        // A deferred local assigned before the break can receive its
+        // first value on the loop's continuation. Leave that case to
+        // the existing initialization layout.
+        let break_has_columns = breaks_loop && assigned_in_if.is_empty() && {
+          let mut body_live = HashSet::new();
+          collect_event_live_vars(&body_ev, &mut body_live);
+          let scoped = &if_scope | &scoped_in_events(&body_ev, &self.exit_drops);
+          !body_live.is_subset(&scoped) || !guard_columns.is_empty()
+        };
+        let drawn_as_branch = !always_matches && (drawn_for_effects || break_has_columns);
         // A tuple scrutinee's variables are moved whether or not the
         // body runs (#327), so that's a second path as well, unless
         // the pattern always matches (#981).
@@ -8111,7 +8138,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // if c2 {` line put the inner `if` in the outer if-branch
     // (#117). The guard's events were handed out before `if_ids`,
     // so they stay on the global timeline.
-    let _ = line_num; // no longer used for guard-live extension
     let mut if_ev = match if_ev_early {
       Some(ev) => ev,
       None => self.take_branch_events(if_ids, Some(if_expr), &pre_split),
@@ -8163,6 +8189,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let declared_in_branches: HashSet<ResourceAccessPoint> =
       &(&if_scope | &else_scope) | &(&if_scoped | &else_scoped);
     liveness = &(&liveness - &declared_in_branches) | &forked_temps;
+    let guard_only_fork = liveness.is_empty() && !guard_columns.is_empty();
+    if guard_only_fork {
+      liveness = &guard_columns - &declared_in_branches;
+    }
     liveness.extend(imaginary_columns);
 
     // add gos events for variables declared in each block, except
@@ -8328,6 +8358,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       b_labels[0] = IF_LET_ARM.to_owned();
     }
     let b_ty = BranchType::If(b_labels, vec![if_slice, else_slice]);
+    if guard_only_fork {
+      self.row_layout.guard_break_forks.insert(*self.unique_id);
+    }
     if short_circuit {
       self.row_layout.short_circuit_forks.insert(*self.unique_id);
     }

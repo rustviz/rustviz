@@ -25,6 +25,8 @@ pub const INVARIANTS: &[&str] = &[
     "marks-on-one-spot", "arrow-misses-target", "outside-figure", "heads-or-logos-overlap",
     "shaft-through-mark", "arrows-end-to-end",
     "fork-without-dot", "arrow-along-leg", "arrow-near-dot", "arrow-in-gutter",
+    "arrow-without-tooltip", "drop-mark-off-dot", "call-icon-over-arrow-target",
+    "unmarked-column-crossing", "detached-literal-end",
 ];
 
 /// How far apart two points the drawing means to be one may be.
@@ -71,6 +73,8 @@ struct Dot {
     painted_radius: f64,
     events: Vec<String>,
     tip: String,
+    call: Option<Pt>,
+    drop_mark: Option<Vec<Pt>>,
 }
 
 #[derive(Debug, Clone)]
@@ -349,6 +353,12 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                         .and_then(|width| width.trim_end_matches("px").parse::<f64>().ok()).unwrap_or(1.0) / 2.0,
                     events: a("data-rv-event").split(' ').filter(|e| !e.is_empty()).map(str::to_owned).collect(),
                     tip: a("data-tooltip-text"),
+                    call: n.descendants().find(|e| e.has_tag_name("use"))
+                        .map(|e| (num(e, "x"), num(e, "y"))),
+                    drop_mark: (n.attribute("data-rv-drop") == Some("true")).then(|| {
+                        n.descendants().find(|e| e.has_tag_name("polygon"))
+                            .map(|e| points(e.attribute("points").unwrap_or(""))).unwrap_or_default()
+                    }),
                 });
             }
             "line" => {
@@ -425,6 +435,93 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
 }
 
 impl Geo {
+    pub fn arrow_nominal_track_is(&self, row: f64, matches_tip: impl Fn(&str) -> bool) -> bool {
+        self.arrows.iter().any(|a| matches_tip(&a.tip)
+            && a.pieces.iter().chain(a.hops.iter().map(|h| &h.chord))
+                .all(|&(p, q)| p.1 == row && q.1 == row))
+    }
+
+    pub fn parallel_tracks_separated(&self, left: (&str, &str), right: (&str, &str), row: &str, gap: f64) -> bool {
+        fn tracks(arrow: &Arrow) -> Vec<(f64, f64, f64)> {
+            let mut pieces: Vec<_> = arrow.pieces.iter().chain(arrow.hops.iter().map(|hop| &hop.chord))
+                .filter(|(p, q)| p.1 == q.1)
+                .map(|(p, q)| (p.1, p.0.min(q.0), p.0.max(q.0))).collect();
+            pieces.sort_by(|(y, start, _), (other_y, other_start, _)|
+                y.total_cmp(other_y).then_with(|| start.total_cmp(other_start)));
+            let mut tracks: Vec<(f64, f64, f64)> = Vec::new();
+            for (y, start, end) in pieces {
+                if let Some(last) = tracks.last_mut().filter(|last| last.0 == y && start <= last.2 + TOL) {
+                    last.2 = last.2.max(end);
+                } else {
+                    tracks.push((y, start, end));
+                }
+            }
+            tracks
+        }
+        let shaft = |(from, to)| self.arrows.iter().find(|a| a.var == from && a.to == to && a.line == row);
+        let Some((a, b)) = shaft(left).zip(shaft(right)) else { return false };
+        let second = tracks(b);
+        let mut overlap = false;
+        for (y, start, end) in tracks(a) {
+            for &(other_y, lo, hi) in &second {
+                let shared = end.min(hi) - start.max(lo);
+                if shared > TOL && (y - other_y).abs() < gap {
+                    return false;
+                }
+                overlap |= shared >= 20.0;
+            }
+        }
+        overlap
+    }
+
+    /// Follow each outgoing branch leg to its own endpoint. The stop is
+    /// inset from the end of the painted diagonal by half its stroke.
+    pub fn fork_exit_paths(&self, var: &str, split_line: &str, exit: Pt, join_line: &str, exits_left: bool) -> bool {
+        let dot = |line, event| self.dots.iter().find(|dot| {
+            dot.var == var && dot.line == line && dot.events.iter().any(|e| e == event)
+        }).map(|dot| (dot.x, dot.y));
+        let Some((split, join)) = dot(split_line, "branch").zip(dot(join_line, "branch_join")) else { return false };
+        let edges: Vec<_> = self.branch_segments(var).map(|(a, b, _)| (a, b)).collect();
+        let reaches = |start, target, tolerance| {
+            let mut points = vec![start];
+            let mut seen = vec![false; edges.len()];
+            while let Some(point) = points.pop() {
+                if len(point, target) <= tolerance { return true; }
+                for (i, &(from, to)) in edges.iter().enumerate() {
+                    if !seen[i] && near(from, point) {
+                        seen[i] = true;
+                        points.push(to);
+                    }
+                }
+            }
+            false
+        };
+        let mut legs = edges.iter().filter(|(from, _)| near(*from, split)).map(|(_, to)| *to);
+        let Some((mut left, mut right)) = legs.next().zip(legs.next()) else { return false };
+        if legs.next().is_some() { return false; }
+        if left.0 > right.0 { std::mem::swap(&mut left, &mut right); }
+        let (stopping, continuing) = if exits_left { (left, right) } else { (right, left) };
+        reaches(stopping, exit, 4.0) && !reaches(stopping, join, TOL)
+            && reaches(continuing, join, TOL) && !reaches(continuing, exit, 4.0)
+    }
+
+    /// The painted tip reaches the dot's rim with the renderer's hairline gap.
+    pub fn arrow_tip_reaches(&self, from: &str, to: &str, row: &str, target: Pt) -> bool {
+        let mut arrows = self.arrows.iter().filter(|a| a.var == from && a.to == to && a.line == row).peekable();
+        arrows.peek().is_some() && arrows.all(|a| a.head.is_some_and(|head| len(head, target) <= 5.75))
+    }
+
+    pub fn call_results_connect(&self, from: &str, to: &str, row: &str) -> bool {
+        let mut arrows = self.arrows.iter().filter(|arrow| arrow.var == from && arrow.to == to && arrow.line == row).peekable();
+        arrows.peek().is_some() && arrows.all(|arrow| {
+            let id = arrow.id.replace(":arrow:", ":fn:");
+            let glyph = |part| self.logos.iter().find(|logo| logo.id == format!("{id}/{part}"));
+            let Some((producer, consumer)) = glyph("producer").zip(glyph("consumer")) else { return false };
+            arrow.pieces.first().is_some_and(|&(start, _)| near(start, (producer.x + 10.0, producer.y - 5.0)))
+                && arrow.head.is_some_and(|head| near(head, (consumer.x, consumer.y - 5.0)))
+        })
+    }
+
     /// Centre-line endpoints and code-panel arm rows, in drawing order.
     pub fn branch_segments<'a>(&'a self, var: &'a str) -> impl Iterator<Item = (Pt, Pt, Option<&'a str>)> + 'a {
         self.segs.iter().filter(move |s| !s.main && s.var == var)
@@ -476,7 +573,7 @@ impl Geo {
                 && crossed.iter().all(|col| a.hops.iter().any(|hop| {
                     let center = mid(hop.chord.0, hop.chord.1);
                     self.dots.iter().any(|d| d.var == *col && d.line == line && near((d.x, d.y), center))
-                        || self.segs.iter().any(|s| !s.main && s.var == *col
+                        || self.segs.iter().any(|s| s.var == *col
                             && off_piece(center, s.a, s.b) <= TOL)
                 }))
         })
@@ -496,16 +593,6 @@ impl Geo {
                 let x = s.a.0 + t * (s.b.0 - s.a.0);
                 !(0.0..=1.0).contains(&t) || x < p.0.min(q.0) || x > p.0.max(q.0)
             }))
-        })
-    }
-
-    pub fn has_leftward_borrow_end_stub(&self, var: &str, line: &str) -> bool {
-        self.arrows.iter().any(|a| {
-            let ([(start, base)], Some(head)) = (a.pieces.as_slice(), a.head) else { return false };
-            a.var == var && a.to == var && a.line == line && a.event == "static_die" && a.hops.is_empty()
-                && head.0 < base.0 && base.0 < start.0 && start.1 == base.1 && base.1 == head.1
-                && self.dots.iter().any(|d| d.var == var && d.line == line && d.y == start.1
-                    && d.x > start.0 && d.x - start.0 <= ARROW_REACH && d.x - head.0 <= 30.75)
         })
     }
 
@@ -650,6 +737,53 @@ fn family(a: &str, b: &str) -> bool {
 pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     let fmt = |p: (f64, f64)| format!("({:.1}, {:.1})", p.0, p.1);
+
+    for dot in &g.dots {
+        if dot.drop_mark.as_ref().is_some_and(|mark| {
+            mark.len() != 3 || mark.iter().any(|&p| len(p, (dot.x, dot.y)) > dot.radius)
+        }) {
+            out.push(("drop-mark-off-dot", format!("{} has no triangle inside its drop dot", dot.id)));
+        }
+    }
+    for arrow in &g.arrows {
+        if arrow.tip.trim().is_empty() {
+            out.push(("arrow-without-tooltip", arrow.id.clone()));
+        }
+        if arrow.event == "static_die" && arrow.var == arrow.to && (arrow.tip.contains("literal ends") || arrow.tip.contains("stops using this reference to the")) {
+            out.push(("detached-literal-end", format!("{} should explain the literal borrow's end on the reference dot", arrow.id)));
+        }
+        if arrow.var != arrow.to {
+            for dot in g.dots.iter().filter(|dot| dot.var == arrow.to && dot.line == arrow.line) {
+                if arrow.head.is_some_and(|head| len(head, (dot.x, dot.y)) <= ARROW_REACH)
+                    && dot.call.is_some_and(|call| near(call, (dot.x, dot.y)))
+                {
+                    out.push(("call-icon-over-arrow-target", format!("{} points to a call glyph on {}", arrow.id, dot.id)));
+                }
+            }
+        }
+    }
+
+    // A horizontal transfer has room to mark these crossings without
+    // covering either endpoint or another hop's arc.
+    for arrow in g.arrows.iter().filter(|a| a.var != a.to
+        && matches!(a.event.as_str(), "move" | "copy")
+        && g.headers.contains(&a.var) && g.headers.contains(&a.to))
+    {
+        for &(p, q) in &arrow.pieces {
+            if p.1 != q.1 { continue; }
+            for segment in g.segs.iter().filter(|s| s.a.1 != s.b.1) {
+                let t = (p.1 - segment.a.1) / (segment.b.1 - segment.a.1);
+                let x = (segment.a.0 + t * (segment.b.0 - segment.a.0)).round();
+                if (0.0..=1.0).contains(&t)
+                    && x > p.0.min(q.0) + 10.0 && x < p.0.max(q.0) - 10.0
+                    && !arrow.hops.iter().any(|hop| hop.chord.0.1 == p.1
+                        && (mid(hop.chord.0, hop.chord.1).0 - x).abs() <= 20.0)
+                {
+                    out.push(("unmarked-column-crossing", format!("{} crosses {} at {}", arrow.id, segment.id, fmt((x, p.1)))));
+                }
+            }
+        }
+    }
 
     for s in &g.segs {
         if len(s.a, s.b) < TOL {
@@ -851,9 +985,11 @@ pub fn check(g: &Geo) -> Vec<(&'static str, String)> {
     for (i, l) in g.logos.iter().enumerate() {
         let bx = logo_box(l);
         for b in &g.arrows {
-            if b.var == l.var && b.to == l.to && b.line == l.line {
-                continue;
-            }
+            let own = match l.id.rsplit_once('/') {
+                Some((id, "producer" | "consumer")) => id.replace(":fn:", ":arrow:") == b.id,
+                _ => b.var == l.var && b.to == l.to && b.line == l.line,
+            };
+            if own { continue; }
             if samples(&b.pieces).into_iter().any(|p| in_box(bx, p, 1.5))
                 || samples(&tri_edges(&b.tri)).into_iter().any(|p| in_box(bx, p, -1.0)) {
                 hl.push(format!("logo {} on {}", l.id, b.id));
@@ -1257,9 +1393,28 @@ mod unit {
     }
 
     #[test]
+    fn separated_tracks_require_overlap_even_when_hops_split_the_shaft() {
+        let svg = |x: f64, y: f64| format!(r#"
+            <g data-rv-id="a&gt;c" data-rv-kind="arrow" data-rv-var="a" data-rv-to="c" data-rv-line="5">
+                <path class="arrow-shaft" d="M 10 40 L 22 40 A 10 10 0 0 1 42 40 L 54 40"/>
+            </g>
+            <g data-rv-id="b&gt;c" data-rv-kind="arrow" data-rv-var="b" data-rv-to="c" data-rv-line="5">
+                <path class="arrow-shaft" d="M {x} {y} L {} {y} A 10 10 0 0 1 {} {y} L {} {y}"/>
+            </g>"#, x + 12.0, x + 32.0, x + 44.0);
+        let separated = |x, y| {
+            let svg = format!("<svg>{}</svg>", svg(x, y));
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            parse(&doc).parallel_tracks_separated(("a", "c"), ("b", "c"), "5", 27.0)
+        };
+        assert!(separated(10.0, 70.0));
+        assert!(!separated(10.0, 40.0), "coincident tracks split by hop chords");
+        assert!(!separated(100.0, 70.0), "no overlapping track interval");
+    }
+
+    #[test]
     fn crossing_clearance_uses_both_svg_arc_radii() {
         let near = dot("q", 50.0, 50.0, "branch_join");
-        let svg = r#"<g data-rv-id="b>x" data-rv-kind="arrow" data-rv-var="b" data-rv-to="x">
+        let svg = r#"<g data-rv-id="b>x" data-rv-kind="arrow" data-rv-var="b" data-rv-to="x" data-tooltip-text="b to x">
             <path class="arrow-shaft" d="M 15 50 L 40 50 A 10 10 0 0 1 60 50 L 90 50"/></g>"#;
         assert!(invs(&[&near, svg].concat()).is_empty());
         for ellipse in ["A 10 3", "A 20 10"] {
@@ -1361,7 +1516,7 @@ mod unit {
 
     #[test]
     fn outside_figure_includes_the_painted_shaft_and_joins() {
-        let arc = |y: f64| format!(r#"<g data-rv-id="arc" data-rv-kind="arrow">
+        let arc = |y: f64| format!(r#"<g data-rv-id="arc" data-rv-kind="arrow" data-tooltip-text="arc">
             <path class="arrow-shaft" d="M 10 {y} L 20 {y} A 10 10 0 0 1 40 {y} L 50 {y}"/></g>"#);
         assert_eq!(invs(&arc(5.0)), vec!["outside-figure"]);
         assert_eq!(invs(&arc(11.0)), vec!["outside-figure"]); // apex at y=1

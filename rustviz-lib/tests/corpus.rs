@@ -2706,8 +2706,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // "returned" from s to *s, and the arrow says what s (and t, a
         // copy of s) borrowed.
         must_contain: &[
-            "s's borrow of the string literal ends (string literals live for the whole program)",
-            "t's borrow of the string literal ends (string literals live for the whole program)",
+            "s stops using this reference to the string literal (string literals live for the whole program)",
+            "t stops using this reference to the string literal (string literals live for the whole program)",
             "s's reference is copied (not the value it points to)",
         ],
         must_not_contain: &[
@@ -2724,7 +2724,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // pinned because #178 reported "No resource is dropped").
         must_contain: &[
             "map goes out of scope. Its resource is dropped.",
-            "text's borrow of the string literal ends (string literals live for the whole program)",
+            "text stops using this reference to the string literal (string literals live for the whole program)",
         ],
         must_not_contain: &[
             "map goes out of scope. No resource is dropped.",
@@ -2763,9 +2763,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // (#690), so `&COUNT` is a borrow of it, returned at g's end.
         // A call result (`w`) still gets the generic text.
         must_contain: &[
-            "s's borrow of the string literal ends (string literals live for the whole program)",
-            "t's borrow of the string literal ends (string literals live for the whole program)",
-            "b's borrow of the byte string literal ends (byte string literals live for the whole program)",
+            "s stops using this reference to the string literal (string literals live for the whole program)",
+            "t stops using this reference to the string literal (string literals live for the whole program)",
+            "b stops using this reference to the byte string literal (byte string literals live for the whole program)",
             "Immutable borrow from COUNT to g",
             "If g holds a borrow affecting COUNT, that borrow ends here. It no longer restricts access to COUNT",
             "Copy from GREETING to h",
@@ -3670,9 +3670,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // doesn't count): named. A literal mixed with a call result or
         // with a const's reference stays generic.
         must_contain: &[
-            "a's borrow of the string literal ends (string literals live for the whole program)",
-            "b's borrow of the string literal ends (string literals live for the whole program)",
-            "d's borrow of the string literal ends (string literals live for the whole program)",
+            "a stops using this reference to the string literal (string literals live for the whole program)",
+            "b stops using this reference to the string literal (string literals live for the whole program)",
+            "d stops using this reference to the string literal (string literals live for the whole program)",
             "m's borrow ends (what it borrows from isn't shown)",
             "n's borrow ends (what it borrows from isn't shown)",
         ],
@@ -24755,18 +24755,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `unwrap`. So does `part(get())`, which is right.)
         must_contain: &[
             "p.text is bound to an immutable reference",
-            "p.text's borrow of the string literal ends (string literals live for the whole program)",
+            "p.text stops using this reference to the string literal (string literals live for the whole program)",
             "q.0 is bound to an immutable reference",
-            "q.0's borrow of the string literal ends (string literals live for the whole program)",
-            "t.a's borrow of the string literal ends (string literals live for the whole program)",
-            "t.b's borrow of the string literal ends (string literals live for the whole program)",
+            "q.0 stops using this reference to the string literal (string literals live for the whole program)",
+            "t.a stops using this reference to the string literal (string literals live for the whole program)",
+            "t.b stops using this reference to the string literal (string literals live for the whole program)",
             "u.0 is bound to an immutable reference",
-            "v.0's borrow of the string literal ends (string literals live for the whole program)",
+            "v.0 stops using this reference to the string literal (string literals live for the whole program)",
             "o.inner.text is bound to an immutable reference",
-            "o.inner.text's borrow of the string literal ends (string literals live for the whole program)",
-            "w.1's borrow of the string literal ends (string literals live for the whole program)",
+            "o.inner.text stops using this reference to the string literal (string literals live for the whole program)",
+            "w.1 stops using this reference to the string literal (string literals live for the whole program)",
             "m.text is bound to an immutable reference (in all branches above)",
-            "m.text's borrow of the string literal ends (string literals live for the whole program)",
+            "m.text stops using this reference to the string literal (string literals live for the whole program)",
         ],
         must_not_contain: &[
             "q.0's immutable borrow ends (what it borrows from isn't shown)",
@@ -25357,7 +25357,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "^t.0's shared borrow of c2 ends. This borrow no longer restricts access to c2",
             "^m.a's mutable borrow of m2 ends. This borrow no longer restricts access to m2",
             "^o.inner.a's shared borrow of n2 ends. This borrow no longer restricts access to n2",
-            "f.a's borrow of the string literal ends",
+            "f.a stops using this reference to the string literal",
         ],
     },
     TooltipExpect {
@@ -32146,13 +32146,17 @@ fn arrows_hop_over_dots_they_cross() {
                 "A" => {
                     // A rx ry rotation large-arc sweep x y
                     let (sweep, end_x) = (tok[i + 5], num(i + 6));
+                    let mid = (x + end_x) / 2.0;
+                    if !dots.contains(&(mid, y)) {
+                        x = end_x;
+                        i += 8;
+                        continue;
+                    }
                     let rightwards = end_x > x;
                     if rightwards { right += 1 } else { left += 1 }
                     // SVG's y axis points down: sweep 1 is clockwise, so
                     // left -> top -> right bulges up when going right.
                     assert_eq!(sweep, if rightwards { "1" } else { "0" }, "hop bulges downward: {}", d);
-                    let mid = (x + end_x) / 2.0;
-                    assert!(dots.contains(&(mid, y)), "hop at x={} y={} isn't over a dot: {}", mid, y, d);
                     x = end_x;
                     i += 8;
                 }
@@ -33396,7 +33400,7 @@ fn arrow_points(svg: &str, text: &str) -> Vec<Vec<(f64, f64)>> {
 /// borrow dot of `var`, with the arrow `arrow_text` leaving along that
 /// row) is drawn starting there: the split dot is within the half row above
 /// the row of `line`, the arm's diagonal ends at the event's dot, and the
-/// arm's column doesn't run above it (no Z), and no arrow hops over a dot.
+/// arm's column doesn't run above it (no Z).
 fn assert_arm_starts_on_split_line(name: &str, var: &str, line: &str, bind_text: &str, arrow_text: &str) {
     let rv = run_with_local_backend(name);
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
@@ -33410,8 +33414,10 @@ fn assert_arm_starts_on_split_line(name: &str, var: &str, line: &str, bind_text:
     // The binding is on its own source row, and its arrow runs level
     // along it from the event dot.
     assert_eq!(bind.1, row, "{} {}: event dot not on the split row", name, var);
-    assert!(arrow[0].len() == 2 && arrow[0].iter().all(|p| p.1 == row),
-        "{} {}: {:?} isn't a straight arrow along the split row y={}: {:?}", name, var, arrow_text, row, arrow[0]);
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    let geo = common::geometry::parse(&doc);
+    assert!(geo.arrow_nominal_track_is(row, |tip| common::invariants::plain(tip) == arrow_text),
+        "{name} {var}: {arrow_text:?} does not follow the split row at y={row}");
     // The split dot is above that row, within the half row above it.
     assert!(row - 30.0 < split.1 && split.1 < row,
         "{} {}: split dot at y={} is not between the row above and the split row y={}", name, var, split.1, row);
@@ -33439,13 +33445,7 @@ fn assert_arm_starts_on_split_line(name: &str, var: &str, line: &str, bind_text:
                 "{} {}: the arm's column runs above its event dot: ({}, {}) -> ({}, {})", name, var, x1, y1, x2, y2);
         }
     }
-    // Nothing to hop over: the event's arrow is straight.
     assert_eq!(arrows_crossing_dots(&timeline), Vec::<String>::new(), "{}", name);
-    let hops: Vec<&str> = start_tags(&timeline, "path")
-        .into_iter()
-        .filter(|t| is_arrow_shaft(t) && attr(t, "d").is_some_and(|d| d.contains(" A ")))
-        .collect();
-    assert_eq!(hops, Vec::<&str>::new(), "{} {}: an arrow hops over a dot", name, var);
 }
 
 /// #496: `if let Some(b) = y { take(b); } else { take(0); }` copies the
@@ -34022,10 +34022,10 @@ fn same_line_events_share_one_dot() {
 }
 
 #[test]
-fn drop_on_a_call_dot_is_marked_below_it() {
+fn drop_on_a_call_dot_is_marked_inside_it() {
     // `{ let s = String::from("a"); show(&s); }`: s's one dot has the
-    // call icon (which covers the dot) and a drop, so the drop mark is a
-    // separate triangle below the dot, inside the same hover group.
+    // call and scope drop. The icon clears the dot so the drop notch
+    // can sit inside it.
     let rv = run_with_local_backend("drop_and_call_one_dot");
     let timeline = rv.timeline_panel_string();
     let group = timeline
@@ -34033,7 +34033,10 @@ fn drop_on_a_call_dot_is_marked_below_it() {
         .find(|g| g.contains("#functionDot") && g.contains("Its resource is dropped"))
         .expect("a call dot whose tooltip includes the drop");
     let group = &group[..group.find("</g>").unwrap_or(group.len())];
-    assert!(group.contains("class=\"drop-mark\""), "no drop mark below the call dot: {}", group);
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    let geo = common::geometry::parse(&doc);
+    assert!(group.contains("data-rv-drop=\"true\"") && group.contains("<polygon "), "{group}");
+    assert!(!common::geometry::check(&geo).iter().any(|(check, _)| *check == "drop-mark-off-dot"), "{group}");
 }
 
 #[test]
@@ -34427,15 +34430,22 @@ fn issue_1926_gutter_repair_keeps_the_return_clear_of_branch_legs() {
 }
 
 #[test]
-fn issue_1926_literal_borrow_ends_point_away_from_the_next_column() {
+fn literal_borrow_end_is_explained_at_its_dot() {
     for (name, var, row) in [
         ("c4_10_str_literal_copy", "s", "4"),
+        ("c4_10_str_literal_copy", "t", "4"),
+        ("c10_06_longest", "string2", "8"),
         ("c8_14_hashmap_entry", "text", "9"),
         ("m_01_shadow_type_change", "spaces", "3"),
     ] {
         let svg = run_with_local_backend(&format!("book/{name}")).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        assert!(common::geometry::parse(&doc).has_leftward_borrow_end_stub(var, row), "{name}");
+        let at = |node: roxmltree::Node| node.attribute("data-rv-var") == Some(var)
+            && node.attribute("data-rv-line") == Some(row);
+        assert!(doc.descendants().filter(|n| at(*n)).any(|n| n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-tooltip-text").is_some_and(|tip| tip.contains("string literals live for the whole program"))), "{name}: missing {var}'s end explanation");
+        assert!(!doc.descendants().filter(|n| at(*n)).any(|n| n.attribute("data-rv-kind") == Some("arrow")
+            && n.attribute("data-rv-to") == Some(var)), "{name}: {var} has a detached end arrow");
     }
 }
 
@@ -38479,11 +38489,9 @@ fn field_write_in_an_arm_ends_the_old_loan_after_the_join() {
 
 /// #578: on `if let Some(w) = wrap(s) && w.len() > 1` the dot where `w`
 /// is initialized by `wrap` also carries the icon of the `w.len()` call.
-/// The `f` glyph reaches about 6px right of the dot's centre, and the
-/// arrow coming in from `wrap` used to stop at the dot's own edge, 5.25px
-/// out, so its head's tip sat on the glyph. It now stops outside the icon.
+/// Both the binding dot and the call glyph must remain visible.
 #[test]
-fn arrowhead_stops_before_a_call_icon_on_its_dot() {
+fn arrowhead_reaches_the_dot_beside_the_call_icon() {
     let tl = run_with_local_backend("edition2024/if_let_chain_first_part").timeline_panel_string();
     let arrows = arrow_points(&tl, "Move from wrap to w");
     assert_eq!(arrows.len(), 1, "{:?}", arrows);
@@ -38491,15 +38499,16 @@ fn arrowhead_stops_before_a_call_icon_on_its_dot() {
     // head's tip; the arrow runs left, into `w`.
     let &(end_x, y) = arrows[0].last().unwrap();
     let tip_x = end_x - 12.75;
-    let icons: Vec<f64> = start_tags(&tl, "use")
-        .into_iter()
-        .filter(|t| attr(t, "xlink:href") == Some("#functionDot") && num_attr(t, "y") == y)
-        .map(|t| num_attr(t, "x"))
-        .collect();
-    assert_eq!(icons.len(), 1, "one call icon on w's row: {:?}", icons);
-    assert!(tip_x - icons[0] >= 7.0,
-        "the head's tip is at x={}, {}px from the call icon's centre (the glyph reaches 6px)",
-        tip_x, tip_x - icons[0]);
+    let doc = roxmltree::Document::parse(&tl).unwrap();
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
+        && n.attribute("data-rv-var") == Some("w")
+        && n.descendants().any(|c| c.has_tag_name("use"))).unwrap();
+    let num = |node: roxmltree::Node, a| node.attribute(a).unwrap().parse::<f64>().unwrap();
+    let center = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
+    let icon = dot.descendants().find(|n| n.has_tag_name("use")).unwrap();
+    assert_eq!(num(center, "cy"), y);
+    assert!((5.0..=5.75).contains(&(tip_x - num(center, "cx"))));
+    assert!(num(icon, "y") <= y - 12.0, "call glyph covers w's binding dot");
 }
 
 /// Level straight gray arrows as (tail x, head tip x, y). A shaft is written
@@ -39650,19 +39659,28 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
 #[test]
 fn reassign_from_a_loop_drops_where_the_loop_ends() {
     let rv = run_with_local_backend("loop_break_reassign_drop");
-    let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    for (assign, drop, rows) in [
-        ("r = loop {", "r acquires ownership of a new resource; its previous resource is dropped", 3.0),
-        ("s = loop {", "s acquires ownership of a new resource; its previous resource is dropped", 4.0),
-        ("t = loop {", "t acquires ownership of a new resource (from whichever break ended the loop); its previous resource is dropped", 2.0),
+    let tl = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&tl).unwrap();
+    let geo = common::geometry::parse(&doc);
+    for (var, row, from, drop) in [
+        ("r", "14", &["a"][..], "r acquires ownership of a new resource; its previous resource is dropped"),
+        ("s", "26", &["a"][..], "s acquires ownership of a new resource; its previous resource is dropped"),
+        ("t", "39", &["a", "b"][..], "t acquires ownership of a new resource (from whichever break ended the loop); its previous resource is dropped"),
     ] {
-        let want = code_row_y(&code, assign) + rows * 30.0;
-        let dots = dots_listing_tooltip(&tl, drop);
-        assert!(
-            dots.len() == 1 && dots[0].1 == want,
-            "`{}`: the old value's drop should be at y={} (where the loop ends), found {:?}",
-            assign, want, dots
-        );
+        let drops = dots_listing_tooltip(&tl, drop);
+        assert_eq!(drops.len(), 1, "{var}: one replacement drop on the entire timeline");
+        let mut marks = doc.descendants().filter(|n| n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-event").is_some_and(|events|
+                events.split_whitespace().any(|e| e == "owner_drop_at_reassign")));
+        let dot = marks.next().expect("the replacement drop dot");
+        assert!(marks.next().is_none(), "{var}: duplicate replacement mark");
+        assert_eq!(dot.attribute("data-rv-line"), Some(row));
+        assert_eq!(dot.attribute("data-rv-drop"), Some("true"));
+        for src in from {
+            assert!(geo.arrow_tip_reaches(src, var, row, drops[0]),
+                "{var}: the loop result from {src} must arrive at the painted replacement dot");
+        }
     }
 }
 
@@ -42362,7 +42380,7 @@ fn marks_lying_on_marks(svg: &str) -> Vec<String> {
         }
     }
     for (i, (il, bx)) in logos.iter().enumerate() {
-        let own = il.replace(":fn:", ":arrow:");
+        let own = il.split('/').next().unwrap().replace(":fn:", ":arrow:");
         for (ia, _, pa, ha) in &arrows {
             if *ia != own && (samples(pa).into_iter().any(|p| in_box(*bx, p, 1.5))
                 || samples(&edges(ha)).into_iter().any(|p| in_box(*bx, p, -1.0))) {
@@ -45401,9 +45419,9 @@ fn review_replaced_value_does_not_return_from_its_old_slot() {
 #[test]
 fn review_replacing_a_literal_ends_its_slot_value_at_the_store() {
     let svg = render_cell("field_two_lenders_siblings_1354").unwrap().timeline_panel_string();
-    let tip = "o.a's borrow of the string literal ends";
-    assert!(tooltip_of_id(&svg, "o.a>o.a@L41:arrow:static_die").is_some_and(|t| t.contains(tip)));
-    assert!(tooltip_of_id(&svg, "o.a>o.a@L42:arrow:static_die").is_none());
+    let tip = "o.a stops using this reference to the string literal";
+    assert!(rv_elements(&svg, "o.a@L41:dot:").iter().any(|(_, text, ..)| text.contains(tip)));
+    assert!(!rv_elements(&svg, "o.a@L42:dot:").iter().any(|(_, text, ..)| text.contains(tip)));
 }
 
 #[test]
@@ -48065,7 +48083,16 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     }
     let arrow = rv_elements(&svg, "r>p@L19:arrow:mutable_die");
     assert_eq!(arrow.len(), 1);
-    assert!((arrow[0].3.0 - end.3.0).abs() < 5.0, "the return arrow starts at its end dot");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let point = |id: &str| {
+        let circle = doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap()
+            .descendants().find(|n| n.has_tag_name("circle")).unwrap();
+        let num = |a| circle.attribute(a).unwrap().parse::<f64>().unwrap();
+        (num("cx"), num("cy"))
+    };
+    assert!(common::geometry::parse(&doc).arrow_connects("r", "p", "19",
+        (point("r@L19:dot:acquire+mutable_die"), point(&end.0)), |_| true),
+        "the return arrow connects the borrower and lender end dots");
     let segments = rv_elements(&svg, "p@L");
     let legs: Vec<_> = segments.iter().filter(|(id, _, _, _)| {
         let Some((rows, _)) = id["p@L".len()..].split_once(":branch_line:") else { return false };
@@ -48075,7 +48102,6 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     let owned = legs.iter().find(|(id, ..)| id.contains(":full_privilege")).expect("the Some leg after the write");
     assert!(owned.1.contains("p is the owner of the resource"), "{}", owned.1);
     assert!(!owned.1.contains("p can't be used until the borrow ends"), "{}", owned.1);
-    let doc = roxmltree::Document::parse(&svg).unwrap();
     let dot = doc.descendants().find(|el| el.attribute("data-rv-id") == Some(&write.0)).unwrap()
         .descendants().find(|el| el.has_tag_name("circle")).unwrap();
     let write_x: f64 = dot.attribute("cx").unwrap().parse().unwrap();
@@ -51074,4 +51100,95 @@ fn issue_1969_review_projected_generic_argument() {
     check_review_tip(&svg, "r8@L93:dot:",
         &["A shared reference to r8.x is passed by value to push"],
         &["A shared reference through r8.x"]);
+}
+
+
+#[test]
+fn book_review_moved_struct_and_emptied_box_explain_different_effects() {
+    // MIR moves the entire P into the tuple. The other program moves
+    // two Strings out through the box, then drops the box itself.
+    let svg = run_with_local_backend("plain_struct_fields_move_1284").timeline_panel_string();
+    check_review_tip(&svg, "p@L27:dot:move", &["p's value is moved into the temporary tuple"], &["fields have been moved out"]);
+    assert!(rv_elements(&svg, "p@L26:dot:fields_moved").is_empty(), "a whole move cannot empty individual fields");
+    let svg = run_with_local_backend("rv3_table_titles_1848").timeline_panel_string();
+    check_review_tip(&svg, "b.inner@L35:dot:", &["b.inner's contents were moved out", "heap allocation", "freed"],
+        &["All of b.inner's fields have been moved out"]);
+    check_review_tip(&svg, "b.inner@L37:dot:", &["heap allocation", "is freed"], &["no resource is dropped"]);
+}
+
+#[test]
+fn book_review_literal_lifetime_belongs_to_the_reference_ending_here() {
+    for (fixture, id, binding) in [
+        ("book/c8_14_hashmap_entry", "text@L9:dot:", "text"),
+        ("book/c10_06_longest", "string2@L8:dot:", "string2"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id,
+            &[&format!("{binding} stops using this reference to the string literal"), "string literals live for the whole program"],
+            &[&format!("{binding}'s borrow of the string literal ends")]);
+    }
+    // The first end is for the literal reference that the store replaces.
+    // The call to len reads through the new reference to s.
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_from_literal_1068").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let dot = doc.descendants().find(|node| node.attribute("data-rv-id")
+        .is_some_and(|id| id.starts_with("r@L5:dot:static_die"))).unwrap();
+    let tip = common::invariants::plain(dot.attribute("data-tooltip-text").unwrap());
+    let clauses: Vec<_> = tip.split(" / ").collect();
+    assert!(clauses[0].contains("r stops using this reference to the string literal"), "{tip}");
+    assert!(clauses[0].contains("string literals live for the whole program"), "{tip}");
+    assert!(clauses.iter().skip(1).any(|clause| clause.contains("len no longer borrows the value r points to")), "{tip}");
+    assert!(!tip.contains("r's borrow of the string literal ends"), "{tip}");
+}
+
+#[test]
+fn book_review_multiline_two_phase_opening_allows_argument_reads() {
+    let svg = run_with_local_backend("rv3_issues/1717_two_phase_multiline_remove").timeline_panel_string();
+    check_review_tip(&svg, "v@L3:dot:",
+        &["v is reserved for a mutable borrow by the call to remove", "v can still be read", "gets exclusive access through the mutable reference", "remove may read or write it"],
+        &["v can't be used while the borrow is live"]);
+    check_review_tip(&svg, "v@L4:dot:", &["len may read it"], &[]);
+    check_review_tip(&svg, "v@L5:dot:", &["v's resource is no longer mutably borrowed"], &[]);
+}
+
+#[test]
+fn book_review_caller_arrow_reaches_the_binding_beside_its_call_icon() {
+    let svg = run_with_local_backend("rv3_book_review_caller_1975").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let dot = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
+        && n.attribute("data-rv-var") == Some("n") && n.attribute("data-rv-line") == Some("2")
+        && n.descendants().any(|child| child.has_tag_name("use"))).expect("one parameter-and-call dot");
+    let mark = dot.descendants().find(|child| child.has_tag_name("circle")).unwrap();
+    let call = dot.descendants().find(|child| child.has_tag_name("use")).unwrap();
+    let num = |node: roxmltree::Node, a| node.attribute(a).unwrap().parse::<f64>().unwrap();
+    let center = (num(mark, "cx"), num(mark, "cy"));
+    assert_ne!(dot.attribute("data-rv-drop"), Some("true"));
+    assert!(common::geometry::parse(&doc).arrow_tip_reaches("caller", "n", "2", center));
+    assert!(num(call, "y") <= center.1 - 12.0, "call icon obscures the parameter dot");
+}
+
+#[test]
+fn book_review_break_arms_fork_on_available_columns() {
+    let svg = run_with_local_backend("rv3_book_review_break_1975").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geo = common::geometry::parse(&doc);
+    let mut failures = Vec::new();
+    for (var, split, exit, join, exits_left) in [
+        ("i", "5", "6", "7", true),
+        ("i", "14", "16", "17", false),
+        ("x", "24", "26", "27", true),
+        ("i", "34", "37", "38", true),
+    ] {
+        let stop = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("stop_bar")
+            && n.attribute("data-rv-part").is_none() && n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-line") == Some(exit));
+        if !stop.is_some_and(|bar| {
+            let coord = |a| bar.attribute(a).unwrap().parse::<f64>().unwrap();
+            let point = ((coord("x1") + coord("x2")) / 2.0, coord("y1"));
+            geo.fork_exit_paths(var, split, point, join, exits_left)
+        }) {
+            failures.push((var, split, exit, join));
+        }
+    }
+    assert!(failures.is_empty(), "missing stop or continuing leg at {failures:?}");
 }

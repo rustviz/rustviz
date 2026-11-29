@@ -3595,8 +3595,10 @@ fn signature_tie(func_fmt: &str, what: &str, to_name: &String, names: &[String],
 // form arises for `&mut` to a `static mut`.
 pub fn arrow_borrow_of_static_ends(from_name: &String, is_mut: bool, lender: &StaticLender) -> String {
     let what = match lender {
-        StaticLender::Literal { noun } =>
-            format!("the {0} ends ({0}s live for the whole program)", noun),
+        StaticLender::Literal { noun } => return format!(
+            "{} stops using this reference to the {noun} ({noun}s live for the whole program)",
+            styled_name_html(from_name),
+        ),
         StaticLender::Static(name) =>
             format!("the static {} ends (statics live for the whole program)", styled_name_html(name)),
         StaticLender::PointeeOfStatic(name) =>
