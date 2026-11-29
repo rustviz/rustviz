@@ -55,7 +55,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("known_bugs/1598_else_if_let_implicit_else_join", "fork-without-dot", 1598),
     ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column", 1625),
     ("known_bugs/1625_repoint_live_reborrow", "invalid-state", 1625),
-    ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign", 1645),
     ("known_bugs/1662_arm_loan_kinds", "invalid-state", 1662),
     ("known_bugs/1823_shared_ref_of_mut_kinds", "invalid-state", 1823),
     ("known_bugs/1823_shared_ref_of_mut_siblings", "invalid-state", 1823),
@@ -389,6 +388,29 @@ fn reboxes_contents(d: &Dot) -> bool {
         && d.tip.contains("contents were moved out earlier, so the previous Box doesn't drop them")
 }
 
+/// Walk the effects recorded on the dot. In Rust a replacement drop
+/// runs after its RHS and before that assignment's store. A previous
+/// store can refill a place that an earlier move emptied.
+fn drops_moved_value_at_reassign(d: &Dot) -> bool {
+    let mut moved = false;
+    let mut saw_rebox = false;
+    for event in &d.events {
+        match event.as_str() {
+            "move" => moved = true,
+            "acquire" | "copy" => moved = false,
+            "owner_drop_at_reassign" if moved => {
+                if saw_rebox || !reboxes_contents(d) {
+                    return true;
+                }
+                saw_rebox = true;
+                moved = false;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// A slice pattern's move of some elements out of an array that keeps
 /// the rest (`[c, _] => …`, #1285), or the join after branches that did:
 /// the array's line goes on, holding the elements left. Its dot names
@@ -570,12 +592,8 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 out.push(("owner-after-maybe-moved-join", d.describe()));
             }
         }
-        if let (Some(m), Some(r)) = (d.pos("move"), d.pos("owner_drop_at_reassign")) {
-            let intervening_store = d.pos("acquire").is_some_and(|a| m < a && a < r)
-                && d.tip.contains("The right-hand side moved this place's old value before the stores.");
-            if m < r && !reboxes_contents(d) && !intervening_store {
-                out.push(("drop-of-moved-value-at-reassign", d.describe()));
-            }
+        if drops_moved_value_at_reassign(d) {
+            out.push(("drop-of-moved-value-at-reassign", d.describe()));
         }
         // A whole struct moved away from its own column (not in an arm).
         if d.has("move") && !inits && !continues && on_main(d) && !contents_moved(d) && !d.var.contains('.') {
@@ -942,7 +960,7 @@ mod unit {
         // `b = Box::new(*b);` (#1423): the old Box no longer owns the payload.
         let tip = "• *b's resource is moved / • b acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.";
         let b = [header("b", 1), line("b", 1, 95, 215, "full_privilege"), dot("b", 1, 95, "acquire", false, "a"),
-                 dot("b", 1, 155, "move acquire owner_drop_at_reassign", false, tip),
+                 dot("b", 1, 155, "move owner_drop_at_reassign acquire", false, tip),
                  dot("b", 1, 215, "owner_go_out_of_scope", true, "o")].concat();
         assert_eq!(invs(&b), Vec::<&str>::new());
         // A move of the whole Box, then a drop of its previous value, is
@@ -963,6 +981,10 @@ mod unit {
         assert_eq!(invs(&figure), Vec::<&str>::new());
         let wrong = figure.replace("move acquire owner_drop_at_reassign", "acquire move owner_drop_at_reassign");
         assert_eq!(invs(&wrong), vec!["drop-of-moved-value-at-reassign"]);
+        let moved_again = figure.replace("move acquire owner_drop_at_reassign", "move acquire move owner_drop_at_reassign");
+        assert_eq!(invs(&moved_again), vec!["drop-of-moved-value-at-reassign"]);
+        let refilled_again = figure.replace("move acquire owner_drop_at_reassign", "move acquire move acquire owner_drop_at_reassign");
+        assert_eq!(invs(&refilled_again), Vec::<&str>::new());
     }
 
     #[test]

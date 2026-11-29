@@ -33534,17 +33534,23 @@ fn arrow_points(svg: &str, text: &str) -> Vec<Vec<(f64, f64)>> {
         }
         let shaft = start_tags(group, "polyline")
             .into_iter()
-            .filter_map(|t| attr(t, "points"))
-            .chain(start_tags(group, "path").into_iter().filter_map(|t| attr(t, "d")))
+            .chain(start_tags(group, "path"))
+            .filter_map(arrow_stretches)
             .next();
         let Some(shaft) = shaft else { continue };
-        let nums: Vec<f64> = shaft
-            .split(|c: char| c == ' ' || c == ',')
-            .filter_map(|t| t.parse().ok())
-            .collect();
-        out.push(nums.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect());
+        out.push(shaft.into_iter().flatten().collect());
     }
     out
+}
+
+#[test]
+fn arrow_points_use_hop_endpoints() {
+    let svg = r#"<g class="tooltip-trigger" data-tooltip-text="hop">
+        <path d="M 215 1655 L 270 1655 A 10 10 0 0 1 290 1655 L 352 1655"/>
+    </g>"#;
+    assert_eq!(arrow_points(svg, "hop"), [vec![
+        (215.0, 1655.0), (270.0, 1655.0), (290.0, 1655.0), (352.0, 1655.0),
+    ]]);
 }
 
 /// An arm whose first event is on the split line (a `Move`, `Copy` or
@@ -34347,6 +34353,31 @@ fn corpus_invariants_hold() {
          entry with its number); a GONE one was fixed (delete its entry).\n{}\nSnippets the plugin failed on: {:#?}",
         diff, failed
     );
+}
+
+#[test]
+fn a_same_line_store_can_refill_a_moved_owner_before_the_next_assignment() {
+    use common::invariants::{check, parse};
+
+    // rustc's MIR evaluates drop(s), skips the first replacement's drop
+    // of the empty slot, writes "b", drops "b" and finally writes "c".
+    let name = "known_bugs/1645_move_then_two_reassigns";
+    let rv = run_with_local_backend(name);
+    let svg = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let replacements: Vec<_> = doc.descendants().filter(|node| {
+        node.attribute("data-rv-kind") == Some("dot")
+            && node.attribute("data-rv-var") == Some("s")
+            && node.attribute("data-rv-line") == Some("7")
+    }).flat_map(|node| {
+        let drops = node.attribute("data-rv-event").unwrap_or_default().split_whitespace()
+            .filter(|event| *event == "owner_drop_at_reassign");
+        drops.map(move |_| node.attribute("data-rv-drop"))
+    }).collect();
+    assert_eq!(replacements, [Some("true")], "the second assignment drops b");
+    let violations = check(&parse(&svg), &read_corpus(name));
+    assert!(!violations.iter().any(|(kind, _)| *kind == "drop-of-moved-value-at-reassign"),
+        "{violations:?}");
 }
 
 fn geometry_repros() -> Vec<String> {
@@ -41829,6 +41860,33 @@ fn arrow_horizontal_runs_by_id(svg: &str) -> Vec<(String, f64, f64, f64)> {
     })
 }
 
+/// The vertices of each unbroken stretch of an arrow shaft. The first
+/// five parameters of an arc describe the hop, and the last two start
+/// the next straight stretch.
+fn arrow_stretches(tag: &str) -> Option<Vec<Vec<(f64, f64)>>> {
+    if let Some(pts) = attr(tag, "points") {
+        let nums: Vec<f64> = pts.split(|c: char| c.is_whitespace() || c == ',')
+            .filter_map(|s| s.parse().ok()).collect();
+        return Some(vec![nums.chunks_exact(2).map(|c| (c[0], c[1])).collect()]);
+    }
+    let path = attr(tag, "d")?;
+    let mut tokens = path.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty());
+    let mut stretches = vec![Vec::new()];
+    while let Some(command) = tokens.next() {
+        match command {
+            "M" | "L" => {}
+            "A" => {
+                tokens.nth(4).expect("missing SVG arc parameters");
+                stretches.push(Vec::new());
+            }
+            other => panic!("unexpected path command {other:?} in {path}"),
+        }
+        let mut coordinate = || tokens.next().expect("missing SVG coordinate").parse().unwrap();
+        stretches.last_mut().unwrap().push((coordinate(), coordinate()));
+    }
+    Some(stretches)
+}
+
 fn arrow_runs_keyed(svg: &str, key: impl Fn(&str, &str) -> String) -> Vec<(String, f64, f64, f64)> {
     let mut out = Vec::new();
     for (i, _) in svg.match_indices("<g class=\"tooltip-trigger\" data-tooltip-text=\"") {
@@ -41839,25 +41897,7 @@ fn arrow_runs_keyed(svg: &str, key: impl Fn(&str, &str) -> String) -> Vec<(Strin
             if !is_arrow_shaft(t) {
                 continue;
             }
-            // Points of each unbroken stretch: a polyline's, or a path's
-            // M / L points, broken at each hop.
-            let mut stretches: Vec<Vec<(f64, f64)>> = vec![Vec::new()];
-            if let Some(pts) = attr(t, "points") {
-                let v: Vec<f64> = pts.split(|c: char| c == ' ' || c == ',').filter_map(|s| s.parse().ok()).collect();
-                stretches[0] = v.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect();
-            } else if let Some(d) = attr(t, "d") {
-                let tok: Vec<&str> = d.split_whitespace().collect();
-                let num = |i: usize| tok[i].parse::<f64>().unwrap();
-                let mut k = 0;
-                while k < tok.len() {
-                    match tok[k] {
-                        "M" | "L" => { stretches.last_mut().unwrap().push((num(k + 1), num(k + 2))); k += 3; }
-                        "A" => { stretches.push(vec![(num(k + 6), num(k + 7))]); k += 8; }
-                        other => panic!("unexpected path command {:?} in {}", other, d),
-                    }
-                }
-            }
-            for s in stretches {
+            for s in arrow_stretches(t).into_iter().flatten() {
                 for w in s.windows(2) {
                     let ((x1, y1), (x2, y2)) = (w[0], w[1]);
                     if y1 == y2 && x1 != x2 {
