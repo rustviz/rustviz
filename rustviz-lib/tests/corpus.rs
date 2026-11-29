@@ -31506,7 +31506,10 @@ fn corpus_dir() -> PathBuf {
 
 fn read_corpus(name: &str) -> String {
     let path = corpus_dir().join(format!("{}.rs", name));
-    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {:?}: {}", path, e))
+    // A Windows checkout gives fixtures CRLF line endings. Several tests edit the
+    // source with `\n`-based patterns (#1869, #1884), so normalize here; the
+    // plugin's own CRLF handling has its own parity test.
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {:?}: {}", path, e)).replace("\r\n", "\n")
 }
 
 fn ensure_plugin_installed() {
