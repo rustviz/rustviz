@@ -44017,29 +44017,28 @@ fn ref_arm_copy_before_scope_end() {
     }
 }
 
-/// #1527: in the `0` arm of each `match` of
-/// `reborrow_copy_in_match_arm_1527`, `let _r2 = r;` ends _r2's borrow on
-/// the line's row and r's (with m's own) on a row below, and m's dashed
-/// "borrow has ended" rest starts at the lower dot (the invariants check
-/// it starts at a dot). _r2 is a copy of r and the last holder of their
-/// loan on this path: r isn't used on it again, so between the two dots m
-/// is no longer shared (rustc accepts `m.clear()` right after `let _r2 =
-/// r;`). Where m is a `&mut` (lines 17, 45, 68) its column there is "can
-/// read and write" (full privilege). (The #1527 fix and the first P2-1b
-/// version drew m still shared with r there, and _r2's end said "still
-/// immutably borrowed by r": P2-1b review, Codex.)
+/// #1527: the copy arm first releases the shared reborrow through _r2,
+/// then ends m's original borrow. Rustc accepts `m.clear()` right after
+/// the unused copy, so m has full privilege between the two dots when
+/// it holds a mutable reference.
 #[test]
-fn reborrow_copy_in_match_arm_keeps_lender_shared() {
+fn reborrow_copy_in_match_arm_restores_parent_between_ends() {
     let tl = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
-    let ids: Vec<String> = common::svg::rv_elements(&tl).into_iter().map(|e| e.id).collect();
     for line in [17, 31, 45, 68] {
-        let between: Vec<&String> = ids.iter()
-            .filter(|id| id.starts_with(&format!("m@L{line}:branch_line:full_privilege")) && !id.contains("uninit"))
-            .collect();
-        assert!(line == 31 || !between.is_empty(), "m isn't shown writable between _r2's and r's ends on line {line}: {ids:?}");
-        assert!(ids.iter().any(|id| id.starts_with(&format!("m@L{line}:dot:static_reacquire"))
-                && !id.contains("mutable_die") && !id.contains("static_die")),
-            "no dot of its own for _r2's end on line {line}: {ids:?}");
+        let child = rv_elements(&tl, &format!("m@L{line}:dot:static_reacquire"));
+        let parent_kind = if line == 31 { "static_die" } else { "mutable_die" };
+        let parent = rv_elements(&tl, &format!("m@L{line}:dot:{parent_kind}"));
+        let ([(_, _, (child_x, _), (child_y, _))], [(_, _, (parent_x, _), (parent_y, _))]) =
+            (child.as_slice(), parent.as_slice()) else {
+                panic!("expected separate child and parent end dots on line {line}: {child:?}, {parent:?}");
+            };
+        assert!(child_x == parent_x && child_y < parent_y, "end dots out of order on line {line}");
+        if line != 31 {
+            let segments = rv_elements(&tl, &format!("m@L{line}:branch_line:full_privilege"));
+            assert!(segments.iter().any(|(id, _, (left, right), (start, end))|
+                !id.contains("uninit") && left <= child_x && child_x <= right && start == child_y && end == parent_y),
+                "m's writable segment must connect the two end dots on line {line}: {segments:?}");
+        }
     }
 }
 
@@ -44114,7 +44113,6 @@ fn assert_dot_lines_in_order(name: &str, want: &[&str]) {
 #[test]
 fn arm_borrow_ends_in_order_1512_1513_1537() {
     assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
-        "h.r no longer borrows the resource m points to",
         "r no longer borrows the resource m points to",
         "m holds a mutable reference; it can read and write the borrowed resource",
         "m's mutable borrow ends",
@@ -44135,6 +44133,122 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
         "m's mutable reference is moved (not the resource it points to)",
         "m's mutable borrow ends",
     ]);
+}
+
+#[test]
+fn stored_borrow_ends_on_the_push_return_1884() {
+    // Vec::push installs the as_str result on its normal return.
+    // The vector has no later use of the reference. rustc allows x2 to
+    // be dropped immediately after the call, before the vector's drop.
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    check_review_tip(&svg, "vr>x2@L10:arrow:static_die", &[
+        "vr's shared borrow of x2 ends. This borrow no longer restricts access to x2.",
+    ], &["If vr holds a borrow"]);
+}
+
+#[test]
+fn direct_fork_end_precedes_the_bypass_body_1884() {
+    // Rustc allows text.push() before the then arm's println! but
+    // rejects it before the else arm's use of r.
+    let svg = run_with_local_backend("fork_reassign_after_bypass_1884").timeline_panel_string();
+    for row in [8, 12] {
+        check_review_tip(&svg, &format!("r>text@L{row}:arrow:mutable_die"), &[
+            "r's mutable borrow of text ends. This borrow no longer restricts access to text.",
+            "Ending the borrow doesn't move the resource",
+        ], &[]);
+    }
+    assert!(rv_elements(&svg, "r>text@L9:arrow:mutable_die").is_empty());
+}
+
+#[test]
+fn direct_fork_end_names_the_holder_on_both_arms_1884() {
+    // Rustc accepts s.push() on the bypass and rejects it before the
+    // sibling's last r.len(). Both releases belong to the loan of s in r.
+    let svg = run_with_local_backend("rv3_issues/1695_mut_read_then_oneline_if").timeline_panel_string();
+    let ends = rv_elements(&svg, "r>s@L4:arrow:mutable_die");
+    assert_eq!(ends.len(), 2, "one release on each arm: {ends:?}");
+    for (_, tip, ..) in ends {
+        assert_review_title(&tip, &[
+            "r's mutable borrow of s ends. This borrow no longer restricts access to s.",
+            "Ending the borrow doesn't move the resource",
+        ], &["If r holds a borrow affecting s"]);
+    }
+}
+
+#[test]
+fn forked_reborrow_copy_releases_only_from_the_last_holder_1884() {
+    // MIR copies r into _r2 on this arm. There is one release of the
+    // shared reborrow, after that copy. A write through m after the copy
+    // compiles. A write before a subsequent use of the copy is E0502.
+    for (fixture, rows) in [
+        ("reborrow_copy_in_match_arm_1527", &[17, 31, 45, 68][..]),
+        ("branch_legs_table_review_1866", &[61][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for row in rows {
+            check_review_tip(&svg, &format!("r@L{row}:dot:"), &[
+                "r has no further use of this reference on this path.",
+                "_r2 receives a copy of r. The shared borrow ends on this statement.",
+            ], &["The shared borrow continues through _r2."]);
+            assert!(rv_elements(&svg, &format!("r>m@L{row}:arrow:static_die")).is_empty());
+            assert_eq!(rv_elements(&svg, &format!("_r2>m@L{row}:arrow:static_die")).len(), 1);
+            check_review_tip(&svg, &format!("_r2>m@L{row}:arrow:static_die"), &[
+                "Ending the borrow doesn't move the resource",
+            ], &[]);
+        }
+    }
+}
+
+#[test]
+fn forked_reborrow_field_copy_keeps_the_loan_until_the_read_1884() {
+    // h.r is copied before len reads through r. A write through m
+    // between the copy and len is E0502. The write compiles after len.
+    let svg = run_with_local_backend("match_binding_end_in_nested_arm_1513").timeline_panel_string();
+    check_review_tip(&svg, "h.r@L46:dot:", &[
+        "h.r's reference is copied",
+        "h.r has no further use of this reference on this path.",
+        "The shared borrow continues through r.",
+    ], &[]);
+    check_review_tip(&svg, "h.r@L46-48:branch_line:full_privilege_uninit", &[
+        "h.r has no further use of this reference on this path",
+    ], &["borrow has ended"]);
+    assert!(rv_elements(&svg, "h.r>m@L47:arrow:static_die").is_empty());
+    assert_eq!(rv_elements(&svg, "r>m@L47:arrow:static_die").len(), 1);
+    assert_eq!(rv_elements(&svg, "h.r>m@L48:arrow:static_die").len(), 1);
+}
+
+#[test]
+fn stored_shared_reference_releases_original_mutable_borrow_1884() {
+    // The return of view has type &String. Until v's last use rustc
+    // enforces the exclusive loan used to create that shared reference.
+    let svg = run_with_local_backend("normal_ends_review_1884").timeline_panel_string();
+    check_review_tip(&svg, "v>s@L9:arrow:", &[
+        "v stores a shared reference. The original mutable borrow of s ends here.",
+    ], &["v's mutable borrow of s"]);
+}
+
+#[test]
+fn copied_generations_stop_after_their_uses_1884() {
+    let svg = run_with_local_backend("rv3_issues/1847_join_copied_both_ways").timeline_panel_string();
+    assert!(rv_elements(&svg, "a5>s5@L7:arrow:static_die").is_empty());
+    assert_eq!(rv_elements(&svg, "a5>s5@L8:arrow:static_die").len(), 1);
+    let stop = check_generation_dot(&svg, "a5", "a5 has no further use of this reference on this path.");
+    let last = check_generation_dot(&svg, "b5", "b5's immutable borrow ends");
+    let reacquire = rv_elements(&svg, "s5@L7:dot:static_reacquire");
+    assert_eq!(reacquire.len(), 1);
+    assert!(stop <= last && reacquire[0].3.0 >= last, "s5 must stay borrowed through the last read");
+}
+
+fn check_generation_dot(svg: &str, holder: &str, end: &str) -> f64 {
+    let dots = rv_elements(svg, &format!("{holder}@L7:dot:"));
+    let (_, tip, _, (stop, _)) = dots.iter().find(|(_, tip, _, _)| tip.contains(end))
+        .unwrap_or_else(|| panic!("{holder} must show its end on this path: {dots:?}"));
+    let last_use = format!("len no longer borrows the resource {holder} points to");
+    assert!(tip.find(&last_use).zip(tip.find(end)).is_some_and(|(use_at, end_at)| use_at < end_at),
+        "{holder} must finish its read before the end: {tip}");
+    assert!(dots.iter().any(|(_, tip, _, (_, y))| *y < *stop && tip.contains("copy")),
+        "{holder}'s copy must precede the read and end: {dots:?}");
+    *stop
 }
 
 /// #1529, #1516: a loan ends before the use of its lender that it can't
@@ -46278,8 +46392,8 @@ fn nested_and_adjacent_fork_end_edges_1884() {
     assert_ne!(decision([31, 32], false), decision([33, 34], true));
 }
 
-/// rustc rejects a second mutable borrow of s after the conditional break
-/// (E0499). The exit edge and fall-through move have distinct end sites.
+/// rustc accepts a write to s on the break path and after drop(m).
+/// It rejects the write on the fall-through before the move (E0499).
 #[test]
 fn conditional_break_does_not_release_fallthrough_1884() {
     let rv = run_with_local_backend("labeled_block_move_in_arm_1531");
@@ -46290,8 +46404,42 @@ fn conditional_break_does_not_release_fallthrough_1884() {
         assert_eq!(e["end_places"][0]["name"], "m");
     }
     let svg = rv.timeline_panel_string();
-    assert!(svg.contains("s@L8:dot:mutable_reacquire"));
-    assert!(!svg.contains("s@L7:dot:mutable_reacquire"));
+    for row in [7, 8, 11] {
+        assert_eq!(rv_elements(&svg, &format!("m>s@L{row}:arrow:mutable_die")).len(), 1,
+            "one release on the break or call-return edge at L{row}");
+    }
+    let (_, _, (break_x, _), _) = &rv_elements(&svg, "s@L7:dot:mutable_reacquire")[0];
+    let (_, _, (fallthrough_x, _), (_, fallthrough_y)) = &rv_elements(&svg, "s@L8:dot:mutable_reacquire")[0];
+    assert_ne!(break_x, fallthrough_x, "the switch exit is on the break leg");
+    assert!(rv_elements(&svg, "s@L7-8:branch_line:revoked_privilege").iter().any(
+        |(_, _, (x, _), (_, y))| x == fallthrough_x && y == fallthrough_y),
+        "the fall-through leg stays borrowed up to the call");
+}
+
+#[test]
+fn prior_receiver_loan_ends_after_push_on_the_nonempty_path_1884() {
+    // Moving s2 just before push fails with E0505. It compiles after
+    // push, and at entry to the arm that never uses vr.
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    for row in [53, 56] {
+        assert_eq!(rv_elements(&svg, &format!("vr>s2@L{row}:arrow:static_die")).len(), 1);
+    }
+    let tip = tooltip_of_id(&svg, "vr@L56:dot:").unwrap();
+    let stored = tip.find("vr holds a resource that immutably borrows s4's resource").unwrap();
+    let ended = tip.find("vr's immutable borrow ends").unwrap();
+    assert!(stored < ended, "{tip}");
+}
+
+#[test]
+fn top_level_labeled_break_and_call_return_have_distinct_ends_1884() {
+    let svg = run_with_local_backend("labeled_block_move_in_arm_1531").timeline_panel_string();
+    for row in [31, 32] {
+        assert_eq!(rv_elements(&svg, &format!("reference>text@L{row}:arrow:mutable_die")).len(), 1,
+            "one release on the break or call-return edge at L{row}");
+    }
+    let (_, _, (break_x, _), _) = &rv_elements(&svg, "text@L31:dot:mutable_reacquire")[0];
+    let (_, _, (fallthrough_x, _), _) = &rv_elements(&svg, "text@L32:dot:mutable_reacquire")[0];
+    assert_ne!(break_x, fallthrough_x, "the switch exit is on the break leg");
 }
 
 #[test]

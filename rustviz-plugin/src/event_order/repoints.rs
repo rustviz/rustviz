@@ -335,7 +335,7 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
         }
     }
 
-    fn call_input_point(&self, event: &E) -> Option<super::Point> {
+    pub(super) fn call_input_point(&self, event: &E) -> Option<super::Point> {
         use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
         let span = *self.spans.get(&event.get_id())?;
         let at = self.reference_facts.call(span)?;
@@ -363,7 +363,7 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
     /// A displayed transfer can combine several MIR operations (for
     /// example the read and write of a compound assignment). Place it
     /// when its destination is actually assigned.
-    fn stack_transfer(&self, event: &E) -> Option<super::Point> {
+    pub(super) fn stack_transfer(&self, event: &E) -> Option<super::Point> {
         use rustc_middle::mir::{Operand, Rvalue, StatementKind, TerminatorKind};
         if let E::GoOutOfScope { ro, .. } = event {
             use crate::facts::Fact;

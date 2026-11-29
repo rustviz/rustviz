@@ -101,6 +101,10 @@ pub struct ReceiverLoan {
     pub operand: StoredOperand,
     pub newly_held: bool,
     pub signature_tied: bool,
+    /// The reaching reference itself borrows this place on every path
+    /// into the call. A lifetime constraint alone cannot prove this.
+    #[serde(skip)]
+    pub(crate) definite_source: bool,
 }
 
 /// A possible write through an argument, with both places in the caller
@@ -378,6 +382,10 @@ pub struct BodyFacts {
     /// The places that get a state of their own: variables, their field
     /// paths (`p.a`, `t.0`) and Box payloads (`*b`, `b.a`).
     pub columns: Vec<ColumnInfo>,
+    /// All MIR field projections registered at a pictured column, including
+    /// declarations in sibling scopes that share the published column.
+    #[serde(skip)]
+    pub(crate) column_places: BTreeMap<(rustc_middle::mir::Local, String), BTreeSet<Vec<EndProjection>>>,
     /// Columns whose MIR places all have the same Option reference type
     /// classification, including where a boundary has no state.
     #[serde(skip)]
