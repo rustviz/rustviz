@@ -256,6 +256,10 @@ pub struct BodyFacts {
     pub closure_captures: BTreeMap<String, usize>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
+    /// Additional boundaries for marks with individually identified MIR
+    /// effects. The source-row layout need not split at these points.
+    #[serde(skip)]
+    pub(crate) window_only_points: BTreeSet<SegmentPoint>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<String>>,

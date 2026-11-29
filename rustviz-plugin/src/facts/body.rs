@@ -8671,8 +8671,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     points.extend(terminal_points.values().flatten().map(|&at| SegmentPoint::Before(at)));
+    // A direct receipt or transfer anchors a window even when it is the
+    // only effect on its source row.
+    let window_only_points: BTreeSet<_> = out_rows.iter().flat_map(|row| &row.facts).filter_map(|event| {
+        let local = event.place_local?;
+        let point = SegmentPoint::After(event.occurrence.at);
+        (event.drop_route == DropRoute::Normal && body.local_decls[local].is_user_variable()
+            && matches!(event.fact, Fact::Init { .. } | Fact::Move { .. }) && !points.contains(&point))
+            .then_some(point)
+    }).collect();
     let mut segment_points = BTreeMap::new();
-    for point in points {
+    for point in points.into_iter().chain(window_only_points.iter().copied()) {
         let call_result = |at: Location| {
             (at == body.terminator_loc(at.block)).then(|| body[at.block].terminator())
                 .and_then(|term| match term.kind {
@@ -8956,6 +8965,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         exact_reborrow_parents,
         usable_after_release,
         segment_points,
+        window_only_points,
         residual_drops,
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),
         short_call_borrows,

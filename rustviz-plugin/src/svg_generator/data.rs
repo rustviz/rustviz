@@ -3123,7 +3123,7 @@ pub enum Event {
     OwnerGoOutOfScope { ro: ResourceAccessPoint, exit_site: Option<rustc_span::Span>, early: Option<EarlyReturns>, id: usize },
     // this happens when a vairable that is not an owner goes out of scope.
     // The data is not dropped in this case
-    RefGoOutOfScope { early: Option<EarlyReturns>, id: usize },
+    RefGoOutOfScope { local: Option<rustc_middle::mir::Local>, early: Option<EarlyReturns>, id: usize },
     // The previously-held resource is dropped at a reassignment
     // (`y = x` or `*p = x`). The owner stays alive — its state is
     // unchanged across this event because the matching Acquire from
@@ -3781,7 +3781,7 @@ fn holds_reference(state: &State) -> bool {
 }
 
 // merge redundant states together
-pub fn clean_states(states: &Vec<(usize, usize, State)>) -> Vec<(usize, usize, State)> {
+pub fn clean_states(states: &[(usize, usize, State)]) -> Vec<(usize, usize, State)> {
     let mut cleaned_states: Vec<(usize, usize, State)> = Vec::new();
     let mut i = 0;
     while i < states.len() {
@@ -4986,41 +4986,77 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
-    /// A straight owner with one receipt and one storage end can draw its
-    /// lifetime directly from those marks when both have MIR boundaries.
-    /// Copy-out marks within the lifetime leave the place initialized.
-    fn straight_owner_spans(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
+    /// Display the interval of one proven MIR value, anchored at the marks
+    /// for its receipt and its move, loan end, or storage end. The marks
+    /// keep their display positions when source rows are hidden or stacked.
+    fn straight_display_windows(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
         use crate::facts::schema::SegmentPoint;
         use crate::facts::table::Init;
 
-        let rap @ ResourceAccessPoint::Owner(Owner { local: Some(local), is_closure: false, .. }) =
-            &timeline.resource_access_point else { return None };
-        let [(start, receipt), uses @ .., (end, Event::OwnerGoOutOfScope { ro, id, early: None, exit_site: None })] =
-            timeline.history.as_slice() else { return None };
-        if ro.owner_local() != Some(*local) || !uses.iter().all(|(_, event)| matches!(event, Event::Duplicate { .. })) {
+        let rap = &timeline.resource_access_point;
+        if !matches!(rap, ResourceAccessPoint::Owner(Owner { is_closure: false, .. })
+            | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_)) || rap.is_member() {
             return None;
         }
-        let end_state = self.row_layout.scope_ends.get(id)?;
-        if !end_state.is_exact_initialized_normal() {
-            return None;
-        }
-
+        let local = rap.scope_local()?;
+        let [(start, receipt), uses @ .., (scope_row, scope_end)] = timeline.history.as_slice() else { return None };
         let point = match receipt {
-            Event::Acquire { .. } | Event::Copy { .. } => *self.row_layout.segment_points.get(&receipt.get_id())?,
+            Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. } | Event::MutableBorrow { .. } =>
+                *self.row_layout.direct_receipts.get(&receipt.get_id())?,
             Event::InitRefParam { .. } => SegmentPoint::Before(rustc_middle::mir::Location::START),
             _ => return None,
         };
         let function = *self.fn_source_lines.get(hash)?;
-        let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
-        if cell.local != Some(*local) || cell.init != Init::Own || !cell.lent.is_empty() || cell.parts.is_some() {
+        let cell_at = |point| self.state_table.segment_point_cell(function, rap.name(), point)
+            .filter(|cell| cell.local == Some(local));
+        let cell = cell_at(point)?;
+        if cell.init != Init::Own || !cell.lent.is_empty() || cell.parts.is_some() || cell.may_lend
+            || rap.is_ref() != cell.reference_type.is_some() {
+            return None;
+        }
+        let scope = match scope_end {
+            Event::OwnerGoOutOfScope { ro, early: None, exit_site: None, .. } if ro.scope_local() == Some(local) =>
+                self.row_layout.scope_ends.get(&scope_end.get_id())?,
+            Event::RefGoOutOfScope { local: Some(ending), early: None, .. } if *ending == local =>
+                self.row_layout.scope_ends.get(&scope_end.get_id())?,
+            _ => return None,
+        };
+        let (uses, finish) = match uses.split_last() {
+            Some(((row, Event::Move { to, id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }), earlier))
+                if !self.row_layout.unreachable_events.contains(id) && !scope.has_value => {
+                let &(source, at) = self.row_layout.direct_moves.get(id)?;
+                if source != local || cell_at(at)?.init != Init::Moved { return None; }
+                (earlier, (*row, State::ResourceMoved {
+                    move_at_line: *row, move_to: to.clone(), dropped_by_hand: false,
+                }))
+            }
+            Some(((row, Event::StaticDie { id, .. } | Event::MutableDie { id, .. }), earlier))
+                if rap.is_ref() && *start < *row => {
+                let &(holder, store) = self.row_layout.direct_reference_ends.get(id)?;
+                if holder != local || point != SegmentPoint::After(store) { return None; }
+                (earlier, (*row, State::OutOfScope))
+            }
+            _ if scope.is_exact_initialized_normal() => (uses, (*scope_row, State::OutOfScope)),
+            _ => return None,
+        };
+        if !(*start <= finish.0 && finish.0 <= *scope_row)
+            || !uses.iter().all(|(_, event)| matches!(event, Event::Duplicate { to, .. }
+            if !rap.is_ref() || !matches!(to, ResourceTy::Caller))) {
             return None;
         }
 
-        Some(vec![
+        let access = if cell.reference_type.is_some_and(|kind| !kind.mutable) {
+            State::PartialPrivilege { s: LineState::Full }
+        } else {
+            State::FullPrivilege { s: LineState::Full }
+        };
+
+        Some(clean_states(&[
             (1, *start, State::OutOfScope),
-            (*start, *end, State::FullPrivilege { s: LineState::Full }),
-            (*end, *end, State::OutOfScope),
-        ])
+            (*start, finish.0, access),
+            (finish.0, *scope_row, finish.1),
+            (*scope_row, *scope_row, State::OutOfScope),
+        ]))
     }
 
     /// Whether `event` is the lend of a call that reborrows through a
@@ -6197,7 +6233,7 @@ impl Visualizable for VisualizationData {
             if matches!(timeline.resource_access_point, ResourceAccessPoint::Function(_)) {
                 continue;
             }
-            if let Some(spans) = self.straight_owner_spans(hash, timeline) {
+            if let Some(spans) = self.straight_display_windows(hash, timeline) {
                 timeline.states = spans;
             } else {
                 self.compute_timeline_states(&mut timeline.history, &mut timeline.states, hash);
@@ -6326,7 +6362,7 @@ impl Visualizable for VisualizationData {
               vec![(line_num, Event::OwnerGoOutOfScope { ro: ro.clone(), exit_site: *exit_site, early: early.clone(), id: *id })]
             },
             ResourceAccessPoint::MutRef(..) | ResourceAccessPoint::StaticRef(..)=> {
-              vec![(line_num, Event::RefGoOutOfScope { early: early.clone(), id: *id })]
+              vec![(line_num, Event::RefGoOutOfScope { local: ro.scope_local(), early: early.clone(), id: *id })]
             },
             ResourceAccessPoint::Function(func) => {
               panic!(
@@ -6854,7 +6890,8 @@ impl Visualizable for VisualizationData {
                         maybe_append_event(self, &ResourceTy::Value(ro.clone()), Event::OwnerGoOutOfScope { ro, early, id, exit_site }, line_number);
                     },
                     ResourceAccessPoint::MutRef(..) | ResourceAccessPoint::StaticRef(..)=> {
-                        maybe_append_event(self, &ResourceTy::Value(ro), Event::RefGoOutOfScope { early, id }, line_number);
+                        let local = ro.scope_local();
+                        maybe_append_event(self, &ResourceTy::Value(ro), Event::RefGoOutOfScope { local, early, id }, line_number);
                     },
                     ResourceAccessPoint::Function(func) => {
                         panic!(

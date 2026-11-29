@@ -2513,7 +2513,7 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
             // Keep a proved receipt clause with the acquisition. Its
             // permissions describe the value the store just installed.
             let id = acquired.get_id();
-            let usable_at_receipt = if let Some(&point) = layout.reference_receipts.get(&id) {
+            let usable_at_receipt = if let Some(&point) = layout.direct_receipts.get(&id) {
                 // A successful store into the direct reference local
                 // gives it a usable reference at the store itself.
                 cell_at(point).is_none_or(usable)

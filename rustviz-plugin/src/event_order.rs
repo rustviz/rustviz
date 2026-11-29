@@ -8,7 +8,7 @@ pub(crate) use repoints::DrawnReferenceEffects;
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
-use rustc_middle::mir::{Body, Location, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{Body, Local, Location, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_span::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -48,6 +48,8 @@ struct Order<'a, 'tcx> {
     body: &'a Body<'tcx>,
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
     facts: &'a BodyFacts,
+    receipts: BTreeMap<Local, BTreeSet<Location>>,
+    moves: BTreeMap<Local, BTreeSet<Location>>,
     activations: BTreeMap<usize, Point>,
     spans: &'a HashMap<usize, Span>,
     field_overwrite_ends: &'a BTreeSet<usize>,
@@ -1740,28 +1742,15 @@ impl<'tcx> Order<'_, 'tcx> {
     }
 
 
-    /// A borrow or a call can supply a reference before the binding's
-    /// actual store, in particular for a pattern extracting a payload.
-    fn reference_receipt(&self, event: &E) -> Option<SegmentPoint> {
+    /// A receipt can be drawn at an operand or a pattern while its
+    /// destination is initialized by a later MIR instruction.
+    fn direct_receipt(&self, event: &E) -> Option<SegmentPoint> {
         let (E::StaticBorrow { to, .. } | E::MutableBorrow { to, .. } | E::Bind { to, .. }
             | E::Copy { to, .. } | E::Move { to, .. }) = event else { return None };
-        let local = to.extract_rap()?.ref_local()?;
-        let sites = self.facts.rows.iter().flat_map(normal_facts).filter_map(|fact| {
-            if fact.place_local != Some(local) || !matches!(fact.fact, Fact::Init { .. }) {
-                return None;
-            }
-            let at = fact.occurrence.at;
-            let data = &self.body[at.block];
-            let destination = match data.statements.get(at.statement_index).map(|stmt| &stmt.kind) {
-                Some(rustc_middle::mir::StatementKind::Assign(a)) => a.0.as_local(),
-                None if at == self.body.terminator_loc(at.block) => match data.terminator().kind {
-                    TerminatorKind::Call { destination, target: Some(_), .. } => destination.as_local(),
-                    _ => None,
-                },
-                _ => None,
-            };
-            (destination == Some(local)).then_some(at)
-        });
+        let rap = to.extract_rap()?;
+        if rap.is_member() { return None; }
+        let local = rap.scope_local()?;
+        let mut sites = self.receipts.get(&local)?.iter().copied();
         let mut matched = sites.clone().filter(|&at| {
             let span = self.body.source_info(at).span;
             self.spans.get(&event.get_id()).is_some_and(|source| source.contains(span) || span.contains(*source))
@@ -1771,11 +1760,65 @@ impl<'tcx> Order<'_, 'tcx> {
         let at = if let Some(at) = matched.next() {
             matched.all(|site| site == at).then_some(at)?
         } else {
-            let mut sites = sites;
             let at = sites.next()?;
-            sites.all(|site| site == at).then_some(at)?
+            sites.next().is_none().then_some(at)?
         };
         Some(SegmentPoint::After(at))
+    }
+
+    /// A displayed transfer may move a projection or read through a
+    /// reference. Only a whole-slot move ends this slot's window.
+    fn direct_move(&self, event: &E) -> Option<(Local, SegmentPoint)> {
+        let E::Move { from: ResourceTy::Value(rap), .. } = event else { return None };
+        if rap.is_member() { return None; }
+        let local = rap.scope_local()?;
+        let direct = |operand: &rustc_middle::mir::Operand<'_>| matches!(operand,
+            rustc_middle::mir::Operand::Move(place) if place.as_local() == Some(local));
+        let moves = |at: Location| {
+            let block = &self.body[at.block];
+            if let Some(statement) = block.statements.get(at.statement_index) {
+                matches!(&statement.kind, StatementKind::Assign(write) if match &write.1 {
+                    Rvalue::Use(operand) => direct(operand),
+                    Rvalue::Aggregate(_, operands) => operands.iter().any(direct),
+                    _ => false,
+                })
+            } else {
+                at == self.body.terminator_loc(at.block)
+                    && matches!(&block.terminator().kind, TerminatorKind::Call { args, .. }
+                        if args.iter().any(|arg| direct(&arg.node)))
+            }
+        };
+        let candidates = self.moves.get(&local)?;
+        if let Some(site) = self.transfers.get(&event.get_id()).filter(|site| candidates.contains(&site.at) && moves(site.at)) {
+            return Some((local, SegmentPoint::After(site.at)));
+        }
+        let span = self.spans.get(&event.get_id())?;
+        let mut found = candidates.iter().copied().filter(|&at| {
+            let source = self.body.source_info(at).span;
+            (source.contains(*span) || span.contains(source)) && moves(at)
+        });
+        let at = found.next().filter(|_| found.next().is_none())?;
+        Some((local, SegmentPoint::After(at)))
+    }
+
+    /// A single MIR release or holder end for this particular reference
+    /// slot, paired with the definition that supplied that loan.
+    fn direct_reference_end(&self, event: &E) -> Option<(Local, Location)> {
+        let (E::StaticDie { from: ResourceTy::Value(rap), .. }
+            | E::MutableDie { from: ResourceTy::Value(rap), .. }) = event else { return None };
+        let local = rap.ref_local()?;
+        let [end] = self.references.ends.get(&event.get_id())?.as_slice() else { return None };
+        if end.fact.drop_route != DropRoute::Normal || !end.fact.wording_end_places.iter().any(|p|
+            p.local == local.index() && p.projection.is_empty())
+        {
+            return None;
+        }
+        let loan = self.loan(end.loan)?;
+        let mut stores = loan.holder_stores.iter().filter(|store| store.complete
+            && store.place.local == local.index() && store.place.projection.is_empty()
+            && crate::facts::repoints::occurrence_precedes(self.body, store.occurrence, end.fact.occurrence.at));
+        let store = stores.next()?;
+        stores.all(|other| other.occurrence == store.occurrence).then_some((local, store.occurrence.at))
     }
 
     /// The input to an end that names a projected reference slot. Require
@@ -1978,8 +2021,14 @@ impl<'tcx> Order<'_, 'tcx> {
                         layout.projected_reference_ends.insert(event.get_id(), input);
                     }
                 }
-                if let Some(point) = self.reference_receipt(event) {
-                    layout.reference_receipts.insert(event.get_id(), point);
+                if let Some(point) = self.direct_receipt(event) {
+                    layout.direct_receipts.insert(event.get_id(), point);
+                }
+                if let Some(transfer) = self.direct_move(event) {
+                    layout.direct_moves.insert(event.get_id(), transfer);
+                }
+                if let Some(end) = self.direct_reference_end(event) {
+                    layout.direct_reference_ends.insert(event.get_id(), end);
                 }
                 if let Some(call) = self.transient_member_borrow(event) {
                     layout.member_borrows.insert(event.get_id(), call);
@@ -2020,7 +2069,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 for &i in &indices {
                     let event = &events[i].1;
                     if let Some(point) = self.segment_point(event, row, straight_line, layout)
-                        .filter(|p| self.facts.segment_points.contains_key(p))
+                        .filter(|p| self.facts.segment_points.contains_key(p) && !self.facts.window_only_points.contains(p))
                     {
                         layout.segment_points.insert(event.get_id(), point);
                         if let SegmentPoint::Edge { from, .. } = point {
@@ -2163,6 +2212,30 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
     let layout = &mut visitor.row_layout;
     let stored: BTreeSet<_> = layout.stored_lender_loans.values().flatten().copied().collect();
     layout.projected_loan_places.retain(|_, (loan, _)| stored.contains(loan));
+    let mut receipts = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut moves = BTreeMap::<_, BTreeSet<_>>::new();
+    let body = visitor.mir_body;
+    for fact in facts.rows.iter().flat_map(normal_facts) {
+        let Some(local) = fact.place_local else { continue };
+        let at = fact.occurrence.at;
+        if matches!(fact.fact, Fact::Move { .. }) {
+            moves.entry(local).or_default().insert(at);
+            continue;
+        }
+        if !matches!(fact.fact, Fact::Init { .. }) { continue; }
+        let block = &body[at.block];
+        let destination = match block.statements.get(at.statement_index).map(|stmt| &stmt.kind) {
+            Some(StatementKind::Assign(write)) => write.0.as_local(),
+            None if at == body.terminator_loc(at.block) => match block.terminator().kind {
+                TerminatorKind::Call { destination, target: Some(_), .. } => destination.as_local(),
+                _ => None,
+            },
+            _ => None,
+        };
+        if destination == Some(local) {
+            receipts.entry(local).or_default().insert(at);
+        }
+    }
     let order = Order {
         activations: visitor
             .bwf
@@ -2181,6 +2254,8 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
         tcx: visitor.tcx,
         body: visitor.mir_body,
         facts,
+        receipts,
+        moves,
         spans: &visitor.event_spans,
         transfers: &visitor.transfer_sites,
         field_overwrite_ends: &visitor.field_overwrite_ends,
@@ -2390,7 +2465,9 @@ pub struct RowLayout {
     pub(crate) projected_copy_releases: BTreeSet<usize>,
     /// A previous field loan ending after the reference in the field changed.
     pub(crate) lender_only_field_releases: BTreeSet<usize>,
-    pub(crate) reference_receipts: BTreeMap<usize, SegmentPoint>,
+    pub(crate) direct_receipts: BTreeMap<usize, SegmentPoint>,
+    pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
+    pub(crate) direct_reference_ends: BTreeMap<usize, (Local, Location)>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
     pub(crate) reference_result_stages: BTreeMap<usize, (usize, usize)>,
@@ -2450,7 +2527,9 @@ impl RowLayout {
         self.alternative_reference_results.append(&mut other.alternative_reference_results);
         self.shared_results_from_mutable.append(&mut other.shared_results_from_mutable);
         self.staged_mutable_references.append(&mut other.staged_mutable_references);
-        self.reference_receipts.append(&mut other.reference_receipts);
+        self.direct_receipts.append(&mut other.direct_receipts);
+        self.direct_moves.append(&mut other.direct_moves);
+        self.direct_reference_ends.append(&mut other.direct_reference_ends);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
         self.reference_results.append(&mut other.reference_results);
         self.reference_result_stages.append(&mut other.reference_result_stages);

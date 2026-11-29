@@ -198,6 +198,65 @@ fn straight_owner_end_requires_initialization_on_every_path() {
 }
 
 #[test]
+fn straight_display_move_uses_the_call_operand() {
+    with_fixture_visitor("straight_display_windows_1966", "owner_window", |v| {
+        crate::event_order::order_body(v, v.facts.unwrap());
+        let local = v.raps["text"].rap.scope_local().unwrap();
+        let receipt = v.preprocessed_events.iter().find_map(|(_, event)| match event {
+            ExternalEvent::Bind { to: ResourceTy::Value(to), id, .. }
+            | ExternalEvent::Move { to: ResourceTy::Value(to), id, .. } if to.scope_local() == Some(local) => Some(id),
+            _ => None,
+        }).unwrap();
+        let point = v.row_layout.direct_receipts[receipt];
+        let SegmentPoint::After(at) = point else { panic!("ownership starts after the receipt") };
+        assert_eq!(at, v.mir_body.terminator_loc(at.block));
+        assert!(matches!(v.mir_body[at.block].terminator().kind,
+            TerminatorKind::Call { destination, target: Some(_), .. } if destination.as_local() == Some(local)));
+        assert_eq!(v.facts.unwrap().segment_points[&point].state["text"], "own");
+        let id = v.preprocessed_events.iter().find_map(|(_, event)| match event {
+            ExternalEvent::Move { from: ResourceTy::Value(from), id, .. } if from.scope_local() == Some(local) => Some(id),
+            _ => None,
+        }).unwrap();
+        let &(source, point) = v.row_layout.direct_moves.get(id).expect("the move mark identifies its operand");
+        assert_eq!(source, local);
+        let SegmentPoint::After(at) = point else { panic!("the window ends at the move") };
+        use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+        let block = &v.mir_body[at.block];
+        let StatementKind::Assign(write) = &block.statements[at.statement_index].kind else {
+            panic!("the call operand is staged by moving the binding");
+        };
+        assert!(matches!(write.1, Rvalue::Use(Operand::Move(place)) if place.as_local() == Some(local)));
+        assert!(matches!(&block.terminator().kind, TerminatorKind::Call { args, .. }
+            if matches!(args[0].node, Operand::Move(place) if place == write.0)));
+        assert_eq!(v.facts.unwrap().segment_points[&point].state["text"], "moved");
+    });
+}
+
+#[test]
+fn straight_display_reference_end_names_the_definition() {
+    with_fixture_visitor("straight_display_windows_1966", "reference_window", |v| {
+        v.emit_borrow_ends();
+        crate::event_order::order_body(v, v.facts.unwrap());
+        let local = v.raps["r"].rap.ref_local().unwrap();
+        let events = v.preprocessed_events.iter().map(|(_, event)| event);
+        let receipt = events.clone().find_map(|event| match event {
+            ExternalEvent::StaticBorrow { to: ResourceTy::Value(to), id, .. } if to.ref_local() == Some(local) => Some(id),
+            _ => None,
+        }).unwrap();
+        let end = events.clone().find_map(|event| match event {
+            ExternalEvent::StaticDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(local) => Some(id),
+            _ => None,
+        }).unwrap();
+        let &(holder, at) = v.row_layout.direct_reference_ends.get(end).expect("the release identifies its generation");
+        assert_eq!(holder, local);
+        assert_eq!(v.row_layout.direct_receipts[receipt], SegmentPoint::After(at));
+        assert!(matches!(&v.mir_body[at.block].statements[at.statement_index].kind,
+            rustc_middle::mir::StatementKind::Assign(write)
+                if write.0.as_local() == Some(local) && matches!(write.1, rustc_middle::mir::Rvalue::Ref(..))));
+    });
+}
+
+#[test]
 fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
     with_fixture_visitor("extended_temporary", "main", |v| {
         v.emit_borrow_ends();
