@@ -6,7 +6,7 @@ mod repoints;
 pub(crate) use repoints::DrawnReferenceEffects;
 
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row};
+use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row, TempMove, TempValue, TransientPlace};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
 use rustc_middle::mir::{Body, Local, Location, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_span::Span;
@@ -78,6 +78,19 @@ pub(crate) struct DirectLoanBoundary {
     pub(crate) loan: usize,
     pub(crate) kind: &'static str,
     pub(crate) point: SegmentPoint,
+}
+
+struct TemporaryWindow<'a> {
+    created: Location,
+    drop: Location,
+    partial_move: Option<&'a TempMove>,
+    continuing_loan: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DirectTemporaryEnd {
+    pub(crate) local: Local,
+    pub(crate) continuing_loan: Option<usize>,
 }
 
 fn place(r: &ResourceTy) -> Option<String> {
@@ -1756,9 +1769,28 @@ impl<'tcx> Order<'_, 'tcx> {
         let (E::StaticBorrow { to, .. } | E::MutableBorrow { to, .. } | E::Bind { to, .. }
             | E::Copy { to, .. } | E::Move { to, .. }) = event else { return None };
         let rap = to.extract_rap()?;
-        if rap.is_member() { return None; }
-        if let Some((created, _)) = rap.owner_local().and_then(|local| self.direct_temporary_storage(local)) {
-            return Some(SegmentPoint::After(created));
+        if rap.is_member() {
+            if !rap.is_ref() || rap.is_mutref() { return None; }
+            let slot = self.reference_slot(rap)?;
+            if let Some(store) = self.references.installs.get(&event.get_id())
+                .filter(|store| TransientPlace::new(self.tcx, store.destination) == slot)
+            {
+                return Some(SegmentPoint::After(store.fact.occurrence.at));
+            }
+            let source = self.spans.get(&event.get_id())?;
+            let stores: BTreeSet<_> = self.facts.loans.iter().flat_map(|loan| &loan.holder_stores)
+                .filter(|store| store.complete && store.place.local == slot.local.index()
+                    && store.place.projection == slot.projection)
+                .map(|store| store.occurrence.at)
+                .filter(|&at| {
+                    let span = self.body.source_info(at).span;
+                    source.contains(span) || span.contains(*source)
+                }).collect();
+            let at = stores.first().filter(|_| stores.len() == 1)?;
+            return Some(SegmentPoint::After(*at));
+        }
+        if let Some(window) = rap.owner_local().and_then(|local| self.direct_temporary_storage(local)) {
+            return Some(SegmentPoint::After(window.created));
         }
         let local = rap.scope_local()?;
         if let Some(store) = self.references.installs.get(&event.get_id())
@@ -1793,31 +1825,117 @@ impl<'tcx> Order<'_, 'tcx> {
         Some(SegmentPoint::After(at))
     }
 
-    /// A synthetic column can run from its temporary's creation to a
-    /// normal root drop of that same MIR local.
-    fn direct_temporary_storage(&self, local: Local) -> Option<(Location, Location)> {
+    /// The ordinary root drop belongs to the same temporary as its
+    /// creation and any intervening transfer of a part of its value.
+    fn direct_temporary_storage(&self, local: Local) -> Option<TemporaryWindow<'_>> {
         let temp = self.facts.temporary(local)?;
         let [created] = temp.created_at.as_slice() else { return None };
-        if temp.conditional || !temp.moves.is_empty() { return None; }
-        let mut ends = temp.root_ends.get(&None)?.iter();
-        let (end, &crate::facts::TempValue::Whole) = ends.next()? else { return None };
-        if ends.next().is_some() || end.exit.is_some() || !created.dominates(end.at, self.body.basic_blocks.dominators()) {
+        let (drop, partial_move, continuing_loan) = match temp.moves.as_slice() {
+            [] => {
+                let ends = temp.root_ends.get(&None)?;
+                if ends.keys().any(|end| end.exit.is_some()) || ends.values().any(|v| *v != TempValue::Whole) {
+                    return None;
+                }
+                if ends.len() == 1 && !temp.conditional {
+                    (ends.first_key_value()?.0.at, None, None)
+                } else {
+                    let (drop, loan) = self.continuing_temporary_drop(local, *created, ends.keys().map(|end| end.at))?;
+                    (drop, None, Some(loan))
+                }
+            }
+            [transfer] if !temp.extended && !temp.conditional && transfer.after == TempValue::Remaining
+                && !transfer.from.projection.is_empty() => {
+                let mut drops = self.facts.rows.iter().flat_map(|row| &row.facts).filter(|event| {
+                    event.drop_route == DropRoute::Normal && event.occurrence.exit.is_none()
+                        && matches!(&event.fact, Fact::TempDrop { place, extended: false, .. }
+                            if place.local == local && place.projection.is_empty())
+                });
+                let drop = drops.next().filter(|_| drops.next().is_none())?;
+                let Fact::TempDrop { remainder, .. } = &drop.fact else { return None };
+                if remainder.value != TempValue::Remaining || !remainder.absent.contains(&transfer.from)
+                    || !remainder.maybe_absent.is_empty()
+                {
+                    return None;
+                }
+                (drop.occurrence.at, Some(transfer), None)
+            }
+            _ => return None,
+        };
+        let dom = self.body.basic_blocks.dominators();
+        if !created.dominates(drop, dom) || partial_move.is_some_and(|transfer|
+            !created.dominates(transfer.at, dom) || !transfer.at.dominates(drop, dom))
+        {
             return None;
         }
-        Some((*created, end.at))
+        Some(TemporaryWindow { created: *created, drop, partial_move, continuing_loan })
     }
 
-    fn direct_temporary_end(&self, event: &E) -> Option<(Local, Location)> {
-        let E::GoOutOfScope { ro, exit_site: None, early: None, .. } = event else { return None };
+    /// A successful pattern can borrow an extended temporary while a
+    /// different normal edge drops it before the else block. Only use
+    /// the root drop reached through this exact loan's issuance.
+    fn continuing_temporary_drop(&self, local: Local, created: Location, drops: impl Iterator<Item = Location>) -> Option<(Location, usize)> {
+        let mut loans = self.facts.loans.iter().filter(|loan| loan.runs
+            && self.borrowed_place(loan).is_some_and(|p| p.local == local && !p.is_indirect()));
+        let loan = loans.next().filter(|_| loans.next().is_none())?;
+        let issue = loan.issue?;
+        let dom = self.body.basic_blocks.dominators();
+        if loan.issuance_path.is_empty() || loan.kind != "shared" || !created.dominates(issue, dom) {
+            return None;
+        }
+        let mut reachable = BTreeSet::new();
+        let mut work = vec![issue.block];
+        while let Some(block) = work.pop() {
+            if reachable.insert(block) {
+                work.extend(crate::facts::real_successor_blocks(self.body, block));
+            }
+        }
+        let mut reached = drops.filter(|drop| reachable.contains(&drop.block));
+        let drop = reached.next().filter(|_| reached.next().is_none())?;
+        issue.dominates(drop, dom).then_some((drop, loan.loan))
+    }
+
+    fn direct_temporary_end(&self, event: &E) -> Option<DirectTemporaryEnd> {
+        let (ro, partial) = match event {
+            E::GoOutOfScope { ro, exit_site: None, early: None, .. } => (ro, false),
+            E::TemporaryDrop { ro, early: false, .. } => (ro, true),
+            _ => return None,
+        };
         if ro.is_member() { return None; }
         let local = ro.owner_local()?;
-        let (_, drop) = self.direct_temporary_storage(local)?;
-        Some((local, drop))
+        let window = self.direct_temporary_storage(local)?;
+        (window.partial_move.is_some() == partial)
+            .then_some(DirectTemporaryEnd { local, continuing_loan: window.continuing_loan })
     }
 
-    /// Match the lend and reacquire marks to the same whole-place loan.
+    /// A projected temporary may be displayed as a synthetic column. Its
+    /// exact borrowed place and the binding installed by the issuing MIR
+    /// instruction identify the same release as that column's give-back.
+    fn continuing_temporary_release(&self, event: &E) -> Option<crate::facts::repoints::Boundary<'_>> {
+        let (E::StaticDie { from: ResourceTy::Value(holder), to: ResourceTy::Value(owner), .. }
+            | E::MutableDie { from: ResourceTy::Value(holder), to: ResourceTy::Value(owner), .. }) = event else { return None };
+        let local = holder.ref_local()?;
+        let id = event.get_id();
+        let loan = self.direct_temporary_storage(owner.owner_local()?)?.continuing_loan?;
+        if self.ends.get(&id).is_some_and(|ends| !ends.contains(&loan)) {
+            return None;
+        }
+        let info = self.loan(loan)?;
+        if !info.holder_stores.iter().any(|store| store.complete
+            && store.place.local == local.index() && store.place.projection.is_empty()
+            && info.issue == Some(store.occurrence.at))
+        {
+            return None;
+        }
+        let mut ends = self.reference_facts.ends(loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal
+            && end.fact.wording_end_places.iter().any(|place| place.local == local.index() && place.projection.is_empty()));
+        ends.next().filter(|_| ends.next().is_none())
+    }
+
+    /// Match the lend and reacquire marks to the same loan.
     /// The borrow's destination or the end's loan id selects the occurrence.
-    fn direct_loan_boundary(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<DirectLoanBoundary> {
+    fn direct_loan_boundary(&self, event: &E, receipt: Option<SegmentPoint>,
+        continuing_release: Option<crate::facts::repoints::Boundary<'_>>,
+    ) -> Option<DirectLoanBoundary> {
         let (lender, loan, point) = match event {
             E::StaticBorrow { from, to, via: None, .. } | E::MutableBorrow { from, to, via: None, .. } => {
                 let SegmentPoint::After(at) = receipt? else { return None };
@@ -1830,35 +1948,44 @@ impl<'tcx> Order<'_, 'tcx> {
             E::StaticDie { to, still_borrowed_by, .. } | E::MutableDie { to, still_borrowed_by, .. }
                 if still_borrowed_by.is_empty() => {
                 let id = event.get_id();
-                let [loan] = self.ends.get(&id)?.as_slice() else { return None };
-                let known = self.references.ends.get(&id);
-                let mut releases = self.reference_facts.ends(*loan).filter(|end| end.release
-                    && end.fact.drop_route == DropRoute::Normal
-                    && known.is_none_or(|ends| ends.iter().any(|named| named.key() == end.key())));
-                let end = releases.next().filter(|_| releases.next().is_none())?;
+                let end = if let Some(end) = continuing_release {
+                    end
+                } else {
+                    let [loan] = self.ends.get(&id)?.as_slice() else { return None };
+                    let known = self.references.ends.get(&id);
+                    let mut releases = self.reference_facts.ends(*loan).filter(|end| end.release
+                        && end.fact.drop_route == DropRoute::Normal
+                        && known.is_none_or(|ends| ends.iter().any(|named| named.key() == end.key())));
+                    releases.next().filter(|_| releases.next().is_none())?
+                };
                 let from = end.fact.occurrence.at;
                 let to_edge = end.fact.occurrence.successor?;
-                (to, self.loan(*loan)?, SegmentPoint::Edge { from, to: to_edge })
+                (to, self.loan(end.loan)?, SegmentPoint::Edge { from, to: to_edge })
             }
             _ => return None,
         };
         let ResourceTy::Value(rap) = lender else { return None };
         if rap.is_member() || !loan.runs || loan.two_phase { return None; }
-        let local = self.borrowed_place(loan)?.as_local()?;
-        if let Some((created, drop)) = self.direct_temporary_storage(local) {
-            if rap.owner_local() != Some(local) { return None; }
+        let borrowed = self.borrowed_place(loan)?;
+        let local = borrowed.local;
+        if let Some(window) = self.direct_temporary_storage(local) {
+            if rap.owner_local() != Some(local) || window.partial_move.is_some()
+                || window.continuing_loan.map_or(!borrowed.projection.is_empty(), |id| id != loan.loan)
+            {
+                return None;
+            }
             let (at, successor) = match point {
                 SegmentPoint::After(at) => (at, None),
                 SegmentPoint::Edge { from, to } => (from, Some(to)),
                 _ => return None,
             };
-            if !created.dominates(at, self.body.basic_blocks.dominators())
+            if !window.created.dominates(at, self.body.basic_blocks.dominators())
                 || !crate::facts::repoints::occurrence_precedes(self.body,
-                    crate::facts::Occurrence { at, exit: None, successor }, drop)
+                    crate::facts::Occurrence { at, exit: None, successor }, window.drop)
             {
                 return None;
             }
-        } else if rap.scope_local() != Some(local) {
+        } else if !borrowed.projection.is_empty() || rap.scope_local() != Some(local) {
             return None;
         }
         Some(DirectLoanBoundary { local, loan: loan.loan, kind: loan.kind, point })
@@ -1867,8 +1994,14 @@ impl<'tcx> Order<'_, 'tcx> {
     /// A displayed transfer may move a projection or read through a
     /// reference. Only a whole-slot move ends this slot's window.
     fn direct_move(&self, event: &E) -> Option<(Local, SegmentPoint)> {
-        let E::Move { from: ResourceTy::Value(rap), .. } = event else { return None };
+        let E::Move { from: ResourceTy::Value(rap), to, .. } = event else { return None };
         if rap.is_member() { return None; }
+        if let Some(local) = rap.owner_local().filter(|_| rap.is_temporary()) {
+            let transfer = self.direct_temporary_storage(local)?.partial_move?;
+            let target = to.extract_rap()?.scope_local()?;
+            return transfer.into.as_ref().is_some_and(|into| into.local == target && into.projection.is_empty())
+                .then_some((local, SegmentPoint::After(transfer.at)));
+        }
         let local = rap.scope_local()?;
         let direct = |operand: &rustc_middle::mir::Operand<'_>| matches!(operand,
             rustc_middle::mir::Operand::Move(place) if place.as_local() == Some(local));
@@ -1899,24 +2032,58 @@ impl<'tcx> Order<'_, 'tcx> {
         Some((local, SegmentPoint::After(at)))
     }
 
+    fn reference_slot(&self, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
+        if !rap.is_member() {
+            return Some(TransientPlace { local: rap.ref_local()?, projection: Vec::new() });
+        }
+        let slots = self.facts.reference_fields.get(&(rap.scope_local()?, rap.name().clone()))?;
+        slots.first().filter(|_| slots.len() == 1).cloned()
+    }
+
     /// A single MIR release or holder end for this particular reference
     /// slot, paired with the definition that supplied that loan.
-    fn direct_reference_end(&self, event: &E) -> Option<(Local, Location)> {
+    fn direct_reference_end(&self, event: &E, continuing_release: Option<crate::facts::repoints::Boundary<'_>>) -> Option<(Local, Location)> {
         let (E::StaticDie { from: ResourceTy::Value(rap), .. }
-            | E::MutableDie { from: ResourceTy::Value(rap), .. }) = event else { return None };
-        let local = rap.ref_local()?;
-        let [end] = self.references.ends.get(&event.get_id())?.as_slice() else { return None };
-        if end.fact.drop_route != DropRoute::Normal || !end.fact.wording_end_places.iter().any(|p|
-            p.local == local.index() && p.projection.is_empty())
-        {
-            return None;
-        }
-        let loan = self.loan(end.loan)?;
-        let mut stores = loan.holder_stores.iter().filter(|store| store.complete
-            && store.place.local == local.index() && store.place.projection.is_empty()
-            && crate::facts::repoints::occurrence_precedes(self.body, store.occurrence, end.fact.occurrence.at));
-        let store = stores.next()?;
-        stores.all(|other| other.occurrence == store.occurrence).then_some((local, store.occurrence.at))
+            | E::MutableDie { from: ResourceTy::Value(rap), .. }
+            | E::RefDie { from: ResourceTy::Value(rap), .. }) = event else { return None };
+        let slot = self.reference_slot(rap)?;
+        let matches_slot = |place: &crate::facts::EndPlace| {
+            place.local == slot.local.index() && place.projection == slot.projection
+        };
+        let id = event.get_id();
+        let bound = self.references.ends.get(&id);
+        let ends = if let Some(end) = continuing_release {
+            vec![end]
+        } else if let Some(bound) = bound {
+            bound.clone()
+        } else {
+            self.ends.get(&id)?.iter().flat_map(|&loan| self.reference_facts.ends(loan))
+                .filter(|end| end.release).collect()
+        };
+        let mut generations = ends.into_iter().filter(|end| end.fact.drop_route == DropRoute::Normal)
+            .filter_map(|end| {
+                let loan = self.loan(end.loan)?;
+                let named = end.fact.wording_end_places.iter().any(matches_slot);
+                let mut stores = loan.holder_stores.iter().filter(|store| {
+                    if !store.complete || !matches_slot(&store.place)
+                        || !crate::facts::repoints::occurrence_precedes(self.body, store.occurrence, end.fact.occurrence.at)
+                    {
+                        return false;
+                    }
+                    // An indirect last use can end a borrow without naming
+                    // its original binding. Require its issuing store to
+                    // be the only definition of that whole reference slot.
+                    named || end.release && !self.facts.conditional_ends.contains(&end.loan)
+                        && loan.issue == Some(store.occurrence.at) && slot.projection.is_empty()
+                        && !self.body.local_decls[slot.local].mutability.is_mut()
+                        && self.receipts.get(&slot.local)
+                            .is_some_and(|sites| sites.len() == 1 && sites.contains(&store.occurrence.at))
+                });
+                let store = stores.next().filter(|first| stores.all(|other| other.occurrence == first.occurrence))?;
+                Some((store.occurrence, end.fact.occurrence))
+            });
+        let (store, end) = generations.next()?;
+        generations.all(|other| other == (store, end)).then_some((slot.local, store.at))
     }
 
     /// The input to an end that names a projected reference slot. Require
@@ -2123,7 +2290,8 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(point) = receipt {
                     layout.direct_receipts.insert(event.get_id(), point);
                 }
-                if let Some(boundary) = self.direct_loan_boundary(event, receipt) {
+                let continuing_release = self.continuing_temporary_release(event);
+                if let Some(boundary) = self.direct_loan_boundary(event, receipt, continuing_release) {
                     layout.direct_loan_boundaries.insert(event.get_id(), boundary);
                 }
                 if let Some(end) = self.direct_temporary_end(event) {
@@ -2132,7 +2300,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(transfer) = self.direct_move(event) {
                     layout.direct_moves.insert(event.get_id(), transfer);
                 }
-                if let Some(end) = self.direct_reference_end(event) {
+                if let Some(end) = self.direct_reference_end(event, continuing_release) {
                     layout.direct_reference_ends.insert(event.get_id(), end);
                 }
                 if let Some(call) = self.transient_member_borrow(event) {
@@ -2574,7 +2742,7 @@ pub struct RowLayout {
     pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
     pub(crate) direct_reference_ends: BTreeMap<usize, (Local, Location)>,
     pub(crate) direct_loan_boundaries: BTreeMap<usize, DirectLoanBoundary>,
-    pub(crate) direct_temporary_ends: BTreeMap<usize, (Local, Location)>,
+    pub(crate) direct_temporary_ends: BTreeMap<usize, DirectTemporaryEnd>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
     pub(crate) reference_result_stages: BTreeMap<usize, (usize, usize)>,

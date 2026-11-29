@@ -8686,7 +8686,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     Some(SegmentPoint::Edge { from: at, to: event.occurrence.successor? }),
                 _ => None,
             }
-        }).filter(|point| !points.contains(point)).collect();
+        }).chain(loans.iter().flat_map(|loan| &loan.holder_stores)
+            .filter(|store| store.complete && !store.place.projection.is_empty())
+            .map(|store| SegmentPoint::After(store.occurrence.at)))
+        .filter(|point| !points.contains(point)).collect();
     let mut segment_points = BTreeMap::new();
     for point in points.into_iter().chain(window_only_points.iter().copied()) {
         let call_result = |at: Location| {
@@ -8973,6 +8976,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         usable_after_release,
         segment_points,
         window_only_points,
+        reference_fields: {
+            let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
+            for (slot, name, _) in reference_slots {
+                if !slot.projection.is_empty() {
+                    fields.entry((slot.local, name.clone())).or_default().insert(TransientPlace::new(tcx, slot));
+                }
+            }
+            fields
+        },
         residual_drops,
         skipped_residuals: residual_sites.into_iter().filter_map(|(site, runs)| (!runs).then_some(site)).collect(),
         short_call_borrows,

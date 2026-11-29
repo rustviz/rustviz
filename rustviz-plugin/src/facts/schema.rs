@@ -260,6 +260,10 @@ pub struct BodyFacts {
     /// effects. The source-row layout need not split at these points.
     #[serde(skip)]
     pub(crate) window_only_points: BTreeSet<SegmentPoint>,
+    /// Compiler places behind projected reference columns, keyed by their
+    /// parent local and display column.
+    #[serde(skip)]
+    pub(crate) reference_fields: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<String>>,

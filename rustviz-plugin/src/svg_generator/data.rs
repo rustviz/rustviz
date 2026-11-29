@@ -4995,13 +4995,31 @@ impl VisualizationData {
 
         let rap = &timeline.resource_access_point;
         if !matches!(rap, ResourceAccessPoint::Owner(Owner { is_closure: false, .. })
-            | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_)) || rap.is_member() {
+            | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_))
+            || rap.is_member() && (!rap.is_ref() || rap.is_mutref())
+        {
             return None;
         }
-        let [effects @ .., (scope_row, scope_end)] = timeline.history.as_slice() else { return None };
-        let (local, scope) = if let Some(&(local, _)) = self.row_layout.direct_temporary_ends.get(&scope_end.get_id()) {
-            if rap.owner_local() != Some(local) { return None; }
-            (local, None)
+        // The visitor can emit an unbound temporary's drop with its
+        // creation, before it visits the operand that moves a part out.
+        let mut drops = timeline.history.iter().enumerate().filter_map(|(i, (_, event))| {
+            let Event::TemporaryDrop { id, .. } = event else { return None };
+            self.row_layout.direct_temporary_ends.contains_key(id).then_some(i)
+        });
+        let end = match drops.next() {
+            Some(i) if drops.next().is_none() => i,
+            Some(_) => return None,
+            None => timeline.history.len().checked_sub(1)?,
+        };
+        let (scope_row, scope_end) = &timeline.history[end];
+        let scope_id = match scope_end {
+            Event::TemporaryDrop { id, .. } => *id,
+            _ => scope_end.get_id(),
+        };
+        let temporary_end = self.row_layout.direct_temporary_ends.get(&scope_id);
+        let (local, scope) = if let Some(temporary) = temporary_end {
+            if rap.owner_local() != Some(temporary.local) { return None; }
+            (temporary.local, None)
         } else {
             let local = rap.scope_local()?;
             match scope_end {
@@ -5034,7 +5052,8 @@ impl VisualizationData {
         let mut definition = None;
         let mut receipts = BTreeSet::new();
         let mut loan = None;
-        for (i, (row, event)) in effects.iter().enumerate() {
+        let mut released = None;
+        for (i, (row, event)) in timeline.history.iter().enumerate().filter(|(i, _)| *i != end) {
             if from > *row || row > scope_row || self.row_layout.unreachable_events.contains(&event.get_id()) {
                 return None;
             }
@@ -5057,6 +5076,11 @@ impl VisualizationData {
                     definition = None;
                     State::ResourceMoved { move_at_line: *row, move_to: to.clone(), dropped_by_hand: false }
                 }
+                // This exact projected transfer leaves owned fields in
+                // the temporary until the remaining fields are dropped.
+                Event::Move { id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }
+                    if scope.is_none() && definition.is_some() && loan.is_none()
+                    && self.row_layout.direct_moves.get(id).is_some_and(|&(source, _)| source == local) => continue,
                 Event::StaticDie { id, .. } | Event::MutableDie { id, .. } if rap.is_ref() && loan.is_none() => {
                     let (point, start) = definition?;
                     let &(holder, store) = self.row_layout.direct_reference_ends.get(id)?;
@@ -5064,6 +5088,11 @@ impl VisualizationData {
                     definition = None;
                     State::OutOfScope
                 }
+                // A shared borrow of a shared reference or of its pointee
+                // leaves the reference's read permission in place.
+                Event::StaticLend { .. } | Event::StaticReacquire { .. }
+                    if rap.is_ref() && !rap.is_mutref() && definition.is_some()
+                    && matches!(state, State::PartialPrivilege { s: LineState::Full }) => continue,
                 Event::StaticLend { to, id, .. } | Event::MutableLend { to, id, .. }
                     if definition.is_some() && loan.is_none() => {
                     let boundary = self.row_layout.direct_loan_boundaries.get(id)?;
@@ -5087,23 +5116,27 @@ impl VisualizationData {
                 Event::StaticReacquire { id, .. } | Event::MutableReacquire { id, .. } if definition.is_some() => {
                     let boundary = self.row_layout.direct_loan_boundaries.get(id)?;
                     if boundary.local != local || loan.take() != Some(boundary.loan) { return None; }
+                    released = Some(boundary.loan);
                     unrestricted(boundary.point)?
                 }
                 Event::Duplicate { to, .. } if definition.is_some()
                     && (!rap.is_ref() || !matches!(to, ResourceTy::Caller)) => continue,
                 Event::OwnerDropAtReassign { skipped: false, .. } if scope.is_some() && !rap.is_ref() && loan.is_none()
-                    && effects.get(i + 1).is_some_and(|(at, receipt)| at == row
+                    && timeline.history.get(i + 1).filter(|_| i + 1 != end).is_some_and(|(at, receipt)| at == row
                         && self.row_layout.direct_receipts.contains_key(&receipt.get_id())) => continue,
                 _ => return None,
             };
             spans.push((from, *row, state));
             (from, state) = (*row, next);
         }
-        if loan.is_some() || receipts.is_empty() || match state {
-            State::ResourceMoved { .. } => scope.is_none_or(|scope| scope.has_value),
-            State::OutOfScope => false,
-            _ => scope.is_some_and(|scope| !scope.is_exact_initialized_normal()),
-        } {
+        if loan.is_some() || receipts.is_empty()
+            || temporary_end.and_then(|end| end.continuing_loan).is_some_and(|id| released != Some(id))
+            || match state {
+                State::ResourceMoved { .. } => scope.is_none_or(|scope| scope.has_value),
+                State::OutOfScope => false,
+                _ => scope.is_some_and(|scope| !scope.is_exact_initialized_normal()),
+            }
+        {
             return None;
         }
         spans.push((from, *scope_row, state));

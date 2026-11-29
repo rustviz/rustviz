@@ -1246,6 +1246,7 @@ mod tests {
             usable_after_release: Default::default(),
             segment_points: Default::default(),
             window_only_points: Default::default(),
+            reference_fields: Default::default(),
             residual_drops: Vec::new(),
             skipped_residuals: BTreeSet::new(),
             short_call_borrows: Default::default(),

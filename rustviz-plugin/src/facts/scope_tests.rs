@@ -256,7 +256,10 @@ fn straight_display_reference_end_names_the_definition() {
     });
 }
 
-fn with_display_windows(name: &str, column: &str, check: impl Fn(&[(usize, usize, crate::svg_generator::data::State)]) + Send) {
+fn with_display_windows(
+    name: &str, column: &str,
+    check: impl Fn(&[(usize, usize, crate::svg_generator::data::State)], &[(usize, crate::svg_generator::data::Event)]) + Send,
+) {
     use crate::facts::table::{FunctionStart, StateTable};
     use crate::svg_generator::{data::VisualizationData, svg_frontend::svg_generation::render_svg};
 
@@ -286,11 +289,11 @@ fn with_display_windows(name: &str, column: &str, check: impl Fn(&[(usize, usize
         render_svg(src, src, &mut vd, &HashSet::new());
         let timeline = &vd.timelines[&hash];
         let windows = vd.straight_display_windows(&hash, timeline)
-            .expect("the marks have a complete set of MIR-backed display windows");
+            .unwrap_or_else(|| panic!("missing MIR-backed display windows for {name}.{column}"));
         let layout = |(start, end, state): &(usize, usize, crate::svg_generator::data::State)|
             (*start, *end, std::mem::discriminant(state));
         assert!(timeline.states.iter().map(layout).eq(windows.iter().map(layout)));
-        check(&windows);
+        check(&windows, &timeline.history);
     });
 }
 
@@ -298,7 +301,7 @@ fn with_display_windows(name: &str, column: &str, check: impl Fn(&[(usize, usize
 fn straight_display_keeps_two_owner_generations_on_a_stacked_row() {
     use crate::svg_generator::data::{LineState, State};
 
-    with_display_windows("successive_owner_windows", "text", |windows| {
+    with_display_windows("successive_owner_windows", "text", |windows, _| {
         let [(first_start, first_move), (second_start, second_move)]: [_; 2] = windows.iter()
             .filter_map(|(start, end, state)| matches!(state, State::FullPrivilege { s: LineState::Full })
                 .then_some((*start, *end))).collect::<Vec<_>>().try_into().unwrap();
@@ -310,7 +313,7 @@ fn straight_display_keeps_two_owner_generations_on_a_stacked_row() {
 fn straight_display_keeps_two_reference_generations() {
     use crate::svg_generator::data::{LineState, State};
 
-    with_display_windows("successive_reference_windows", "r", |windows| {
+    with_display_windows("successive_reference_windows", "r", |windows, _| {
         let [(first_start, first_end), (second_start, second_end)]: [_; 2] = windows.iter()
             .filter_map(|(start, end, state)| matches!(state, State::PartialPrivilege { s: LineState::Full })
                 .then_some((*start, *end))).collect::<Vec<_>>().try_into().unwrap();
@@ -322,7 +325,7 @@ fn straight_display_keeps_two_reference_generations() {
 fn straight_display_restores_the_lender_after_each_exact_loan() {
     use crate::svg_generator::data::{LineState, State};
 
-    with_display_windows("lender_windows", "value", |windows| {
+    with_display_windows("lender_windows", "value", |windows, _| {
         assert!(matches!(windows, [(_, _, State::OutOfScope),
             (_, _, State::FullPrivilege { s: LineState::Full }),
             (_, _, State::PartialPrivilege { s: LineState::Full }),
@@ -338,7 +341,7 @@ fn straight_display_restores_the_lender_after_each_exact_loan() {
 fn straight_display_connects_a_temporary_to_its_drop() {
     use crate::svg_generator::data::{LineState, State};
 
-    with_display_windows("temporary_window", "(temporary)", |windows| {
+    with_display_windows("temporary_window", "(temporary)", |windows, _| {
         assert!(matches!(windows, [(_, _, State::OutOfScope),
             (_, _, State::FullPrivilege { s: LineState::Full }),
             (_, _, State::PartialPrivilege { s: LineState::Full }),
@@ -346,6 +349,69 @@ fn straight_display_connects_a_temporary_to_its_drop() {
             (_, _, State::OutOfScope)]));
         assert!(windows[2].0 < windows[2].1 && windows[3].0 < windows[3].1);
     });
+}
+
+#[test]
+fn straight_display_follows_the_success_edge_to_the_temporary_drop() {
+    use crate::svg_generator::data::{Event, LineState, State};
+
+    with_display_windows("conditional_temporary_window", "(temporary 2)", |windows, history| {
+        let [(created, Event::Acquire { .. }), (lent, Event::StaticLend { .. }),
+            (released, Event::StaticReacquire { .. }), (dropped, Event::OwnerGoOutOfScope { .. })] = history
+            else { panic!("expected creation, loan, release and scope marks on the continuing path") };
+        assert!(created <= lent && lent < released && released < dropped);
+        assert!(matches!(windows, [(_, _, State::OutOfScope),
+            (start, through, State::FullPrivilege { s: LineState::Full }),
+            (borrowed, after_borrow, State::PartialPrivilege { s: LineState::Full }),
+            (restored, end, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::OutOfScope)]
+            if start == created && through == lent && borrowed == lent && after_borrow == released
+                && restored == released && end == dropped));
+    });
+    with_display_windows("conditional_temporary_window", "kept", check_shared_window);
+}
+
+#[test]
+fn straight_display_keeps_the_remainder_until_the_temporary_drop() {
+    use crate::svg_generator::data::{Event, LineState, State};
+
+    with_display_windows("partial_temporary_window", "(temporary)", |windows, history| {
+        let row = |mark: fn(&Event) -> bool| history.iter().find_map(|(row, event)| mark(event).then_some(row)).unwrap();
+        let created = row(|e| matches!(e, Event::Acquire { .. }));
+        let transferred = row(|e| matches!(e, Event::Move { .. }));
+        let dropped = row(|e| matches!(e, Event::TemporaryDrop { .. }));
+        assert!(created < transferred && transferred < dropped);
+        assert!(matches!(windows, [
+            (_, _, State::OutOfScope),
+            (start, end, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::OutOfScope),
+        ] if start == created && end == dropped));
+    });
+}
+
+#[test]
+fn straight_display_links_each_chained_reference_holder() {
+    for column in ["a", "b", "c"] {
+        with_display_windows("chained_reference_windows", column, check_shared_window);
+    }
+}
+
+#[test]
+fn straight_display_links_the_copied_reference_field() {
+    with_display_windows("projected_copy_windows", "h.r", check_shared_window);
+}
+
+fn check_shared_window(
+    windows: &[(usize, usize, crate::svg_generator::data::State)],
+    history: &[(usize, crate::svg_generator::data::Event)],
+) {
+    use crate::svg_generator::data::{Event, LineState, State};
+
+    let received = history.iter().find_map(|(row, event)| matches!(event, Event::StaticBorrow { .. }).then_some(row)).unwrap();
+    let ended = history.iter().find_map(|(row, event)| matches!(event, Event::StaticDie { .. }).then_some(row)).unwrap();
+    assert!(matches!(windows, [(_, _, State::OutOfScope),
+        (start, end, State::PartialPrivilege { s: LineState::Full }),
+        (_, _, State::OutOfScope)] if start == received && end == ended && start < end));
 }
 
 #[test]

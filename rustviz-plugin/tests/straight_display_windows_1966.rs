@@ -47,3 +47,43 @@ fn temporary_window() {
     let r = &String::new();
     see(r);
 }
+
+fn chained_reference_windows() {
+    let value = 7;
+    let a = &value;
+    let b = &a;
+    let c = &b;
+    println!("{} {} {}", *a, **b, ***c);
+}
+
+struct Holder<'a> {
+    r: &'a String,
+}
+
+fn projected_copy_windows() {
+    let value = String::new();
+    let r = &value;
+    let h = Holder { r };
+    see(h.r);
+}
+
+fn pair() -> (String, String) {
+    (String::from("taken"), String::from("remaining"))
+}
+
+fn partial_temporary_window() {
+    match pair() {
+        (taken, _) => consume(taken),
+    }
+}
+
+fn optional_pair(keep: bool) -> Option<(String, String)> {
+    keep.then(pair)
+}
+
+fn conditional_temporary_window(keep: bool) {
+    let Some((ref kept, _)) = optional_pair(keep) else {
+        return;
+    };
+    see(kept);
+}
