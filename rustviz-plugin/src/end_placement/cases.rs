@@ -65,8 +65,26 @@ pub(super) fn release_title(holder: Option<&str>, lender: &str, kind: &str) -> S
 
 pub(super) struct ForkCases {
   pub text: String,
+  pub ends: BTreeSet<crate::facts::Occurrence>,
   pub calls: BTreeSet<Location>,
   pub common_holder: Option<rustc_middle::mir::Local>,
+}
+
+/// A source evaluated for this argument takes the release edge while a
+/// reborrow of the original slot takes a different edge of that decision.
+pub(super) fn joined_argument_bypass(
+  facts: &crate::facts::BodyFacts, argument: &crate::facts::JoinedArgument, source: usize,
+  parent: usize, holder: &crate::facts::EndPlace, end: &Ev,
+) -> bool {
+  let Some(other) = facts.loans.iter().find(|loan| loan.loan == source) else { return false };
+  let tied = |id| argument.reborrows.get(&id).is_some_and(|origin|
+    origin.holder.local == holder.local && origin.holder.projection == holder.projection
+      && origin.parents.contains(&parent));
+  !tied(source) && end.exact_end_places.contains(holder) && other.issuance_path.iter().any(|edge| {
+    edge.switch == end.occurrence.at && end.occurrence.successor == Some(edge.successor.start_location())
+      && facts.loans.iter().filter(|loan| tied(loan.loan)).flat_map(|loan| &loan.issuance_path)
+        .any(|chosen| chosen.switch == edge.switch && chosen.successor != edge.successor)
+  })
 }
 
 impl ExprVisitor<'_, '_> {
@@ -145,30 +163,38 @@ impl ExprVisitor<'_, '_> {
             if alt.runtime == AltRuntime::Possible && alt.brk.is_some() =>
           {
             let Some(&slot) = self.argument_slots.get(id) else { continue };
-            let Some(holder) = from.extract_rap().and_then(|r| r.ref_local()) else { continue };
-            let Some(reborrow) = facts.loans.iter().find(|l| Some(l.loan) == alt.reborrow && l.lender_local == Some(holder)) else { continue };
+            let Some(holder) = from.extract_rap() else { continue };
+            let Some(reborrow) = facts.loans.iter().find(|l| Some(l.loan) == alt.reborrow) else { continue };
             calls.entry(slot).or_default().push((holder, to, alt, reborrow));
           }
           _ => {}
         }
       }
       for (slot @ (at, _), operands) in calls {
-        let Some(sources) = facts.joined_argument_loans.get(&slot) else { continue };
+        let Some(argument) = facts.joined_arguments.get(&slot) else { continue };
+        let sources = &argument.loans;
         let TerminatorKind::Call { target: Some(target), .. } = body[at.block].terminator().kind else { continue };
         let successor = Some(target.start_location());
         let ends = |loan| self.reference_effects.ends(loan)
           .filter(|end| end.release && end.fact.drop_route == crate::facts::DropRoute::Normal);
         let at_call = |end: &Ev| end.occurrence.at == at && end.occurrence.successor == successor;
-        for &(holder, func, alt, reborrow) in &operands {
-          if !sources.contains(&reborrow.loan) || !ends(reborrow.loan).any(|e| at_call(e.fact)) { continue; }
-          let &[parent] = reborrow.made_through.as_slice() else { continue };
+        let origins = operands.iter().flat_map(|operand @ (_, _, _, reborrow)| {
+          argument.reborrows.get(&reborrow.loan).into_iter().flat_map(move |origin| {
+            origin.parents.iter().filter(|id| reborrow.made_through.contains(id))
+              .map(move |&parent| (operand, origin, parent))
+          })
+        });
+        for (&(holder, func, alt, reborrow), origin, parent) in origins {
+          if !Self::end_slot_matches(facts, &origin.holder, holder) || !ends(reborrow.loan).any(|e| at_call(e.fact)) {
+            continue;
+          }
           let Some(loan) = facts.loans.iter().find(|l| l.loan == parent) else { continue };
           let Some(kind) = borrow_kind(loan.kind) else { continue };
           let Some(lender_local) = self.bwf.borrow_set.location_map().get_index(parent).and_then(|(_, data)| data.borrowed_place().as_local()) else { continue };
           let mut slots = events.iter().filter_map(|(row, event)| {
             let (ExternalEvent::StaticDie { from: ResourceTy::Value(from), to: ResourceTy::Value(to), still_borrowed_by, id, .. }
               | ExternalEvent::MutableDie { from: ResourceTy::Value(from), to: ResourceTy::Value(to), still_borrowed_by, id, .. }) = event else { return None };
-            if from.ref_local() != Some(holder) || to.is_member() || to.owner_local() != Some(lender_local)
+            if from != holder || to.is_member() || to.owner_local() != Some(lender_local)
               || !still_borrowed_by.is_empty() || self.end_loans.get(id).is_none_or(|ids| ids != &[parent]) {
               return None;
             }
@@ -186,36 +212,44 @@ impl ExprVisitor<'_, '_> {
           });
           let Some((id, from, to, boundary)) = slots.next() else { continue };
           if slots.next().is_some() { continue; }
-          let selected = break_alt_if_suffix(alt);
           let func = styled_name_html(&func.name());
           let holder_name = styled_name_html(from.name());
           let what = if to.drops_nothing() { "value" } else { "resource" };
-          let exact = facts.exact_reborrow_parents.get(&reborrow.loan) == Some(&parent);
+          // Multiple exits can supply separate reborrows of the same
+          // generation. They share the parent's return at the call.
+          let tied = |id| argument.reborrows.get(&id).is_some_and(|other|
+            other.holder.local == origin.holder.local && other.holder.projection == origin.holder.projection
+              && other.parents.contains(&parent));
+          let exact = origin.definite_parent == Some(parent)
+            && argument.reborrows.iter().filter(|(&id, _)| tied(id)).all(|(_, other)|
+              other.definite_parent == Some(parent));
+          let selected = if operands.iter().any(|(_, _, other, loan)| tied(loan.loan) && other.brk != alt.brk) {
+            format!(" on paths where {holder_name} supplied the argument")
+          } else {
+            break_alt_if_suffix(alt)
+          };
           let lender = styled_name_html(to.name());
           let mut title = if exact {
             format!("{holder_name}'s {kind} borrow of {lender} ends when {func} returns{selected}.")
           } else {
             format!("If {holder_name} held this {kind} borrow and supplied the argument, the borrow ends when {func} returns and no longer restricts access to the borrowed place.")
           };
-          let others = || sources.iter().copied().filter(|&id| id != reborrow.loan);
+          let mut others = sources.iter().copied().filter(|&id| !tied(id)).peekable();
           // Account for unnamed alternatives too, such as a direct borrow
           // of an owner. Every alternate source needs a proved bypass.
-          let has_bypass = |id| facts.loans.iter().find(|l| l.loan == id).is_some_and(|other| {
-            other.issuance_path.iter().any(|edge| reborrow.issuance_path.iter().any(|chosen|
-              chosen.switch == edge.switch && chosen.successor != edge.successor)
-              && ends(parent).any(|e| e.fact.occurrence.at == edge.switch
-                && e.fact.occurrence.successor == Some(edge.successor.start_location())
-                && e.fact.exact_end_places.iter().any(|p| p.local == holder.index() && p.projection.is_empty())))
-          });
-          if exact && others().all(has_bypass) {
-            let other_alt = (sources.len() == 2).then(|| {
-              operands.iter().find(|(_, _, _, other)| other.loan != reborrow.loan && sources.contains(&other.loan))
-                .map(|(_, _, alt, _)| *alt)
-            }).flatten();
-            if let Some(other_alt) = other_alt.filter(|other| other.brk != alt.brk) {
-              title.push_str(&format!(" The borrow has already ended{}.", break_alt_if_suffix(other_alt)));
-            } else {
-              title.push_str(" This borrow has already ended on paths that pass a different reference.");
+          let has_bypass = |id| ends(parent).any(|end|
+            joined_argument_bypass(facts, argument, id, parent, &origin.holder, end.fact));
+          if let Some(first) = others.next().filter(|&id| exact && has_bypass(id)) {
+            let single = others.peek().is_none();
+            if others.all(has_bypass) {
+              let other_alt = single.then(|| operands.iter().find(|(_, _, _, other)| other.loan == first)
+                .map(|(_, _, alt, _)| *alt)).flatten();
+              if let Some(other_alt) = other_alt.filter(|other| operands.iter().all(|(_, _, alt, source)|
+                !tied(source.loan) || other.brk != alt.brk)) {
+                title.push_str(&format!(" The borrow has already ended{}.", break_alt_if_suffix(other_alt)));
+              } else {
+                title.push_str(" This borrow has already ended on paths that pass a different reference.");
+              }
             }
           }
           if exact {
@@ -301,7 +335,8 @@ impl ExprVisitor<'_, '_> {
         return None;
       }
       holders.insert(local);
-      boundaries.insert((end.occurrence.at, end.occurrence.successor?));
+      end.occurrence.successor?;
+      boundaries.insert(end.occurrence);
       let name = styled_name_html(&holder.name);
       let test = styled_name_html(&snippet(body.source_info(entry.switch).span)?);
       let term = body[end.location.block].terminator();
@@ -344,6 +379,7 @@ impl ExprVisitor<'_, '_> {
     }
     (boundaries.len() > 1).then(|| ForkCases {
       text: cases.join(". "),
+      ends: boundaries,
       calls,
       common_holder: (holders.len() == 1).then(|| *holders.first().unwrap()),
     })

@@ -41,3 +41,21 @@ fn inside_arm(run: bool, first: bool) {
         std::hint::black_box((&*ra, &*rb));
     }
 }
+
+fn tied(run: bool, first: bool, second: bool) {
+    let mut a = String::from("a");
+    let mut b = String::from("b");
+    let ra = &mut a;
+    let rb = &mut b;
+    if run {
+        take(loop {
+            if first { break ra; }
+            if second { break ra; }
+            break rb;
+        });
+    } else {
+        std::hint::black_box((&*ra, &*rb));
+    }
+    a.clear();
+    b.clear();
+}

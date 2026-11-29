@@ -2540,6 +2540,8 @@ pub struct RowLayout {
     pub(crate) reassigned_receivers: BTreeSet<usize>,
     arm_points: BTreeMap<usize, Point>,
     pub(crate) arm_end_occurrences: BTreeMap<usize, crate::facts::Occurrence>,
+    /// Write notes whose earlier release is already drawn on the proven edge.
+    pub(crate) fork_write_notes: BTreeSet<usize>,
     /// An end that precedes all tests of this drawn fork.
     pub(crate) end_before_fork: BTreeMap<usize, usize>,
     pub(crate) fork_arrow_titles: BTreeMap<usize, String>,
@@ -2634,6 +2636,7 @@ impl RowLayout {
         self.uncertain_store_ends.append(&mut other.uncertain_store_ends);
         self.available_after_store_end.append(&mut other.available_after_store_end);
         self.arm_points.append(&mut other.arm_points);
+        self.fork_write_notes.append(&mut other.fork_write_notes);
         self.holder_end_mutability.append(&mut other.holder_end_mutability);
         self.end_before_fork.append(&mut other.end_before_fork);
         self.segment_points.append(&mut other.segment_points);
@@ -2910,6 +2913,7 @@ mod tests {
                 display_location: Location::START,
                 caller_slot: None,
                 transfer_paths: Vec::new(),
+                holder_transfers: Default::default(),
                 end_places: Vec::new(),
                 exact_end_places: Vec::new(),
                 wording_end_places: Vec::new(),

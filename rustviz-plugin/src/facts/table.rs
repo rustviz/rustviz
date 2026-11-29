@@ -1250,7 +1250,7 @@ mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], holder_transfers: Default::default(), col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -1264,9 +1264,11 @@ mod tests {
             scope_ends: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
-            joined_argument_loans: Default::default(),
-            exact_reborrow_parents: Default::default(),
+            joined_arguments: Default::default(),
+            retained_field_ends: Default::default(),
+            call_result_ends: Default::default(),
             usable_after_release: Default::default(),
+            shared_after_release: Default::default(),
             segment_points: Default::default(),
             residual_drops: Vec::new(),
             skipped_residuals: BTreeSet::new(),
@@ -1291,6 +1293,7 @@ mod tests {
             inline_holder_ends: vec![],
             definite_hold_origins: Default::default(),
             definite_reborrow_sources: Default::default(),
+            reborrow_parents: Default::default(),
             column_places: Default::default(),
             evaluated_spans: Vec::new(),
             implicit_mut_reborrows: Default::default(),

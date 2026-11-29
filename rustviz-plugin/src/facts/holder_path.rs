@@ -3,7 +3,7 @@
 //! same Polonius loan. In particular, do not search for a previously live
 //! binding once an unrelated call, overwrite or storage boundary is reached.
 
-use super::schema::{EndPlace, HolderStep};
+use super::schema::{EndPlace, HolderDefinition, HolderStep, TransientPlace};
 use rustc_middle::mir::{
     AggregateKind, Body, Location, Operand, Place, PlaceElem, ProjectionElem, Rvalue, StatementKind, TerminatorKind,
 };
@@ -30,6 +30,42 @@ pub(super) struct Trace {
 }
 
 impl<'tcx> HolderPath<'_, 'tcx> {
+    /// An inserted reborrow can hide a moved payload's parent loan from
+    /// the direct holders. Name the binding only if the reaching graph
+    /// connects that payload definition to the actual call operand.
+    pub fn reborrowed_payload(
+        &self,
+        operand: Place<'tcx>,
+        edges: &BTreeSet<[HolderDefinition; 2]>,
+    ) -> Option<Place<'tcx>> {
+        let assigned = |definition: &HolderDefinition| {
+            let at = definition.store?.at;
+            let StatementKind::Assign(pair) = &self.body[at.block].statements.get(at.statement_index)?.kind else {
+                return None;
+            };
+            Some(&**pair)
+        };
+        let argument = TransientPlace::new(self.tcx, operand);
+        let mut origins = edges.iter().filter(|[_, to]| to.place == argument).map(|[binding, to]| {
+            let (dest, Rvalue::Ref(_, _, pointee)) = assigned(to)? else { return None };
+            if *dest != operand || pointee.projection.as_slice() != [ProjectionElem::Deref]
+                || !binding.place.projection.is_empty() || binding.place.local != pointee.local
+            {
+                return None;
+            }
+            let (bound, Rvalue::Use(Operand::Move(payload))) = assigned(binding)? else { return None };
+            if bound.as_local() != Some(pointee.local)
+                || !payload.projection.iter().any(|step| matches!(step, ProjectionElem::Downcast(..)))
+                || !edges.iter().any(|[from, to]| to == binding && from.place == TransientPlace::new(self.tcx, *payload))
+            {
+                return None;
+            }
+            Some(*bound)
+        });
+        let binding = origins.next()??;
+        origins.all(|other| other == Some(binding)).then_some(binding)
+    }
+
     pub(super) fn direct_source(
         &self,
         value: &Rvalue<'tcx>,
