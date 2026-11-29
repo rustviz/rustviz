@@ -25398,7 +25398,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "e's value is being shared by one or more variables. r holds a shared borrow",
             "the value r points to is immutably borrowed by look",
         ],
-        must_not_contain: &["This segment is for the else branch. The underlined code is not part of that branch."],
+        // The outer implicit else can skip that code. Check the nested
+        // operand's own segment in else_if_arm_starts_on_its_condition_row.
+        must_not_contain: &[],
     },
     TooltipExpect {
         name: "one_line_join_below_1392",
@@ -43436,8 +43438,12 @@ fn else_if_arm_starts_on_its_condition_row() {
             let id = format!("{v}@L{line}:branch_line:partial_privilege");
             assert!(tl.contains(&format!("data-rv-id=\"{id}\"")), "no {id}");
             assert!(!tl.contains(&format!("data-rv-id=\"{id}_gray\"")), "{id}_gray beside the arm's own condition");
+            check_review_tip(&tl, &id, &[], &["The underlined code is not part of that branch"]);
         }
     }
+    // The implicit outer else skips the entire condition operand.
+    check_review_tip(&tl, "e@L39-42:branch_line:partial_privilege_gray",
+        &["This segment is for the else branch. The underlined code is not part of that branch"], &[]);
 }
 
 /// #1375: a diverging arm's stop bar ("This branch stops here") was
@@ -48340,6 +48346,52 @@ fn joined_call_keeps_release_text_on_the_return_edge_1884() {
 }
 
 #[test]
+fn joined_call_groups_exits_that_reborrow_the_same_generation_1884() {
+    let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
+    // Rustc gives the two `break ra` operands separate reborrows. Both
+    // keep the same loan of a to the call return. Only `break rb` bypasses it.
+    check_review_tip(&svg, "ra>a@L55:arrow:mutable_die",
+        &["ends when take returns, if the loop ended with break ra",
+            "The borrow has already ended, if the loop ended with break rb",
+            "Ending the borrow doesn't move the resource"],
+        &["The borrow has already ended, if the loop ended with break ra"]);
+}
+
+#[test]
+fn joined_payload_releases_keep_separate_transfer_histories_1884() {
+    let fixture = run_with_local_backend("cond_holder_local_ref_1475");
+    let body = fact_body(fixture.facts().unwrap(), "main");
+    let row = body["rows"].as_array().unwrap().iter().find(|row| row["line"] == 18).unwrap();
+    let end = |lender| row["facts"].as_array().unwrap().iter().find(|event|
+        event["ev"] == "BorrowEnd" && event["lender"] == lender).unwrap();
+    // NLL MIR constructs y1's payload on two separate blocks and moves
+    // the selected payload into x. Both loans end at the push return.
+    for (lender, store, other_store) in [("s1", [4, 6], [5, 6]), ("s2", [5, 6], [4, 6])] {
+        let boundary = end(lender);
+        assert_eq!(boundary["occurrence"], serde_json::json!({"at": [8, 5], "successor": [9, 0]}));
+        let graph = boundary["holder_transfers"].as_array().expect("the joined field lost its reaching definitions");
+        assert!(graph.iter().any(|edge|
+            edge[0]["store"]["at"] == serde_json::json!(store)
+                && edge[0]["projection"] == serde_json::json!([{"downcast": 1}, {"field": 0}])
+                && edge[1]["store"]["at"] == serde_json::json!([8, 1])), "{lender}: {graph:?}");
+        assert!(!graph.iter().any(|edge| edge.as_array().unwrap().iter().any(|slot|
+            slot["store"]["at"] == serde_json::json!(other_store))), "{lender}: {graph:?}");
+    }
+
+    let fixture = run_with_local_backend("diverging_field_holder_1884");
+    let body = fact_body(fixture.facts().unwrap(), "use_field");
+    let end = row_facts(body, 16).into_iter().find(|event|
+        event["ev"] == "BorrowEnd" && event["lender"] == "s" && event["why"] == "non-returning call").unwrap();
+    // MIR moves w to moved as a whole. The release retains that edge
+    // for the same projected field, before stop can enter cleanup.
+    let graph = end["holder_transfers"].as_array().expect("the exit lost its reaching definitions");
+    assert!(graph.iter().any(|edge| edge[0]["local"] == 4 && edge[1]["local"] == 10
+        && edge[1]["store"]["at"] == serde_json::json!([2, 1])
+        && edge[0]["projection"] == serde_json::json!([{"field": 0}]) && edge[1]["projection"] == edge[0]["projection"]),
+        "{graph:?}");
+}
+
+#[test]
 fn write_before_repoint_keeps_the_explanation_after_the_release_1884() {
     let svg = run_with_local_backend("edition2024/nested_write_before_repoint_1884").timeline_panel_string();
     // The inner if successor skips the last use of the old reference.
@@ -48353,6 +48405,20 @@ fn write_before_repoint_keeps_the_explanation_after_the_release_1884() {
             "s stays borrowed only on paths that skip line 12"],
         &["r was given a new reference"]);
     let dot = tooltip_of_id(&svg, "s@L11:dot:").unwrap();
+    assert!(dot.find("no longer immutably borrowed").unwrap() < dot.find("is mutably borrowed by push").unwrap(), "{dot}");
+}
+
+#[test]
+fn write_before_repoint_after_converging_paths_keeps_its_explanation_1884() {
+    let svg = run_with_local_backend("edition2024/nested_write_before_repoint_1884").timeline_panel_string();
+    // The write bypasses the old reference's final read. Both normal
+    // successors of the later test reach the same replacement store.
+    check_review_tip(&svg, "s@L27:dot:",
+        &["s's resource is no longer immutably borrowed", "s is passed to push by mutable reference",
+            "r is given a new reference on line 33 before it is used again",
+            "s stays borrowed only on paths that skip line 33"],
+        &["r was given a new reference"]);
+    let dot = tooltip_of_id(&svg, "s@L27:dot:").unwrap();
     assert!(dot.find("no longer immutably borrowed").unwrap() < dot.find("is mutably borrowed by push").unwrap(), "{dot}");
 }
 

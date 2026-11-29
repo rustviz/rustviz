@@ -10,7 +10,7 @@ use super::schema::Occurrence;
 use rustc_abi::FieldIdx;
 use rustc_middle::mir::{AggregateKind, Body, Location, Place, ProjectionElem, Rvalue, StatementKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// The installed value and the occurrence that installed it. Two writes
 /// of the same reference have different occurrences.
@@ -36,6 +36,38 @@ pub(super) struct Origins<'tcx> {
     /// A call can carry loans through its result as far as borrowck is
     /// concerned. Its signature alone does not prove its returned value.
     pub calls: Vec<(Location, Place<'tcx>)>,
+}
+
+type Definition<'tcx> = (Place<'tcx>, Option<Occurrence>, Path);
+
+/// The graph is walked forward from an issuance. Joining the histories of
+/// two definitions of the same slot does not join their issuing loans.
+#[derive(Default)]
+struct TransferHistory<'tcx> {
+    issues: BTreeMap<usize, Vec<Definition<'tcx>>>,
+    users: HashMap<Definition<'tcx>, Vec<Definition<'tcx>>>,
+}
+
+impl<'tcx> TransferHistory<'tcx> {
+    fn edges(&self, loan: usize) -> Vec<[(Place<'tcx>, Option<Occurrence>); 2]> {
+        let mut edges = Vec::new();
+        let mut seen = HashSet::new();
+        let mut work = self.issues.get(&loan).cloned().unwrap_or_default();
+        while let Some(from) = work.pop() {
+            if !seen.insert(from) { continue; }
+            for &to in self.users.get(&from).into_iter().flatten() {
+                edges.push([(from.0, from.1), (to.0, to.1)]);
+                work.push(to);
+            }
+        }
+        edges
+    }
+
+    fn link(&mut self, from: Definition<'tcx>, to: Option<Definition<'tcx>>) {
+        if let Some(to) = to {
+            self.users.entry(from).or_default().push(to);
+        }
+    }
 }
 
 /// An inserted reborrow can preserve a restriction. When it is lowered
@@ -179,28 +211,46 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
     /// each reaching value through copies/moves, including operands of
     /// whole-aggregate stores. Stop at calls and indirect writes.
     pub fn before(&self, at: Location, place: Place<'tcx>) -> Origins<'tcx> {
-        self.resolve(vec![(at, place, None, Path::Value)])
+        self.resolve([(at, place, None, Path::Value)], None)
+    }
+
+    pub fn transfer_edges(&self, at: Location, place: Place<'tcx>, loan: usize) -> Vec<[(Place<'tcx>, Option<Occurrence>); 2]> {
+        let mut history = TransferHistory::default();
+        self.resolve([(at, place, None, Path::Value)], Some(&mut history));
+        history.edges(loan)
     }
 
     pub fn installed(&self, at: Location, place: Place<'tcx>) -> Origins<'tcx> {
-        self.resolve(vec![(at, place, Some(Occurrence { at, exit: None, successor: None }), Path::Value)])
+        self.resolve([(at, place, Some(Occurrence { at, exit: None, successor: None }), Path::Value)], None)
     }
 
     pub fn reaching(&self, sites: &[Occurrence], place: Place<'tcx>) -> Origins<'tcx> {
-        self.resolve(sites.iter().map(|&site| (site.at, place, Some(site), Path::Value)).collect())
+        self.resolve(sites.iter().map(|&site| (site.at, place, Some(site), Path::Value)), None)
     }
 
-    fn resolve(&self, mut work: Vec<(Location, Place<'tcx>, Option<Occurrence>, Path)>) -> Origins<'tcx> {
+    fn resolve(
+        &self,
+        roots: impl IntoIterator<Item = (Location, Place<'tcx>, Option<Occurrence>, Path)>,
+        mut history: Option<&mut TransferHistory<'tcx>>,
+    ) -> Origins<'tcx> {
         let IncomingStores { tcx, body, .. } = *self.stores;
         let mut out = Origins::default();
         let mut seen = HashSet::new();
-        while let Some((at, slot, site, path)) = work.pop() {
+        let mut work: Vec<_> = roots.into_iter().map(|state| (state, None)).collect();
+        while let Some(((at, slot, site, path), consumer)) = work.pop() {
             let value_path = path == Path::Value;
             let Some(slot) = self.stores.slot_before(at, slot) else {
                 out.unknown |= value_path;
                 continue;
             };
-            if !seen.insert((at, slot, site, path)) {
+            let definition = (slot, site, path);
+            if let Some(h) = history.as_deref_mut().filter(|_| site.is_some()) {
+                h.link(definition, consumer);
+            }
+            // At an unresolved read, each consumer needs its own edge to
+            // the reaching definitions. A resolved store is expanded once.
+            let read_user = if site.is_none() { consumer } else { None };
+            if !seen.insert((at, definition, read_user)) {
                 continue;
             }
             let Some(site) = site else {
@@ -210,17 +260,22 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
                 if incoming.argument {
                     if let Some(id) = self.issue(None, slot) {
                         out.record(id, path);
+                        if let Some(h) = history.as_deref_mut() {
+                            h.issues.entry(id).or_default().push(definition);
+                            h.link(definition, consumer);
+                        }
                     } else {
                         out.unknown |= value_path;
                     }
                 }
-                work.extend(incoming.sites.into_iter().map(|site| (site.at, slot, Some(site), path)));
+                work.extend(incoming.sites.into_iter().map(|site| ((site.at, slot, Some(site), path), consumer)));
                 continue;
             };
+            let user = history.is_some().then_some(definition);
             if let Some(next) = site.successor {
                 if let Some(source) = self.stores.swap_source(at, slot) {
                     out.through_swap = true;
-                    work.push((at, source, None, path));
+                    work.push(((at, source, None, path), user));
                     continue;
                 }
                 if !value_path {
@@ -261,16 +316,19 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
             };
             if let Some(id) = self.issue(Some(at), slot) {
                 out.record(id, path);
-                if id >= self.tracked {
-                    work.extend(reborrow.map(|(p, _)| (at, p, None, retained(p))));
+                if let Some(h) = history.as_deref_mut() {
+                    h.issues.entry(id).or_default().push(definition);
+                }
+                if id >= self.tracked || history.is_some() {
+                    work.extend(reborrow.map(|(p, _)| ((at, p, None, retained(p)), user)));
                 }
             } else if let Some((p, whole)) = reborrow {
                 // Borrowck can omit a reborrow of the whole pointee of a
                 // staged reference. A projection can only retain its loan.
                 out.unpictured |= value_path && !whole;
-                work.push((at, p, None, if whole { path } else { retained(p) }));
+                work.push(((at, p, None, if whole { path } else { retained(p) }), user));
             } else if let Some(src) = self.paths.direct_source(value, suffix) {
-                work.push((at, src, None, path));
+                work.push(((at, src, None, path), user));
             } else {
                 if matches!(value, Rvalue::Ref(..)) && suffix.is_empty() {
                     out.unpictured |= value_path;

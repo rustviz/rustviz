@@ -134,6 +134,45 @@ fn check_body(
 const REVIEW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/normal_ends_review_1884.rs");
 
 #[test]
+fn write_before_a_converging_replacement_has_a_compiler_proof() {
+  check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/nested_write_before_repoint_1884.rs"),
+    "converging", |visitor, facts| {
+      // In NLL MIR the mutable receiver is evaluated on this statement.
+      // The following call and both sides of the next test reach one store.
+      let body = &visitor.bwf.body;
+      let block = rustc_middle::mir::BasicBlock::from_usize(3);
+      let span = body.source_info(body.terminator_loc(block)).span;
+      let owner = facts.bindings.columns["s"][0];
+      let proof = visitor.dead_loan_at_write(owner, span, 27).unwrap();
+      assert_eq!(proof.location, Location { block, statement_index: 2 });
+      assert_eq!(proof.repoint, Some((33, false)));
+      assert!(proof.proved_explanation);
+    });
+}
+
+#[test]
+fn nested_condition_call_and_its_two_bypasses_keep_distinct_edges() {
+  check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/else_if_condition_row_1380.rs"), "in_arm", |visitor, facts| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), Some(&visitor.end_loans), &mut slots);
+    // The NLL MIR releases r on the false edge of c, on the true
+    // edge of a, and on the normal return from look before its test.
+    for (bb, instruction, successor, arms) in [(0, 9, 9, &[1][..]), (1, 2, 2, &[0, 0][..]), (3, 3, 4, &[0, 1][..])] {
+      let edge = facts.rows.iter().flat_map(|row| &row.facts).find(|ev| {
+        matches!(&ev.fact, Fact::BorrowEnd { lender, holder, .. } if lender == "e" && holder == "r")
+          && ev.occurrence.at.block.index() == bb && ev.occurrence.at.statement_index == instruction
+          && ev.occurrence.successor.is_some_and(|to| to.block.index() == successor)
+      }).unwrap();
+      let mut releases = slots.iter().filter(|(_, event, _)| visitor.drawn_references.ends.get(&event.get_id())
+        .is_some_and(|ends| ends.iter().any(|end| std::ptr::eq(end.fact, edge))));
+      let (_, _, path) = releases.next().expect("the compiler edge needs a release in its branch");
+      assert!(releases.next().is_none());
+      assert!(path.iter().map(|(_, arm)| arm).eq(arms));
+    }
+  });
+}
+
+#[test]
 fn joined_argument_releases_are_bound_to_the_call_return_1884() {
   check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/joined_call_histories_1884.rs"), "inside_arm", |visitor, facts| {
     let mut slots = Vec::new();

@@ -1727,7 +1727,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], holder_transfers: BTreeSet::new(), col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -4286,6 +4286,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut transfers = BTreeSet::new();
         let mut exact = BTreeSet::new();
         let mut retained = BTreeSet::new();
+        let mut history = BTreeSet::new();
         if let Some(t) = table {
             let issued = if bi.index() < base {
                 bwf.borrow_set.location_map().get_index(bi.index()).map(|(at, _)| *at)
@@ -4309,6 +4310,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     .then_some(EndPlace::new(tcx, p, name))
             };
             let carries = |p, at| held_by_place(p, t.start_index(at)).contains(&bi.index());
+            let mut record_definitions = |at, place| {
+                let mut slots = Vec::new();
+                direct_holders::reference_slots(tcx, body, place, &array_offsets, &mut slots);
+                for slot in slots.into_iter().filter(|&slot| carries(slot, at)) {
+                    history.extend(direct.transfer_edges(at, slot, bi.index()).into_iter().map(|edge| edge.map(|(slot, store)|
+                        super::schema::HolderDefinition { place: super::schema::TransientPlace::new(tcx, slot), store })));
+                }
+            };
             let mut record = |trace: super::holder_path::Trace| {
                 let mut path = trace.steps;
                 if let Some(last) = path.first().filter(|_| trace.exact) { exact.insert(last.place.clone()); }
@@ -4329,14 +4338,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if !start && (!mid || loc.statement_index == body[loc.block].statements.len()) { continue; }
                 let before = if start { loc } else { loc.successor_within_block() };
                 record(source_slots.trace(before, place, issued, &named, &carries));
+                record_definitions(before, place);
             }
             if let Some((read, input)) = tested {
-                if carries(input, read) { record(source_slots.trace(read, input, issued, &named, &carries)); }
+                if carries(input, read) {
+                    record(source_slots.trace(read, input, issued, &named, &carries));
+                    record_definitions(read, input);
+                }
             }
             // Calls consume argument temporaries. Follow the value actually
             // passed there, even if its last named holder is no longer live.
             for arg in source_slots.call_args(loc).filter(|p| only.is_none() && carries(*p, loc)) {
                 record(source_slots.trace(loc, arg, issued, &named, &carries));
+                record_definitions(loc, arg);
             }
             // The loop binding represents its hidden iterator in the drawing.
             // It can stand for that iterator on an exit only if its value
@@ -4352,7 +4366,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
-        (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot, exact.into_iter().collect(), retained)
+        (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot, exact.into_iter().collect(), retained, history)
     };
     // Direct holders and projected origins are now known. Resolve each
     // edge at its MIR location, including call argument temporaries.
@@ -4406,7 +4420,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
-        let (mut places, paths, caller_slot, exact, retained) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
+        let (mut places, paths, caller_slot, exact, retained, history) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
+        ev.holder_transfers = history;
         if places.is_empty() && unused.contains(loan) {
             if let Some(param) = untracked[*loan - base].param {
                 places.push(EndPlace::new(tcx, Place::from(param), cx.names.locals[&param].clone()));
@@ -4674,7 +4689,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let to_col = cx.rows.col.get(&s).copied().unwrap_or(0);
                         let mut f = cx.ev(loc, Fact::HoldEnd { loan: l.loan, holder: h.clone(), to_line, to_col });
                         f.1.occurrence.successor = Some(s);
-                        let (_, paths, ..) = end_provenance(&mut flow, loc, bi, l, Some(hp));
+                        let (_, paths, _, _, _, history) = end_provenance(&mut flow, loc, bi, l, Some(hp));
+                        f.1.holder_transfers = history;
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
                         if executable.contains(&s) {
                             if let Some((storage, path)) = iterator {
@@ -8927,7 +8943,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     if held_by_place(storage, t.start_index(to)).contains(&loan) {
                         binding.handoffs.push(IteratorHandoff {
                             loan, occurrence: e.occurrence, row,
-                            next_on_all_paths: super::iterators::proceeds_to_next(body, to, it.next),
+                            next_on_all_paths: super::rows::all_normal_paths_reach(body, to.block, it.next.block),
                         });
                         binding.consumed = Some(at);
                     }

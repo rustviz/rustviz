@@ -2595,6 +2595,7 @@ mod tests {
                 display_location: Location::START,
                 caller_slot: None,
                 transfer_paths: Vec::new(),
+                holder_transfers: Default::default(),
                 end_places: Vec::new(),
                 exact_end_places: Vec::new(),
                 wording_end_places: Vec::new(),

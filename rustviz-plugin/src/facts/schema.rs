@@ -1688,6 +1688,17 @@ pub struct HolderStep {
     pub assigned_at: Option<(usize, usize)>,
 }
 
+/// A definition of a reference slot. The projection identifies the field
+/// even when several fields share a region or a displayed column.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HolderDefinition {
+    #[serde(flatten)]
+    pub place: TransientPlace,
+    /// Missing for a reference supplied by the caller.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<Occurrence>,
+}
+
 /// A fact with its position on the row.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct Ev {
@@ -1749,6 +1760,10 @@ pub struct Ev {
     /// Locals are MIR local indices in this body. A path may stop at a merge.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub transfer_paths: Vec<Vec<HolderStep>>,
+    /// Reaching definition edges for this event's loan. Separate incoming
+    /// generations are traced even when the last definition is shared.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub holder_transfers: BTreeSet<[HolderDefinition; 2]>,
     /// Source column (1-based) where the MIR location's span starts.
     pub col: usize,
     /// The innermost arm of this event's row. For an early-exit drop,
@@ -1780,7 +1795,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
-            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
+            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], holder_transfers: Default::default(),
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },
         };

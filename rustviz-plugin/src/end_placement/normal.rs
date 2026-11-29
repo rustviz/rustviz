@@ -56,6 +56,48 @@ fn write_through(body: &rustc_middle::mir::Body<'_>, at: Location, holder: Local
 }
 
 impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
+  /// An omitted else still needs a leg if it bypasses a condition call
+  /// in an already drawn nested fork. The call's return and the bypass
+  /// are different releases even when the outer body only reads.
+  pub(crate) fn nested_condition_end_needs_bypass(&self, branch: rustc_hir::HirId, events: &super::Events) -> bool {
+    let Some(facts) = self.body_facts else { return false };
+    if facts.dead_arms.get(&branch).is_some_and(|arms| !arms.is_empty()) { return false; }
+    let body = &self.bwf.body;
+    let mut work = vec![events];
+    let mut tests = BTreeSet::new();
+    while let Some(events) = work.pop() {
+      for (_, event) in events {
+        let ExternalEvent::Branch { branches, branch_type: BranchType::If(..), .. } = event else { continue };
+        if let Some(source) = branches.first().and_then(|arm| arm.source) {
+          tests.extend(facts.tests_of(source.branch));
+        }
+        work.extend(branches.iter().map(|arm| &arm.e_data));
+      }
+    }
+    if tests.is_empty() { return false; }
+    let ends = facts.rows.iter().flat_map(|row| &row.facts);
+    ends.clone().any(|end| {
+      let Fact::BorrowEnd { loan, .. } = end.fact else { return false };
+      let bypass = crate::facts::SourceArm { branch, index: 1 };
+      let [holder] = end.exact_end_places.as_slice() else { return false };
+      let Some((_, borrow)) = self.bwf.borrow_set.location_map().get_index(loan) else { return false };
+      end.drop_route == DropRoute::Normal && holder.projection.is_empty()
+        && borrow.borrowed_place().as_local().is_some() && borrow.kind() == rustc_middle::mir::BorrowKind::Shared
+        && facts.entered(end.location, end.occurrence.successor) == Some(bypass)
+        && crate::facts::real_successor_blocks(body, end.location.block).into_iter().any(|taken| {
+          let taken = taken.start_location();
+          Some(taken) != end.occurrence.successor && ends.clone().any(|returned| {
+            matches!(returned.fact, Fact::BorrowEnd { loan: other, .. } if other == loan)
+              && returned.drop_route == DropRoute::Normal
+              && matches!(returned.exact_end_places.as_slice(), [slot]
+                if slot.local == holder.local && slot.projection == holder.projection)
+              && call_return(body, returned) && returned.occurrence.successor.is_some_and(|at| tests.contains(&at))
+              && crate::event_order::edge_dominates_use(&body.basic_blocks, end.location, taken, returned.location)
+          })
+        })
+    })
+  }
+
   /// An otherwise empty labeled exit needs a drawn leg when its switch
   /// releases a local loan that stays live into a call on the other leg.
   pub(crate) fn labeled_break_end_needs_arm(&self, arm: crate::facts::SourceArm) -> bool {

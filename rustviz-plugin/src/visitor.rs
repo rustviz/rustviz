@@ -8042,6 +8042,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let takes_temp = scrutinee_temps.iter().any(|t| t.is_split_scrutinee_temporary() && takes_from(&body_ev, t));
         let drawn_as_branch = !always_matches
           && (events_move_out_of_outer(&body_ev, &if_scope) || exit_branch || releases_at_labeled_break
+            || self.nested_condition_end_needs_bypass(expr.hir_id, &body_ev)
             || takes_temp
             || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
             || (self.expr_diverges(if_expr) && {

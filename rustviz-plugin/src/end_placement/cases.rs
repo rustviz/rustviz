@@ -187,36 +187,50 @@ impl ExprVisitor<'_, '_> {
           });
           let Some((id, from, to, boundary)) = slots.next() else { continue };
           if slots.next().is_some() { continue; }
-          let selected = break_alt_if_suffix(alt);
           let func = styled_name_html(&func.name());
           let holder_name = styled_name_html(from.name());
           let what = if to.drops_nothing() { "value" } else { "resource" };
-          let exact = origin.definite_parent == Some(parent);
+          // Multiple exits can supply separate reborrows of the same
+          // generation. They share the parent's return at the call.
+          let tied = |id| argument.reborrows.get(&id).is_some_and(|other|
+            other.holder.local == origin.holder.local && other.holder.projection == origin.holder.projection
+              && other.parents.contains(&parent));
+          let exact = origin.definite_parent == Some(parent)
+            && argument.reborrows.iter().filter(|(&id, _)| tied(id)).all(|(_, other)|
+              other.definite_parent == Some(parent));
+          let selected = if operands.iter().any(|(_, _, other, loan)| tied(loan.loan) && other.brk != alt.brk) {
+            format!(" on paths where {holder_name} supplied the argument")
+          } else {
+            break_alt_if_suffix(alt)
+          };
           let lender = styled_name_html(to.name());
           let mut title = if exact {
             format!("{holder_name}'s {kind} borrow of {lender} ends when {func} returns{selected}.")
           } else {
             format!("If {holder_name} held this {kind} borrow and supplied the argument, the borrow ends when {func} returns and no longer restricts access to the borrowed place.")
           };
-          let others = || sources.iter().copied().filter(|&id| id != reborrow.loan);
+          let mut others = sources.iter().copied().filter(|&id| !tied(id)).peekable();
           // Account for unnamed alternatives too, such as a direct borrow
           // of an owner. Every alternate source needs a proved bypass.
           let has_bypass = |id| facts.loans.iter().find(|l| l.loan == id).is_some_and(|other| {
-            other.issuance_path.iter().any(|edge| reborrow.issuance_path.iter().any(|chosen|
+            let selected = facts.loans.iter().filter(|source| tied(source.loan)).flat_map(|source| &source.issuance_path);
+            other.issuance_path.iter().any(|edge| selected.clone().any(|chosen|
               chosen.switch == edge.switch && chosen.successor != edge.successor)
               && ends(parent).any(|e| e.fact.occurrence.at == edge.switch
                 && e.fact.occurrence.successor == Some(edge.successor.start_location())
                 && e.fact.exact_end_places.contains(&origin.holder)))
           });
-          if exact && others().all(has_bypass) {
-            let other_alt = (sources.len() == 2).then(|| {
-              operands.iter().find(|(_, _, _, other)| other.loan != reborrow.loan && sources.contains(&other.loan))
-                .map(|(_, _, alt, _)| *alt)
-            }).flatten();
-            if let Some(other_alt) = other_alt.filter(|other| other.brk != alt.brk) {
-              title.push_str(&format!(" The borrow has already ended{}.", break_alt_if_suffix(other_alt)));
-            } else {
-              title.push_str(" This borrow has already ended on paths that pass a different reference.");
+          if let Some(first) = others.next().filter(|&id| exact && has_bypass(id)) {
+            let single = others.peek().is_none();
+            if others.all(has_bypass) {
+              let other_alt = single.then(|| operands.iter().find(|(_, _, _, other)| other.loan == first)
+                .map(|(_, _, alt, _)| *alt)).flatten();
+              if let Some(other_alt) = other_alt.filter(|other| operands.iter().all(|(_, _, alt, source)|
+                !tied(source.loan) || other.brk != alt.brk)) {
+                title.push_str(&format!(" The borrow has already ended{}.", break_alt_if_suffix(other_alt)));
+              } else {
+                title.push_str(" This borrow has already ended on paths that pass a different reference.");
+              }
             }
           }
           if exact {
