@@ -47025,11 +47025,12 @@ fn p4_same_row_reference_stores_stop_old_segment_titles() {
     // writing r.left after r takes the third reference on L44.
     check_review_tip(&svg, "r@L43-44:line:revoked_privilege",
         &["mutably borrowed by before through r"], &["middle"]);
-    check_review_tip(&svg, "r@L44:line:full_privilege",
-        &["r holds a mutable reference"], &["borrowed by middle", "borrowed by before"]);
-    let (state, after) = column_line_at(&svg, "r", 45);
-    assert_eq!(state, "full_privilege");
-    assert!(after[0].contains("can read and write the borrowed value"), "{after:?}");
+    for row in [44, 45] {
+        let (state, after) = column_line_at(&svg, "r", row);
+        assert_eq!(state, "full_privilege");
+        assert_review_title(&after[0], &["r holds a mutable reference", "can read and write the borrowed value"],
+            &["borrowed by middle", "borrowed by before"]);
+    }
 }
 
 #[test]
@@ -51352,6 +51353,97 @@ fn issue_1969_loop_iterator_acquisition() {
     check_review_tip(&svg, "(temporary)@L9:dot:acquire",
         &["A temporary holds the iterator that into_iter returns", "The iterator lives through the loop and is dropped when the loop exits"],
         &["statement (or enclosing expression)"]);
+}
+
+#[test]
+fn issue_1966_multiline_condition_forks_at_its_decision() {
+    let svg = run_with_local_backend("rv3_issues/1782_iflet_brace_own_line").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let forks = rv_elements(&svg, "s@L4:dot:branch");
+    let [(_, _, (x, _), (y, _))] = forks.as_slice() else { panic!("{forks:?}") };
+    let fork = (*x, *y);
+    // The first discriminant switch leaves s initialized on both edges.
+    // Only a subsequent switch inside the Some path can move s.
+    assert!(geometry.main_segments("s", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, fork)), "ownership must reach the decision");
+    assert_eq!(geometry.branch_segments("s").filter(|(start, _, _)|
+        common::geometry::near(*start, fork)).count(), 2, "both arms start at the decision");
+}
+
+#[test]
+fn issue_1966_reference_result_leaves_its_arm_store() {
+    let svg = run_with_local_backend("branch_call_ref_if").timeline_panel_string();
+    let marks = rv_elements(&svg, "x@L5:dot:static_borrow");
+    let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The normal return of first_word writes x on this arm, which
+    // then reaches the join with x initialized and available to read.
+    assert!(geometry.branch_segments("x").any(|(start, end, _)| {
+        common::geometry::near(start, (*x, *y)) && end.1 > start.1
+    }), "the arm stroke must leave the result store");
+    assert!(geometry.branch_segments("x").any(|(start, end, _)| {
+        common::geometry::near(end, (*x, *y)) && start.1 < end.1
+    }), "the fork must reach the result store");
+    let tips: Vec<_> = rv_elements(&svg, "x@L5:branch_line:partial_privilege").into_iter()
+        .filter(|(_, _, (left, right), (top, _))| *left <= *x && *x <= *right
+            && common::geometry::near((*x, *top), (*x, *y))).collect();
+    assert!(tips.iter().any(|(_, title, ..)| title.contains("it can read the borrowed value")));
+    assert!(tips.iter().all(|(_, title, ..)| !title.contains("has no value yet")));
+}
+
+#[test]
+fn issue_1966_checked_only_arm_keeps_its_own_stroke() {
+    let svg = run_with_local_backend("basic_if3").timeline_panel_string();
+    let marks = rv_elements(&svg, "x@L10:dot:mutable_lend");
+    let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The constant skips this arm at runtime. The checked false edge
+    // still reaches String::push with x initialized in this arm.
+    assert!(geometry.branch_segments("x").any(|(start, end, _)| {
+        start.0 == end.0 && common::geometry::near(end, (*x, *y)) && start.1 < end.1
+    }), "checked ownership must reach the push");
+    let tips: Vec<_> = rv_elements(&svg, "x@").into_iter()
+        .filter(|(id, _, (left, right), (_, bottom))| id.contains(":branch_line:full_privilege")
+            && *left <= *x && *x <= *right && common::geometry::near((*x, *bottom), (*x, *y))).collect();
+    assert!(tips.iter().any(|(_, title, ..)| title.contains("This path never runs")
+        && title.contains("x is the owner of the resource")));
+    assert!(tips.iter().all(|(_, title, ..)| !title.contains("has no value yet")));
+}
+
+#[test]
+fn issue_1966_shared_reference_join_keeps_read_permission() {
+    let svg = run_with_local_backend("book/c10_06_longest").timeline_panel_string();
+    let marks = drawn_clauses(&svg, "x", "2");
+    let (x, y, _) = marks.iter().find(|(_, _, title)| title.contains("x isn't returned on this path"))
+        .expect("the else arm retains x while it returns y");
+    let (x, y) = (f64::from(*x), f64::from(*y));
+    // The else arm copies y to the return place and leaves x initialized.
+    // Its outgoing stroke still depicts an immutable reference.
+    let connectors: Vec<_> = rv_elements(&svg, "x@L2:branch_line:partial_privilege").into_iter()
+        .filter(|(id, _, (left, right), (top, bottom))| !id.contains('/')
+            && *left <= x && x <= *right && (*top - y).abs() <= 2.0
+            && *bottom > y).collect();
+    assert_eq!(connectors.len(), 1, "{connectors:?}");
+    assert_review_title(&connectors[0].1,
+        &["x holds an immutable reference", "it can read the borrowed value"],
+        &["can read and write", "has no value yet"]);
+}
+
+#[test]
+fn issue_1966_stacked_normal_drop_meets_its_stroke() {
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    let drops = drawn_clauses(&svg, "x2", "10");
+    let (x, y, _) = drops.iter().find(|(_, _, title)| title.contains("Its resource is dropped."))
+        .expect("the pattern binding's drop after the call");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let drop = (f64::from(*x), f64::from(*y));
+    // The successor of Vec::push normally drops the still-owned binding.
+    assert!(geometry.main_segments("x2", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, drop)), "ownership must reach the drop");
 }
 
 #[test]

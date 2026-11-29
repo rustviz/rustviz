@@ -2,7 +2,7 @@ extern crate handlebars;
 use crate::facts::table::{FunctionStart, Init, JoinCell};
 use crate::facts::call_wording::ReferenceArgument;
 use crate::facts::SharedReferenceJoin;
-use crate::svg_generator::data::AltRuntime;
+use crate::svg_generator::data::{display_cell, AltRuntime};
 use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, convert_back, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::OwnerLine;
@@ -1325,8 +1325,7 @@ fn arm_entry_state(parent: &State, active: bool) -> State {
 fn render_branch_dots(
     hash: &u64,
     history: &Vec<(usize, Event)>,
-    event: &Event,
-    line_number: &usize,
+    index: usize,
     is: &ResourceTy,
     branch_history: &Vec<BranchData>,
     ty: &BranchType,
@@ -1339,6 +1338,7 @@ fn render_branch_dots(
     visualization_data: &VisualizationData,
     dots: &mut DotLayer,
 ) {
+        let (line_number, event) = &history[index];
         // Top-of-branch dot on the parent column. Tooltip
         // explains the variable's role ("X is live in a
         // conditional expression"). Anchors the parent
@@ -1379,12 +1379,8 @@ fn render_branch_dots(
                 join.change.test_move_row,
             _ => None,
         };
-        let split_y = |row| {
-            let rise = if collapsed { Some(COLLAPSED_APEX) } else {
-                CollapsedApexes::of(history).raised_splits.get(split_point).copied()
-            };
-            rise.map_or_else(|| get_y_axis_pos(row), |rise| get_y_axis_pos(*split_point) - rise)
-        };
+        let (fork_row, rise) = fork_anchor(history, index);
+        let split_y = get_y_axis_pos(fork_row) - rise;
         // Text waiting from before the conditional goes on the
         // split dot, or else on each arm's first dot.
         let initializer = imaginary_arm.and_then(|arm| arm.initializer_bindings.get(rap.name()));
@@ -1438,7 +1434,7 @@ fn render_branch_dots(
             let b_data = EventDotData {
                 hash: *hash as u64,
                 dot_x: timeline_data.x_val,
-                dot_y: split_y(*line_number),
+                dot_y: split_y,
                 title: fork_title()
             };
             append_dot(b_data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
@@ -1447,7 +1443,7 @@ fn render_branch_dots(
             // stroke ends at the move, while any payload transfers or
             // residual drops on the arms retain their own marks.
             let name = styled_name_html(rap.name());
-            dots.add_event(*hash, timeline_data.x_val, split_y(*split_point), timeline_data,
+            dots.add_event(*hash, timeline_data.x_val, split_y, timeline_data,
                 format!("{name}'s resource is moved while evaluating the conditional, before the arms execute."),
                 false, None, rv_attrs::MOVE, *split_point);
         }
@@ -2643,7 +2639,7 @@ fn render_dot(
                 continue;
             }
             Event::Branch { is, branch_history, ty, split_point, merge_point, .. } => {
-                render_branch_dots(hash, history, event, line_number, is, branch_history, ty,
+                render_branch_dots(hash, history, i, is, branch_history, ty,
                     split_point, merge_point, moved_at_event, held_at_event, moved_in_test,
                     timeline_data, visualization_data, dots);
                 continue;
@@ -10328,17 +10324,15 @@ fn render_branches(
         // move a row out (onto blank rows `render_svg` adds), so the
         // arms form a diamond around those rows instead of crossing
         // into an X (#117).
-        let (split_y, merge_y, column_top_y, column_bot_y) =
+        let (merge_y, column_top_y, column_bot_y) =
             if branch_is_collapsed(*split_point, *merge_point) {
                 (
-                    (get_y_axis_pos(*split_point) - COLLAPSED_APEX) as f64,
                     (get_y_axis_pos(*merge_point) + COLLAPSED_APEX) as f64,
                     get_y_axis_pos(*split_point) as f64,
                     get_y_axis_pos(*merge_point) as f64,
                 )
             } else {
                 (
-                    get_y_axis_pos(*split_point) as f64,
                     get_y_axis_pos(*merge_point) as f64,
                     get_y_axis_pos(*split_point + 1) as f64,
                     get_y_axis_pos(merge_point.saturating_sub(1)) as f64,
@@ -10349,11 +10343,9 @@ fn render_branches(
         // it, the `if` arm with the binding's dot.
         let raised_rise = CollapsedApexes::of(history).raised_splits.get(split_point).copied();
         let raised = raised_rise.is_some();
-        let (split_y, column_top_y) = if let Some(rise) = raised_rise {
-            ((get_y_axis_pos(*split_point) - rise) as f64, get_y_axis_pos(*split_point) as f64)
-        } else {
-            (split_y, column_top_y)
-        };
+        let (fork_row, rise) = fork_anchor(history, k);
+        let split_y = (get_y_axis_pos(fork_row) - rise) as f64;
+        let column_top_y = if raised { get_y_axis_pos(*split_point) as f64 } else { column_top_y };
         // An `else if` (#1294): this join may sit above the merge row,
         // and an arm's leg starts at the join of the one nested in it.
         let merge_y = merge_y - join_rise(visualization_data, hash, history, *split_point, *merge_point) as f64;
@@ -10407,6 +10399,40 @@ fn render_branches(
                 dots.at.get(&(*hash, x as i64, y as i64))
                     .is_some_and(|&i| dots.dots[i].events.contains(&rv_attrs::MOVE))
             };
+            let stopped = rap.is_ref() && branch.e_data.iter().any(|(row, event)| {
+                get_y_axis_pos(*row) as f64 == column_top_y
+                    && visualization_data.row_layout.reference_stops.contains_key(&event.get_id())
+                    && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
+            });
+            let end_state = arm_end_state(visualization_data, rap, ev, i);
+            let ref_store = (raised && seg_drawn(rap, &end_state) && !stopped
+                && !ends_at_move((branch_x, column_top_y)))
+                .then(|| {
+                    let local = rap.ref_local()?;
+                    let function = *visualization_data.fn_source_lines.get(hash)?;
+                    let (row, event) = branch.e_data.iter().enumerate().rev()
+                        .find(|(index, (_, event))| event_dot_y(&branch.e_data, *index) as f64 == column_top_y
+                            && matches!(event, Event::Acquire { .. } | Event::Copy { .. }
+                                | Event::StaticBorrow { .. } | Event::MutableBorrow { .. }))?.1;
+                    let point = *visualization_data.row_layout.direct_receipts.get(&event.get_id())?;
+                    let cell = visualization_data.state_table.segment_point_cell(function, rap.name(), point)?;
+                    (cell.local == Some(local) && cell.init == Init::Own && cell.reference_type.is_some())
+                        .then_some((*row, cell))
+                }).flatten();
+            // The entry into an arm can precede the first reference store
+            // at the tip of the raised fork. Keep that entry connected to
+            // the store when the compiler knows this slot is unassigned.
+            if let Some((_, store)) = ref_store.filter(|_| matches!(leading_state, State::OutOfScope)) {
+                let entry = visualization_data.fn_source_lines.get(hash).copied().zip(branch.source)
+                    .and_then(|(function, arm)| visualization_data.state_table.arm_boundary_cell(
+                        function, rap.name(), arm, false));
+                if entry.is_some_and(|cell| cell.local == store.local && cell.init == Init::Unassigned)
+                    && dots.at.get(&(*hash, timeline_data.x_val, split_y as i64))
+                        .is_some_and(|&i| dots.dots[i].events.contains(&rv_attrs::event_name(ev)))
+                {
+                    leading_state = State::FullPrivilege { s: LineState::Uninit };
+                }
+            }
             let explain_boundary = |seg: &mut BranchSeg, joining| {
                 let compact_owner_join = joining && !rap.is_ref() && !rap.is_closure()
                     && matches!(seg.state, State::FullPrivilege { s: LineState::Gray })
@@ -10422,7 +10448,7 @@ fn render_branches(
                         }
                     }
                 }
-                let gray_join = joining && rap.is_mutref() && matches!(seg.state, State::FullPrivilege { s: LineState::Gray }
+                let gray_join = joining && rap.is_ref() && matches!(seg.state, State::FullPrivilege { s: LineState::Gray }
                     | State::PartialPrivilege { s: LineState::Gray });
                 if rap.is_ref() && (!state_is_dashed(&seg.state) || gray_join) {
                     let cell = visualization_data.fn_source_lines.get(rap.hash()).zip(branch.source)
@@ -10432,7 +10458,19 @@ fn render_branches(
                     if let Some(cell) = cell {
                         let layout = convert_back(&seg.state);
                         let (state, title) = reference_segment(&layout, rap, visualization_data, Some(cell));
-                        if !gray_join || matches!(state, State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }) {
+                        let restricted = matches!(state, State::RevokedPrivilege { .. })
+                            || rap.is_mutref() && matches!(state, State::PartialPrivilege { .. });
+                        if gray_join && !restricted
+                            && matches!(cell.init, Init::Own) && cell.local == rap.ref_local() && cell.local.is_some()
+                            && cell.reference_type.is_some()
+                        {
+                            if title.starts_with(&seg.title) {
+                                seg.title = title;
+                            } else {
+                                seg.title.push(' ');
+                                seg.title.push_str(&title);
+                            }
+                        } else if !gray_join || restricted {
                             seg.state = state;
                             seg.title = if gray_join { format!("{} {title}", seg.title) } else { title };
                         }
@@ -10475,7 +10513,6 @@ fn render_branches(
             // arms' rows unless the state has no inactive look (a lent
             // owner's dotted line, #1333).
             let passive_dashed = state_is_dashed(&branch_state_converter(&parent_active));
-            let end_state = arm_end_state(visualization_data, rap, ev, i);
 
             // A diverging arm stops on its exit row instead of joining.
             // For separate arm rows, a matched MIR exit can land on the
@@ -10580,11 +10617,6 @@ fn render_branches(
                         .or_else(|| apexes.splits.contains(&first_row).then_some(COLLAPSED_APEX))
                         .unwrap_or(0);
                     let next = segs.len();
-                    let stopped = rap.is_ref() && branch.e_data.iter().any(|(row, event)| {
-                        get_y_axis_pos(*row) as f64 == column_top_y
-                            && visualization_data.row_layout.reference_stops.contains_key(&event.get_id())
-                            && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
-                    });
                     let move_effect = (!rap.is_ref() && ends_at_move((branch_x, column_top_y)))
                         .then(|| {
                             let dot = &dots.dots[*dots.at.get(&(*hash, branch.t_data.x_val, column_top_y as i64))?];
@@ -10607,18 +10639,23 @@ fn render_branches(
                         State::OutOfScope
                     } else if stopped {
                         end_state.clone()
+                    } else if let Some((_, cell)) = ref_store {
+                        display_cell(cell)
                     } else {
                         leading_state
                     };
                     push_seg_if_renderable(
                         &mut segs, rap,
                         (branch_x, column_top_y), (branch_x, (get_y_axis_pos(first_row) - rise) as f64),
-                        state, visualization_data, &arm_label, Leg::Column, *split_point, first_row,
+                        state, visualization_data, &arm_label, Leg::Column,
+                        ref_store.map_or(*split_point, |(row, _)| row), first_row,
                     );
                     if let Some(seg) = segs.get_mut(next) {
                         if rap.is_ref() {
                             if stopped && matches!(seg.state, State::FullPrivilege { s: LineState::Uninit }) {
                                 seg.title = hover_messages::state_ref_borrow_ended(rap.name());
+                            } else if let Some((_, cell)) = ref_store {
+                                (seg.state, seg.title) = reference_segment(&seg.state, rap, visualization_data, Some(cell));
                             } else {
                                 explain_boundary(seg, false);
                             }
@@ -12105,7 +12142,7 @@ fn render_timeline(
     }).collect();
     let aggregate_moves = aggregate_moves_on_path(rap, visualization_data, &[]);
     let mut trunk_ended = false;
-    for (seg_start, seg_end, state) in states {
+    for (index, (seg_start, seg_end, state)) in states.iter().enumerate() {
         let short_circuit_join = table_ref_rows && matches!(state, State::ResourceMoved { .. })
             && history.iter().any(|(_, e)| {
                 matches!(e, Event::Branch { merge_point, .. } if merge_point == seg_start)
@@ -12251,6 +12288,24 @@ fn render_timeline(
                 Some(last) if !join_here && restart_y.is_none() && last.1 == w[0] && last.3 == title
                     && std::mem::discriminant(&last.2) == std::mem::discriminant(&st) => last.1 = w[1],
                 _ => pieces.push((w[0], w[1], st, title, restart_y, dead.is_some())),
+            }
+        }
+        // A compiler-confirmed drop can be the next mark on an inserted
+        // row, below the source snapshot that already saw it execute.
+        // Carry an existing stroke to that mark using the destructor input.
+        if owner && states.get(index + 1).is_some_and(|(_, _, state)| matches!(state, State::OutOfScope))
+            && pieces.last().is_some_and(|piece| piece.1 == *seg_end && !piece.5 && seg_drawn(rap, &piece.2))
+        {
+            if let Some((point, cell)) = visualization_data.stacked_drop_input(rap, history, *seg_end) {
+                let layout = display_cell(cell);
+                if let Some((state, title)) = owner_segment(rap, visualization_data, *seg_end, &layout, true, Some(point), false) {
+                    let last = pieces.last_mut().unwrap();
+                    if last.2 == state && last.3 == title {
+                        last.1 += 1;
+                    } else {
+                        pieces.push((*seg_end, *seg_end + 1, state, title, None, false));
+                    }
+                }
             }
         }
         for (line_start, line_end, piece_state, title, restart_y, dead) in pieces {
@@ -13693,6 +13748,22 @@ fn binds_at_split(history: &[(usize, Event)], i: usize) -> bool {
     };
     !branch_is_collapsed(*split_point, *merge_point)
         && branch_history.iter().any(|arm| arm.e_data.iter().any(|(l, _)| l == split_point) || starts_with_diamond(arm))
+}
+
+/// The fork dot and its incoming and outgoing strokes share this anchor.
+/// An arm's layout can start below the decision, for example when a
+/// multiline condition and its opening brace have separate rows.
+pub(crate) fn fork_anchor(history: &[(usize, Event)], index: usize) -> (usize, i64) {
+    let (row, Event::Branch { split_point, merge_point, .. }) = &history[index] else {
+        unreachable!("fork anchor requires a branch");
+    };
+    if branch_is_collapsed(*split_point, *merge_point) {
+        (*split_point, COLLAPSED_APEX)
+    } else if binds_at_split(history, index) {
+        (*split_point, split_rise(history, index))
+    } else {
+        (*row, 0)
+    }
 }
 
 /// How far above the split line the fork of the conditional that the

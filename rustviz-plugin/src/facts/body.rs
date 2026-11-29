@@ -7734,6 +7734,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for (arm, block) in entry_edges {
         arm_entries.entry(arm.branch).or_default().entry(arm.index).or_default().insert(block.start_location());
     }
+    let executing_arms: rustc_data_structures::fx::FxHashSet<_> =
+        arm_edges.iter().map(|(arm, _)| (arm.branch, arm.index)).collect();
+    // An arm skipped at runtime still has borrow-checker boundaries.
+    // Keep each arm on its own incoming edges.
+    for switch in &switches {
+        let (Some(branch), Some(index)) = (switch.branch, switch.arm) else { continue };
+        let edge = switch.edge;
+        if checked.contains(&edge.switch.block) && checked.contains(&edge.successor)
+            && !executing_arms.contains(&(branch, index))
+        {
+            arm_entries.entry(branch).or_default().entry(index).or_default().insert(edge.successor.start_location());
+        }
+    }
     for (branch, arms) in arm_entries {
         for (arm, entries) in arms {
             let boundaries = arm_boundaries.entry(branch).or_default().entry(arm).or_default();
@@ -8858,6 +8871,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }).chain(loans.iter().flat_map(|loan| &loan.holder_stores)
             .filter(|store| store.complete && !store.place.projection.is_empty())
             .map(|store| SegmentPoint::After(store.occurrence.at)))
+        .chain(scope_ends.normal_drop_points().map(SegmentPoint::Before))
         .filter(|point| !points.contains(point)).collect();
     let mut synthetic_points = BTreeSet::new();
     for temp in &temps {

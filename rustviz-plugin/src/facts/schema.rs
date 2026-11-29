@@ -1576,6 +1576,12 @@ impl ScopeEnds {
         self.places.get(&local).and_then(|paths| paths.get(column)).map_or(&[], Vec::as_slice)
     }
 
+    pub(super) fn normal_drop_points(&self) -> impl Iterator<Item = Location> + '_ {
+        self.places.values().flat_map(|paths| paths.values().flatten())
+            .filter(|end| end.effect == ScopeDrop::Whole && end.is_exact_initialized_normal())
+            .filter_map(|end| end.normal_occurrence)
+    }
+
     pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {
         self.places.iter().flat_map(move |(&local, paths)| paths.iter().filter_map(move |(name, ends)| {
             let incoming: Vec<_> = ends.iter().filter(|end| end.site == Some(site)).collect();

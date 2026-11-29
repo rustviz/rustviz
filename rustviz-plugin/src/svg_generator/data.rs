@@ -4884,6 +4884,32 @@ impl VisualizationData {
         exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
     }
 
+    /// The last inserted display interval before an exact destructor.
+    /// Its source row may already describe the state after the destructor.
+    pub(crate) fn stacked_drop_input(&self, rap: &ResourceAccessPoint,
+        history: &[(usize, Event)], row: usize,
+    ) -> Option<(SegmentPoint, &Cell)> {
+        if self.row_lines.get(row + 1) != Some(&None) || history.iter().any(|(at, _)| *at == row) {
+            return None;
+        }
+        let local = rap.scope_local()?;
+        let mut ends = history.iter().filter_map(|(at, event)| match event {
+            Event::OwnerGoOutOfScope { ro, id, early: None, exit_site: None, .. }
+                if *at == row + 1 && ro.scope_local() == Some(local) => self.row_layout.scope_ends.get(id),
+            _ => None,
+        });
+        let end = ends.next()?;
+        if ends.next().is_some() || end.effect != crate::facts::schema::ScopeDrop::Whole
+            || !end.is_exact_initialized_normal()
+        {
+            return None;
+        }
+        let point = SegmentPoint::Before(end.normal_occurrence?);
+        let function = *self.fn_source_lines.get(rap.hash())?;
+        let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
+        (cell.local == Some(local) && cell.init == Init::Own).then_some((point, cell))
+    }
+
     pub(crate) fn shifted_projected_point<'a>(
         &self, history: &'a [(usize, Event)], row: usize, source: usize,
     ) -> Option<(&'a Event, SegmentPoint)> {
@@ -4932,10 +4958,15 @@ impl VisualizationData {
         let mut reference_boundaries = BTreeMap::new();
         let mut forks = Vec::new();
         let mut collapsed = BTreeSet::new();
-        for (row, event) in history.iter_mut() {
+        let split_rows: BTreeMap<_, _> = history.iter().enumerate().filter_map(|(index, (_, event))| {
+            matches!(event, Event::Branch { .. }).then(||
+                (index, crate::svg_generator::svg_frontend::timeline_panel::fork_anchor(history, index).0))
+        }).collect();
+        for (index, (row, event)) in history.iter_mut().enumerate() {
             if let Event::Branch { ty, split_point, merge_point, branch_history, on_exhaustion, join, id, .. } = event {
                 let column = branch_column_rows(*split_point, *merge_point);
-                forks.push((*split_point, *merge_point));
+                let split = split_rows[&index];
+                forks.push((split, *merge_point));
                 if split_point == merge_point {
                     // Both apexes surround the same row. The arm
                     // geometry owns the space between them.
@@ -4943,7 +4974,7 @@ impl VisualizationData {
                 }
                 let source = branch_history.iter().find_map(|arm| arm.source);
                 if let Some(state) = source.and_then(fork_entry) {
-                    marks.insert(*split_point, state);
+                    marks.insert(split, state);
                 }
                 let mut continues = false;
                 let mut stopped_in_every_arm =
@@ -5333,7 +5364,7 @@ impl VisualizationData {
     }
 }
 
-fn display_cell(cell: &Cell) -> State {
+pub(crate) fn display_cell(cell: &Cell) -> State {
     let state = display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable));
     if cell.manually_taken.is_some() && cell.init.has_value() {
         State::ManuallyTaken { wrapper: Box::new(state) }
