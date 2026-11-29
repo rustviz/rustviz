@@ -12708,10 +12708,19 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 
   fn identify_extended_temp(&mut self, name: &str, expr: &Expr<'_>) {
     let local = self.body_facts.and_then(|b| b.expression_temp(expr.hir_id)).map(|t| t.local);
-    match self.raps.get_mut(name).map(|r| &mut r.rap) {
-      Some(ResourceAccessPoint::Owner(o)) => o.local = local,
-      Some(ResourceAccessPoint::Struct(s)) => s.local = local,
-      _ => {}
+    let group = match self.raps.get_mut(name).map(|r| &mut r.rap) {
+      Some(ResourceAccessPoint::Struct(s)) => {
+        s.local = local;
+        Some(s.owner)
+      }
+      Some(ResourceAccessPoint::Owner(o)) => {
+        o.local = local;
+        None
+      }
+      _ => None,
+    };
+    if let Some((group, local)) = group.zip(local) {
+      self.raps.register_struct_local(group, local);
     }
   }
 

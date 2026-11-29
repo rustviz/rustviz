@@ -2413,6 +2413,9 @@ fn scope_end_message(
                         &hover_messages::event_dot_go_out_of_scope_moved_through_conditional(&name)),
                     Some(ScopeMove::Branches { some_diverge }) => title.push_str(
                         &hover_messages::event_dot_go_out_of_scope_all_moved_suffix(&name, some_diverge)),
+                    // A synthetic member can end on the enclosing value's
+                    // drop edge with no separate drop fact of its own.
+                    None if ro.is_member() && !matches!(effect, Some(ScopeDrop::Empty | ScopeDrop::Storage)) => {}
                     None => title.push_str(&hover_messages::event_dot_no_resource_dropped_suffix()),
                 }
             }
@@ -2449,10 +2452,11 @@ fn scope_end_message(
                 }
             } else {
                 let mut title = event.print_message_with_name(&mut name);
+                let with_temporary = ro.is_member() && temp == Some(TempValue::Whole) && exit_site.is_some();
                 if ro.holds_borrow() && !holder_never_borrows(visualization_data, ro) {
-                    title.push_str(&hover_messages::event_dot_holder_drop_suffix());
+                    title.push_str(&hover_messages::event_dot_holder_drop_suffix(with_temporary));
                 } else {
-                    title.push_str(&hover_messages::event_dot_resource_dropped_suffix(&ro.drop_note()));
+                    title.push_str(&hover_messages::event_dot_resource_dropped_suffix(&ro.drop_note(), with_temporary));
                 }
                 title
             };

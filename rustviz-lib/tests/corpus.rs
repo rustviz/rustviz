@@ -38420,6 +38420,45 @@ fn replay_1988_temporary_has_a_drop_on_the_explicit_return() {
 }
 
 #[test]
+fn replay_1988_temporary_members_end_on_the_panic_leg() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // The panic cleanup drops the whole Pair, including both fields and
+    // the String nested in left. The aggregate dot explains the drop.
+    check_review_tip(&svg, "(temporary)@L76:dot:temporary_drop",
+        &["as the panic unwinds", "It is dropped here."], &[]);
+    for member in ["left", "left.field", "right"] {
+        check_review_tip(&svg, &format!("(temporary).{member}@L76:dot:owner_go_out_of_scope"),
+            &["goes out of scope"], &["No resource is dropped"]);
+    }
+}
+
+#[test]
+fn replay_1988_temporary_members_end_on_the_explicit_return() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // The return edge drops the initialized Pair. Its member columns
+    // end at that drop, including the nested String.
+    for member in ["left", "left.field", "right"] {
+        check_review_tip(&svg, &format!("(temporary).{member}@L78:dot:owner_go_out_of_scope"),
+            &["goes out of scope", "It is dropped with the enclosing temporary."], &["No resource is dropped"]);
+        assert!(rv_elements(&svg, &format!("(temporary).{member}@L79:dot:owner_go_out_of_scope")).is_empty());
+    }
+}
+
+#[test]
+fn replay_1988_temporary_members_end_at_the_terminal_call() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Neither call has a normal successor. Cleanup drops the Pair only
+    // if the call unwinds and that route created the temporary.
+    for (call, brace) in [(71, 72), (109, 110)] {
+        for member in ["left", "left.field", "right"] {
+            check_review_tip(&svg, &format!("(temporary).{member}@L{call}:dot:owner_go_out_of_scope"),
+                &["ends here because this call never returns"], &["No resource is dropped"]);
+            assert!(rv_elements(&svg, &format!("(temporary).{member}@L{brace}:dot:owner_go_out_of_scope")).is_empty());
+        }
+    }
+}
+
+#[test]
 fn replay_1988_break_scope_reads_the_runtime_continuation() {
     let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
     // Every continuing iteration has already passed item to drop.
