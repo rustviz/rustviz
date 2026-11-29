@@ -10252,7 +10252,6 @@ fn render_branches(
     hash: &u64,
     rap: &ResourceAccessPoint,
     history: &Vec<(usize, Event)>,
-    parent_states: &Vec<(usize, usize, State)>,
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     visualization_data: &VisualizationData,
     timeline_data: &TimelineColumnData,
@@ -10313,25 +10312,6 @@ fn render_branches(
             .filter(|_| raised)
             .map(|rise| (get_y_axis_pos(*split_point) - rise) as f64);
 
-        // Parent's state at the split. The active arm uses this
-        // directly; passive arms Gray-convert it so their leading
-        // reads as inactive. A variable with no value yet (let-as-rhs,
-        // or `let s;` assigned inside the branches, #234) gets the
-        // dashed "has no value yet" leading on every arm: it owns
-        // nothing until the branch's acquire.
-        // That's the state the arms were computed from: looking it up
-        // in `parent_states` by line found the state *before* an event
-        // on the split line, so an arm's binding on the line its inner
-        // `match` splits on (`Some(x) => match b {`) read as "x has no
-        // value yet" on every inner arm (#502).
-        let parent_pre = branch_history.first()
-            .and_then(|b| b.entry_state.clone())
-            .unwrap_or_else(|| parent_states.iter()
-                .find(|(s, e, _)| *s <= *split_point && *split_point <= *e)
-                .map(|item| item.2.clone())
-                .unwrap_or(State::OutOfScope));
-        let parent_active = branch_entry_state(&parent_pre);
-
         // Each arm's source span: which of the facts' arms on a one-line
         // conditional's row are this conditional's (matched by source arm).
         let arm_sources: Vec<_> = branch_history.iter().map(|b| b.source).collect();
@@ -10353,7 +10333,8 @@ fn render_branches(
             let arm_label = ty.string_of_branch(i);
             // Each leg can have a different entry state when the discriminant
             // proves that a variant cannot hold its sibling's reference.
-            let parent_active = branch.entry_state.as_ref().map(branch_entry_state).unwrap_or_else(|| parent_active.clone());
+            let parent_active = branch_entry_state(branch.entry_state.as_ref()
+                .expect("branch column must have an entry state"));
             let mut leading_state = arm_entry_state(&parent_active, is_active);
             // A diverging leg can drop a value only on the paths that
             // assigned it. Join that leg to the fork at the maybe-held
@@ -11182,7 +11163,7 @@ fn render_branches(
             output.entry(-1).or_insert_with(empty_panel_pair).0.timelines.push_str(&branch_svg);
 
             render_branches(
-                hash, rap, &branch.e_data, &branch.states,
+                hash, rap, &branch.e_data,
                 output, visualization_data, &branch.t_data, entry_maybe_init, true, &path, dots, bars,
             );
         }
@@ -11963,7 +11944,7 @@ fn render_timeline(
     // ranges (clean_states leaves an OOS placeholder over the
     // branch's split..merge span, so those rows naturally render
     // as nothing).
-    render_branches(hash, rap, history, states, output, visualization_data, timeline_data, false, false, &[], dots, bars);
+    render_branches(hash, rap, history, output, visualization_data, timeline_data, false, false, &[], dots, bars);
 
     let apexes = CollapsedApexes::of(history);
     let owner = !rap.is_ref() && !rap.is_closure();

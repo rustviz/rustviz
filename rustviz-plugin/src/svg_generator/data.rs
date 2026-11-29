@@ -3670,68 +3670,9 @@ fn reference_used_later(rest: &[(usize, Event)]) -> bool {
     false
 }
 
-/// A struct or tuple borrowed as a whole (`let r = &mut p;`, `let (a, b)
-/// = &mut t;`) lends every field with it: rustc rejects a use of `p.name`
-/// while r is live (E0502), as it does a use of p. The borrow's events are
-/// on p's column only, so its fields' columns were drawn as unborrowed
-/// owners (#1130, #1193). Draw each field (and a nested struct's fields)
-/// in p's state for as long as p is lent, where the field itself is held
-/// and not borrowed more strongly. Rows of top-level timelines only.
-fn lend_struct_borrows_to_members(timelines: &mut BTreeMap<u64, Timeline>) {
-    // (parent name, the owner hash its members carry, lent spans)
-    let mut lent: Vec<(String, u64, Vec<(usize, usize, State)>)> = Vec::new();
-    for (hash, t) in timelines.iter() {
-        let ResourceAccessPoint::Struct(st) = &t.resource_access_point else { continue };
-        let spans: Vec<(usize, usize, State)> = t.states.iter()
-            .filter(|(a, b, s)| a < b && matches!(s, State::RevokedPrivilege { .. } | State::PartialPrivilege { .. }))
-            .cloned()
-            .collect();
-        if !spans.is_empty() {
-            lent.push((st.name.clone(), if st.is_member { st.owner } else { *hash }, spans));
-        }
-    }
-    if lent.is_empty() {
-        return;
-    }
-    for t in timelines.values_mut() {
-        let (name, owner) = match &t.resource_access_point {
-            ResourceAccessPoint::Struct(m) if m.is_member => (m.name.clone(), m.owner),
-            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) | ResourceAccessPoint::MutRef(_)
-            | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::Function(_) => continue,
-        };
-        for (pname, powner, spans) in lent.iter() {
-            if *powner != owner || !name.starts_with(&format!("{}.", pname)) {
-                continue;
-            }
-            for (a, b, pstate) in spans {
-                let mut out: Vec<(usize, usize, State)> = Vec::new();
-                for (x, y, s) in t.states.drain(..) {
-                    let held = matches!(s, State::FullPrivilege { s: LineState::Full })
-                        || (matches!(s, State::PartialPrivilege { .. }) && matches!(pstate, State::RevokedPrivilege { .. }));
-                    let (lo, hi) = (x.max(*a), y.min(*b));
-                    if !held || lo >= hi {
-                        out.push((x, y, s));
-                        continue;
-                    }
-                    let lent_state = match pstate {
-                        State::RevokedPrivilege { to, borrow_to, .. } =>
-                            State::RevokedPrivilege { to: to.clone(), borrow_to: borrow_to.clone(), prev_state: Box::new(s.clone()) },
-                        _ => State::PartialPrivilege { s: LineState::Full },
-                    };
-                    if x < lo { out.push((x, lo, s.clone())); }
-                    out.push((lo, hi, lent_state));
-                    if hi < y { out.push((hi, y, s)); }
-                }
-                t.states = out;
-            }
-        }
-    }
-}
-
-
 /// #1311: a struct borrowed as a whole by a call (`c.reset()`, `inc(&mut
 /// c)`, `show(&c)`) is lent and given back on one row, so it has no lent
-/// span for `lend_struct_borrows_to_members` to draw on its fields: their
+/// span for the state table to show on its fields: their
 /// columns showed nothing on that row, as if the call couldn't touch them
 /// (`reset` writes `c.n`). Each field column that holds its value there
 /// gets a dot saying it is borrowed along with the struct. Not where the
@@ -5044,6 +4985,43 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
+    /// A straight owner with one receipt and one storage end can draw its
+    /// lifetime directly from those marks when both have MIR boundaries.
+    /// Copy-out marks within the lifetime leave the place initialized.
+    fn straight_owner_spans(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
+        use crate::facts::schema::SegmentPoint;
+        use crate::facts::table::Init;
+
+        let rap @ ResourceAccessPoint::Owner(Owner { local: Some(local), is_closure: false, .. }) =
+            &timeline.resource_access_point else { return None };
+        let [(start, receipt), uses @ .., (end, Event::OwnerGoOutOfScope { ro, id, early: None, .. })] =
+            timeline.history.as_slice() else { return None };
+        if ro.owner_local() != Some(*local) || !uses.iter().all(|(_, event)| matches!(event, Event::Duplicate { .. })) {
+            return None;
+        }
+        let end_state = self.row_layout.scope_ends.get(id)?;
+        if !end_state.has_value || end_state.payload_moved || end_state.payload_maybe {
+            return None;
+        }
+
+        let point = match receipt {
+            Event::Acquire { .. } | Event::Copy { .. } => *self.row_layout.segment_points.get(&receipt.get_id())?,
+            Event::InitRefParam { .. } => SegmentPoint::Before(rustc_middle::mir::Location::START),
+            _ => return None,
+        };
+        let function = *self.fn_source_lines.get(hash)?;
+        let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
+        if cell.local != Some(*local) || cell.init != Init::Own || !cell.lent.is_empty() || cell.parts.is_some() {
+            return None;
+        }
+
+        Some(vec![
+            (1, *start, State::OutOfScope),
+            (*start, *end, State::FullPrivilege { s: LineState::Full }),
+            (*end, *end, State::OutOfScope),
+        ])
+    }
+
     /// Whether `event` is the lend of a call that reborrows through a
     /// `&mut` the column's value holds (`k.push('!')` with `k: Box<&mut
     /// String>`; `DeepPlace::held_mut`, #1282): k needn't be `mut`.
@@ -6219,9 +6197,12 @@ impl Visualizable for VisualizationData {
             if matches!(timeline.resource_access_point, ResourceAccessPoint::Function(_)) {
                 continue;
             }
-            self.compute_timeline_states(& mut timeline.history, &mut timeline.states, hash);
+            if let Some(spans) = self.straight_owner_spans(hash, timeline) {
+                timeline.states = spans;
+            } else {
+                self.compute_timeline_states(&mut timeline.history, &mut timeline.states, hash);
+            }
         }
-        lend_struct_borrows_to_members(&mut timelines);
         note_call_borrows_on_members(&mut timelines);
         self.timelines = timelines;
     }
