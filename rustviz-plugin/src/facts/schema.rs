@@ -1596,6 +1596,12 @@ impl ScopeEnds {
             Some((local, name.as_str(), ScopeEnd::across(&incoming)?))
         }))
     }
+
+    pub(crate) fn terminal_point(&self, site: rustc_span::Span) -> Option<Location> {
+        let mut points = self.terminal_points.get(&site.source_callsite().with_parent(None))?.iter();
+        let at = *points.next()?;
+        points.next().is_none().then_some(at)
+    }
 }
 
 /// One execution site in this body. Drops on two early exits can execute the
@@ -2044,6 +2050,19 @@ pub(crate) struct TempExtension {
 impl BodyFacts {
     pub(crate) fn temporary(&self, local: rustc_middle::mir::Local) -> Option<&TempInfo> {
         self.temps.binary_search_by_key(&local, |t| t.local).ok().map(|i| &self.temps[i])
+    }
+
+    /// What the cleanup originating at `at` drops from the temporary's root.
+    pub(crate) fn temporary_cleanup(&self, local: Local, at: Location) -> Option<TempValue> {
+        self.rows.iter().flat_map(|row| &row.facts).find_map(|event| {
+            if event.drop_route != DropRoute::Unwind || event.occurrence.exit != Some(at) { return None; }
+            match &event.fact {
+                Fact::TempDrop { place, remainder, .. }
+                    if place.local == local && place.projection.is_empty() && remainder.value != TempValue::Empty =>
+                        Some(remainder.value),
+                _ => None,
+            }
+        })
     }
 
     pub(crate) fn expression_temp(&self, id: rustc_hir::HirId) -> Option<&TempInfo> {

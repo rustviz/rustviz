@@ -2452,11 +2452,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       _ => None,
     });
     if process_exit.is_some() {
-      let point = self.body_facts.and_then(|facts| {
-        let mut locations = facts.scope_ends.terminal_points.get(&site.source_callsite().with_parent(None))?.iter();
-        let at = *locations.next()?;
-        locations.next().is_none().then_some(crate::facts::schema::SegmentPoint::Before(at))
-      });
+      let point = self.body_facts.and_then(|facts| facts.scope_ends.terminal_point(site))
+        .map(crate::facts::schema::SegmentPoint::Before);
       // The callee may abort, loop, or unwind. A terminal dot describes
       // the end of the picture without promising a destructor ran.
       if let Some(body) = self.body_facts {
@@ -2500,6 +2497,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let droppable: Vec<(usize, ResourceAccessPoint)> = droppable.into_iter()
       .filter(|(_, rap)| !part_maybe_moved(rap)).collect();
+    let panic_cleanup = self.body_facts.filter(|_| how == "panic")
+      .and_then(|facts| Some((facts, facts.scope_ends.terminal_point(site)?)));
     for (idx, rap) in droppable {
       // A tuple is dropped after what its arm declared, before the
       // locals declared before its match.
@@ -2546,7 +2545,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           self.add_external_event(line, ExternalEvent::TemporaryDrop { ro: rap, ty: Some(ty), when, literal, early, part, id })
         }
         None if extended_temp => self.add_external_event(line, ExternalEvent::TemporaryDrop { ro: rap, ty: None, when, literal: false, early: false, part: None, id }),
-        None => self.add_external_event(line, ExternalEvent::GoOutOfScope { ro: rap, id, exit_site: Some(site.source_callsite()), early: None }),
+        None => {
+          // A member shares the temporary's cleanup, with no separate MIR
+          // drop for that field when the whole aggregate is dropped.
+          if rap.is_member() && panic_cleanup.is_some_and(|(facts, at)| {
+            self.raps.owner_or_group_local(&rap).and_then(|local| facts.temporary(local))
+              .is_some_and(|temp| temp.extended && facts.temporary_cleanup(temp.local, at) == Some(crate::facts::TempValue::Whole))
+          }) {
+            self.row_layout.temp_scope_ends.insert(id, crate::facts::TempValue::Whole);
+          }
+          self.add_external_event(line, ExternalEvent::GoOutOfScope { ro: rap, id, exit_site: Some(site.source_callsite()), early: None });
+        }
       }
     }
     while let Some(t) = tuples.pop() {

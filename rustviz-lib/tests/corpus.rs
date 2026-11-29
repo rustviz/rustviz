@@ -38426,6 +38426,25 @@ fn replay_1988_projected_temporary_lives_through_the_terminal_call() {
 }
 
 #[test]
+fn replay_1988_panic_drops_members_with_the_enclosing_temporary() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // The panic's cleanup and the explicit return both drop the whole Pair.
+    for row in [76, 78] {
+        for member in ["left", "left.field", "right"] {
+            let name = format!("(temporary).{member}");
+            let id = format!("{name}@L{row}:dot:owner_go_out_of_scope");
+            let must_contain = format!("{name} goes out of scope. It is dropped with the enclosing temporary.");
+            let must_not_contain = format!("{name} goes out of scope");
+            let tips = rv_elements(&svg, &id);
+            assert!(tips.iter().all(|(_, tip, ..)| tip.trim_end_matches('.') != must_not_contain),
+                "{id} contains a bare scope end: {tips:?}");
+            assert!(tips.iter().any(|(_, tip, ..)| tip.contains(&must_contain)),
+                "{id} must explain the enclosing drop: {tips:?}");
+        }
+    }
+}
+
+#[test]
 fn replay_1988_terminal_temporary_can_be_absent() {
     let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
     // Only the first arm creates the Pair. Elaborated cleanup at stop

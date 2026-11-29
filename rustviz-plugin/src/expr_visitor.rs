@@ -352,6 +352,12 @@ impl BodyRaps {
     self.struct_locals.insert(group, local);
   }
 
+  pub(crate) fn owner_or_group_local(&self, column: &ResourceAccessPoint) -> Option<Local> {
+    column.owner_local().or_else(|| {
+      self.struct_locals.get(&column.get_owner()).copied().filter(|_| column.is_member())
+    })
+  }
+
   fn root_local(&self, column: &str) -> Option<Local> {
     self.local(column).or_else(|| self.columns.get(column)?.rap.owner_local())
   }
@@ -9780,9 +9786,8 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             self.row_layout.terminal_calls.insert(id);
         }
     // A temporary's member column shares the MIR root's exits.
-    } else if let Some(temp) = ro.owner_local().or_else(|| {
-        self.raps.struct_locals.get(&ro.get_owner()).copied().filter(|_| ro.is_member())
-    }).and_then(|local| self.body_facts?.temporary(local)).filter(|temp| temp.extended) {
+    } else if let Some(temp) = self.raps.owner_or_group_local(&ro)
+        .and_then(|local| self.body_facts?.temporary(local)).filter(|temp| temp.extended) {
         if let Some((row, conditional, cleanup)) = self.extended_temp_terminal(temp, leg) {
             line = row;
             self.row_layout.terminal_calls.insert(id);
@@ -9810,7 +9815,6 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
 }
 
 fn extended_temp_terminal(&self, temp: &crate::facts::TempInfo, leg: Option<rustc_span::Span>) -> Option<(usize, bool, Option<crate::facts::TempValue>)> {
-    use crate::facts::{DropRoute, Fact, TempValue};
     let facts = self.body_facts?;
     let local = temp.local;
     if temp.root_ends.keys().any(|site|
@@ -9824,20 +9828,8 @@ fn extended_temp_terminal(&self, temp: &crate::facts::TempInfo, leg: Option<rust
     if !calls.all(|other| other.0 == site) {
         return None;
     }
-    let mut points = facts.scope_ends.terminal_points.get(&site.with_parent(None))?.iter();
-    let at = *points.next()?;
-    if points.next().is_some() {
-        return None;
-    }
-    let cleanup = facts.rows.iter().flat_map(|row| &row.facts).find_map(|event| {
-        if event.drop_route != DropRoute::Unwind || event.occurrence.exit != Some(at) { return None; }
-        match &event.fact {
-            Fact::TempDrop { place, remainder, .. }
-                if place.local == local && place.projection.is_empty() && remainder.value != TempValue::Empty =>
-                    Some(remainder.value),
-            _ => None,
-        }
-    });
+    let at = facts.scope_ends.terminal_point(site)?;
+    let cleanup = facts.temporary_cleanup(local, at);
     let conditional = facts.scope_ends.maybe_initialized_at_terminal.contains(&(local, at));
     Some((row, conditional, cleanup))
 }
