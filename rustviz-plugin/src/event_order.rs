@@ -1778,6 +1778,35 @@ impl<'tcx> Order<'_, 'tcx> {
         Some(SegmentPoint::After(at))
     }
 
+    /// The input to an end that names a projected reference slot. Require
+    /// the store and release of the same compiler loan and place.
+    fn projected_reference_end(&self, event: &E) -> Option<(rustc_middle::mir::Local, SegmentPoint)> {
+        let (E::StaticDie { from, .. } | E::MutableDie { from, .. }) = event else { return None };
+        let holder = from.extract_rap().filter(|rap| rap.is_ref() && rap.is_member())?;
+        let local = holder.scope_local()?;
+        let id = event.get_id();
+        let mut points = self.ends.get(&id)?.iter().filter_map(|&loan| self.loan(loan)).flat_map(|loan| {
+            let mut slots = loan.holder_stores.iter().filter(|store| {
+                store.complete && store.place.local == local.index() && store.place.name == *holder.name()
+                    && !store.place.projection.is_empty()
+            });
+            let slot = slots.next().filter(|first| slots.all(|other| first.place == other.place));
+            self.reference_facts.ends(loan.loan).filter_map(move |end| {
+                let slot = &slot?.place;
+                if self.references.ends.get(&id).is_some_and(|known| !known.iter().any(|e| e.key() == end.key())) {
+                    return None;
+                }
+                end.fact.wording_end_places.iter().any(|place| {
+                    place.local == slot.local && place.projection == slot.projection
+                })
+                    .then_some(SegmentPoint::Before(end.fact.occurrence.at))
+            })
+        });
+        let point = points.next()?;
+        (points.all(|other| other == point) && self.facts.segment_points.contains_key(&point))
+            .then_some((local, point))
+    }
+
     /// Separate dependent call returns that otherwise share one display
     /// row with the intervening use. Each return writes its own MIR local.
     fn stage_reference_results(&self, events: &[(usize, E)], indices: &[usize], row: &Row,
@@ -1945,6 +1974,9 @@ impl<'tcx> Order<'_, 'tcx> {
                 let event = &events[i].1;
                 if end(event) {
                     self.describe_holder_end(event, indices.iter().map(|&i| &events[i].1), layout);
+                    if let Some(input) = self.projected_reference_end(event) {
+                        layout.projected_reference_ends.insert(event.get_id(), input);
+                    }
                 }
                 if let Some(point) = self.reference_receipt(event) {
                     layout.reference_receipts.insert(event.get_id(), point);
@@ -2253,6 +2285,10 @@ pub struct RowLayout {
     /// The scope-ending MIR occurrence selected before rows are shifted or
     /// stacked. Two exits on the same printed line can have different drops.
     pub(crate) scope_ends: BTreeMap<usize, crate::facts::ScopeEnd>,
+    /// Parameter columns whose original argument is moved into the returned future.
+    pub(crate) future_parameters: BTreeSet<u64>,
+    /// Synthetic owners for whole ABI arguments dropped on ordinary exits.
+    pub(crate) whole_parameter_drops: BTreeSet<u64>,
     /// Lexical boundaries for locals whose storage never becomes live.
     pub(crate) unreachable_scope_ends: BTreeMap<usize, bool>,
     /// Whether non-executing storage is still present in borrowck MIR.
@@ -2272,6 +2308,9 @@ pub struct RowLayout {
     pub(crate) assignment_order: BTreeMap<usize, (usize, usize)>,
     /// The call ends the pictured control flow without a normal storage boundary.
     pub(crate) terminal_calls: BTreeSet<usize>,
+    /// A lifetime-extended temporary at a terminal call, and whether it
+    /// has a whole-value drop on the call's unwind edge.
+    pub(crate) terminal_temp_scopes: BTreeMap<usize, bool>,
     /// Both column dots and the connecting arrow describe the same aggregate operand.
     pub(crate) pattern_payloads: BTreeMap<usize, (String, &'static str)>,
     pub(crate) aggregate_titles: BTreeMap<usize, String>,
@@ -2352,6 +2391,7 @@ pub struct RowLayout {
     /// A previous field loan ending after the reference in the field changed.
     pub(crate) lender_only_field_releases: BTreeSet<usize>,
     pub(crate) reference_receipts: BTreeMap<usize, SegmentPoint>,
+    pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
     pub(crate) reference_result_stages: BTreeMap<usize, (usize, usize)>,
     pub(crate) aggregate_moves: BTreeMap<usize, (SegmentPoint, usize)>,
@@ -2411,12 +2451,16 @@ impl RowLayout {
         self.shared_results_from_mutable.append(&mut other.shared_results_from_mutable);
         self.staged_mutable_references.append(&mut other.staged_mutable_references);
         self.reference_receipts.append(&mut other.reference_receipts);
+        self.projected_reference_ends.append(&mut other.projected_reference_ends);
         self.reference_results.append(&mut other.reference_results);
         self.reference_result_stages.append(&mut other.reference_result_stages);
         self.aggregate_moves.append(&mut other.aggregate_moves);
         self.pattern_payloads.append(&mut other.pattern_payloads);
         self.terminal_calls.append(&mut other.terminal_calls);
+        self.terminal_temp_scopes.append(&mut other.terminal_temp_scopes);
         self.scope_ends.append(&mut other.scope_ends);
+        self.future_parameters.append(&mut other.future_parameters);
+        self.whole_parameter_drops.append(&mut other.whole_parameter_drops);
         self.assignment_stores.append(&mut other.assignment_stores);
         self.staged_replacements.append(&mut other.staged_replacements);
         self.assignment_order.append(&mut other.assignment_order);

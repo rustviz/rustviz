@@ -5506,6 +5506,22 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // A local ends its owned fields. An untracked field inherits its
     // ancestor's shallow init bit. Dropping a reference leaves its referent.
     let mut scope_ends = ScopeEnds::default();
+    if matches!(tcx.def_kind(def_id), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn)
+        && tcx.asyncness(def_id).is_async()
+    {
+        // The wrapper constructs the future before its first MIR edge.
+        // Pre-elaboration MIR can still contain a drop of the now-empty argument.
+        let entry = &body[Location::START.block];
+        scope_ends.future_arguments = entry.statements.iter().filter_map(|stmt| {
+            let StatementKind::Assign(assign) = &stmt.kind else { return None };
+            let Rvalue::Aggregate(kind, operands) = &assign.1 else { return None };
+            (assign.0.as_local() == Some(RETURN_PLACE) && matches!(**kind, AggregateKind::Coroutine(..)))
+                .then_some(operands)
+        }).flatten().filter_map(|operand| {
+            let Operand::Move(place) = operand else { return None };
+            place.as_local().filter(|local| body.args_iter().any(|arg| arg == *local))
+        }).collect();
+    }
     let tree = tcx.region_scope_tree(def_id.expect_local());
     #[expect(clippy::iter_over_hash_type, reason = "the one-to-one declaration map is inverted into a BTreeMap")]
     for (&id, &local) in &cx.names.bindings.declarations {
@@ -5584,9 +5600,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for (span, targets) in spans {
         leg_entries.entry(span).or_default().extend(targets);
     }
+    let mut argument_drops = BTreeMap::<Local, bool>::new();
     let mut record_scope = |rt: &mut Flow<'_, '_, 'tcx>, local: Local, loc: Location,
                             sites: &[Location], after: bool, site: Option<Span>, storage: bool| {
         if sites.is_empty() { return; }
+        if !storage && site.is_none() && !cx.names.locals.contains_key(&local)
+            && body.args_iter().any(|arg| arg == local)
+        {
+            if let LookupResult::Exact(root) = rt_md.rev_lookup.find(Place::from(local).as_ref()) {
+                let whole = rest_how(rt, sites, after, root) == "drops";
+                argument_drops.entry(local).and_modify(|all| *all &= whole).or_insert(whole);
+            }
+        }
         // Test the executable copies of both the arm entry and the end.
         let legs = scope_legs(dom, &leg_entries, sites);
         let boundary = cx.r.line_hi(cx.r.span_of(loc));
@@ -6285,7 +6310,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let exit = cx.rows.exit_site.get(&loc).copied();
                 let shared = cx.rows.shared_exits.get(&loc).map(Vec::as_slice).unwrap_or_default();
                 if !at_reassign && matches!(data.terminator().kind, TerminatorKind::Drop { replace: false, .. })
-                    && place.projection.is_empty() && cx.names.locals.contains_key(&place.local) {
+                    && place.projection.is_empty()
+                    && (cx.names.locals.contains_key(&place.local) || body.args_iter().any(|arg| arg == place.local)) {
                     for (inputs, after, site) in boundary_inputs(place.local, loc) {
                         record_scope(&mut rt, place.local, loc, &inputs, after, site.map(|s| s.0), false);
                     }
@@ -8873,6 +8899,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 .chain(held_in(&drop_regions, t.mid_index(at))).collect()
         },
     ));
+    scope_ends.whole_argument_drops = argument_drops.into_iter().filter_map(|(arg, whole)| whole.then_some(arg)).collect();
     scope_ends.terminal_calls = terminal_calls;
     scope_ends.terminal_points = terminal_points;
     let value_flow = super::value_flow::collect(tcx, body, &cx.names, &runs, &checked, &cx.rows.event_row);

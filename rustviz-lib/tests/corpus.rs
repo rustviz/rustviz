@@ -1388,7 +1388,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // closure capture + return, not a Branch.
         must_contain: &[
             "Closure capture (immutable borrow) from s to f",
-            "If f holds a borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            "f's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             "may have been moved",
@@ -1620,7 +1620,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "u's value is copied",
             // `let r = unsafe { &u._b };` — u is the lender.
             "Immutable borrow from u to r",
-            "If r holds a borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            "u is the owner of the resource; u._b is immutably borrowed by r, so you can't change or move u as a whole",
+            "If r holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
             "u's resource is moved",
             "Move from u to show",
             "u goes out of scope. No resource is dropped.",
@@ -1629,10 +1630,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // Pre-fix the AdtKind::Union arm panicked; a renderer
             // that treated unions as structs would create field
             // RAPs `u._a` / `u._b` with their own labels — guard
-            // against either regression. (Matching is exact, so
-            // name the column-label tooltips explicitly.)
-            "u._a",
-            "u._b",
+            // against either regression by checking the header text.
             "u._a, mutable",
             "u._b, mutable",
             // The read / borrow must not lose their source.
@@ -2767,7 +2765,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "t's borrow of the string literal ends (string literals live for the whole program)",
             "b's borrow of the byte string literal ends (byte string literals live for the whole program)",
             "Immutable borrow from COUNT to g",
-            "If g holds a borrow affecting COUNT, that borrow ends here. It no longer restricts access to COUNT",
+            "If g holds a shared borrow affecting COUNT, that borrow ends here. It no longer restricts access to COUNT",
             "Copy from GREETING to h",
             "h is initialized with a copy of GREETING",
             "h's borrow of what the static GREETING points to ends (it lives for the whole program)",
@@ -30463,10 +30461,43 @@ fn enum_payload_drop_flags_follow_the_exit_1904() {
 #[test]
 fn hidden_partial_exit_1904() {
     let svg = run_with_local_backend("drop_hidden_exit_1904").timeline_panel_string();
-    // Hiding the helper clears row states. The move of p.a still runs,
-    // and the process exits with p.b.
+    // The move of p.a runs between the parameter binding and process::exit.
+    // The hidden helper shifts the drawn rows, but p.b still owns its String.
+    check_review_tip(&svg, "p@L7-8:line:", &[
+        "p.a was moved out",
+        "p can't be used as a whole",
+        "p still owns p.b",
+    ], &["p is the owner of the resource"]);
+    check_review_tip(&svg, "p.b@L8:dot:owner_go_out_of_scope", &["p.b's resource is never dropped"],
+        &["Its resource is dropped"]);
     check_review_tip(&svg, "p@L8:dot:owner_go_out_of_scope", &["whatever p still holds is never dropped"],
         &["p's resource is never dropped"]);
+}
+
+#[test]
+fn hidden_items_keep_the_iterator_and_pattern_move_boundaries() {
+    let svg = run_with_local_backend("if_inside_for").timeline_panel_string();
+    // The iterator borrows xs on each pass. On the exiting edge the
+    // iterator is finished and the array still holds both of its Strings.
+    check_review_tip(&svg, "xs@L9-14:line:", &["iterator holds a shared borrow"], &[]);
+    check_review_tip(&svg, "xs@L14-15:line:", &["xs is the owner of the resource"], &["being shared"]);
+
+    let svg = run_with_local_backend("match_tuple_destructure").timeline_panel_string();
+    // Both Strings move into the irrefutable pattern's bindings.
+    check_review_tip(&svg, "pair@L13-15:line:", &["pair is the owner of the resource"], &[]);
+    assert!(rv_elements(&svg, "pair@L13-20:line:").is_empty());
+    check_review_tip(&svg, "pair@L20:dot:owner_go_out_of_scope",
+        &["pair.0 and pair.1 were moved out earlier", "no resource is dropped"], &["Its resource is dropped"]);
+}
+
+#[test]
+fn hidden_items_keep_the_unassigned_fork_explanation() {
+    let svg = run_with_local_backend("ref_static_lender_branches").timeline_panel_string();
+    // The RHS conditional chooses the reference before a is initialized.
+    check_review_tip(&svg, "a@L10:dot:branch", &[
+        "a has a separate timeline path for each branch of this conditional",
+        "a has no value yet",
+    ], &["a holds an immutable reference"]);
 }
 
 #[test]
@@ -44119,6 +44150,9 @@ fn struct_lines_after_maybe_moves_1568_1583() {
     for id in ["c2.r@L31:dot:static_die\"", "k.r@L39:dot:static_borrow+static_die"] {
         assert!(svg.contains(&format!("data-rv-id=\"{}", id)), "copied_ref_field_end_1568: no element {}", id);
     }
+    check_review_tip(&svg, "k.r@L39:dot:static_borrow+static_die",
+        &["k.r holds an immutable reference; it can read the borrowed resource"],
+        &["can read and write"]);
     assert!(!svg.contains("data-rv-id=\"k.r@L42:"), "k.r's end is drawn below its column");
     let svg = run_with_local_backend("fields_maybe_all_moved_1583").timeline_panel_string();
     for (var, row) in [("p", 17), ("q", 28), ("w", 38), ("x", 49), ("y", 57), ("z", 64)] {
@@ -49389,6 +49423,14 @@ fn temp_review_cleanup_follows_each_propagating_edge() {
         }
     }
     assert!(missing.is_empty(), "missing cleanup of the live String in {missing:?}");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L61:dot:owner_go_out_of_scope", &[
+        "this call never returns",
+        "kept alive past the end of its statement",
+        "If the call unwinds, the temporary is dropped during cleanup",
+    ], &[]);
+    assert!(rv_elements(&svg, "(temporary)@L62:dot:owner_go_out_of_scope").is_empty(),
+        "the diverging call has no normal successor to the closing brace");
 }
 
 #[test]
@@ -49966,6 +50008,17 @@ fn approximation_review_async_execution_is_driven_by_polling() {
     check_review_tip(&svg, "fut@L57:dot:static_borrow",
         &["run is an async fn", "RustViz doesn't draw its body", "which runs when fut is polled"],
         &["which runs when fut is awaited"]);
+}
+
+#[test]
+fn async_parameter_scope_end_describes_the_transfer_to_the_future() {
+    let svg = run_with_local_backend("approx_async_135").timeline_panel_string();
+    check_review_tip(&svg, "s@L7:dot:owner_go_out_of_scope",
+        &["s goes out of scope", "Its value was moved into the returned future"],
+        &["Its resource is dropped"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let end = doc.descendants().find(|node| node.attribute("data-rv-id") == Some("s@L7:dot:owner_go_out_of_scope")).unwrap();
+    assert_eq!(end.attribute("data-rv-drop"), None);
 }
 
 #[test]

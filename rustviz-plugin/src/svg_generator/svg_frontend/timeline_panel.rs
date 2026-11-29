@@ -726,7 +726,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     let min_height = dot_bottom.max(segment_bottom.max(dots.lanes.painted_bottom).ceil() as i64) as i32;
     // Written last: a call icon (`f`) added by the arrow pass shares
     // the dot of the borrow it makes.
-    dots.add_approx_notes(&visualization_data.approx_notes, &visualization_data.row_lines);
+    dots.add_approx_notes(&visualization_data.approx_notes, &visualization_data.panel_lines);
     dots.flush(&mut output, &registry);
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry); // struct box
 
@@ -1403,7 +1403,12 @@ fn render_branch_dots(
         } else if entry_maybe_init {
             format!("The borrow checker can't prove that {} holds a value at this branch decision.", is.real_name())
         } else if entry.is_some_and(|cell| cell.init == crate::facts::table::Init::Unassigned) {
-            hover_messages::state_uninitialized(&is.real_name())
+            let unassigned = hover_messages::state_uninitialized(&is.real_name());
+            if rap.is_ref() && split_drawn {
+                format!("{}. {unassigned}", event.print_message_with_name(&mut is.real_name()))
+            } else {
+                unassigned
+            }
         } else if moved_at_event && split_has_line {
             // The entry state still draws a dashed fork, for example
             // after a block that may have left the binding unassigned.
@@ -1450,24 +1455,7 @@ fn render_branch_dots(
         let mut leftover: Vec<(String, &'static str)> = Vec::new();
         for (arm, branch) in branch_history.iter().enumerate() {
             dots.set_carry(*hash, arm_carry.clone());
-            // Whether the value is still owned when it goes out
-            // of scope inside the branch: only at a `return`
-            // (#363), where it's dropped if so.
-            // The last state it goes out of scope from, not the one
-            // before the first gap: a conditional nested in the branch
-            // leaves an out-of-scope gap of its own, between its split
-            // and its join, and a move before it would read as "nothing
-            // to drop" although the nested branches all gave the
-            // variable a new value (#1135, #1194).
-            let hold = (1..branch.states.len()).rev()
-                .find(|&i| matches!(branch.states[i].2, State::OutOfScope)
-                    && !matches!(branch.states[i - 1].2, State::OutOfScope))
-                // (`Uninit`: may hold no value, #244.)
-                .map_or(false, |i| matches!(
-                    branch.states[i - 1].2,
-                    State::FullPrivilege { s: LineState::Full | LineState::Gray } | State::PartialPrivilege { .. }
-                ));
-            render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, hold, dots, held_at_event);
+            render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, held_at_event);
             if branch.diverges && branch_history.iter().all(|b| b.diverges) {
                 // The end dot occupies the stop marker on this column.
                 let stop = ty.get_start_end(arm).1;
@@ -1769,7 +1757,7 @@ fn render_branch_dots(
             let full = visualization_data.timelines.get(hash).map_or(history, |t| &t.history);
             Some(if is_branch_temp_col(rap) {
                 // A temporary a `let` extends through a branch (#1397).
-                hover_messages::event_dot_branch_merge_temp_made(&is.real_name(), made_on_line(full, &visualization_data.row_lines))
+                hover_messages::event_dot_branch_merge_temp_made(&is.real_name(), made_on_line(full, &visualization_data.panel_lines))
             } else if reassigned == Some(true) {
                 hover_messages::event_dot_branch_merge_maybe_init_then_reassigned(&is.real_name(), false, moved)
             } else if reassigned == Some(false) {
@@ -2066,17 +2054,20 @@ fn scope_end_message(
     index: usize,
     event: &Event,
     line_number: &usize,
-    resource_hold: bool,
     mut name: String,
     visualization_data: &VisualizationData,
 ) -> (String, bool) {
         use crate::facts::{ScopeDrop, TempValue};
         let mut title;
-        let Event::OwnerGoOutOfScope { ro, id, .. } = event else { unreachable!() };
+        let Event::OwnerGoOutOfScope { ro, id, early, exit_site, .. } = event else { unreachable!() };
         // A static outlives the function (#690).
         if ro.is_static() {
             title = hover_messages::event_dot_static(&name);
             return (title, false);
+        }
+        if visualization_data.row_layout.future_parameters.contains(&ro.get_owner()) {
+            let scope = hover_messages::event_dot_owner_go_out_of_scope(&name);
+            return (scope + ". Its value was moved into the returned future.", false);
         }
         let in_branch = !std::ptr::eq(&visualization_data.timelines[hash].history, history);
         // The events on the path to an exit's drop in a branch, from the
@@ -2090,8 +2081,11 @@ fn scope_end_message(
         let is_plain = ro.is_plain_value()
             || never_drops;
         let end = visualization_data.row_layout.scope_ends.get(id);
-        let temp = visualization_data.row_layout.temp_scope_ends.get(id);
-        let effect = end.map(|end| end.effect).or_else(|| Some(match temp? {
+        let temp = visualization_data.row_layout.temp_scope_ends.get(id).copied();
+        let argument = (early.is_none() && exit_site.is_none()
+            && visualization_data.row_layout.whole_parameter_drops.contains(hash)).then_some(TempValue::Whole);
+        let synthetic = temp.or(argument);
+        let effect = end.map(|end| end.effect).or_else(|| Some(match synthetic? {
             TempValue::Whole => ScopeDrop::Whole,
             TempValue::Conditional => ScopeDrop::Conditional,
             TempValue::Remaining => ScopeDrop::Remaining,
@@ -2101,12 +2095,8 @@ fn scope_end_message(
             let name = styled_name_html(&name);
             return (format!("{name} goes out of scope. If its value was moved out before this exit, there is nothing to drop here."), false);
         }
-        // For named places the destructor's own state decides the mark.
-        // Replay is still used for synthetic columns and special exit
-        // explanations that have no ordinary MIR storage boundary.
-        let resource_hold = end.map(|end| end.has_value && !end.payload_moved && !end.payload_maybe)
-            .or_else(|| temp.map(|value| *value == TempValue::Whole))
-            .unwrap_or(resource_hold);
+        let resource_hold = end.map_or_else(|| synthetic == Some(TempValue::Whole),
+            |end| end.has_value && !end.payload_moved && !end.payload_maybe);
         let can_be_conditional = effect.is_none_or(|h| h == ScopeDrop::Conditional);
         if effect == Some(ScopeDrop::ExitStorage) {
             return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
@@ -2306,7 +2296,7 @@ fn scope_end_message(
             // started (#1036).
             return (if is_branch_temp_col(ro) {
                     // A temporary a `let` extends through a branch (#1397).
-                    hover_messages::event_dot_go_out_of_scope_temp_made(&name, made_on_line(history, &visualization_data.row_lines), visualization_data.row_layout.temp_drop_flags.contains(id))
+                    hover_messages::event_dot_go_out_of_scope_temp_made(&name, made_on_line(history, &visualization_data.panel_lines), visualization_data.row_layout.temp_drop_flags.contains(id))
                 } else if end.is_some_and(|e| e.moved && e.unassigned) || init_by_maybe_held(exit_path.as_deref().unwrap_or(history)) {
                     hover_messages::event_dot_go_out_of_scope_maybe_kept(&name, &ro.drop_note())
                 } else {
@@ -2492,11 +2482,15 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
             | Event::Copy { .. } | Event::Acquire { .. }) {
         return None;
     }
-    if let Some((&function, local)) = vd.fn_source_lines.get(rap.hash()).zip(rap.ref_local()) {
+    let projected = layout.projected_reference_ends.get(&event.get_id()).copied();
+    let local = rap.ref_local().or_else(|| projected.map(|(local, _)| local));
+    if let Some((&function, local)) = vd.fn_source_lines.get(rap.hash()).zip(local) {
         let table = &vd.state_table;
-        let before_end = layout.segment_points.get(&event.get_id()).map(|point| match *point {
-            SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } =>
-                SegmentPoint::Before(at),
+        let before_end = projected.map(|(_, point)| point).or_else(|| {
+            layout.segment_points.get(&event.get_id()).map(|point| match *point {
+                SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } =>
+                    SegmentPoint::Before(at),
+            })
         });
         let ids = table.end_loans.get(&event.get_id());
         let cell_at = |point| table.segment_point_cell(function, rap.name(), point)
@@ -2550,7 +2544,6 @@ fn render_dot(
     history: &Vec<(usize, Event)>,
     timeline_data: &TimelineColumnData,
     visualization_data: &VisualizationData,
-    resource_hold: bool,
     dots: &mut DotLayer,
     held_before: bool,
 ) {
@@ -2559,13 +2552,6 @@ fn render_dot(
     // holds one is an assignment (`n += 1`, `p.x = 5`), not an
     // initialization (#178).
     let mut held = held_before;
-    // Same-named variables of sibling blocks share a column and each
-    // goes out of scope at its own `}` (#589): whether one still holds
-    // its resource there is whether it still holds a value just before
-    // that event (a `drop(s)` in the first block is not undone by the
-    // second block's own `s`), not the column's penultimate state.
-    let scope_ends = history.iter().filter(|(_, e)| matches!(e, Event::OwnerGoOutOfScope { .. })).count();
-    let resource_hold_of_column = resource_hold;
     // Whether the column's value was moved away earlier in `history`
     // (and nothing was put back): a conditional after that finds it
     // empty, so no line runs into or out of its split (#694).
@@ -2581,11 +2567,6 @@ fn render_dot(
         BTreeMap::new()
     };
     for (i, (line_number, event)) in history.iter().enumerate() {
-        let resource_hold = if scope_ends > 1 && matches!(event, Event::OwnerGoOutOfScope { .. }) {
-            held
-        } else {
-            resource_hold_of_column
-        };
         let moved_at_event = moved_out;
         let mut held_at_event = held;
         if let Event::Acquire { break_alt: Some(_), .. } | Event::Copy { break_alt: Some(_), .. } = event {
@@ -2654,7 +2635,7 @@ fn render_dot(
                 // at a `return` is in it (#482): the variable itself
                 // takes no part, so no split or join dot.
                 for branch in branch_history.iter() {
-                    render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, false, dots, false);
+                    render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, false);
                 }
                 continue;
             }
@@ -2693,6 +2674,12 @@ fn render_dot(
             if matches!(event, Event::OwnerGoOutOfScope { .. } | Event::RefGoOutOfScope { .. })
                 && visualization_data.row_layout.terminal_calls.contains(&event.get_id()) {
                 data.title = format!("The timeline for {} ends here because this call never returns.", hover_messages::styled_name_html(&name));
+                if let Some(&unwinds) = visualization_data.row_layout.terminal_temp_scopes.get(&event.get_id()) {
+                    data.title.push_str(" A let borrowed this temporary, so it was kept alive past the end of its statement.");
+                    if unwinds {
+                        data.title.push_str(" If the call unwinds, the temporary is dropped during cleanup.");
+                    }
+                }
                 append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
                 continue;
             }
@@ -2717,7 +2704,7 @@ fn render_dot(
                     continue;
                 }
                 Event::OwnerGoOutOfScope { early, .. } => {
-                let (mut title, dropped) = scope_end_message(hash, history, i, event, line_number, resource_hold, name, visualization_data);
+                let (mut title, dropped) = scope_end_message(hash, history, i, event, line_number, name, visualization_data);
                 let scope = visualization_data.row_layout.scope_ends.get(&event.get_id());
                 if scope.is_some_and(|end| end.flag) && !title.contains("drop flag") {
                     title.push_str(" Rust tracks this with a runtime drop flag.");
@@ -4162,7 +4149,7 @@ fn branch_temp_maybe_made(vd: &VisualizationData, hash: &u64, history: &[(usize,
     }
     let path = history_path(&timeline.history, history, i)?;
     matches!(init_at_end(&path), Some(InitJoin::Maybe { .. }))
-        .then(|| made_on_line(&timeline.history, &vd.row_lines))
+        .then(|| made_on_line(&timeline.history, &vd.panel_lines))
 }
 
 // The source line a column first gets a value on, looking into the
@@ -5551,40 +5538,14 @@ fn render_dots_string(
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
 ) -> DotLayer {
     let mut dots = DotLayer::default();
-    let timelines = &visualization_data.timelines;
-    for (hash, timeline) in timelines {
-        // render just the name of Owners and References
-        match timeline.resource_access_point {
-            ResourceAccessPoint::Function(_) => {
-                // nothing to be done
-            },
-            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) | ResourceAccessPoint::MutRef(_) | ResourceAccessPoint::StaticRef(_) =>
-            {
-                let resource_hold = if matches!(
-                    timeline.resource_access_point,
-                    ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_)
-                ) {
-                    // Each owner / struct has at least two states (init →
-                    // gos); the penultimate one tells us what state the
-                    // RAP was in *just before* going out of scope. If it
-                    // still held the resource (FullPrivilege /
-                    // PartialPrivilege) the destructor runs and we want
-                    // the down-arrow drop indicator. Includes Struct so
-                    // a `let r = Rect{..}` shows the drop on r at end of
-                    // scope (and on r.w / r.h, which are also Struct
-                    // RAPs in the data model).
-                    holds_resource_at_scope_end(timeline)
-                } else { false };
-                render_dot(hash, &timeline.history, &resource_owners_layout[hash], visualization_data, resource_hold, &mut dots, false);
-            },
+    for (hash, timeline) in &visualization_data.timelines {
+        if !timeline.resource_access_point.is_fn() {
+            render_dot(hash, &timeline.history, &resource_owners_layout[hash], visualization_data, &mut dots, false);
         }
     }
     dots
 }
 
-// Whether an owner / struct column still holds its resource just
-// before going out of scope: the penultimate state (the last one is the
-// out-of-scope state) is FullPrivilege / PartialPrivilege.
 // Whether a `break` carries a field of the struct column `hash` (at any
 // depth) out of its loop on `line` (#1280): a Move marked `break_out`.
 fn field_broken_out_at(visualization_data: &VisualizationData, hash: u64, line: usize) -> bool {
@@ -5623,19 +5584,6 @@ fn broken_out_of_block(visualization_data: &VisualizationData, hash: u64) -> Opt
         ResourceAccessPoint::Struct(Struct { is_member: true, owner, name, .. }) if *owner == root && name.starts_with(&prefix))).collect();
     fields.sort_by_key(|f| f.resource_access_point.name().clone());
     fields.into_iter().find_map(alt_in)
-}
-
-fn holds_resource_at_scope_end(timeline: &Timeline) -> bool {
-    let penultimate_state = timeline
-        .states
-        .get(timeline.states.len().saturating_sub(2))
-        .unwrap_or(&(0, 0, State::Invalid))
-        .2
-        .clone();
-    matches!(
-        penultimate_state,
-        State::FullPrivilege { .. } | State::PartialPrivilege { .. }
-    )
 }
 
 // The events that lead to `history[..upto]`, where `history` is the

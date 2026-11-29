@@ -3729,11 +3729,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             if temp.root_flags.get(&anchor) == Some(&true) {
               flags.insert(id);
             }
-            if matches!(e, ExternalEvent::GoOutOfScope { early: None, .. }) && !ro.is_member() {
+            if matches!(e, ExternalEvent::GoOutOfScope { early: None, .. }) {
               if let Some(values) = temp.root_ends.get(&anchor) {
                 let mut values = values.values();
-                if let Some(&value) = values.next().filter(|_| values.next().is_none()) {
-                  scopes.insert(id, value);
+                // The lowered let-else may have distinct normal drops of
+                // this same temporary. Use their effect when they agree.
+                if let Some(&value) = values.next().filter(|first| values.all(|value| value == *first)) {
+                  // A whole root drop also drops its owned fields. A
+                  // partial drop needs evidence about the individual field.
+                  if !ro.is_member() || !ro.never_drops() && value == TempValue::Whole {
+                    scopes.insert(id, value);
+                  }
                 }
               }
             }
@@ -4598,6 +4604,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       .filter_map(|(_, e)| e.is_gos_ev().cloned())
       .collect()
   }
+
+  fn mark_parameter_scope_end(&mut self, argument: Local, column: u64) {
+    let Some(facts) = self.body_facts else { return };
+    if facts.scope_ends.future_arguments.contains(&argument) {
+      self.row_layout.future_parameters.insert(column);
+    } else if facts.scope_ends.whole_argument_drops.contains(&argument) {
+      self.row_layout.whole_parameter_drops.insert(column);
+    }
+  }
 }
 
 impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
@@ -4671,6 +4686,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
         self.mark_owner_type(&col, ty);
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+        self.mark_parameter_scope_end(parameter, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();
         self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: Some(ParamRest { fn_name, parts: Vec::new() }) });
         *self.unique_id += 1;
@@ -4753,6 +4769,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+              self.mark_parameter_scope_end(parameter, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;
               // The borrows are added once every parameter is
@@ -4844,6 +4861,10 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
           }
           self.add_external_event(line_num, ExternalEvent::InitRefParam { param: self.raps.get(&name).unwrap().rap.to_owned(), id: *self.unique_id, own_param, in_pattern: None, rest: rest.take() });
           *self.unique_id += 1;
+          if pat.hir_id == param.pat.hir_id && !ty.is_ref() {
+            let hash = *self.raps.get(&name).unwrap().rap.hash();
+            self.mark_parameter_scope_end(parameter, hash);
+          }
           // A by-value struct parameter owns its fields' resources too
           // (and drops them at the end of the body unless moved on).
           self.bind_struct_fields(line_num, &name);

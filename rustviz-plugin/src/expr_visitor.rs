@@ -9694,9 +9694,42 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             line = row;
             self.row_layout.terminal_calls.insert(id);
         }
+    } else if ro.is_temporary() && !ro.is_member() {
+        if let Some((row, unwinds)) = self.extended_temp_terminal(&ro, leg) {
+            line = row;
+            self.row_layout.terminal_calls.insert(id);
+            self.row_layout.terminal_temp_scopes.insert(id, unwinds);
+        }
     }
     *self.unique_id += 1;
     Some((line, ExternalEvent::GoOutOfScope { ro, id, exit_site, early: None }))
+}
+
+fn extended_temp_terminal(&self, ro: &ResourceAccessPoint, leg: Option<rustc_span::Span>) -> Option<(usize, bool)> {
+    use crate::facts::{DropRoute, Fact, TempValue};
+    let facts = self.body_facts?;
+    let local = ro.owner_local()?;
+    let temp = facts.temporary(local)?;
+    if !temp.extended || temp.root_ends.contains_key(&None) {
+        return None;
+    }
+    let mut calls = facts.scope_ends.terminal_calls.get(&local)?.iter()
+        .filter(|(site, _)| leg.is_none_or(|span| span.contains(*site)));
+    let &(site, row) = calls.next()?;
+    if !calls.all(|other| other.0 == site) {
+        return None;
+    }
+    let mut points = facts.scope_ends.terminal_points.get(&site.with_parent(None))?.iter();
+    let at = *points.next()?;
+    if points.next().is_some() {
+        return None;
+    }
+    let unwinds = facts.rows.iter().flat_map(|row| &row.facts).any(|event| {
+        event.drop_route == DropRoute::Unwind && event.occurrence.exit == Some(at)
+            && matches!(&event.fact, Fact::TempDrop { place, remainder, .. }
+                if place.local == local && place.projection.is_empty() && remainder.value == TempValue::Whole)
+    });
+    Some((row, unwinds))
 }
 
 fn add_scope_end(&mut self, ro: ResourceAccessPoint, layout_end: usize) {

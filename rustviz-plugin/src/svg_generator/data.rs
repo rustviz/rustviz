@@ -4957,10 +4957,10 @@ pub struct VisualizationData {
     /// order the plugin found them.
     pub approx_notes: Vec<ApproxNote>,
 
-    /// The source line the code panel shows on each visual row (`None`
-    /// on rows it adds), set by `render_svg` before the timeline is
-    /// drawn: approximation notes are placed by source line.
+    /// Original source line for each visual row. Synthetic rows have no line.
     pub row_lines: Vec<Option<usize>>,
+    /// The corresponding line numbers in the code panel, after hiding source.
+    pub panel_lines: Vec<Option<usize>>,
 
     /// Columns (rap.hash()) of fns whose column headers go two rows above
     /// the signature instead of one, set by `render_svg`: a conditional

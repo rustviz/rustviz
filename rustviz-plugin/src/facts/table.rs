@@ -357,19 +357,6 @@ impl StateTable {
         StateTable { bodies, drop_wording, joins, imaginary_arms, ..Default::default() }
     }
 
-    /// Hidden code still has MIR scope ends and residual exits. Keep the
-    /// drop wording and move its row keys with the code panel. Joins use
-    /// compiler identities, so they are independent of the SVG rows.
-    pub fn hide_rows(&mut self, keep: impl Fn(usize) -> bool, shift: impl Fn(usize) -> usize) {
-        let mut drop_wording = std::mem::take(&mut self.drop_wording);
-        for wording in drop_wording.values_mut() {
-            wording.scope_partials = std::mem::take(&mut wording.scope_partials).into_iter()
-                .filter(|(row, _)| keep(*row)).map(|(row, parts)| (shift(row), parts)).collect();
-        }
-        let joins = std::mem::take(&mut self.joins);
-        *self = Self { drop_wording, joins, ..Self::default() };
-    }
-
     /// The state of `column` of the MIR body `function` after `row`,
     /// carried from the nearest row at or above it that has a state of
     /// its own, but not above `floor` (the first row of the leg being

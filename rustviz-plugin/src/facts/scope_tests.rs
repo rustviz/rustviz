@@ -219,6 +219,73 @@ fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
 }
 
 #[test]
+fn lifetime_extended_field_scope_marks_use_the_whole_temporary_drop() {
+    with_fixture_visitor("extended_temp_projection_1165", "main", |v| {
+        v.emit_borrow_ends();
+        v.mark_temp_moves(0);
+        let mut fields = 0;
+        for (_, event) in v.preprocessed_events.iter() {
+            let ExternalEvent::GoOutOfScope { ro, id, .. } = event else { continue };
+            if !ro.is_member() || ro.never_drops() { continue; }
+            let root = v.raps.values().find(|rd| *rd.rap.hash() == ro.get_owner()).unwrap();
+            let Some(temp) = root.rap.owner_local().and_then(|local| v.facts.unwrap().temporary(local)) else {
+                continue;
+            };
+            let mut ends = temp.root_ends[&None].iter();
+            let (end, value) = ends.next().unwrap();
+            assert!(ends.next().is_none());
+            assert!(end.exit.is_none());
+            assert!(matches!(v.mir_body[end.at.block].terminator().kind,
+                TerminatorKind::Drop { place, .. } if place.as_local() == Some(temp.local)));
+            assert_eq!(*value, TempValue::Whole);
+            assert_eq!(v.row_layout.temp_scope_ends.get(id), Some(&TempValue::Whole), "{}", ro.name());
+            fields += 1;
+        }
+        assert_eq!(fields, 3);
+    });
+}
+
+#[test]
+fn lifetime_extended_let_else_scope_mark_uses_agreeing_drops() {
+    with_fixture_visitor("let_else_temp_fork_1481", "ref_binding", |v| {
+        v.emit_borrow_ends();
+        v.mark_temp_moves(0);
+        let mut ends_proved = 0;
+        for (_, event) in v.preprocessed_events.iter() {
+            let ExternalEvent::GoOutOfScope { ro, id, early: None, exit_site: None } = event else { continue };
+            let Some(temp) = ro.owner_local().filter(|_| ro.is_temporary())
+                .and_then(|local| v.facts.unwrap().temporary(local)) else { continue };
+            let drops = &temp.root_ends[&None];
+            assert_eq!(drops.len(), 2);
+            for (end, value) in drops {
+                assert!(matches!(v.mir_body[end.at.block].terminator().kind,
+                    TerminatorKind::Drop { place, .. } if place.as_local() == Some(temp.local)));
+                assert_eq!(*value, TempValue::Whole);
+            }
+            assert_eq!(v.row_layout.temp_scope_ends.get(id), Some(&TempValue::Whole));
+            ends_proved += 1;
+        }
+        assert_eq!(ends_proved, 1);
+    });
+}
+
+#[test]
+fn projected_shared_holder_end_uses_its_mir_slot() {
+    with_fixture_visitor("copied_ref_field_end_1568", "param_in_loop", |v| {
+        v.emit_borrow_ends();
+        crate::event_order::order_body(v, v.facts.unwrap());
+        let (local, point) = v.preprocessed_events.iter().find_map(|(_, event)| {
+            let ExternalEvent::StaticDie { from, id, .. } = event else { return None };
+            (from.extract_rap()?.name() == "k.r").then(|| v.row_layout.projected_reference_ends.get(id)).flatten()
+        }).copied().expect("the compiler carries and releases k.r's installed shared reference");
+        let state = &v.facts.unwrap().segment_points[&point];
+        assert_eq!(state.locals["k.r"], Some(local));
+        assert_eq!(state.state["k.r"], "own");
+        assert!(state.lent.get("k.r").is_none_or(Vec::is_empty));
+    });
+}
+
+#[test]
 fn a_breakless_loop_scope_mark_reads_the_backedge() {
     with_fixture_visitor("loop_runs_on_1057", "onlybr", |v| {
         v.emit_borrow_ends();

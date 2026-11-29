@@ -1498,6 +1498,10 @@ impl ScopeEnd {
 
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ScopeEnds {
+    /// Arguments moved directly into the future returned by an async wrapper.
+    pub(crate) future_arguments: BTreeSet<rustc_middle::mir::Local>,
+    /// Unnamed ABI arguments that drop a wholly initialized value on ordinary exits.
+    pub(crate) whole_argument_drops: BTreeSet<rustc_middle::mir::Local>,
     /// Calls with no normal successor, observed while the local's storage is live.
     /// These mark the end of a timeline even when no destructor executes.
     pub(crate) terminal_calls: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_span::Span, usize)>>,
