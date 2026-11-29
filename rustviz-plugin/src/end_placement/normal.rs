@@ -608,7 +608,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       for (id, ends) in copy_releases {
         let fact = ends[0].fact;
         self.row_layout.record_arm_point(id, fact);
-        self.row_layout.copy_release_arrows.insert(id);
+        // All these loans borrow the same whole referent of `parent`.
+        self.row_layout.copy_release_movement.insert(id,
+          crate::svg_generator::hover_messages::borrow_end_movement(first.borrowed_noun()));
         self.drawn_references.ends.insert(id, ends);
       }
       removed.insert(id);
@@ -1980,7 +1982,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 let holder = styled_name_html(&endpoints(slot).0.name());
                 let exact = matches!(edge.end_places.as_slice(), [p] if edge.exact_end_places.contains(p));
                 self.row_layout.fork_arrow_titles.insert(event.get_id(),
-                  super::cases::call_title(&holder, &lender, kind, exact));
+                  super::cases::call_title(&holder, &lender, kind, exact, info));
               }
             }
             put.push((site, event, false));
@@ -2089,7 +2091,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               let h = styled_name_html(holder.name());
               let title = self.fork_lender(info).map_or_else(
                 || format!("{h}'s {kind} borrow ends"),
-                |l| super::cases::call_title(&h, &l, kind, edge.exact_end_places.iter().any(&belongs)),
+                |l| super::cases::call_title(&h, &l, kind, edge.exact_end_places.iter().any(&belongs), info),
               );
               self.row_layout.fork_arrow_titles.insert(e.get_id(), title);
             }
@@ -2119,8 +2121,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             calls.extend(&cases.calls);
             let mut text = cases.text.clone();
             if !alternatives.is_empty() {
-              if let Some(lender) = facts.loans.iter().find(|info| info.loan == loan).and_then(|info| self.fork_lender(info)) {
-                text.push_str(&format!(". This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the value"));
+              if let Some((info, lender)) = facts.loans.iter().find(|info| info.loan == loan)
+                .and_then(|info| Some((info, self.fork_lender(info)?)))
+              {
+                let movement = crate::svg_generator::hover_messages::borrow_end_movement(info.borrowed_noun());
+                text.push_str(&format!(". This borrow no longer restricts access to {lender}. {movement}"));
               }
             }
             // All histories leave this holder without its loan. Keep its

@@ -1334,6 +1334,7 @@ mod tests {
                 line: 3,
                 col: 5,
                 lender: "s".into(),
+                borrowed_drop_glue: Some(DropGlue::Known),
                 box_payload: false,
                 columns: vec!["s".into()],
                 whole: BTreeSet::from(["s".into()]),

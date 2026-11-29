@@ -3108,12 +3108,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             line: cx.row_of(*loc),
             col: cx.rows.col.get(loc).copied().unwrap_or(0),
             lender,
+            borrowed_drop_glue: Some(drop_glue(bp.ty(body, tcx).ty)),
             box_payload: bp.iter_projections().last().is_some_and(|(base, step)|
                 step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box()),
             projected: cx.names.projected(tcx, body, bp),
             payload: cx.names.payload(tcx, body, bp),
             temp_borrow: bp.as_local().filter(|_| source == "temporary")
-                .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, known_needs_drop(bp.ty(body, tcx).ty))),
+                .and_then(|_| bd.assigned_place().as_local()),
             temp_fields: (source == "temporary" && bp.projection.iter().all(|p| matches!(p, ProjectionElem::Field(..))))
                 .then(|| cx.names.name_in_temp(body, bp, String::new())),
             columns: cols,
@@ -3189,6 +3190,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             line,
             col,
             lender: u.lender.clone(),
+            borrowed_drop_glue: u.place.map(|p| p.ty(body, tcx).ty)
+                .or_else(|| body.local_decls[u.param?].ty.builtin_deref(false))
+                .map(drop_glue),
             box_payload: u.place.is_some_and(|p| p.iter_projections().last().is_some_and(|(base, step)|
                 step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box())),
             temp_fields: None, temp_borrow: None,

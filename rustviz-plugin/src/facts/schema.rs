@@ -1050,6 +1050,9 @@ pub struct LoanInfo {
     /// The borrowed place as the source writes it (`s`, `p.a`, `v[_]`,
     /// `*b`, `(o as Some).0`).
     pub lender: String,
+    /// Drop glue of the borrowed MIR place, which can differ from its column.
+    #[serde(skip)]
+    pub(crate) borrowed_drop_glue: Option<super::drop_wording::DropGlue>,
     /// The issued borrow is of the contents of a Box.
     #[serde(skip)]
     pub(crate) box_payload: bool,
@@ -1057,10 +1060,9 @@ pub struct LoanInfo {
     /// The root is identified by lender_local even with identical source text.
     #[serde(skip)]
     pub(crate) temp_fields: Option<String>,
-    /// Direct binding of a borrow of the whole temporary and whether
-    /// that borrowed type has drop glue.
+    /// Direct binding of a borrow of the whole temporary.
     #[serde(skip)]
-    pub(crate) temp_borrow: Option<(rustc_middle::mir::Local, bool)>,
+    pub(crate) temp_borrow: Option<rustc_middle::mir::Local>,
     #[serde(skip)]
     pub(crate) projected: Option<ProjectedPlace>,
     #[serde(skip)]
@@ -1147,6 +1149,10 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    pub(crate) fn borrowed_noun(&self) -> Option<&'static str> {
+        self.borrowed_drop_glue?.noun()
+    }
+
     pub(crate) fn reference_place(&self) -> &str {
         self.reference_label.as_ref().map_or(&self.lender, |label| &label.text)
     }
