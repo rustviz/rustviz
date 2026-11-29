@@ -2067,6 +2067,41 @@ impl<'tcx> Order<'_, 'tcx> {
         slots.first().filter(|_| slots.len() == 1).cloned()
     }
 
+    /// A plotted end of the reference itself, including caller references
+    /// and opaque call results for which there is no issuing borrow store.
+    fn reference_stop(&self, event: &E, point: Option<SegmentPoint>, arm: Option<crate::facts::SourceArm>) -> Option<Local> {
+        let id = event.get_id();
+        let holder = endpoints(event).0.extract_rap().filter(|rap| rap.is_ref())?;
+        let slot = self.reference_slot(holder)?;
+        let matches = |end: &crate::facts::repoints::Boundary<'_>| {
+            let at = end.fact.occurrence;
+            at.successor.is_some() && end.fact.end_places.iter()
+                .any(|place| place.local == slot.local.index() && place.projection == slot.projection)
+                && end.fact.drop_route == DropRoute::Normal
+        };
+        let bound = self.references.ends.get(&id);
+        let ends = || bound.into_iter().flatten().copied()
+            .chain(self.ends.get(&id).into_iter().flatten().filter(|_| bound.is_none())
+                .flat_map(|&loan| self.reference_facts.ends(loan)))
+            .filter(matches);
+        let on_point = |end: &crate::facts::repoints::Boundary<'_>| matches!(point,
+            Some(SegmentPoint::Edge { from, to }) if end.fact.occurrence.at == from
+                && end.fact.occurrence.successor == Some(to));
+        let matched_point = ends().any(|end| on_point(&end));
+        let mut selected = ends().filter(|end| {
+            if matched_point {
+                on_point(end)
+            } else {
+                arm.map_or(point.is_none(), |arm|
+                    self.facts.release_on_arm(self.tcx, self.body, arm, end.fact.occurrence))
+            }
+        });
+        let first = selected.next()?.fact;
+        (first.stopped_references.contains(&slot) && selected.all(|end|
+            end.fact.occurrence == first.occurrence && end.fact.stopped_references.contains(&slot)))
+            .then_some(slot.local)
+    }
+
     /// A single MIR release or holder end for this particular reference
     /// slot, paired with the definition that supplied that loan.
     fn direct_reference_end(&self, event: &E, continuing_release: Option<crate::facts::repoints::Boundary<'_>>,
@@ -2247,7 +2282,9 @@ impl<'tcx> Order<'_, 'tcx> {
         stores.next().is_some() && stores.next().is_none()
     }
 
-    fn order_list(&self, events: &mut [(usize, E)], map: &mut BTreeMap<usize, Vec<E>>, layout: &mut RowLayout, dead: bool, top_level: bool) {
+    fn order_list(&self, events: &mut [(usize, E)], map: &mut BTreeMap<usize, Vec<E>>, layout: &mut RowLayout,
+        dead: bool, top_level: bool, source: Option<crate::facts::SourceArm>,
+    ) {
         for (line, e) in events.iter() {
             if let E::GoOutOfScope { ro, early: None, .. } = e {
                 if let Some(local) = ro.ref_local() {
@@ -2306,7 +2343,7 @@ impl<'tcx> Order<'_, 'tcx> {
                     });
                     if unreachable { layout.unreachable_arms.insert((*id, index)); }
                     self.describe_shared_call_result(&arm.e_data, layout);
-                    self.order_list(&mut arm.e_data, &mut arm.line_map, layout, unreachable, false);
+                    self.order_list(&mut arm.e_data, &mut arm.line_map, layout, unreachable, false, arm.source);
                 }
             }
             if let Some(lender) = self.shadowed_borrow_lender(ev) {
@@ -2411,6 +2448,12 @@ impl<'tcx> Order<'_, 'tcx> {
                             }
                         }
                     }
+                }
+            }
+            for event in indices.iter().map(|&i| &events[i].1).filter(|event| end(event)) {
+                let id = event.get_id();
+                if let Some(local) = self.reference_stop(event, layout.segment_points.get(&id).copied(), source) {
+                    layout.reference_stops.insert(id, local);
                 }
             }
             if top_level && straight_line {
@@ -2602,7 +2645,7 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
         &mut visitor.row_layout,
     );
     order.across_arms(visitor.preprocessed_events, &mut Vec::new(), &mut visitor.row_layout);
-    order.order_list(visitor.preprocessed_events, visitor.event_line_map, &mut visitor.row_layout, false, true);
+    order.order_list(visitor.preprocessed_events, visitor.event_line_map, &mut visitor.row_layout, false, true, None);
 }
 
 /// Read the independent columns in their existing order, emitting any
@@ -2800,6 +2843,7 @@ pub struct RowLayout {
     pub(crate) direct_receipts: BTreeMap<usize, SegmentPoint>,
     pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
     pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
+    pub(crate) reference_stops: BTreeMap<usize, Local>,
     pub(crate) direct_loan_boundaries: BTreeMap<usize, DirectLoanBoundary>,
     pub(crate) direct_temporary_ends: BTreeMap<usize, DirectTemporaryEnd>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
@@ -2867,6 +2911,7 @@ impl RowLayout {
         self.direct_receipts.append(&mut other.direct_receipts);
         self.direct_moves.append(&mut other.direct_moves);
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
+        self.reference_stops.append(&mut other.reference_stops);
         self.direct_loan_boundaries.append(&mut other.direct_loan_boundaries);
         self.direct_temporary_ends.append(&mut other.direct_temporary_ends);
         self.synthetic_places.append(&mut other.synthetic_places);
@@ -3131,6 +3176,7 @@ mod tests {
                 end_places: Vec::new(),
                 exact_end_places: Vec::new(),
                 wording_end_places: Vec::new(),
+                stopped_references: BTreeSet::new(),
                 lender_writable: false,
                 continuing_places: Vec::new(),
                 continuing_iterator: None,

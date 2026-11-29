@@ -1349,6 +1349,9 @@ pub struct Row {
     pub(crate) before_arm_paths: Vec<Vec<super::SourceArm>>,
     #[serde(skip)]
     pub(crate) single_incoming_row: Option<usize>,
+    /// Forward CFG edges grouped by their destination row and arm path.
+    #[serde(skip)]
+    pub(crate) arm_continuations: BTreeMap<usize, Vec<(Vec<super::SourceArm>, State)>>,
     /// The columns' states after the row, as the next row of the same
     /// path sees them. A row with no MIR location on a path that goes on
     /// (blank, `} else {`, the `};` of a `let ... else { return }`) is
@@ -1745,6 +1748,10 @@ pub struct Ev {
     /// Named holders whose reaching value at this release proves this loan.
     #[serde(skip)]
     pub(crate) wording_end_places: Vec<EndPlace>,
+    /// Reference slots on this edge with no live loan in their origins
+    /// on the successor, including loans other than the one ending.
+    #[serde(skip)]
+    pub(crate) stopped_references: BTreeSet<TransientPlace>,
     /// A mutable owned local is initialized and unrestricted on this successor.
     #[serde(skip)]
     pub lender_writable: bool,
@@ -1809,7 +1816,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
-            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
+            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },
         };

@@ -188,6 +188,7 @@ struct RowCells {
     arm_paths: Vec<Vec<SourceArm>>,
     before_arm_paths: Vec<Vec<SourceArm>>,
     single_incoming_row: Option<usize>,
+    arm_continuations: BTreeMap<usize, Vec<(Vec<SourceArm>, Cells)>>,
     cells: Cells,
     before: Option<Cells>,
     before_scope_end: Cells,
@@ -503,7 +504,29 @@ impl StateTable {
         // A guard's row can take several paths. The next row's entry
         // can isolate those paths if they flow here from this boundary
         // and are all in the requested arm.
-        let next = body.rows.get(&following?)?;
+        let following = following?;
+        if floor <= row && following > row {
+            for (&from_row, boundary) in body.rows.range(floor..=row).rev() {
+                let mut continuations = boundary.arm_continuations.range(following..)
+                    .flat_map(|(_, exits)| exits)
+                    .filter(|(candidate, _)| path.iter().all(|arm| candidate.contains(arm)))
+                    .map(|(_, cells)| cells.get(column)).peekable();
+                if continuations.peek().is_some() {
+                    // An initialized place can carry a stroke across
+                    // the edge. An unassigned slot alone doesn't mark
+                    // where its declaration begins on the drawing.
+                    if let Some(cell) = agreed(continuations).flatten().filter(|cell|
+                        cell.local.is_some() && matches!(cell.init, Init::Own | Init::Partly))
+                    {
+                        return Some(Cell { from_row, ..cell.clone() });
+                    }
+                    break;
+                }
+                // Don't cross a row whose effects belong to this arm.
+                if on_path(&boundary.arm_paths) { break; }
+            }
+        }
+        let next = body.rows.get(&following)?;
         if next.single_incoming_row == Some(row) && on_path(&next.before_arm_paths) {
             let mut cell = next.before.as_ref()?.get(column)?.clone();
             cell.from_row = row;
@@ -1294,6 +1317,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let mut rows = BTreeMap::new();
     for r in &b.rows {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), continues_to: r.continues_to, arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), single_incoming_row: r.single_incoming_row, cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), runtime_entry: r.runtime_entry, completed_bindings: r.completed_bindings.iter().flat_map(cells_of).collect(), block_end: r.block_end, completed_let: r.completed_let, jumps: r.jumps, ..Default::default() };
+        rc.arm_continuations = r.arm_continuations.iter().map(|(&next, exits)| (
+            next, exits.iter().map(|(path, state)| (path.clone(), cells_of(state))).collect(),
+        )).collect();
         rc.before_scope_end = r.before_scope_end.iter().filter_map(|(column, state)|
             Some((column.clone(), cells_of(state).remove(column)?))).collect();
         rc.synthetic = r.after.synthetic.clone();
@@ -1465,7 +1491,7 @@ mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 

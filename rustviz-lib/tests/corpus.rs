@@ -1297,13 +1297,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "Move from s to consume",
             "s was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of s's scope with the resource still held, it is dropped there.",
+            "s may have been moved out, so it can't be used here",
             "s goes out of scope. Its resource is dropped here only if no branch above moved it \
              (Rust tracks this with a runtime drop flag).",
         ],
         must_not_contain: &[
             "s goes out of scope. No resource is dropped.",
             "s was moved or dropped in every branch above",
-            "may have been moved",
+            "=s goes out of scope. Its resource is dropped.",
+            "s has no value yet",
             "in branches where it was not",
             "acquired ownership of a resource (in all branches above)",
         ],
@@ -30141,7 +30143,10 @@ fn assert_skipped_field_hold(rv: &Rustviz, field: &str, lender: &str, holder: &s
     assert!(ends[0].1.contains(&format!("The borrow checker keeps {lender} borrowed until the last use of {holder}.")));
     let moved_at_join = format!("{field} was moved in at least one branch above, so it can't be used after the branches");
     let scope_end = dots.iter().find(|d| d.0.contains("ref_go_out_of_scope") && d.3.0 > last_use_y).unwrap();
-    assert!(scope_end.1.contains(&moved_at_join), "the scope-end dot carries the post-join restriction: {dots:?}");
+    let restriction = dots.iter().find(|d| d.0.contains("branch_join") && split.3.0 < d.3.0 && d.3.0 < last_use_y)
+        .unwrap_or(scope_end);
+    assert!(restriction.1.contains(&moved_at_join), "the visible join or scope end explains the restriction: {dots:?}");
+    assert!(!restriction.1.contains("has no value yet") && !restriction.1.contains("isn't moved in any"), "{restriction:?}");
     let give_backs: Vec<_> = dot_ys(&tl, &format!("{lender}'s resource is no longer immutably borrowed")).into_iter()
         .filter(|&y| split.3.0 <= y && y <= scope_end.3.0).collect();
     assert_eq!(give_backs, vec![last_use_y]);
@@ -34474,6 +34479,22 @@ fn corpus_1907_geometry() {
 }
 
 #[test]
+fn let_chain_owner_continues_on_its_enclosing_arm_1966() {
+    // v.first()? sends None out of the function. On the continuing arm
+    // the later let chain only borrows v for last(). A mutable borrow
+    // of v compiles both inside the successful arm and after the chain.
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_15_arrow_along_leg")
+        .timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let violations: Vec<_> = common::geometry::check(&common::geometry::parse(&doc))
+        .into_iter().filter(|(_, detail)| detail.starts_with("v@L9:branch_line:full_privilege ")
+            || detail.starts_with("v@L10-11:branch_line:full_privilege ")).collect();
+    assert!(violations.is_empty(), "the owner has a continuous arm through the test: {violations:?}");
+    let strokes = rv_elements(&svg, "v@L9-11:branch_line:full_privilege");
+    assert!(strokes.iter().any(|(_, tip, ..)| tip == "v is the owner of the resource"), "{strokes:?}");
+}
+
+#[test]
 fn issue_1935_match_initializers_own_their_values_at_the_join() {
     // Both MIR arms assign the result local before its ForLet read.
     for (fixture, column, row) in [
@@ -38282,6 +38303,17 @@ fn reference_bracket_waits_for_a_multiline_call_to_return() {
 }
 
 #[test]
+fn stored_reference_field_starts_its_initialized_interval_1966() {
+    // The enclosing Part is stored before the pattern reads its field.
+    // The field exists and can be copied into r at that point.
+    let svg = run_with_local_backend("pattern_ref_field_let").timeline_panel_string();
+    check_review_tip(&svg, "p.part@L4-5:line:",
+        &["p.part holds an immutable reference", "can read the borrowed value"],
+        &["has no value yet"]);
+    assert_eq!(bracket_ranges(&svg, "p.part"), [(155.0, 185.0)]);
+}
+
+#[test]
 fn successive_call_result_brackets_straddle_the_intervening_argument() {
     let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
     let argument = rv_elements(&svg, "r@L13:dot").into_iter().find(|(_, title, _, _)|
@@ -40550,6 +40582,14 @@ fn copied_reference_ends_with_its_scope() {
 fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
     let rv = run_with_local_backend("mut_ref_to_ref_write_end_904");
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
+    // The compiler's formatting borrow is w's last use, even though
+    // w's storage stays in scope until the closing brace.
+    let end_y = code_row_y(&code, "println!(\"{}\", w);");
+    let strokes = rv_elements(&timeline, "w@");
+    assert!(strokes.iter().all(|(id, _, _, ys)|
+        !id.contains(":line:") || !ys.1.is_finite() || ys.1 <= end_y), "{strokes:?}");
+    assert!(strokes.iter().any(|(id, title, _, ys)|
+        id.contains(":dot:ref_go_out_of_scope") && ys.0 > end_y && title == "w goes out of scope"));
     for (name, borrow, last_use) in [
         ("r", "let r = &mut x;", "*r = &t;"),
         ("w", "let w = &mut y;", "println!(\"{}\", w);"),

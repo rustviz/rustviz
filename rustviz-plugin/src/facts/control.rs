@@ -597,6 +597,17 @@ impl super::BodyFacts {
     pub(crate) fn tests_of(&self, owner: HirId) -> BTreeSet<Location> {
         self.switches.iter().filter(|e| e.branch == Some(owner)).map(|e| e.edge.switch).collect()
     }
+
+    pub(crate) fn release_on_arm(&self, tcx: TyCtxt<'_>, body: &Body<'_>, arm: SourceArm,
+        at: super::Occurrence,
+    ) -> bool {
+        let Some(to) = at.successor else { return false };
+        let edge = SwitchEdge { switch: at.at, successor: to.block };
+        if self.switches.iter().any(|switch| switch.edge == edge && switch.branch == Some(arm.branch)) {
+            return entered(&self.switches, edge) == Some(arm);
+        }
+        enclosing_arms(tcx, body.location_to_hir_id(at.at), false).contains(&arm)
+    }
 }
 
 /// A loop head is the FalseUnwind inserted by MIR building. The edge from

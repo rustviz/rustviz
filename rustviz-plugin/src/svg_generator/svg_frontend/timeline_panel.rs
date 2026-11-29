@@ -1545,7 +1545,8 @@ fn render_branch_dots(
         };
         // A reference declared before the conditional whose
         // borrow ended in every arm (`end_outer_borrows_in_arms`).
-        let borrow_ended_in_every_arm = is.extract_rap().is_some_and(|r| r.is_ref())
+        let borrow_ended_in_every_arm = !mixed_moved && !all_moved
+            && is.extract_rap().is_some_and(|r| r.is_ref())
             && all_paths_present(ty, branch_history.len())
             && branch_history.iter().all(|b| {
                 matches!(
@@ -1699,12 +1700,16 @@ fn render_branch_dots(
             Some(title)
         } else if borrow_ended_in_every_arm {
             let mut title = hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name());
-            if rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
+            if join.is_some_and(|j| j.shared_ref_unchanged == Some(SharedReferenceJoin::LoanEnded))
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
-                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())))
+                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())
+                    || matches!(e, Event::StaticLend { to, id, .. } if to.extract_rap().is_some_and(ResourceAccessPoint::is_fn)
+                        && visualization_data.row_layout.segment_points.contains_key(id))))
             {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
+                title.push_str("&lt;br&gt;");
+                title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             if join.is_some_and(|j| j.shared_ref_unchanged.is_some())
                 && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
@@ -3897,7 +3902,7 @@ fn owner_arm_join_state(
 /// join to go on to. Likewise an arm that ends with a conditional of its
 /// own whose every arm ended the borrow (#1326).
 pub(crate) fn arm_end_state(vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event, index: usize) -> State {
-    let Event::Branch { branch_history, ty, split_point, merge_point, .. } = event else { unreachable!() };
+    let Event::Branch { branch_history, ty, split_point, merge_point, join, .. } = event else { unreachable!() };
     let branch = &branch_history[index];
     if let Some(state) = owner_arm_join_state(vd, rap, branch, branch_column_rows(*split_point, *merge_point).1)
     {
@@ -3906,6 +3911,18 @@ pub(crate) fn arm_end_state(vd: &VisualizationData, rap: &ResourceAccessPoint, e
     let end = branch.states.last().map_or(State::OutOfScope, |s| s.2.clone());
     if !rap.is_ref() || branch.diverges {
         return end;
+    }
+    // A local can still contain an expired reference along this leg
+    // while its sibling moved it. Connect the expired leg to the
+    // compiler's maybe-moved join so the join explains the restriction.
+    if matches!(end, State::OutOfScope)
+        && join.as_ref().is_some_and(|join| join.cell.init == Init::Maybe && join.cell.cause == Some("moved"))
+        && branch.e_data.iter().any(|(_, event)| vd.row_layout.reference_stops.contains_key(&event.get_id()))
+        && vd.fn_source_lines.get(rap.hash()).copied().zip(branch.source)
+            .and_then(|(function, arm)| vd.state_table.executable_arm_join_cell(function, arm, rap))
+            .is_some_and(|cell| cell.init == Init::Own)
+    {
+        return State::FullPrivilege { s: LineState::Uninit };
     }
     let ended = |s: Option<&State>| matches!(s, Some(State::OutOfScope) | Some(State::FullPrivilege { s: LineState::Uninit }));
     // The join's test for its "r's borrow ended in each branch above"
@@ -4441,7 +4458,7 @@ fn maybe_moved_by_let<'a>(history: impl IntoIterator<Item = &'a (usize, Event)>)
     by_let
 }
 
-fn all_paths_present(ty: &BranchType, n_branches: usize) -> bool {
+pub(crate) fn all_paths_present(ty: &BranchType, n_branches: usize) -> bool {
     match ty {
         // Plain `if cond { … }` without an else has only one branch
         // recorded; the implicit-untouched else means not every
@@ -10519,14 +10536,24 @@ fn render_branches(
                         .or_else(|| apexes.splits.contains(&first_row).then_some(COLLAPSED_APEX))
                         .unwrap_or(0);
                     let next = segs.len();
+                    let stopped = rap.is_ref() && branch.e_data.iter().any(|(row, event)| {
+                        get_y_axis_pos(*row) as f64 == column_top_y
+                            && visualization_data.row_layout.reference_stops.contains_key(&event.get_id())
+                            && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
+                    });
+                    let state = if stopped { end_state.clone() } else { leading_state };
                     push_seg_if_renderable(
                         &mut segs, rap,
                         (branch_x, column_top_y), (branch_x, (get_y_axis_pos(first_row) - rise) as f64),
-                        leading_state, visualization_data, &arm_label, Leg::Column, *split_point, first_row,
+                        state, visualization_data, &arm_label, Leg::Column, *split_point, first_row,
                     );
                     if rap.is_ref() {
                         if let Some(seg) = segs.get_mut(next) {
-                            explain_boundary(seg, false);
+                            if stopped && matches!(seg.state, State::FullPrivilege { s: LineState::Uninit }) {
+                                seg.title = hover_messages::state_ref_borrow_ended(rap.name());
+                            } else {
+                                explain_boundary(seg, false);
+                            }
                         }
                     }
                 }
@@ -10584,7 +10611,8 @@ fn render_branches(
                     State::OutOfScope if stop_line.is_none() && borrow_end.is_some() && seg_drawn(rap, &end_state) => {
                         let from = branch.e_data.iter()
                             .filter_map(|(_, e)| match e {
-                                Event::Branch { merge_point, .. } if *merge_point > *top && *merge_point <= bot => Some(*merge_point),
+                                Event::Branch { split_point, merge_point, .. }
+                                    if *merge_point > *top && *split_point < bot => Some(*merge_point),
                                 _ => None,
                             })
                             .max()
@@ -12089,10 +12117,16 @@ fn render_timeline(
                 (State::FullPrivilege { s: LineState::Uninit }, title)
             } else if table_ref_rows {
                 let cell = reference_interval_cell(rap, visualization_data, w[0], history);
-                if short_circuit_join && cell.as_ref().is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("moved")) {
+                if reference_result_input(rap, visualization_data, w[0], history)
+                    .is_some_and(|input| input.init == Init::Unassigned)
+                {
+                    let uninit = State::FullPrivilege { s: LineState::Uninit };
+                    reference_segment(&uninit, rap, visualization_data, cell.as_ref())
+                } else if short_circuit_join && cell.as_ref().is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("moved")) {
                     (state.clone(), hover_messages::state_maybe(rap.name(), Some("moved")))
                 } else {
-                    reference_segment(state, rap, visualization_data, cell.as_ref())
+                    let initialized = initialized_reference_interval(state, rap, cell.as_ref());
+                    reference_segment(initialized.as_ref().unwrap_or(state), rap, visualization_data, cell.as_ref())
                 }
             } else {
                 (state.clone(), timeline_segment_title(state, rap, visualization_data, Some(w[0])))
@@ -12160,19 +12194,24 @@ fn render_timeline(
     }
 }
 
+/// A call's result mark can sit above argument evaluation. Only its
+/// matched call input proves that the receiving slot is still empty.
+fn reference_result_input<'a>(rap: &ResourceAccessPoint, vd: &'a VisualizationData, row: usize,
+    history: &[(usize, Event)],
+) -> Option<&'a crate::facts::table::Cell> {
+    if !vd.row_lines.get(row + 1).is_some_and(Option::is_none) { return None; }
+    let function = *vd.fn_source_lines.get(rap.hash())?;
+    let local = rap.ref_local()?;
+    let &at = history.iter().filter(|(r, _)| *r == row)
+        .find_map(|(_, event)| vd.row_layout.reference_results.get(&event.get_id()))?;
+    vd.state_table.segment_point_cell(function, rap.name(), crate::facts::schema::SegmentPoint::Before(at))
+        .filter(|cell| cell.local == Some(local) && matches!(cell.init, Init::Unassigned | Init::Moved))
+}
+
 fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, history: &[(usize, Event)]) -> Option<crate::facts::table::Cell> {
     if vd.row_lines.get(row + 1).is_some_and(Option::is_none) {
-        // A call's result dot can sit above the rows that evaluate the
-        // other arguments; until the call returns, its slot is as it was
-        // just before the call.
-        let function = *vd.fn_source_lines.get(rap.hash())?;
-        if let Some(&at) = history.iter().filter(|(r, _)| *r == row)
-            .find_map(|(_, event)| vd.row_layout.reference_results.get(&event.get_id())) {
-            if let Some(cell) = vd.state_table.segment_point_cell(function, rap.name(),
-                crate::facts::schema::SegmentPoint::Before(at))
-                .filter(|cell| matches!(cell.init, crate::facts::table::Init::Unassigned | crate::facts::table::Init::Moved)) {
-                return Some(cell.clone());
-            }
+        if let Some(cell) = reference_result_input(rap, vd, row, history) {
+            return Some(cell.clone());
         }
         segment_interval_cell(rap, vd, row, history)
     } else {
@@ -12180,6 +12219,20 @@ fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, ro
         let src = rv_attrs::line_of(row, &vd.row_lines)?;
         vd.state_table.segment_cell(function, rap.name(), src)
     }
+}
+
+/// A field's mark can be anchored at its operand, before its containing
+/// aggregate is written. The following interval can already contain the
+/// initialized reference, just as at a conditional's completed store.
+fn initialized_reference_interval(state: &State, rap: &ResourceAccessPoint,
+    cell: Option<&crate::facts::table::Cell>,
+) -> Option<State> {
+    if !matches!(state, State::FullPrivilege { s: LineState::Uninit }) { return None; }
+    let cell = cell.filter(|cell| cell.local == rap.scope_local() && cell.local.is_some()
+        && cell.init == Init::Own)?;
+    let kind = cell.reference_type?;
+    Some(if kind.mutable { State::FullPrivilege { s: LineState::Full } }
+        else { State::PartialPrivilege { s: LineState::Full } })
 }
 
 /// The straight segment for an owner or a field. The row snapshot applies
@@ -13788,40 +13841,41 @@ fn render_ref_line(
         let history = &timeline.history;
         let apexes = CollapsedApexes::of(history);
         let mut open = None;
+        let close = |open: &mut Option<(usize, State)>, end, output: &mut _, brackets: &mut _| {
+            if let Some((top, state)) = open.take() {
+                if let Some(ys) = apexes.segment_ys(top, end, None).filter(|(y1, y2)| y1 < y2) {
+                    append_reference_bracket(output, registry, brackets, vd, history, rap, &columns[hash],
+                        (top, end), ys, &state);
+                }
+            }
+        };
         for (start, end, state) in &timeline.states {
-            match state {
-                State::OutOfScope | State::ResourceMoved { .. } => {
-                    let Some((top, bracket_state)) = open.take() else { continue };
-                    if let Some(ys) = apexes.segment_ys(top, *start, None).filter(|(y1, y2)| y1 < y2) {
-                        append_reference_bracket(output, registry, brackets, vd, history, rap, &columns[hash],
-                            (top, *start), ys, bracket_state);
-                    }
-                }
-                State::FullPrivilege { .. } | State::PartialPrivilege { .. } if open.is_none() => {
-                    // A bind dot for a call result can sit above the
-                    // result store, among the argument effects. Within
-                    // this window, prove both the uninitialized prefix
-                    // and the first initialized interval for this local.
-                    let binding = |row| reference_interval_cell(rap, vd, row, history).filter(|cell| {
-                        cell.reference_type.is_some()
-                            && rap.ref_local().is_some_and(|local| cell.local == Some(local))
+            if matches!(state, State::OutOfScope | State::ResourceMoved { .. }) {
+                close(&mut open, *start, output, brackets);
+                continue;
+            }
+            let result = history.iter().any(|(row, event)| {
+                row == start && vd.row_layout.reference_results.contains_key(&event.get_id())
+            });
+            for row in *start..*end {
+                let staged = !apexes.merges.contains(&row)
+                    && (result || vd.row_lines.get(row + 1).is_some_and(Option::is_none));
+                let cell = (staged || matches!(state, State::FullPrivilege { s: LineState::Uninit }))
+                    .then(|| reference_interval_cell(rap, vd, row, history)).flatten();
+                let initialized = initialized_reference_interval(state, rap, cell.as_ref());
+                let state = initialized.as_ref().unwrap_or(state);
+                // Stacked effects can include an interval between the
+                // removal of a reference and the store of its replacement.
+                let vacant = matches!(state, State::FullPrivilege { s: LineState::Uninit })
+                    || staged && cell.is_some_and(|cell| {
+                        rap.ref_local().is_some_and(|local| cell.local == Some(local))
+                            && matches!(cell.init, Init::Unassigned | Init::Moved)
                     });
-                    let call_result = history.iter().any(|(row, event)| {
-                        row == start && vd.row_layout.reference_results.contains_key(&event.get_id())
-                    });
-                    let mut top = *start;
-                    if !apexes.merges.contains(start) {
-                        while top < *end && (call_result || vd.row_lines.get(top + 1).is_some_and(Option::is_none))
-                            && binding(top).is_some_and(|cell| matches!(cell.init, Init::Unassigned | Init::Moved))
-                        {
-                            top += 1;
-                        }
-                    }
-                    let top = if top < *end && binding(top).is_some_and(|cell| cell.init == Init::Own)
-                        && apexes.segment_ys(top, *end, None).is_some_and(|(y1, y2)| y1 < y2) { top } else { *start };
-                    open = Some((top, state));
+                if vacant {
+                    close(&mut open, row, output, brackets);
+                } else if open.is_none() && matches!(state, State::FullPrivilege { .. } | State::PartialPrivilege { .. }) {
+                    open = Some((row, state.clone()));
                 }
-                _ => {}
             }
         }
     }

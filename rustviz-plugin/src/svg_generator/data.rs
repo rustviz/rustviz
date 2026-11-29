@@ -4859,7 +4859,7 @@ impl VisualizationData {
                 _ => *row,
             }).max().unwrap_or(1);
             timeline.states = self.straight_display_windows(hash, timeline).unwrap_or_else(||
-                self.display_spans(rap, &mut timeline.history, (1, end), None, &[]));
+                self.display_spans(rap, &mut timeline.history, (1, end), None, &[]).0);
         }
         self.timelines = timelines;
     }
@@ -4884,10 +4884,12 @@ impl VisualizationData {
         exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
     }
 
+    /// Plot fact-backed spans and report whether the reference stopped
+    /// being used before the end of this path.
     fn display_spans(
         &self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)],
         (top, bottom): (usize, usize), arm: Option<(Option<SourceArm>, (usize, usize))>, path: &[SourceArm],
-    ) -> Vec<(usize, usize, State)> {
+    ) -> (Vec<(usize, usize, State)>, bool) {
         let function = self.fn_source_lines.get(rap.hash()).copied();
         let synthetic = self.row_layout.synthetic_places.get(rap.hash());
         let line = |row| crate::svg_generator::svg_frontend::rv_attrs::line_of(row, &self.row_lines);
@@ -4915,6 +4917,7 @@ impl VisualizationData {
             self.state_table.branch_entry_cell(function, rap.name(), source.branch).map(display_cell)
         };
         let mut marks = BTreeMap::new();
+        let mut reference_boundaries = BTreeMap::new();
         let mut forks = Vec::new();
         let mut collapsed = BTreeSet::new();
         for (row, event) in history.iter_mut() {
@@ -4930,7 +4933,12 @@ impl VisualizationData {
                 if let Some(state) = source.and_then(fork_entry) {
                     marks.insert(*split_point, state);
                 }
+                let mut continues = false;
+                let mut stopped_in_every_arm =
+                    crate::svg_generator::svg_frontend::timeline_panel::all_paths_present(ty, branch_history.len());
                 for (index, arm) in branch_history.iter_mut().enumerate() {
+                    let continuing = !arm.diverges && arm.imaginary.is_none();
+                    continues |= continuing;
                     let entry = arm.source.and_then(|source| arm_boundary(source, false).or_else(|| fork_entry(source)))
                         .unwrap_or(State::OutOfScope);
                     let body = arm_rows(ty.get_start_end(index), column);
@@ -4958,13 +4966,17 @@ impl VisualizationData {
                                 })
                                 .as_ref().map(display_cell)
                         }) {
+                            stopped_in_every_arm &= !continuing;
                             arm.states = empty_arm_spans(&state, body, column);
                             continue;
                         }
                     }
                     let mut arm_path = path.to_vec();
                     arm_path.extend(arm.source);
-                    arm.states = self.display_spans(rap, &mut arm.e_data, column, Some((arm.source, body)), &arm_path);
+                    let (states, stopped) =
+                        self.display_spans(rap, &mut arm.e_data, column, Some((arm.source, body)), &arm_path);
+                    arm.states = states;
+                    stopped_in_every_arm &= !continuing || stopped;
                 }
                 let joined = if branch_history.iter().all(|arm| arm.diverges) {
                     Some(self.display_loop_exit_state(rap, *id, branch_history, *on_exhaustion))
@@ -4977,6 +4989,7 @@ impl VisualizationData {
                 if let Some(state) = joined {
                     marks.insert(*merge_point, state);
                 }
+                reference_boundaries.insert(*merge_point, rap.is_ref() && continues && stopped_in_every_arm);
                 continue;
             }
             let id = event.get_id();
@@ -4991,7 +5004,22 @@ impl VisualizationData {
                 && self.row_layout.direct_reference_ends.get(&id).is_some_and(|end|
                     event.boundary_place().and_then(ResourceAccessPoint::scope_local)
                         .or_else(|| synthetic.map(|place| place.local)) == Some(end.local));
-            if scope_end || temp_end || holder_end {
+            let ref_local = event.boundary_place().filter(|place| place.is_ref())
+                .and_then(ResourceAccessPoint::scope_local);
+            let reference_stop = rap.is_ref() && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
+                && (arm.is_none() && holder_end || self.row_layout.reference_stops.get(&id).copied()
+                    .is_some_and(|local| ref_local == Some(local)));
+            let reference_store = rap.is_ref() && (matches!(event, Event::InitRefParam { .. })
+                || matches!(event, Event::Acquire { is: ResourceTy::Value(_), .. }
+                    | Event::Copy { is: ResourceTy::Value(_), .. }
+                    | Event::StaticBorrow { is: ResourceTy::Value(_), .. }
+                    | Event::MutableBorrow { is: ResourceTy::Value(_), .. })
+                    && (self.row_layout.direct_receipts.contains_key(&id)
+                        || self.row_layout.reference_results.contains_key(&id)));
+            if reference_stop || reference_store {
+                reference_boundaries.insert(*row, reference_stop);
+            }
+            if scope_end || temp_end || holder_end || reference_stop {
                 marks.insert(*row, State::OutOfScope);
             }
         }
@@ -5017,16 +5045,18 @@ impl VisualizationData {
             }
             self.state_table.segment_cell(function, rap.name(), source_row).as_ref().map(display_cell)
         };
+        let stopped_at = |row| reference_boundaries.range(..=row).next_back().is_some_and(|(_, stop)| *stop);
         let spans: Vec<_> = (top..=bottom).map(|row| {
-            let state = if forks.iter().any(|&(split, merge)| split <= row && row < merge) {
+            let state = if stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge) {
                 State::OutOfScope
             } else {
                 marks.get(&row).cloned().or_else(|| row_state(row)).unwrap_or(State::OutOfScope)
             };
             (row, (row + 1).min(bottom), state)
         }).collect();
-        spans.chunk_by(|_, next| !collapsed.contains(&next.0))
-            .flat_map(clean_states).collect()
+        let spans = spans.chunk_by(|_, next| !collapsed.contains(&next.0))
+            .flat_map(clean_states).collect();
+        (spans, stopped_at(bottom))
     }
 
     /// The arms carrying a whole owner to this particular loop target.

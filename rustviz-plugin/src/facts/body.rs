@@ -1727,7 +1727,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -4465,6 +4465,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         ev.exact_end_places = exact;
+        if let Some((table, to)) = table.zip(ev.occurrence.successor).filter(|(_, to)|
+            ev.drop_route == DropRoute::Normal && executed_successors(at).contains(to))
+        {
+            inscope.seek_before_primary_effect(to);
+            ev.stopped_references.extend(columns.iter().filter_map(|(_, place, _)| {
+                (decl_place_ty(tcx, body, *place).is_ref()
+                    && places.iter().any(|slot| slot.matches(tcx, *place))
+                    && held_by_place(*place, table.start_index(to)).is_empty()
+                    && !inscope.get().iter().any(|loan| {
+                        let borrowed = bwf.borrow_set[loan].borrowed_place();
+                        place_under(borrowed, *place) || place_under(*place, borrowed)
+                    }))
+                    .then(|| TransientPlace::new(tcx, *place))
+            }));
+        }
         if li.runs && executes_at(at.block) && ev.drop_route != DropRoute::Unwind {
             let borrowed = bwf.borrow_set.location_map().get_index(*loan).map(|(_, data)| data.borrowed_place());
             ev.wording_end_places = columns.iter().chain(&synth).filter_map(|(_, p, name)| {
@@ -4611,6 +4626,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         f.1.occurrence.successor = Some(s);
                         let (_, paths, ..) = end_provenance(&mut flow, loc, bi, l, Some(hp));
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
+                        if executable.contains(&s) && decl_place_ty(tcx, body, hp).is_ref()
+                            && held_by_place(hp, t.start_index(s)).is_empty()
+                        {
+                            inscope.seek_before_primary_effect(s);
+                            if !inscope.get().iter().any(|loan| {
+                                let borrowed = bwf.borrow_set[loan].borrowed_place();
+                                place_under(borrowed, hp) || place_under(hp, borrowed)
+                            }) {
+                                f.1.stopped_references.insert(TransientPlace::new(tcx, hp));
+                            }
+                        }
                         if executable.contains(&s) {
                             if let Some((storage, path)) = iterator {
                                 if held_by(storage, t.mid_index(loc)).contains(&l.loan)
@@ -6707,6 +6733,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .collect();
     let mut entries: BTreeMap<usize, BTreeSet<Location>> = BTreeMap::new();
     let mut incoming_rows = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut forward_edges = BTreeMap::<_, Vec<_>>::new();
     let start = Location::START;
     entries.entry(cx.row_of(start)).or_default().insert(start);
     for (&from, &row) in &cx.rows.row {
@@ -6717,6 +6744,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && !cx.rows.shared_exits.get(&to).is_some_and(|sites| drop_route(to, sites) == DropRoute::ExitOnly) {
                     entries.entry(next).or_default().insert(to);
                     incoming_rows.entry(next).or_default().insert(row);
+                    if executed_successors(from).contains(&to) {
+                        forward_edges.entry(row).or_default().push((from, to, next));
+                    }
                 }
             }
         }
@@ -8061,6 +8091,24 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             row.before_arm_paths = arm_paths(&locs);
             row.single_incoming_row = incoming_rows.get(&line)
                 .and_then(|rows| rows.first().copied().filter(|_| rows.len() == 1));
+        }
+        if let Some(edges) = forward_edges.remove(&line) {
+            // A shared row can leave by several edges. A connector into
+            // the next row must only describe the edges on its own leg.
+            for (from, to, next) in edges {
+                let mut paths = arm_paths(&[from, to]).into_iter();
+                let (mut path, target) = (paths.next().unwrap(), paths.next().unwrap());
+                if target.iter().any(|arm| path.iter().any(|p| p.branch == arm.branch && p != arm)) {
+                    continue;
+                }
+                for arm in target {
+                    if !path.contains(&arm) { path.push(arm); }
+                }
+                if path.is_empty() { continue; }
+                let point = SegmentPoint::Edge { from, to };
+                let state = state_at(&[from], true, false, None, None, Some(point));
+                row.arm_continuations.entry(next).or_default().push((path, state));
+            }
         }
         if let Some(before) = &row.before {
             for ((local, column), points) in scoped_entries.remove(&line).into_iter().flatten() {
