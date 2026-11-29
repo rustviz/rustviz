@@ -12,9 +12,8 @@
 //! - `rustviz init` installs the nightly toolchain + plugin needed
 //!   for the above. One-time setup after `cargo install rustviz-cli`.
 //!
-//! `svg` and `html` call the same `rustviz_lib::Rustviz::new(code)`
-//! API the playground and the mdbook preprocessor use, which
-//! shells out to the rustc plugin (`cargo rv-plugin`).
+//! `svg` and `html` use rustviz-lib to run the rustc plugin
+//! (`cargo rv-plugin`) and cancel the render on Ctrl-C.
 
 use std::{
     fs,
@@ -25,6 +24,9 @@ use std::{
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rustviz_lib::{HELPERS_JS, Rustviz, toolchain_channel, toolchain_components};
+
+#[cfg(any(unix, windows))]
+mod interrupt;
 
 /// Default git source for the rustviz-plugin install — the canonical
 /// RustViz repo. Override with `--plugin-git` if you're working off a
@@ -133,9 +135,13 @@ fn stem(input: &Path) -> Result<String> {
 fn render(input: &Path) -> Result<Rustviz> {
     let code = fs::read_to_string(input)
         .with_context(|| format!("failed to read {}", input.display()))?;
+    #[cfg(any(unix, windows))]
+    let result = interrupt::render(&code);
+    #[cfg(not(any(unix, windows)))]
+    let result = Rustviz::new(&code);
     // rustviz-lib shows the generated crate's file as "your code"; here
     // there is a real file, so point the diagnostics at it.
-    Rustviz::new(&code).map_err(|e| {
+    result.map_err(|e| {
         anyhow!(e
             .to_string()
             .replace("--> your code:", &format!("--> {}:", input.display())))

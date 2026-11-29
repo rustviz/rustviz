@@ -377,15 +377,14 @@ same version:
 | [`rustviz`](https://crates.io/crates/rustviz)                    | The namesake crate: `cargo install rustviz` for the CLI; as a library, re-exports `rustviz-lib`. |
 | [`mdbook-rustviz`](https://crates.io/crates/mdbook-rustviz)      | The mdBook preprocessor. |
 
-Versions follow `v2.Y.0` (major fixed at 2 to match RustViz 2; patch
-fixed at 0 since the five crates always release together — bumping Y
-covers everything from a typo fix to a breaking API change). To cut a
-release:
+Versions follow `vX.Y.Z`; the five crates always release together at the
+same version. To cut a release:
 
 ```sh
 # 1. Bump versions on a branch, open a PR, get it reviewed + merged.
-./scripts/bump-version.sh         # auto-increment Y
-# (or: ./scripts/bump-version.sh 5  to set v2.5.0 explicitly)
+./scripts/bump-version.sh         # next minor, same major
+# (or: ./scripts/bump-version.sh 5  to set the minor, v2.5.0 for example,
+#  or ./scripts/bump-version.sh 2.1.2  to set a full version)
 git checkout -b release/v2.5.0
 git add -A && git commit -m 'Bump RustViz to v2.5.0'
 git push -u origin release/v2.5.0
@@ -399,7 +398,7 @@ git tag v2.5.0
 git push origin v2.5.0
 ```
 
-The pushed `v2.Y.0` tag triggers
+The pushed `vX.Y.Z` tag triggers
 [`.github/workflows/publish.yml`](.github/workflows/publish.yml), which
 verifies all five manifests pin the tag's version and then publishes
 them in dependency order (`rustviz-plugin` and `rustviz-lib` first,

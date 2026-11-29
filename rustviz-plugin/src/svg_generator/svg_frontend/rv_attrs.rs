@@ -60,11 +60,7 @@ impl Rv {
     }
 
     pub fn events(mut self, es: &[&'static str]) -> Self {
-        for e in es {
-            if !self.events.contains(e) {
-                self.events.push(e);
-            }
-        }
+        self.events.extend_from_slice(es);
         self
     }
 
@@ -357,7 +353,17 @@ pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
             let (a, b) = (it.next()?, it.next()?);
             Some((line_of(a, row_lines)?, line_of(b, row_lines)?))
         });
-        let detail = get("event").map(|e| e.replace(' ', "+")).or_else(|| get("state").map(str::to_owned));
+        let detail = get("event").map(|events| {
+            // The id uses first occurrences, while data-rv-event retains
+            // every occurrence for consumers that check event order.
+            let mut kinds = Vec::new();
+            for event in events.split(' ') {
+                if !kinds.contains(&event) {
+                    kinds.push(event);
+                }
+            }
+            kinds.join("+")
+        }).or_else(|| get("state").map(str::to_owned));
         let base = if kind == HEADER {
             format!("hdr:{}", get("var").unwrap_or(""))
         } else {
@@ -493,6 +499,17 @@ pub fn line_of(r: usize, row_lines: &[Option<usize>]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dot_events_keep_repeated_moves_and_stores_in_order() {
+        // After the second move, a drop could only run if a second store
+        // refilled the slot. A consumer must be able to distinguish them.
+        let events = ["move", "acquire", "move", "acquire", "owner_drop_at_reassign"];
+        let dot = Rv::new(DOT).events(&events).var("s").row(1).attrs();
+        let svg = finalize(&format!("<circle{dot}/>"), &[None, Some(1)]);
+        assert!(svg.contains("data-rv-event=\"move acquire move acquire owner_drop_at_reassign\""), "{svg}");
+        assert!(svg.contains("data-rv-id=\"s@L1:dot:move+acquire+owner_drop_at_reassign\""), "{svg}");
+    }
 
     #[test]
     fn ids_are_built_and_made_unique() {

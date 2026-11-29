@@ -1,6 +1,6 @@
 name: publish-to-crates-io
 
-# Push a `v2.Y.0` tag to publish all five crates to crates.io. The
+# Push a `vX.Y.Z` tag to publish all five crates to crates.io. The
 # five published manifests must all carry the same version as the tag
 # (enforced below); `scripts/bump-version.sh` is the canonical way to
 # bump them in lockstep before tagging. See the README's "Releasing"

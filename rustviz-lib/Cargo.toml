@@ -28,6 +28,15 @@ tempfile = "3"
 # kill(2) on the runner's process group at the deadline.
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # Strict XML parse of every rendered panel (#1049): the SVG is also opened
 # on its own and embedded with <object>, where a browser rejects malformed XML.

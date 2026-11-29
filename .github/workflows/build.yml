@@ -142,6 +142,10 @@ jobs:
           npx tsx scripts/linkCode.test.ts
           npx tsx scripts/telemetry.test.ts
 
+      - name: Test version bump script
+        if: runner.os == 'Linux'
+        run: bash scripts/test-bump-version.sh
+
       - name: Lint plugin for unordered HashMap/HashSet iteration (clippy)
         # Their iteration order is random per process, and when it reached
         # the output, diagrams differed between runs (#211). Only the two
