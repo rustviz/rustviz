@@ -141,6 +141,165 @@ fn check_body(
 const REVIEW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/normal_ends_review_1884.rs");
 
 #[test]
+fn sibling_boundaries_keep_the_original_slot_and_their_own_mir_edges_1884() {
+  let cases = [
+    // The true edge follows the last condition use. The other leg can
+    // still read through r until the formatting call has returned.
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/if_let_chain_deref_write.rs"),
+      "main", "r", "n", &[(bb(9, 3), bb(10, 0), 0), (bb(18, 4), bb(19, 0), 1)][..]),
+    // The None edge skips the payload read; the Some edge ends the
+    // incoming borrow only once it has read the i32 out of the field.
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/field_read_through_ref.rs"),
+      "T::num", "self", "caller", &[(bb(4, 1), bb(4, 2), 0), (bb(0, 2), bb(3, 0), 1)][..]),
+    // Each match arm's formatting call has its own return successor.
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ended_borrow_join_legs_1370.rs"),
+      "by_match", "s", "caller", &[(bb(7, 4), bb(8, 0), 0), (bb(10, 4), bb(11, 0), 1), (bb(13, 4), bb(14, 0), 2)][..]),
+  ];
+  for (fixture, body, holder, lender, occurrences) in cases {
+    check_body(fixture, body, |visitor, _| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+      let placed: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+        let (from, to) = endpoints(event);
+        if from.real_name() != holder || if lender == "caller" {
+          !matches!(to, ResourceTy::Caller)
+        } else { to.real_name() != lender } { return None; }
+        let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+        else { return None };
+        assert!(end.release);
+        let [(_, arm)] = path.as_slice() else { panic!("{body}: release must be inside its arm") };
+        Some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm))
+      }).collect();
+      assert_eq!(placed, occurrences.iter().copied().collect(), "{body}");
+    });
+  }
+}
+
+fn bb(block: usize, statement_index: usize) -> Location {
+  Location { block: rustc_middle::mir::BasicBlock::from_usize(block), statement_index }
+}
+
+#[test]
+fn independent_generations_end_on_opposite_sides_of_a_split_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_1127_19_arrow_along_leg.rs");
+  check_body(FIXTURE, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let placed: BTreeSet<_> = slots.iter().filter_map(|(row, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "r" || to.real_name() != "v" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { return None };
+      assert!(end.release);
+      Some((*row, path.last().map(|&(_, arm)| arm), end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // The first reference is unused. Its store precedes the issuance
+    // of m. The replacement's own unused value is installed in arm 0.
+    assert_eq!(placed, BTreeSet::from([
+      (5, None, bb(6, 1), bb(6, 2)),
+      (8, Some(0), bb(15, 2), bb(15, 3)),
+    ]));
+  });
+}
+
+#[test]
+fn stored_loan_releases_on_the_executed_leg_of_each_nested_test_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_1127_41_arrow_along_leg.rs");
+  check_body(FIXTURE, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let placed: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "vr" || to.real_name() != "s" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { return None };
+      assert!(end.release);
+      Some((path.iter().map(|&(_, arm)| arm).collect::<Vec<_>>(),
+        end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // The first two edges bypass the final read. The last one is
+    // the normal return of the call that uses the Vec of references.
+    assert_eq!(placed, BTreeSet::from([
+      (vec![0], bb(6, 0), bb(7, 0)),
+      (vec![1, 0], bb(9, 0), bb(10, 0)),
+      (vec![1, 1], bb(13, 4), bb(14, 0)),
+    ]));
+  });
+}
+
+#[test]
+fn copied_reference_keeps_the_owners_loan_until_the_copy_finishes_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/downgrade_ends_1414.rs");
+  check_body(FIXTURE, "as_mut_in_one_arm", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let placed: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if !matches!(from.real_name().as_str(), "q" | "q2") || to.real_name() != "o" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { return None };
+      let [(_, arm)] = path.as_slice() else { return None };
+      Some((from.real_name(), *arm, end.release, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // The copy on the second arm takes over the shared loan. The
+    // mutable borrow on the first arm needs the loan to end on entry.
+    assert_eq!(placed, BTreeSet::from([
+      ("q".to_owned(), 0, true, bb(4, 7), bb(5, 0)),
+      ("q".to_owned(), 1, false, bb(9, 2), bb(9, 3)),
+      ("q2".to_owned(), 1, true, bb(11, 4), bb(12, 0)),
+    ]));
+  });
+}
+
+#[test]
+fn ending_a_shared_reference_leaves_the_other_shared_loan_live_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/known_bugs/1581_nested_shared_ends.rs");
+  check_body(FIXTURE, "run", |visitor, facts| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let placed: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      if !matches!(event, ExternalEvent::RefDie { from, .. } if from.real_name() == "r2") { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { return None };
+      if !end.release { return None; }
+      assert!(matches!(facts.shared_after_release[&end.key()].as_slice(), [remaining] if remaining.name == "r"));
+      Some((path.iter().map(|&(_, arm)| arm).collect::<Vec<_>>(),
+        end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // One branch calls len through r2 and the others skip it. The shared
+    // loan through r still prevents a write until the later print.
+    assert_eq!(placed, BTreeSet::from([
+      (vec![0], bb(1, 10), bb(2, 0)),
+      (vec![1, 0], bb(3, 2), bb(4, 0)),
+      (vec![1, 1], bb(5, 3), bb(6, 0)),
+    ]));
+  });
+}
+
+#[test]
+fn arm_local_call_generation_releases_at_its_field_store_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/rv3_1974_field_call_return.rs");
+  check_body(FIXTURE, "demo", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let placed: Vec<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "h.r" || to.real_name() != "p" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { return None };
+      assert!(end.release);
+      let [(_, 1)] = path.as_slice() else { return None };
+      let occurrence = end.fact.occurrence;
+      (visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&occurrence))
+        .then_some((occurrence.at, occurrence.successor.unwrap()))
+    }).collect();
+    // The MIR store installs the unused reference in h.r. Only this
+    // arm borrows p for the store, and p is usable immediately after it.
+    assert_eq!(placed, [(bb(14, 2), bb(14, 3))]);
+  });
+}
+
+#[test]
 fn write_before_a_converging_replacement_has_a_compiler_proof() {
   check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/nested_write_before_repoint_1884.rs"),
     "converging", |visitor, facts| {

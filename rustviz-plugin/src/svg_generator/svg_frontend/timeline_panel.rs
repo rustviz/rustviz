@@ -1754,18 +1754,20 @@ fn render_branch_dots(
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
                     visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())));
             if unchanged_at_fork || unchanged_after_handoff {
-                title.push_str(". ");
+                title.push_str(if unchanged_after_handoff { "&lt;br&gt;" } else { ". " });
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
             }
             let caller_slot_kept = join.is_some_and(|j| j.cell.init == Init::Own && !j.change.moved)
                 && branch_history.iter().all(|arm| arm.e_data.iter().any(|(_, end)|
-                    layout.retained_caller_slots.contains(&end.get_id())));
+                    layout.retained_caller_slots.contains(&end.get_id())
+                        && matches!(end, Event::StaticDie { is, .. } | Event::MutableDie { is, .. }
+                            if is.extract_rap() == Some(rap))));
             if caller_slot_kept && !unchanged_at_fork && !unchanged_after_handoff {
                 let name = styled_name_html(rap.name());
                 title.push_str(&format!("&lt;br&gt;{name} isn't moved on the paths that reach this join"));
             }
             if unchanged_after_handoff {
-                title.push_str(". ");
+                title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
