@@ -3842,38 +3842,13 @@ fn iterator_item_stop_title(rap: &ResourceAccessPoint, path: &str) -> String {
     title
 }
 
-/// The break join of a whole owner whose arms each leave the same loop
-/// through a single break. The arms' post-cleanup edges decide which
-/// paths carry the owner to the loop continuation.
-fn owner_break_join_arms(
-    vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
-) -> Option<Vec<usize>> {
-    let Event::Branch { id, branch_history, on_exhaustion: false, .. } = event else { return None };
-    if branch_history.is_empty() || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure) {
-        return None;
-    }
-    let function = *vd.fn_source_lines.get(rap.hash())?;
-    let target = *vd.row_layout.branch_loop_targets.get(id)?;
-    let mut carrying = Vec::new();
-    for (index, arm) in branch_history.iter().enumerate() {
-        let (jump, jump_target) = arm.break_jump?;
-        if !arm.diverges || arm.imaginary.is_some() || arm.exits.as_slice() != [BranchExit::Break] || jump_target != target {
-            return None;
-        }
-        if vd.state_table.whole_owner_on_break(function, target, jump, rap)? {
-            carrying.push(index);
-        }
-    }
-    Some(carrying)
-}
-
 /// Inputs to the join dot below a fork whose arms all leave. The flag
 /// identifies iterator exhaustion, and the indices identify carrying breaks.
 pub(crate) fn break_join_dot(
     vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
 ) -> Option<(bool, Vec<usize>)> {
-    let Event::Branch { branch_history, on_exhaustion, .. } = event else { return None };
-    if let Some(carrying) = owner_break_join_arms(vd, rap, event) {
+    let Event::Branch { id, branch_history, on_exhaustion, .. } = event else { return None };
+    if let Some(carrying) = vd.owner_break_join_arms(rap, *id, branch_history, *on_exhaustion) {
         return (carrying.len() == branch_history.len()).then_some((false, carrying));
     }
     let breaks = || branch_history.iter().enumerate().filter_map(|(i, arm)| {

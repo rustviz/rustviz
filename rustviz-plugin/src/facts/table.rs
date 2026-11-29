@@ -130,6 +130,12 @@ impl Cell {
             _ => None,
         }
     }
+
+    pub(crate) fn is_unrestricted_owner(&self) -> bool {
+        self.init == Init::Own && self.reference_type.is_none() && self.parts.is_none()
+            && !self.may && !self.borrowck_maybe && !self.may_lend && self.lent.is_empty()
+            && !self.unnamed_maybe && self.manually_taken.is_none()
+    }
 }
 
 /// Ownership at a conditional's continuation, paired with what the
@@ -640,6 +646,20 @@ impl StateTable {
         (bounds.join_runs && cell.local == Some(column.scope_local()?)).then_some(cell)
     }
 
+    /// A whole owner present at the fork and on both boundaries of this
+    /// particular normal arm. Each snapshot must refer to the same local.
+    pub(crate) fn unrestricted_owner_through_arm(
+        &self, function: FunctionStart, arm: SourceArm,
+        column: &crate::svg_generator::data::ResourceAccessPoint,
+    ) -> bool {
+        let Some(local) = column.scope_local() else { return false };
+        let name = column.name();
+        [self.branch_entry_cell(function, name, arm.branch),
+            self.arm_boundary_cell(function, name, arm, false),
+            self.executable_arm_join_cell(function, arm, column)]
+            .into_iter().all(|cell| cell.is_some_and(|c| c.local == Some(local) && c.is_unrestricted_owner()))
+    }
+
     /// Whole-owner availability on this break's exits to the given
     /// loop. Every MIR copy of the jump must agree about the same
     /// local and preserve it through any shared storage cleanup.
@@ -657,8 +677,7 @@ impl StateTable {
             }
             match cell.init {
                 Init::Moved => Some(false),
-                Init::Own if cell.parts.is_none() && !cell.may && !cell.may_lend && cell.lent.is_empty()
-                    && !cell.unnamed_maybe && cell.manually_taken.is_none() => Some(true),
+                Init::Own if cell.is_unrestricted_owner() => Some(true),
                 _ => None,
             }
         }))?

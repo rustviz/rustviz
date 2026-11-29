@@ -21,3 +21,14 @@ fn owner_moved_before_join(flag: bool) {
     let value = String::new();
     if flag { drop(value); } else { value.len(); }
 }
+
+fn owner_with_passive_arm(flag: bool) -> String {
+    let mut value = String::new();
+    if flag {
+        value.push('a');
+    } else {
+        std::hint::black_box(flag);
+    }
+    value.push('c');
+    value
+}

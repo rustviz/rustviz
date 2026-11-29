@@ -49,6 +49,35 @@ pub fn branch_column_rows(split_point: usize, merge_point: usize) -> (usize, usi
         (split_point + 1, merge_point - 1)
     }
 }
+
+fn empty_arm_spans(
+    state: &State, (begin, end): (usize, usize), (column_top, column_bottom): (usize, usize),
+) -> Vec<(usize, usize, State)> {
+    let passive = branch_state_converter(state);
+    if matches!(state, State::OutOfScope) {
+        return vec![(column_top, column_bottom, passive)];
+    }
+    let mut spans = Vec::new();
+    if column_top < begin {
+        spans.push((column_top, begin, passive.clone()));
+    }
+    if begin < end {
+        spans.push((begin, end, state.clone()));
+    }
+    if end < column_bottom {
+        spans.push((end, column_bottom, passive));
+    }
+    // A zero-height arm still supplies its state to the join.
+    if spans.is_empty() {
+        spans.push((begin, end, state.clone()));
+    }
+    spans
+}
+
+fn arm_rows((begin, end): (usize, usize), (top, bottom): (usize, usize)) -> (usize, usize) {
+    let end = end.clamp(top, bottom);
+    (begin.clamp(top, end), end)
+}
 // Top level Api that the Timeline object supports
 pub trait Visualizable {
     // Function that computes states for variables inside of branches
@@ -4991,6 +5020,91 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
+    /// Lay out an arm with no marks on this owner's column using its MIR
+    /// boundaries. An exact receipt before the fork anchors the incoming
+    /// display window, including when MIR releases a loan before its mark.
+    fn empty_owner_arm_spans(
+        &self, hash: &u64, receipt: usize, arm: &BranchData, body_rows: (usize, usize), column_rows: (usize, usize),
+    ) -> Option<Vec<(usize, usize, State)>> {
+        let rap = &self.timelines.get(hash)?.resource_access_point;
+        if !arm.e_data.is_empty() || arm.diverges || arm.imaginary.is_some()
+            || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure)
+        {
+            return None;
+        }
+        let function = *self.fn_source_lines.get(hash)?;
+        let point = *self.row_layout.direct_receipts.get(&receipt)?;
+        let received = self.state_table.segment_point_cell(function, rap.name(), point)?;
+        if received.local != Some(rap.scope_local()?) || !received.is_unrestricted_owner() {
+            return None;
+        }
+        self.state_table.unrestricted_owner_through_arm(function, arm.source?, rap).then(|| {
+            let whole = State::FullPrivilege { s: LineState::Full };
+            empty_arm_spans(&whole, arm_rows(body_rows, column_rows), column_rows)
+        })
+    }
+
+    pub(crate) fn populate_arm_states(
+        &self, hash: &u64, id: usize, index: usize, branch: &mut BranchData,
+        body_rows: (usize, usize), column_rows: (usize, usize), entry: &State, receipt: Option<usize>,
+    ) -> State {
+        if let Some(spans) = receipt.and_then(|receipt|
+            self.empty_owner_arm_spans(hash, receipt, branch, body_rows, column_rows)) {
+            let whole = State::FullPrivilege { s: LineState::Full };
+            branch.entry_state = Some(whole.clone());
+            branch.states = spans;
+            return whole;
+        }
+        let entry = if self.row_layout.fieldless_lenders.contains_key(&(id, index, *hash)) {
+            State::FullPrivilege { s: LineState::Full }
+        } else {
+            entry.clone()
+        };
+        branch.entry_state = Some(entry.clone());
+        self.compute_branch_states(&mut branch.e_data, &mut branch.states, hash, body_rows, column_rows, entry)
+    }
+
+    /// The arms carrying a whole owner to this particular loop target.
+    /// The result is shared by the join dot and the outgoing span.
+    pub(crate) fn owner_break_join_arms(
+        &self, rap: &ResourceAccessPoint, id: usize, branch_history: &[BranchData], on_exhaustion: bool,
+    ) -> Option<Vec<usize>> {
+        if on_exhaustion || branch_history.is_empty()
+            || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure)
+        {
+            return None;
+        }
+        let function = *self.fn_source_lines.get(rap.hash())?;
+        let target = *self.row_layout.branch_loop_targets.get(&id)?;
+        let mut carrying = Vec::new();
+        for (index, arm) in branch_history.iter().enumerate() {
+            let (jump, jump_target) = arm.break_jump?;
+            if !arm.diverges || arm.imaginary.is_some() || arm.exits.as_slice() != [BranchExit::Break] || jump_target != target {
+                return None;
+            }
+            if self.state_table.whole_owner_on_break(function, target, jump, rap)? {
+                carrying.push(index);
+            }
+        }
+        Some(carrying)
+    }
+
+    pub(crate) fn display_loop_exit_state(
+        &self, hash: &u64, id: usize, arms: &[BranchData], on_exhaustion: bool, breaks: &[State],
+    ) -> State {
+        let rap = &self.timelines[hash].resource_access_point;
+        let Some(carrying) = self.owner_break_join_arms(rap, id, arms, on_exhaustion) else {
+            return state_after_loop_exits(breaks, on_exhaustion, arms).0;
+        };
+        if carrying.len() == arms.len() {
+            State::FullPrivilege { s: LineState::Full }
+        } else {
+            // The edges establish that the owner is unusable at the
+            // continuation. A move need not have a common site or target.
+            State::ResourceMoved { move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false }
+        }
+    }
+
     /// Display straight windows between marks with matching compiler effects.
     /// Marks keep their display positions through row collapsing and stacking.
     pub(crate) fn straight_display_windows(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
@@ -5932,56 +6046,10 @@ impl Visualizable for VisualizationData {
     valid_range: (usize, usize),
     (branch_start, branch_end): (usize, usize),
     mut previous_state: State) -> State{
-        // Clamp valid_range to [branch_start, branch_end]. With the
-        // convergence-one-line-earlier work, callers now pass
-        // branch_end = merge_point - 1 so the branch column ends
-        // where the convergence diagonal starts. The body span used
-        // to derive valid_range still reaches `merge_point` (the
-        // closing brace), which would push reversed-range states
-        // (e.g. (7, 6, Gray)) without this clamp.
-        let (begin, end) = valid_range;
-        let begin = begin.clamp(branch_start, branch_end);
-        let end = end.clamp(branch_start, branch_end);
-        // A branch on one line can be handed a range that ends before
-        // it begins (`(split + 1, if_end)` with `if_end == split`).
-        let begin = begin.min(end);
-
-        // Empty branches still render: dashed leading segment from
-        // branch_start to begin (the OTHER branch's territory),
-        // solid segment from begin to end (this branch's body
-        // span — even with no per-line events the body range is
-        // active here, so we want it solid), and a dashed trailing
-        // segment from end to branch_end if any. Pre-fix, an empty
-        // branch dropped to a single Gray segment over the entire
-        // column, which made e.g. `else { println!(...) }` look
-        // entirely dashed even though else is the active path on
-        // its own body lines.
+        let column_rows = (branch_start, branch_end);
+        let (begin, end) = arm_rows(valid_range, column_rows);
         if history.is_empty() {
-            // No value before the branch and none assigned in it
-            // (`let s;` initialized only in another branch, #234):
-            // the whole column is "no value yet".
-            if let State::OutOfScope = previous_state {
-                states.push((branch_start, branch_end, branch_state_converter(&previous_state)));
-                return previous_state;
-            }
-            if begin > branch_start {
-                states.push((branch_start, begin, branch_state_converter(&previous_state)));
-            }
-            if begin < end {
-                states.push((begin, end, previous_state.clone()));
-            }
-            if end < branch_end {
-                states.push((end, branch_end, branch_state_converter(&previous_state)));
-            }
-            // A one-row column (`if c {\n take(s);\n }` with no
-            // `else`, or `} else {}`) pushes nothing above. Record the
-            // unchanged state anyway (zero-length, so nothing is drawn
-            // for it): the merge reads each branch's end state from
-            // `states.last()`, and with no entry an empty `else` read
-            // as having moved the value (#257).
-            if states.is_empty() {
-                states.push((begin, end, previous_state.clone()));
-            }
+            *states = empty_arm_spans(&previous_state, (begin, end), column_rows);
             return previous_state;
         }
 
@@ -6005,7 +6073,10 @@ impl Visualizable for VisualizationData {
         let mut fork = None;
         let mut line_start: (usize, State) = (0, State::OutOfScope);
         let (mut last_lend, mut call_lent): (Option<(usize, usize)>, Option<usize>) = (None, None);
+        let mut preceding_receipt = None;
         for (i, (l, e)) in history.iter_mut().enumerate() {
+            let receipt = std::mem::replace(&mut preceding_receipt,
+                matches!(e, Event::Acquire { .. } | Event::Copy { .. }).then(|| e.get_id()));
             let row = continuation_row(*l, fork);
             e.note_access_before_end(&previous_state, self.is_mutref(hash));
             // For let-as-rhs (`let s = if … { … } else { … };`) the
@@ -6039,25 +6110,9 @@ impl Visualizable for VisualizationData {
                     // in it (#759).
                     let mut broke_states: Vec<State> = Vec::new();
                     for (i, branch) in branch_history.iter_mut().enumerate() {
-                        let diverges = branch.diverges;
-                        let entry = if self.row_layout.fieldless_lenders.contains_key(&(*id, i, *hash)) {
-                            State::FullPrivilege { s: LineState::Full }
-                        } else {
-                            previous_state.clone()
-                        };
-                        branch.entry_state = Some(entry.clone());
-                        let end_state = self.compute_branch_states(
-                            & mut branch.e_data,
-                            & mut branch.states,
-                            hash,
-                            ty.get_start_end(i),
-                            // Branch column ends one line above the
-                            // join dot — the convergence diagonal
-                            // bridges that last row — unless the
-                            // branches share lines (#117).
-                            branch_column_rows(*split_point, *merge_point),
-                            entry);
-                        if !diverges {
+                        let end_state = self.populate_arm_states(hash, *id, i, branch, ty.get_start_end(i),
+                            branch_column_rows(*split_point, *merge_point), &previous_state, receipt);
+                        if !branch.diverges {
                             reaching_states.push(end_state);
                         } else if breaks_out_only(&branch.exits) {
                             broke_states.push(end_state);
@@ -6117,7 +6172,7 @@ impl Visualizable for VisualizationData {
                     // (#759: `a` was borrowed in an arm and gave its
                     // resource back there; it is still dropped).
                     if !branch_history.is_empty() && branch_history.iter().all(|b| b.diverges) {
-                        previous_state = state_after_loop_exits(&broke_states, *on_exhaustion, branch_history).0;
+                        previous_state = self.display_loop_exit_state(hash, *id, branch_history, *on_exhaustion, &broke_states);
                     }
                     // Resume the parent timeline at `merge_point`,
                     // not `merge_point + 1`. The join dot sits at
@@ -6211,7 +6266,10 @@ impl Visualizable for VisualizationData {
         let mut previous_state = State::OutOfScope;
         let mut line_start: (usize, State) = (0, State::OutOfScope);
         let (mut last_lend, mut call_lent): (Option<(usize, usize)>, Option<usize>) = (None, None);
+        let mut preceding_receipt = None;
         for (i, (l, e)) in history.iter_mut().enumerate() {
+            let receipt = std::mem::replace(&mut preceding_receipt,
+                matches!(e, Event::Acquire { .. } | Event::Copy { .. }).then(|| e.get_id()));
             let row = continuation_row(*l, fork);
             e.note_access_before_end(&previous_state, self.is_mutref(hash));
             states.push((previous_line, row, previous_state.clone()));
@@ -6227,25 +6285,9 @@ impl Visualizable for VisualizationData {
                     // in it (#759).
                     let mut broke_states: Vec<State> = Vec::new();
                     for (i, branch) in branch_history.iter_mut().enumerate() {
-                        let diverges = branch.diverges;
-                        let entry = if self.row_layout.fieldless_lenders.contains_key(&(*id, i, *hash)) {
-                            State::FullPrivilege { s: LineState::Full }
-                        } else {
-                            previous_state.clone()
-                        };
-                        branch.entry_state = Some(entry.clone());
-                        let end_state = self.compute_branch_states(
-                            & mut branch.e_data,
-                            & mut branch.states,
-                            hash,
-                            ty.get_start_end(i),
-                            // Branch column ends one line above the
-                            // join dot — the convergence diagonal
-                            // bridges that last row — unless the
-                            // branches share lines (#117).
-                            branch_column_rows(*split_point, *merge_point),
-                            entry);
-                        if !diverges {
+                        let end_state = self.populate_arm_states(hash, *id, i, branch, ty.get_start_end(i),
+                            branch_column_rows(*split_point, *merge_point), &previous_state, receipt);
+                        if !branch.diverges {
                             reaching_states.push(end_state);
                         } else if breaks_out_only(&branch.exits) {
                             broke_states.push(end_state);
@@ -6284,7 +6326,7 @@ impl Visualizable for VisualizationData {
                     // (#759: `a` was borrowed in an arm and gave its
                     // resource back there; it is still dropped).
                     if !branch_history.is_empty() && branch_history.iter().all(|b| b.diverges) {
-                        previous_state = state_after_loop_exits(&broke_states, *on_exhaustion, branch_history).0;
+                        previous_state = self.display_loop_exit_state(hash, *id, branch_history, *on_exhaustion, &broke_states);
                     }
                     // Resume the parent timeline at `merge_point`,
                     // not `merge_point + 1`. The join dot sits at
