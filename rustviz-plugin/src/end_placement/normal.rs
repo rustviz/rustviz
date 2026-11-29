@@ -15,6 +15,21 @@ fn call_return(body: &rustc_middle::mir::Body<'_>, e: &Ev) -> bool {
       if e.occurrence.successor == Some(t.start_location()))
 }
 
+/// The immediately preceding assignment moves the source into a
+/// temporary that the call consumes.
+fn moved_call_operand<'tcx>(
+  tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>,
+  call: Location, source: &EndPlace,
+) -> bool {
+  let Some(statement) = body[call.block].statements.get(..call.statement_index).and_then(|s| s.last()) else {
+    return false;
+  };
+  let StatementKind::Assign(pair) = &statement.kind else { return false };
+  let Rvalue::Use(Operand::Move(from)) = pair.1 else { return false };
+  source.matches(tcx, from) && matches!(&body[call.block].terminator().kind,
+    TerminatorKind::Call { args, .. } if args.iter().any(|arg| matches!(arg.node, Operand::Move(place) if place == pair.0)))
+}
+
 fn normal_reaches(body: &rustc_middle::mir::Body<'_>, from: Location, to: Location) -> bool {
   if from.block == to.block && from.statement_index <= to.statement_index {
     return true;
@@ -220,6 +235,62 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   pub(super) fn unique_normal_release(&self, loan: usize, occurrence: Occurrence) -> bool {
     self.reference_effects.ends(loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal)
       .all(|end| end.fact.occurrence == occurrence)
+  }
+
+  fn moved_call_result_slot(
+    &self, facts: &'a crate::facts::BodyFacts, end: Boundary<'a>, holder: &ResourceAccessPoint,
+  ) -> Option<&'a EndPlace> {
+    let body = &self.bwf.body;
+    let mut results = self.reference_effects.ends(end.loan).filter_map(|stop| {
+      if stop.release || stop.fact.drop_route != DropRoute::Normal { return None; }
+      let [source] = stop.fact.end_places.as_slice() else { return None };
+      if !Self::end_slot_matches(facts, source, holder) { return None; }
+      let call = body.terminator_loc(stop.fact.location.block);
+      if stop.fact.occurrence.successor != Some(call) || !moved_call_operand(self.tcx, body, call, source) {
+        return None;
+      }
+      let TerminatorKind::Call { destination, target: Some(next), .. } = body[call.block].terminator().kind
+      else { return None };
+      if !dominates(body, next.start_location(), end.fact.location) { return None; }
+      let relationship = facts.call_relationships.call(call)?;
+      let result = relationship.holders.as_ref()?.result.as_ref()?;
+      if !result.argument_loans.contains(&end.loan) { return None; }
+      // A subsequent call can end the restriction through a reborrow
+      // of the result. Check the result's definition and the MIR
+      // operand before using it in place of the moved-from slot.
+      let reborrows_result = |slot: &EndPlace| {
+        if !slot.matches(self.tcx, destination) || next != end.fact.location.block || !call_return(body, end.fact)
+          || body.basic_blocks.predecessors()[next].iter().any(|&pred| pred != call.block
+            && crate::facts::real_successor_blocks(body, pred).contains(&next))
+          || !self.bwf.borrow_set.location_map().get_index(end.loan).is_some_and(|(_, borrow)|
+            relationship.return_lender.as_ref().is_some_and(|lender| lender.matches(self.tcx, borrow.borrowed_place())))
+        {
+          return false;
+        }
+        let TerminatorKind::Call { args, .. } = &body[next].terminator().kind else { return false; };
+        args.iter().filter_map(|arg| arg.node.place()).any(|argument| {
+          let Some((issue, place)) = crate::facts::call_wording::operand_borrow(body, end.fact.location, argument)
+          else { return false; };
+          if issue.block != next || place.local.index() != slot.local || place.projection.as_slice() != [ProjectionElem::Deref] {
+            return false;
+          }
+          body[next].statements.iter().enumerate().all(|(index, stmt)| {
+            index == issue.statement_index || matches!(stmt.kind,
+              StatementKind::FakeRead(_) | StatementKind::StorageLive(_) | StatementKind::StorageDead(_)
+              | StatementKind::PlaceMention(_) | StatementKind::Nop)
+          }) && self.bwf.borrow_set.location_map().get_index_of(&issue).is_some_and(|child|
+            self.reference_effects.ends(child).any(|release| release.release
+              && release.fact.drop_route == DropRoute::Normal && release.fact.occurrence == end.fact.occurrence))
+        })
+      };
+      let mut slots = result.slots.iter().filter(|slot| slot.loans.contains(&end.loan)
+        && !Self::end_slot_matches(facts, &slot.place, holder)
+        && (end.fact.wording_end_places.contains(&slot.place)
+          || facts.call_result_ends.get(&end.key()).is_some_and(|places| places.contains(&slot.place))
+          || reborrows_result(&slot.place)));
+      slots.next().filter(|_| slots.next().is_none()).map(|slot| &slot.place)
+    });
+    results.next().filter(|_| results.next().is_none())
   }
 
   /// Several definitions can reach a reference before a fork. If one
@@ -1228,6 +1299,65 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     represented
   }
 
+  /// Place the original copy's stop separately from a release already
+  /// drawn from a different holder of this loan.
+  fn shared_handoff_returns(
+    &self, facts: &'a crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>,
+    slots: &[(usize, ExternalEvent, Path)], sites: &BTreeMap<(Site, bool), &'a Ev>,
+    holder: &ResourceAccessPoint, loan: usize, lender: &ResourceTy,
+  ) -> Option<BTreeMap<usize, Boundary<'a>>> {
+    let body = &self.bwf.body;
+    let original_slot = |edge: &Ev| matches!(edge.end_places.as_slice(), [place]
+      if Self::end_slot_matches(facts, place, holder));
+    let source_sites = sites.iter().filter(|(_, edge)| original_slot(edge));
+    let ((first, _), _) = source_sites.clone().next()?;
+    let &(fork, _) = first.path.first()?;
+    let mut holds = BTreeSet::new();
+    let mut releases = BTreeSet::new();
+    for ((site, hold), _) in source_sites.clone() {
+      if !matches!(site.path.first(), Some(&(branch, _)) if branch == fork) {
+        return None;
+      }
+      let paths = if *hold { &mut holds } else { &mut releases };
+      if !paths.insert(&site.path) { return None; }
+    }
+    if holds.is_empty() || releases.is_empty() || !holds.iter().all(|hold|
+      releases.iter().any(|release| hold.iter().zip(*release)
+        .any(|(&(branch, arm), &(other, sibling))| branch == other && arm != sibling)))
+    {
+      return None;
+    }
+    let represented = self.fork_return_slots(facts, switches, slots, loan, lender);
+    let mut handoffs = BTreeMap::new();
+    for end in self.reference_effects.ends(loan).filter(|end| end.release) {
+      if end.fact.drop_route != DropRoute::Normal { return None; }
+      if source_sites.clone().any(|((_, hold), edge)| !hold && edge.occurrence == end.fact.occurrence) {
+        continue;
+      }
+      let [dest] = end.fact.end_places.as_slice() else { return None };
+      let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return None };
+      let (site, _) = self.normal_fork_site(facts, switches, end.row, end.fact, to_line);
+      let same_slot = |left: &EndPlace, right: &EndPlace| left.local == right.local && left.projection == right.projection;
+      let continued = source_sites.clone().any(|((stop, hold), edge)| *hold
+        && stop.path.first() == site.path.first()
+        && edge.occurrence.successor.is_some_and(|next| normal_reaches(body, next, end.fact.location))
+        && (edge.continuing_places.iter().any(|slot| same_slot(slot, dest)) || end.fact.transfer_paths.iter().any(|path| {
+          path.split_last().is_some_and(|(last, sources)| same_slot(&last.place, dest)
+            && sources.iter().any(|source| edge.continuing_places.iter().any(|slot| same_slot(slot, &source.place))))
+        })));
+      if !continued { return None; }
+      let mut marks = represented.iter().filter(|(_, edge)| edge.occurrence == end.fact.occurrence);
+      let (&id, _) = marks.next().filter(|_| marks.next().is_none())?;
+      if self.drawn_references.ends.get(&id).is_some_and(|ends|
+        !ends.iter().all(|drawn| drawn.release && drawn.key() == end.key()))
+      {
+        return None;
+      }
+      handoffs.insert(id, end);
+    }
+    (!handoffs.is_empty()).then_some(handoffs)
+  }
+
   /// Account for all other normal ends before deleting a fieldless return.
   /// If a single legacy template straddles a nested fork, split it only
   /// when each missing call return has a distinct MIR site in its scope.
@@ -2221,6 +2351,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         .filter(|places| places.iter().all(|place| !belongs(place))).map(Vec::as_slice)
         .or_else(|| (checked_write && facts.usable_after_release.contains(&(loan, end.occurrence)))
           .then_some(&[][..]));
+      let shared_handoff = if origin.is_empty() && holder.is_ref() && !holder.is_mutref()
+        && fieldless_edges.is_empty() && write_notes.is_some() && sites.keys().any(|(_, hold)| *hold)
+        && matches!(template, ExternalEvent::StaticDie { still_borrowed_by, .. } if still_borrowed_by.is_empty())
+        && matches!(to, ResourceTy::Value(lender) if self.bwf.borrow_set.location_map().get_index(loan)
+          .is_some_and(|(_, borrow)| borrow.kind() == rustc_middle::mir::BorrowKind::Shared
+            && Self::end_slot_matches(facts, &EndPlace::new(self.tcx, borrow.borrowed_place(), String::new()), lender)))
+        && sites.iter().all(|((_, hold), end)| *hold || !matches!(end.end_places.as_slice(), [place] if belongs(place))
+          || shared_after(end).is_some() || facts.usable_after_release.contains(&(loan, end.occurrence))
+          || end.occurrence.successor.is_some_and(|next| {
+            let point = crate::facts::SegmentPoint::Edge { from: end.occurrence.at, to: next };
+            to.extract_rap().is_some_and(|lender| facts.segment_points.get(&point).is_some_and(|state| {
+              state.locals.get(lender.name()) == Some(&lender.scope_local())
+                && state.state.get(lender.name()) == Some(&"own") && !state.parts.contains_key(lender.name())
+            }))
+          }))
+      {
+        self.shared_handoff_returns(facts, &switches, &slots, &sites, holder, loan, to)
+      } else { None };
       // A sibling leg can keep a different shared loan after this
       // release. Retain that restriction when it is known on every
       // edge, even when the fork has only one level.
@@ -2783,48 +2931,39 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // own release mark. The original slot releases only on the edge
       // that bypasses the transfer.
       let mut call_handoff_returns = Vec::new();
-      let call_handoff_bypass = holder.is_mutref() && sites.len() == 1
-        && sites.first_key_value().is_some_and(|((entry, hold), bypass)| {
-          if *hold || !matches!(bypass.exact_end_places.as_slice(), [p] if belongs(p))
-            || facts.entered(bypass.location, bypass.occurrence.successor).is_none() {
-            return false;
-          }
-          let Some((&(branch, arm), parent)) = entry.path.split_last() else { return false };
+      let call_handoff_bypass = holder.is_mutref().then(|| {
+          let mut bypasses = sites.iter().filter(|((_, hold), bypass)| !hold
+            && matches!(bypass.exact_end_places.as_slice(), [p] if belongs(p))
+            && facts.entered(bypass.location, bypass.occurrence.successor).is_some());
+          let ((entry, _), bypass) = bypasses.next().filter(|_| bypasses.next().is_none())?;
+          let (&(branch, arm), parent) = entry.path.split_last()?;
           let mut other = self.reference_effects.ends(loan).filter(|end| end.release
             && end.fact.drop_route == DropRoute::Normal && end.fact.occurrence != bypass.occurrence).peekable();
-          other.peek().is_some() && other.all(|end| {
+          (other.peek().is_some() && other.all(|end| {
             let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return false };
             let (site, _) = self.normal_fork_site(facts, &switches, end.row, end.fact, to_line);
             if !matches!(site.path.strip_prefix(parent), Some([(id, sibling), ..]) if *id == branch && *sibling != arm) {
               return false;
             }
-            let [path] = end.fact.transfer_paths.as_slice() else { return false };
-            let [.., source, dest] = path.as_slice() else { return false };
-            if !belongs(&source.place) || end.fact.end_places.as_slice() != std::slice::from_ref(&dest.place) {
-              return false;
-            }
-            let Some((block, statement_index)) = dest.assigned_at else { return false };
-            let call = Location { block: rustc_middle::mir::BasicBlock::from_usize(block), statement_index };
-            let Some(result) = facts.call_relationships.call(call).and_then(|c| c.holders.as_ref()?.result.as_ref()) else {
-              return false;
-            };
-            let moved_argument = body[call.block].statements.get(..call.statement_index)
-              .and_then(|statements| statements.last()).is_some_and(|statement| {
-                let StatementKind::Assign(pair) = &statement.kind else { return false };
-                let Rvalue::Use(Operand::Move(from)) = pair.1 else { return false };
-                source.place.matches(self.tcx, from) && matches!(&body[call.block].terminator().kind,
-                  TerminatorKind::Call { args, .. } if args.iter().any(|arg| matches!(arg.node,
-                    Operand::Move(place) if place == pair.0)))
-              });
-            if !moved_argument || !result.argument_loans.contains(&loan)
-              || !result.slots.iter().any(|slot| slot.place == dest.place && slot.loans.contains(&loan)) {
-              return false;
-            }
+            let dest = (|| {
+              let [path] = end.fact.transfer_paths.as_slice() else { return None };
+              let [.., source, dest] = path.as_slice() else { return None };
+              if !belongs(&source.place) || end.fact.end_places.as_slice() != std::slice::from_ref(&dest.place) {
+                return None;
+              }
+              let (block, statement_index) = dest.assigned_at?;
+              let call = Location { block: rustc_middle::mir::BasicBlock::from_usize(block), statement_index };
+              let result = facts.call_relationships.call(call)?.holders.as_ref()?.result.as_ref()?;
+              (moved_call_operand(self.tcx, body, call, &source.place) && result.argument_loans.contains(&loan)
+                && result.slots.iter().any(|slot| slot.place == dest.place && slot.loans.contains(&loan)))
+                .then_some(&dest.place)
+            })().or_else(|| self.moved_call_result_slot(facts, end, holder));
+            let Some(dest) = dest else { return false; };
             let mut releases = slots.iter().filter(|(row, event, path)| {
               let (from, lender) = endpoints(event);
               let id = event.get_id();
               matches!(event, ExternalEvent::MutableDie { .. }) && lender == to
-                && from.extract_rap().is_some_and(|rap| Self::end_slot_matches(facts, &dest.place, rap))
+                && from.extract_rap().is_some_and(|rap| Self::end_slot_matches(facts, dest, rap))
                 && self.end_loans[&id] == [loan] && site.matches(self.preprocessed_events, path, *row, id)
                 && self.drawn_references.ends.get(&id).is_none_or(|ends| {
                   ends.iter().all(|drawn| drawn.release && drawn.key() == end.key())
@@ -2833,8 +2972,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             let Some((_, event, _)) = releases.next().filter(|_| releases.next().is_none()) else { return false };
             call_handoff_returns.push((event.get_id(), end));
             true
-          })
-        });
+          })).then_some(bypass.occurrence)
+        }).flatten();
 
       let before_move = sites.len() > 1 && issued.is_some() && issued == to.extract_rap().and_then(|rap| rap.owner_local())
         && sites.values().any(|end| {
@@ -2857,19 +2996,28 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         && !before_move && !jump_fork && !receiver_fork && !moved_receiver_fork && !joined_holder_fork
         && !entry_and_call && !reference_fork && !owner_fork_boundaries
         && !joined_call_fork && !issued_generation_arm && condition_alternative.is_none()
-        && !field_copy_fork && !retained_field_fork && !parent_reborrow_fork && !call_handoff_bypass
-        && !caller_alias_fork {
+        && !field_copy_fork && !retained_field_fork && !parent_reborrow_fork && call_handoff_bypass.is_none()
+        && !caller_alias_fork && shared_handoff.is_none() {
         continue;
       }
       if reference_fork {
         self.row_layout.fork_write_notes.extend(write_notes.unwrap().into_iter().flatten());
       }
-      if call_handoff_bypass {
+      if let Some(bypass) = call_handoff_bypass {
+        sites.retain(|(_, hold), end| !hold && end.occurrence == bypass);
         for (id, end) in call_handoff_returns {
           self.row_layout.record_arm_point(id, end.fact);
           split_boundaries.insert(id, vec![end]);
         }
       }
+      let shared_handoff = shared_handoff.is_some_and(|handoffs| {
+        sites.retain(|_, end| matches!(end.end_places.as_slice(), [place] if belongs(place)));
+        for (id, end) in handoffs {
+          self.row_layout.record_arm_point(id, end.fact);
+          split_boundaries.insert(id, vec![end]);
+        }
+        true
+      });
       if let Some(sibling_calls) = sibling_calls {
         for (id, dests) in sibling_calls {
           let (_, slot, _) = slots.iter().find(|(_, slot, _)| slot.get_id() == id).unwrap();
@@ -2992,11 +3140,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             "{field} has no further use of this reference on this path. {dest} receives a copy of the reference, and the shared borrow ends on this statement."));
           self.row_layout.fork_copy_stops.insert(e.get_id(), true);
         }
-        if reference_fork {
+        if reference_fork || shared_handoff {
           if let (ExternalEvent::StaticDie { still_borrowed_by, .. }, Some(remaining)) = (&mut e, shared_after(edge)) {
             *still_borrowed_by = remaining.iter().map(|place| place.name.clone()).collect();
             self.row_layout.checked_shared_ends.insert(e.get_id());
           }
+        }
+        if shared_handoff && only_holder {
+          if let Some(info) = facts.loans.iter().find(|info| info.loan == loan) {
+            self.row_layout.holder_handoff_titles.insert(e.get_id(), self.hold_end_title(holder.name(), info));
+          }
+          split_boundaries.insert(e.get_id(), vec![Boundary { loan, fact: edge, release: false, row: s.row }]);
         }
         // A direct MIR assignment transfers the same reference into its
         // destination. The holder-end dot describes that transfer.
@@ -3102,7 +3256,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if alternatives.is_empty() && (jump_fork || receiver_fork || moved_receiver_fork || caller_fork || caller_stops
           || joined_holder_fork || entry_and_call || reference_fork || joined_call_fork || issued_generation_arm
           || owner_fork_boundaries || shared_stop || condition_alternative.is_some()
-          || field_copy_fork || retained_field_fork || parent_reborrow_fork || call_handoff_bypass || caller_alias_fork) {
+          || field_copy_fork || retained_field_fork || parent_reborrow_fork || call_handoff_bypass.is_some() || caller_alias_fork
+          || shared_handoff && !only_holder) {
           if let Some(mut boundary) = self.reference_effects.ends(loan).find(|end|
             end.release && end.fact.occurrence == edge.occurrence && end.fact.drop_route == edge.drop_route) {
             boundary.release &= field_stop.is_none();

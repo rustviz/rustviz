@@ -1512,6 +1512,29 @@ fn a_call_result_and_its_bypass_release_from_different_slots_1884() {
 }
 
 #[test]
+fn a_consuming_call_moves_the_release_to_its_result_reference_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mut_ref_moved_into_result_1128.rs");
+  check_body(PATH, "nested_and_branch", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if to.real_name() != "s" { return None; }
+      let [(_, arm)] = path.as_slice() else { return None; };
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None; };
+      (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+        .then_some((from.real_name(), *arm, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // The false edge skips the move into id. On the taken edge, push
+    // reborrows through the result k8, and the loan ends on its return.
+    assert_eq!(releases, BTreeSet::from([
+      ("r8".to_owned(), 1, bb(4, 8), bb(8, 0)),
+      ("k8".to_owned(), 0, bb(6, 5), bb(7, 0)),
+    ]));
+  });
+}
+
+#[test]
 fn the_owned_box_pointee_releases_on_each_nested_leg_1884() {
   const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_1127_18_arrow_along_leg.rs");
   check_body(PATH, "main", |visitor, _| {

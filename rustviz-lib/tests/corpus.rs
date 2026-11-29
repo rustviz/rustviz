@@ -53281,3 +53281,35 @@ fn match_scrutinee_keeps_the_loan_after_the_reference_slot_stops_1884() {
         assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
     }
 }
+
+#[test]
+fn separate_copies_stop_and_release_on_their_mir_edges_1884() {
+    let name = "geometry_1907/rv3_1907_2711_24_arrow_along_leg";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    // rustc rejects borrowing s mutably at the then entry, where r
+    // stops but the copy out of h.r has yet to run. It accepts the
+    // same borrow after initializing the unused r2.
+    check_review_tip(&svg, "r@L18:dot:static_die", &[
+        "r stops using its shared reference",
+        "The shared borrow of s remains live",
+    ], &[]);
+    assert!(rv_elements(&svg, "r>s@L18:arrow:").is_empty());
+    assert_eq!(rv_elements(&svg, "r2>s@L19:arrow:static_die").len(), 1);
+    assert_eq!(rv_elements(&svg, "r>s@L25:arrow:static_die").len(), 1);
+    assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
+}
+
+#[test]
+fn nested_shared_copy_keeps_its_projected_lender_borrowed_1884() {
+    let name = "p4_owner_segments_review";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    // The selected reference may keep pair.b borrowed after the copy.
+    // rustc accepts a mutable borrow of pair.b in the arm choosing taken.
+    check_review_tip(&svg, "shared@L80:dot:duplicate", &[
+        "shared stops using its shared reference",
+        "The shared borrow of pair.b remains live",
+    ], &[]);
+    assert_eq!(rv_elements(&svg, "shared>pair.b@L80:arrow:").len(), 1);
+    assert_eq!(rv_elements(&svg, "selected>pair.b@L81:arrow:").len(), 1);
+    assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
+}
