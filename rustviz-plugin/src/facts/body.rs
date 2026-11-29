@@ -315,10 +315,11 @@ fn manually_taken<'tcx>(
 
 /// Walk a shared destructor's suffix back to the continuing inputs. Read
 /// after the incoming effect (including a call initializing its destination).
+/// A shared exit from the checked CFG may be unreachable at runtime, leaving
+/// no exits to cut from the walk.
 fn continuing_drop_inputs(body: &Body<'_>, local: Local, drop: Location, exits: &BTreeSet<Location>, folded_edges: &BTreeSet<(BasicBlock, BasicBlock)>, runs: &BTreeSet<BasicBlock>,
                          original_blocks: &BTreeMap<BasicBlock, BasicBlock>) -> Vec<Location> {
     let original = |bb: BasicBlock| original_blocks.get(&bb).copied().unwrap_or(bb);
-    debug_assert!(!exits.is_empty() || !folded_edges.is_empty());
     let mut work = vec![drop];
     let mut seen = BTreeSet::new();
     let mut inputs = Vec::new();

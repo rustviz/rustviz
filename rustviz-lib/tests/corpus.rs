@@ -21,9 +21,8 @@
 //!     these lists; failures there aren't regressions until the feature is
 //!     implemented.
 //!
-//! These tests use the `RV_RUNNER=local` backend, which requires
-//! `cargo install --path rustviz-plugin --locked` to have been run first.
-//! `setup.sh` does this for you. CI runs `setup.sh` before `cargo test`.
+//! These tests use the local backend with the plugin already installed by
+//! `cargo install --path rustviz-plugin --locked` or `cargo xtask setup`.
 
 mod common;
 
@@ -31,8 +30,7 @@ use common::svg::{attr, is_arrow_shaft};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env;
 use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use rustviz_lib::Rustviz;
@@ -30140,9 +30138,11 @@ fn try_field_moves_once_through_returned_constructors() {
         dir.path().join("rust-toolchain.toml")).unwrap();
     fs::write(src.join("lib.rs"), read_corpus("rv3_custom_try_value_flow")).unwrap();
     let trace = dir.path().join("events.log");
-    let out = Command::new("cargo").arg("rv-plugin").env("RUSTVIZ_DEBUG_LOG", &trace)
+    let out = common::plugin::command().env("RUSTVIZ_DEBUG_LOG", &trace).env("RV3_FACTS", "1")
         .current_dir(dir.path()).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    common::plugin::check_fact_errors(json.get("facts")).unwrap();
     let trace = fs::read_to_string(trace).unwrap();
     let (_, events) = trace.split_once("processed events [").unwrap();
     let (events, _) = events.split_once("processed line map").unwrap();
@@ -30237,7 +30237,7 @@ fn skipped_field_move_ends_its_hold_1869() {
     let src = read_corpus(name);
     let compact = src.replace("if c {\n        o4.inner = other;\n        drop(x4);\n    }", "if c { o4.inner = other; drop(x4); }");
     assert_ne!(compact, src);
-    assert_skipped_field_hold(&Rustviz::new(&compact).expect("render one-line field move"), "other.r", "t4", "o4", last_use);
+    assert_skipped_field_hold(&common::plugin::render(&compact).expect("render one-line field move"), "other.r", "t4", "o4", last_use);
 }
 
 #[test]
@@ -31512,32 +31512,10 @@ fn read_corpus(name: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {:?}: {}", path, e)).replace("\r\n", "\n")
 }
 
-fn ensure_plugin_installed() {
-    let ok = Command::new("cargo")
-        .args(["rv-plugin", "--help"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    assert!(
-        ok,
-        "`cargo rv-plugin` not on PATH. Run `cargo install --path rustviz-plugin --locked` \
-         (or `./setup.sh`) before `cargo test`."
-    );
-}
-
 fn render_uncached(name: &str) -> Result<Rustviz, String> {
-    ensure_plugin_installed();
-    // Tests share env between threads; setting this once is fine because
-    // we only ever set it to the same value. The library reads RV_RUNNER
-    // on each Rustviz::new call.
-    env::set_var("RV_RUNNER", "local");
-    // RustViz 3: every render carries the fact layer's output too
-    // (`Rustviz::facts`), for the fact pins and the fact oracle.
-    env::set_var("RV3_FACTS", "1");
+    common::plugin::ensure_installed();
     let src = read_corpus(name);
-    Rustviz::new(&src).map_err(|e| format!("{} failed: {}", name, e))
+    common::plugin::render(&src).map_err(|e| format!("{} failed: {}", name, e))
 }
 
 type RenderCell = Arc<OnceLock<Result<Arc<Rustviz>, String>>>;
@@ -34888,10 +34866,7 @@ fn corpus_facts_oracle_holds() {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(name) = names.get(i) else { break };
                 let r = render_cell(name).and_then(|rv| {
-                    let facts = rv.facts().ok_or_else(|| format!("{name}: the plugin gave no facts (RV3_FACTS)"))?;
-                    if let Some(e) = facts["errors"].as_array().filter(|e| !e.is_empty()) {
-                        return Err(format!("{name}: the fact layer failed: {e:?}"));
-                    }
+                    let facts = rv.facts().expect("the corpus render checked the facts");
                     let src = read_corpus(name);
                     // A program with a fn has facts (none at all is a broken
                     // dump, not a pass).
@@ -36906,7 +36881,6 @@ fn sibling_blocks_sharing_a_column_each_end_it() {
 /// annotations were emitted once per annotation.
 #[test]
 fn code_panel_shows_source_verbatim() {
-    env::set_var("RV_RUNNER", "local");
     let lines = [
         "fn main() {",
         "    let x = 1;",
@@ -36919,7 +36893,7 @@ fn code_panel_shows_source_verbatim() {
         "}",
     ];
     let src = lines.join("\n") + "\n";
-    let rv = Rustviz::new(&src).expect("plugin run");
+    let rv = common::plugin::render(&src).expect("plugin run");
     let code = rv.code_panel_string();
     let text = svg_text(&code);
     for line in &lines[..5] {
@@ -36975,8 +36949,7 @@ fn source_with_triple_colon_splits_correctly() {
 /// which reached users as "Unexpected output format".
 #[test]
 fn compile_errors_are_reported_not_swallowed() {
-    env::set_var("RV_RUNNER", "local");
-    let err = Rustviz::new("fn f() {\n    let x: i32 = \"not a number\";\n}\n")
+    let err = common::plugin::render("fn f() {\n    let x: i32 = \"not a number\";\n}\n")
         .expect_err("a type error must not render");
     let msg = err.to_string();
     assert!(msg.contains("mismatched types"), "expected rustc's diagnostic, got:\n{}", msg);
@@ -37321,7 +37294,6 @@ fn struct_without_field_columns_boxes_its_own_label() {
 /// that is still refused, with the guard's wording.
 #[test]
 fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
-    env::set_var("RV_RUNNER", "local");
     let src = "fn main() {\n\
                \x20   let s = String::from(\"a\");\n\
                \x20   let t = String::from(\"b\");\n\
@@ -37333,7 +37305,7 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
                \x20       }\n\
                \x20   }\n\
                }\n";
-    let err = Rustviz::new(src).expect_err("a guard in a loop that assigns a reference must not render");
+    let err = common::plugin::render(src).expect_err("a guard in a loop that assigns a reference must not render");
     let msg = err.to_string();
     assert!(msg.contains("match guards that assign a new reference to a variable declared outside the guard (`r`, line 7)"),
         "expected the guard's reference-assignment refusal, got:\n{}", msg);
@@ -37346,14 +37318,13 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
 /// the places, and a struct moved into the tuple being matched.
 #[test]
 fn or_pattern_binding_from_different_places_refusals() {
-    env::set_var("RV_RUNNER", "local");
     for (src, what) in [
         ("fn main() {\n    let a = Some(String::from(\"a\"));\n    let b = Some(String::from(\"b\"));\n    let (r1, r2) = (&a, &b);\n    match (r1, r2) {\n        (Some(x), _) | (_, Some(x)) => println!(\"{}\", x),\n        _ => {}\n    }\n}\n",
          "or-patterns that bind `x` through different references being matched"),
         ("fn main() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let t = (Some(&mut a), Some(&mut b));\n    match t {\n        (Some(x), _) | (_, Some(x)) => x.push('!'),\n        _ => {}\n    }\n}\n",
          "or-patterns that bind the mutable reference `x` from different places in the value being matched"),
     ] {
-        let err = Rustviz::new(src).expect_err("an or-pattern binding of this kind must not render");
+        let err = common::plugin::render(src).expect_err("an or-pattern binding of this kind must not render");
         let msg = err.to_string();
         assert!(msg.contains(what), "expected the or-pattern refusal {:?}, got:\n{}", what, msg);
     }
@@ -37370,7 +37341,6 @@ fn or_pattern_binding_from_different_places_refusals() {
 /// see `or_pattern_nested_ref`.)
 #[test]
 fn nested_or_pattern_that_cant_be_drawn_is_refused() {
-    env::set_var("RV_RUNNER", "local");
     let u = "    let s = String::from(\"s\");\n    let u = (String::from(\"b\"), String::from(\"c\"));\n";
     let temporary = "or-patterns that bind `x` from different parts of `u`, which the tuple or struct being matched moves into a temporary";
     // Only the `let` form is still refused (#439 / #445 draw what a
@@ -37379,7 +37349,7 @@ fn nested_or_pattern_that_cant_be_drawn_is_refused() {
         (format!("fn main() {{\n{u}    let (p, (x, _) | (_, x)) = (s, u);\n    println!(\"{{}} {{}}\", p, x);\n}}\n"),
          temporary),
     ] {
-        let err = Rustviz::new(&src).expect_err("an or-pattern binding of this kind must not render");
+        let err = common::plugin::render(&src).expect_err("an or-pattern binding of this kind must not render");
         let msg = err.to_string();
         assert!(msg.contains(expected), "expected the or-pattern refusal for\n{}\ngot:\n{}", src, msg);
     }
@@ -37875,7 +37845,6 @@ fn outer_borrow_ends_at_exit() {
 /// and references with several lenders are drawn since #1068.)
 #[test]
 fn if_let_chain_lasting_effects_still_refused() {
-    env::set_var("RV_RUNNER", "local");
     let cases = [
         ("fn main() {\n\
           \x20   let s = String::from(\"a\");\n\
@@ -37905,7 +37874,7 @@ fn if_let_chain_lasting_effects_still_refused() {
          "`if let` chains that assign a new reference to a variable declared outside the condition (`r`, line 6)"),
     ];
     for (src, want) in cases {
-        let err = Rustviz::new(src).expect_err("a let-chain with this lasting effect must not render");
+        let err = common::plugin::render(src).expect_err("a let-chain with this lasting effect must not render");
         let msg = err.to_string();
         assert!(msg.contains(want), "expected {:?}, got:\n{}", want, msg);
     }
@@ -38009,7 +37978,6 @@ fn struct_box_contains_long_member_labels() {
 /// still renders: see the `user_macro_forwards` fixture.)
 #[test]
 fn user_macro_that_uses_a_variable_is_refused() {
-    env::set_var("RV_RUNNER", "local");
     let cases = [
         // the expansion is a call
         "macro_rules! take { ($e:expr) => { drop($e) }; }\n\
@@ -38031,7 +37999,7 @@ fn user_macro_that_uses_a_variable_is_refused() {
          }\n",
     ];
     for src in cases {
-        let err = Rustviz::new(src).expect_err("a user macro that uses a variable must not render");
+        let err = common::plugin::render(src).expect_err("a user macro that uses a variable must not render");
         let msg = err.to_string();
         assert!(msg.contains("user-defined macros that use a variable (`z`, line 4) aren't supported yet"),
             "expected the user-macro refusal for:\n{}\ngot:\n{}", src, msg);
@@ -46209,7 +46177,7 @@ fn review_match_reference_slot_access() {
     let repointed = read_corpus("rv3_issues/1638_match_mut_ref_of_ref_var")
         .replace("let mut n = 0;", "let mut n = 0; let mut other = 0;")
         .replace("s => **s += 1,", "s => { *s = &mut other; **s += 1; }");
-    let svg = Rustviz::new(&repointed).unwrap().timeline_panel_string();
+    let svg = common::plugin::render(&repointed).unwrap().timeline_panel_string();
     let tip = tooltip_of_id(&svg, "s@L5:dot:mutable_borrow+acquire").unwrap();
     assert!(tip.contains("the value at **s is modified") && !tip.contains("keeps its reference to n"), "{tip}");
 }
@@ -47043,6 +47011,73 @@ fn skipped_residuals_have_no_drop_events_1929() {
 }
 
 #[test]
+fn workspace_build_directories_do_not_shadow_installed_plugin() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("custom-target/debug");
+    let build = root.path().join("custom-build/debug/deps");
+    let home = root.path().join("cargo-home");
+    let install = root.path().join("custom-install");
+    let exe = format!("cargo-rv-plugin{}", env::consts::EXE_SUFFIX);
+    for (dir, contents) in [
+        (&target, "workspace debug build"),
+        (&build, "workspace dependency"),
+        (&home.join("bin"), "default install"),
+        (&install.join("bin"), "custom install"),
+    ] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(&exe), contents).unwrap();
+    }
+    let path = env::join_paths([&target, &build, &install.join("bin")]).unwrap();
+    for (explicit, expected) in [(None, &home), (Some(install.as_path()), &install)] {
+        let resolved = common::plugin::find_installed(explicit, Some(&home), Some(&path), true).unwrap();
+        let command = common::plugin::command_at(&resolved);
+        assert_eq!(Path::new(command.get_program()), expected.join("bin").join(&exe).canonicalize().unwrap());
+    }
+    assert!(common::plugin::find_installed(None, None, Some(&path), true).is_none());
+}
+
+#[test]
+fn corpus_rejects_partial_facts_from_a_caught_panic_2003() {
+    let facts = serde_json::json!({
+        "version": 4,
+        "bodies": [{"func": "other_body"}],
+        "errors": ["question_mark: injected panic"]
+    });
+    let failure = common::plugin::check_fact_errors(Some(&facts)).unwrap_err();
+    assert!(failure.contains("question_mark: injected panic"), "{failure}");
+}
+
+#[test]
+fn plugin_profiles_draw_the_same_facts() {
+    let Some(debug) = env::var_os("RV3_PROFILE_PLUGIN") else {
+        return; // CI supplies the workspace debug binary after cargo build.
+    };
+    let debug = PathBuf::from(debug).canonicalize().expect("locate RV3_PROFILE_PLUGIN");
+    let installed = common::plugin::installed_path();
+    assert_ne!(debug, installed, "RV3_PROFILE_PLUGIN resolves to the installed plugin");
+    // The launcher runs a sibling driver. Check the driver too, so a
+    // copied installation cannot stand in for a separate profile build.
+    let driver = format!("rv-plugin-driver{}", env::consts::EXE_SUFFIX);
+    let debug_driver = debug.with_file_name(&driver);
+    let installed_driver = installed.with_file_name(&driver);
+    assert!(
+        fs::metadata(&debug_driver).unwrap().len() != fs::metadata(&installed_driver).unwrap().len()
+            || fs::read(&debug_driver).unwrap() != fs::read(&installed_driver).unwrap(),
+        "RV3_PROFILE_PLUGIN and the installed plugin use identical driver binaries"
+    );
+    for fixture in ["checked_only_join_1929", "checked_only_macro_residual_1929", "exit_break_continue_drops"] {
+        let src = read_corpus(fixture);
+        let release = common::plugin::render(&src).unwrap_or_else(|e| panic!("{fixture} (installed): {e}"));
+        let debug = common::plugin::render_with(&src, common::plugin::command_at(&debug))
+            .unwrap_or_else(|e| panic!("{fixture} (debug): {e}"));
+        assert!(debug.code_panel_string() == release.code_panel_string(), "{fixture}: code panels differ");
+        assert!(debug.timeline_panel_string() == release.timeline_panel_string(), "{fixture}: timelines differ");
+        assert_eq!(debug.height(), release.height(), "{fixture}: heights differ");
+        assert!(debug.facts() == release.facts(), "{fixture}: facts differ");
+    }
+}
+
+#[test]
 fn early_return_drops_values_staged_in_aggregates_1911() {
     let nested_vec = run_with_local_backend("known_bugs/1682_mixed_vec_elements").timeline_panel_string();
     let aggregates = run_with_local_backend("staged_residual_drop_1911").timeline_panel_string();
@@ -47563,10 +47598,11 @@ fn check_identity_fixture(fixture: &str, file: bool, check: impl Fn(&str)) {
         dir.path().join("rust-toolchain.toml")).unwrap();
     fs::write(src.join("lib.rs"), "mod selected;").unwrap();
     fs::write(src.join("selected.rs"), read_corpus(fixture)).unwrap();
-    let out = Command::new("cargo").args(["rv-plugin", "--file", "src/selected.rs"])
+    let out = common::plugin::command().args(["--file", "src/selected.rs"]).env("RV3_FACTS", "1")
         .current_dir(dir.path()).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    common::plugin::check_fact_errors(json.get("facts")).unwrap();
     check(json["timeline_panel"].as_str().unwrap());
 }
 
@@ -49328,7 +49364,7 @@ fn reference_fields_end_with_the_move_into_the_callback_1884() {
     assert_ne!(source, compact);
     for code in [source.clone(), compact] {
         let svg = if code == source { rv.timeline_panel_string() }
-            else { Rustviz::new(&code).expect("render the callback").timeline_panel_string() };
+            else { common::plugin::render(&code).expect("render the callback").timeline_panel_string() };
         let dot_y = |var: &str, kind: &str| {
             let dots: Vec<_> = rv_elements(&svg, &format!("{var}@")).into_iter()
                 .filter(|(id, ..)| id.ends_with(&format!(":dot:{kind}"))).collect();
@@ -49383,7 +49419,7 @@ fn chain_reference_leaves_scope_at_its_block_1884() {
 #[test]
 fn same_holder_on_distinct_failure_edges_1884() {
     let src = read_corpus("edition2024/chain_block_moves_ref_1262").replace("let wr = r; take(wr);", "take(r);");
-    let svg = Rustviz::new(&src).unwrap().timeline_panel_string();
+    let svg = common::plugin::render(&src).unwrap().timeline_panel_string();
     let ends = rv_elements(&svg, "v@L21:dot:mutable_reacquire");
     assert_eq!(ends.len(), 1);
     let tip = &ends[0].1;
@@ -49449,7 +49485,7 @@ fn mutable_callback_binding_arrives_after_the_tuple_move_1884() {
     let compact = source.replace("route(\n            inputs,\n        )", "route(inputs)");
     assert_ne!(source, compact);
     for code in [source, compact] {
-        let svg = Rustviz::new(&code).unwrap().timeline_panel_string();
+        let svg = common::plugin::render(&code).unwrap().timeline_panel_string();
         let moved = rv_elements(&svg, "inputs@").into_iter().find(|(id, ..)| id.ends_with(":dot:move")).unwrap();
         let result = rv_elements(&svg, "wr@").into_iter().find(|(id, ..)| id.ends_with(":dot:mutable_borrow")).unwrap();
         assert!(moved.3.1 < result.3.0, "route consumes inputs before the return initializes wr");

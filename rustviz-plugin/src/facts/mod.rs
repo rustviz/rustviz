@@ -90,12 +90,12 @@ pub fn collect_crate(tcx: TyCtxt<'_>, in_target: &dyn Fn(Span) -> bool) -> Crate
             Err(e) => {
                 // Handled here: not the panic a later failure reports.
                 crate::forget_last_panic();
-                let msg = e
+                let message = e
                     .downcast_ref::<String>()
                     .cloned()
                     .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_else(|| "panic".into());
-                errors.push(format!("{}: {}", func, msg));
+                errors.push(BodyError { func, message });
             }
         }
     }

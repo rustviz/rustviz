@@ -2,9 +2,12 @@
 //! must draw exactly what it draws for the same code in a lib crate (#752).
 //! It used to read a hard-coded `src/lib.rs`, found nothing, and panicked.
 
+#[allow(dead_code)]
+#[path = "common/plugin.rs"]
+mod plugin;
+
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use tempfile::tempdir;
 
 fn run_plugin_on(dir: &Path, file: &str, code: &str) -> std::process::Output {
@@ -17,8 +20,7 @@ fn run_plugin_on(dir: &Path, file: &str, code: &str) -> std::process::Output {
     let toolchain = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
     fs::copy(toolchain, dir.join("rust-toolchain.toml")).unwrap();
     fs::write(dir.join("src").join(file), code).unwrap();
-    Command::new("cargo")
-        .arg("rv-plugin")
+    plugin::command()
         .env("CARGO_TERM_COLOR", "never")
         .current_dir(dir)
         .output()
@@ -75,8 +77,7 @@ fn run_module_crate(dir: &Path, extra: &[&str]) -> std::process::Output {
         "pub fn area() {\n    let in_shapes = String::from(\"s\");\n    let moved_shapes = in_shapes;\n}\n",
     )
     .unwrap();
-    Command::new("cargo")
-        .arg("rv-plugin")
+    plugin::command()
         .args(extra)
         .env("CARGO_TERM_COLOR", "never")
         .current_dir(dir)
@@ -114,8 +115,8 @@ fn file_flag_rejects_a_file_the_crate_does_not_compile() {
     let out = {
         let o = run_module_crate(dir.path(), &["--file", "src/nope.rs"]);
         fs::write(dir.path().join("src/nope.rs"), "fn x() {}\n").unwrap();
-        let o2 = Command::new("cargo")
-            .args(["rv-plugin", "--file", "src/nope.rs"])
+        let o2 = plugin::command()
+            .args(["--file", "src/nope.rs"])
             .env("CARGO_TERM_COLOR", "never")
             .current_dir(dir.path())
             .output()

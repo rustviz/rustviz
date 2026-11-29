@@ -39,11 +39,9 @@ use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use rustviz_lib::Rustviz;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Status {
@@ -1671,21 +1669,6 @@ fn book_dir() -> PathBuf {
         .join("book")
 }
 
-fn ensure_plugin_installed() {
-    let ok = Command::new("cargo")
-        .args(["rv-plugin", "--help"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    assert!(
-        ok,
-        "`cargo rv-plugin` not on PATH. Run `cargo install --path rustviz-plugin --locked` \
-         (or `./setup.sh`) before `cargo test`."
-    );
-}
-
 enum Outcome {
     Rendered { code: String, timeline: String },
     /// The plugin panicked; the `panicked at ...` line.
@@ -1700,7 +1683,7 @@ fn run(id: &str) -> Outcome {
         Ok(s) => s,
         Err(e) => return Outcome::Error(format!("read {:?}: {}", path, e)),
     };
-    match Rustviz::new(&src) {
+    match common::plugin::render(&src) {
         Ok(rv) => Outcome::Rendered {
             code: rv.code_panel_string(),
             timeline: rv.timeline_panel_string(),
@@ -2338,8 +2321,7 @@ fn book_corpus() {
     let table_problems = check_table();
     assert!(table_problems.is_empty(), "BOOK table:\n  {}", table_problems.join("\n  "));
 
-    ensure_plugin_installed();
-    env::set_var("RV_RUNNER", "local");
+    common::plugin::ensure_installed();
 
     let only: Vec<String> = env::var("RV_BOOK_ONLY")
         .map(|v| v.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect())

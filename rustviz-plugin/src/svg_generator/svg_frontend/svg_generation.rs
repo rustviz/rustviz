@@ -5,6 +5,7 @@ use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
 use handlebars::Handlebars;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::Write;
 use crate::svg_generator::svg_frontend::templates::*;
 use crate::svg_generator::svg_frontend::themes::theme_css;
 use log::info;
@@ -15,6 +16,7 @@ struct SvgData {
     visualization_name: String,
     css: String,
     code: String,
+    fact_failure_note: String,
     diagram: String,
     tl_id: String,
     tl_width: i32,
@@ -2465,6 +2467,7 @@ pub fn render_svg(
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
     hide_lines: &HashSet<usize>,
+    fact_errors: &[crate::facts::BodyError],
 ) -> (String, String, i32){
     info!("preprocessed events : {:#?}", visualization_data.preprocess_external_events);
     info!("ev_line_map: {:#?}", visualization_data.event_line_map);
@@ -2550,7 +2553,26 @@ pub fn render_svg(
     // approximation; +40 px padding accounts for the line-number
     // gutter and a little right-side margin. Cap to a 400 px floor so
     // tiny snippets keep the historical visual proportions.
-    let code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
+    let mut code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
+    // Keep the notes below the source and timeline, without moving any
+    // source row or requiring the reader to hover over a surviving dot.
+    let mut height = ((num_lines + 1) * LINE_SPACE as i32 + BOTTOM_MARGIN
+        - (OLD_FIRST_ROW_Y - FIRST_ROW_Y) as i32).max(min_height);
+    let mut fact_failure_note = String::new();
+    if !fact_errors.is_empty() {
+        fact_failure_note.push_str("\n    <g class=\"rv-fact-failure\" fill=\"var(--rv-code)\" font-family=\"sans-serif\" font-size=\"14\">");
+        let lines = std::iter::once("RustViz hit an internal error while analysing these bodies.")
+            .chain(fact_errors.iter().map(|error| error.func.as_str()))
+            .chain(std::iter::once("This figure may be incomplete. Please report it."));
+        for line in lines {
+            code_panel_width = code_panel_width.max(line.chars().count() as i32 * 10 + 40);
+            height += 20;
+            let escaped = handlebars::html_escape(line);
+            write!(fact_failure_note, "\n        <text x=\"30\" y=\"{height}\">{escaped}</text>").unwrap();
+        }
+        fact_failure_note.push_str("\n    </g>");
+        height += BOTTOM_MARGIN;
+    }
     let mut svg_data = SvgData {
         visualization_name: "vis".to_owned(),
         // Both panels share one stylesheet, with a colour rule for
@@ -2559,14 +2581,11 @@ pub fn render_svg(
             + CSS_TEMPLATE
             + &hash_css(max_hash_in(&code_panel_string).max(max_hash_in(&timeline_panel_string))),
         code: code_panel_string,
+        fact_failure_note,
         diagram: timeline_panel_string,
         tl_id: "tl_".to_owned() + "vis",
         tl_width: code_panel_width,
-        // The last code line's text sits at y = LINE_SPACE * (num_lines + 1).
-        // Keep a margin below the code and include any timeline marks
-        // placed below it.
-        height: ((num_lines + 1) * LINE_SPACE as i32 + BOTTOM_MARGIN
-            - (OLD_FIRST_ROW_Y - FIRST_ROW_Y) as i32).max(min_height),
+        height,
         tl_rv,
     };
 

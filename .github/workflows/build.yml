@@ -127,6 +127,9 @@ jobs:
           # RustViz 3: the issue cases (rv3_issues.rs) fail on a case that
           # fails without `xfail` or passes with one.
           RV3_ISSUES_STRICT: '1'
+          # Compare the installed release plugin with the explicit workspace
+          # debug binary built above, including on Windows.
+          RV3_PROFILE_PLUGIN: ${{ github.workspace }}/target/debug/cargo-rv-plugin${{ runner.os == 'Windows' && '.exe' || '' }}
         run: cargo test --workspace --exclude rustviz --locked
 
       - name: cargo test -p rustviz

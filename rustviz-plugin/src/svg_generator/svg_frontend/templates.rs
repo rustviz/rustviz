@@ -18,7 +18,7 @@ pub static CODE_PANEL_TEMPLATE : &'static str =
         <text id=\"caption\" x=\"30\" y=\"35\">Hover over the visualization for more information.</text>
     </g>
 
-    {{ code }}
+    {{ code }}{{ fact_failure_note }}
 
 </svg>";
 
