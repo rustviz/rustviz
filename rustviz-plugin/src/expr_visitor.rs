@@ -1552,21 +1552,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
   }
 
-  /// True iff `ty` is not `Copy` but has nothing to drop (no drop glue):
-  /// an iterator over borrowed data, a struct of integers that doesn't
-  /// derive `Copy`. Tooltips call what such a column holds a "value",
-  /// not a "resource" (#484: a resource is something that needs cleaning
-  /// up). A union, a `ManuallyDrop` and a closure keep the resource
-  /// wording: they have their own handling.
-  ///
-  /// `needs_drop` alone is host-dependent for the std lock types: on
-  /// macOS (pthread-backed) `Mutex<i32>` has drop glue, on Linux and
-  /// Windows (futex / SRW locks) it doesn't. So a type that is, or
-  /// contains, a std `Mutex` / `RwLock` / `Condvar` / `Barrier` is
-  /// always a resource: they own an OS synchronization object, and the
-  /// wording must not depend on the platform's std internals. A closure
-  /// is classified separately (it can be Copy and still plain), but by
-  /// the same rule: it is a resource if it captures such a type by value.
+  /// A non-Copy type phrased as a value. See `facts::drop_wording`.
   pub fn ty_is_plain(&self, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
     ty_is_plain(self.tcx, ty, owner)
   }
@@ -1900,14 +1886,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   }
 
   // Adds a reference RAP
-  // `pointee_copy`: the referent type is Copy (see `ref_pointee_is_copy`).
-  pub fn add_ref(&mut self, name: String, ref_mutability: bool, lhs_mut: bool, line_num: usize, lender: ResourceTy, alia: VecDeque<String>, scope: usize, is_global: bool, pointee_copy: bool) {
+  // `pointee_value`: the referent is called a value (see `ref_pointee_holds_value`).
+  pub fn add_ref(&mut self, name: String, ref_mutability: bool, lhs_mut: bool, line_num: usize, lender: ResourceTy, alia: VecDeque<String>, scope: usize, is_global: bool, pointee_value: bool) {
     match ref_mutability {
       true => {
-        self.add_mut_ref_member(name.clone(), lhs_mut, scope, is_global, None, pointee_copy);
+        self.add_mut_ref_member(name.clone(), lhs_mut, scope, is_global, None, pointee_value);
       }
       false => { 
-        self.add_static_ref_member(name.clone(), lhs_mut, scope, is_global, None, pointee_copy);
+        self.add_static_ref_member(name.clone(), lhs_mut, scope, is_global, None, pointee_value);
       }
     }
     // A reference that shadows a borrow holder of the same name
@@ -1950,14 +1936,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       && self.raps.get(name).is_some_and(|rd| rd.rap.holds_borrow())
   }
 
-  /// True iff `ref_ty` is `&T` / `&mut T` with `T: Copy` (`&i32`) or `T`
-  /// a struct / enum that's non-Copy with nothing to drop (`ty_is_plain`).
-  /// Such a reference points to a "value", not a "resource" (#312, #484).
-  /// Unsized referents: `str` is a value, `[T]` is a value iff `T` is
-  /// Copy or plain (`&[i32]`, `&str`; #549), but `[String]` stays a
-  /// resource. `dyn Trait` stays a resource (we can't know).
-  pub fn ref_pointee_is_copy(&self, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-    ref_pointee_is_copy(self.tcx, ref_ty, owner)
+  /// Whether the reference points to something called a value in tooltips.
+  pub fn ref_pointee_holds_value(&self, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
+    ref_pointee_holds_value(self.tcx, ref_ty, owner)
   }
 
   /// `add_static_ref` with optional struct-membership. Pass
@@ -1970,7 +1951,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     scope: usize,
     is_global: bool,
     member_of: Option<u64>,
-    pointee_copy: bool,
+    pointee_value: bool,
   ) {
     self.add_rap(
       ResourceAccessPoint::StaticRef(StaticRef {
@@ -1978,7 +1959,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         name,
         hash: self.rap_hashes as u64,
         is_mut: mutability,
-        pointee_copy,
+        pointee_value,
         member_of,
       }),
       scope, is_global,
@@ -1992,7 +1973,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     scope: usize,
     is_global: bool,
     member_of: Option<u64>,
-    pointee_copy: bool,
+    pointee_value: bool,
   ) {
     self.add_rap(
       ResourceAccessPoint::MutRef(MutRef {
@@ -2000,7 +1981,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         name,
         hash: self.rap_hashes as u64,
         is_mut: mutability,
-        pointee_copy,
+        pointee_value,
         member_of,
         write: Default::default(),
       }),
@@ -4041,8 +4022,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   pub fn deep_place(&self, e: &'tcx Expr<'tcx>) -> Option<DeepPlace> {
     let typeck = self.tcx.typeck(e.hir_id.owner);
     let owner = e.hir_id.owner;
-    let holds_value = |place_ty: Ty<'tcx>| matches!(place_ty.kind(), TyKind::Str)
-      || self.ty_is_copy(place_ty, owner) || self.ty_is_plain(place_ty, owner);
+    let holds_value = |place_ty: Ty<'tcx>| self.field_holds(place_ty, owner).value;
     if let Some((derefs, place_ty, held_mut)) = boxed_ref_deref_depth(e, typeck) {
       return Some(DeepPlace { derefs: derefs - 1, holds_value: holds_value(place_ty), held_mut: Some(held_mut), elem: None });
     }
@@ -4287,7 +4267,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
                 Some(CapturedFate {
                   name: rap.name().to_owned(),
                   outcomes: outcomes.clone(),
-                  needs_drop: self.needs_drop(capture.place.ty(), callee.hir_id.owner),
+                  drop_glue: crate::facts::drop_wording::drop_glue(
+                    self.tcx, capture.place.ty(), typing_env(self.tcx, callee.hir_id.owner)),
                   borrowed: call.borrowed_captures.contains(&field),
                 })
               }).collect()
@@ -5570,7 +5551,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// What a place of type `ty` holds, for its tooltips: a value (Copy,
   /// or nothing to drop) or a resource (#484, #1100).
   pub(crate) fn field_holds(&self, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> FieldHolds {
-    FieldHolds { value: !self.needs_drop(ty, owner) }
+    FieldHolds { value: !crate::facts::drop_wording::type_needs_drop(self.tcx, ty, typing_env(self.tcx, owner)) }
   }
 
   /// The reference variable `base` that the element place `elem`
@@ -5922,7 +5903,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let outgoing = matches!(to, ResourceTy::Caller) || to.extract_rap().is_some_and(|r| r.is_fn());
     if let ResourceTy::Value(ResourceAccessPoint::Function(f)) = &mut from {
       f.callable_result = call.callable_result;
-      f.result_is_resource = call.result_is_resource && (!f.inline_closure || call.result_needs_drop);
+      f.result_is_resource = call.result_is_resource;
       if call.callable_result {
         f.result_try = self.body_facts.and_then(|b| b.value_flow.result_used_by_try(call));
       }
@@ -7857,14 +7838,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       let unsized_from = typeck.expr_adjustments(expr).iter()
         .any(|a| matches!(a.kind, adjustment::Adjust::Pointer(adjustment::PointerCoercion::Unsize)))
         .then(|| typeck.expr_ty(expr));
-      let pointee_copy = self.ref_pointee_is_copy(unsized_from.unwrap_or(ty), expr.hir_id.owner);
+      let pointee_value = self.ref_pointee_holds_value(unsized_from.unwrap_or(ty), expr.hir_id.owner);
       self.add_ref(name.clone(), 
       bool_of_mut(ty.ref_mutability().unwrap()), 
       mutability, 
       expr_to_line(&expr, &self.tcx),
       lender,
       aliasing,
-      self.current_scope, !self.inside_branch, pointee_copy);
+      self.current_scope, !self.inside_branch, pointee_value);
       if !self.holder_shadowed(&name) {
         if let Some(rd) = self.borrow_map.get_mut(&name) {
           rd.static_lender = static_lender;
@@ -7961,7 +7942,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       // A closure that holds only references (or Copy captures) has
       // nothing to drop: what it holds is a "value", not a "resource"
       // (#484, #791).
-      let plain = !self.needs_drop(ty, expr.hir_id.owner);
+      let plain = self.field_holds(ty, expr.hir_id.owner).value;
       self.add_closure_owner(name, mutability, plain, self.ty_has_interior_mut(ty, expr.hir_id.owner), self.current_scope, !self.inside_branch);
     }
     else {
@@ -9238,13 +9219,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       let field_name = format!("{}.{}", prefix, field);
       if let (true, Some(ref_lender)) = (field_ty.is_ref(), &site.ref_lender) {
         let ref_mutability = bool_of_mut(field_ty.ref_mutability().unwrap());
-        let pointee_copy = self.ref_pointee_is_copy(field_ty, owner_id);
+        let pointee_value = self.ref_pointee_holds_value(field_ty, owner_id);
         if ref_mutability {
           self.add_mut_ref_member(field_name.clone(), mutability,
-              site.scope, site.is_global, Some(top_owner_hash), pointee_copy);
+              site.scope, site.is_global, Some(top_owner_hash), pointee_value);
         } else {
           self.add_static_ref_member(field_name.clone(), mutability,
-              site.scope, site.is_global, Some(top_owner_hash), pointee_copy);
+              site.scope, site.is_global, Some(top_owner_hash), pointee_value);
         }
         // Same lender-placeholder rationale as the flat case before
         // the refactor: borrow stored in this field outlives the
@@ -9546,8 +9527,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
                 // (`P { part: r }` on `p.part: &T`, #709).
                 let through_parent = parent_ty.is_ref() && *parent_ty != ty;
                 let lender = if by_ref || through_parent { parent.clone() } else { ResourceTy::Anonymous };
-                let pointee_copy = self.ref_pointee_is_copy(ty, id.owner);
-                self.add_ref(name.clone(), ref_mutability, muta, line_num, lender, VecDeque::new(), scope, false, pointee_copy);
+                let pointee_value = self.ref_pointee_holds_value(ty, id.owner);
+                self.add_ref(name.clone(), ref_mutability, muta, line_num, lender, VecDeque::new(), scope, false, pointee_value);
             } else if matches!(ty.kind(), TyKind::Tuple(_)) && self.has_member_columns(ty) {
                 // A tuple binding gets a column per element, like a
                 // struct binding's fields (#189).
@@ -10715,7 +10696,7 @@ pub fn keep_loop_head_loans(&mut self, head: &'tcx Expr<'tcx>, storage: Option<&
       if !out.iter().any(|(o, _, _)| matches!(o, ResourceTy::Value(x) if *x == r)) {
         self.row_layout.aggregate_titles.insert(id,
           crate::svg_generator::hover_messages::event_dot_lend_through_ref_to_loop_iterator(
-            r.name(), false, false, r.points_to_copy()));
+            r.name(), false, false, r.points_to_value()));
         out.push((ResourceTy::Value(r), false, call));
       }
     }
@@ -15909,55 +15890,18 @@ fn mark_kept_in(events: &mut Vec<(usize, ExternalEvent)>, lo: usize, hi: usize, 
   }
 }
 
-/// See `ExprVisitor::ref_pointee_is_copy`.
-pub fn ref_pointee_is_copy<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-  let is_copy = |ty: Ty<'tcx>| tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty);
-  match ref_ty.kind() {
-    TyKind::Ref(_, inner, _) => match inner.kind() {
-      TyKind::Str => true,
-      // A reference to a reference (`&mut &mut String`): what it
-      // points to is a reference, which needs no drop (#914).
-      TyKind::Ref(..) => true,
-      TyKind::Slice(elem) => is_copy(*elem) || ty_is_plain(tcx, *elem, owner),
-      _ => is_copy(*inner) || (inner.is_adt() && ty_is_plain(tcx, *inner, owner)),
-    },
+/// See `ExprVisitor::ref_pointee_holds_value`.
+pub fn ref_pointee_holds_value<'tcx>(tcx: TyCtxt<'tcx>, ref_ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
+  match *ref_ty.kind() {
+    TyKind::Ref(_, inner, _) => !crate::facts::drop_wording::type_needs_drop(tcx, inner, typing_env(tcx, owner)),
     _ => false,
   }
 }
 
 /// See `ExprVisitor::ty_is_plain`.
 pub fn ty_is_plain<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, owner: rustc_hir::OwnerId) -> bool {
-  !tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty)
-    && !needs_drop(tcx, ty, owner)
-    && !ty_has_std_sync_primitive(tcx, ty)
-    && !ty.is_union()
-    && !ty.is_closure()
-    && !ty.ty_adt_def().map_or(false, |d| d.is_manually_drop())
-    && !ty.is_ref()
-}
-
-fn ty_has_std_sync_primitive<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-  fn go<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, depth: usize, seen: &mut HashSet<Ty<'tcx>>) -> bool {
-    if depth > 8 || !seen.insert(ty) { return false; }
-    match ty.kind() {
-      rustc_middle::ty::Adt(def, args) => {
-        let did = def.did();
-        if crate::facts::value_flow::is_std_sync_primitive(tcx, *def) {
-          return true;
-        }
-        args.types().any(|t| go(tcx, t, depth + 1, seen))
-          || (did.is_local()
-              && def.all_fields().any(|f| go(tcx, f.ty(tcx, args), depth + 1, seen)))
-      }
-      rustc_middle::ty::Array(t, _) => go(tcx, *t, depth + 1, seen),
-      rustc_middle::ty::Tuple(ts) => ts.iter().any(|t| go(tcx, t, depth + 1, seen)),
-      // A closure holds what it captures by value (by reference, the
-      // upvar is a `Ref`, which this doesn't look through).
-      rustc_middle::ty::Closure(_, args) => go(tcx, args.as_closure().tupled_upvars_ty(), depth + 1, seen),
-      _ => false,
-    }
-  }
-  go(tcx, ty, 0, &mut HashSet::new())
+  let env = typing_env(tcx, owner);
+  !tcx.type_is_copy_modulo_regions(env, ty) && !crate::facts::drop_wording::type_needs_drop(tcx, ty, env)
 }
 
 /// The `&` pattern a binding is under, inside the pattern it is part of

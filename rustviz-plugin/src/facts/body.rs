@@ -2212,6 +2212,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let ty = tcx.erase_and_anonymize_regions(ty);
         (tcx.type_is_copy_modulo_regions(typing_env, ty), ty.needs_drop(tcx, typing_env), ty)
     };
+    let known_needs_drop = |ty| super::drop_wording::type_needs_drop(tcx, ty, typing_env);
+    let drop_glue = |ty| super::drop_wording::drop_glue(tcx, ty, typing_env);
+    let explain_storage = |ty| super::drop_wording::explain_sync_storage(tcx, ty);
     let kind_of = |ty: rustc_middle::ty::Ty<'tcx>| match ty.kind() {
         TyKind::Ref(_, _, rustc_middle::mir::Mutability::Mut) => "mut_ref",
         TyKind::Ref(..) => "shared_ref",
@@ -2460,7 +2463,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             continue;
         }
         let Some(n) = cx.name(mp.place) else { continue };
-        let (copy, needs_drop, _) = ty_info(mp.place.ty(&body.local_decls, tcx).ty);
+        let (copy, needs_drop, ty) = ty_info(mp.place.ty(&body.local_decls, tcx).ty);
         let kind = if mp.place.projection.len() == skip {
             "var"
         } else if mp.place.projection.last() == Some(&ProjectionElem::Deref) {
@@ -2468,7 +2471,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         } else {
             "field"
         };
-        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
+        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, drop_glue: drop_glue(ty), explain_no_drop_glue: explain_storage(ty), is_box: ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -2563,7 +2566,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // name; each keeps its own places.)
             if !column_info.iter().any(|c| c.name == n) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, drop_glue: drop_glue(fty), explain_no_drop_glue: explain_storage(fty), is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a
@@ -2910,12 +2913,22 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut loans: Vec<LoanInfo> = Vec::new();
     // Classify each capture field as we would the captured value. Following
     // moves between bindings would count a restored closure more than once.
-    let owner = tcx.local_def_id_to_hir_id(def_id.expect_local()).owner;
     let closure_captures = cx.names.bindings.columns.iter().filter_map(|(name, locals)| {
         let mut counts = locals.iter().map(|&l| match body.local_decls[l].ty.kind() {
-            TyKind::Closure(_, args) => Some(args.as_closure().upvar_tys().iter()
-                .filter(|ty| !ty.is_ref() && !tcx.type_is_copy_modulo_regions(typing_env, *ty)
-                    && !crate::expr_visitor::ty_is_plain(tcx, *ty, owner)).count()),
+            TyKind::Closure(_, args) => {
+                let mut captures = ClosureCaptures::default();
+                for ty in args.as_closure().upvar_tys().iter()
+                    .filter(|&ty| !ty.is_ref() && !tcx.type_is_copy_modulo_regions(typing_env, ty))
+                {
+                    if known_needs_drop(ty) {
+                        captures.resources += 1;
+                    } else {
+                        captures.values += 1;
+                        captures.explain_no_drop_glue |= explain_storage(ty);
+                    }
+                }
+                Some(captures)
+            }
             _ => None,
         });
         let count = counts.next()??;
@@ -2926,7 +2939,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let TyKind::Ref(_, referent, mutability) = *slot.ty(body, tcx).ty.kind() else { return None };
         Some((*slot, name, ReferenceType {
             mutable: mutability.is_mut(),
-            referent_needs_drop: referent.needs_drop(tcx, typing_env),
+            referent_needs_drop: known_needs_drop(referent),
         }))
     }).collect();
     let mut evs: BTreeMap<usize, Vec<Ev>> = BTreeMap::new();
@@ -3090,7 +3103,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             projected: cx.names.projected(tcx, body, bp),
             payload: cx.names.payload(tcx, body, bp),
             temp_borrow: bp.as_local().filter(|_| source == "temporary")
-                .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, ty_info(bp.ty(body, tcx).ty).1)),
+                .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, known_needs_drop(bp.ty(body, tcx).ty))),
             temp_fields: (source == "temporary" && bp.projection.iter().all(|p| matches!(p, ProjectionElem::Field(..))))
                 .then(|| cx.names.name_in_temp(body, bp, String::new())),
             columns: cols,
@@ -5975,7 +5988,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     previous_option,
                     runs: executes_at(loc.block),
                     skipped: skipped_closure_returns.contains_key(&loc.block),
-                    copy: ty_info(lhs.ty(&body.local_decls, tcx).ty).0, direct: same_place(resolved, *lhs),
+                    copy: ty_info(lhs.ty(&body.local_decls, tcx).ty).0,
+                    drop_glue: drop_glue(lhs.ty(&body.local_decls, tcx).ty),
+                    union_field: lhs.iter_projections().last().is_some_and(|(base, projection)|
+                        matches!(projection, ProjectionElem::Field(..)) && base.ty(body, tcx).ty.is_union()),
+                    direct: same_place(resolved, *lhs),
                     dest, staged_move, self_assignment, drop_at, replacing,
                 });
             }

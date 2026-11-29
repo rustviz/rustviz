@@ -938,14 +938,14 @@ const BOOK: &[Snippet] = &[
             "Immutable reborrow from list to largest",
             "a reference from largest is returned to the caller; the data it points to is not copied",
             "number_list is passed to largest by shared reference. largest may read it",
-            "item's reference is copied (not the resource it points to)",
+            "item's reference is copied (not the value it points to)",
             "L5 largest is assigned a copy of item's reference",
             "L13 result holds an immutable reference",
             "L13 Immutable borrow from number_list to result: largest's signature gives the reference it returns the same lifetime as its argument",
             "L14 If result holds a shared borrow affecting number_list, that borrow ends here. It no longer restricts access to number_list",
             "number_list goes out of scope. Its resource is dropped.",
             // #754: list's borrow goes on in the caller, through result.
-            "the resource list points to is immutably borrowed by largest",
+            "the value list points to is immutably borrowed by largest",
         ],
         must_not_contain: &[
             "L3 item is bound to an immutable reference; it can read the borrowed resource",
@@ -1042,9 +1042,10 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from s to show",
             "Copy from n to show",
-            "t goes out of scope. Its resource is dropped.",
+            "t goes out of scope. Rust drops its value if its concrete type needs drop.",
             "s goes out of scope. No resource is dropped.",
         ],
+        must_not_contain: &["t goes out of scope. Its resource is dropped."],
         ..E
     },
     // ─── Chapter 13: closures and iterators ───────────────────────────
@@ -1104,7 +1105,7 @@ const BOOK: &[Snippet] = &[
         status: Missing,
         note: "the closure's capture of k when passed as an argument is missing (#298)",
         must_contain: &[
-            "f acquires ownership from the caller",
+            "f acquires ownership of a value from the caller",
             "L2 Calling f borrows f by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends",
             "f goes out of scope. Rust drops the callable value if its concrete type needs drop.",
             "r receives the value apply() returns",
@@ -1540,6 +1541,7 @@ const BOOK: &[Snippet] = &[
         ],
         must_not_contain: &[
             "c goes out of scope. Its resource is dropped.",
+            "c goes out of scope. This value needs no drop glue.",
             "c is passed to borrow_mut by shared reference",
         ],
         ..E

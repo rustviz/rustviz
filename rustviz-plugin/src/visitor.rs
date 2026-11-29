@@ -10,6 +10,7 @@ use rustc_hir::{StmtKind, Stmt, Expr, ExprKind, PathSegment, UnOp, Param, QPath,
 use rustc_hir::intravisit::{self, Visitor};
 use crate::expr_visitor::*;
 use crate::expr_visitor_utils::*;
+use crate::facts::drop_wording::DropGlue;
 use crate::svg_generator::data::*;
 use rustc_middle::mir::Local;
 use rustc_middle::ty::adjustment::*;
@@ -719,10 +720,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // column of the variable it's reached through (#603).
           ResourceTy::Deref(rap) =>
             push(ChainEffectKind::Assign { rap: rap.clone(), place: Some(format!("*{}", rap.name())),
-              drops_old: matches!(rap.place_write(), PlaceWrite::AssignDropsOld), held: true }),
+              drops_old: matches!(rap.place_write(), PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded), held: true }),
           ResourceTy::Index(rap, place, pw) | ResourceTy::DerefField(rap, place, pw, _) =>
             push(ChainEffectKind::Assign { rap: rap.clone(), place: Some(place.clone()),
-              drops_old: matches!(pw, PlaceWrite::AssignDropsOld), held: true }),
+              drops_old: matches!(pw, PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded), held: true }),
           _ => {}
         },
         // `r = &s` (#603).
@@ -4701,7 +4702,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
             // resolved to `Deref(s)`, surfacing the nonsensical
             // tooltip "Return immutably borrowed resource from s
             // to *s".
-            let pointee_copy = self.ref_pointee_is_copy(ty, param.hir_id.owner);
+            let pointee_value = self.ref_pointee_holds_value(ty, param.hir_id.owner);
             // `ref s` on a by-value parameter (or part of one: `(ref a,
             // b)`), whose type needs drop: the value `f` owns gets a
             // column of its own, which `s` borrows and which is dropped
@@ -4724,7 +4725,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
             self.add_ref(name.clone(),
             bool_of_mut(ty.ref_mutability().unwrap()),
             bool_of_mut(binding_annotation.1), line_num,
-            lender.clone(), VecDeque::new(), self.current_scope, !self.inside_branch, pointee_copy);
+            lender.clone(), VecDeque::new(), self.current_scope, !self.inside_branch, pointee_value);
             // Stretch the loan to the closing brace so the dashed
             // ref-line trapezoid covers the full body.
             if let Some(rd) = self.borrow_map.get_mut(&name) {
@@ -4973,7 +4974,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         parts: None, init: None, payload, contents_gone: false, flag: false,
       }]);
     }
-    let drop = write.replacing.as_ref()?;
+    let drop = write.replacing.as_ref().filter(|_| write.drop_glue != DropGlue::None)?;
     let how = arm_drop.unwrap_or(drop.how);
     if arm_drop == Some("nothing_to_drop") { return None; }
     if payload && write.direct && matches!(rap, ResourceAccessPoint::Owner(_)) && matches!(how, "drops_if_init" | "nothing_to_drop") {
@@ -5065,6 +5066,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       self.add_external_event(row, ExternalEvent::OwnerDropAtReassign {
         ro: rap, id: *self.unique_id, maybe_moved, by_cond, loop_head,
         parts, maybe_init: init, payload, contents_gone, flag, skipped: !write.runs || write.skipped,
+        conditional_type: write.drop_glue == DropGlue::Conditional,
       });
       *self.unique_id += 1;
     }
@@ -6757,13 +6759,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       ResourceTy::Value(rap) if rap.is_static() => false,
       _ => true,
     };
-    let replacing = write.filter(|w| w.runs).and_then(|w| w.replacing.as_ref());
+    let replacing = write.filter(|w| w.runs && w.drop_glue != DropGlue::None).and_then(|w| w.replacing.as_ref());
     let by_cond = lhs_rty.extract_rap().is_some_and(|rap|
       self.maybe_moved_by_let_now(rap.name()) || self.moved_by_chain_condition(rap));
     let assign_kind = || match (is_copyable, replacing) {
       (true, _) => PlaceWrite::AssignCopy,
       (_, Some(drop)) if drop.how == "nothing_to_drop" => PlaceWrite::AssignOverMoved,
       (_, Some(drop)) if drop.how == "drops_if_init" => PlaceWrite::AssignMaybeMoved { by_cond, flag: drop.flag },
+      (_, Some(drop)) if drop.how == "drops" && write.is_some_and(|w| w.drop_glue == DropGlue::Conditional) =>
+        PlaceWrite::AssignDropsOldIfNeeded,
       (_, Some(drop)) if drop.how == "drops" => PlaceWrite::AssignDropsOld,
       _ => PlaceWrite::AssignOwned,
     };
@@ -6777,14 +6781,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         ResourceTy::DerefField(rap, place, assign_kind(), holds),
       ResourceTy::Index(rap, place, _) if is_assign && !lhs_ty.is_ref() =>
         ResourceTy::Index(rap, place, assign_kind()),
-      // A write to a union (`u.f = e`, `u = U { .. }`) is flagged
-      // too, with the Copy-ness of the value written, so the dot
-      // can say "assigned a copy of y" or "acquires ownership of
-      // a resource" (a union never drops either way).
+      // A projected store writes a field without running the union's Drop.
+      // A whole-union store follows the normal reassignment drop facts.
       ResourceTy::Value(rap) if is_assign
-        && rap.is_union() && (lhs_is_union_field || lhs_ty.is_union()) => {
-        let write = if is_copyable { PlaceWrite::AssignCopy } else { PlaceWrite::AssignOwned };
-        ResourceTy::Value(rap.with_place_write(write))
+        && rap.is_union() && write.is_some_and(|w| w.union_field) => {
+        ResourceTy::Value(rap.with_place_write(PlaceWrite::UnionField { copy: is_copyable }))
+      }
+      ResourceTy::Value(rap) if is_assign && rap.is_union() && lhs_ty.is_union() => {
+        ResourceTy::Value(rap.with_place_write(assign_kind()))
       }
       other => other,
     };
@@ -9490,7 +9494,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           let pat_ty = self.tcx.typeck(user_pat.hir_id.owner)
             .pat_ty(user_pat);
           if pat_ty.is_ref() {
-            let pointee_copy = self.ref_pointee_is_copy(pat_ty, user_pat.hir_id.owner);
+            let pointee_value = self.ref_pointee_holds_value(pat_ty, user_pat.hir_id.owner);
             let endpoints = self.iterator_item_lenders(storage, pat_hirid);
             let direct = storage.is_some_and(|it| (it.collection || it.direct_items) && it.bindings.iter().any(|b|
               Some(&b.local) == self.raps.bindings.declarations.get(&pat_hirid) && b.loans.is_disjoint(&it.opaque_item_loans)));
@@ -9535,7 +9539,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
             let first = lenders.first().cloned().unwrap_or(ResourceTy::Anonymous);
             self.add_ref(pat_name.clone(), mutable, false, for_line, first,
-              VecDeque::new(), self.current_scope, false, pointee_copy);
+              VecDeque::new(), self.current_scope, false, pointee_value);
             if let Some(rd) = self.borrow_map.get_mut(&pat_name) {
               rd.co_lenders.extend(lenders.into_iter().skip(1));
             }
@@ -12620,7 +12624,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let name = self.raps.declare(hirid, &self.tcx);
     self.add_ref(name.clone(), bool_of_mut(lhs_ty.ref_mutability().unwrap()), bool_of_mut(annotation.1),
       line_num, ResourceTy::Value(tmp.clone()), VecDeque::new(), self.current_scope, !self.inside_branch,
-      self.ref_pointee_is_copy(lhs_ty, hirid.owner));
+      self.ref_pointee_holds_value(lhs_ty, hirid.owner));
     let r_data = self.raps.get_mut(&name).unwrap();
     r_data.extended_temp.push(tmp_name);
     r_data.extended_temp.extend(nested);
@@ -13477,11 +13481,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut installed = facts.loans.iter().filter(|l| l.holder_stores.iter().any(stored));
     let loan = installed.next()?;
     if installed.next().is_some() || !loan.holder_stores.iter().any(|s| stored(s) && s.complete) { return None; }
-    let bare_deref = |l: &crate::facts::LoanInfo| {
-      l.issue.and_then(|at| self.bwf.body[at.block].statements.get(at.statement_index))
-        .is_some_and(|s| matches!(&s.kind, StatementKind::Assign(a)
-          if matches!(a.1, Rvalue::Ref(_, _, p) if p.projection.as_slice() == [ProjectionElem::Deref])))
+    let borrowed_place = |l: &crate::facts::LoanInfo| {
+      let at = l.issue?;
+      let StatementKind::Assign(a) = &self.bwf.body[at.block].statements.get(at.statement_index)?.kind else { return None };
+      let Rvalue::Ref(_, _, place) = a.1 else { return None };
+      Some(place)
     };
+    let bare_deref = |l: &crate::facts::LoanInfo| borrowed_place(l).is_some_and(|place| place.projection.as_slice() == [ProjectionElem::Deref]);
     let lender = if let Some(r) = self.raps.place(loan.lender_local?, &loan.lender) {
       ResourceTy::Value(r.rap.clone())
     } else if bare_deref(loan) {
@@ -13507,7 +13513,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let restriction_names = restrictions.clone().map(name).collect();
     let mutable = loan.kind == "mut";
     let read_only = matches!(&lender, ResourceTy::Value(r) if !r.may_have_interior_mut());
-    let title = hover::array_reference_copy(to.name(), element, &name(loan), mutable, read_only, &restriction_names);
+    let body = &self.bwf.body;
+    let holds_value = !borrowed_place(loan).is_some_and(|place| crate::facts::drop_wording::type_needs_drop(
+      self.tcx, place.ty(body, self.tcx).ty, body.typing_env(self.tcx)));
+    let title = hover::array_reference_copy(to.name(), element, &name(loan), mutable, read_only,
+      holds_value, &restriction_names);
     for restriction in restrictions {
       if let Some(r) = restriction.lender_local.and_then(|local| self.raps.place(local, &restriction.lender)) {
         self.array_copy_lenders.insert(restriction.loan, ResourceTy::Value(r.rap.clone()));
@@ -13880,7 +13890,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let borrows_head = derefs.is_some_and(|d| if by_ref { d <= 1 } else { d == 0 });
         let lender = if pat_ty.is_ref() && borrows_head { self.pattern_lender.clone() } else { None };
         if pat_ty.is_ref() {
-          let pointee_copy = self.ref_pointee_is_copy(pat_ty, hirid.owner);
+          let pointee_value = self.ref_pointee_holds_value(pat_ty, hirid.owner);
           self.add_ref(
             name.clone(),
             bool_of_mut(pat_ty.ref_mutability().unwrap()),
@@ -13890,7 +13900,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             std::collections::VecDeque::new(),
             self.current_scope,
             false,
-            pointee_copy,
+            pointee_value,
           );
         } else {
           let is_copy = self.tcx.type_is_copy_modulo_regions(
@@ -15220,9 +15230,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         aliasing.push_front(x.name().to_owned());
       }
     }
-    let pointee_copy = self.ref_pointee_is_copy(lhs_ty, hirid.owner);
+    let pointee_value = self.ref_pointee_holds_value(lhs_ty, hirid.owner);
     self.add_ref(name.clone(), bool_of_mut(mutbl), bool_of_mut(annotation.1), line_num,
-      lender.clone(), aliasing, self.current_scope, !self.inside_branch, pointee_copy);
+      lender.clone(), aliasing, self.current_scope, !self.inside_branch, pointee_value);
     if is_skipped {
       self.skip_raps.insert(name);
       return;

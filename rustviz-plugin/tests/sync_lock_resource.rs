@@ -1,6 +1,6 @@
 // std's lock types own an OS synchronization object. Whether they have
-// drop glue depends on the target. Acquiring and borrowing a lock use
-// resource wording (#484); only an actual destructor gets a drop triangle.
+// drop glue depends on the target. The acquisition, borrow and scope
+// end follow the target compiler’s drop-glue verdict (#484).
 
 use std::sync::{Condvar, Mutex, RwLock};
 

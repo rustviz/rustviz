@@ -9,6 +9,8 @@
 //! may belong to another arm.
 
 use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
+use super::drop_wording::DropGlue;
+use super::schema::ClosureCaptures;
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
@@ -221,7 +223,7 @@ impl RowCells {
 
 #[derive(Debug)]
 struct BodyTable {
-    closure_captures: BTreeMap<String, usize>,
+    closure_captures: BTreeMap<String, ClosureCaptures>,
     first_line: usize,
     last_line: usize,
     function_body_start: Option<(usize, usize)>,
@@ -236,7 +238,7 @@ struct BodyTable {
     parents: BTreeMap<String, String>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<String>>,
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
-    column_drop_glue: BTreeMap<String, BTreeMap<Local, bool>>,
+    column_drop_glue: BTreeMap<String, BTreeMap<Local, ColumnDropGlue>>,
     box_types: BTreeMap<String, BTreeMap<Local, bool>>,
     uniform_option_refs: BTreeMap<String, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
@@ -248,6 +250,12 @@ struct BodyTable {
     hidden_fields: BTreeSet<String>,
     /// Rows whose code never runs (`BodyFacts::dead_lines`).
     dead_lines: BTreeSet<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ColumnDropGlue {
+    pub glue: DropGlue,
+    pub explain_no_drop_glue: bool,
 }
 
 #[derive(Debug)]
@@ -601,7 +609,7 @@ impl StateTable {
         Some(cell)
     }
 
-    pub fn closure_captures(&self, function: FunctionStart, column: &str) -> Option<usize> {
+    pub(crate) fn closure_captures(&self, function: FunctionStart, column: &str) -> Option<ClosureCaptures> {
         self.bodies.get(&function.body)?.closure_captures.get(column).copied()
     }
 
@@ -979,13 +987,17 @@ impl StateTable {
     }
 
     pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
+        self.column_drop_glue(function, column, local).map(|drop| drop.glue == DropGlue::Known)
+    }
+
+    pub(crate) fn column_drop_glue(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<ColumnDropGlue> {
         let types = self.bodies.get(&function.body)?.column_drop_glue.get(column)?;
         if let Some(local) = local {
             return types.get(&local).copied();
         }
         let mut values = types.values().copied();
         let first = values.next()?;
-        values.all(|needs_drop| needs_drop == first).then_some(first)
+        values.all(|drop| drop == first).then_some(first)
     }
 
     /// The event's column can be absent from either side (a new binding,
@@ -1173,7 +1185,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let mut column_drop_glue = BTreeMap::<_, BTreeMap<_, _>>::new();
     let mut box_types: BTreeMap<String, BTreeMap<Local, bool>> = BTreeMap::new();
     for c in &b.columns {
-        column_drop_glue.entry(c.name.clone()).or_default().insert(c.local, c.needs_drop);
+        column_drop_glue.entry(c.name.clone()).or_default().insert(c.local,
+            ColumnDropGlue { glue: c.drop_glue, explain_no_drop_glue: c.explain_no_drop_glue });
         box_types.entry(c.name.clone()).or_default().insert(c.local, c.is_box);
     }
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
@@ -1252,7 +1265,7 @@ mod tests {
     }
 
     fn col(name: &str) -> ColumnInfo {
-        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, is_box: false, array_len: None, hidden_fields: false }
+        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, drop_glue: DropGlue::Known, explain_no_drop_glue: false, is_box: false, array_len: None, hidden_fields: false }
     }
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
