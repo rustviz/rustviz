@@ -151,6 +151,38 @@ fn write_before_a_converging_replacement_has_a_compiler_proof() {
 }
 
 #[test]
+fn writes_on_the_same_lender_keep_each_loans_release_edges() {
+  check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/dead_loan_call_write_1452.rs"), "main",
+    |visitor, facts| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), Some(&visitor.end_loans), &mut slots);
+      // Each mutable write bypasses the loan of its own reference. The
+      // sibling still reads that reference and releases it at the call.
+      for (holder, loan, edges) in [
+        ("r8", 0, [(1, 12, 2), (6, 4, 7)]),
+        ("r9", 4, [(11, 14, 12), (16, 4, 17)]),
+        ("ra", 7, [(20, 0, 21), (24, 4, 25)]),
+        ("rb", 10, [(26, 9, 27), (34, 4, 35)]),
+      ] {
+        for (block, statement, successor) in edges {
+          let release = facts.rows.iter().flat_map(|row| &row.facts).find(|e| {
+            matches!(e.fact, Fact::BorrowEnd { loan: id, .. } if id == loan)
+              && e.occurrence.at.block.index() == block && e.occurrence.at.statement_index == statement
+              && e.occurrence.successor.is_some_and(|next| next.block.index() == successor)
+          }).expect("rustc's ending edge");
+          let drawn = slots.iter().filter(|(_, event, path)| {
+            !path.is_empty() && endpoints(event).0.real_name() == holder && endpoints(event).1.real_name() == "s8"
+              && visitor.drawn_references.ends.get(&event.get_id()).is_some_and(|ends| {
+                matches!(ends.as_slice(), [end] if end.loan == loan && std::ptr::eq(end.fact, release))
+              })
+          }).count();
+          assert_eq!(drawn, 1, "{holder} at {:?}", release.occurrence);
+        }
+      }
+    });
+}
+
+#[test]
 fn nested_condition_call_and_its_two_bypasses_keep_distinct_edges() {
   check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/else_if_condition_row_1380.rs"), "in_arm", |visitor, facts| {
     let mut slots = Vec::new();

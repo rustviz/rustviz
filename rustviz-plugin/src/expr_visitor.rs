@@ -446,6 +446,13 @@ pub struct DeferredLet {
 }
 
 
+#[derive(Clone, Copy)]
+pub(crate) enum DeadLoanPlacement {
+  ProvedNote(usize),
+  NoRepoint,
+  UnprovedRepoint,
+}
+
 pub struct ExprVisitor<'a, 'tcx:'a> {
   pub facts: Option<&'a crate::facts::BodyFacts>,
   pub tcx: TyCtxt<'tcx>, // type context
@@ -894,8 +901,9 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// borrows `emit_holder_literal_borrows` draws: drawn after the old
   /// value's borrow ends and drop, which come first on the dot (#1097).
   pub deferred_holder_borrows: Option<Vec<(String, &'tcx Expr<'tcx>)>>,
-  /// (local, occurrence) pairs with a path-specific write note (#796).
-  pub dead_loan_checked: BTreeMap<(Local, rustc_middle::mir::Location), Option<(usize, Local, usize)>>,
+  /// Loan and holder at each path-specific write, with the note's event ID
+  /// when its explanation is proved independently of the drawing (#796).
+  pub(crate) dead_loan_checked: BTreeMap<(Local, rustc_middle::mir::Location), (usize, Local, DeadLoanPlacement)>,
 
 
   // Moves made in a branch that breaks out of a labeled block.
@@ -2357,7 +2365,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     let id = *self.unique_id;
     *self.unique_id += 1;
-    self.dead_loan_checked.insert(write, dead.proved_explanation.then_some((dead.loan, dead.holder, id)));
+    let placement = if dead.proved_explanation {
+      DeadLoanPlacement::ProvedNote(id)
+    } else if dead.repoint.is_some() {
+      DeadLoanPlacement::UnprovedRepoint
+    } else {
+      DeadLoanPlacement::NoRepoint
+    };
+    self.dead_loan_checked.insert(write, (dead.loan, dead.holder, placement));
     self.add_external_event(line, ExternalEvent::DeadLoanNote {
       ro: r.clone(), lender, borrower: dead.borrower, repoint: dead.repoint, id,
     });

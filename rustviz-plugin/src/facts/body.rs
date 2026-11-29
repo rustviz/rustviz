@@ -4310,13 +4310,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     .then_some(EndPlace::new(tcx, p, name))
             };
             let carries = |p, at| held_by_place(p, t.start_index(at)).contains(&bi.index());
-            let mut record_definitions = |at, place| {
+            let definitions = |at, place| {
                 let mut slots = Vec::new();
                 direct_holders::reference_slots(tcx, body, place, &array_offsets, &mut slots);
-                for slot in slots.into_iter().filter(|&slot| carries(slot, at)) {
-                    history.extend(direct.transfer_edges(at, slot, bi.index()).into_iter().map(|edge| edge.map(|(slot, store)|
-                        super::schema::HolderDefinition { place: super::schema::TransientPlace::new(tcx, slot), store })));
-                }
+                let direct = &direct;
+                slots.into_iter().filter(move |&slot| carries(slot, at))
+                    .flat_map(move |slot| direct.transfer_edges(at, slot, bi.index()))
+                    .map(|edge| edge.map(|(slot, store)|
+                        super::schema::HolderDefinition { place: super::schema::TransientPlace::new(tcx, slot), store }))
             };
             let mut record = |trace: super::holder_path::Trace| {
                 let mut path = trace.steps;
@@ -4338,19 +4339,34 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if !start && (!mid || loc.statement_index == body[loc.block].statements.len()) { continue; }
                 let before = if start { loc } else { loc.successor_within_block() };
                 record(source_slots.trace(before, place, issued, &named, &carries));
-                record_definitions(before, place);
+                history.extend(definitions(before, place));
             }
             if let Some((read, input)) = tested {
                 if carries(input, read) {
                     record(source_slots.trace(read, input, issued, &named, &carries));
-                    record_definitions(read, input);
+                    history.extend(definitions(read, input));
                 }
             }
             // Calls consume argument temporaries. Follow the value actually
             // passed there, even if its last named holder is no longer live.
-            for arg in source_slots.call_args(loc).filter(|p| only.is_none() && carries(*p, loc)) {
+            let mut args = source_slots.call_args(loc).filter(|p| only.is_none() && carries(*p, loc)).peekable();
+            let mut payload_binding = None;
+            if let Some(arg) = args.next() {
+                let edges = definitions(loc, arg).collect::<BTreeSet<_>>();
+                if args.peek().is_none() {
+                    payload_binding = source_slots.reborrowed_payload(arg, &edges).and_then(|slot| {
+                        Some(EndPlace::new(tcx, slot, cx.name(slot)?))
+                    });
+                }
                 record(source_slots.trace(loc, arg, issued, &named, &carries));
-                record_definitions(loc, arg);
+                history.extend(edges);
+            }
+            for arg in args {
+                record(source_slots.trace(loc, arg, issued, &named, &carries));
+                history.extend(definitions(loc, arg));
+            }
+            if places.is_empty() {
+                places.extend(payload_binding);
             }
             // The loop binding represents its hidden iterator in the drawing.
             // It can stand for that iterator on an exit only if its value

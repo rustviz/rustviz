@@ -27166,18 +27166,22 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "If v holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If v holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If y holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "If x holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
             "Mutable borrow from s2 to x: x is a reference moved out of y; y borrows from s1 and s2, so it may point into either, and both stay borrowed while x is in use",
             "If w holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If y holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If y holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "If x holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "If x holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "The reference in t.0 no longer keeps a or b borrowed. The borrow checker can still restrict both through other references",
-            "If w.o holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If w.o holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "If v2 holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If v2 holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
         ],
         must_not_contain: &[
+            // The fieldless successor carries no reference from the old holder.
+            "If y holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            "If y holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "If y holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "If w.o holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "If w.o holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // (P2-1b review: the holder's reborrow through r keeps r's loan
             // live past r's last use and scope; no end of r's borrow is drawn.)
             "r's mutable borrow ends",
@@ -43810,11 +43814,11 @@ fn branch_local_ref_ends_with_scope() {
         ("assign_branch_reborrow_holder_1482",
          &["r@L18:dot:mutable_lend\"", "r@L19:dot:ref_go_out_of_scope\"", "r@L21:dot:mutable_lend\"",
            "r@L22:dot:ref_go_out_of_scope\"", "v@L22:dot:branch_join+owner_drop_at_reassign\"", "r2@L42:dot:mutable_lend\"",
-           "q@L59:dot:mutable_lend\"", "y@L85:dot:mutable_die", "t.0@L104:dot:mutable_die"][..],
+           "q@L59:dot:mutable_lend\"", "x@L84:dot:mutable_lend", "t.0@L104:dot:mutable_die"][..],
          &["r@L18:dot:mutable_lend+mutable_die", "r@L21:dot:mutable_lend+mutable_die", "r2@L42:dot:mutable_lend+mutable_die",
            "q@L59:dot:mutable_lend+mutable_die",
            "v@L22:dot:branch_join+mutable_die", "r@L23:", "r2@L44:", "r2@L45:", "r2@L46:", "q@L63:",
-           "r@L83:", "r@L84:", "r@L85:", "r@L104:", "r@L128:", "r@L129:", "r@L130:",
+           "r@L83:", "r@L84:", "r@L85:", "y@L85:dot:mutable_die", "r@L104:", "r@L128:", "r@L129:", "r@L130:",
            "v2@L146:dot:branch_join+mutable_die", "r@L147:"][..]),
         // h's old loan of b ends where the old value is dropped (24); the
         // new one at h's drop (37).
@@ -48421,6 +48425,34 @@ fn joined_payload_release_stays_on_the_matching_leg_1884() {
             let connector = format!("This segment leads from the {skipped_arm} branch to where the branches join");
             check_review_tip(&svg, &format!("{lender}@L{joined_at}:branch_line:full_privilege_gray"),
                 &[&connector, &format!("{lender} is the owner of the resource")], &[]);
+        }
+    }
+}
+
+#[test]
+fn reborrowed_payload_releases_from_its_pattern_binding_1884() {
+    let fixture = run_with_local_backend("assign_branch_reborrow_holder_1482");
+    let facts = fixture.facts().unwrap();
+    let svg = fixture.timeline_panel_string();
+    // The constructor reborrows a branch-local reference. The pattern
+    // moves the resulting payload and push uses a reborrow of the binding.
+    for (func, holder, row, joined, binding, lenders) in [
+        ("opt", "y", 45, 46, 12, ["s1", "s2"]),
+        ("ctor", "y", 84, 85, 23, ["a", "b"]),
+        ("field", "w.o", 129, 130, 26, ["a", "b"]),
+    ] {
+        let body = fact_body(facts, func);
+        for lender in lenders {
+            let release = row_facts(body, row).into_iter().find(|event|
+                event["ev"] == "BorrowEnd" && event["lender"] == lender).unwrap();
+            let places = release["end_places"].as_array().unwrap_or_else(||
+                panic!("{func}: no ending slot for {lender}: {release}"));
+            assert_eq!(places.len(), 1, "{func}: {places:?}");
+            assert_eq!(places[0]["local"], binding, "{func}: {places:?}");
+            check_review_tip(&svg, &format!("x>{lender}@L{row}:arrow:mutable_die"),
+                &["If x holds a mutable borrow", &format!("It no longer restricts access to {lender}")], &[]);
+            assert!(rv_elements(&svg, &format!("{holder}>{lender}@L{joined}:arrow:mutable_die")).is_empty(),
+                "{func}: the fieldless edge has no payload to return to {lender}");
         }
     }
 }
