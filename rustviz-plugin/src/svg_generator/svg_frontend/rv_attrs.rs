@@ -217,6 +217,9 @@ pub const BRANCH_JOIN: &str = "branch_join";
 
 pub const MOVE: &str = "move";
 
+/// An arm note about a value already moved by the conditional's test.
+pub const SCRUTINEE_TRANSFER: &str = "scrutinee_transfer";
+
 /// A note on a transfer belonging to an exit the runtime skips.
 pub const SKIPPED_EXIT: &str = "skipped_exit";
 

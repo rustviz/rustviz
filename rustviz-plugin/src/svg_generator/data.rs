@@ -5023,6 +5023,7 @@ impl VisualizationData {
                 marks.insert(*row, State::OutOfScope);
             }
         }
+        let first_mark = history.first().map(|(row, _)| *row);
         let row_state = |row| {
             let function = function?;
             let source_row = line(row)?;
@@ -5041,7 +5042,13 @@ impl VisualizationData {
                 return cell.as_ref().map(display_cell);
             }
             if let Some(place) = synthetic {
-                return self.state_table.synthetic_row_cell(function, place, source_row, None).map(display_synthetic_cell);
+                // A compiler slot without a value is not a declaration
+                // to display before the temporary's first mark. Once that
+                // mark is reached, the column can show paths on which the
+                // temporary has no value.
+                return self.state_table.synthetic_row_cell(function, place, source_row, None)
+                    .filter(|cell| cell.init != Init::Unassigned || first_mark.is_some_and(|mark| row >= mark))
+                    .map(display_synthetic_cell);
             }
             self.state_table.segment_cell(function, rap.name(), source_row).as_ref().map(display_cell)
         };

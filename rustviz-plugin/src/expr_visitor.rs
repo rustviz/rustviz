@@ -440,7 +440,6 @@ pub struct DeferredLet {
   pub scope: usize,
   pub inside_branch: bool,
   pub is_skipped: bool,
-  pub storage_start: Option<usize>,
   // `exit_frames`' length at the `let`: the loops and branches it is
   // inside of.
   pub frames_at: usize,

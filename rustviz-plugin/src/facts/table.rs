@@ -239,6 +239,7 @@ struct BodyTable {
     last_line: usize,
     function_body_start: Option<(usize, usize)>,
     rows: BTreeMap<usize, RowCells>,
+    storage_starts: BTreeMap<Local, BTreeSet<usize>>,
     successor_counts: BTreeMap<rustc_middle::mir::Location, usize>,
     segment_points: BTreeMap<SegmentPoint, Cells>,
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
@@ -436,6 +437,11 @@ impl StateTable {
 
     pub fn completed_let(&self, function: FunctionStart, row: usize) -> bool {
         self.bodies.get(&function.body).and_then(|b| b.rows.get(&row)).is_some_and(|r| r.completed_let)
+    }
+
+    pub(crate) fn starts_storage(&self, function: FunctionStart, local: Local, row: usize) -> bool {
+        self.bodies.get(&function.body).and_then(|body| body.storage_starts.get(&local))
+            .is_some_and(|starts| starts.contains(&row))
     }
 
     /// A loan boundary on the drawn path. Carry across an empty row only
@@ -1448,7 +1454,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
         synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
-        last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places,
+        last_line: b.last_line, function_body_start: b.function_body_start, rows,
+        storage_starts: b.storage_starts.clone(), columns, parents, moved_places,
         array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone() }
 }

@@ -91,6 +91,9 @@ program rendered by the same plugin version always gets the same ids.
 Treat an id as opaque outside one `(snippet, rustviz version)`: a later
 version may draw an extra dot, or merge two, and renumber.
 
+A `scrutinee_transfer` dot on an arm describes a value that the
+conditional’s test moved from the original column before the arm ran.
+
 An id has no whitespace (a space in a name becomes `_` in the id, not in
 `data-rv-var`) and is at most 128 characters: a base longer than 112
 characters is cut before the `#n` is added, so it stays unique (the full

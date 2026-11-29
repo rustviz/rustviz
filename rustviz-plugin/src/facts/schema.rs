@@ -239,9 +239,9 @@ pub struct BodyFacts {
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
     pub(crate) scope_ends: ScopeEnds,
-    /// Executable StorageLive spans for named MIR locals.
+    /// Source rows of executable StorageLive instructions for named MIR locals.
     #[serde(skip)]
-    pub(crate) storage_starts: BTreeMap<Local, BTreeSet<rustc_span::Span>>,
+    pub(crate) storage_starts: BTreeMap<Local, BTreeSet<usize>>,
     #[serde(skip)]
     pub(crate) value_flow: super::value_flow::ValueFlow,
     /// Complete sources of a joined reference operand, keyed by its MIR call
@@ -766,6 +766,9 @@ pub struct JoinChange {
     pub staged_result: bool,
     /// The condition or match guard itself moved this place.
     pub test_moved: bool,
+    /// Source row of a single test move crossed by every continuing path.
+    #[serde(skip)]
+    pub(crate) test_move_row: Option<usize>,
     pub test_wrote: bool,
     pub test_writes_on_all_paths: bool,
     pub writes_away: bool,

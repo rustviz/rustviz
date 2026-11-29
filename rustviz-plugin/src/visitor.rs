@@ -4940,13 +4940,8 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
       // binding; its first assignment registers the RAP with this
       // `let`'s scope and reads as initialization (see the Assign arm).
       let (scope, inside_branch, frames_at) = (self.current_scope, self.inside_branch, self.exit_frames.len());
-      local.pat.each_binding(|annotation, hir_id, span, _| {
-        let storage_start = self.body_facts.and_then(|facts| {
-          let local = facts.bindings.declarations.get(&hir_id)?;
-          let starts = facts.storage_starts.get(local)?;
-          starts.get(&span).map(|start| self.tcx.sess.source_map().lookup_char_pos(start.lo()).line)
-        });
-        self.uninit_locals.insert(hir_id, DeferredLet { annotation, scope, inside_branch, is_skipped, frames_at, storage_start });
+      local.pat.each_binding(|annotation, hir_id, _, _| {
+        self.uninit_locals.insert(hir_id, DeferredLet { annotation, scope, inside_branch, is_skipped, frames_at });
         // Its place among the locals an exit drops (#1436).
         self.in_scope.push(deferred_slot(hir_id));
       });
@@ -12759,7 +12754,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       self.branch_temp_names.insert(tmp.hir_id, name.clone());
       names.push(name);
       let annotation = BindingMode(rustc_hir::ByRef::No, borrow_mut);
-      self.uninit_locals.insert(tmp.hir_id, DeferredLet { annotation, scope, inside_branch, is_skipped: false, frames_at, storage_start: None });
+      self.uninit_locals.insert(tmp.hir_id, DeferredLet { annotation, scope, inside_branch, is_skipped: false, frames_at });
       self.in_scope.push(deferred_slot(tmp.hir_id));
     }
     names
@@ -14717,9 +14712,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       self.skip_raps.insert(name);
     } else {
       let rap = self.raps.get(&name).unwrap().rap.to_owned();
-      if let Some(line) = decl.storage_start {
-        self.row_layout.deferred_storage_starts.insert(*rap.hash(), line);
-      }
       self.match_rhs(ResourceTy::Value(rap), rhs, evt);
     }
   }

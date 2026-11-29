@@ -34497,6 +34497,20 @@ fn deferred_binding_starts_at_its_storage_live_1966() {
 }
 
 #[test]
+fn issue_1966_block_initializer_starts_at_its_storage_live() {
+    let svg = run_with_local_backend("blocks_basic").timeline_panel_string();
+    // The MIR storage starts before the initializer block runs. The
+    // initializer stores into outer only when the block returns its value.
+    check_review_tip(&svg, "outer@L2:dot:declare", &["outer has no value yet"], &["is the owner"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let (x, y, _) = drawn_clauses(&svg, "outer", "2").into_iter()
+        .find(|(_, _, tip)| tip.contains("outer has no value yet")).unwrap();
+    assert!(geometry.main_segments("outer", "full_privilege_uninit").any(|(start, _)|
+        common::geometry::near(start, (f64::from(x), f64::from(y)))));
+}
+
+#[test]
 fn let_chain_owner_continues_on_its_enclosing_arm_1966() {
     // v.first()? sends None out of the function. On the continuing arm
     // the later let chain only borrows v for last(). A mutable borrow
@@ -51338,6 +51352,57 @@ fn issue_1969_loop_iterator_acquisition() {
     check_review_tip(&svg, "(temporary)@L9:dot:acquire",
         &["A temporary holds the iterator that into_iter returns", "The iterator lives through the loop and is dropped when the loop exits"],
         &["statement (or enclosing expression)"]);
+}
+
+#[test]
+fn issue_1966_temporaries_start_at_their_creation() {
+    let mut premature_columns = Vec::new();
+    for (fixture, acquisition, clause, drop_mark, drop_clause) in [
+        ("book/c8_15_vec_for_by_value", "(temporary)@L3:dot:acquire",
+            "The iterator lives through the loop and is dropped when the loop exits",
+            "(temporary)@L5:dot:temporary_drop", "is dropped when the `for` loop ends"),
+        ("book/c10_03_trait_impl", "(temporary)@L18:dot:acquire+temporary_drop",
+            "holds the value that summarize returns",
+            "(temporary)@L18:dot:acquire+temporary_drop", "is dropped at the end of this statement"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        // MIR creates these values at the call return, on the normal
+        // path into the loop or the rest of the statement.
+        check_review_tip(&svg, acquisition, &[clause], &[]);
+        check_review_tip(&svg, drop_mark, &[drop_clause], &[]);
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        if doc.descendants().any(|node| node.attribute("data-rv-var") == Some("(temporary)")
+            && node.attribute("data-rv-kind") == Some("line")
+            && node.attribute("data-rv-state") == Some("full_privilege_uninit")) {
+            premature_columns.push(fixture);
+        }
+    }
+    assert!(premature_columns.is_empty(), "temporary strokes before creation: {premature_columns:?}");
+}
+
+#[test]
+fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
+    let svg = run_with_local_backend("rv3_issues/1674_tuple_scrutinee_moves_whole")
+        .timeline_panel_string();
+    // Borrow-checking MIR moves z into the tuple before the switch. The
+    // failing pattern drops the tuple, which now owns the payload.
+    let moves = drawn_clauses(&svg, "z", "2");
+    let &(x, y, _) = moves.iter().find(|(_, _, tip)|
+        tip.contains("z's resource is moved while evaluating the conditional, before the arms execute"))
+        .expect("the scrutinee move has its own dot before the arms");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    assert!(geometry.main_segments("z", "full_privilege").any(|(_, end)|
+        common::geometry::near(end, (f64::from(x), f64::from(y)))),
+        "z owns the value up to the scrutinee move");
+    let drop = drawn_clauses(&svg, "z", "4");
+    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains("temporary tuple (z, 1) is dropped"))
+        .expect("the tuple's drop is stated on the failed pattern path");
+    assert_review_title(tip, &["The pattern didn't match", "with it z's resource"], &[]);
+    check_review_tip(&svg, "z@L4:dot:scrutinee_transfer+tuple_temp_drop",
+        &["Before this arm, z's resource is moved into the temporary tuple"], &[]);
+    assert!(!moves.iter().chain(&drop).any(|(_, _, tip)| tip.contains("separate timeline path")),
+        "z has already moved before the paths split");
 }
 
 #[test]

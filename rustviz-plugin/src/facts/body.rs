@@ -5606,7 +5606,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if executes_at(bb) {
                     live_storage.insert(local);
                     if scope_ends.boundaries.contains_key(&local) {
-                        storage_starts.entry(local).or_default().insert(stmt.source_info.span);
+                        storage_starts.entry(local).or_default().insert(
+                            tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.lo()).line);
                     }
                 }
             }
@@ -8733,11 +8734,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                     replaced
                 };
+                let test_moves: BTreeSet<_> = moves.iter().copied().filter(|&at| in_test(at)).collect();
+                let test_move_row = test_moves.first().filter(|_| test_moves.len() == 1 && effect_on_every_path(&test_moves))
+                    .and_then(|at| cx.rows.row.get(at).copied());
                 let test_writes = writes.iter().copied().filter(|&at| in_test(at)).collect::<BTreeSet<_>>();
                 changes.insert(name.clone(), JoinChange {
                     moved, wrote, writes_on_all_paths, entry_maybe, replaces_moved, staged_result,
                     moves_on_all_paths: effect_on_every_path(&moves),
-                    test_moved: moves.iter().copied().any(in_test),
+                    test_moved: !test_moves.is_empty(), test_move_row,
                     test_wrote: !test_writes.is_empty(),
                     test_writes_on_all_paths: writes_on_all_paths && effect_on_every_path(&test_writes),
                     writes_away,

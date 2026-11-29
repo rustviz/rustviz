@@ -1334,6 +1334,7 @@ fn render_branch_dots(
     merge_point: &usize,
     moved_at_event: bool,
     held_at_event: bool,
+    moved_in_enclosing_test: bool,
     timeline_data: &TimelineColumnData,
     visualization_data: &VisualizationData,
     dots: &mut DotLayer,
@@ -1372,6 +1373,18 @@ fn render_branch_dots(
         let imaginary_has_line = imaginary_edge
             .is_some_and(|edge| imaginary_leg(rap, visualization_data, edge, *split_point).is_some());
         let split_drawn = imaginary_has_line || split_has_line;
+        let test_move = match event {
+            Event::Branch { join: Some(join), .. } if !split_drawn && !join.change.wrote
+                && branch_history.iter().all(|arm| matches!(arm.entry_state, Some(State::ResourceMoved { .. }))) =>
+                join.change.test_move_row,
+            _ => None,
+        };
+        let split_y = |row| {
+            let rise = if collapsed { Some(COLLAPSED_APEX) } else {
+                CollapsedApexes::of(history).raised_splits.get(split_point).copied()
+            };
+            rise.map_or_else(|| get_y_axis_pos(row), |rise| get_y_axis_pos(*split_point) - rise)
+        };
         // Text waiting from before the conditional goes on the
         // split dot, or else on each arm's first dot.
         let initializer = imaginary_arm.and_then(|arm| arm.initializer_bindings.get(rap.name()));
@@ -1417,7 +1430,7 @@ fn render_branch_dots(
         let mut arm_carry = Vec::new();
         if !split_drawn {
             arm_carry = dots.take_carry(*hash);
-            if !moved_at_event {
+            if !moved_at_event && test_move.is_none() {
                 arm_carry.push((fork_title().trim_end().to_owned(), rv_attrs::event_name(event)));
             }
         }
@@ -1425,16 +1438,18 @@ fn render_branch_dots(
             let b_data = EventDotData {
                 hash: *hash as u64,
                 dot_x: timeline_data.x_val,
-                dot_y: if collapsed {
-                    get_y_axis_pos(*split_point) - COLLAPSED_APEX
-                } else if let Some(rise) = CollapsedApexes::of(history).raised_splits.get(split_point) {
-                    get_y_axis_pos(*split_point) - rise
-                } else {
-                    get_y_axis_pos(*line_number)
-                },
+                dot_y: split_y(*line_number),
                 title: fork_title()
             };
             append_dot(b_data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
+        } else if test_move.is_some_and(|row| Some(row) == visualization_data.row_lines.get(*split_point).copied().flatten()) {
+            // The test consumed the place before either arm. The parent
+            // stroke ends at the move, while any payload transfers or
+            // residual drops on the arms retain their own marks.
+            let name = styled_name_html(rap.name());
+            dots.add_event(*hash, timeline_data.x_val, split_y(*split_point), timeline_data,
+                format!("{name}'s resource is moved while evaluating the conditional, before the arms execute."),
+                false, None, rv_attrs::MOVE, *split_point);
         }
 
         // Each branch column gets its real events rendered.
@@ -1453,7 +1468,8 @@ fn render_branch_dots(
         let mut leftover: Vec<(String, &'static str)> = Vec::new();
         for (arm, branch) in branch_history.iter().enumerate() {
             dots.set_carry(*hash, arm_carry.clone());
-            render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, held_at_event);
+            render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots,
+                held_at_event, moved_in_enclosing_test || test_move.is_some());
             if branch.diverges && branch_history.iter().all(|b| b.diverges) {
                 // The end dot occupies the stop marker on this column.
                 let stop = ty.get_start_end(arm).1;
@@ -2532,6 +2548,7 @@ fn render_dot(
     visualization_data: &VisualizationData,
     dots: &mut DotLayer,
     held_before: bool,
+    moved_in_test: bool,
 ) {
     // Whether this column already holds a value before the current
     // event: an Acquire / Copy into a Copy-typed column that already
@@ -2621,12 +2638,14 @@ fn render_dot(
                 // at a `return` is in it (#482): the variable itself
                 // takes no part, so no split or join dot.
                 for branch in branch_history.iter() {
-                    render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, false);
+                    render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, false, moved_in_test);
                 }
                 continue;
             }
             Event::Branch { is, branch_history, ty, split_point, merge_point, .. } => {
-                render_branch_dots(hash, history, event, line_number, is, branch_history, ty, split_point, merge_point, moved_at_event, held_at_event, timeline_data, visualization_data, dots);
+                render_branch_dots(hash, history, event, line_number, is, branch_history, ty,
+                    split_point, merge_point, moved_at_event, held_at_event, moved_in_test,
+                    timeline_data, visualization_data, dots);
                 continue;
             }
             _ => {} //do nothing
@@ -3596,6 +3615,12 @@ fn render_dot(
             if !stacked || !dot.lines.iter().any(|(_, line)| *line == tip) {
                 dot.lines.push((None, tip));
             }
+        }
+        if moved_in_test && event_kind == rv_attrs::MOVE {
+            // These marks describe the payload on this arm. The original
+            // place was already moved by the test.
+            event_kind = rv_attrs::SCRUTINEE_TRANSFER;
+            data.title = format!("Before this arm, {}", data.title);
         }
         data.title = qualify(data.title);
         if event_kind == "static_lend" {
@@ -5596,16 +5621,25 @@ fn render_dots_string(
         let rap = &timeline.resource_access_point;
         if rap.is_fn() { continue; }
         let column = &resource_owners_layout[hash];
-        if let Some(row) = visualization_data.row_layout.deferred_storage_starts.get(hash)
-            .and_then(|line| visualization_data.row_lines.iter().position(|source| *source == Some(*line)))
-            .filter(|row| !timeline.history.iter().any(|(at, _)| at == row)
-                && timeline.states.iter().any(|(top, bottom, state)| top == row && top < bottom
-                    && matches!(state, State::FullPrivilege { s: LineState::Uninit })))
-        {
-            dots.add_event(*hash, column.x_val, get_y_axis_pos(row), column,
-                hover_messages::state_uninitialized(rap.name()), false, None, "declare", row);
+        if let (Some(local), Some(&function)) = (rap.scope_local(), visualization_data.fn_source_lines.get(hash)) {
+            let table = &visualization_data.state_table;
+            for (top, bottom, state) in &timeline.states {
+                if top >= bottom || !matches!(state, State::FullPrivilege { s: LineState::Uninit })
+                    || timeline.history.iter().any(|(row, _)| row == top)
+                {
+                    continue;
+                }
+                let Some(source) = visualization_data.row_lines.get(*top).copied().flatten() else { continue };
+                if table.starts_storage(function, local, source)
+                    && table.segment_cell(function, rap.name(), source)
+                        .is_some_and(|cell| cell.local == Some(local) && cell.init == Init::Unassigned)
+                {
+                    dots.add_event(*hash, column.x_val, get_y_axis_pos(*top), column,
+                        hover_messages::state_uninitialized(rap.name()), false, None, "declare", *top);
+                }
+            }
         }
-        render_dot(hash, &timeline.history, column, visualization_data, &mut dots, false);
+        render_dot(hash, &timeline.history, column, visualization_data, &mut dots, false, false);
     }
     dots
 }
