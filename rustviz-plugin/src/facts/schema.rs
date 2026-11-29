@@ -227,6 +227,29 @@ pub struct ClosureResultHolder {
     pub loans: BTreeSet<usize>,
     /// Loans also carried by an ordinary argument into this place.
     pub argument_loans: BTreeSet<usize>,
+    /// Loans to depict separately. A projected reborrow can subsume the
+    /// synthetic loan of its caller-side origin.
+    #[serde(skip)]
+    pub(crate) restrictions: BTreeSet<usize>,
+    #[serde(skip)]
+    pub(crate) source: ClosureResultSource,
+    /// The result's MIR proves it comes from an ordinary input or constant.
+    #[serde(skip)]
+    pub(crate) excludes_callback: bool,
+    #[serde(skip)]
+    pub(crate) returns_callback_reference: bool,
+    /// An immediate field of the call destination, taken from its MIR projection.
+    #[serde(skip)]
+    pub(crate) signature_field: Option<String>,
+    #[serde(skip)]
+    pub(crate) whole_result: bool,
+}
+
+pub(crate) enum ClosureResultSource {
+    /// The aggregate can retain several independent restrictions.
+    Restrictions,
+    Single(usize),
+    Unresolved,
 }
 
 /// Within one body, a declaration identifies a user MIR local. Several locals
@@ -277,9 +300,9 @@ pub struct BodyFacts {
     /// restricted at this release. Missing keys have no complete proof.
     #[serde(skip)]
     pub(crate) shared_after_release: BTreeMap<(usize, Occurrence), Vec<EndPlace>>,
-    /// Number of owned resource fields in the binding's closure type.
+    /// Owned non-Copy, non-reference fields in the binding's closure type.
     #[serde(skip)]
-    pub closure_captures: BTreeMap<String, usize>,
+    pub(crate) closure_captures: BTreeMap<String, ClosureCaptures>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
     /// Named holders still carrying each loan when their destructor runs.
@@ -582,6 +605,8 @@ pub(crate) struct AssignmentWrite {
     pub runs: bool,
     pub skipped: bool,
     pub copy: bool,
+    pub drop_glue: super::drop_wording::DropGlue,
+    pub union_field: bool,
     pub direct: bool,
     pub dest: Option<WriteColumn>,
     pub staged_move: Option<WriteColumn>,
@@ -900,6 +925,11 @@ pub struct ColumnInfo {
     pub kind: &'static str,
     pub copy: bool,
     pub needs_drop: bool,
+    /// Evidence about the type's drop glue for tooltip wording.
+    #[serde(skip)]
+    pub(crate) drop_glue: super::drop_wording::DropGlue,
+    #[serde(skip)]
+    pub(crate) explain_no_drop_glue: bool,
     /// It has fields this body can't name (private to another module):
     /// they have no columns, so its field columns aren't all of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -945,6 +975,14 @@ pub(crate) enum SegmentPoint {
     Edge { from: Location, to: Location },
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct VariantFieldLabel {
+    pub text: String,
+    pub container: String,
+    /// The field's index in the variant declaration.
+    pub field: Option<usize>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
     #[serde(skip)]
@@ -953,11 +991,17 @@ pub struct LoanInfo {
     #[serde(serialize_with = "optional_local", skip_serializing_if = "Option::is_none")]
     pub lender_local: Option<rustc_middle::mir::Local>,
     #[serde(skip)]
-    pub(crate) reference_label: Option<String>,
+    pub(crate) reference_label: Option<VariantFieldLabel>,
     #[serde(skip)]
     pub(crate) reference_drop_holders: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) reference_targets: BTreeMap<(rustc_middle::mir::Local, String), ReferenceTarget>,
+    /// Private display fields wholly covered by the borrowed MIR place.
+    #[serde(skip)]
+    pub(crate) private_fields: BTreeSet<String>,
+    /// Displayed descendants of the borrowed MIR place, including private fields.
+    #[serde(skip)]
+    pub(crate) member_fields: Vec<EndPlace>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issued_on: Option<SwitchEdge>,
     /// Switch edges required to reach the MIR issuance, including enclosing
@@ -1085,6 +1129,16 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    pub(crate) fn reference_place(&self) -> &str {
+        self.reference_label.as_ref().map_or(&self.lender, |label| &label.text)
+    }
+
+    pub(crate) fn reference_place_order(&self) -> (&str, Option<usize>, &str) {
+        self.reference_label.as_ref().map_or((&self.lender, None, &self.lender), |label| {
+            (&label.container, label.field, &label.text)
+        })
+    }
+
     pub(crate) fn alternative_to(&self, other: &Self) -> bool {
         self.issuance_path.iter().any(|a| other.issuance_path.iter()
             .any(|b| a.switch == b.switch && a.successor != b.successor))
@@ -1311,6 +1365,12 @@ pub struct State {
     /// of the strongest kind restricting the column.
     #[serde(skip)]
     pub may_lend: BTreeSet<String>,
+    /// Private fields with an initialized value at a loan issue.
+    #[serde(skip)]
+    pub(crate) initialized_private_members: BTreeSet<(rustc_middle::mir::Local, String)>,
+    /// Private descendants that can bypass their strongest covering loans.
+    #[serde(skip)]
+    pub(crate) private_may_lend: BTreeMap<String, BTreeSet<String>>,
     /// Columns a part of which, with no name of its own (an enum payload),
     /// was moved out on some paths only (`parts` can't list it).
     #[serde(skip)]
@@ -1426,9 +1486,26 @@ pub(crate) enum ScopeDrop {
     Remaining,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ClosureCaptures {
+    pub resources: usize,
+    pub values: usize,
+    pub explain_no_drop_glue: bool,
+}
+
 impl ScopeDrop {
     pub(crate) fn runs(self) -> bool {
         matches!(self, Self::Whole | Self::Conditional | Self::Remaining | Self::ByPath)
+    }
+
+    /// Summarize how much drop glue runs across alternative exits.
+    pub(crate) fn merge_paths(self, other: Self) -> Self {
+        match (self, other) {
+            (left, right) if left == right => left,
+            (Self::Whole | Self::Remaining, Self::Whole | Self::Remaining) => Self::Remaining,
+            (left, right) if !left.runs() && !right.runs() => Self::Empty,
+            _ => Self::Conditional,
+        }
     }
 
     pub(super) fn from_how(how: &str) -> Self {
@@ -1457,6 +1534,9 @@ pub(crate) struct ScopeArray {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ScopeEnd {
+    /// A single executable MIR occurrence on the ordinary continuation.
+    pub normal_occurrence: Option<Location>,
+    pub definitely_initialized: bool,
     /// This edge is an alternative to the normal return of a call.
     pub optional_unwind: bool,
     pub legs: Vec<rustc_span::Span>,
@@ -1485,10 +1565,25 @@ pub(crate) struct ScopeEnd {
 }
 
 impl ScopeEnd {
+    /// Sharing cleanup is insufficient to place an end on a particular
+    /// break or return. All incoming edges must name the same exit site.
+    pub(crate) fn at_inline_exit(ends: &[&Self]) -> Option<Self> {
+        Self::across(ends).filter(|end| end.site.is_some())
+    }
+
+    pub(crate) fn is_exact_initialized_normal(&self) -> bool {
+        self.normal_occurrence.is_some()
+            && self.definitely_initialized
+            && matches!(self.effect, ScopeDrop::Storage | ScopeDrop::Whole)
+            && !self.payload_moved && !self.payload_maybe
+    }
+
     /// A collapsed column can summarize several incoming edges of one
     /// destructor. Keep only the properties shared by those occurrences.
     pub(crate) fn across(ends: &[&Self]) -> Option<Self> {
         let mut end = (*ends.iter().min_by_key(|e| (e.span, e.boundary, e.row))?).clone();
+        if ends.len() != 1 { end.normal_occurrence = None; }
+        end.definitely_initialized = ends.iter().all(|e| e.definitely_initialized);
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
         end.legs.retain(|leg| ends.iter().all(|e| e.legs.contains(leg)));
@@ -1517,9 +1612,16 @@ impl ScopeEnd {
 
 #[derive(Default, Debug, Clone)]
 pub(crate) struct ScopeEnds {
+    /// Arguments moved directly into the future returned by an async wrapper.
+    pub(crate) future_arguments: BTreeSet<rustc_middle::mir::Local>,
+    /// Drops of an unnamed argument and of its by-reference pattern bindings,
+    /// on the ordinary boundary or at an explicit exit.
+    pub(crate) argument_drops: BTreeMap<(rustc_middle::mir::Local, Option<rustc_middle::mir::Local>), ArgumentDrops>,
     /// Calls with no normal successor, observed while the local's storage is live.
     /// These mark the end of a timeline even when no destructor executes.
     pub(crate) terminal_calls: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_span::Span, usize)>>,
+    pub(crate) terminal_points: BTreeMap<rustc_span::Span, BTreeSet<Location>>,
+    pub(crate) maybe_initialized_at_terminal: BTreeSet<(rustc_middle::mir::Local, Location)>,
     pub(crate) boundaries: BTreeMap<rustc_middle::mir::Local, rustc_span::Span>,
     /// Named bindings whose storage never becomes live in executable MIR.
     pub(crate) unreachable: BTreeMap<rustc_middle::mir::Local, bool>,
@@ -1527,6 +1629,8 @@ pub(crate) struct ScopeEnds {
     pub(crate) unreached_boundaries: BTreeSet<rustc_middle::mir::Local>,
     places: BTreeMap<rustc_middle::mir::Local, BTreeMap<String, Vec<ScopeEnd>>>,
 }
+
+pub(crate) type ArgumentDrops = BTreeMap<Option<rustc_span::Span>, ScopeDrop>;
 
 impl ScopeEnds {
     pub(super) fn insert(&mut self, local: rustc_middle::mir::Local, column: &str, end: ScopeEnd) {
@@ -1543,6 +1647,12 @@ impl ScopeEnds {
             let incoming: Vec<_> = ends.iter().filter(|end| end.site == Some(site)).collect();
             Some((local, name.as_str(), ScopeEnd::across(&incoming)?))
         }))
+    }
+
+    pub(crate) fn terminal_point(&self, site: rustc_span::Span) -> Option<Location> {
+        let mut points = self.terminal_points.get(&site.source_callsite().with_parent(None))?.iter();
+        let at = *points.next()?;
+        points.next().is_none().then_some(at)
     }
 }
 
@@ -1788,8 +1898,51 @@ impl Ev {
 
 #[cfg(test)]
 mod tests {
-    use super::{DropRoute, Ev, Fact};
+    use super::{DropRoute, Ev, Fact, ScopeDrop, ScopeEnd};
     use rustc_middle::mir::{BasicBlock, Location};
+    use rustc_span::{create_default_session_globals_then, BytePos, DUMMY_SP};
+
+    #[test]
+    fn shared_cleanup_cannot_choose_one_inline_exit() {
+        create_default_session_globals_then(|| {
+            let first = ScopeEnd {
+                normal_occurrence: None,
+                definitely_initialized: true,
+                optional_unwind: false,
+                legs: vec![],
+                array: None,
+                partial: None,
+                span: DUMMY_SP.with_lo(BytePos(100)).with_hi(BytePos(101)),
+                boundary: 19,
+                has_value: true,
+                payload_moved: false,
+                payload_maybe: false,
+                box_contents_need_drop: None,
+                box_has_allocation: false,
+                row: 15,
+                site: Some(DUMMY_SP.with_lo(BytePos(60)).with_hi(BytePos(68))),
+                effect: ScopeDrop::Whole,
+                flag: false,
+                empty_after_refinement: false,
+                flag_on_some_paths: false,
+                field_order: vec![],
+                moved: false,
+                unassigned: false,
+            };
+            let second = ScopeEnd {
+                row: 18,
+                site: Some(DUMMY_SP.with_lo(BytePos(80)).with_hi(BytePos(88))),
+                ..first.clone()
+            };
+            // Distinct returns have the same cleanup span and drop effect.
+            let both = [&first, &second];
+            assert_eq!(ScopeEnd::across(&both).unwrap().effect, ScopeDrop::Whole);
+            assert!(ScopeEnd::at_inline_exit(&both).is_none());
+            // If a branch already draws the first return, the last exit's
+            // actual row is unambiguous.
+            assert_eq!(ScopeEnd::at_inline_exit(&[&second]).unwrap().row, second.row);
+        });
+    }
 
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {
@@ -1937,6 +2090,9 @@ pub struct TempInfo {
     /// For each exit (or normal continuation), do all executable root drops check a flag?
     #[serde(skip)]
     pub(crate) root_flags: BTreeMap<Option<rustc_span::Span>, bool>,
+    /// Root drops before elaboration, including occurrences that drop nothing.
+    #[serde(skip)]
+    pub(crate) root_ends: BTreeMap<Option<rustc_span::Span>, BTreeMap<Occurrence, TempValue>>,
     #[serde(skip)]
     pub(crate) has_root_drop: bool,
     pub what: String,
@@ -1961,6 +2117,19 @@ pub(crate) struct TempExtension {
 impl BodyFacts {
     pub(crate) fn temporary(&self, local: rustc_middle::mir::Local) -> Option<&TempInfo> {
         self.temps.binary_search_by_key(&local, |t| t.local).ok().map(|i| &self.temps[i])
+    }
+
+    /// What the cleanup originating at `at` drops from the temporary's root.
+    pub(crate) fn temporary_cleanup(&self, local: Local, at: Location) -> Option<TempValue> {
+        self.rows.iter().flat_map(|row| &row.facts).find_map(|event| {
+            if event.drop_route != DropRoute::Unwind || event.occurrence.exit != Some(at) { return None; }
+            match &event.fact {
+                Fact::TempDrop { place, remainder, .. }
+                    if place.local == local && place.projection.is_empty() && remainder.value != TempValue::Empty =>
+                        Some(remainder.value),
+                _ => None,
+            }
+        })
     }
 
     pub(crate) fn expression_temp(&self, id: rustc_hir::HirId) -> Option<&TempInfo> {

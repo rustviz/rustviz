@@ -1285,7 +1285,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let slot = result.slots.iter().find(|slot| slot.place == result.destination)?;
     // An unused result need not be live on the edge. The call still
     // evaluates its operands, which the ordinary call drawing shows.
-    let operands: Vec<_> = slot.loans.intersection(&result.argument_loans).map(|&loan| crate::facts::AggregateLoan {
+    let mut operands: Vec<_> = slot.loans.intersection(&result.argument_loans).map(|&loan| crate::facts::AggregateLoan {
       conditional: !self.body_facts.is_some_and(|facts| facts.loans.iter().any(|fact| {
         use rustc_middle::mir::{Rvalue, StatementKind};
         if fact.loan != loan { return false; }
@@ -1301,6 +1301,16 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       loan,
     }).collect();
     if operands.is_empty() { return None; }
+    // A closure contributes loans through its output, not through the
+    // enum's generic argument flow. Register each in the closure path only
+    // so the legacy through-reference lender cannot add a second release.
+    if let Some(field) = self.closure_result_at(call)
+      .filter(|closure| closure.holder.index() == slot.place.local)
+      .and_then(|closure| closure.holders.get(&slot.place.name))
+      .filter(|field| !matches!(field.source, crate::facts::schema::ClosureResultSource::Restrictions))
+    {
+      operands.retain(|operand| !field.loans.contains(&operand.loan) || field.argument_loans.contains(&operand.loan));
+    }
     Some(self.aggregate_loan_operands(&operands, false))
   }
 

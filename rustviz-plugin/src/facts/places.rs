@@ -7,9 +7,11 @@
 //! the 2.x column names (`s`, `s₂`) from `binding_names`.
 
 use crate::expr_visitor_utils::{body_binding_names, binding_name};
-use super::schema::BodyBindings;
+use super::schema::{BodyBindings, VariantFieldLabel};
 use rustc_middle::mir::{BasicBlock, Body, Local, Location, Place, PlaceElem, ProjectionElem, Rvalue, StatementKind, VarDebugInfoContents};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
+
+const ORDINALS: [&str; 12] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"];
 
 /// How a closure body sees a captured variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,28 +168,82 @@ impl<'tcx> Names<'tcx> {
         Some((place.local, array, label))
     }
 
-    /// A variant field has no Rust place expression. Use the ADT's
-    /// declared variant and field rather than the debug downcast spelling.
-    pub(super) fn variant_field_label(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
-        let (_, skip, _) = self.root(place)?;
+    /// Describe a payload using the enum's declared variant and field.
+    pub(super) fn variant_field_label(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<VariantFieldLabel> {
+        let (root, skip, _) = self.root(place)?;
         let i = (skip..place.projection.len()).find(|&i| matches!(place.projection[i], ProjectionElem::Downcast(..)))?;
         let prefix = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..i]) };
-        let base = self.name(tcx, body, prefix)?;
         let adt = prefix.ty(body, tcx).ty.ty_adt_def()?;
         let ProjectionElem::Downcast(_, variant) = place.projection[i] else { return None };
         let variant = adt.variant(variant);
-        let label = match place.projection.get(i + 1) {
-            Some(ProjectionElem::Field(field, _)) if i + 2 == place.projection.len() =>
-                if variant.ctor_kind().is_some() {
-                    format!("field {} of the {} variant in {base}", field.index(), variant.name)
-                } else {
-                    format!("the {} field of the {} variant in {base}", variant.fields[*field].name, variant.name)
-                },
-            Some(ProjectionElem::Field(field, _)) =>
-                format!("part of the {} field of the {} variant in {base}", variant.fields[*field].name, variant.name),
-            _ => format!("the {} variant in {base}", variant.name),
+        let derefs = place.projection[skip..i].iter().rev()
+            .take_while(|elem| **elem == ProjectionElem::Deref).count();
+        let base_steps = &place.projection[skip..i - derefs];
+        let root_ty = place_ty_prefix(tcx, body, place, skip);
+        let mut ty = root_ty;
+        let positional = base_steps.iter().any(|step| {
+            let field = matches!(step, ProjectionElem::Field(..)) && positional_fields(ty);
+            ty = project_ty(ty, step);
+            field
+        });
+        let name = if positional {
+            variant_prefix_label(root, root_ty, base_steps)
+        } else {
+            let mut ty = root_ty;
+            name_projections(root, &mut ty, base_steps)
         };
-        Some(label)
+        let mut ty = place_ty_prefix(tcx, body, place, i - derefs);
+        let all_references = place.projection[i - derefs..i].iter().all(|step| {
+            let reference = ty.is_ref();
+            ty = project_ty(ty, step);
+            reference
+        });
+        let variant_name = variant.name;
+        let container = match (derefs, all_references) {
+            (0, _) if positional => format!("the {variant_name} in {name}"),
+            (0, _) => format!("{name}'s {variant_name}"),
+            (1, true) => format!("the {variant_name} that {name} points to"),
+            (2, true) => format!("the {variant_name} reached by following both references from {name}"),
+            (_, true) => format!("the {variant_name} reached by following {derefs} references from {name}"),
+            (1, false) => format!("the {variant_name} reached through {name}"),
+            (_, false) => format!("the {variant_name} reached by following {derefs} dereferences from {name}"),
+        };
+        let Some(ProjectionElem::Field(field, mut ty)) = place.projection.get(i + 1).copied() else {
+            return Some(VariantFieldLabel { text: container.clone(), container, field: None });
+        };
+        let rest = &place.projection[i + 2..];
+
+        let payload = if variant.ctor_kind().is_none() {
+            format!("the {} field", variant.fields[field].name)
+        } else if variant.fields.len() == 1 {
+            if rest.first() == Some(&ProjectionElem::Deref) && ty.is_ref() { "the reference" } else { "the value" }.to_owned()
+        } else if let Some(ordinal) = ORDINALS.get(field.index()) {
+            format!("the {ordinal} value")
+        } else {
+            // "the value 13" would read like the number 13.
+            format!("the value at position {}", field.index() + 1)
+        };
+        let mut text = format!("{payload} inside {container}");
+        let mut part = false;
+        for step in rest {
+            match step {
+                ProjectionElem::Deref => {
+                    // A dereference reaches a referent outside the reference slot.
+                    if part {
+                        let pointer = if ty.is_ref() { "reference" } else if ty.is_box() { "box" } else { "pointer" };
+                        text = format!("a {pointer} in {text}");
+                    }
+                    text = variant_referent_label(ty, &text);
+                    part = false;
+                }
+                ProjectionElem::Field(..) | ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. }
+                    | ProjectionElem::Subslice { .. } => part = true,
+                _ => {}
+            }
+            ty = project_ty(ty, step);
+        }
+        if part { text.insert_str(0, "part of "); }
+        Some(VariantFieldLabel { text, container, field: Some(field.index()) })
     }
 
     /// Describe projections that cannot be written as a named source place.
@@ -275,6 +331,42 @@ impl<'tcx> Names<'tcx> {
         let prefix = Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..i]) };
         self.name(tcx, body, prefix)
     }
+}
+
+fn positional_fields(ty: Ty<'_>) -> bool {
+    match ty.kind() {
+        TyKind::Tuple(_) => true,
+        TyKind::Adt(def, _) if def.is_struct() => def.non_enum_variant().ctor_kind().is_some(),
+        _ => false,
+    }
+}
+
+fn variant_referent_label(ty: Ty<'_>, pointer: &str) -> String {
+    if ty.is_box() { format!("the contents of {pointer}") }
+    else { format!("the value reached by following {pointer}") }
+}
+
+/// Describe the path to an enum in a tuple field without showing numeric field syntax.
+fn variant_prefix_label<'tcx>(root: String, mut ty: Ty<'tcx>, steps: &[PlaceElem<'tcx>]) -> String {
+    let mut text = root;
+    for step in steps {
+        text = match *step {
+            ProjectionElem::Deref => variant_referent_label(ty, &text),
+            ProjectionElem::Field(field, _) if positional_fields(ty) => match ORDINALS.get(field.index()) {
+                Some(ordinal) => format!("the {ordinal} field of {text}"),
+                None => format!("field {} of {text}", field.index() + 1),
+            },
+            ProjectionElem::Field(field, _) => match ty.ty_adt_def() {
+                Some(def) if !def.is_enum() => format!("the {} field of {text}", def.non_enum_variant().fields[field].name),
+                _ => format!("a field of {text}"),
+            },
+            ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } => format!("an element of {text}"),
+            ProjectionElem::Subslice { .. } => format!("a slice of {text}"),
+            _ => text,
+        };
+        ty = project_ty(ty, step);
+    }
+    text
 }
 
 /// Two projection elements are the same step (a field's type differs

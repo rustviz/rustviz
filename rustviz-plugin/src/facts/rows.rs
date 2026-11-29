@@ -758,6 +758,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         }
 
         // Rule 3.
+        let doms = body.basic_blocks.dominators();
         let mut row_exits_all: BTreeMap<usize, Vec<(Location, Vec<usize>)>> = BTreeMap::new();
         for (&loc, &r) in &row {
             // Not into code only a `break` / `continue` runs (its drops keep
@@ -813,6 +814,20 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                             continue;
                         }
                         for sc in self.real_succs(l) {
+                            if sc.statement_index == 0 && doms.dominates(sc.block, l.block) {
+                                let jump = body[l.block].terminator();
+                                let head = body[sc.block].terminator();
+                                // MIR gives the implicit backedge the loop's
+                                // span. An explicit continue can have no span
+                                // at all once its cleanup is folded into a
+                                // preceding block. Don't read another iteration
+                                // as the continuation of that preceding row.
+                                if !matches!(head.kind, TerminatorKind::FalseUnwind { .. })
+                                    || !jump.source_info.span.source_equal(head.source_info.span)
+                                {
+                                    continue;
+                                }
+                            }
                             match row.get(&sc) {
                                 Some(sr) if sr > r => out.push((*sr, l)),
                                 Some(_) => work.push(sc),
@@ -831,7 +846,6 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         }
 
         // Rule 5.
-        let doms = body.basic_blocks.dominators();
         let mut arms: BTreeMap<usize, Vec<ArmSpec>> = BTreeMap::new();
         let mut common_entries = BTreeMap::new();
         for (&loc, &r) in &row {

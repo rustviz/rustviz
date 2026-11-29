@@ -1,6 +1,8 @@
 extern crate handlebars;
-use crate::facts::table::{FunctionStart, Init, JoinCell};
+use crate::facts::table::{FunctionStart, Init, JoinCell, Why};
 use crate::facts::call_wording::ReferenceArgument;
+use crate::facts::drop_wording::DropGlue;
+use crate::facts::schema::ClosureCaptures;
 use crate::facts::SharedReferenceJoin;
 use crate::svg_generator::data::{state_after_loop_exits, AltRuntime};
 use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, breaks_out_only, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, convert_back, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
@@ -43,6 +45,8 @@ struct PendingDot {
     event: bool,
     /// A function-call icon (`f`) is drawn here.
     call: bool,
+    /// Keep the call glyph beside the event mark when an arrow arrives here.
+    incoming_arrow: bool,
     never_initialized: bool,
     /// The column's name, the row the dot is on and the events drawn on
     /// it, for its `data-rv-*` attributes (`rv_attrs`).
@@ -122,6 +126,14 @@ struct ColumnMarks {
 }
 
 impl DotLayer {
+    fn note_incoming_arrow(&mut self, hash: u64, x: i64, y: i64) {
+        if !self.lanes.recording && !self.lanes.probing {
+            if let Some(&i) = self.at.get(&(hash, x, y)) {
+                self.dots[i].incoming_arrow = true;
+            }
+        }
+    }
+
     fn branch_stretches(&self) -> impl Iterator<Item = Piece> + '_ {
         self.legs.iter().chain(&self.branch_cols).copied()
     }
@@ -145,7 +157,7 @@ impl DotLayer {
             dots.push(PendingDot {
                 hash, x, y, owner_key, is_member,
                 lines: Vec::new(), staged_drop_lines: Vec::new(), replacement_drop_lines: Vec::new(),
-                drop: false, event: false, call: false, never_initialized: false,
+                drop: false, event: false, call: false, incoming_arrow: false, never_initialized: false,
                 var: column.name.clone(), row, events: Vec::new(), operation_ids: Vec::new(), projected_access: false, notes: Vec::new(),
             });
             dots.len() - 1
@@ -457,15 +469,13 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
         let data = EventDotData { hash: dot.hash, dot_x: cx, dot_y: cy, title };
         return registry.render("dot_template", &WithRv { data: &data, rv }).unwrap();
     }
-    // An event dot with a call icon on it: one hover target for both.
-    // The `f` glyph covers the dot, so a drop on this dot can't use the
-    // usual white triangle inside it (it would be hidden). Draw the drop
-    // mark just below the dot instead, in the column's colour: a
-    // downward triangle where the column ends.
+    // The event and call share one hover target. Leave the centre clear
+    // for the incoming arrow's dot and for the drop notch.
+    let icon_y = if dot.incoming_arrow || dot.drop { cy - 14 } else { cy };
     let triangle = if dot.drop {
         format!(
-            "            <polygon class=\"drop-mark\" data-hash=\"{}\" points=\"{},{} {},{} {},{}\"/>\n",
-            dot.hash, cx - 4, cy + 12, cx + 4, cy + 12, cx, cy + 17,
+            "            <polygon points=\"{},{} {},{} {},{}\" style=\"fill: var(--rv-drop-notch); stroke: none; pointer-events: none;\"/>\n",
+            cx - 3, cy - 1, cx + 3, cy - 1, cx, cy + 3,
         )
     } else {
         String::new()
@@ -474,7 +484,7 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
         "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
          \x20           <circle cx=\"{cx}\" cy=\"{cy}\" r=\"5\" data-hash=\"{hash}\"/>\n\
          {triangle}\
-         \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{cy}\"/>\n\
+         \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{icon_y}\"/>\n\
          \x20       </g>\n",
         title = title, cx = cx, cy = cy, hash = dot.hash, triangle = triangle, rv = rv,
     )
@@ -572,6 +582,8 @@ struct ArrowData {
     names: (String, String),
     #[serde(skip)]
     columns: (Option<u64>, Option<u64>),
+    #[serde(skip)]
+    column_hops: bool,
     /// An arrow from a column to itself (a literal's or static's borrow
     /// ending, drawn beside the column) drawn on the dot's right instead
     /// of its left (`ArrowLanes::self_right`).
@@ -707,7 +719,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     // their positions.
     let mut dots = render_dots_string(visualization_data, &resource_owners_layout); // dot events
     let mut marks = ColumnMarks::default();
-    render_timelines(&mut output, visualization_data, &resource_owners_layout, &registry, &dots, &mut marks); // vertical bars
+    render_timelines(&mut output, visualization_data, &resource_owners_layout, &registry, &mut dots, &mut marks); // vertical bars
     render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry); // headers
     dots.bars = marks.bars;
     dots.legs = marks.legs;
@@ -717,8 +729,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     render_arrows_string_external_events_version(&mut output, visualization_data, &resource_owners_layout, &mut dots, &registry); // arrows
     let width = render_argument_results(&mut output, visualization_data, &mut dots, &registry, width);
     // A join or scope-end mark can sit below the last code baseline.
-    // Include the whole glyph, including the drop marker on call dots.
-    let dot_bottom = dots.dots.iter().map(|d| d.y + if d.call && d.drop { 17 } else { 5 }).max().unwrap_or(0);
+    let dot_bottom = dots.dots.iter().map(|d| d.y + 5).max().unwrap_or(0);
     let segment_bottom = dots.legs.iter().chain(&dots.cols).chain(&dots.brackets)
         .map(|&(a, b)| a.1.max(b.1) + BRANCH_HALF_W)
         .chain(dots.bars.iter().map(|&(_, y)| y + STOP_BAR_HOVER_HALF_H))
@@ -726,7 +737,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     let min_height = dot_bottom.max(segment_bottom.max(dots.lanes.painted_bottom).ceil() as i64) as i32;
     // Written last: a call icon (`f`) added by the arrow pass shares
     // the dot of the borrow it makes.
-    dots.add_approx_notes(&visualization_data.approx_notes, &visualization_data.row_lines);
+    dots.add_approx_notes(&visualization_data.approx_notes, &visualization_data.panel_lines);
     dots.flush(&mut output, &registry);
     render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry); // struct box
 
@@ -1403,7 +1414,12 @@ fn render_branch_dots(
         } else if entry_maybe_init {
             format!("The borrow checker can't prove that {} holds a value at this branch decision.", is.real_name())
         } else if entry.is_some_and(|cell| cell.init == crate::facts::table::Init::Unassigned) {
-            hover_messages::state_uninitialized(&is.real_name())
+            let unassigned = hover_messages::state_uninitialized(&is.real_name());
+            if rap.is_ref() && split_drawn {
+                format!("{}. {unassigned}", event.print_message_with_name(&mut is.real_name()))
+            } else {
+                unassigned
+            }
         } else if moved_at_event && split_has_line {
             // The entry state still draws a dashed fork, for example
             // after a block that may have left the binding unassigned.
@@ -1450,24 +1466,7 @@ fn render_branch_dots(
         let mut leftover: Vec<(String, &'static str)> = Vec::new();
         for (arm, branch) in branch_history.iter().enumerate() {
             dots.set_carry(*hash, arm_carry.clone());
-            // Whether the value is still owned when it goes out
-            // of scope inside the branch: only at a `return`
-            // (#363), where it's dropped if so.
-            // The last state it goes out of scope from, not the one
-            // before the first gap: a conditional nested in the branch
-            // leaves an out-of-scope gap of its own, between its split
-            // and its join, and a move before it would read as "nothing
-            // to drop" although the nested branches all gave the
-            // variable a new value (#1135, #1194).
-            let hold = (1..branch.states.len()).rev()
-                .find(|&i| matches!(branch.states[i].2, State::OutOfScope)
-                    && !matches!(branch.states[i - 1].2, State::OutOfScope))
-                // (`Uninit`: may hold no value, #244.)
-                .map_or(false, |i| matches!(
-                    branch.states[i - 1].2,
-                    State::FullPrivilege { s: LineState::Full | LineState::Gray } | State::PartialPrivilege { .. }
-                ));
-            render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, hold, dots, held_at_event);
+            render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, held_at_event);
             if branch.diverges && branch_history.iter().all(|b| b.diverges) {
                 // The end dot occupies the stop marker on this column.
                 let stop = ty.get_start_end(arm).1;
@@ -1673,7 +1672,18 @@ fn render_branch_dots(
             mixed.may_hold_value && !is_branch_temp_col(rap)));
         // The irrefutable-pattern join already explains which arm ran.
         let runtime_assigned = join.map(|j| &j.cell).filter(|c| c.always_assigned && !branch_history.iter().any(|b| b.imaginary.is_some()));
-        let title = if let Some(j) = join.filter(|j| j.checked_only
+        let title = if let Some(cell) = join.filter(|j| !j.change.staged_result && !j.checked_only)
+            .map(|j| &j.cell)
+            .filter(|c| shared_field_parent_move(rap, c))
+        {
+            let state = hover_messages::shared_field_parent_move(rap.name(), cell.reference_moved_with.as_deref().unwrap(), cell.init == Init::Maybe);
+            let mut title = format!("{state} It has to be initialized again before it can be used.");
+            if borrow_ended_in_every_arm {
+                title.push(' ');
+                title.push_str(&hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name()));
+            }
+            Some(title)
+        } else if let Some(j) = join.filter(|j| j.checked_only
             && (j.cell.init == Init::Maybe || j.change.wrote || j.change.moved || field_initialized))
         {
             let name = styled_name_html(rap.name());
@@ -1724,25 +1734,30 @@ fn render_branch_dots(
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
-        } else if borrow_ended_in_every_arm && branch_history.iter().any(|arm| arm.e_data.iter().any(|(_, e)|
-            layout.generation_ends.contains(&e.get_id()) && layout.fork_copy_stops.contains(&e.get_id())))
-        {
-            // The arms finish different generations. Their ends describe
-            // those references individually while the join marks the merge.
-            Some(hover_messages::event_dot_branch_merge_conditional_ends())
         } else if borrow_ended_in_every_arm {
-            let mut title = hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name());
-            if rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
+            let generation_lenders: BTreeSet<_> = branch_history.iter().flat_map(|arm| &arm.e_data)
+                .filter(|(_, e)| layout.fork_copy_stops.contains_key(&e.get_id()))
+                .filter_map(|(_, e)| layout.generation_ends.get(&e.get_id())).collect();
+            // An arm can finish the shared borrow through a different holder.
+            let mut title = if generation_lenders.len() == 1 {
+                let (_, lender) = generation_lenders.first().unwrap();
+                format!("The shared borrow of {} has ended on every path above", styled_name_html(lender))
+            } else if !generation_lenders.is_empty() {
+                "The shared borrow has ended on every path above".to_owned()
+            } else {
+                hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name())
+            };
+            let unchanged_after_handoff = join.is_some_and(|j| j.shared_ref_unchanged.is_some())
+                && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
+                    visualization_data.row_layout.holder_handoff_titles.contains_key(&e.get_id())));
+            let unchanged_at_fork = rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
-                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())))
-            {
+                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())));
+            if unchanged_at_fork || unchanged_after_handoff {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
             }
-            if join.is_some_and(|j| j.shared_ref_unchanged.is_some())
-                && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
-                    visualization_data.row_layout.holder_handoff_titles.contains_key(&e.get_id())))
-            {
+            if unchanged_after_handoff {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
@@ -1775,7 +1790,7 @@ fn render_branch_dots(
             let full = visualization_data.timelines.get(hash).map_or(history, |t| &t.history);
             Some(if is_branch_temp_col(rap) {
                 // A temporary a `let` extends through a branch (#1397).
-                hover_messages::event_dot_branch_merge_temp_made(&is.real_name(), made_on_line(full, &visualization_data.row_lines))
+                hover_messages::event_dot_branch_merge_temp_made(&is.real_name(), made_on_line(full, &visualization_data.panel_lines))
             } else if reassigned == Some(true) {
                 hover_messages::event_dot_branch_merge_maybe_init_then_reassigned(&is.real_name(), false, moved)
             } else if reassigned == Some(false) {
@@ -1850,6 +1865,11 @@ fn render_branch_dots(
                 (join.is_some_and(|j| j.change.test_moved)
                     || chain_condition_moved_here(branch_history)).then_some(branch_keyword)
             };
+            let drop_glue = if rap.drops_nothing() {
+                binding_drop_glue(visualization_data, rap).map_or(DropGlue::None, |drop| drop.glue)
+            } else {
+                DropGlue::Known
+            };
             Some(if rap.is_split_scrutinee_temporary() {
                 // A scrutinee temporary an arm's pattern moved (part of)
                 // its value out of (#1386): its drop, on this dot or
@@ -1869,7 +1889,7 @@ fn render_branch_dots(
                 && join.is_some_and(|j| j.cell.init == Init::Partly && j.cell.unnamed_maybe)
             {
                 hover_messages::event_dot_branch_merge_move(
-                    &is.real_name(), rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), by_cond, join_cell,
+                    &is.real_name(), drop_glue, rap.is_mut(), &rap.drop_note(), by_cond, join_cell,
                 )
             } else if let Some(kw) = by_cond.filter(|_| chain_condition_assigned_here(branch_history)) {
                 // It may have been given a new value when it held none
@@ -1915,7 +1935,7 @@ fn render_branch_dots(
                 // drop on the others, nor does a ManuallyDrop (#1147).
                 let move_cell = join_cell.filter(|cell| cell.mixed_init.is_none());
                 hover_messages::event_dot_branch_merge_move(
-                    &is.real_name(), rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), by_cond, move_cell,
+                    &is.real_name(), drop_glue, rap.is_mut(), &rap.drop_note(), by_cond, move_cell,
                 )
             })
         } else if rap.is_ref() && !all_moved && branch_history.iter().filter(|b| !b.diverges).any(|b| {
@@ -2072,17 +2092,20 @@ fn scope_end_message(
     index: usize,
     event: &Event,
     line_number: &usize,
-    resource_hold: bool,
     mut name: String,
     visualization_data: &VisualizationData,
 ) -> (String, bool) {
-        use crate::facts::ScopeDrop;
+        use crate::facts::{ScopeDrop, TempValue};
         let mut title;
-        let Event::OwnerGoOutOfScope { ro, id, .. } = event else { unreachable!() };
+        let Event::OwnerGoOutOfScope { ro, id, early, exit_site, .. } = event else { unreachable!() };
         // A static outlives the function (#690).
         if ro.is_static() {
             title = hover_messages::event_dot_static(&name);
             return (title, false);
+        }
+        if visualization_data.row_layout.future_parameters.contains(&ro.get_owner()) {
+            let scope = hover_messages::event_dot_owner_go_out_of_scope(&name);
+            return (scope + ". Its value was moved into the returned future.", false);
         }
         let in_branch = !std::ptr::eq(&visualization_data.timelines[hash].history, history);
         // The events on the path to an exit's drop in a branch, from the
@@ -2096,26 +2119,62 @@ fn scope_end_message(
         let is_plain = ro.is_plain_value()
             || never_drops;
         let end = visualization_data.row_layout.scope_ends.get(id);
-        let effect = end.map(|end| end.effect);
+        let drop_glue = binding_drop_glue(visualization_data, ro);
+        let temp = visualization_data.row_layout.temp_scope_ends.get(id).copied();
+        let argument = early.is_none().then(|| visualization_data.row_layout.parameter_drops.get(hash)).flatten();
+        let argument_effect = argument.and_then(|drops|
+            drops.get(&exit_site.map(|span| span.source_callsite().with_parent(None))).copied());
+        let effect = end.map(|end| end.effect).or(argument_effect).or_else(|| Some(match temp? {
+            TempValue::Whole => ScopeDrop::Whole,
+            TempValue::Conditional => ScopeDrop::Conditional,
+            TempValue::Remaining => ScopeDrop::Remaining,
+            TempValue::Empty => ScopeDrop::Empty,
+        }));
+        if argument.is_some() && effect.is_none() {
+            return (hover_messages::event_dot_owner_go_out_of_scope(&name), false);
+        }
         if end.is_some_and(|end| end.empty_after_refinement) {
             let name = styled_name_html(&name);
             return (format!("{name} goes out of scope. If its value was moved out before this exit, there is nothing to drop here."), false);
         }
-        // For named places the destructor's own state decides the mark.
-        // Replay is still used for synthetic columns and special exit
-        // explanations that have no ordinary MIR storage boundary.
-        let resource_hold = end.map_or(resource_hold, |end| end.has_value && !end.payload_moved && !end.payload_maybe);
+        let resource_hold = end.map_or_else(|| effect == Some(ScopeDrop::Whole),
+            |end| end.has_value && !end.payload_moved && !end.payload_maybe);
         let can_be_conditional = effect.is_none_or(|h| h == ScopeDrop::Conditional);
         if effect == Some(ScopeDrop::ExitStorage) {
             return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
         }
+        if let Some(end) = end.filter(|end| end.effect.runs()
+            && drop_glue.is_some_and(|drop| drop.glue == DropGlue::Conditional)
+            && (!visualization_data.row_layout.opaque_callable_columns.contains(hash)
+                || end.effect != ScopeDrop::Whole))
+        {
+            let mut title = end.partial.as_ref().map_or_else(
+                || hover_messages::event_dot_owner_go_out_of_scope(&name),
+                |split| hover_messages::event_dot_partial_scope_drop(&name, split, true, false),
+            );
+            let drop = match end.effect {
+                ScopeDrop::Whole => "Rust drops its value if its concrete type needs drop.",
+                ScopeDrop::Remaining => "Any remaining initialized parts are dropped if their concrete types need drop.",
+                _ => "Rust drops the value here only if the binding still holds it and its concrete type needs drop.",
+            };
+            if !title.ends_with('.') { title.push('.'); }
+            title.push(' ');
+            title.push_str(drop);
+            return (title, true);
+        }
         if effect == Some(ScopeDrop::ByPath) {
+            if ro.holds_value() {
+                return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
+            }
             return (event.print_message_with_name(&mut name) + ". On paths that still hold a resource, it is dropped.", true);
         }
         let is_closure = ro.is_closure();
         let is_box = matches!(ro, ResourceAccessPoint::Struct(Struct { is_box: true, .. }));
         let partial = end.and_then(|end| end.partial.as_ref());
-        if end.is_some_and(|end| end.effect == ScopeDrop::Storage && end.has_value) && !ro.drops_nothing() && !ro.is_closure() {
+        let storage_without_drop = end.is_some_and(|end| end.effect == ScopeDrop::Storage && end.has_value);
+        let explain_storage = drop_glue.is_some_and(|drop| drop.glue == DropGlue::None
+            && (drop.explain_no_drop_glue || !ro.drops_nothing()));
+        if storage_without_drop && explain_storage && !ro.is_closure() {
             return (hover_messages::event_dot_owner_go_out_of_scope(&name) + ". This value needs no drop glue.", false);
         }
         if let Some(parts) = end.and_then(|end| end.array.as_ref()) {
@@ -2178,8 +2237,11 @@ fn scope_end_message(
             // after an `FnOnce` call used it up or it was moved
             // away (`let g = f;`); then there's nothing left to
             // drop (#271).
-            let move_count = closure_move_capture_count(visualization_data, *hash);
-            if move_count > 0 && end.is_some_and(|e| e.effect == ScopeDrop::Storage && e.has_value) {
+            let captures = closure_captures(visualization_data, *hash);
+            let move_count = captures.resources;
+            if captures.explain_no_drop_glue && storage_without_drop
+                && drop_glue.is_some_and(|drop| drop.glue == DropGlue::None)
+            {
                 return (event.print_message_with_name(&mut name) + ". Its captures need no drop glue.", false);
             }
             let maybe_moved = move_count > 0 && effect.map_or_else(|| !resource_hold && maybe_moved_at_end(history), |h| h == ScopeDrop::Conditional);
@@ -2224,12 +2286,20 @@ fn scope_end_message(
                 hover_messages::event_dot_manually_drop_go_out_of_scope(&name)
             };
         } else if is_plain {
-            // Never a resource: going out of scope drops
-            // nothing, whether or not it was moved earlier.
+            // Account for known cleanup only. An empty place can
+            // explicitly say that nothing is dropped here.
             title = match partial {
                 Some(split) =>
                     hover_messages::event_dot_partial_scope_drop(&name, split, true, false),
-                _ => event.print_message_with_name(&mut name),
+                _ => {
+                    let mut title = event.print_message_with_name(&mut name);
+                    if ro.is_plain_value() && end.is_some_and(|end|
+                        !end.has_value && (end.effect == ScopeDrop::Empty || ro.is_union()))
+                    {
+                        title.push_str(&hover_messages::event_dot_no_resource_dropped_suffix());
+                    }
+                    title
+                }
             };
         } else if history.iter().any(|(l, e)| l == line_number && matches!(e, Event::Move { break_out: true, .. }))
             // Or only a field of it (`break l.name`, #1280), when nothing
@@ -2249,33 +2319,32 @@ fn scope_end_message(
             // way, which drops it. (The move's arrow may have a row of
             // its own, next to this one.)
             let block = broken_out_of_block(visualization_data, *hash);
-            let other: Vec<(usize, Event)> = history.iter()
-                .filter(|(l, e)| match (&block, e) {
-                    (Some(_), Event::Move { break_out: true, .. } | Event::OwnerGoOutOfScope { .. }) => false,
-                    (Some(_), _) => true,
-                    _ => l < line_number || (l == line_number
-                        && !matches!(e, Event::Move { break_out: true, .. } | Event::OwnerGoOutOfScope { .. })),
-                })
-                .cloned().collect();
-            let held = other.iter().fold(false, |h, (_, e)| holds_value_after(h, e));
-            if maybe_moved_at_end(&other) {
+            let drop_on_continuation = if block.as_ref().is_some_and(|(alt, _)| alt.end == AltEnd::BlockTail) {
+                visualization_data.row_layout.block_tail_bypass_drops.get(id).copied()
+            } else {
+                effect
+            };
+            if drop_on_continuation == Some(ScopeDrop::Conditional) {
                 return (match &block {
                         Some((alt, _)) => hover_messages::event_dot_block_break_out_go_out_of_scope_maybe_moved(&name, &ro.drop_note(), alt),
                         None => hover_messages::event_dot_break_out_go_out_of_scope_maybe_moved(&name, &ro.drop_note()),
                     }, true);
             }
-            if !held {
+            if drop_on_continuation == Some(ScopeDrop::Empty) && end.is_some_and(|end| end.moved) {
                 title = match &block {
                     Some(_) => hover_messages::event_dot_block_break_out_go_out_of_scope_moved(&name),
                     None => hover_messages::event_dot_break_out_go_out_of_scope_moved(&name),
                 };
                 return (title, false);
             }
-            return (match &block {
+            if drop_on_continuation.is_some_and(ScopeDrop::runs) {
+                return (match &block {
                     Some((alt, Some(part))) => hover_messages::event_dot_block_break_out_part_go_out_of_scope(&name, alt, part),
                     Some((alt, None)) => hover_messages::event_dot_block_break_out_go_out_of_scope(&name, alt),
                     None => hover_messages::event_dot_break_out_go_out_of_scope(&name),
                 }, true);
+            }
+            return (event.print_message_with_name(&mut name), false);
         } else if effect.is_none_or(|h| h == ScopeDrop::Empty) && !ro.holds_value() && init_at_end(history) == Some(InitJoin::AllMoved) {
             // Every branch that assigned it moved it (#244).
             title = hover_messages::event_dot_go_out_of_scope_init_all_moved(&name);
@@ -2304,7 +2373,7 @@ fn scope_end_message(
             // started (#1036).
             return (if is_branch_temp_col(ro) {
                     // A temporary a `let` extends through a branch (#1397).
-                    hover_messages::event_dot_go_out_of_scope_temp_made(&name, made_on_line(history, &visualization_data.row_lines), visualization_data.row_layout.temp_drop_flags.contains(id))
+                    hover_messages::event_dot_go_out_of_scope_temp_made(&name, made_on_line(history, &visualization_data.panel_lines), visualization_data.row_layout.temp_drop_flags.contains(id))
                 } else if end.is_some_and(|e| e.moved && e.unassigned) || init_by_maybe_held(exit_path.as_deref().unwrap_or(history)) {
                     hover_messages::event_dot_go_out_of_scope_maybe_kept(&name, &ro.drop_note())
                 } else {
@@ -2354,7 +2423,9 @@ fn scope_end_message(
                 hover_messages::event_dot_go_out_of_scope_box_plain_contents_maybe_moved(&name)
             } else if ro.box_contents_moved() {
                 hover_messages::event_dot_box_paths_go_out_of_scope(&name)
-            } else if end.is_some_and(|end| end.unassigned || !maybe_moved_at_end(exit_path.as_deref().unwrap_or(history))) || maybe_moved_by_kept_round(history.iter()) {
+            } else if end.is_some_and(|end| end.unassigned || !maybe_moved_at_end(exit_path.as_deref().unwrap_or(history)))
+                || maybe_moved_by_kept_round(exit_path.as_deref().unwrap_or(history).iter())
+            {
                 // After a loop that moves it on some time rounds only
                 // (#1019).
                 hover_messages::event_dot_go_out_of_scope_maybe_kept(&name, &ro.drop_note())
@@ -2374,8 +2445,11 @@ fn scope_end_message(
             // fields still holding a value are dropped,
             // and those moved on some paths only maybe
             // (#395).
-            let title = hover_messages::event_dot_partial_scope_drop(&name, split, false, is_box);
-            return (title, split.drops_resource);
+            let emptied_box = !split.incomplete && !split.moved.is_empty()
+                && split.dropped.is_empty() && split.conditional.is_empty()
+                && end.is_some_and(|e| e.effect.runs() && e.box_contents_need_drop.is_some());
+            let title = hover_messages::event_dot_partial_scope_drop(&name, split, false, is_box || emptied_box);
+            return (title, split.drops_resource || emptied_box);
         } else if effect == Some(ScopeDrop::Remaining) {
             return (event.print_message_with_name(&mut name)
                 + ". Any remaining initialized parts that need dropping are dropped.", true);
@@ -2396,6 +2470,9 @@ fn scope_end_message(
                         &hover_messages::event_dot_go_out_of_scope_moved_through_conditional(&name)),
                     Some(ScopeMove::Branches { some_diverge }) => title.push_str(
                         &hover_messages::event_dot_go_out_of_scope_all_moved_suffix(&name, some_diverge)),
+                    // A synthetic member can end on the enclosing value's
+                    // drop edge with no separate drop fact of its own.
+                    None if ro.is_member() && !matches!(effect, Some(ScopeDrop::Empty | ScopeDrop::Storage)) => {}
                     None => title.push_str(&hover_messages::event_dot_no_resource_dropped_suffix()),
                 }
             }
@@ -2424,13 +2501,19 @@ fn scope_end_message(
             let title = if ro.is_temporary() {
                 // A `let`-extended temporary (#400): say why
                 // it lives, and so drops, only here.
-                hover_messages::event_dot_temporary_go_out_of_scope(&name)
+                if exit_site.is_some() && temp == Some(TempValue::Whole) {
+                    format!("{} goes out of scope on this exit. The let binding extended its lifetime past the end of its statement. It is dropped here.",
+                        styled_name_html(&name))
+                } else {
+                    hover_messages::event_dot_temporary_go_out_of_scope(&name)
+                }
             } else {
                 let mut title = event.print_message_with_name(&mut name);
+                let with_temporary = ro.is_member() && temp == Some(TempValue::Whole) && exit_site.is_some();
                 if ro.holds_borrow() && !holder_never_borrows(visualization_data, ro) {
-                    title.push_str(&hover_messages::event_dot_holder_drop_suffix());
+                    title.push_str(&hover_messages::event_dot_holder_drop_suffix(with_temporary));
                 } else {
-                    title.push_str(&hover_messages::event_dot_resource_dropped_suffix(&ro.drop_note()));
+                    title.push_str(&hover_messages::event_dot_resource_dropped_suffix(&ro.drop_note(), with_temporary));
                 }
                 title
             };
@@ -2439,26 +2522,24 @@ fn scope_end_message(
     (title, false)
 }
 
-/// At the `}` of a `loop` nothing breaks out of (#1057): whether the
-/// column holds a resource that is dropped where it leaves the loop
-/// (`Some(true)`), or is a reference or a value with nothing to drop
-/// (`Some(false)`). `None` when an owner may not hold its resource there
-/// (moved before the loop, on some paths, or in part): nothing is drawn,
-/// as after a conditional whose every branch leaves (#515, #1043).
-fn loop_runs_on_owns(line_number: &usize, hash: &u64, history: &[(usize, Event)], resource_hold: bool, visualization_data: &VisualizationData) -> Option<bool> {
-    let ro = &visualization_data.timelines[hash].resource_access_point;
+/// Whether the depicted boundary still has a whole resource that needs drop.
+fn resource_at_terminal_boundary(ro: &ResourceAccessPoint, event: &Event, vd: &VisualizationData) -> Option<bool> {
     if ro.is_ref() || ro.never_drops() || ro.is_plain_value() || ro.is_union() || ro.is_manually_drop()
-        || (ro.is_closure() && closure_move_capture_count(visualization_data, *hash) == 0)
+        || (ro.is_closure() && closure_captures(vd, *ro.hash()).resources == 0)
     {
         return Some(false);
     }
-    let partial = matches!(ro, ResourceAccessPoint::Struct(_)) && (|| {
-        let function = *visualization_data.fn_source_lines.get(hash)?;
-        let row = rv_attrs::line_of(*line_number, &visualization_data.row_lines)?;
-        visualization_data.state_table.incoming_cell(function, ro.name(), row)
-    })().is_none_or(|cell| cell.init != crate::facts::table::Init::Own
-        || cell.parts.as_ref().is_some_and(|parts| !parts.moved.is_empty() || !parts.maybe.is_empty()));
-    let whole = resource_hold && !maybe_moved_at_end(history) && !partial;
+    let id = event.get_id();
+    let whole = if matches!(event, Event::OwnerGoOutOfScope { early: Some(EarlyReturns { runs_on: Some(_), .. }), .. }) {
+        vd.row_layout.loop_scope_owns.contains(&id)
+    } else {
+        let point = *vd.row_layout.terminal_scope_points.get(&id)?;
+        let function = *vd.fn_source_lines.get(ro.hash())?;
+        let cell = vd.state_table.segment_point_cell(function, ro.name(), point)?;
+        ro.owner_local().is_some_and(|local| cell.local == Some(local))
+            && cell.init == Init::Own && !cell.unnamed_maybe
+            && cell.parts.as_ref().is_none_or(|p| p.moved.is_empty() && p.maybe.is_empty())
+    };
     whole.then_some(true)
 }
 
@@ -2481,7 +2562,7 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
         .take_while(|(j, (r, _))| r == row && event_dot_y(history, *j) == here)
         .map(|(j, (_, e))| (j, e));
     if on_dot.clone().next().is_some_and(|(_, e)| layout.restored.contains(&(e.get_id(), event.get_id()))) {
-        return Some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_copy() }));
+        return Some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_value() }));
     }
     let (receipt, acquired) = on_dot.find(|(_, e)| matches!(e, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::Move { .. }
         | Event::StaticBorrow { .. } | Event::MutableBorrow { .. } | Event::Copy { is: ResourceTy::Value(_), .. }
@@ -2492,11 +2573,15 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
             | Event::Copy { .. } | Event::Acquire { .. }) {
         return None;
     }
-    if let Some((&function, local)) = vd.fn_source_lines.get(rap.hash()).zip(rap.ref_local()) {
+    let projected = layout.projected_reference_ends.get(&event.get_id()).copied();
+    let local = rap.ref_local().or_else(|| projected.map(|(local, _)| local));
+    if let Some((&function, local)) = vd.fn_source_lines.get(rap.hash()).zip(local) {
         let table = &vd.state_table;
-        let before_end = layout.segment_points.get(&event.get_id()).map(|point| match *point {
-            SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } =>
-                SegmentPoint::Before(at),
+        let before_end = projected.map(|(_, point)| point).or_else(|| {
+            layout.segment_points.get(&event.get_id()).map(|point| match *point {
+                SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } =>
+                    SegmentPoint::Before(at),
+            })
         });
         let ids = table.end_loans.get(&event.get_id());
         let cell_at = |point| table.segment_point_cell(function, rap.name(), point)
@@ -2530,7 +2615,7 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
         }
     }
     // Some projected marks still lack a matching compiler boundary.
-    readable.then_some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_copy() }))
+    readable.then_some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_value() }))
 }
 
 /// Introduce the closure capture first, then explain that the previous
@@ -2550,7 +2635,6 @@ fn render_dot(
     history: &Vec<(usize, Event)>,
     timeline_data: &TimelineColumnData,
     visualization_data: &VisualizationData,
-    resource_hold: bool,
     dots: &mut DotLayer,
     held_before: bool,
 ) {
@@ -2559,13 +2643,6 @@ fn render_dot(
     // holds one is an assignment (`n += 1`, `p.x = 5`), not an
     // initialization (#178).
     let mut held = held_before;
-    // Same-named variables of sibling blocks share a column and each
-    // goes out of scope at its own `}` (#589): whether one still holds
-    // its resource there is whether it still holds a value just before
-    // that event (a `drop(s)` in the first block is not undone by the
-    // second block's own `s`), not the column's penultimate state.
-    let scope_ends = history.iter().filter(|(_, e)| matches!(e, Event::OwnerGoOutOfScope { .. })).count();
-    let resource_hold_of_column = resource_hold;
     // Whether the column's value was moved away earlier in `history`
     // (and nothing was put back): a conditional after that finds it
     // empty, so no line runs into or out of its split (#694).
@@ -2581,11 +2658,6 @@ fn render_dot(
         BTreeMap::new()
     };
     for (i, (line_number, event)) in history.iter().enumerate() {
-        let resource_hold = if scope_ends > 1 && matches!(event, Event::OwnerGoOutOfScope { .. }) {
-            held
-        } else {
-            resource_hold_of_column
-        };
         let moved_at_event = moved_out;
         let mut held_at_event = held;
         if let Event::Acquire { break_alt: Some(_), .. } | Event::Copy { break_alt: Some(_), .. } = event {
@@ -2597,7 +2669,15 @@ fn render_dot(
                 _ => before_breaks = Some((*line_number, held)),
             }
         }
-        let event_y = event_dot_y(history, i);
+        let call_release = visualization_data.row_layout.call_release_rows.get(&event.get_id());
+        let release_row = if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
+            call_release.and_then(|release| {
+                visualization_data.row_lines.iter().position(|line| *line == Some(release.source))
+            })
+        } else {
+            None
+        };
+        let event_y = release_row.map(get_y_axis_pos).unwrap_or_else(|| event_dot_y(history, i));
         held = holds_value_after(held, event);
         moved_out = match event {
             e if e.is_box_payload_move() => moved_out && !held,
@@ -2654,7 +2734,7 @@ fn render_dot(
                 // at a `return` is in it (#482): the variable itself
                 // takes no part, so no split or join dot.
                 for branch in branch_history.iter() {
-                    render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, false, dots, false);
+                    render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, false);
                 }
                 continue;
             }
@@ -2693,6 +2773,22 @@ fn render_dot(
             if matches!(event, Event::OwnerGoOutOfScope { .. } | Event::RefGoOutOfScope { .. })
                 && visualization_data.row_layout.terminal_calls.contains(&event.get_id()) {
                 data.title = format!("The timeline for {} ends here because this call never returns.", hover_messages::styled_name_html(&name));
+                if let Some(&(conditional, cleanup)) = visualization_data.row_layout.terminal_temp_scopes.get(&event.get_id()) {
+                    data.title.push_str(if conditional {
+                        " On paths that create the temporary, its let binding keeps it alive past the end of its statement."
+                    } else {
+                        " The let binding extends the temporary's lifetime, so it was kept alive past the end of its statement."
+                    });
+                    if let Some(cleanup) = cleanup {
+                        use crate::facts::TempValue;
+                        data.title.push_str(match cleanup {
+                            TempValue::Whole => " If the call unwinds, the temporary is dropped during cleanup.",
+                            TempValue::Conditional => " If the call unwinds, the temporary is dropped during cleanup on paths where it still holds a value.",
+                            TempValue::Remaining => " If the call unwinds, the temporary's remaining initialized parts that need dropping are dropped during cleanup.",
+                            TempValue::Empty => unreachable!(),
+                        });
+                    }
+                }
                 append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
                 continue;
             }
@@ -2700,7 +2796,7 @@ fn render_dot(
                 Event::OwnerGoOutOfScope { early: Some(EarlyReturns { process_exit: Some(exit), .. }), .. } => {
                     // At a `process::exit`: the process ends, no
                     // destructor runs (#1172). A plain dot.
-                    let owns = loop_runs_on_owns(line_number, hash, history, resource_hold, visualization_data);
+                    let owns = resource_at_terminal_boundary(rap, event, visualization_data);
                     data.title = hover_messages::event_dot_process_exit(&name, owns, exit);
                     append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
                     continue;
@@ -2710,18 +2806,20 @@ fn render_dot(
                     // At the `}` of a `loop` nothing breaks out of: still
                     // alive while the loop keeps running (#1057). A plain
                     // dot: nothing is dropped here.
-                    if let Some(owns) = loop_runs_on_owns(line_number, hash, history, resource_hold, visualization_data) {
+                    if let Some(owns) = resource_at_terminal_boundary(rap, event, visualization_data) {
                         data.title = hover_messages::event_dot_loop_runs_on(&name, owns, on.exits, on.moved);
                         append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
                     }
                     continue;
                 }
                 Event::OwnerGoOutOfScope { early, .. } => {
-                let (mut title, dropped) = scope_end_message(hash, history, i, event, line_number, resource_hold, name, visualization_data);
+                let (mut title, dropped) = scope_end_message(hash, history, i, event, line_number, name, visualization_data);
                 let scope = visualization_data.row_layout.scope_ends.get(&event.get_id());
                 if scope.is_some_and(|end| end.flag) && !title.contains("drop flag") {
-                    title.push_str(" Rust tracks this with a runtime drop flag.");
+                    if !title.ends_with('.') { title.push('.'); }
+                    title.push_str(hover_messages::runtime_drop_flag());
                 } else if scope.is_some_and(|end| end.flag_on_some_paths) {
+                    if !title.ends_with('.') { title.push('.'); }
                     title.push_str(" On some paths Rust tracks this with a runtime drop flag.");
                 }
                 if dropped {
@@ -2814,8 +2912,10 @@ fn render_dot(
                         hover_messages::event_dot_staged_drop_if_try_returns(&name, &note, drop.unwrap_or(&crate::facts::StagedDrop::Value))
                     } else if matches!(event, Event::OwnerDropAtReassign { maybe_init: Some(InitBy::IfInitialized), .. }) {
                         hover_messages::event_dot_owner_drop_at_reassign_if_initialized(&name, &note)
+                    } else if let Event::OwnerDropAtReassign { conditional_type: true, parts: None, maybe_init, maybe_moved, .. } = event {
+                        hover_messages::event_dot_replace_if_needed(&name, *maybe_moved || maybe_init.is_some())
                     } else if matches!(event, Event::OwnerDropAtReassign { payload: true, parts: None, maybe_moved: false, maybe_init: None, contents_gone: false, .. }) {
-                        hover_messages::event_dot_replace_at_place(&name)
+                        hover_messages::event_dot_replace_at_place(&name, false)
                     } else if box_paths {
                         // A Box whose contents were moved out, given a
                         // new Box or moved away on some paths only
@@ -3172,6 +3272,8 @@ fn render_dot(
                         data.title = title;
                     } else if let Some(title) = deep_lend_title(event, visualization_data) {
                         data.title = title;
+                    } else if let Some(title) = variant_payload_release_title(event, visualization_data, hash) {
+                        data.title = title;
                     } else {
                         let may_be_none = matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                             && option_ref_copy(visualization_data, hash, &name, Some(*line_number)).is_some()
@@ -3276,7 +3378,7 @@ fn render_dot(
                     let adverb = if mutable { "mutably" } else { "immutably" };
                     let holds_value = match is {
                         ResourceTy::Value(rap) => holder_holds_value(visualization_data, rap),
-                        _ => crate::svg_generator::data::holds_copy_value(is),
+                        _ => crate::svg_generator::data::borrowed_place_holds_value(is),
                     };
                     let noun = if holds_value { "value" } else { "resource" };
                     data.title = format!("{holder} holds a {noun} that {adverb} borrows {place} ({holder} isn't a reference itself)");
@@ -3361,6 +3463,16 @@ fn render_dot(
             | Event::MutableReacquire { from: ResourceTy::Value(callee), id, .. } = event
         {
             if callee.is_fn() {
+                use crate::event_order::FieldCallReturn;
+                match layout.field_call_returns.get(id) {
+                    Some(FieldCallReturn::Restricted) => {
+                        let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
+                        let callee = styled_name_html(callee.name());
+                        data.title = format!("{callee}'s shared borrow of {lender} ends. This borrow no longer restricts access to {lender}. Another borrow of {lender} is still live, so access to it is still restricted.");
+                    }
+                    Some(FieldCallReturn::Unknown) => data.title.clear(),
+                    _ => {}
+                }
                 if let Some(holder) = layout.shared_through_call.get(id) {
                     let name = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
                     let holder = styled_name_html(holder);
@@ -3505,6 +3617,12 @@ fn render_dot(
                 _ => {},
             }
         }
+        if let Event::MutableLend { is, to, .. } = event {
+            if call_release.is_some_and(|release| release.reserved) {
+                data.title = hover_messages::state_reserved(&is.name(), Some(&to.name()));
+                data.title.push_str(". When the call starts, it gets exclusive access through the mutable reference");
+            }
+        }
         let mut event_kind = rv_attrs::event_name(event);
         if matches!(event, Event::StaticLend { .. } | Event::MutableLend { .. }
             | Event::StaticBorrow { .. } | Event::MutableBorrow { .. }) {
@@ -3572,7 +3690,8 @@ fn render_dot(
         });
         // push to individual timelines
         let lend_id = match event {
-            Event::StaticLend { id, .. } | Event::MutableLend { id, .. } => Some(*id),
+            Event::StaticLend { id, .. } | Event::MutableLend { id, .. }
+            | Event::StaticDie { id, .. } => Some(*id),
             _ => None,
         };
         let borrower_title = visualization_data.row_layout.shadowed_borrow_lenders.get(&event.get_id()).and_then(|lender| {
@@ -3634,7 +3753,7 @@ fn render_dot(
             if matches!(is, ResourceTy::Deref(..) | ResourceTy::DerefField(..) | ResourceTy::Index(..))) {
             dots.entry(data.hash, data.dot_x, data.dot_y, *line_number, timeline_data).projected_access = true;
         }
-        append_dot(data, timeline_data, dots, lend_id, event_kind, *line_number);
+        append_dot(data, timeline_data, dots, lend_id, event_kind, release_row.unwrap_or(*line_number));
         if let Some((tip, true)) = access_tip {
             let tip = qualify(tip);
             let dot = dots.entry(*hash, timeline_data.x_val, event_y, *line_number, timeline_data);
@@ -3644,7 +3763,7 @@ fn render_dot(
         }
         if (stacked || layout.field_generations.contains_key(&event.get_id()))
             && matches!(event, Event::StaticBorrow { .. }) && rap.is_ref() && !rap.is_mutref() {
-            let tip = hover_messages::state_static_ref_full_privilege(rap.name(), rap.points_to_copy());
+            let tip = hover_messages::state_static_ref_full_privilege(rap.name(), rap.points_to_value());
             let dot = dots.entry(*hash, timeline_data.x_val, event_y, *line_number, timeline_data);
             if !dot.lines.iter().any(|(_, line)| *line == tip) {
                 dot.lines.push((None, tip));
@@ -3764,6 +3883,32 @@ fn field_lenders_dot_title(event: &Event, name: &String, vd: &VisualizationData)
     } else {
         hover_messages::event_dot_field_lenders_borrow(name, &f.lenders, mutable)
     })
+}
+
+/// The payload label already names the place whose borrow ended.
+fn variant_payload_release_title(event: &Event, vd: &VisualizationData, hash: &u64) -> Option<String> {
+    let (from, id, still_borrowed_by, mutable) = match event {
+        Event::StaticReacquire { from, is: ResourceTy::DerefField(..), id, still_borrowed_by, .. } =>
+            (from, id, still_borrowed_by, false),
+        Event::MutableReacquire { from, is: ResourceTy::DerefField(..), id, still_borrowed_by, .. } =>
+            (from, id, still_borrowed_by, true),
+        _ => return None,
+    };
+    let [loan] = vd.state_table.end_loans.get(id)?.as_slice() else { return None };
+    let function = *vd.fn_source_lines.get(hash)?;
+    let loan = vd.state_table.loan(function, *loan)?;
+    let place = &loan.reference_label.as_ref()?.text;
+    if still_borrowed_by.is_empty() {
+        let kind = hover_messages::loan_kind_word(loan)?;
+        let layout = &vd.row_layout;
+        if loan.runs && layout.named_loan_ends.get(id) == Some(&true) && !layout.uncertain_store_ends.contains(id) {
+            Some(format!("The {kind} borrow of {} ends here", styled_name_html(place)))
+        } else {
+            Some(hover_messages::conditional_loan_end(&from.name(), &styled_name_html(place), kind))
+        }
+    } else {
+        Some(hover_messages::event_dot_reacquire_still_borrowed(place, &from.name(), still_borrowed_by, mutable, false, true))
+    }
 }
 
 // A borrow's end on a line where the same reference's borrow of another
@@ -4046,6 +4191,7 @@ fn maybe_moved_by_kept_round<'a>(history: impl Iterator<Item = &'a (usize, Event
     for (_, e) in history {
         match e {
             Event::LoopExitMove { definite: false, at: MaybeMovedAt::LoopRound { kept: k } | MaybeMovedAt::Loop { kept: k, .. } } => kept = *k,
+            Event::LoopExitMove { at: MaybeMovedAt::LoopHead { refilled: true }, .. } => kept = true,
             // A conditional that assigns it in some branches only,
             // where it may have held nothing as it started (#1034):
             // the old value, the new one or nothing. (Also in a branch
@@ -4162,7 +4308,7 @@ fn branch_temp_maybe_made(vd: &VisualizationData, hash: &u64, history: &[(usize,
     }
     let path = history_path(&timeline.history, history, i)?;
     matches!(init_at_end(&path), Some(InitJoin::Maybe { .. }))
-        .then(|| made_on_line(&timeline.history, &vd.row_lines))
+        .then(|| made_on_line(&timeline.history, &vd.panel_lines))
 }
 
 // The source line a column first gets a value on, looking into the
@@ -4328,7 +4474,7 @@ fn chain_move_lasts(mut lasts: bool, events: &[(usize, Event)]) -> bool {
     for (_, e) in events {
         match e {
             Event::LoopExitMove { at: MaybeMovedAt::ChainFail { .. } | MaybeMovedAt::WhileCondFail { .. }
-                | MaybeMovedAt::Loop { nothing_above: true, .. } | MaybeMovedAt::LoopHead | MaybeMovedAt::LoopRound { .. }
+                | MaybeMovedAt::Loop { nothing_above: true, .. } | MaybeMovedAt::LoopHead { refilled: false } | MaybeMovedAt::LoopRound { .. }
                 | MaybeMovedAt::LabeledBlock { skipped: true, .. }, .. } => lasts = true,
             e if gives_new_value(e) => lasts = false,
             Event::Branch { branch_history, .. } => {
@@ -4500,7 +4646,8 @@ fn branch_join_message(
             return match is.extract_rap() {
                 // Says whether a later assignment lets it be used again.
                 Some(rap) => hover_messages::event_dot_branch_merge_move(
-                    var_name, rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), None, Some(&j.cell)),
+                    var_name, if rap.drops_nothing() { DropGlue::None } else { DropGlue::Known },
+                    rap.is_mut(), &rap.drop_note(), None, Some(&j.cell)),
                 None => hover_messages::state_maybe(var_name, j.cell.cause),
             },
         // The value of a conditional expression is sometimes staged in an
@@ -4821,7 +4968,7 @@ fn closure_reborrow_lend_title(event: &Event, visualization_data: &Visualization
         return None;
     }
     let r = is.extract_rap()?;
-    Some(hover_messages::event_dot_capture_reborrow_through_ref(r.name(), &to.name(), mutable, r.points_to_copy()))
+    Some(hover_messages::event_dot_capture_reborrow_through_ref(r.name(), &to.name(), mutable, r.points_to_value()))
 }
 
 // Lender-side dots of a method call whose receiver r is a reference to
@@ -4880,7 +5027,7 @@ fn kept_closure_lend_title(event: &Event, name: &String, visualization_data: &Vi
     let r = is.extract_rap()?;
     let holds_value = crate::svg_generator::data::lender_holds_value(is);
     if reborrow {
-        return Some(hover_messages::event_dot_lend_through_ref(r.name(), &to.name(), mutable, r.is_mutref(), r.points_to_copy()));
+        return Some(hover_messages::event_dot_lend_through_ref(r.name(), &to.name(), mutable, r.is_mutref(), r.points_to_value()));
     }
     if mutable {
         return Some(hover_messages::event_dot_mut_lend(name, &to.name(), holds_value));
@@ -4891,18 +5038,11 @@ fn kept_closure_lend_title(event: &Event, name: &String, visualization_data: &Vi
     Some(hover_messages::event_dot_static_lend(name, &to.name(), omit_read_only, holds_value))
 }
 
-// Count of upvars move-captured by the closure identified by
-// `closure_hash`. Zero ⇒ borrow-only or capture-less closure;
-// distinguishes the scope-end "captured resources are dropped"
-// message and the timeline state line ("owns N resources via
-// capture") from their borrow-only fallbacks.
-//
-// A closure moved into this one as a whole (`let h = g;`, #704) brings
-// what it owns along: h owns what g captured by move.
-fn closure_move_capture_count(
+// A closure moved to another binding keeps the fields it owns.
+fn closure_captures(
     visualization_data: &VisualizationData,
     closure_hash: u64,
-) -> usize {
+) -> ClosureCaptures {
     if let Some(count) = visualization_data.fn_source_lines.get(&closure_hash).and_then(|&f| {
         let rap = &visualization_data.timelines.get(&closure_hash)?.resource_access_point;
         visualization_data.state_table.closure_captures(f, rap.name())
@@ -4910,7 +5050,7 @@ fn closure_move_capture_count(
         return count;
     }
     if visualization_data.timelines.get(&closure_hash).is_some_and(|t| t.resource_access_point.drops_nothing()) {
-        return 0;
+        return ClosureCaptures::default();
     }
     let events = all_external_events(visualization_data);
     // A capture by move brings a resource along only if what is moved
@@ -4943,7 +5083,7 @@ fn closure_move_capture_count(
             })
             .sum()
     }
-    count(&events, &owns_resource, closure_hash, 0)
+    ClosureCaptures { resources: count(&events, &owns_resource, closure_hash, 0), ..ClosureCaptures::default() }
 }
 
 /// Every external event, also those inside the branches of a
@@ -5002,7 +5142,7 @@ fn closure_value_title(event: &Event, my_name: &String, visualization_data: &Vis
     let g_rap = g.extract_rap()?;
     let h_rap = h.extract_rap()?;
     // A closure whose captures need no drop glue holds a value, not a resource.
-    let owns = closure_move_capture_count(visualization_data, *g_rap.hash()) > 0 && !g_rap.drops_nothing();
+    let owns = closure_captures(visualization_data, *g_rap.hash()).resources > 0 && !g_rap.drops_nothing();
     Some(match event {
         Event::Duplicate { .. } => hover_messages::event_dot_copy_to(my_name),
         Event::Move { .. } => hover_messages::event_dot_move_to(my_name, !owns),
@@ -5067,6 +5207,11 @@ fn holder_holds_value(vd: &VisualizationData, rap: &ResourceAccessPoint) -> bool
         .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
 }
 
+fn binding_drop_glue(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Option<crate::facts::table::ColumnDropGlue> {
+    let function = *vd.fn_source_lines.get(rap.hash())?;
+    vd.state_table.column_drop_glue(function, rap.name(), rap.owner_local())
+}
+
 // Title for a vertical timeline segment. Routes around the generic
 // `state.print_message_with_name` for closure bindings so the
 // FullPrivilege segment reads as "f owns a closure (which owns a
@@ -5120,11 +5265,7 @@ fn timeline_segment_title(
     if rap.is_closure() {
         if let State::FullPrivilege { .. } = state {
             let name = rap.name().to_owned();
-            let count = closure_move_capture_count(visualization_data, *rap.hash());
-            if count > 0 {
-                return hover_messages::state_closure_full_privilege_with_resource(&name, count);
-            }
-            return hover_messages::state_closure_full_privilege_no_resource(&name);
+            return hover_messages::state_closure_full_privilege(&name, closure_captures(visualization_data, *rap.hash()));
         }
     }
     // A value that holds a borrow (`let it = v.iter();`, #336) owns
@@ -5165,7 +5306,7 @@ fn timeline_segment_title(
     // A non-Copy owner with nothing to drop holds a value too (#484).
     if rap.is_plain_value() {
         match state {
-            State::FullPrivilege { .. } => return hover_messages::state_full_privilege_value(rap.name()),
+            State::FullPrivilege { .. } => return hover_messages::state_full_privilege_value(rap.name(), rap.is_union()),
             State::PartialPrivilege { .. } => return hover_messages::state_partial_privilege(rap.name(), true),
             State::ResourceMoved { dropped_by_hand: false, .. } => return hover_messages::state_value_moved(rap.name(), rap.is_mut()),
             State::RevokedPrivilege { .. } => return hover_messages::state_value_revoked(rap.name()),
@@ -5352,7 +5493,7 @@ fn loop_iterator_ref_title(event: &Event, line: usize, rap: &ResourceAccessPoint
                 return None;
             }
             Some(match lent_place(is)? {
-                None => hover_messages::event_dot_lend_through_ref_to_loop_iterator(rap.name(), is_mut, rap.is_mutref(), rap.points_to_copy()),
+                None => hover_messages::event_dot_lend_through_ref_to_loop_iterator(rap.name(), is_mut, rap.is_mutref(), rap.points_to_value()),
                 Some(place) => hover_messages::event_dot_lend_field_through_ref_to_loop_iterator(place, is_mut, rap.is_mutref()),
             })
         }
@@ -5362,7 +5503,7 @@ fn loop_iterator_ref_title(event: &Event, line: usize, rap: &ResourceAccessPoint
                 return None;
             }
             Some(match lent_place(is)? {
-                None => hover_messages::event_dot_loop_iterator_reacquire_through_ref(rap.name(), rap.points_to_copy()),
+                None => hover_messages::event_dot_loop_iterator_reacquire_through_ref(rap.name(), rap.points_to_value()),
                 Some(place) => hover_messages::event_dot_loop_iterator_reacquire_field_through_ref(place),
             })
         }
@@ -5551,40 +5692,14 @@ fn render_dots_string(
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
 ) -> DotLayer {
     let mut dots = DotLayer::default();
-    let timelines = &visualization_data.timelines;
-    for (hash, timeline) in timelines {
-        // render just the name of Owners and References
-        match timeline.resource_access_point {
-            ResourceAccessPoint::Function(_) => {
-                // nothing to be done
-            },
-            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) | ResourceAccessPoint::MutRef(_) | ResourceAccessPoint::StaticRef(_) =>
-            {
-                let resource_hold = if matches!(
-                    timeline.resource_access_point,
-                    ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_)
-                ) {
-                    // Each owner / struct has at least two states (init →
-                    // gos); the penultimate one tells us what state the
-                    // RAP was in *just before* going out of scope. If it
-                    // still held the resource (FullPrivilege /
-                    // PartialPrivilege) the destructor runs and we want
-                    // the down-arrow drop indicator. Includes Struct so
-                    // a `let r = Rect{..}` shows the drop on r at end of
-                    // scope (and on r.w / r.h, which are also Struct
-                    // RAPs in the data model).
-                    holds_resource_at_scope_end(timeline)
-                } else { false };
-                render_dot(hash, &timeline.history, &resource_owners_layout[hash], visualization_data, resource_hold, &mut dots, false);
-            },
+    for (hash, timeline) in &visualization_data.timelines {
+        if !timeline.resource_access_point.is_fn() {
+            render_dot(hash, &timeline.history, &resource_owners_layout[hash], visualization_data, &mut dots, false);
         }
     }
     dots
 }
 
-// Whether an owner / struct column still holds its resource just
-// before going out of scope: the penultimate state (the last one is the
-// out-of-scope state) is FullPrivilege / PartialPrivilege.
 // Whether a `break` carries a field of the struct column `hash` (at any
 // depth) out of its loop on `line` (#1280): a Move marked `break_out`.
 fn field_broken_out_at(visualization_data: &VisualizationData, hash: u64, line: usize) -> bool {
@@ -5623,19 +5738,6 @@ fn broken_out_of_block(visualization_data: &VisualizationData, hash: u64) -> Opt
         ResourceAccessPoint::Struct(Struct { is_member: true, owner, name, .. }) if *owner == root && name.starts_with(&prefix))).collect();
     fields.sort_by_key(|f| f.resource_access_point.name().clone());
     fields.into_iter().find_map(alt_in)
-}
-
-fn holds_resource_at_scope_end(timeline: &Timeline) -> bool {
-    let penultimate_state = timeline
-        .states
-        .get(timeline.states.len().saturating_sub(2))
-        .unwrap_or(&(0, 0, State::Invalid))
-        .2
-        .clone();
-    matches!(
-        penultimate_state,
-        State::FullPrivilege { .. } | State::PartialPrivilege { .. }
-    )
 }
 
 // The events that lead to `history[..upto]`, where `history` is the
@@ -5761,16 +5863,15 @@ fn union_write_title(
         Event::Copy { from, is: ResourceTy::Value(w), id, .. } => (from, *id, w),
         _ => return None,
     };
-    let is_copy = matches!(written.place_write(), PlaceWrite::AssignCopy);
+    let (field, is_copy) = match written.place_write() {
+        PlaceWrite::UnionField { copy } => (true, copy),
+        PlaceWrite::AssignCopy if !rap.union_drop() => (false, true),
+        PlaceWrite::AssignOwned if !rap.union_drop() => (false, false),
+        _ => return None,
+    };
     let history = &visualization_data.timelines.get(&hash)?.history;
     let first = first_value_event_id(history)?;
     if id <= first {
-        return None;
-    }
-    // Assigning a whole union with its own `Drop` impl runs that impl
-    // on the old value (#1146): the drop dot on this line says so, and
-    // "never drops its old contents" would contradict it.
-    if rap.union_drop() && reassign_drop_on_line(history, id) {
         return None;
     }
     let source = match from {
@@ -5778,27 +5879,7 @@ fn union_write_title(
             Some(r.name()),
         _ => None,
     };
-    Some(hover_messages::event_dot_union_write(name, is_copy, source))
-}
-
-// Whether `history` (searched into branches) has a drop at reassignment
-// on the line of the event with id `id`.
-fn reassign_drop_on_line(history: &[(usize, Event)], id: usize) -> bool {
-    fn line_of(h: &[(usize, Event)], id: usize) -> Option<usize> {
-        h.iter().find_map(|(l, e)| match e {
-            Event::Branch { branch_history, .. } => branch_history.iter().find_map(|b| line_of(&b.e_data, id)),
-            Event::Acquire { id: x, .. } | Event::Copy { id: x, .. } if *x == id => Some(*l),
-            _ => None,
-        })
-    }
-    fn has_drop(h: &[(usize, Event)], line: usize) -> bool {
-        h.iter().any(|(l, e)| match e {
-            Event::Branch { branch_history, .. } => branch_history.iter().any(|b| has_drop(&b.e_data, line)),
-            Event::OwnerDropAtReassign { .. } => *l == line,
-            _ => false,
-        })
-    }
-    line_of(history, id).is_some_and(|l| has_drop(history, l))
+    Some(hover_messages::event_dot_union_write(name, is_copy, field, source))
 }
 
 // Whether a column holds a value after `event`, given whether it held
@@ -5953,7 +6034,10 @@ const CALL_ICON_CLEARANCE: f64 = 3.0;
 fn head_lands_on_call_icon(target: &(f64, f64), dots: &DotLayer) -> bool {
     target.0.fract() == 0.0
         && target.1.fract() == 0.0
-        && dots.call_spots.contains(&(target.0 as i64, target.1 as i64))
+        && {
+            let point = (target.0 as i64, target.1 as i64);
+            dots.call_spots.contains(&point) && !dots.positions.contains(&point)
+        }
 }
 
 /// How far an arrow's tail starts from the centre of its source dot:
@@ -6001,6 +6085,7 @@ fn render_hopping_arrow(
     legs: &[Piece],
     turn: Option<i64>,
     branch_hops: bool,
+    column_hops: bool,
 ) -> Option<(String, Vec<Piece>, Vec<(f64, f64)>, Vec<Hop>)> {
     let (lo_x, hi_x) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
     let dot_positions = &dots.positions;
@@ -6016,24 +6101,14 @@ fn render_hopping_arrow(
             if *dy == y && *dx > lo_x && *dx < hi_x { Some(*dx) } else { None }
         })
         .collect();
-    if branch_hops {
+    if branch_hops || column_hops {
         let y = y as f64;
         let direction = (x1 - x2).signum() as f64;
         let tail = x2 as f64 + TAIL_CLEARANCE * direction;
         let base = x1 as f64 - head_offset * direction;
         let shaft = ((tail, y), (base, y));
-        let crossings: BTreeSet<_> = dots.branch_stretches()
-            .filter_map(|leg| horizontal_crossing_x(shaft, leg))
-            .map(|x| x.round() as i64).collect();
-        for x in crossings {
-            // A hop needs its full diameter. Where crossings are close,
-            // keep the arc already protecting the event dot or leg.
-            let room = HOP_RADIUS as i64;
-            if direction * (x as f64 - tail) > HOP_RADIUS && direction * (base - x as f64) > HOP_RADIUS
-                && overlap_xs.range(x - 2 * room..=x + 2 * room).next().is_none() {
-                overlap_xs.insert(x);
-            }
-        }
+        add_crossing_hops(&mut overlap_xs, shaft, dots.legs.iter().chain(
+            if column_hops { &dots.cols } else { &dots.branch_cols }).copied());
     }
     if overlap_xs.is_empty() { return None; }
 
@@ -7728,7 +7803,7 @@ fn render_generic_arrow(
     };
 
     if layout.copy_release_arrows.contains(&id) && !title.contains("Ending the borrow doesn't move the") {
-        let noun = if crate::svg_generator::data::holds_copy_value(to) { "value" } else { "resource" };
+        let noun = if crate::svg_generator::data::borrowed_place_holds_value(to) { "value" } else { "resource" };
         if !title.ends_with('.') { title.push('.'); }
         title.push_str(&format!(" Ending the borrow doesn't move the {noun}"));
     }
@@ -7797,6 +7872,26 @@ fn render_generic_arrow(
     if let Some(checked) = unreachable {
         title = unreachable_title(checked, &title);
     }
+    if let ExternalEvent::StaticDie { static_lender: Some(StaticLender::Literal { noun }), .. } = external_event {
+        if from.is_same_underlying(to) {
+            let timeline = fetch_timeline(from.hash(), visualization_data, resource_owners_layout, id);
+            let y = column_event_y(visualization_data, from.hash(), id, *line_number);
+            if let Some((_, end)) = dots.at.get(&(*from.hash(), timeline.x_val, y))
+                .and_then(|&i| dots.dots[i].lines.iter_mut().find(|(event, _)| *event == Some(id)))
+            {
+                // The literal has no column. Put its lifetime on the same
+                // bullet as this reference's own end, in event order.
+                if !dots.lanes.recording && !dots.lanes.probing {
+                    if *end == hover_messages::event_dot_static_return(&from.name()) || end.is_empty() {
+                        *end = title;
+                    } else {
+                        end.push_str(&format!(". This reference points to a {noun}, which lives for the whole program"));
+                    }
+                }
+                return;
+            }
+        }
+    }
 
     // order of points is to -> from
     let mut data = ArrowData {
@@ -7810,6 +7905,8 @@ fn render_generic_arrow(
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
         columns: (from.extract_rap().map(|r| *r.hash()), to.extract_rap().map(|r| *r.hash())),
         self_right: dots.lanes.self_right.contains(&(external_event.get_id(), *line_number)),
+        column_hops: matches!(external_event, ExternalEvent::Move { .. } | ExternalEvent::Copy { .. })
+            && [from, to].into_iter().all(|ty| ty.extract_rap().is_some_and(|rap| !rap.is_fn())),
     };
 
     let arrow_length = 20;
@@ -7847,6 +7944,7 @@ fn render_generic_arrow(
             // a hand-tuned partial fix for the same problem.
             let x1 = to_timeline.x_val;
             let y1 = column_event_y(visualization_data, to_variable.hash(), external_event.get_id(), *line_number);
+            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let y2 = y1;
             // The arrow is mostly its head; when the dot also
             // carries a call icon the head stops farther out (see
@@ -8060,7 +8158,9 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         }
         let timeline = fetch_timeline(param.hash(), visualization_data, resource_owners_layout, *id);
         let cx = timeline.x_val as f64;
-        let cy = column_event_y(visualization_data, param.hash(), *id, *line_number) as f64;
+        let y = column_event_y(visualization_data, param.hash(), *id, *line_number);
+        dots.note_incoming_arrow(*param.hash(), timeline.x_val, y);
+        let cy = y as f64;
 
         // L sized so the visible horizontal span equals
         // `target_visible` from the bend out to the arrow
@@ -8183,18 +8283,21 @@ fn render_argument_results(
             format!("The {} is passed to {destination}", value.trim_start_matches("the "))
         };
         let kind = rv_attrs::external_event_name(event);
-        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
-        let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
-        let head = format!("{},{} {},{y} {},{}", x + 38, y - 5, x + 48, x + 38, y + 5);
+        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row);
+        // These two marks belong to one transfer. Calls to the same
+        // function on the same row still get distinct SVG element ids.
+        let logo_rv = |part| rv(rv_attrs::FN).at(x.to_string()).part(part).attrs();
+        let shaft = format!("{} {y} {} {y}", x + 10, x + 48);
+        let head = format!("{},{} {},{y} {},{}", x + 48, y - 5, x + 58, x + 48, y + 5);
         out.arrows.push_str(&format!(
             "<g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{}><polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{shaft}\" style=\"fill: none;\"/><polygon points=\"{head}\" class=\"arrow-head\"/></g>\n",
-            rv(rv_attrs::ARROW),
+            rv(rv_attrs::ARROW).attrs(),
         ));
         let producer = FunctionLogoData {
-            x, y: y + 5, hash: from.hash, title: hover_messages::function_logo_title(from), rv: rv(rv_attrs::FN),
+            x, y: y + 5, hash: from.hash, title: hover_messages::function_logo_title(from), rv: logo_rv("producer"),
         };
         let consumer = FunctionLogoData {
-            x: x + 58, y: y + 5, hash: to.hash, title: hover_messages::function_logo_title(to), rv: rv(rv_attrs::FN),
+            x: x + 58, y: y + 5, hash: to.hash, title: hover_messages::function_logo_title(to), rv: logo_rv("consumer"),
         };
         for logo in [producer, consumer] {
             out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
@@ -8349,13 +8452,13 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         // dot tooltip for this event (data.rs).
         // A returned `&T` is a copy of the reference, not of the data.
         // A returned `&mut T` moves the reference, not the data.
-        let ptc = rap.points_to_copy();
+        let points_to_value = rap.points_to_value();
         let message: Box<dyn Fn(&String) -> String> = match external_event {
             ExternalEvent::Copy { from: ResourceTy::Value(ResourceAccessPoint::StaticRef(_)), .. } =>
                 Box::new(hover_messages::event_dot_copy_ref_to_caller),
             ExternalEvent::Copy { .. } => Box::new(hover_messages::event_dot_copy_to_caller),
             ExternalEvent::Move { from: ResourceTy::Value(ResourceAccessPoint::MutRef(_)), .. } =>
-                Box::new(move |name: &String| hover_messages::event_dot_ref_moved(name, true, ptc, true)),
+                Box::new(move |name: &String| hover_messages::event_dot_ref_moved(name, true, points_to_value, true)),
             _ => { let v = rap.holds_value(); Box::new(move |name: &String| hover_messages::event_dot_move_to_caller(name, v)) }
         };
         let title = match external_event {
@@ -8374,13 +8477,13 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
             // is copied, not p's resource (#266).
             ExternalEvent::Copy { from: ResourceTy::DerefField(r, place, _, _), .. } =>
                 hover_messages::event_dot_copy_through_deref_field(
-                    r.name(), place, &"the caller".to_string(), r.points_to_copy()),
+                    r.name(), place, &"the caller".to_string(), r.points_to_value()),
             // `&PRIMES` / `v[0]` returned (#1053, #1052).
             ExternalEvent::Copy { from: ResourceTy::Index(r, place, _), .. } if place.starts_with('&') =>
                 hover_messages::event_dot_static_ref_to_caller(r.name(), place),
             ExternalEvent::Copy { from: ResourceTy::Index(r, place, _), .. } =>
                 hover_messages::event_dot_copy_element_to_caller(
-                    r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_copy() } else { r.holds_value() }),
+                    r.name(), place, r.is_ref(), if r.is_ref() { r.points_to_value() } else { r.holds_value() }),
             // `*b` returned with b a Box: its contents go to the caller,
             // not b (#1191).
             ExternalEvent::Move { from: ResourceTy::Deref(r), .. } | ExternalEvent::Copy { from: ResourceTy::Deref(r), .. } =>
@@ -8472,6 +8575,9 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
         let x2 = from_timeline.x_val;
         let y1 = column_event_y(visualization_data, to_variable.hash(), external_event.get_id(), *line_number);
         let y2 = column_event_y(visualization_data, from_variable.hash(), external_event.get_id(), *line_number);
+        if (x1, y1) != (x2, y2) {
+            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
+        }
         // A return whose source is where another return on this
         // row ends (`s` gives back to `r`, `r` to `x`) would be
         // drawn level with it and read as one long arrow
@@ -8602,6 +8708,7 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
                 dots.lanes.leg_turn.get(&key).copied(),
                 dots.lanes.branch_hops.contains(&key)
                     || visualization_data.row_layout.stored_caller_releases.contains(&external_event.get_id()),
+                data.column_hops,
             )).flatten() {
                 dots.lanes.capture(Drawn {
                     key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
@@ -8795,7 +8902,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
             // A track off its dots' row hops the dots on it (#1344), the
             // way an arrow level on its row does (`render_hopping_arrow`).
             let route: Vec<(f64, f64)> = data.coordinates.iter().rev().copied().collect();
-            let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, &dots.positions) };
+            let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, dots, data.column_hops) };
             if let Some((d, pieces, arcs, n)) = hops {
                 dots.lanes.capture(Drawn {
                     key: data.key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
@@ -8857,8 +8964,9 @@ fn file_arrow(rendered: String, from: &ResourceTy, output: &mut BTreeMap<i64, (T
 /// dot is in the way (a level arrow of one piece is
 /// `render_hopping_arrow`'s). A hop bulges up, or down where a dot
 /// half a row above would be under it.
-fn track_hops(route: &[(f64, f64)], dots: &DotPositions) -> Option<(String, Vec<Piece>, Vec<Hop>, usize)> {
+fn track_hops(route: &[(f64, f64)], layer: &DotLayer, column_hops: bool) -> Option<(String, Vec<Piece>, Vec<Hop>, usize)> {
     const R: f64 = HOP_RADIUS;
+    let dots = &layer.positions;
     if route.len() < 3 {
         return None;
     }
@@ -8867,12 +8975,16 @@ fn track_hops(route: &[(f64, f64)], dots: &DotPositions) -> Option<(String, Vec<
             return Vec::new();
         }
         let (lo, hi) = (p.0.min(q.0), p.0.max(q.0));
-        let mut xs: Vec<i64> = dots.iter().filter(|&&(x, y)| y == p.1 as i64 && x as f64 > lo + R && (x as f64) < hi - R)
+        let mut xs: BTreeSet<i64> = dots.iter().filter(|&&(x, y)| y == p.1 as i64 && x as f64 > lo + R && (x as f64) < hi - R)
             .map(|&(x, _)| x).collect();
-        if q.0 < p.0 {
-            xs.reverse();
+        if column_hops {
+            add_crossing_hops(&mut xs, (p, q), layer.legs.iter().chain(&layer.cols).copied());
         }
-        xs
+        if q.0 < p.0 {
+            xs.into_iter().rev().collect()
+        } else {
+            xs.into_iter().collect()
+        }
     };
     if route.windows(2).all(|w| on((w[0], w[1])).is_empty()) {
         return None;
@@ -8894,7 +9006,7 @@ fn track_hops(route: &[(f64, f64)], dots: &DotPositions) -> Option<(String, Vec<
             pieces.push((at, (near, y)));
             arcs.push(Hop { center: (xf, y), up, right });
             at = (far, y);
-            n += 1;
+            n += usize::from(dots.contains(&(x, y as i64)));
         }
         d.push_str(&format!(" L {} {}", q.0, q.1));
         pieces.push((at, q));
@@ -8939,6 +9051,23 @@ fn horizontal_crossing_x((p, q): Piece, (a, b): Piece) -> Option<f64> {
     let t = (p.1 - a.1) / (b.1 - a.1);
     let x = a.0 + t * (b.0 - a.0);
     ((0.0..=1.0).contains(&t) && p.0.min(q.0) < x && x < p.0.max(q.0)).then_some(x)
+}
+
+/// Add hops where an arrow crosses a column. Keep existing dot hops
+/// when both marks fit under one hop or their arcs would collide.
+fn add_crossing_hops(xs: &mut BTreeSet<i64>, shaft: Piece, columns: impl Iterator<Item = Piece>) {
+    let (p, q) = shaft;
+    let (lo, hi) = (p.0.min(q.0), p.0.max(q.0));
+    let room = HOP_RADIUS as i64;
+    let crossings: BTreeSet<_> = columns.filter_map(|column| horizontal_crossing_x(shaft, column))
+        .map(|x| x.round() as i64).collect();
+    for x in crossings {
+        if (x as f64) > lo + HOP_RADIUS && (x as f64) < hi - HOP_RADIUS
+            && xs.range(x - 2 * room..=x + 2 * room).next().is_none()
+        {
+            xs.insert(x);
+        }
+    }
 }
 
 /// Every arrow event with the row it is drawn on, including those nested
@@ -9263,7 +9392,54 @@ fn untangle(
         drawn
     };
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Heads);
-    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
+    space_transfer_triangles(visualization_data, resource_owners_layout, dots, registry, drawn);
+}
+
+/// Two transfers into one dot can also share a source with a return to
+/// the other source. Give the inner transfer a full track of separation
+/// from the outer one where that fits without obscuring another mark.
+fn space_transfer_triangles(
+    vd: &VisualizationData,
+    columns: &BTreeMap<u64, TimelineColumnData>,
+    dots: &mut DotLayer,
+    registry: &Handlebars,
+    mut drawn: Vec<Drawn>,
+) {
+    let ends = &dots.lanes.ends;
+    let candidates: Vec<_> = drawn.iter().filter_map(|inner| {
+        let &(target, middle, _) = ends.get(&inner.key)?;
+        if target.1 != middle.1 || target == middle { return None; }
+        let on_track = |arrow: &Drawn, y: i64| arrow.pieces.iter().any(|&(a, b)|
+            a.1 == y as f64 && b.1 == a.1 && dist(a, b) >= 2.0 * HOP_RADIUS);
+        drawn.iter().find_map(|outer| {
+            let &(other_target, outside, _) = ends.get(&outer.key)?;
+            if target != other_target || outside.1 != target.1 || !on_track(outer, target.1)
+                || (outside.0 - middle.0) * (middle.0 - target.0) <= 0
+                || !drawn.iter().any(|back| ends.get(&back.key).is_some_and(|&(t, s, _)| t == outside && s == middle))
+            {
+                return None;
+            }
+            let track = *dots.lanes.lane_y.get(&inner.key)?;
+            ((track - target.1).abs() == LANE_STEP && on_track(inner, track))
+                .then_some((inner.key, track + (track - target.1)))
+        })
+    }).collect();
+    for (key, y) in candidates {
+        let old = dots.lanes.settings();
+        dots.lanes.lane_y.insert(key, y);
+        let next = probe_arrows(vd, columns, dots, registry);
+        if transfer_spacing_is_safe(&drawn, &next, dots) {
+            drawn = next;
+        } else {
+            dots.lanes.set(old);
+        }
+    }
+}
+
+fn transfer_spacing_is_safe(before: &[Drawn], after: &[Drawn], dots: &DotLayer) -> bool {
+    let before = route_obstructions(before, dots, MarkClearance::DotGap, true);
+    route_obstructions(after, dots, MarkClearance::DotGap, true).is_subset(&before)
 }
 
 fn repair_dot_routes(
@@ -9546,6 +9722,27 @@ fn crosses_branches_off_row(arrow: &Drawn, dots: &DotLayer) -> bool {
         })
 }
 
+/// Between-column routes must stay inside the timeline and cross a
+/// fork's diagonal or arm columns on the event row.
+fn gutter_route_hits<'a>(drawing: &'a [Drawn], dots: &'a DotLayer) -> impl Iterator<Item = RouteHit> + 'a {
+    let left = dots.positions.first().map(|p| p.0 as f64).into_iter()
+        .chain(dots.legs.iter().chain(&dots.cols).map(|(p, q)| p.0.min(q.0)))
+        .fold(f64::INFINITY, f64::min);
+    let gutter = drawing.iter().filter_map(move |a| {
+        dots.lanes.ends.get(&a.key)?;
+        // A literal's or static's stand-alone end arrow has no lender column.
+        let stub = dots.lanes.borrow_end_stubs.contains(&a.key)
+            && matches!(a.pieces.as_slice(), [(p, q)] if p.1 == q.1) && a.arcs.is_empty();
+        let limit = left - if stub { 30.75 } else { 8.0 };
+        (a.pieces.iter().copied().chain(a.arcs.iter().map(|arc| arc.ends()))
+            .any(|(p, q)| p.0.min(q.0) < limit) || a.tri.iter().any(|p| p.0 < limit))
+            .then_some(RouteHit::Gutter(a.key))
+    });
+    let off_row = drawing.iter().filter(move |a| crosses_branches_off_row(a, dots))
+        .map(|a| RouteHit::OffRowBranch(a.key));
+    gutter.chain(off_row)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RouteRepair { Legs, Dots, Crossings, Heads, Gutter }
 
@@ -9578,26 +9775,11 @@ fn repair_arrow_routes(
             .filter(|&(_, _, kind)| kind == ArrowMarkHit::Head)
             .flat_map(|(i, j, _)| [drawn[i].key, drawn[j].key]));
     }
-    // Caller and function arrows can end in the gutter. A route between
-    // columns has no endpoint there. Allow a dot radius and half a shaft.
-    let left = dots.positions.first().map(|p| p.0 as f64).into_iter()
-        .chain(dots.legs.iter().chain(&dots.cols).map(|(p, q)| p.0.min(q.0)))
-        .fold(f64::INFINITY, f64::min);
-    let gutter_keys = |d: &[Drawn], lanes: &ArrowLanes| d.iter()
-        .filter_map(|a| {
-            lanes.ends.get(&a.key)?;
-            // A straight stub from a dot back to its own column represents a
-            // single event. Reserve its 18 px shaft offset and 12.75 px head
-            // on the left so it needn't point towards the next column.
-            let stub = lanes.borrow_end_stubs.contains(&a.key)
-                && matches!(a.pieces.as_slice(), [(p, q)] if p.1 == q.1) && a.arcs.is_empty();
-            let limit = left - if stub { 30.75 } else { 8.0 };
-            (a.pieces.iter().copied().chain(a.arcs.iter().map(|arc| arc.ends()))
-                .any(|(p, q)| p.0.min(q.0) < limit) || a.tri.iter().any(|p| p.0 < limit))
-                .then_some(a.key)
-        }).collect::<BTreeSet<_>>();
     if repair == RouteRepair::Gutter {
-        keys.extend(gutter_keys(&drawn, &dots.lanes));
+        keys.extend(gutter_route_hits(&drawn, dots).filter_map(|hit| match hit {
+            RouteHit::Gutter(key) => Some(key),
+            _ => None,
+        }));
     }
     if keys.is_empty() {
         return drawn;
@@ -9617,28 +9799,27 @@ fn repair_arrow_routes(
     let hi_x = dots.positions.iter().map(|&(x, _)| x as f64)
         .chain(drawn.iter().flat_map(|d| d.pieces.iter().flat_map(|&(p, q)| [p.0, q.0])))
         .fold(f64::NEG_INFINITY, f64::max);
-    // A later head repair can adjust a bend or move its neighbor
-    // while keeping the crossings already placed by the dot repair.
-    let arc_crossings = |drawing: &[Drawn]| {
-        drawing.iter().flat_map(|a| {
-            a.arcs.iter().map(move |arc| (a.key, arc.center.0 as i64, arc.center.1 as i64))
-        }).collect::<BTreeSet<_>>()
+    // A head repair may move a transfer's track. Its column crossings
+    // then move with it. Preserve hops placed to clear dots and deliberately
+    // routed branch crossings.
+    let hop_dots = dots.positions.clone();
+    let branch_hops = dots.lanes.branch_hops.clone();
+    let crossings: BTreeSet<_> = if repair == RouteRepair::Heads {
+        drawn.iter().flat_map(|a| a.arcs.iter().filter_map(|arc| {
+            let center = (arc.center.0 as i64, arc.center.1 as i64);
+            (hop_dots.contains(&center) || branch_hops.contains(&a.key)).then_some((a.key, center))
+        })).collect()
+    } else {
+        BTreeSet::new()
     };
-    let crossings = if repair == RouteRepair::Heads { arc_crossings(&drawn) } else { BTreeSet::new() };
     let allowed = |d: &[Drawn], ends: &Ends, loops: &BTreeSet<ArrowKey>| {
         d.iter().flat_map(|d| d.pieces.iter().flat_map(|&(p, q)| [p.0, q.0])).all(|x| x >= 10.0 && x <= hi_x + 45.0)
-            && (crossings.is_empty() || crossings.is_subset(&arc_crossings(d)))
+            && crossings.iter().all(|&(key, center)| d.iter().any(|a| a.key == key
+                && a.arcs.iter().any(|arc| center == (arc.center.0 as i64, arc.center.1 as i64))))
             && d.iter().all(|a| !runs_past_ends(a, ends) || loops.contains(&a.key))
     };
-    let obstructions = |d: &[Drawn], dots: &DotLayer| {
-        let mut hits = route_hits(d, dots, clearance);
-        if repair == RouteRepair::Gutter {
-            hits.extend(gutter_keys(d, &dots.lanes).into_iter().map(RouteHit::Gutter));
-            hits.extend(d.iter().filter(|a| crosses_branches_off_row(a, dots))
-                .map(|a| RouteHit::OffRowBranch(a.key)));
-        }
-        hits
-    };
+    let obstructions = |d: &[Drawn], dots: &DotLayer|
+        route_obstructions(d, dots, clearance, repair == RouteRepair::Gutter);
     let redraw = |dots: &mut DotLayer, settings: LaneSettings| {
         dots.lanes.set(settings);
         let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
@@ -9833,6 +10014,14 @@ fn arc_head_route_hits(drawn: &[Drawn]) -> impl Iterator<Item = RouteHit> + '_ {
 
 /// Each obstruction keeps the identities of the marks that meet. Clearing
 /// one of them cannot pay for introducing another, even of the same kind.
+fn route_obstructions(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance, check_gutter: bool) -> BTreeSet<RouteHit> {
+    let mut hits = route_hits(drawn, dots, clearance);
+    if check_gutter {
+        hits.extend(gutter_route_hits(drawn, dots));
+    }
+    hits
+}
+
 fn route_hits(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> BTreeSet<RouteHit> {
     let mark = |i: usize| (drawn[i].key, drawn[i].logo.is_some());
     let mut hits = BTreeSet::new();
@@ -10264,7 +10453,6 @@ fn render_branches(
     hash: &u64,
     rap: &ResourceAccessPoint,
     history: &Vec<(usize, Event)>,
-    parent_states: &Vec<(usize, usize, State)>,
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     visualization_data: &VisualizationData,
     timeline_data: &TimelineColumnData,
@@ -10325,25 +10513,6 @@ fn render_branches(
             .filter(|_| raised)
             .map(|rise| (get_y_axis_pos(*split_point) - rise) as f64);
 
-        // Parent's state at the split. The active arm uses this
-        // directly; passive arms Gray-convert it so their leading
-        // reads as inactive. A variable with no value yet (let-as-rhs,
-        // or `let s;` assigned inside the branches, #234) gets the
-        // dashed "has no value yet" leading on every arm: it owns
-        // nothing until the branch's acquire.
-        // That's the state the arms were computed from: looking it up
-        // in `parent_states` by line found the state *before* an event
-        // on the split line, so an arm's binding on the line its inner
-        // `match` splits on (`Some(x) => match b {`) read as "x has no
-        // value yet" on every inner arm (#502).
-        let parent_pre = branch_history.first()
-            .and_then(|b| b.entry_state.clone())
-            .unwrap_or_else(|| parent_states.iter()
-                .find(|(s, e, _)| *s <= *split_point && *split_point <= *e)
-                .map(|item| item.2.clone())
-                .unwrap_or(State::OutOfScope));
-        let parent_active = branch_entry_state(&parent_pre);
-
         // Each arm's source span: which of the facts' arms on a one-line
         // conditional's row are this conditional's (matched by source arm).
         let arm_sources: Vec<_> = branch_history.iter().map(|b| b.source).collect();
@@ -10365,7 +10534,8 @@ fn render_branches(
             let arm_label = ty.string_of_branch(i);
             // Each leg can have a different entry state when the discriminant
             // proves that a variant cannot hold its sibling's reference.
-            let parent_active = branch.entry_state.as_ref().map(branch_entry_state).unwrap_or_else(|| parent_active.clone());
+            let parent_active = branch_entry_state(branch.entry_state.as_ref()
+                .expect("branch column must have an entry state"));
             let mut leading_state = arm_entry_state(&parent_active, is_active);
             // A diverging leg can drop a value only on the paths that
             // assigned it. Join that leg to the fork at the maybe-held
@@ -10403,17 +10573,26 @@ fn render_branches(
                 }
                 let gray_join = joining && rap.is_mutref() && matches!(seg.state, State::FullPrivilege { s: LineState::Gray }
                     | State::PartialPrivilege { s: LineState::Gray });
-                if rap.is_ref() && (!state_is_dashed(&seg.state) || gray_join) {
+                let gray_field_join = joining && !rap.is_mutref() && visualization_data.row_layout.released_reference_fields.contains(hash)
+                    && matches!(seg.state, State::PartialPrivilege { s: LineState::Gray });
+                if rap.is_ref() && (!state_is_dashed(&seg.state) || gray_join || gray_field_join) {
                     let cell = visualization_data.fn_source_lines.get(rap.hash()).zip(branch.source)
                         .and_then(|(&function, source)| visualization_data.state_table.arm_boundary_cell(
                             function, rap.name(), source, joining))
                         .filter(|cell| matches!(cell.init, Init::Own | Init::Partly));
                     if let Some(cell) = cell {
                         let layout = convert_back(&seg.state);
-                        let (state, title) = reference_segment(&layout, rap, visualization_data, Some(cell));
-                        if !gray_join || matches!(state, State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }) {
-                            seg.state = state;
-                            seg.title = if gray_join { format!("{} {title}", seg.title) } else { title };
+                        if gray_field_join {
+                            if cell.init == Init::Own && !cell.may && cell.reference_type.is_some_and(|kind| !kind.mutable) {
+                                let name = styled_name_html(rap.name());
+                                seg.title.push_str(&format!(" {name} holds an immutable reference, which allows reading its referent while in use."));
+                            }
+                        } else {
+                            let (state, title) = reference_segment(&layout, rap, visualization_data, Some(cell));
+                            if !gray_join || matches!(state, State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }) {
+                                seg.state = state;
+                                seg.title = if gray_join { format!("{} {title}", seg.title) } else { title };
+                            }
                         }
                     }
                 }
@@ -10438,13 +10617,14 @@ fn render_branches(
                                 table.arm_boundary_cell(function, column, arm, joining).cloned()
                             }
                         };
-                        if let Some(cell) = cell_for(rap.name()) {
-                            if let Some((state, title)) = owner_segment_of(rap, visualization_data, seg.rows.0, &seg.state,
-                                Some(cell), None, true, to_move && !use_entry, &cell_for)
-                            {
-                                seg.state = state;
-                                seg.title = title;
-                            }
+                        let piece = match cell_for(rap.name()) {
+                            Some(cell) => owner_segment_of(rap, visualization_data, seg.rows.0, &seg.state,
+                                Some(cell), None, true, to_move && !use_entry, &cell_for),
+                            None => private_member_segment(rap, visualization_data, function, seg.rows.0, &seg.state, true, &cell_for),
+                        };
+                        if let Some((state, title)) = piece {
+                            seg.state = state;
+                            seg.title = title;
                         }
                     }
                 }
@@ -10533,6 +10713,20 @@ fn render_branches(
                 );
                 if let Some(seg) = segs.get_mut(split_segment) {
                     explain_boundary(seg, false);
+                    if visualization_data.row_layout.guard_break_forks.contains(id) {
+                        let entry = visualization_data.fn_source_lines.get(hash).zip(branch.source)
+                            .and_then(|(&function, arm)| visualization_data.state_table.branch_entry_cell(function, rap.name(), arm.branch));
+                        let path = hover_messages::state_arm_split(&arm_label);
+                        if seg.title == path {
+                            if rap.is_copy_owner() && entry.is_some_and(|cell| cell.init == Init::Own && !cell.may) {
+                                seg.title = format!("{}. {path}", hover_messages::state_full_privilege_copyable(rap.name()));
+                            }
+                        } else {
+                            if !seg.title.ends_with('.') { seg.title.push('.'); }
+                            seg.title.push(' ');
+                            seg.title.push_str(&path);
+                        }
+                    }
                 }
                 if is_active && branch.diverges && !branch.e_data.is_empty() && branch.e_data.iter().all(|(_, e)| caller_end(e)) {
                     if let Some(seg) = segs.get_mut(split_segment) {
@@ -10579,10 +10773,15 @@ fn render_branches(
             let ended_path_title = || {
                 if iterator_item_stopped(&branch.e_data, &visualization_data.row_layout) {
                     iterator_item_stop_title(rap, "on this path")
-                } else if branch.e_data.iter().any(|(_, event)|
-                    visualization_data.row_layout.fork_copy_stops.contains(&event.get_id()))
+                } else if let Some(&ends_on_copy) = branch.e_data.iter().find_map(|(_, event)|
+                    visualization_data.row_layout.fork_copy_stops.get(&event.get_id()))
                 {
-                    format!("{} has no further use of this reference on this path", styled_name_html(rap.name()))
+                    let mut title = format!("{} has no further use of this reference on this path", styled_name_html(rap.name()));
+                    if ends_on_copy {
+                        title.push_str(". ");
+                        title.push_str(&hover_messages::state_ref_borrow_ended(rap.name()));
+                    }
+                    title
                 } else {
                     hover_messages::state_ref_borrow_ended(rap.name())
                 }
@@ -11198,7 +11397,7 @@ fn render_branches(
             output.entry(-1).or_insert_with(empty_panel_pair).0.timelines.push_str(&branch_svg);
 
             render_branches(
-                hash, rap, &branch.e_data, &branch.states,
+                hash, rap, &branch.e_data,
                 output, visualization_data, &branch.t_data, entry_maybe_init, true, &path, dots, bars,
             );
         }
@@ -11535,7 +11734,9 @@ fn leg_table_pieces(
                 let value = owner_value_title(rap, visualization_data, function, cell, Some(row));
                 Some((st, format!("{value}. {borrow}")))
             }).flatten();
-        let from_table = cell.is_some() || entry_piece.is_some() || inner_partial.is_some();
+        let private_piece = (cell.is_none() && !keeps_restriction).then(||
+            private_member_segment(rap, visualization_data, function, row, state, true, &cell_for)).flatten();
+        let from_table = cell.is_some() || entry_piece.is_some() || inner_partial.is_some() || private_piece.is_some();
         let piece = inner_partial.or(entry_piece).or_else(|| {
             let cell = cell?;
             owner_segment_of(rap, visualization_data, row, state, Some(cell.clone()), None, true, to_move, &cell_for).or_else(|| {
@@ -11545,7 +11746,7 @@ fn leg_table_pieces(
                 Some((State::FullPrivilege { s: LineState::Uninit },
                     partly_moved_cell_title(rap, table, function, src, &cell, &cell_for)?))
             })
-        });
+        }).or(private_piece);
         let (st, title) = match piece {
             Some((st, title)) => (st, Some(title)),
             None => (state.clone(), None),
@@ -11969,7 +12170,7 @@ fn render_timeline(
     visualization_data: &VisualizationData,
     timeline_data: &TimelineColumnData,
     registry: &Handlebars,
-    dots: &DotLayer,
+    dots: &mut DotLayer,
     bars: &mut ColumnMarks,
 ) {
     if rap.is_fn() { return; } // functions have no timelines
@@ -11979,7 +12180,7 @@ fn render_timeline(
     // ranges (clean_states leaves an OOS placeholder over the
     // branch's split..merge span, so those rows naturally render
     // as nothing).
-    render_branches(hash, rap, history, states, output, visualization_data, timeline_data, false, false, &[], dots, bars);
+    render_branches(hash, rap, history, output, visualization_data, timeline_data, false, false, &[], dots, bars);
 
     let apexes = CollapsedApexes::of(history);
     let owner = !rap.is_ref() && !rap.is_closure();
@@ -12014,6 +12215,7 @@ fn render_timeline(
     }).collect();
     let aggregate_moves = aggregate_moves_on_path(rap, visualization_data, &[]);
     let mut trunk_ended = false;
+    let mut definite_field_move = None;
     for (seg_start, seg_end, state) in states {
         let short_circuit_join = table_ref_rows && matches!(state, State::ResourceMoved { .. })
             && history.iter().any(|(_, e)| {
@@ -12045,7 +12247,7 @@ fn render_timeline(
                     && history.iter().any(|(l, e)| l == seg_end && matches!(e, Event::OwnerGoOutOfScope { early: None, .. }))
                     && !history.iter().any(|(l, e)| seg_start <= l && l <= seg_end && matches!(e, Event::Branch { .. }));
                 if !connects_drop || !visualization_data.fn_source_lines.get(hash)
-                    .is_some_and(|&function| visualization_data.state_table.is_box(function, rap.name())) {
+                    .is_some_and(|&function| visualization_data.state_table.is_box(function, rap.name(), rap.scope_local())) {
                     continue;
                 }
             }
@@ -12111,16 +12313,24 @@ fn render_timeline(
                 let Some(piece) = piece else { continue };
                 piece
             } else if closure_maybe_moved {
-                let count = closure_move_capture_count(visualization_data, *hash);
+                let captures = closure_captures(visualization_data, *hash);
                 let mut title = hover_messages::state_maybe(rap.name(), Some("moved"));
-                if count > 0 {
-                    let capture = hover_messages::state_closure_full_privilege_with_resource(rap.name(), count);
+                if captures.resources + captures.values > 0 {
+                    let capture = hover_messages::state_closure_full_privilege(rap.name(), captures);
                     title.push_str(&format!(". On a path where it still holds the closure, {capture}"));
                 }
                 (State::FullPrivilege { s: LineState::Uninit }, title)
             } else if table_ref_rows {
                 let cell = reference_interval_cell(rap, visualization_data, w[0], history);
-                if short_circuit_join && cell.as_ref().is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("moved")) {
+                if let Some(join) = shared_field_move_join(rap, w[0], history).filter(|cell| cell.init == Init::Moved) {
+                    definite_field_move = join.reference_moved_with.as_deref();
+                } else if cell.as_ref().is_some_and(|cell| cell.init == Init::Own) {
+                    definite_field_move = None;
+                }
+                if let Some(parent) = definite_field_move.filter(|_| matches!(state,
+                    State::PartialPrivilege { s: LineState::Full } | State::RevokedPrivilege { .. })) {
+                    (State::FullPrivilege { s: LineState::Uninit }, hover_messages::shared_field_parent_move(rap.name(), parent, false))
+                } else if short_circuit_join && cell.as_ref().is_some_and(|c| c.init == Init::Maybe && c.cause == Some("moved")) {
                     (state.clone(), hover_messages::state_maybe(rap.name(), Some("moved")))
                 } else {
                     reference_segment(state, rap, visualization_data, cell.as_ref())
@@ -12183,12 +12393,69 @@ fn render_timeline(
                 // For `untangle`: a head coming steeply into a dot along
                 // the column hides it (#1488).
                 bars.cols.push(((data.x1, y1 as f64), (data.x2, y2 as f64)));
+                if matches!(rap, ResourceAccessPoint::Struct(_))
+                    && !dots.at.contains_key(&(*hash, timeline_data.x_val, y2))
+                {
+                    let mark = visualization_data.fn_source_lines.get(hash).zip(line(line_end))
+                        .and_then(|(&function, source)| aggregate_move_endpoint(rap, visualization_data, function, source));
+                    if let Some(title) = mark {
+                        dots.add_event(*hash, timeline_data.x_val, y2, timeline_data, title,
+                            false, None, "fields_moved", line_end);
+                    }
+                }
             }
         }
     }
 }
 
+/// A moved child can inherit that state from a move of the whole aggregate.
+fn aggregate_move_endpoint(rap: &ResourceAccessPoint, vd: &VisualizationData,
+                           function: FunctionStart, source: usize) -> Option<String> {
+    let table = &vd.state_table;
+    let cell = table.cell(function, rap.name(), source, source)?;
+    let local = cell.local?;
+    if cell.init != Init::Partly || !cell.why.iter().any(|why| {
+        matches!(why, Why::FieldMoved { local: Some(moved), .. } if *moved == local)
+    }) {
+        return None;
+    }
+    let fields = table.fields_of(function, rap.name());
+    let moved = &cell.parts.as_ref()?.moved;
+    if fields.is_empty() || !table.fields_complete(function, rap.name())
+        || !fields.iter().all(|field| moved.contains(field))
+    {
+        return None;
+    }
+    Some(if table.is_box(function, rap.name(), cell.local) {
+        hover_messages::state_box_contents_moved(rap.name(), false)
+    } else {
+        format!("All of {}'s fields have been moved out", styled_name_html(rap.name()))
+    })
+}
+
+/// A Copy field becomes unavailable when an enclosing MIR place moves.
+fn shared_field_parent_move(rap: &ResourceAccessPoint, cell: &crate::facts::table::Cell) -> bool {
+    rap.is_member() && !rap.is_mutref() && matches!(cell.init, Init::Moved | Init::Maybe)
+        && cell.reference_moved_with.is_some()
+}
+
+fn shared_field_move_join<'a>(rap: &ResourceAccessPoint, row: usize, history: &'a [(usize, Event)]) -> Option<&'a crate::facts::table::Cell> {
+    if rap.is_member() && !rap.is_mutref() {
+        history.iter().find_map(|(_, event)| match event {
+            Event::Branch { merge_point, join: Some(join), .. }
+                if *merge_point == row && join.change.moved && !join.change.staged_result && shared_field_parent_move(rap, &join.cell) =>
+                Some(&join.cell),
+            _ => None,
+        })
+    } else {
+        None
+    }
+}
+
 fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, history: &[(usize, Event)]) -> Option<crate::facts::table::Cell> {
+    if let Some(cell) = shared_field_move_join(rap, row, history) {
+        return Some(cell.clone());
+    }
     if vd.row_lines.get(row + 1).is_some_and(Option::is_none) {
         // A call's result dot can sit above the rows that evaluate the
         // other arguments; until the call returns, its slot is as it was
@@ -12261,10 +12528,10 @@ fn owner_segment_of(
         if matches!(layout, State::ResourceMoved { .. }) {
             return None;
         }
-        return legacy();
+        return private_member_segment(rap, vd, fn_line, row, layout, arm, cell_for).or_else(legacy);
     };
     let full = State::FullPrivilege { s: LineState::Full };
-    if matches!(layout, State::ResourceMoved { .. }) && !(cell.init == Init::Partly && table.is_box(fn_line, name)) {
+    if matches!(layout, State::ResourceMoved { .. }) && !(cell.init == Init::Partly && table.is_box(fn_line, name, cell.local)) {
         return None;
     }
     if imaginary.is_none() && cell.init == Init::Partly
@@ -12320,6 +12587,9 @@ fn owner_segment_of(
                 format!("{}. {}", timeline_segment_title(&full, rap, vd, Some(row)), hover_messages::state_maybe(name, cell.cause))
             } else if cell.always_assigned && cell.cause == Some("unassigned") {
                 hover_messages::state_imaginary_unassigned(name)
+            } else if cell.cause == Some("moved") && rap.is_member() && rap.is_copy_owner() {
+                let name = styled_name_html(name);
+                format!("{name} may be unavailable because its containing value may have been moved, so {name} can't be used here")
             } else {
                 hover_messages::state_maybe(name, cell.cause)
             };
@@ -12393,6 +12663,24 @@ fn owner_segment_of(
     Some((part_loan_style.unwrap_or(state), title))
 }
 
+/// A displayed private field can lack a cell. Read only loans whose
+/// MIR borrowed place contains the field, at the same drawing boundary.
+fn private_member_segment(
+    rap: &ResourceAccessPoint, vd: &VisualizationData, function: FunctionStart, row: usize,
+    layout: &State, arm: bool, cell_for: &impl Fn(&str) -> Option<crate::facts::table::Cell>,
+) -> Option<(State, String)> {
+    let ResourceAccessPoint::Struct(Struct { is_member: true, owner, local: Some(local), .. }) = rap else { return None };
+    let root = &vd.timelines.get(owner)?.resource_access_point;
+    let mut cell = cell_for(root.name()).filter(|cell| cell.local == Some(*local))?;
+    cell.lent.retain(|loan| vd.state_table.loan(function, loan.loan).is_some_and(|info|
+        info.lender_local == Some(*local) && info.private_fields.contains(rap.name())));
+    if cell.lent.is_empty() { return None; }
+    cell.may_lend = cell.private_may_lend.contains(rap.name());
+    let (state, borrow, ..) = owner_loan_title(rap, vd, function, &cell, layout, row, false, arm);
+    let value = timeline_segment_title(layout, rap, vd, Some(row));
+    Some((state, if value.is_empty() { borrow } else { format!("{value}. {borrow}") }))
+}
+
 /// Keep the sharing explanation and explain the drop obligation.
 fn append_drop_holder(title: &mut String, name: &str, holder: &crate::facts::schema::DropLoanHolder) {
     let start = if holder.some_paths { ". On some paths, the" } else { ". The" };
@@ -12438,12 +12726,21 @@ fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line:
             .filter_map(|&id| vd.state_table.loan(fn_line, id))
         {
             match loan.source {
-                "borrow" => { lenders.insert(Some(loan.projected.as_ref().map_or_else(|| styled_name_html(&loan.lender), hover_messages::projected_place_html))); }
+                "borrow" => {
+                    let (container, field, place) = loan.reference_place_order();
+                    if let Some(projected) = &loan.projected {
+                        let place = hover_messages::projected_place_html(projected);
+                        lenders.insert((place.clone(), None, place));
+                    } else {
+                        lenders.insert((styled_name_html(container), field, styled_name_html(place)));
+                    }
+                }
                 "temporary" => temporary = true,
                 _ => {}
             }
         }
-        return hover_messages::state_value_holds_loans(name, copy, &lenders.into_iter().collect::<Vec<_>>(), temporary, holds_value());
+        let lenders: Vec<_> = lenders.into_iter().map(|(_, _, place)| Some(place)).collect();
+        return hover_messages::state_value_holds_loans(name, copy, &lenders, temporary, holds_value());
     } else if cell.holder_type == Some(crate::facts::schema::HolderType::Primitive) {
         return hover_messages::state_full_privilege_copyable(name);
     } else if rap.holds_borrow() && !cell.borrowed_from.is_empty() {
@@ -12615,7 +12912,8 @@ fn owner_loan_title(
         Some(h) => hover_messages::LentTo::Var(h),
         None => hover_messages::LentTo::Unknown,
     };
-    let whole = loans.iter().all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.whole.contains(name)));
+    let whole = loans.iter().all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.whole.contains(name)
+        || i.lender_local == rap.owner_local() && i.private_fields.contains(name)));
     if !whole && !frozen && !matches!(layout, State::ResourceMoved { .. }) {
         state = layout.clone();
     }
@@ -12634,9 +12932,12 @@ fn owner_loan_title(
     let possible_sources = holder.and_then(|h| cell.holder_sources.get(h));
     let read_only = whole && !rap.may_have_interior_mut();
     let drop_holder = table.shared_drop_holder(fn_line, name, cell);
+    let field_release_carriers = |loan: &crate::facts::schema::Lent|
+        vd.row_layout.field_release_loans.get(&(fn_line.body.index, loan.loan));
+    let has_field_release = loans.iter().any(|loan| field_release_carriers(loan).is_some());
     // A holder can keep a loan live for borrow checking while it holds
     // no reference (first() returns None) or points somewhere else.
-    let checked_carrier = arm && !exclusive && kept_by.is_some() && drop_holder.is_none();
+    let checked_carrier = !exclusive && (has_field_release || arm && kept_by.is_some()) && drop_holder.is_none();
     let checker_shared = |checker: &str| {
         let place = if rap.holds_value() { "value" } else { "resource" };
         let name = styled_name_html(name);
@@ -12724,8 +13025,12 @@ fn owner_loan_title(
     let ambiguous = !exclusive && possible_sources.is_some_and(|sources| sources.len() > 1)
         && holder.is_some_and(|h| holder_rap(h).is_some_and(|r| r.is_ref())
             && loans.iter().all(|loan| table.loan(fn_line, loan.loan).is_some_and(|info| info.via_call.iter().any(|p| p == h))));
-    let duration_holder = kept_by.or_else(|| exact_holder.filter(|_| holder.is_some_and(|h|
-        loans.iter().all(|loan| loan.forwarded_to.contains(h)))));
+    let field_carrier = loans.first().and_then(|loan| field_release_carriers(loan))
+        .and_then(|names| names.first().filter(|_| names.len() == 1))
+        .filter(|name| loans.iter().all(|loan| field_release_carriers(loan).is_some_and(|holders| holders.len() == 1 && holders.contains(*name))
+            && cell.holder_sources.get(*name).is_some_and(|sources| sources.contains(&loan.loan))));
+    let duration_holder = field_carrier.map(String::as_str).or(kept_by)
+        .or_else(|| exact_holder.filter(|_| holder.is_some_and(|h| loans.iter().all(|loan| loan.forwarded_to.contains(h)))));
     let duration = duration_holder.filter(|_| whole && !imaginary && !cell.may_lend && drop_holder.is_none())
         .map(|h| {
             if ambiguous {
@@ -12760,7 +13065,8 @@ fn owner_loan_title(
     }).and_then(|r| display_place(vd, fn_line, name, r)) {
         title.push_str(&hover_messages::state_through(&r));
     }
-    let keep_ownership = ambiguous && duration.is_some()
+    let keep_ownership = has_field_release
+        || ambiguous && duration.is_some()
         || arm && !exclusive && !reserved && !imaginary && !iterator && !cell.may_lend
             && exact_holder.is_none() && drop_holder.is_none();
     (state, title, whole, keep_ownership)
@@ -13031,8 +13337,15 @@ fn reference_segment(
             hover_messages::state_ref_moved(name, mutable)
         }
     };
+    if let Some((_, cell)) = facts.filter(|(_, cell)| cell.init == Init::Maybe && shared_field_parent_move(rap, cell)) {
+        if !matches!(layout, State::OutOfScope | State::Invalid | State::ResourceMoved { .. } |
+            State::FullPrivilege { s: LineState::Gray } | State::PartialPrivilege { s: LineState::Gray }) {
+            let title = hover_messages::shared_field_parent_move(name, cell.reference_moved_with.as_deref().unwrap(), true);
+            return (State::FullPrivilege { s: LineState::Uninit }, title);
+        }
+    }
     let readable = || {
-        let value = kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop);
+        let value = kind.map_or_else(|| rap.points_to_value(), |typ| !typ.referent_needs_drop);
         if mutable {
             hover_messages::state_mut_ref_full_privilege(name, value)
         } else {
@@ -13073,8 +13386,7 @@ fn reference_segment(
     }).collect();
     let may_lend = cell.may_lend || loans.iter().any(|(l, _)| cell.maybe_replaced_references.contains(&l.loan));
     let nested = loans.iter().any(|(l, target)| *target == NestedReferent && matches!(l.kind, "mut" | "unique"));
-    let place_label = |loan| table.loan(function, loan).map(|info|
-        info.reference_label.as_ref().unwrap_or(&info.lender));
+    let place_label = |loan| table.loan(function, loan).map(|info| info.reference_place());
     // Lent::holder is a display preference. Only a single current carrier
     // with matching direct-reference provenance can be named as borrower.
     let holder = |l: &Lent| -> Option<&ResourceAccessPoint> {
@@ -13136,7 +13448,7 @@ fn reference_segment(
         let names_borrower = !matches!(to, LentTo::Unknown) && (!may_lend || alt.is_some());
         let extra_binding = binding_shared || exclusive.iter().any(|(_, target)| *target == Coerced);
         let place = if is_binding { LentPlace::RefBinding } else {
-            LentPlace::ThroughRef { pointee_copy: !kind.referent_needs_drop, binding_borrowed: extra_binding }
+            LentPlace::ThroughRef { pointee_value: !kind.referent_needs_drop, binding_borrowed: extra_binding }
         };
         let mut title = if exclusive.iter().all(|(l, _)| l.kind == "unique") {
             hover_messages::state_unique_lent(name, to)
@@ -13232,20 +13544,27 @@ fn reference_segment(
         return (partial, title);
     }
     if !loans.is_empty() {
-        let parts: Vec<_> = loans.iter().filter_map(|(l, _)| {
-            Some((place_label(l.loan)?.clone(), matches!(l.kind, "mut" | "unique")))
+        let mut parts: Vec<_> = loans.iter().filter_map(|(l, _)| {
+            let info = table.loan(function, l.loan)?;
+            Some((info, matches!(l.kind, "mut" | "unique")))
         }).collect();
-        let kinds = |kind| parts.iter().filter(|(_, mutable)| *mutable == kind)
-            .map(|(p, _)| styled_name_html(p)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" and ");
+        if parts.iter().any(|(info, _)| info.reference_label.is_some()) {
+            parts.sort_by_key(|(info, _)| info.reference_place_order());
+        }
+        let named_parts = || parts.iter().map(|(info, mutable)| (info.reference_place().to_owned(), *mutable)).collect::<Vec<_>>();
+        let kinds = |kind| parts.iter().filter(|(_, mutable)| *mutable == kind).map(|(info, _)| {
+            let (container, field, place) = info.reference_place_order();
+            (styled_name_html(container), field, styled_name_html(place))
+        }).collect::<BTreeSet<_>>().into_iter().map(|(_, _, place)| place).collect::<Vec<_>>().join(" and ");
         let named = holder(loans[0].0).filter(|h| loans.iter().all(|(l, _)| holder(l) == Some(*h)));
         // A bare reference can carry different loans on alternative
         // paths. Several distinct loan IDs do not prove several referents.
         let direct_borrower = named.filter(|h| !may_lend && (!h.is_ref() || loans.len() == 1)
             && loans.iter().all(|(l, _)| direct(l, h)));
         let title = if !may_lend && loans.iter().all(|(l, _)| l.iterator.is_some()) {
-            hover_messages::state_mut_ref_fields_borrowed_by_loop_iterator(name, &parts)
+            hover_messages::state_mut_ref_fields_borrowed_by_loop_iterator(name, &named_parts())
         } else if let Some(h) = direct_borrower {
-            hover_messages::state_mut_ref_fields_borrowed_by(name, &parts, h.name())
+            hover_messages::state_mut_ref_fields_borrowed_by(name, &named_parts(), h.name())
         } else {
             let mut title = held;
             for (exclusive, kind) in [(true, "exclusively"), (false, "immutably")] {
@@ -13299,21 +13618,18 @@ fn trunk_ends_at_fields(vd: &VisualizationData, func: FunctionStart, name: &str,
         }) else {
             return false;
         };
-        if t.states
-            .iter()
-            .any(|(a, b, s)| *a <= row && row < *b && matches!(s, State::ResourceMoved { dropped_by_hand: false, .. }))
-            && table.segment_cell(func, f, src).is_some_and(|c| c.init == Init::Moved)
-        {
-            return true;
-        }
-        if t.history.iter().any(|(_, e)| match e {
-            Event::Branch { split_point, merge_point, .. } if *split_point <= row && row < *merge_point => {
-                rv_attrs::line_of(*merge_point, &vd.row_lines)
-                    .and_then(|r| table.segment_cell(func, f, r))
-                    .is_some_and(|c| c.init == Init::Moved)
-            }
-            _ => false,
+        let cell = if let Some(join) = t.history.iter().find_map(|(_, event)| match event {
+            Event::Branch { split_point, merge_point, join, .. } if *split_point <= row && row < *merge_point =>
+                Some(join.as_deref()),
+            _ => None,
         }) {
+            join.map(|join| join.cell.clone())
+        } else if rv_attrs::line_of(row + 1, &vd.row_lines) == Some(src) {
+            segment_interval_cell(&t.resource_access_point, vd, row, &t.history)
+        } else {
+            table.segment_cell(func, f, src)
+        };
+        if cell.is_some_and(|c| c.init == Init::Moved && table.has_move(func, f, &c)) {
             return true;
         }
         trunk_ends_at_fields(vd, func, f, row, src)
@@ -13765,7 +14081,7 @@ fn render_timelines(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
-    dots: &DotLayer,
+    dots: &mut DotLayer,
     bars: &mut ColumnMarks,
 ){
     let timelines = &visualization_data.timelines;
@@ -13805,9 +14121,27 @@ fn render_ref_line(
             match state {
                 State::OutOfScope | State::ResourceMoved { .. } => {
                     let Some((top, bracket_state)) = open.take() else { continue };
-                    if let Some(ys) = apexes.segment_ys(top, *start, None).filter(|(y1, y2)| y1 < y2) {
-                        append_reference_bracket(output, registry, brackets, vd, history, rap, &columns[hash],
-                            (top, *start), ys, bracket_state);
+                    let mut segment = top;
+                    let mut unavailable = false;
+                    for row in top..=*start {
+                        // When there is a branch on this column, its legs
+                        // describe its interior. Read the join on the trunk.
+                        let cell = (row < *start && rap.is_member() && !rap.is_mutref()
+                            && !history.iter().any(|(_, event)| matches!(event,
+                                Event::Branch { split_point, merge_point, .. } if *split_point <= row && row < *merge_point)))
+                            .then(|| reference_interval_cell(rap, vd, row, history)).flatten();
+                        let moved_at_join = shared_field_move_join(rap, row, history).is_some()
+                            || cell.as_ref().is_some_and(|c| c.init == Init::Maybe && shared_field_parent_move(rap, c));
+                        if !unavailable && (row == *start || moved_at_join) {
+                            if let Some(ys) = apexes.segment_ys(segment, row, None).filter(|(y1, y2)| y1 < y2) {
+                                append_reference_bracket(output, registry, brackets, vd, history, rap, &columns[hash],
+                                    (segment, row), ys, bracket_state);
+                            }
+                            unavailable = true;
+                        } else if unavailable && cell.is_some_and(|c| c.init == Init::Own) {
+                            segment = row;
+                            unavailable = false;
+                        }
                     }
                 }
                 State::FullPrivilege { .. } | State::PartialPrivilege { .. } if open.is_none() => {
@@ -14148,7 +14482,7 @@ mod tests {
         assert!(needs_route_repair(std::slice::from_ref(&arrow), &dots));
 
         dots.positions.insert((50, 40));
-        let (_, pieces, arcs, _) = track_hops(&[(0.0, 80.0), (24.0, 40.0), (76.0, 40.0), (100.0, 80.0)], &dots.positions).unwrap();
+        let (_, pieces, arcs, _) = track_hops(&[(0.0, 80.0), (24.0, 40.0), (76.0, 40.0), (100.0, 80.0)], &dots, false).unwrap();
         arrow.pieces = pieces;
         arrow.arcs = arcs;
         let drawing = [arrow];
@@ -14159,14 +14493,14 @@ mod tests {
 
     #[test]
     fn a_repair_cannot_put_a_crossing_arc_through_another_head() {
-        let dots = DotLayer::default();
         let head = Drawn {
             key: (1, 1), tip: "head".into(),
             tri: vec![(55.0, 37.0), (43.0, 40.0), (55.0, 43.0)],
             ..Default::default()
         };
         let route = [(15.0, 52.0), (25.0, 50.0), (75.0, 50.0)];
-        let (_, pieces, arcs, _) = track_hops(&route, &BTreeSet::from([(50, 50)])).unwrap();
+        let dots = DotLayer { positions: BTreeSet::from([(50, 50)]), ..Default::default() };
+        let (_, pieces, arcs, _) = track_hops(&route, &dots, false).unwrap();
         let shaft = Drawn { key: (2, 2), tip: "hop".into(), pieces, ..Default::default() };
         let before = route_hits(&[head.clone(), shaft.clone()], &dots, MarkClearance::DotGap);
         let after = route_hits(&[head, Drawn { arcs, ..shaft }], &dots, MarkClearance::DotGap);
@@ -14193,6 +14527,30 @@ mod tests {
         let after = route_hits(&[shaft_overlap], &dots, MarkClearance::DotGap);
         assert_eq!(before, BTreeSet::from([RouteHit::Column(key, 0)]));
         assert!(!after.is_subset(&before), "the candidate introduces a shaft overlap");
+    }
+
+    #[test]
+    fn transfer_spacing_preserves_the_gutter_and_branch_crossing() {
+        let key = (1, 1);
+        let mut dots = DotLayer {
+            legs: vec![((70.0, 48.0), (90.0, 66.0))],
+            positions: BTreeSet::from([(20, 40), (120, 40)]),
+            ..Default::default()
+        };
+        dots.lanes.ends.insert(key, ((120, 40), (20, 40), 40));
+        let route = |pieces| Drawn { key, pieces, ..Default::default() };
+        let original = route(vec![((26.0, 40.0), (102.0, 40.0))]);
+        let outside = route(vec![((11.0, 25.0), (102.0, 25.0))]);
+        let off_row = route(vec![((26.0, 55.0), (102.0, 55.0))]);
+        for candidate in [outside, off_row] {
+            // Neither candidate touches a mark or shares a shaft with an
+            // arm, so the original spacing check would have accepted it.
+            let before = std::slice::from_ref(&original);
+            let after = std::slice::from_ref(&candidate);
+            assert!(route_hits(after, &dots, MarkClearance::DotGap)
+                .is_subset(&route_hits(before, &dots, MarkClearance::DotGap)));
+            assert!(!transfer_spacing_is_safe(before, after, &dots));
+        }
     }
 
     #[test]

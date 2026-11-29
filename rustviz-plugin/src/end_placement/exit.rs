@@ -163,6 +163,21 @@ impl ExprVisitor<'_, '_> {
           {
             continue;
           }
+          // The reaching source can be local to the other leg. For
+          // example a failed let-chain test can end its scrutinee loan
+          // after binding the reference, but that binding has no
+          // column on the failed leg. The scrutinee pass places the
+          // lender release there.
+          let Some(giver_rap) = self.raps.place(rustc_middle::mir::Local::from_usize(giver.local), &giver.name)
+            .map(|data| &data.rap) else { continue };
+          if site.path.iter().any(|&(id, arm)| {
+            let Some((_, ExternalEvent::Branch { branches, .. })) =
+              branch_at(self.preprocessed_events, id, &mut Vec::new()) else { return false; };
+            branches.iter().enumerate().any(|(i, b)| i != arm && b.decl_vars.contains(giver_rap))
+              && !branches[arm].decl_vars.contains(giver_rap)
+          }) {
+            continue;
+          }
           // A holder ending the same row as a named transferee gets
           // its own end when the transferee gives the loan back.
           let handed_on = own

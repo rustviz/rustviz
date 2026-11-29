@@ -106,6 +106,10 @@ pub(crate) enum ReturnSource {
         field: usize,
         projection: Vec<Projection>,
     },
+    CallbackOutput { index: usize },
+    /// A referent query reached the loan's storage in the caller.
+    #[serde(skip)]
+    Borrowed { projection: Vec<Projection> },
     Constant,
     /// This return reaches a different variant, with no value at this path.
     Absent,
@@ -137,6 +141,9 @@ pub(crate) struct CallRelationship {
     pub row: usize,
     pub kind: CallKind,
     pub can_return: bool,
+    /// Borrowck loans on this call's executable normal return edge.
+    #[serde(skip)]
+    pub return_loans: Option<BTreeSet<usize>>,
     callee: Option<String>,
     pub return_sources: Option<BTreeSet<ReturnSource>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -306,8 +313,8 @@ pub(super) fn collect<'tcx>(
                     .or_insert_with(|| {
                         let callee = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
                         let blocks = normal_blocks(callee);
-                        let sources = return_sources(tcx, callee, &blocks, None, Place::from(RETURN_PLACE));
-                        let payloads = return_payloads(tcx, callee, &blocks);
+                        let sources = return_sources(tcx, callee, &blocks, None, Place::from(RETURN_PLACE), false);
+                        let payloads = return_payloads(tcx, callee, &blocks, Place::from(RETURN_PLACE), false);
                         let fates = if closure.is_some() && kind == CallKind::FnOnce {
                             capture_fates(tcx, callee, &blocks)
                         } else {
@@ -378,6 +385,7 @@ pub(super) fn collect<'tcx>(
             row: row(location),
             kind,
             can_return: target.is_some() && (local.is_none() || return_sources.is_some()),
+            return_loans: None,
             callee: callee.map(|id| tcx.def_path_str(id)),
             return_sources: target.and(return_sources),
             return_payloads: if target.is_some() { return_payloads } else { Vec::new() },
@@ -405,7 +413,7 @@ pub(super) fn projection(steps: &[rustc_middle::mir::PlaceElem<'_>]) -> Option<V
         .collect()
 }
 
-pub(super) fn project<'tcx>(
+pub(crate) fn project<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
     mut place: Place<'tcx>,
@@ -442,12 +450,14 @@ fn return_payloads<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
     blocks: &BTreeSet<BasicBlock>,
+    result: Place<'tcx>,
+    trace_callbacks: bool,
 ) -> Vec<ReturnPayload> {
-    let TyKind::Adt(def, args) = *body.return_ty().kind() else { return Vec::new() };
+    let TyKind::Adt(def, args) = *result.ty(body, tcx).ty.kind() else { return Vec::new() };
     if !def.is_enum() { return Vec::new(); }
     let mut work = Vec::new();
     for (index, variant) in def.variants().iter_enumerated().rev() {
-        let base = Place::from(RETURN_PLACE).project_deeper(&[ProjectionElem::Downcast(Some(variant.name), index)], tcx);
+        let base = result.project_deeper(&[ProjectionElem::Downcast(Some(variant.name), index)], tcx);
         for (field, ty) in variant.fields.iter_enumerated().rev() {
             work.push((base.project_deeper(&[ProjectionElem::Field(field, ty.ty(tcx, args))], tcx), variant.name.to_string()));
         }
@@ -456,7 +466,7 @@ fn return_payloads<'tcx>(
     while let Some((place, variant)) = work.pop() {
         match place.ty(&body.local_decls, tcx).ty.kind() {
             TyKind::Ref(..) => {
-                if let Some(sources) = return_sources(tcx, body, blocks, None, place) {
+                if let Some(sources) = return_sources(tcx, body, blocks, None, place, trace_callbacks) {
                     results.push(ReturnPayload { projection: projection(&place.projection).unwrap(), variant, sources, lender: None });
                 }
             }
@@ -474,6 +484,28 @@ fn return_payloads<'tcx>(
         }
     }
     results
+}
+
+/// A call's borrow-checker restrictions do not identify where the callee
+/// gets its return value. Trace the selected result slot through the local
+/// callee, looking for a reference produced by invoking an input callable.
+pub(super) fn callback_return_inputs(
+    tcx: TyCtxt<'_>, def: DefId, fields: &[rustc_middle::mir::PlaceElem<'_>],
+) -> BTreeSet<usize> {
+    let Some(id) = def.as_local().filter(|id| tcx.trait_of_assoc(def).is_none()
+        && tcx.hir_maybe_body_owned_by(*id).is_some()) else { return BTreeSet::new() };
+    let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
+    let Some(result) = projection(fields).and_then(|fields| project(tcx, body, Place::from(RETURN_PLACE), &fields))
+        else { return BTreeSet::new() };
+    let blocks = normal_blocks(body);
+    let mut sources = return_sources(tcx, body, &blocks, None, result, true).unwrap_or_default();
+    for payload in return_payloads(tcx, body, &blocks, result, true) {
+        sources.extend(payload.sources);
+    }
+    sources.into_iter().filter_map(|source| match source {
+        ReturnSource::CallbackOutput { index } => Some(index),
+        _ => None,
+    }).collect()
 }
 
 fn starts_with<'tcx>(place: Place<'tcx>, prefix: Place<'tcx>) -> bool {
@@ -538,11 +570,12 @@ fn writable_arguments<'tcx>(
     places
 }
 
-fn may_write<'tcx>(place: Place<'tcx>, exposed: Place<'tcx>, address: bool) -> bool {
-    if starts_with(place, exposed) {
+fn may_write<'tcx>(place: Place<'tcx>, exposed: Place<'tcx>, address: bool,
+    within: impl Fn(Place<'tcx>, Place<'tcx>) -> bool) -> bool {
+    if within(place, exposed) {
         !address || place.projection[exposed.projection.len()..].contains(&ProjectionElem::Deref)
     } else {
-        !address && starts_with(exposed, place)
+        !address && within(exposed, place)
             && !exposed.projection[place.projection.len()..].contains(&ProjectionElem::Deref)
     }
 }
@@ -556,12 +589,35 @@ fn return_sources<'tcx>(
     blocks: &BTreeSet<BasicBlock>,
     span: Option<rustc_span::Span>,
     result: Place<'tcx>,
+    trace_callbacks: bool,
 ) -> Option<BTreeSet<ReturnSource>> {
-    let mut work: Vec<_> = blocks
+    let work: Vec<_> = blocks
         .iter()
         .filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Return))
-        .map(|&bb| (body.terminator_loc(bb), result, span.is_none(), false, false))
+        .map(|&bb| (body.terminator_loc(bb), result, span.is_none(), false, false, false))
         .collect();
+    trace_sources(tcx, body, blocks, span, work, trace_callbacks, None)
+}
+
+/// Follow a reference at its release to a unique place within the original
+/// loan, including direct calls that select or forward a reference.
+pub(crate) fn member_referent<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location, slot: Place<'tcx>, borrowed: Place<'tcx>,
+) -> Option<Place<'tcx>> {
+    let blocks = normal_blocks(body);
+    let sources = trace_sources(tcx, body, &blocks, None, vec![(at, slot, true, false, false, false)], false, Some(borrowed))?;
+    let mut sources = sources.into_iter();
+    let ReturnSource::Borrowed { projection } = sources.next()? else { return None };
+    if sources.next().is_some() { return None; }
+    project(tcx, body, borrowed, &projection)
+}
+
+fn trace_sources<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, blocks: &BTreeSet<BasicBlock>,
+    span: Option<rustc_span::Span>,
+    mut work: Vec<(Location, Place<'tcx>, bool, bool, bool, bool)>,
+    trace_callbacks: bool, borrowed: Option<Place<'tcx>>,
+) -> Option<BTreeSet<ReturnSource>> {
     let exposed: Vec<_> = blocks
         .iter()
         .flat_map(|bb| &body[*bb].statements)
@@ -575,12 +631,22 @@ fn return_sources<'tcx>(
         .collect();
     let mut seen = std::collections::HashSet::new();
     let mut sources = BTreeSet::new();
-    if blocks.iter().any(|&bb| matches!(body[bb].terminator().kind, TerminatorKind::TailCall { .. })) {
+    if borrowed.is_none() && blocks.iter().any(|&bb| matches!(body[bb].terminator().kind, TerminatorKind::TailCall { .. })) {
         sources.insert(ReturnSource::Unknown);
     }
+    // The end fact preserves field indices. Reconstructing the MIR place
+    // from them can give a field a different region variable from its store.
+    let within = if borrowed.is_some() { super::places::place_under } else { starts_with };
+    let referent = |place: Place<'tcx>| {
+        let root = borrowed?;
+        if !within(place, root) { return None; }
+        let suffix = &place.projection[root.projection.len()..];
+        if !suffix.iter().all(|p| matches!(p, ProjectionElem::Field(..))) { return None; }
+        Some(ReturnSource::Borrowed { projection: projection(suffix)? })
+    };
     let mut call_writes = BTreeMap::new();
-    'trace: while let Some((at, mut place, mut selected, string_contents, mut address)) = work.pop() {
-        if !seen.insert((at, place, selected, string_contents, address)) {
+    'trace: while let Some((at, mut place, mut selected, string_contents, mut address, callback)) = work.pop() {
+        if !seen.insert((at, place, selected, string_contents, address, callback)) {
             continue;
         }
         // A loop that follows a recursive projection need not reach a
@@ -589,10 +655,14 @@ fn return_sources<'tcx>(
             sources.insert(ReturnSource::Unknown);
             continue;
         }
+        if let Some(source) = address.then(|| referent(place)).flatten() {
+            sources.insert(source);
+            continue;
+        }
         for st in body[at.block].statements[..at.statement_index].iter().rev() {
             let StatementKind::Assign(a) = &st.kind else { continue };
-            if !starts_with(place, a.0) {
-                if !address && starts_with(a.0, place) {
+            if !within(place, a.0) {
+                if !address && within(a.0, place) {
                     sources.insert(ReturnSource::Unknown);
                     continue 'trace;
                 }
@@ -658,8 +728,12 @@ fn return_sources<'tcx>(
                     continue 'trace;
                 }
             };
-            if exposed.iter().any(|&p| may_write(place, p, address)) {
+            if exposed.iter().any(|&p| may_write(place, p, address, within)) {
                 sources.insert(ReturnSource::Unknown);
+                continue 'trace;
+            }
+            if let Some(source) = address.then(|| referent(place)).flatten() {
+                sources.insert(source);
                 continue 'trace;
             }
         }
@@ -669,7 +743,13 @@ fn return_sources<'tcx>(
                 .position(|l| l == place.local)
                 .zip(projection(&place.projection))
                 .map(|(index, projection)| {
-                    if tcx.is_closure_like(body.source.def_id()) && index == 0 {
+                    if callback {
+                        if projection.iter().all(|step| *step == Projection::Deref) {
+                            ReturnSource::CallbackOutput { index }
+                        } else {
+                            ReturnSource::Unknown
+                        }
+                    } else if tcx.is_closure_like(body.source.def_id()) && index == 0 {
                         let fields = if body.local_decls[place.local].ty.is_ref() {
                             projection.strip_prefix(&[Projection::Deref]).unwrap_or_default()
                         } else {
@@ -698,9 +778,49 @@ fn return_sources<'tcx>(
             let mut string_contents = string_contents;
             if let TerminatorKind::Call { func, args, destination, target: Some(target), .. } = &term.kind {
                 if *target == at.block
-                    && starts_with(place, *destination)
+                    && within(place, *destination)
                     && (!address || place.projection[destination.projection.len()..].contains(&ProjectionElem::Deref))
                 {
+                    let suffix = &place.projection[destination.projection.len()..];
+                    // MIR can return a reborrow of the callback's reference.
+                    // One dereference under an address keeps its referent.
+                    if trace_callbacks && !callback
+                        && ((!address && suffix.is_empty()) || (address && suffix == [ProjectionElem::Deref]))
+                        && kind(tcx, func.const_fn_def().map(|(def, _)| def)).is_callable()
+                        && destination.ty(body, tcx).ty.is_ref()
+                    {
+                        if let Some(receiver) = args.first().and_then(|arg| arg.node.place()) {
+                            work.push((body.terminator_loc(pred), receiver, selected, false, false, true));
+                            continue;
+                        }
+                    }
+                    if borrowed.is_some() {
+                        let source = (|| {
+                            let (def, _) = func.const_fn_def()?;
+                            let id = def.as_local().filter(|&id|
+                                tcx.trait_of_assoc(def).is_none() && tcx.hir_maybe_body_owned_by(id).is_some())?;
+                            let callee = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
+                            let (slot, rest) = suffix.split_at(suffix.iter().position(|p| *p == ProjectionElem::Deref)
+                                .unwrap_or(suffix.len()));
+                            let slot = project(tcx, callee, Place::from(RETURN_PLACE), &projection(slot)?)?;
+                            if !slot.ty(callee, tcx).ty.is_ref() { return None; }
+                            let sources = return_sources(tcx, callee, &normal_blocks(callee), None, slot, false)?;
+                            let mut inputs = sources.into_iter();
+                            let ReturnSource::Input { index, projection, string_contents: false } = inputs.next()? else { return None };
+                            if inputs.next().is_some() { return None; }
+                            let input = args.get(index)?.node.place()?;
+                            let input = project(tcx, body, input, &projection)?;
+                            let selects = projection.first() == Some(&Projection::Deref);
+                            let rest = if selects { rest.strip_prefix(&[ProjectionElem::Deref]).unwrap_or(rest) } else { rest };
+                            Some((input.project_deeper(rest, tcx), selects || address))
+                        })();
+                        if let Some((place, address)) = source {
+                            work.push((body.terminator_loc(pred), place, selected, false, address, false));
+                        } else {
+                            sources.insert(ReturnSource::Unknown);
+                        }
+                        continue;
+                    }
                     // The standard String deref returns its own contents.
                     let string_view = func.const_fn_def().is_some_and(|(method, generics)| {
                         tcx.is_diagnostic_item(Symbol::intern("string_as_str"), method)
@@ -720,12 +840,12 @@ fn return_sources<'tcx>(
                     string_contents = true;
                 } else if call_writes.entry(pred).or_insert_with(|| writable_arguments(
                     tcx, body, blocks, body.terminator_loc(pred), args.iter().filter_map(|arg| arg.node.place()),
-                )).iter().any(|&exposed| may_write(place, exposed, address)) {
+                )).iter().any(|&exposed| may_write(place, exposed, address, within)) {
                     sources.insert(ReturnSource::Unknown);
                     continue;
                 }
             }
-            work.push((body.terminator_loc(pred), source, selected, string_contents, address));
+            work.push((body.terminator_loc(pred), source, selected, string_contents, address, callback));
         }
     }
     (!sources.is_empty()).then_some(sources)
@@ -738,7 +858,7 @@ pub(crate) fn return_arguments<'tcx>(
     body: &Body<'tcx>,
     span: Option<rustc_span::Span>,
 ) -> Option<BTreeSet<Option<rustc_middle::mir::Local>>> {
-    return_sources(tcx, body, &normal_blocks(body), span, Place::from(RETURN_PLACE))?
+    return_sources(tcx, body, &normal_blocks(body), span, Place::from(RETURN_PLACE), false)?
         .into_iter()
         .map(|source| match source {
             ReturnSource::Input { index, .. } => body.args_iter().nth(index).map(Some),

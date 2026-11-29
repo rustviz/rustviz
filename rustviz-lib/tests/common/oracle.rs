@@ -1251,9 +1251,8 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                 {
                     continue;
                 }
-                // `data-rv-event` lists each event name once, so a dot that
-                // moves, gets a value and moves again reads `move acquire`:
-                // with both kinds on the dot, the order says nothing.
+                // A dot with both kinds can cover different paths or
+                // moments on the row. Keep the point probe conservative.
                 let has = |es: &[&str]| last.events.iter().any(|e| es.contains(&e.as_str()));
                 if has(MOVE_EVENTS) && has(VALUE_EVENTS) {
                     *skips.entry("a dot that both moves and gives a value").or_default() += 1;

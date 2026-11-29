@@ -42,3 +42,14 @@ pub fn struct_early_exit(consume: bool, early: bool, mut p: Pair) {
     }
     p.taken = Guard("replacement");
 }
+
+pub fn nested_move_join(outer: bool, consume: bool, mut p: Pair) {
+    if outer {
+        if consume {
+            drop(p.taken);
+        }
+        std::hint::black_box(p.kept.0);
+        p.taken = Guard("restored");
+        std::hint::black_box(p.taken.0);
+    }
+}

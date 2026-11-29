@@ -94,4 +94,38 @@ fn distinct_parents() {
     after.len();
 }
 
+fn stored_on_both_arms(r: &String, choose: bool) {
+    let mut refs = Vec::new();
+    if choose {
+        refs.push(r);
+    } else {
+        refs.push(r);
+        refs[0].len();
+    }
+}
+
+fn same_row_projected_jump(skip: bool) {
+    let mut text = String::new();
+    let slot = MutableSlot { reference: &mut text };
+    'block: {
+        if skip { break 'block; } drop(slot.reference);
+    }
+}
+
+enum Route {
+    Skip,
+    Read,
+}
+
+fn read<T>(value: T) {
+    std::hint::black_box(value);
+}
+
+fn caller_passes_the_incoming_reference(value: &String, route: Route) {
+    match route {
+        Route::Skip => println!("skip"),
+        Route::Read => read(value),
+    }
+}
+
 fn main() {}

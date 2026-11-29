@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Bump the synchronized version of all five published RustViz crates.
 #
-# Per the project's release scheme, the five published crates share a
-# `v2.Y.0` version (Z always 0). One tag publishes them all from
+# The five published crates share one `vX.Y.Z` version. One tag publishes them all from
 # `.github/workflows/publish.yml`, so the five Cargo.toml manifests
 # must be in lockstep before tagging — the publish workflow rejects
 # the tag otherwise.
 #
 # Usage:
-#   scripts/bump-version.sh           # auto-increment Y: 2.3.0 -> 2.4.0
-#   scripts/bump-version.sh 5         # set explicit Y: -> 2.5.0
+#   scripts/bump-version.sh           # next minor, same major: 2.3.0 -> 2.4.0
+#   scripts/bump-version.sh 5         # set the minor, same major: -> 2.5.0
+#   scripts/bump-version.sh 2.1.2     # set a full version (patch or major bump)
 #
 # What it edits:
 #   - rustviz-plugin/Cargo.toml             (package version)
@@ -20,27 +20,32 @@
 #   - Cargo.lock                            (refreshed via `cargo update -w`)
 #
 # After this runs, review the diff, commit, push to main, then once
-# merged tag `v2.Y.0` and push the tag.
+# merged tag `vX.Y.Z` and push the tag.
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CURRENT=$(grep -m1 '^version = ' rustviz-lib/Cargo.toml | sed -E 's/^version = "(.+)"/\1/')
+CURRENT_MAJOR=$(echo "$CURRENT" | awk -F. '{print $1}')
 CURRENT_Y=$(echo "$CURRENT" | awk -F. '{print $2}')
 
-if [ $# -ge 1 ]; then
-    NEW_Y="$1"
+# SemVer numeric components may be zero, but cannot start with zero.
+COMPONENT='(0|[1-9][0-9]*)'
+if [ $# -ge 1 ] && [[ "$1" =~ ^${COMPONENT}\.${COMPONENT}\.${COMPONENT}$ ]]; then
+    NEW="$1"
 else
-    NEW_Y=$((CURRENT_Y + 1))
+    if [ $# -ge 1 ]; then
+        NEW_Y="$1"
+    else
+        NEW_Y=$((CURRENT_Y + 1))
+    fi
+    # Guard against typos like `bump-version.sh v5` or non-integer args.
+    if ! [[ "$NEW_Y" =~ ^${COMPONENT}$ ]]; then
+        echo "error: expected X.Y.Z or a non-negative integer minor, with no leading zeroes (got: $NEW_Y)" >&2
+        exit 2
+    fi
+    NEW="${CURRENT_MAJOR}.${NEW_Y}.0"
 fi
-
-# Guard against typos like `bump-version.sh v5` or non-integer args.
-if ! [[ "$NEW_Y" =~ ^[0-9]+$ ]]; then
-    echo "error: minor version must be a non-negative integer (got: $NEW_Y)" >&2
-    exit 2
-fi
-
-NEW="2.${NEW_Y}.0"
 
 if [ "$NEW" = "$CURRENT" ]; then
     echo "current version is already ${NEW}; nothing to do" >&2

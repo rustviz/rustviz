@@ -235,8 +235,8 @@ const BOOK: &[Snippet] = &[
             "Copy from s to t",
             "t is initialized with a copy of s",
             "s's reference is copied (not the value it points to)",
-            "s's borrow of the string literal ends (string literals live for the whole program)",
-            "t's borrow of the string literal ends (string literals live for the whole program)",
+            "s stops using this reference to the string literal (string literals live for the whole program)",
+            "t stops using this reference to the string literal (string literals live for the whole program)",
         ],
         must_not_contain: &[
             "s's immutable borrow ends (what it borrows from isn't shown)",
@@ -585,7 +585,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Copy from n to x",
             "msg is bound to an immutable reference (in all branches above)",
-            "L8 msg's borrow of the string literal ends (string literals live for the whole program)",
+            "L8 msg stops using this reference to the string literal (string literals live for the whole program)",
         ],
         must_not_contain: &[
             "L8 msg's immutable borrow ends (what it borrows from isn't shown)",
@@ -785,7 +785,7 @@ const BOOK: &[Snippet] = &[
             // `}` (#1081).
             "L6 the value text points to is immutably borrowed by the `for` loop's iterator, through a copy of text, until the loop ends",
             "L9 the `for` loop's iterator no longer borrows the value text points to",
-            "L9 text's borrow of the string literal ends (string literals live for the whole program)",
+            "L9 text stops using this reference to the string literal (string literals live for the whole program)",
             // #1266: the borrow of map comes from `entry`; `or_insert`
             // passes it on (it named `or_insert` before).
             "L7 Mutable borrow from map to count: entry's signature gives the value it returns the same lifetime as the reference passed as its receiver and its argument (the other is a value with no column here), so map stays borrowed while count is in use; or_insert passes the borrow on",
@@ -803,7 +803,7 @@ const BOOK: &[Snippet] = &[
             // split_whitespace is a method, not a lender (#868).
             "word's shared borrow of split_whitespace ends",
             "L6 split_whitespace no longer borrows the value text points to",
-            "L6 text's borrow of the string literal ends (string literals live for the whole program)",
+            "L6 text stops using this reference to the string literal (string literals live for the whole program)",
         ],
         ..E
     },
@@ -938,14 +938,14 @@ const BOOK: &[Snippet] = &[
             "Immutable reborrow from list to largest",
             "a reference from largest is returned to the caller; the data it points to is not copied",
             "number_list is passed to largest by shared reference. largest may read it",
-            "item's reference is copied (not the resource it points to)",
+            "item's reference is copied (not the value it points to)",
             "L5 largest is assigned a copy of item's reference",
             "L13 result holds an immutable reference",
             "L13 Immutable borrow from number_list to result: largest's signature gives the reference it returns the same lifetime as its argument",
             "L14 If result holds a shared borrow affecting number_list, that borrow ends here. It no longer restricts access to number_list",
             "number_list goes out of scope. Its resource is dropped.",
             // #754: list's borrow goes on in the caller, through result.
-            "the resource list points to is immutably borrowed by largest",
+            "the value list points to is immutably borrowed by largest",
         ],
         must_not_contain: &[
             "L3 item is bound to an immutable reference; it can read the borrowed resource",
@@ -993,7 +993,7 @@ const BOOK: &[Snippet] = &[
             "x is an immutable borrow from the caller",
             "string2 is bound to an immutable reference",
             "string1 is passed to as_str by shared reference (as self, implicitly borrowed). as_str may read it",
-            "L8 string2's borrow of the string literal ends (string literals live for the whole program)",
+            "L8 string2 stops using this reference to the string literal (string literals live for the whole program)",
             "L8 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments (the other is a value with no column here), so string1 stays borrowed while result is in use",
             "L9 If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
             // Each branch of the tail `if` returns its reference (#674).
@@ -1042,9 +1042,10 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "Move from s to show",
             "Copy from n to show",
-            "t goes out of scope. Its resource is dropped.",
+            "t goes out of scope. Rust drops its value if its concrete type needs drop.",
             "s goes out of scope. No resource is dropped.",
         ],
+        must_not_contain: &["t goes out of scope. Its resource is dropped."],
         ..E
     },
     // ─── Chapter 13: closures and iterators ───────────────────────────
@@ -1104,7 +1105,7 @@ const BOOK: &[Snippet] = &[
         status: Missing,
         note: "the closure's capture of k when passed as an argument is missing (#298)",
         must_contain: &[
-            "f acquires ownership from the caller",
+            "f acquires ownership of a value from the caller",
             "L2 Calling f borrows f by shared reference as the receiver. The call may read through it. When the call returns, its receiver borrow ends",
             "f goes out of scope. Rust drops the callable value if its concrete type needs drop.",
             "r receives the value apply() returns",
@@ -1309,7 +1310,7 @@ const BOOK: &[Snippet] = &[
         must_contain: &[
             "spaces is bound to an immutable reference",
             "A shared reference through spaces is passed to len (as self). len may read through it",
-            "L3 spaces's borrow of the string literal ends (string literals live for the whole program)",
+            "L3 spaces stops using this reference to the string literal (string literals live for the whole program)",
             "L3 spaces₂ is initialized with the value len() returns",
             "L5 spaces₂ goes out of scope",
         ],
@@ -1317,7 +1318,7 @@ const BOOK: &[Snippet] = &[
             "spaces is the owner of the resource",
             "spaces acquires ownership of a resource",
             "spaces's shared borrow of *spaces ends",
-            "L4 spaces's borrow of the string literal ends (string literals live for the whole program)",
+            "L4 spaces stops using this reference to the string literal (string literals live for the whole program)",
             "L4 spaces's immutable borrow ends",
             "L3 spaces is assigned the result of len",
         ],
@@ -1540,6 +1541,7 @@ const BOOK: &[Snippet] = &[
         ],
         must_not_contain: &[
             "c goes out of scope. Its resource is dropped.",
+            "c goes out of scope. This value needs no drop glue.",
             "c is passed to borrow_mut by shared reference",
         ],
         ..E
@@ -1973,6 +1975,101 @@ fn check_book_paths(id: &str, timeline: &str) {
 
     let tooltip = |n: roxmltree::Node| clean_tooltip(n.attribute("data-tooltip-text").unwrap_or_default());
     match id {
+        "c8_03_vec_get_match" => {
+            // MIR copies the Some payload. The same shared loan reaches
+            // the arm binding, remains live through formatting, then ends.
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let geo = parse(&doc);
+            let dot = |var, event| timeline_dot(&doc, var, "5", event).0;
+            let v = dot("v", "static_lend");
+            let third = dot("third", "duplicate");
+            let payload = dot("third₂", "copy");
+            for (from, to, source, target, text) in [
+                ("third", "third₂", third, payload, "Partial copy"),
+                ("v", "third₂", v, payload, "a reference copied out of third"),
+                ("third", "v", third, v, "the shared borrow of v continues in third₂"),
+                ("third₂", "v", dot("third₂", "static_die"), doc.descendants()
+                    .filter(|n| n.attribute("data-rv-var") == Some("v")
+                        && n.attribute("data-rv-line") == Some("5")
+                        && n.attribute("data-rv-event") == Some("static_reacquire"))
+                    .flat_map(|n| n.descendants()).find(|n| n.has_tag_name("circle"))
+                    .map(|n| (n.attribute("cx").unwrap().parse().unwrap(), n.attribute("cy").unwrap().parse().unwrap()))
+                    .unwrap(), "that borrow ends here"),
+            ] {
+                assert!(geo.arrow_connects(from, to, "5", (source, target), |tip| clean_tooltip(tip).contains(text)),
+                    "{id}: the {from} to {to} arrow must connect the event dots and explain the transfer");
+                assert!(geo.arrow_tip_reaches(from, to, "5", target),
+                    "{id}: the {from} to {to} arrow tip must reach the target dot's rim");
+            }
+            assert!(geo.parallel_tracks_separated(("v", "third₂"), ("third", "third₂"), "5", 27.0),
+                "{id}: the two transfers into the payload share the row and need separate tracks");
+        }
+        "c5_07_method_self_consume" | "m_07_tuple_var_destructure_move" => {
+            // The return moves self.name. The tuple pattern moves both
+            // non-Copy fields. Neither aggregate still owns a field.
+            let (var, line) = if id.starts_with("c5_") { ("self", "7") } else { ("pair", "3") };
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let geo = parse(&doc);
+            let (end, mark) = timeline_dot(&doc, var, line, "fields_moved");
+            assert!(tooltip(mark).contains("fields have been moved out"));
+            assert!(geo.main_segments(var, "full_privilege").any(|(_, b)| near(b, end)));
+        }
+        "c13_11_sort_by_key_fnmut" => {
+            // Both loans are released by the normal successor of the
+            // sort_by_key MIR Call, on the last line of the expression.
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let geo = parse(&doc);
+            for var in ["list", "num_sort_operations"] {
+                let (end, mark) = timeline_dot(&doc, var, "7", "mutable_reacquire");
+                assert!(tooltip(mark).contains("is no longer mutably borrowed"));
+                assert!(geo.main_segments(var, "revoked_privilege").any(|(_, b)| near(b, end)));
+                assert!(geo.main_segments(var, "full_privilege").any(|(a, _)| near(a, end)));
+            }
+        }
+        "m_04_loop_break_string" | "m_10_for_range_break" => {
+            // The true MIR successor breaks. Only the false successor
+            // reaches the next iteration or the remaining loop body.
+            let (var, split_line, break_line, join_line) = if id.starts_with("m_04") {
+                ("counter", "5", "6", "7")
+            } else {
+                ("i", "4", "5", "6")
+            };
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let stop = doc.descendants().find(|node| node.attribute("data-rv-kind") == Some("stop_bar")
+                && node.attribute("data-rv-part").is_none() && node.attribute("data-rv-var") == Some(var)
+                && node.attribute("data-rv-line") == Some(break_line)).expect("stop bar on the break row");
+            let num = |a| stop.attribute(a).unwrap().parse::<f64>().unwrap();
+            let exit = ((num("x1") + num("x2")) / 2.0, num("y1"));
+            assert!(parse(&doc).fork_exit_paths(var, split_line, exit, join_line, true),
+                "{id}: the true leg stops at the break and the false leg reaches the join");
+            for arm in ["if", "else"] {
+                let clause = format!("This segment leads into the {arm} branch.");
+                let holds = format!("{var} holds a copyable value");
+                assert!(doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("branch_line")
+                    && n.attribute("data-rv-var") == Some(var)
+                    && n.attribute("data-rv-line") == Some(split_line)).any(|n| {
+                        let tip = tooltip(n);
+                        tip.contains(&clause) && tip.contains(&holds)
+                    }), "{id}: the {arm} fork must explain its path and the copyable value");
+            }
+        }
+        "c15_06_rc_method_clone" => {
+            // MIR passes String::from's result temporary to Rc::new.
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            assert!(parse(&doc).call_results_connect("String::from", "Rc::new", "4"),
+                "{id}: the arrow must connect the producer and consumer glyphs");
+        }
+        "c6_04_match_moves_string" | "c9_01_result_match" | "c6_10_match_guard"
+        | "c8_15_vec_for_by_value" | "x04_tuple_field_simple" => {
+            // MIR moves the owned payload and iterator element, and copies
+            // the Copy payload, guard binding and tuple element.
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let geo = parse(&doc);
+            let defects: Vec<_> = common::geometry::check(&geo).into_iter().filter(|(check, _)| {
+                matches!(*check, "unmarked-column-crossing" | "call-icon-over-arrow-target" | "drop-mark-off-dot")
+            }).collect();
+            assert!(defects.is_empty(), "{id}: {defects:?}");
+        }
         "c6_11_enum_method" => {
             // MIR switches on the discriminant of *self. Only Write borrows
             // its payload through self. Quit prints without using self again.

@@ -47,13 +47,17 @@ use std::{
     env,
     error::Error,
     fmt, fs,
-    io::{Read, Write},
-    path::Path,
-    process::{Command, Stdio},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
-use tempfile::tempdir;
+use tempfile::{tempdir, TempDir};
+
+#[cfg(windows)]
+mod runner_windows;
 
 /// Verbatim contents of `rust-toolchain.toml`, embedded at compile
 /// time. The single source of truth for which nightly + components
@@ -143,10 +147,21 @@ pub const HELPERS_JS: &str = include_str!("helpers.js");
 /// `playground/frontend/public/ex-assets/` (a corpus test checks it).
 pub const TELEMETRY_JS: &str = include_str!("rv-telemetry.js");
 
-/// Hard wall-clock cap on a single visualization request, in seconds.
-/// Compilation of legitimate examples completes well under a second; this is
-/// a safety net against malicious input that wedges rustc.
-const RUNNER_TIMEOUT_SECS: u64 = 20;
+/// Wall-clock cap on a sandboxed visualization request.
+const RUNNER_TIMEOUT: Duration = Duration::from_secs(20);
+/// Default cap on a local render (the user's own toolchain, not the sandbox).
+/// Before #1979 local renders had no cap at all; 120 s proved too short for
+/// large programs on loaded machines (Windows CI timed out 64 corpus renders).
+/// Override with `RUSTVIZ_LOCAL_TIMEOUT_SECS`; `0` disables the cap.
+const LOCAL_COMPILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn local_compile_timeout() -> Duration {
+    match std::env::var("RUSTVIZ_LOCAL_TIMEOUT_SECS").ok().and_then(|s| s.trim().parse::<u64>().ok()) {
+        Some(0) => Duration::from_secs(60 * 60 * 24 * 365),
+        Some(secs) => Duration::from_secs(secs),
+        None => LOCAL_COMPILE_TIMEOUT,
+    }
+}
 
 /// Coarse classification of a [`Rustviz::new`] failure, for callers that
 /// present failures differently (the playground picks an HTTP status and
@@ -443,10 +458,19 @@ impl Rustviz {
     /// pinned by `rust-toolchain.toml`; the `local` backend
     /// additionally needs `cargo rv-plugin` on `PATH`.
     pub fn new(code_str: &str) -> Result<Rustviz, Box<dyn Error>> {
+        Self::new_with_cancellation(code_str, &AtomicBool::new(false))
+    }
+
+    /// Render with a caller-supplied cancellation flag. Setting the flag
+    /// stops the runner and cleans up its local crate before returning.
+    pub fn new_with_cancellation(
+        code_str: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<Rustviz, Box<dyn Error>> {
         let raw = match runner_backend()?.as_str() {
-            "docker" => run_docker(code_str)?,
-            "sandbox" => run_sandbox(code_str)?,
-            "local" => run_local(code_str)?,
+            "docker" => run_docker(code_str, cancelled)?,
+            "sandbox" => run_sandbox(code_str, cancelled)?,
+            "local" => run_local(code_str, cancelled)?,
             other => {
                 return Err(Box::new(RvError::BadConfig(format!(
                     "RV_RUNNER must be \"docker\", \"sandbox\" or \"local\" (got {:?})",
@@ -497,7 +521,7 @@ fn runner_backend() -> Result<String, Box<dyn Error>> {
 /// Docker path (local dev; formerly Fly production): spawn a sandboxed container,
 /// pipe the user's source on stdin, capture stdout. Container flags must be
 /// kept in sync with the guarantees described in playground/SECURITY.md.
-fn run_docker(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
     let image = env::var("RV_RUNNER_IMAGE").unwrap_or_else(|_| DEFAULT_RUNNER_IMAGE.to_string());
     let mut cmd = Command::new("docker");
     cmd.args([
@@ -516,7 +540,7 @@ fn run_docker(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         "--tmpfs=/tmp:rw,size=32m",
         &image,
     ]);
-    run_with_deadline(cmd, code_str, "docker")
+    run_sandboxed(cmd, code_str, "docker", cancelled)
 }
 
 /// Production path (Cloud Run): run the runner script inside a
@@ -535,7 +559,7 @@ fn run_docker(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
 ///
 /// Fails closed: an unset or empty `RV_SANDBOX_CMD` is a configuration
 /// error, never "run unsandboxed".
-fn run_sandbox(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
     let prefix = env::var("RV_SANDBOX_CMD").unwrap_or_default();
     let mut argv = prefix.split_whitespace();
     let program = argv.next().ok_or_else(|| {
@@ -545,22 +569,38 @@ fn run_sandbox(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         env::var("RV_RUNNER_SCRIPT").unwrap_or_else(|_| "/usr/local/bin/rv-runner".to_string());
     let mut cmd = Command::new(program);
     cmd.args(argv).arg(script);
-    run_with_deadline(cmd, code_str, "sandbox launcher")
+    run_sandboxed(cmd, code_str, "sandbox launcher", cancelled)
 }
 
 /// Printed on stderr by playground/runner/rv-runner.sh when its inner
 /// timeout kills the plugin.
 const RUNNER_TIMEOUT_SENTINEL: &str = "rustviz-runner: compile timed out";
 
-/// Cap on how much of each child stream we keep. The largest curated
-/// example renders to ~30 KiB; anything beyond a few MiB is pathological.
+/// Cap on how much of each sandboxed child stream we keep.
 /// Excess output is drained (so the child never blocks on a full pipe)
 /// and discarded.
 const MAX_STREAM_BYTES: usize = 4 * 1024 * 1024;
 
-/// Read `r` to EOF on a background thread, keeping at most
-/// `MAX_STREAM_BYTES`.
-fn drain_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8>> {
+fn run_sandboxed(
+    cmd: Command,
+    code_str: &str,
+    what: &str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let output = run_with_deadline(cmd, code_str, RUNNER_TIMEOUT, MAX_STREAM_BYTES, Some(what), cancelled)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // rv-runner can hit its own deadline before the outer launcher does.
+        if output.status.code() == Some(124) || stderr.contains(RUNNER_TIMEOUT_SENTINEL) {
+            return Err(Box::new(RvError::Timeout));
+        }
+        return Err(Box::new(classify_failure(&stderr)));
+    }
+    Ok(output.stdout)
+}
+
+/// Read `r` to EOF on a background thread, keeping at most `limit` bytes.
+fn drain_stream<R: Read + Send + 'static>(mut r: R, limit: usize) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
         let mut kept = Vec::new();
         let mut buf = [0u8; 16 * 1024];
@@ -568,7 +608,7 @@ fn drain_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8
             match r.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    let room = MAX_STREAM_BYTES.saturating_sub(kept.len());
+                    let room = limit.saturating_sub(kept.len());
                     kept.extend_from_slice(&buf[..n.min(room)]);
                 }
             }
@@ -577,23 +617,31 @@ fn drain_capped<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<Vec<u8
     })
 }
 
-/// Spawn `cmd` with `code_str` on stdin and wait up to
-/// `RUNNER_TIMEOUT_SECS`, returning stdout on success.
+/// Run `cmd` with `code_str` on stdin. The deadline covers the launcher
+/// and its pipes, which a descendant can keep open after it exits.
 ///
 /// * stdin, stdout and stderr are each serviced on their own thread, so a
 ///   child that writes more than a pipe buffer before exiting can't
 ///   deadlock against us.
-/// * On Unix the child leads its own process group and the deadline kills
-///   the whole group, not just the launcher, so whatever it spawned
-///   (cargo, rustc) dies with it. Launchers that daemonize their payload
+/// * On Unix and Windows the launcher and its descendants run in their
+///   own process group or job, which is stopped at the deadline or on
+///   cancellation. Launchers that daemonize their payload
 ///   (e.g. `docker run`, whose container outlives a killed client) must
 ///   also be bounded from the inside; `rv-runner.sh` wraps the plugin in
 ///   `timeout` for that reason.
 fn run_with_deadline(
     mut cmd: Command,
     code_str: &str,
-    what: &str,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+    timeout: Duration,
+    stream_limit: usize,
+    sandbox: Option<&str>,
+    cancelled: &AtomicBool,
+) -> Result<Output, Box<dyn Error>> {
+    let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "Visualization interrupted");
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Box::new(interrupted()));
+    }
+    let deadline = Instant::now() + timeout;
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -602,9 +650,16 @@ fn run_with_deadline(
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| RvError::SandboxUnavailable(format!("failed to spawn {}: {}", what, e)))?;
+    let spawn_error = |e| -> Box<dyn Error> {
+        match sandbox {
+            Some(what) => Box::new(RvError::SandboxUnavailable(format!("failed to spawn {what}: {e}"))),
+            None => Box::new(e),
+        }
+    };
+    #[cfg(windows)]
+    let (mut child, job) = runner_windows::Job::spawn(&mut cmd).map_err(spawn_error)?;
+    #[cfg(not(windows))]
+    let mut child = cmd.spawn().map_err(spawn_error)?;
 
     let stdin = child.stdin.take();
     let input = code_str.as_bytes().to_vec();
@@ -615,91 +670,103 @@ fn run_with_deadline(
             let _ = s.write_all(&input);
         }
     });
-    let out = drain_capped(child.stdout.take().expect("piped stdout"));
-    let err = drain_capped(child.stderr.take().expect("piped stderr"));
+    let out = drain_stream(child.stdout.take().expect("piped stdout"), stream_limit);
+    let err = drain_stream(child.stderr.take().expect("piped stderr"), stream_limit);
 
-    let deadline = Instant::now() + Duration::from_secs(RUNNER_TIMEOUT_SECS);
     let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+        if cancelled.load(Ordering::Relaxed) {
+            break Err(Box::new(interrupted()) as Box<dyn Error>);
         }
-        if Instant::now() >= deadline {
-            kill_tree(&mut child);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break Err(Box::new(RvError::Timeout));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) if writer.is_finished() && out.is_finished() && err.is_finished() => break Ok(status),
+            Ok(_) => thread::sleep(remaining.min(Duration::from_millis(20))),
+            Err(e) => break Err(Box::new(e)),
+        }
+    };
+    let status = match status {
+        Ok(status) => status,
+        Err(e) => {
+            #[cfg(unix)]
+            kill_process_group(&child);
+            #[cfg(windows)]
+            job.terminate();
+            let _ = child.kill();
             let _ = child.wait();
-            let _ = writer.join();
-            return Err(Box::new(RvError::Timeout));
+            // An escaped descendant may still own a pipe. Joining its
+            // reader or writer here would undo the deadline.
+            return Err(e);
         }
-        thread::sleep(Duration::from_millis(20));
     };
     let _ = writer.join();
     let stdout = out.join().unwrap_or_default();
     let stderr = err.join().unwrap_or_default();
-    if !status.success() {
-        let stderr = String::from_utf8_lossy(&stderr).to_string();
-        // rv-runner's own `timeout` fired before ours. Launchers that pass
-        // the exit status through give 124; the ones that don't (Cloud
-        // Run's `sandbox do` exits 1) still carry the sentinel on stderr.
-        if status.code() == Some(124) || stderr.contains(RUNNER_TIMEOUT_SENTINEL) {
-            return Err(Box::new(RvError::Timeout));
-        }
-        return Err(Box::new(classify_failure(&stderr)));
-    }
-    Ok(stdout)
+    Ok(Output { status, stdout, stderr })
 }
 
 #[cfg(unix)]
-fn kill_tree(child: &mut std::process::Child) {
+fn kill_process_group(child: &std::process::Child) {
     // process_group(0) above made the child's pid its pgid.
     let pgid = child.id() as libc::pid_t;
     // SAFETY: plain syscall; a stale pgid just yields ESRCH.
     unsafe {
         libc::kill(-pgid, libc::SIGKILL);
     }
-    let _ = child.kill();
 }
 
-#[cfg(not(unix))]
-fn kill_tree(child: &mut std::process::Child) {
-    let _ = child.kill();
+/// Run the local plugin against a temporary crate. Proc macros in user
+/// code execute with the same permissions as the host process.
+fn run_local(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+    run_local_in(tempdir()?, code_str, plugin_command, local_compile_timeout(), cancelled)
 }
 
-/// Dev-only path: run the plugin in-process against a tempdir. Convenient
-/// when iterating without Docker, but UNSAFE for untrusted input — proc
-/// macros in user code execute as the host process.
-fn run_local(code_str: &str) -> Result<Vec<u8>, Box<dyn Error>> {
-    let tempdir = tempdir()?;
+fn run_local_in(
+    tempdir: TempDir,
+    code_str: &str,
+    plugin: impl FnOnce(&Path) -> Command,
+    timeout: Duration,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, Box<dyn Error>> {
     let root = tempdir.path();
-    // Crate name surfaces in rustc/cargo error messages
-    // ("could not compile `user-code`"), so use a name that reads as
-    // "this is the user's code" rather than a leaked internal
-    // placeholder.
-    let status = Command::new("cargo")
-        .args(["new", "--lib", "user-code"])
-        .current_dir(root)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(Box::new(RvError::FsError(
-            "cargo new failed".to_string(),
-        )));
+    let result = (|| -> Result<Vec<u8>, Box<dyn Error>> {
+        let cwd = prepare_local_crate(root, code_str)?;
+        // Trusted local callers can render figures larger than the
+        // sandbox output limit, for example with RV3_FACTS enabled.
+        let output = run_with_deadline(plugin(&cwd), "", timeout, usize::MAX, None, cancelled)?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(Box::new(classify_failure(&stderr)));
+        }
+        Ok(output.stdout)
+    })();
+    let path = root.display().to_string();
+    match (result, tempdir.close()) {
+        (result, Ok(())) => result,
+        (result, Err(cleanup)) => {
+            let cleanup = format!("could not remove local render crate at {path}: {cleanup}");
+            let message = match result {
+                Ok(_) => cleanup,
+                Err(render) => format!("{render}\n\n{cleanup}"),
+            };
+            Err(Box::new(RvError::FsError(message)))
+        }
     }
+}
 
+fn prepare_local_crate(root: &Path, code_str: &str) -> Result<PathBuf, Box<dyn Error>> {
     let cwd = root.join("user-code");
+    let src = cwd.join("src");
+    fs::create_dir_all(&src)?;
+    // Keep diagnostics named for the user's code. An explicit workspace
+    // root also lets this crate build when TMPDIR is inside a workspace.
+    fs::write(cwd.join("Cargo.toml"),
+        "[package]\nname = \"user-code\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n")?;
     fs::write(cwd.join("rust-toolchain.toml"), TOOLCHAIN)?;
-    fs::write(cwd.join("src").join("lib.rs"), code_str)?;
-
-    let output = plugin_command(&cwd)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-
-    if !output.status.success() {
-        return Err(Box::new(classify_failure(&String::from_utf8_lossy(
-            &output.stderr,
-        ))));
-    }
-    Ok(output.stdout)
+    fs::write(src.join("lib.rs"), code_str)?;
+    Ok(cwd)
 }
 
 /// `cargo rv-plugin` in the temp crate `cwd`. The temp crate has its own
@@ -800,6 +867,35 @@ mod tests {
         for k in ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"] {
             let v = cmd.get_envs().find(|(n, _)| *n == k);
             assert_eq!(v, Some((std::ffi::OsStr::new(k), None)), "{k} not removed");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_render_removes_its_crate_on_exit_and_timeout() {
+        for (script, expected, timeout) in [
+            ("printf result", None, RUNNER_TIMEOUT),
+            ("echo 'error[E0382]: borrow of moved value' >&2; exit 1", Some(ErrorKind::DoesNotCompile), RUNNER_TIMEOUT),
+            ("sleep 2", Some(ErrorKind::Timeout), Duration::from_millis(100)),
+            // The launcher exits successfully, but its child inherits the pipes.
+            ("sleep 2 &", Some(ErrorKind::Timeout), Duration::from_millis(100)),
+        ] {
+            let temp = tempdir().unwrap();
+            let root = temp.path().to_path_buf();
+            let result = run_local_in(temp, "fn main() {}", |cwd| {
+                assert!(cwd.join("src/lib.rs").is_file());
+                let mut cmd = Command::new("sh");
+                cmd.current_dir(cwd).args(["-c", script]);
+                cmd
+            }, timeout, &AtomicBool::new(false));
+            match expected {
+                Some(kind) => {
+                    let error = result.unwrap_err();
+                    assert_eq!(error_kind(error.as_ref()), kind, "{error}");
+                }
+                None => assert_eq!(result.unwrap(), b"result"),
+            }
+            assert!(!root.exists(), "render left {} behind", root.display());
         }
     }
 

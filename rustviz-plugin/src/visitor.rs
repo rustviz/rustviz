@@ -10,6 +10,7 @@ use rustc_hir::{StmtKind, Stmt, Expr, ExprKind, PathSegment, UnOp, Param, QPath,
 use rustc_hir::intravisit::{self, Visitor};
 use crate::expr_visitor::*;
 use crate::expr_visitor_utils::*;
+use crate::facts::drop_wording::DropGlue;
 use crate::svg_generator::data::*;
 use rustc_middle::mir::Local;
 use rustc_middle::ty::adjustment::*;
@@ -719,10 +720,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // column of the variable it's reached through (#603).
           ResourceTy::Deref(rap) =>
             push(ChainEffectKind::Assign { rap: rap.clone(), place: Some(format!("*{}", rap.name())),
-              drops_old: matches!(rap.place_write(), PlaceWrite::AssignDropsOld), held: true }),
+              drops_old: matches!(rap.place_write(), PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded), held: true }),
           ResourceTy::Index(rap, place, pw) | ResourceTy::DerefField(rap, place, pw, _) =>
             push(ChainEffectKind::Assign { rap: rap.clone(), place: Some(place.clone()),
-              drops_old: matches!(pw, PlaceWrite::AssignDropsOld), held: true }),
+              drops_old: matches!(pw, PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded), held: true }),
           _ => {}
         },
         // `r = &s` (#603).
@@ -1557,7 +1558,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         self.visit_expr(inner);
         if let Some(name) = user_macro_name(expr.span) {
           let formatting = matches!(expr.span.desugaring_kind(), Some(rustc_span::DesugaringKind::FormatLiteral { .. }));
-          self.macro_borrows_arg(inner, expr.span, name, formatting);
+          self.macro_borrows_arg(inner, expr, name, formatting);
         }
       }
       ExprKind::AddrOf(_, _, inner)
@@ -1654,7 +1655,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// event; for `s.len()`, `x + 1`, etc. the visit of `arg` already
   /// records what the expression itself does. Repeated arguments
   /// (`println!("{} {}", x, x)`) collapse to one dot.
-  fn macro_borrows_arg(&mut self, arg: &'tcx Expr<'tcx>, borrow: rustc_span::Span, name: String, formatting: bool) {
+  fn macro_borrows_arg(&mut self, arg: &'tcx Expr<'tcx>, borrow: &Expr<'tcx>, name: String, formatting: bool) {
     let Some(from) = place_rap(arg, &self.tcx, &self.raps) else { return };
     self.add_fn(name.clone());
     let line_num = expr_to_line(arg, &self.tcx);
@@ -1681,7 +1682,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       },
       _ => None,
     };
-    let operand = crate::facts::call_wording::macro_operand(self.tcx, self.mir_body, borrow,
+    let operand = crate::facts::call_wording::macro_operand(self.tcx, self.mir_body, borrow.span,
       arg.span, typeck.expr_ty(arg), binding);
     let place = operand.and_then(|_| self.tcx.sess.source_map().span_to_snippet(arg.span).ok());
     let slot = operand == Some(true);
@@ -1694,6 +1695,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     if !already {
       // format_args! takes `&arg`; the user didn't write the `&`.
       let id = *self.unique_id;
+      // The format argument can pass through other calls before the
+      // expanded consumer returns. Stay inside this macro invocation.
+      let expansion = borrow.span.source_callsite();
+      let consumer = self.tcx.hir_parent_iter(borrow.hir_id).filter_map(|(_, node)| {
+        let rustc_hir::Node::Expr(expr) = node else { return None };
+        Some(expr)
+      }).take_while(|expr| expr.span.from_expansion() && expr.span.source_callsite().source_equal(expansion))
+        .filter(|expr| matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..))).last();
+      if let Some(at) = consumer.and_then(|expr| self.mir_call(expr)?.site).map(|site| site.at) {
+        self.shared_call_sites.insert(id, at);
+      }
       self.add_external_event(line_num, ExternalEvent::PassByStaticReference { from, to, id, implicit, refcell_borrow_mut: false, pointee_interior_mut: false, result_keeps_borrow: false, stored_in: StoredIn::default(), break_alt: None, still_borrowed_by: Vec::new(), of_ref_var: slot, deep });
       *self.unique_id += 1;
     }
@@ -2440,6 +2452,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       _ => None,
     });
     if process_exit.is_some() {
+      let point = self.body_facts.and_then(|facts| facts.scope_ends.terminal_point(site))
+        .map(crate::facts::schema::SegmentPoint::Before);
       // The callee may abort, loop, or unwind. A terminal dot describes
       // the end of the picture without promising a destructor ran.
       if let Some(body) = self.body_facts {
@@ -2466,6 +2480,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         *self.unique_id += 1;
         self.exit_drops.insert(id);
         let early = Some(EarlyReturns { process_exit: process_exit.clone(), ..EarlyReturns::default() });
+        if let Some(point) = point {
+          self.row_layout.terminal_scope_points.insert(id, point);
+        }
         self.add_external_event(line, ExternalEvent::GoOutOfScope { ro: rap, id, exit_site: Some(site.source_callsite()), early });
       }
       for rap in scoped {
@@ -2480,6 +2497,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let droppable: Vec<(usize, ResourceAccessPoint)> = droppable.into_iter()
       .filter(|(_, rap)| !part_maybe_moved(rap)).collect();
+    let panic_cleanup = self.body_facts.filter(|_| how == "panic")
+      .and_then(|facts| Some((facts, facts.scope_ends.terminal_point(site)?)));
     for (idx, rap) in droppable {
       // A tuple is dropped after what its arm declared, before the
       // locals declared before its match.
@@ -2526,7 +2545,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           self.add_external_event(line, ExternalEvent::TemporaryDrop { ro: rap, ty: Some(ty), when, literal, early, part, id })
         }
         None if extended_temp => self.add_external_event(line, ExternalEvent::TemporaryDrop { ro: rap, ty: None, when, literal: false, early: false, part: None, id }),
-        None => self.add_external_event(line, ExternalEvent::GoOutOfScope { ro: rap, id, exit_site: Some(site.source_callsite()), early: None }),
+        None => {
+          // A member shares the temporary's cleanup, with no separate MIR
+          // drop for that field when the whole aggregate is dropped.
+          if rap.is_member() && panic_cleanup.is_some_and(|(facts, at)| {
+            self.raps.owner_or_group_local(&rap).and_then(|local| facts.temporary(local))
+              .is_some_and(|temp| temp.extended && facts.temporary_cleanup(temp.local, at) == Some(crate::facts::TempValue::Whole))
+          }) {
+            self.row_layout.temp_scope_ends.insert(id, crate::facts::TempValue::Whole);
+          }
+          self.add_external_event(line, ExternalEvent::GoOutOfScope { ro: rap, id, exit_site: Some(site.source_callsite()), early: None });
+        }
       }
     }
     while let Some(t) = tuples.pop() {
@@ -2627,6 +2656,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // one) ended above was dropped there already.
       if rd.rap.is_temporary() && rd.scope < line {
         continue;
+      }
+      if pictured_by_facts {
+        if let Some(drops) = self.row_layout.parameter_drops.get(rd.rap.hash()) {
+          if drops.get(&site.map(|span| span.source_callsite().with_parent(None)))
+              .is_some_and(|effect| effect.runs()) {
+            out.push((idx, rd.rap.clone()));
+          }
+          continue;
+        }
       }
       // One its drop flag decides about (moved, or given a value, on
       // some paths only) is included too: the exit drops it if it
@@ -3009,6 +3047,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       return;
     }
     let this = EndlessLoop {
+      id: l.hir_id,
       span: l.span,
       first: span_to_line(&l.span, &self.tcx),
       last: span_end_line(&l.span, &self.tcx),
@@ -3191,6 +3230,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut unreached: HashMap<usize, usize> = HashMap::new();
     // Those of an owner after a loop that never repeats: removed.
     let mut removed: HashSet<usize> = HashSet::new();
+    let mut loop_scope_owns = BTreeSet::new();
     let mut mark = |line: usize, ev: &mut ExternalEvent| match ev {
       ExternalEvent::GoOutOfScope { ro, early, id, .. } if !exit_ids.contains(id)
         && !early.as_ref().is_some_and(|e| e.process_exit.is_some()) => {
@@ -3236,6 +3276,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // loop keeps running: its column runs on to the loop's `}`
           // (#1057).
           let moved = moved_in(ro.hash(), lp.first, lp.last);
+          if self.body_facts.and_then(|f| f.loops.get(&lp.id)).and_then(|lp| lp.next_iteration.as_ref())
+            .is_some_and(|state| ro.owner_local().is_some_and(|local| state.locals.get(ro.name()) == Some(&Some(local)))
+              && state.state.get(ro.name()) == Some(&"own")
+              && state.parts.get(ro.name()).is_none_or(|p| p.moved.is_empty() && p.maybe.is_empty())
+              && !state.unnamed_maybe.contains(ro.name())) {
+            loop_scope_owns.insert(*id);
+          }
           *early = Some(EarlyReturns { runs_on: Some(LoopRunsOn { exits: lp.exits, moved }), ..EarlyReturns::default() });
           unreached.insert(*id, lp.last);
         }
@@ -3262,6 +3309,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     };
     walk(self.preprocessed_events.as_mut_slice(), &mut mark);
     walk_map(&mut *self.event_line_map, &mut mark);
+    self.row_layout.loop_scope_owns.extend(loop_scope_owns);
     if !unreached.is_empty() {
       move_ids(&mut self.preprocessed_events, &mut *self.event_line_map, &unreached);
     }
@@ -3694,7 +3742,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   pub fn mark_temp_moves(&mut self, from: usize) {
     use crate::facts::TempValue;
     fn walk(this: &ExprVisitor<'_, '_>, events: &[(usize, ExternalEvent)],
-            roots: &BTreeMap<u64, rustc_middle::mir::Local>, out: &mut BTreeMap<usize, TempMoveDisplay>, flags: &mut BTreeSet<usize>, dead: &mut HashSet<usize>) -> BTreeSet<u64> {
+            roots: &BTreeMap<u64, rustc_middle::mir::Local>, out: &mut BTreeMap<usize, TempMoveDisplay>,
+            flags: &mut BTreeSet<usize>, scopes: &mut BTreeMap<usize, TempValue>, dead: &mut HashSet<usize>) -> BTreeSet<u64> {
       let mut empty = BTreeSet::new();
       for (_, e) in events {
         let drop = match e {
@@ -3706,9 +3755,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if let Some((ro, id, site)) = drop {
           let anchor = site.map(|s| s.source_callsite().with_parent(None));
           let group = if ro.is_member() { ro.get_owner() } else { *ro.hash() };
-          if roots.get(&group).and_then(|&l| this.body_facts?.temporary(l))
-            .and_then(|t| t.root_flags.get(&anchor)) == Some(&true) {
-            flags.insert(id);
+          if let Some(temp) = roots.get(&group).and_then(|&l| this.body_facts?.temporary(l)) {
+            if temp.root_flags.get(&anchor) == Some(&true) {
+              flags.insert(id);
+            }
+            if matches!(e, ExternalEvent::GoOutOfScope { early: None, .. }) {
+              if let Some(values) = temp.root_ends.get(&anchor) {
+                let mut values = values.values();
+                // The lowered let-else may have distinct normal drops of
+                // this same temporary. Use their effect when they agree.
+                if let Some(&value) = values.next().filter(|first| values.all(|value| value == *first)) {
+                  // A whole root drop also drops its owned fields. A
+                  // partial drop needs evidence about the individual field.
+                  if !ro.is_member() || !ro.never_drops() && value == TempValue::Whole {
+                    scopes.insert(id, value);
+                  }
+                }
+              }
+            }
           }
         }
         if let Some((column, effect)) = this.temp_move(e) {
@@ -3718,7 +3782,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if let ExternalEvent::Branch { branches, live_vars, .. } = e {
           let mut common: Option<BTreeSet<u64>> = None;
           for arm in branches {
-            let ended = walk(this, &arm.e_data, roots, out, flags, dead);
+            let ended = walk(this, &arm.e_data, roots, out, flags, scopes, dead);
             if !arm.diverges {
               if let Some(common) = &mut common {
                 common.retain(|k| ended.contains(k));
@@ -3808,13 +3872,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut out = BTreeMap::new();
     let mut dead = HashSet::new();
     let mut flags = BTreeSet::new();
+    let mut scopes = BTreeMap::new();
     // A root drop also controls its pictured fields. The group owner
     // identifies the column, including extended temporary struct fields.
     #[expect(clippy::disallowed_methods, reason = "collected by unique column hash into a BTreeMap")]
     let roots = self.raps.values().filter(|rd| rd.rap.is_temporary())
       .filter_map(|rd| Some((*rd.rap.hash(), rd.rap.owner_local()?))).collect();
-    walk(self, &self.preprocessed_events[from..], &roots, &mut out, &mut flags, &mut dead);
+    walk(self, &self.preprocessed_events[from..], &roots, &mut out, &mut flags, &mut scopes, &mut dead);
     self.row_layout.temp_drop_flags.extend(flags);
+    self.row_layout.temp_scope_ends.extend(scopes);
     self.row_layout.temp_moves.extend(out);
     if !dead.is_empty() {
       let mut tail = self.preprocessed_events.split_off(from);
@@ -4181,7 +4247,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   }
 
   /// The diagram presents one body for all iterations. Mark places
-  /// that the first entry owns but a backedge can leave empty.
+  /// whose first entry and backedges disagree on initialization.
   fn note_loop_head(&mut self, expr: &'tcx Expr<'tcx>) {
     use crate::facts::LoopState;
     let Some(loops) = self.facts.map(|f| &f.loops) else { return; };
@@ -4199,11 +4265,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         && matches!(back, Some("moved" | "maybe"))
       {
         self.add_external_event(line, ExternalEvent::LoopExitMove {
-          ro: ro.clone(), definite: false, at: MaybeMovedAt::LoopHead, id: *self.unique_id,
+          ro: ro.clone(), definite: false, at: MaybeMovedAt::LoopHead { refilled: false }, id: *self.unique_id,
         });
         *self.unique_id += 1;
       }
       if first == Some("moved") && matches!(back, Some("own" | "maybe")) && change.wrote {
+        if head.state.get(name) == Some(&"maybe") {
+          self.add_external_event(line, ExternalEvent::LoopExitMove {
+            ro: ro.clone(), definite: false, at: MaybeMovedAt::LoopHead { refilled: true }, id: *self.unique_id,
+          });
+          *self.unique_id += 1;
+        }
         given.push(ro.clone());
       }
       if (entry.cause.get(name) == Some(&"moved") || entry.unnamed_maybe.contains(name))
@@ -4568,6 +4640,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       .filter_map(|(_, e)| e.is_gos_ev().cloned())
       .collect()
   }
+
+  fn mark_parameter_scope_end(&mut self, argument: Local, binding: Option<Local>, column: u64) {
+    let Some(facts) = self.body_facts else { return };
+    if facts.scope_ends.future_arguments.contains(&argument) {
+      self.row_layout.future_parameters.insert(column);
+    } else if let Some(drops) = facts.scope_ends.argument_drops.get(&(argument, binding)) {
+      self.row_layout.parameter_drops.insert(column, drops.clone());
+    }
+  }
 }
 
 impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
@@ -4641,6 +4722,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
         self.mark_owner_type(&col, ty);
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+        self.mark_parameter_scope_end(parameter, None, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();
         self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: Some(ParamRest { fn_name, parts: Vec::new() }) });
         *self.unique_id += 1;
@@ -4690,7 +4772,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
             // resolved to `Deref(s)`, surfacing the nonsensical
             // tooltip "Return immutably borrowed resource from s
             // to *s".
-            let pointee_copy = self.ref_pointee_is_copy(ty, param.hir_id.owner);
+            let pointee_value = self.ref_pointee_holds_value(ty, param.hir_id.owner);
             // `ref s` on a by-value parameter (or part of one: `(ref a,
             // b)`), whose type needs drop: the value `f` owns gets a
             // column of its own, which `s` borrows and which is dropped
@@ -4713,7 +4795,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
             self.add_ref(name.clone(),
             bool_of_mut(ty.ref_mutability().unwrap()),
             bool_of_mut(binding_annotation.1), line_num,
-            lender.clone(), VecDeque::new(), self.current_scope, !self.inside_branch, pointee_copy);
+            lender.clone(), VecDeque::new(), self.current_scope, !self.inside_branch, pointee_value);
             // Stretch the loan to the closing brace so the dashed
             // ref-line trapezoid covers the full body.
             if let Some(rd) = self.borrow_map.get_mut(&name) {
@@ -4723,6 +4805,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+              self.mark_parameter_scope_end(parameter, binding, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;
               // The borrows are added once every parameter is
@@ -4814,6 +4897,10 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
           }
           self.add_external_event(line_num, ExternalEvent::InitRefParam { param: self.raps.get(&name).unwrap().rap.to_owned(), id: *self.unique_id, own_param, in_pattern: None, rest: rest.take() });
           *self.unique_id += 1;
+          if pat.hir_id == param.pat.hir_id && !ty.is_ref() {
+            let hash = *self.raps.get(&name).unwrap().rap.hash();
+            self.mark_parameter_scope_end(parameter, None, hash);
+          }
           // A by-value struct parameter owns its fields' resources too
           // (and drops them at the end of the body unless moved on).
           self.bind_struct_fields(line_num, &name);
@@ -4962,7 +5049,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         parts: None, init: None, payload, contents_gone: false, flag: false,
       }]);
     }
-    let drop = write.replacing.as_ref()?;
+    let drop = write.replacing.as_ref().filter(|_| write.drop_glue != DropGlue::None)?;
     let how = arm_drop.unwrap_or(drop.how);
     if arm_drop == Some("nothing_to_drop") { return None; }
     if payload && write.direct && matches!(rap, ResourceAccessPoint::Owner(_)) && matches!(how, "drops_if_init" | "nothing_to_drop") {
@@ -4981,9 +5068,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let parts_for = |p: &crate::facts::PartialDrop, empty, box_parts, box_payload| {
       let by_cond = p.conditional.iter().filter_map(|name| self.raps.get(name))
         .any(|r| self.maybe_moved_by_let_now(r.rap.name()) || self.moved_by_chain_condition(&r.rap));
+      let initialized_on_backedge = p.conditional.iter().filter(|name| {
+        self.raps.get(*name).is_some_and(|r| self.given_by_loop_now(&r.rap))
+      }).cloned().collect();
       ReassignParts {
         moved: p.moved.clone(), maybe_moved: p.conditional.clone(), dropped: p.dropped.clone(),
-        refilled: p.refilled.clone(),
+        refilled: p.refilled.clone(), initialized_on_backedge,
         by_cond, flag: p.flag, empty, box_parts, box_payload,
         previous_option: None,
         box_has_allocation: box_parts && drop.box_has_allocation,
@@ -5054,6 +5144,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       self.add_external_event(row, ExternalEvent::OwnerDropAtReassign {
         ro: rap, id: *self.unique_id, maybe_moved, by_cond, loop_head,
         parts, maybe_init: init, payload, contents_gone, flag, skipped: !write.runs || write.skipped,
+        conditional_type: write.drop_glue == DropGlue::Conditional,
       });
       *self.unique_id += 1;
     }
@@ -6746,13 +6837,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       ResourceTy::Value(rap) if rap.is_static() => false,
       _ => true,
     };
-    let replacing = write.filter(|w| w.runs).and_then(|w| w.replacing.as_ref());
+    let replacing = write.filter(|w| w.runs && w.drop_glue != DropGlue::None).and_then(|w| w.replacing.as_ref());
     let by_cond = lhs_rty.extract_rap().is_some_and(|rap|
       self.maybe_moved_by_let_now(rap.name()) || self.moved_by_chain_condition(rap));
     let assign_kind = || match (is_copyable, replacing) {
       (true, _) => PlaceWrite::AssignCopy,
       (_, Some(drop)) if drop.how == "nothing_to_drop" => PlaceWrite::AssignOverMoved,
       (_, Some(drop)) if drop.how == "drops_if_init" => PlaceWrite::AssignMaybeMoved { by_cond, flag: drop.flag },
+      (_, Some(drop)) if drop.how == "drops" && write.is_some_and(|w| w.drop_glue == DropGlue::Conditional) =>
+        PlaceWrite::AssignDropsOldIfNeeded,
       (_, Some(drop)) if drop.how == "drops" => PlaceWrite::AssignDropsOld,
       _ => PlaceWrite::AssignOwned,
     };
@@ -6766,14 +6859,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         ResourceTy::DerefField(rap, place, assign_kind(), holds),
       ResourceTy::Index(rap, place, _) if is_assign && !lhs_ty.is_ref() =>
         ResourceTy::Index(rap, place, assign_kind()),
-      // A write to a union (`u.f = e`, `u = U { .. }`) is flagged
-      // too, with the Copy-ness of the value written, so the dot
-      // can say "assigned a copy of y" or "acquires ownership of
-      // a resource" (a union never drops either way).
+      // A projected store writes a field without running the union's Drop.
+      // A whole-union store follows the normal reassignment drop facts.
       ResourceTy::Value(rap) if is_assign
-        && rap.is_union() && (lhs_is_union_field || lhs_ty.is_union()) => {
-        let write = if is_copyable { PlaceWrite::AssignCopy } else { PlaceWrite::AssignOwned };
-        ResourceTy::Value(rap.with_place_write(write))
+        && rap.is_union() && write.is_some_and(|w| w.union_field) => {
+        ResourceTy::Value(rap.with_place_write(PlaceWrite::UnionField { copy: is_copyable }))
+      }
+      ResourceTy::Value(rap) if is_assign && rap.is_union() && lhs_ty.is_union() => {
+        ResourceTy::Value(rap.with_place_write(assign_kind()))
       }
       other => other,
     };
@@ -6996,6 +7089,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             self.end_loans.insert(id, vec![loan.loan]);
             self.drawn_references.ends.insert(id, ends);
             self.row_layout.lender_only_field_releases.insert(id);
+            let carriers = self.row_layout.field_release_loans.entry((self.mir_body.source.def_id().index, loan.loan)).or_default();
+            if let Some(holder) = lhs_rap.scope_local().and_then(|local| self.raps.bindings.locals.get(&local)) {
+              carriers.insert(holder.clone());
+            }
+            self.row_layout.released_reference_fields.insert(*lhs_rap.hash());
           }
           else {
             // `o = &q;` ends the old loan where the borrow checker
@@ -7642,6 +7740,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // only when the branch is taken, so they start `if_ids`; the
     // scrutinee is evaluated either way and stays outside.
     let entry_len = self.in_scope.len();
+    let guard_lo = *self.unique_id;
     let if_lo;
     let if_hash_lo;
     // `if let … = (x, y)` moves `x` and `y` into the tuple even when
@@ -7959,6 +8058,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let if_scope = &(&if_decl | &if_inner) | &scrutinee_temps;
     let else_scope = &else_decl | &else_inner;
 
+    // The arm can leave the iteration even if no outer value changes.
+    // Use executable MIR edges to an enclosing loop's break target.
+    let breaks_loop = !always_matches && [Some(if_expr), else_expr].into_iter().flatten().any(|arm| {
+      self.expr_diverges(arm) && self.facts.is_some_and(|facts| {
+        self.tcx.hir_parent_iter(expr.hir_id).any(|(id, _)| facts.loops.get(&id).is_some_and(|lp|
+          lp.edges.iter().any(|edge| edge.runs && edge.kind == crate::facts::schema::LoopEdgeKind::Break
+            && edge.jump.is_some_and(|jump| jump == arm.hir_id
+              || self.tcx.hir_parent_iter(jump).any(|(parent, _)| parent == arm.hir_id)))))
+      })
+    });
+    let mut guard_columns = HashSet::new();
+    if breaks_loop {
+      for event in self.preprocessed_events.iter().filter(|(_, event)| (guard_lo..if_lo).contains(&event.get_id())) {
+        collect_event_live_vars(std::slice::from_ref(event), &mut guard_columns);
+      }
+      guard_columns = &guard_columns - &(&if_scope | &else_scope);
+    }
+
     // `if cond { … }` / `if let pat = expr { … }` without an
     // `else`. When the body moves a variable that outlives the
     // `if`, the program has two paths: the body ran and moved it,
@@ -8040,16 +8157,42 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // borrows from) forks (#1386).
         #[expect(clippy::disallowed_methods, reason = "any(): order is irrelevant")]
         let takes_temp = scrutinee_temps.iter().any(|t| t.is_split_scrutinee_temporary() && takes_from(&body_ev, t));
-        let drawn_as_branch = !always_matches
-          && (events_move_out_of_outer(&body_ev, &if_scope) || exit_branch || releases_at_labeled_break
-            || self.nested_condition_end_needs_bypass(expr.hir_id, &body_ev)
-            || takes_temp
-            || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
-            || (self.expr_diverges(if_expr) && {
-              let sm = self.tcx.sess.source_map();
-              let (split, if_end) = (sm.lookup_char_pos(if_expr.span.lo()).line, sm.lookup_char_pos(if_expr.span.hi()).line);
-              self.borrow_may_end_at_exit(BranchBody::Expr(if_expr), if_expr, split, if_end, &if_scope)
-            }));
+        let drawn_for_effects = events_move_out_of_outer(&body_ev, &if_scope) || exit_branch || releases_at_labeled_break
+          || takes_temp || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
+          || (self.expr_diverges(if_expr) && {
+            let sm = self.tcx.sess.source_map();
+            let (split, if_end) = (sm.lookup_char_pos(if_expr.span.lo()).line, sm.lookup_char_pos(if_expr.span.hi()).line);
+            self.borrow_may_end_at_exit(BranchBody::Expr(if_expr), if_expr, split, if_end, &if_scope)
+          });
+        // A deferred local assigned before the break can receive its
+        // first value on the loop's continuation. Leave that case to
+        // the existing initialization layout.
+        let break_has_columns = breaks_loop && assigned_in_if.is_empty() && {
+          let mut body_live = HashSet::new();
+          collect_event_live_vars(&body_ev, &mut body_live);
+          let scoped = &if_scope | &scoped_in_events(&body_ev, &self.exit_drops);
+          !body_live.is_subset(&scoped) || !guard_columns.is_empty()
+        };
+        // A reference carried out of an earlier pattern can give its
+        // loan back at this decision's bypass or after a use in the body.
+        // Keep both legs so the release on the bypass isn't drawn before
+        // the use on the taken path.
+        let copied_loan_ends_on_bypass = self.facts.is_some_and(|facts| {
+          let bypass = crate::facts::SourceArm { branch: expr.hir_id, index: 1 };
+          facts.rows.iter().flat_map(|row| &row.facts).any(|end| {
+            let crate::facts::Fact::BorrowEnd { loan, .. } = end.fact else { return false; };
+            end.transfer_paths.iter().any(|path| path.split_last().is_some_and(|(_, sources)|
+              sources.iter().any(|step| {
+                let local = Local::from_usize(step.place.local);
+                step.place.projection.is_empty() && facts.binding_loans.get(&local).is_some_and(|inits|
+                  inits.iter().any(|(at, loans)| loans.contains(&loan)
+                    && step.assigned_at == Some((at.block.index(), at.statement_index))))
+              })))
+              && facts.entered(end.location, end.occurrence.successor) == Some(bypass)
+          })
+        });
+        let drawn_as_branch = !always_matches && (drawn_for_effects || break_has_columns || copied_loan_ends_on_bypass
+          || self.nested_condition_end_needs_bypass(expr.hir_id, &body_ev));
         // A tuple scrutinee's variables are moved whether or not the
         // body runs (#327), so that's a second path as well, unless
         // the pattern always matches (#981).
@@ -8115,7 +8258,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // if c2 {` line put the inner `if` in the outer if-branch
     // (#117). The guard's events were handed out before `if_ids`,
     // so they stay on the global timeline.
-    let _ = line_num; // no longer used for guard-live extension
     let mut if_ev = match if_ev_early {
       Some(ev) => ev,
       None => self.take_branch_events(if_ids, Some(if_expr), &pre_split),
@@ -8167,6 +8309,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let declared_in_branches: HashSet<ResourceAccessPoint> =
       &(&if_scope | &else_scope) | &(&if_scoped | &else_scoped);
     liveness = &(&liveness - &declared_in_branches) | &forked_temps;
+    let guard_only_fork = liveness.is_empty() && !guard_columns.is_empty();
+    if guard_only_fork {
+      liveness = &guard_columns - &declared_in_branches;
+    }
     liveness.extend(imaginary_columns);
 
     // add gos events for variables declared in each block, except
@@ -8332,6 +8478,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       b_labels[0] = IF_LET_ARM.to_owned();
     }
     let b_ty = BranchType::If(b_labels, vec![if_slice, else_slice]);
+    if guard_only_fork {
+      self.row_layout.guard_break_forks.insert(*self.unique_id);
+    }
     if short_circuit {
       self.row_layout.short_circuit_forks.insert(*self.unique_id);
     }
@@ -9445,7 +9594,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           let pat_ty = self.tcx.typeck(user_pat.hir_id.owner)
             .pat_ty(user_pat);
           if pat_ty.is_ref() {
-            let pointee_copy = self.ref_pointee_is_copy(pat_ty, user_pat.hir_id.owner);
+            let pointee_value = self.ref_pointee_holds_value(pat_ty, user_pat.hir_id.owner);
             let endpoints = self.iterator_item_lenders(storage, pat_hirid);
             let direct = storage.is_some_and(|it| (it.collection || it.direct_items) && it.bindings.iter().any(|b|
               Some(&b.local) == self.raps.bindings.declarations.get(&pat_hirid) && b.loans.is_disjoint(&it.opaque_item_loans)));
@@ -9490,7 +9639,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
             let first = lenders.first().cloned().unwrap_or(ResourceTy::Anonymous);
             self.add_ref(pat_name.clone(), mutable, false, for_line, first,
-              VecDeque::new(), self.current_scope, false, pointee_copy);
+              VecDeque::new(), self.current_scope, false, pointee_value);
             if let Some(rd) = self.borrow_map.get_mut(&pat_name) {
               rd.co_lenders.extend(lenders.into_iter().skip(1));
             }
@@ -12575,7 +12724,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let name = self.raps.declare(hirid, &self.tcx);
     self.add_ref(name.clone(), bool_of_mut(lhs_ty.ref_mutability().unwrap()), bool_of_mut(annotation.1),
       line_num, ResourceTy::Value(tmp.clone()), VecDeque::new(), self.current_scope, !self.inside_branch,
-      self.ref_pointee_is_copy(lhs_ty, hirid.owner));
+      self.ref_pointee_holds_value(lhs_ty, hirid.owner));
     let r_data = self.raps.get_mut(&name).unwrap();
     r_data.extended_temp.push(tmp_name);
     r_data.extended_temp.extend(nested);
@@ -12603,10 +12752,19 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 
   fn identify_extended_temp(&mut self, name: &str, expr: &Expr<'_>) {
     let local = self.body_facts.and_then(|b| b.expression_temp(expr.hir_id)).map(|t| t.local);
-    match self.raps.get_mut(name).map(|r| &mut r.rap) {
-      Some(ResourceAccessPoint::Owner(o)) => o.local = local,
-      Some(ResourceAccessPoint::Struct(s)) => s.local = local,
-      _ => {}
+    let group = match self.raps.get_mut(name).map(|r| &mut r.rap) {
+      Some(ResourceAccessPoint::Struct(s)) => {
+        s.local = local;
+        Some(s.owner)
+      }
+      Some(ResourceAccessPoint::Owner(o)) => {
+        o.local = local;
+        None
+      }
+      _ => None,
+    };
+    if let Some((group, local)) = group.zip(local) {
+      self.raps.register_struct_local(group, local);
     }
   }
 
@@ -13432,11 +13590,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut installed = facts.loans.iter().filter(|l| l.holder_stores.iter().any(stored));
     let loan = installed.next()?;
     if installed.next().is_some() || !loan.holder_stores.iter().any(|s| stored(s) && s.complete) { return None; }
-    let bare_deref = |l: &crate::facts::LoanInfo| {
-      l.issue.and_then(|at| self.bwf.body[at.block].statements.get(at.statement_index))
-        .is_some_and(|s| matches!(&s.kind, StatementKind::Assign(a)
-          if matches!(a.1, Rvalue::Ref(_, _, p) if p.projection.as_slice() == [ProjectionElem::Deref])))
+    let borrowed_place = |l: &crate::facts::LoanInfo| {
+      let at = l.issue?;
+      let StatementKind::Assign(a) = &self.bwf.body[at.block].statements.get(at.statement_index)?.kind else { return None };
+      let Rvalue::Ref(_, _, place) = a.1 else { return None };
+      Some(place)
     };
+    let bare_deref = |l: &crate::facts::LoanInfo| borrowed_place(l).is_some_and(|place| place.projection.as_slice() == [ProjectionElem::Deref]);
     let lender = if let Some(r) = self.raps.place(loan.lender_local?, &loan.lender) {
       ResourceTy::Value(r.rap.clone())
     } else if bare_deref(loan) {
@@ -13462,7 +13622,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let restriction_names = restrictions.clone().map(name).collect();
     let mutable = loan.kind == "mut";
     let read_only = matches!(&lender, ResourceTy::Value(r) if !r.may_have_interior_mut());
-    let title = hover::array_reference_copy(to.name(), element, &name(loan), mutable, read_only, &restriction_names);
+    let body = &self.bwf.body;
+    let holds_value = !borrowed_place(loan).is_some_and(|place| crate::facts::drop_wording::type_needs_drop(
+      self.tcx, place.ty(body, self.tcx).ty, body.typing_env(self.tcx)));
+    let title = hover::array_reference_copy(to.name(), element, &name(loan), mutable, read_only,
+      holds_value, &restriction_names);
     for restriction in restrictions {
       if let Some(r) = restriction.lender_local.and_then(|local| self.raps.place(local, &restriction.lender)) {
         self.array_copy_lenders.insert(restriction.loan, ResourceTy::Value(r.rap.clone()));
@@ -13835,7 +13999,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let borrows_head = derefs.is_some_and(|d| if by_ref { d <= 1 } else { d == 0 });
         let lender = if pat_ty.is_ref() && borrows_head { self.pattern_lender.clone() } else { None };
         if pat_ty.is_ref() {
-          let pointee_copy = self.ref_pointee_is_copy(pat_ty, hirid.owner);
+          let pointee_value = self.ref_pointee_holds_value(pat_ty, hirid.owner);
           self.add_ref(
             name.clone(),
             bool_of_mut(pat_ty.ref_mutability().unwrap()),
@@ -13845,7 +14009,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             std::collections::VecDeque::new(),
             self.current_scope,
             false,
-            pointee_copy,
+            pointee_value,
           );
         } else {
           let is_copy = self.tcx.type_is_copy_modulo_regions(
@@ -15175,9 +15339,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         aliasing.push_front(x.name().to_owned());
       }
     }
-    let pointee_copy = self.ref_pointee_is_copy(lhs_ty, hirid.owner);
+    let pointee_value = self.ref_pointee_holds_value(lhs_ty, hirid.owner);
     self.add_ref(name.clone(), bool_of_mut(mutbl), bool_of_mut(annotation.1), line_num,
-      lender.clone(), aliasing, self.current_scope, !self.inside_branch, pointee_copy);
+      lender.clone(), aliasing, self.current_scope, !self.inside_branch, pointee_value);
     if is_skipped {
       self.skip_raps.insert(name);
       return;

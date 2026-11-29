@@ -45,9 +45,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// the ones in those directories. One entry covers every violation of
 /// that invariant in that snippet.
 pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
-    // The join says a Copy leaf of a moved field was moved (true), but its
-    // column's line goes on (#1923).
-    ("drop_paths_1904", "owner-after-maybe-moved-join", 1923),
     // Geometric (`geometry.rs`), from here on.
     // Arrows fanned into one dot from below (#1312): one head still comes
     // in at 70-85 degrees along the column under the dot.
@@ -58,7 +55,6 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     ("known_bugs/1598_else_if_let_implicit_else_join", "fork-without-dot", 1598),
     ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column", 1625),
     ("known_bugs/1625_repoint_live_reborrow", "invalid-state", 1625),
-    ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign", 1645),
     ("known_bugs/1662_arm_loan_kinds", "invalid-state", 1662),
     ("known_bugs/1823_shared_ref_of_mut_kinds", "invalid-state", 1823),
     ("known_bugs/1823_shared_ref_of_mut_siblings", "invalid-state", 1823),
@@ -116,6 +112,16 @@ pub const INVARIANTS: &[(&str, &str)] = &[
       only one can be hovered"),
     ("arrow-misses-target",
      "an arrow to a column ends at none of that column's dots"),
+    ("arrow-without-tooltip",
+     "a drawn arrow has no explanation on its hover target"),
+    ("drop-mark-off-dot",
+     "a dot marked as a drop has no drop triangle inside the dot"),
+    ("call-icon-over-arrow-target",
+     "an arrow points into a call icon that covers its destination dot"),
+    ("unmarked-column-crossing",
+     "a horizontal transfer crosses a column with room for a hop but no nearby arc"),
+    ("detached-literal-end",
+     "a literal borrow end has an arrow with no distinct lender column to connect to"),
     ("outside-figure",
      "an element is drawn outside the timeline's width or height"),
     ("arrow-in-gutter",
@@ -223,7 +229,7 @@ pub struct Fig {
 }
 
 /// Tooltip text without its markup: `<br>` becomes " / ".
-fn plain(t: &str) -> String {
+pub fn plain(t: &str) -> String {
     let t = t.replace("<br>", " / ");
     let mut out = String::with_capacity(t.len());
     let mut in_tag = false;
@@ -380,6 +386,29 @@ fn contents_moved(d: &Dot) -> bool {
 fn reboxes_contents(d: &Dot) -> bool {
     d.tip.split(" / ").any(|part| part.trim_start_matches("• ").starts_with(&format!("*{}'s ", d.var)))
         && d.tip.contains("contents were moved out earlier, so the previous Box doesn't drop them")
+}
+
+/// Walk the effects recorded on the dot. In Rust a replacement drop
+/// runs after its RHS and before that assignment's store. A previous
+/// store can refill a place that an earlier move emptied.
+fn drops_moved_value_at_reassign(d: &Dot) -> bool {
+    let mut moved = false;
+    let mut saw_rebox = false;
+    for event in &d.events {
+        match event.as_str() {
+            "move" => moved = true,
+            "acquire" | "copy" => moved = false,
+            "owner_drop_at_reassign" if moved => {
+                if saw_rebox || !reboxes_contents(d) {
+                    return true;
+                }
+                saw_rebox = true;
+                moved = false;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// A slice pattern's move of some elements out of an array that keeps
@@ -563,12 +592,8 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 out.push(("owner-after-maybe-moved-join", d.describe()));
             }
         }
-        if let (Some(m), Some(r)) = (d.pos("move"), d.pos("owner_drop_at_reassign")) {
-            let intervening_store = d.pos("acquire").is_some_and(|a| m < a && a < r)
-                && d.tip.contains("The right-hand side moved this place's old value before the stores.");
-            if m < r && !reboxes_contents(d) && !intervening_store {
-                out.push(("drop-of-moved-value-at-reassign", d.describe()));
-            }
+        if drops_moved_value_at_reassign(d) {
+            out.push(("drop-of-moved-value-at-reassign", d.describe()));
         }
         // A whole struct moved away from its own column (not in an arm).
         if d.has("move") && !inits && !continues && on_main(d) && !contents_moved(d) && !d.var.contains('.') {
@@ -935,7 +960,7 @@ mod unit {
         // `b = Box::new(*b);` (#1423): the old Box no longer owns the payload.
         let tip = "• *b's resource is moved / • b acquires ownership of a new resource. Its previous contents were moved out earlier, so the previous Box doesn't drop them; only its heap allocation, if it has one, is freed here.";
         let b = [header("b", 1), line("b", 1, 95, 215, "full_privilege"), dot("b", 1, 95, "acquire", false, "a"),
-                 dot("b", 1, 155, "move acquire owner_drop_at_reassign", false, tip),
+                 dot("b", 1, 155, "move owner_drop_at_reassign acquire", false, tip),
                  dot("b", 1, 215, "owner_go_out_of_scope", true, "o")].concat();
         assert_eq!(invs(&b), Vec::<&str>::new());
         // A move of the whole Box, then a drop of its previous value, is
@@ -956,6 +981,10 @@ mod unit {
         assert_eq!(invs(&figure), Vec::<&str>::new());
         let wrong = figure.replace("move acquire owner_drop_at_reassign", "acquire move owner_drop_at_reassign");
         assert_eq!(invs(&wrong), vec!["drop-of-moved-value-at-reassign"]);
+        let moved_again = figure.replace("move acquire owner_drop_at_reassign", "move acquire move owner_drop_at_reassign");
+        assert_eq!(invs(&moved_again), vec!["drop-of-moved-value-at-reassign"]);
+        let refilled_again = figure.replace("move acquire owner_drop_at_reassign", "move acquire move acquire owner_drop_at_reassign");
+        assert_eq!(invs(&refilled_again), Vec::<&str>::new());
     }
 
     #[test]
