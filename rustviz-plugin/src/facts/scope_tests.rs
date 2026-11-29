@@ -256,6 +256,98 @@ fn straight_display_reference_end_names_the_definition() {
     });
 }
 
+fn with_display_windows(name: &str, column: &str, check: impl Fn(&[(usize, usize, crate::svg_generator::data::State)]) + Send) {
+    use crate::facts::table::{FunctionStart, StateTable};
+    use crate::svg_generator::{data::VisualizationData, svg_frontend::svg_generation::render_svg};
+
+    with_fixture_visitor("straight_display_windows_1966", name, move |v| {
+        v.emit_borrow_ends();
+        v.mark_temp_moves(0);
+        let facts = v.facts.unwrap();
+        let start = FunctionStart { body: facts.def_id, line: facts.first_line };
+        #[expect(clippy::disallowed_methods, reason = "the fixture only uses these column hashes as map keys")]
+        let columns: Vec<_> = v.raps.values().map(|data| *data.rap.hash()).collect();
+        let hash = *v.raps[column].rap.hash();
+        let table = StateTable::from_facts(&CrateFacts {
+            version: VERSION, bodies: vec![body::body_facts(v.tcx, v.bwf, name.into())], errors: Vec::new(),
+        });
+        let mut row_layout = std::mem::take(&mut v.row_layout);
+        v.record_assignment_order(&mut row_layout.assignment_order);
+        let mut vd = VisualizationData {
+            fn_start_lines: columns.iter().map(|&h| (h, start.line)).collect(),
+            fn_source_lines: columns.into_iter().map(|h| (h, start)).collect(),
+            state_table: table,
+            row_layout,
+            preprocess_external_events: std::mem::take(v.preprocessed_events),
+            event_line_map: std::mem::take(v.event_line_map),
+            ..Default::default()
+        };
+        let src = include_str!("../../tests/straight_display_windows_1966.rs");
+        render_svg(src, src, &mut vd, &HashSet::new());
+        let timeline = &vd.timelines[&hash];
+        let windows = vd.straight_display_windows(&hash, timeline)
+            .expect("the marks have a complete set of MIR-backed display windows");
+        let layout = |(start, end, state): &(usize, usize, crate::svg_generator::data::State)|
+            (*start, *end, std::mem::discriminant(state));
+        assert!(timeline.states.iter().map(layout).eq(windows.iter().map(layout)));
+        check(&windows);
+    });
+}
+
+#[test]
+fn straight_display_keeps_two_owner_generations_on_a_stacked_row() {
+    use crate::svg_generator::data::{LineState, State};
+
+    with_display_windows("successive_owner_windows", "text", |windows| {
+        let [(first_start, first_move), (second_start, second_move)]: [_; 2] = windows.iter()
+            .filter_map(|(start, end, state)| matches!(state, State::FullPrivilege { s: LineState::Full })
+                .then_some((*start, *end))).collect::<Vec<_>>().try_into().unwrap();
+        assert!(first_start < first_move && first_move == second_start && second_start < second_move);
+    });
+}
+
+#[test]
+fn straight_display_keeps_two_reference_generations() {
+    use crate::svg_generator::data::{LineState, State};
+
+    with_display_windows("successive_reference_windows", "r", |windows| {
+        let [(first_start, first_end), (second_start, second_end)]: [_; 2] = windows.iter()
+            .filter_map(|(start, end, state)| matches!(state, State::PartialPrivilege { s: LineState::Full })
+                .then_some((*start, *end))).collect::<Vec<_>>().try_into().unwrap();
+        assert!(first_start < first_end && first_end < second_start && second_start < second_end);
+    });
+}
+
+#[test]
+fn straight_display_restores_the_lender_after_each_exact_loan() {
+    use crate::svg_generator::data::{LineState, State};
+
+    with_display_windows("lender_windows", "value", |windows| {
+        assert!(matches!(windows, [(_, _, State::OutOfScope),
+            (_, _, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::PartialPrivilege { s: LineState::Full }),
+            (_, _, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::RevokedPrivilege { .. }),
+            (_, _, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::OutOfScope)]));
+        assert!(windows[1..6].iter().all(|(start, end, _)| start < end));
+    });
+}
+
+#[test]
+fn straight_display_connects_a_temporary_to_its_drop() {
+    use crate::svg_generator::data::{LineState, State};
+
+    with_display_windows("temporary_window", "(temporary)", |windows| {
+        assert!(matches!(windows, [(_, _, State::OutOfScope),
+            (_, _, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::PartialPrivilege { s: LineState::Full }),
+            (_, _, State::FullPrivilege { s: LineState::Full }),
+            (_, _, State::OutOfScope)]));
+        assert!(windows[2].0 < windows[2].1 && windows[3].0 < windows[3].1);
+    });
+}
+
 #[test]
 fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
     with_fixture_visitor("extended_temporary", "main", |v| {

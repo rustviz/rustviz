@@ -4896,6 +4896,7 @@ pub struct FieldLenders {
 // from rendering a PNG to px roducing an interactive HTML guide.
 // The internal data is simple: a map from variable hash to its Timeline.
 #[derive(Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct VisualizationData {
     // When displaying all timelines in the frontend of choice, one should
     // consider picking a hash function that gives the BTreeMap a sensible order.
@@ -4986,10 +4987,9 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
-    /// Display the interval of one proven MIR value, anchored at the marks
-    /// for its receipt and its move, loan end, or storage end. The marks
-    /// keep their display positions when source rows are hidden or stacked.
-    fn straight_display_windows(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
+    /// Display straight windows between marks with matching compiler effects.
+    /// Marks keep their display positions through row collapsing and stacking.
+    pub(crate) fn straight_display_windows(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
         use crate::facts::schema::SegmentPoint;
         use crate::facts::table::Init;
 
@@ -4998,65 +4998,117 @@ impl VisualizationData {
             | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_)) || rap.is_member() {
             return None;
         }
-        let local = rap.scope_local()?;
-        let [(start, receipt), uses @ .., (scope_row, scope_end)] = timeline.history.as_slice() else { return None };
-        let point = match receipt {
-            Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. } | Event::MutableBorrow { .. } =>
-                *self.row_layout.direct_receipts.get(&receipt.get_id())?,
-            Event::InitRefParam { .. } => SegmentPoint::Before(rustc_middle::mir::Location::START),
-            _ => return None,
+        let [effects @ .., (scope_row, scope_end)] = timeline.history.as_slice() else { return None };
+        let (local, scope) = if let Some(&(local, _)) = self.row_layout.direct_temporary_ends.get(&scope_end.get_id()) {
+            if rap.owner_local() != Some(local) { return None; }
+            (local, None)
+        } else {
+            let local = rap.scope_local()?;
+            match scope_end {
+                Event::OwnerGoOutOfScope { ro, early: None, exit_site: None, .. } if ro.scope_local() == Some(local) => {},
+                Event::RefGoOutOfScope { local: Some(ending), early: None, .. } if *ending == local => {},
+                _ => return None,
+            }
+            (local, Some(self.row_layout.scope_ends.get(&scope_end.get_id())?))
         };
         let function = *self.fn_source_lines.get(hash)?;
         let cell_at = |point| self.state_table.segment_point_cell(function, rap.name(), point)
             .filter(|cell| cell.local == Some(local));
-        let cell = cell_at(point)?;
-        if cell.init != Init::Own || !cell.lent.is_empty() || cell.parts.is_some() || cell.may_lend
-            || rap.is_ref() != cell.reference_type.is_some() {
-            return None;
-        }
-        let scope = match scope_end {
-            Event::OwnerGoOutOfScope { ro, early: None, exit_site: None, .. } if ro.scope_local() == Some(local) =>
-                self.row_layout.scope_ends.get(&scope_end.get_id())?,
-            Event::RefGoOutOfScope { local: Some(ending), early: None, .. } if *ending == local =>
-                self.row_layout.scope_ends.get(&scope_end.get_id())?,
-            _ => return None,
-        };
-        let (uses, finish) = match uses.split_last() {
-            Some(((row, Event::Move { to, id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }), earlier))
-                if !self.row_layout.unreachable_events.contains(id) && !scope.has_value => {
-                let &(source, at) = self.row_layout.direct_moves.get(id)?;
-                if source != local || cell_at(at)?.init != Init::Moved { return None; }
-                (earlier, (*row, State::ResourceMoved {
-                    move_at_line: *row, move_to: to.clone(), dropped_by_hand: false,
-                }))
-            }
-            Some(((row, Event::StaticDie { id, .. } | Event::MutableDie { id, .. }), earlier))
-                if rap.is_ref() && *start < *row => {
-                let &(holder, store) = self.row_layout.direct_reference_ends.get(id)?;
-                if holder != local || point != SegmentPoint::After(store) { return None; }
-                (earlier, (*row, State::OutOfScope))
-            }
-            _ if scope.is_exact_initialized_normal() => (uses, (*scope_row, State::OutOfScope)),
-            _ => return None,
-        };
-        if !(*start <= finish.0 && finish.0 <= *scope_row)
-            || !uses.iter().all(|(_, event)| matches!(event, Event::Duplicate { to, .. }
-            if !rap.is_ref() || !matches!(to, ResourceTy::Caller))) {
-            return None;
-        }
-
-        let access = if cell.reference_type.is_some_and(|kind| !kind.mutable) {
-            State::PartialPrivilege { s: LineState::Full }
-        } else {
+        let ordinary_cell = |point| cell_at(point).filter(|cell|
+            cell.init == Init::Own && cell.parts.is_none() && !cell.may_lend
+                && rap.is_ref() == cell.reference_type.is_some());
+        let access = |mutable| if mutable {
             State::FullPrivilege { s: LineState::Full }
+        } else {
+            State::PartialPrivilege { s: LineState::Full }
+        };
+        let unrestricted = |point| {
+            if scope.is_none() { return Some(access(true)); }
+            let cell = ordinary_cell(point).filter(|cell| cell.lent.is_empty())?;
+            Some(access(cell.reference_type.is_none_or(|kind| kind.mutable)))
         };
 
-        Some(clean_states(&[
-            (1, *start, State::OutOfScope),
-            (*start, finish.0, access),
-            (finish.0, *scope_row, finish.1),
-            (*scope_row, *scope_row, State::OutOfScope),
-        ]))
+        let mut spans = Vec::new();
+        let mut from = 1;
+        let mut state = State::OutOfScope;
+        let mut definition = None;
+        let mut receipts = BTreeSet::new();
+        let mut loan = None;
+        for (i, (row, event)) in effects.iter().enumerate() {
+            if from > *row || row > scope_row || self.row_layout.unreachable_events.contains(&event.get_id()) {
+                return None;
+            }
+            let next = match event {
+                Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. } | Event::MutableBorrow { .. }
+                | Event::InitRefParam { .. } if loan.is_none() => {
+                    let point = if matches!(event, Event::InitRefParam { .. }) {
+                        SegmentPoint::Before(rustc_middle::mir::Location::START)
+                    } else {
+                        *self.row_layout.direct_receipts.get(&event.get_id())?
+                    };
+                    if !receipts.insert(point) { return None; }
+                    definition = Some((point, *row));
+                    unrestricted(point)?
+                }
+                Event::Move { to, id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }
+                    if scope.is_some() && definition.is_some() && loan.is_none() => {
+                    let &(source, point) = self.row_layout.direct_moves.get(id)?;
+                    if source != local || cell_at(point)?.init != Init::Moved { return None; }
+                    definition = None;
+                    State::ResourceMoved { move_at_line: *row, move_to: to.clone(), dropped_by_hand: false }
+                }
+                Event::StaticDie { id, .. } | Event::MutableDie { id, .. } if rap.is_ref() && loan.is_none() => {
+                    let (point, start) = definition?;
+                    let &(holder, store) = self.row_layout.direct_reference_ends.get(id)?;
+                    if holder != local || point != SegmentPoint::After(store) || start >= *row { return None; }
+                    definition = None;
+                    State::OutOfScope
+                }
+                Event::StaticLend { to, id, .. } | Event::MutableLend { to, id, .. }
+                    if definition.is_some() && loan.is_none() => {
+                    let boundary = self.row_layout.direct_loan_boundaries.get(id)?;
+                    if boundary.local != local { return None; }
+                    let mutable = if scope.is_some() {
+                        let cell = ordinary_cell(boundary.point)?;
+                        let [lent] = cell.lent.as_slice() else { return None };
+                        if lent.loan != boundary.loan || lent.kind != boundary.kind { return None; }
+                        cell.reference_type.is_none_or(|kind| kind.mutable)
+                    } else { true };
+                    loan = Some(boundary.loan);
+                    match (boundary.kind, event) {
+                        ("shared", Event::StaticLend { .. }) => access(false),
+                        ("mut", Event::MutableLend { .. }) => State::RevokedPrivilege {
+                            to: ResourceTy::Anonymous, borrow_to: to.clone(),
+                            prev_state: Box::new(access(mutable)),
+                        },
+                        _ => return None,
+                    }
+                }
+                Event::StaticReacquire { id, .. } | Event::MutableReacquire { id, .. } if definition.is_some() => {
+                    let boundary = self.row_layout.direct_loan_boundaries.get(id)?;
+                    if boundary.local != local || loan.take() != Some(boundary.loan) { return None; }
+                    unrestricted(boundary.point)?
+                }
+                Event::Duplicate { to, .. } if definition.is_some()
+                    && (!rap.is_ref() || !matches!(to, ResourceTy::Caller)) => continue,
+                Event::OwnerDropAtReassign { skipped: false, .. } if scope.is_some() && !rap.is_ref() && loan.is_none()
+                    && effects.get(i + 1).is_some_and(|(at, receipt)| at == row
+                        && self.row_layout.direct_receipts.contains_key(&receipt.get_id())) => continue,
+                _ => return None,
+            };
+            spans.push((from, *row, state));
+            (from, state) = (*row, next);
+        }
+        if loan.is_some() || receipts.is_empty() || match state {
+            State::ResourceMoved { .. } => scope.is_none_or(|scope| scope.has_value),
+            State::OutOfScope => false,
+            _ => scope.is_some_and(|scope| !scope.is_exact_initialized_normal()),
+        } {
+            return None;
+        }
+        spans.push((from, *scope_row, state));
+        spans.push((*scope_row, *scope_row, State::OutOfScope));
+        Some(clean_states(&spans))
     }
 
     /// Whether `event` is the lend of a call that reborrows through a
