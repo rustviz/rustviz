@@ -100,9 +100,17 @@ impl ExprVisitor<'_, '_> {
         .then(|| format!("{} holds a {projected_kind} reference to the payload of {}. ",
         styled_name_html(r.name()), styled_name_html(&container)))
     });
-    let named_holder = holder.filter(|_| payload.is_none()).map(|(r, _)| r.name().as_str());
+    let named_holder = holder.map(|(r, _)| r.name().as_str());
     let mut title = payload.unwrap_or_default();
     title.push_str(&release_title(named_holder, &lender, kind));
+    let body = &self.bwf.body;
+    let borrowed = self.bwf.borrow_set.location_map().get_index(loan.loan)?.1.borrowed_place();
+    let noun = if borrowed.ty(body, self.tcx).ty.needs_drop(self.tcx, body.typing_env(self.tcx)) {
+      "resource"
+    } else {
+      "value"
+    };
+    title.push_str(&format!(" Ending the borrow doesn't move the {noun}."));
 
     let restored = to.extract_rap().filter(|rap| {
       loan.lender_local.is_some_and(|local| self.raps.place(local, &loan.lender).is_some_and(|slot| &slot.rap == *rap))

@@ -1781,6 +1781,8 @@ pub struct ReassignParts {
     pub maybe_moved: Vec<String>,
     /// Parts that only hold a value where they were given one again.
     pub refilled: Vec<String>,
+    /// Conditional parts that can be initialized on an earlier iteration.
+    pub initialized_on_backedge: Vec<String>,
     /// Leaf parts that still hold a value that needs drop.
     pub dropped: Vec<String>,
     /// Some of `maybe_moved` were moved by a `let` or-pattern (#597) or
@@ -1859,7 +1861,7 @@ pub enum MaybeMovedAt {
     /// it a new value, it is maybe-moved (rustc: "value moved here, in
     /// previous iteration of loop"). The loop body is drawn once (#853),
     /// so this stands for the later times round.
-    LoopHead,
+    LoopHead { refilled: bool },
     /// The end of a `while` / `for` loop with a `LoopHead` event for
     /// the variable: the loop can end (its condition false, its
     /// iterator done) after a time round that moved it (#992).
@@ -4133,7 +4135,10 @@ impl Event {
             Event::LoopExitMove { definite, at: MaybeMovedAt::WhileCondFail { to, dropped, how } } => {
                 hover_messages::event_dot_while_cond_move(my_name, *definite, to, dropped, how)
             }
-            Event::LoopExitMove { at: MaybeMovedAt::LoopHead, .. } => {
+            Event::LoopExitMove { at: MaybeMovedAt::LoopHead { refilled: true }, .. } => {
+                hover_messages::event_dot_loop_head_maybe_refilled(my_name)
+            }
+            Event::LoopExitMove { at: MaybeMovedAt::LoopHead { refilled: false }, .. } => {
                 hover_messages::event_dot_loop_head_maybe_moved(my_name)
             }
             Event::LoopExitMove { at: MaybeMovedAt::LoopRound { .. }, .. } => {
@@ -5789,6 +5794,8 @@ impl Visualizable for VisualizationData {
             // moved it on some paths (the scope-end dot says whether a
             // drop flag decides the drop).
             (_, Event::LoopExitMove { at: MaybeMovedAt::LoopPartial, .. }) => previous_state.clone(),
+            (_, Event::LoopExitMove { at: MaybeMovedAt::LoopHead { refilled: true }, .. }) =>
+                State::FullPrivilege { s: LineState::Uninit },
             (_, Event::LoopExitMove { .. }) =>
                 State::ResourceMoved{ move_to: ResourceTy::Anonymous, move_at_line: event_line, dropped_by_hand: false },
             // Moved into a name an or-pattern binds, if its alternative

@@ -51917,3 +51917,177 @@ fn book_review_break_arms_fork_on_available_columns() {
     }
     assert!(failures.is_empty(), "missing stop or continuing leg at {failures:?}");
 }
+
+#[test]
+fn issue_1985_let_chain_ends_each_copy_on_its_own_edge() {
+    // MIR copies x5 into r4, then r4 into r5. Only the final copy
+    // ends the loan on that arm. The other arm has its own ending edge.
+    let svg = run_with_local_backend("edition2024/rv3_1985_let_chain_copies").timeline_panel_string();
+    check_review_tip(&svg, "r5>o@L7:arrow:static_die",
+        &["r5's shared borrow of o ends", "no longer restricts access to o", "Ending the borrow doesn't move the resource"], &[]);
+    check_review_tip(&svg, "x5>o@L5:arrow:static_die",
+        &["x5 holds a shared reference to the payload of o", "no longer restricts access to o",
+            "Ending the borrow doesn't move the resource"], &[]);
+    assert!(rv_elements(&svg, "x5>o@L7:arrow:static_die").is_empty(),
+        "the copy ending its own use cannot give the loan back a second time");
+    check_review_tip(&svg, "x5@L6:dot:", &["x5 stops using its reference"], &[]);
+    check_review_tip(&svg, "x5@L8:dot:",
+        &["x5's borrow ended in each branch above", "x5 isn't moved in any of the branches above",
+            "It still holds its shared reference"], &[]);
+}
+
+#[test]
+fn issue_1985_loop_head_accounts_for_a_value_from_a_previous_iteration() {
+    // Drop elaboration tests s's flag at the return. s is empty on the
+    // first trip through the loop and owns the assigned value on the backedge.
+    let svg = run_with_local_backend("rv3_1985_loop_return_drop").timeline_panel_string();
+    check_review_tip(&svg, "s@L3:dot:loop_exit_move",
+        &["can't prove that s holds a value", "an earlier iteration left s initialized"],
+        &["was moved before the loop"]);
+    check_review_tip(&svg, "s@L5:dot:owner_go_out_of_scope",
+        &["only if s still holds it", "runtime drop flag"], &[]);
+}
+
+#[test]
+fn issue_1985_loop_header_consumes_the_iterator_input() {
+    // IntoIterator takes v in the header. Only the backedge can bring a
+    // replacement value to the body, and rustc rejects a use at its entry.
+    let svg = run_with_local_backend("rv3_1985_loop_assignment").timeline_panel_string();
+    check_review_tip(&svg, "v@L15:dot:",
+        &["v's resource is moved into the `for` loop's iterator",
+            "can't prove that v holds a value", "an earlier iteration left v initialized"],
+        &["v was moved before the loop"]);
+}
+
+#[test]
+fn issue_1985_copy_field_is_unavailable_after_parent_move() {
+    // drop(p) consumes the parent. Reading p.n would be a copy if the
+    // field were initialized, which the first loop entry cannot guarantee.
+    let svg = run_with_local_backend("loop_given_round_1001").timeline_panel_string();
+    check_review_tip(&svg, "p.n@L111:dot:loop_exit_move",
+        &["can't prove that p.n holds a value"], &["p.n was moved"]);
+    let elements = rv_elements(&svg, "p.n@");
+    assert!(elements.iter().any(|(id, tip, ..)| {
+        (id.contains(":line:") || id.contains(":branch_line:"))
+            && tip.contains("its containing value may have been moved")
+    }), "{elements:?}");
+    assert!(elements.iter().all(|(_, tip, ..)| !tip.contains("p.n may have been moved out")),
+        "{elements:?}");
+}
+
+#[test]
+fn issue_1985_replacement_drops_the_field_if_initialized_at_the_store() {
+    // The first assignment drops the old b. The next drops both the
+    // replacement a and b from the first assignment.
+    let svg = run_with_local_backend("rv3_1985_loop_assignment").timeline_panel_string();
+    check_review_tip(&svg, "p@L10:dot:owner_drop_at_reassign",
+        &["p.a is dropped here only if it is initialized immediately before this assignment",
+            "runtime drop flag", "p.b is dropped"],
+        &["only if nothing above moved it", "only if no branch above moved it"]);
+}
+
+#[test]
+fn issue_1985_let_else_failure_releases_the_scrutinee_loan() {
+    // On the failed match, the compiler accepts a mutable borrow of v
+    // after the nested conditional, before continue. x3 never received
+    // a reference there.
+    let name = "rv3_1985_let_else_continue";
+    let rv = run_with_local_backend(name);
+    let svg = rv.timeline_panel_string();
+    let (violations, tested, _) =
+        common::oracle::check(&read_corpus(name), &svg, &rv.code_panel_string());
+    assert!(violations.is_empty(), "{violations:?}");
+    assert!(tested.contains(&(5, "v".to_owned(), "oracle-usable")),
+        "the failure-path state must be drawn and probed: {tested:?}");
+}
+
+#[test]
+fn issue_1985_partial_move_is_visible_at_the_labeled_block_result() {
+    // Borrowing p here is E0382. Reading p.a here still compiles: the
+    // method receiver's loan is needed only on the other outer arm.
+    let name = "rv3_1985_labeled_partial_move";
+    let rv = run_with_local_backend(name);
+    let svg = rv.timeline_panel_string();
+    let (violations, _, _) =
+        common::oracle::check(&read_corpus(name), &svg, &rv.code_panel_string());
+    assert!(violations.is_empty(), "{violations:?}");
+    check_review_tip(&svg, "p.b>s5@L27:arrow:move", &["Move from p.b to s5"], &[]);
+    check_review_tip(&svg, "s5@L28:dot:owner_go_out_of_scope", &["Its resource is dropped"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|node| {
+        let row = |attr| node.attribute(attr).and_then(|value| value.parse::<usize>().ok());
+        node.attribute("data-rv-var") == Some("p")
+            && node.attribute("data-rv-kind") == Some("branch_line")
+            && row("data-rv-line").is_some_and(|start| start <= 27)
+            && row("data-rv-line-end").is_some_and(|end| end > 27)
+            && node.attribute("data-tooltip-text").is_some_and(|tip| tip.contains("is partially moved"))
+    }), "the continuation through the labeled block result must show the partial move");
+}
+
+#[test]
+fn issue_1985_exit_siblings_keep_their_own_state() {
+    let rv = run_with_local_backend("rv3_1985_sibling_exits");
+    // Drop elaboration also guards the closure parameter's destructor
+    // on the residual edge of its question-mark expression.
+    let closure = fact_body(rv.facts().unwrap(), "loop_try::{closure#0}");
+    assert!(row_facts(closure, 6).iter().any(|fact| {
+        fact["ev"] == "Drop" && fact["path"] == "s" && fact["how"] == "drops_if_init"
+    }));
+    // In the failed match arm, a mutable borrow of v before break
+    // compiles. Only the Some arm ever binds the reference.
+    check_review_tip(&rv.timeline_panel_string(), "v@L22-25:branch_line:full_privilege",
+        &["v is the owner of the resource"], &["borrowed", "being shared"]);
+    // Rustc accepts a mutable borrow immediately after the while-let.
+    // The loop's ordinary backedge still leads to its exhaustion edge.
+    let svg = run_with_local_backend("holder_iflet_call").timeline_panel_string();
+    check_review_tip(&svg, "v@L12-13:line:full_privilege",
+        &["v is the owner of the resource"], &["borrowed", "being shared"]);
+}
+
+#[test]
+fn issue_1985_call_ends_the_loan_before_the_nested_fork() {
+    // The outer loan ends at the return from is_empty. The later
+    // pattern starts a new loan, on the edge that reaches that operand.
+    let name = "edition2024/rv3_1985_call_before_nested_fork";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let defects = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+    assert!(!defects.iter().any(|(check, mark)| {
+        *check == "event-on-dead-column" && mark.starts_with("o@L4:")
+    }), "{defects:?}");
+    check_review_tip(&svg, "x>o@L4:arrow:static_die",
+        &["shared borrow", "no longer restricts access to o", "Ending the borrow doesn't move the resource"], &[]);
+    let ends = rv_elements(&svg, "x>o@L4:arrow:static_die");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let splits: Vec<_> = doc.descendants().filter(|n| {
+        n.attribute("data-rv-kind") == Some("dot") && n.attribute("data-rv-var") == Some("o")
+            && n.attribute("data-rv-line") == Some("4")
+            && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "branch"))
+    }).filter_map(|n| n.descendants().find(|d| d.has_tag_name("circle"))?.attribute("cy")?.parse::<f64>().ok())
+        .collect();
+    assert!(!splits.is_empty() && ends.iter().all(|(_, _, _, (_, end_y))| {
+        end_y.is_finite() && splits.iter().all(|split_y| end_y < split_y)
+    }), "the call return must land above the fork on the same source row: {ends:?}, {splits:?}");
+}
+
+#[test]
+fn issue_1985_copy_keeps_its_loan_across_successive_forks() {
+    // A mutable borrow of o before the use in the second if is E0502.
+    // A mutable borrow after that if compiles, including on its bypass.
+    let name = "edition2024/rv3_1985_copy_across_forks";
+    let rv = run_with_local_backend(name);
+    let svg = rv.timeline_panel_string();
+    assert!(rv_elements(&svg, "x>o@").iter().all(|(id, ..)| !id.contains(":arrow:static_die")),
+        "the copy retains the loan, and the failed pattern has no x column");
+    check_review_tip(&svg, "x@L4:dot:", &["x stops using its reference", "The shared borrow of o remains live"],
+        &["x's shared borrow of o ends"]);
+    let releases: Vec<_> = rv_elements(&svg, "out>o@").into_iter()
+        .filter(|(id, ..)| id.contains(":arrow:static_die")).collect();
+    assert_eq!(releases.iter().map(|(id, ..)| id.as_str()).collect::<Vec<_>>(),
+        ["out>o@L9:arrow:static_die", "out>o@L10:arrow:static_die"], "{releases:?}");
+    for (_, tip, ..) in releases {
+        assert!(tip.contains("shared borrow of o ends") && tip.contains("no longer restricts access to o")
+            && tip.contains("Ending the borrow doesn't move the resource"), "{tip}");
+    }
+    let (violations, _, _) = common::oracle::check(&read_corpus(name), &svg, &rv.code_panel_string());
+    assert!(violations.is_empty(), "{violations:?}");
+}
