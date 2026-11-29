@@ -122,7 +122,7 @@ fn decision(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Option<Decision> 
 /// rustc puts the candidate pattern's span on its pre-binding FalseEdge.
 /// For an unguarded leaf the real edge commits to this arm, even when
 /// the body is just a continue and has no instruction of its own.
-fn candidate(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> Option<SourceArm> {
+pub(super) fn candidate(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> Option<SourceArm> {
     let term = body[loc.block].terminator();
     if loc != body.terminator_loc(loc.block) || !matches!(term.kind, TerminatorKind::FalseEdge { .. }) {
         return None;
@@ -411,6 +411,34 @@ pub(super) fn conditional_joins<'hir>(
                 }));
             candidates.next().filter(|_| candidates.next().is_none())
         }).or_else(|| {
+            // MIR can fold the join into the only arm that completes the
+            // if. The actual condition operand then goes dead immediately
+            // after a write that completes that arm's value.
+            let ExprKind::If(cond, then, Some(els)) = expr.kind else { return None; };
+            let tests: BTreeSet<_> = switches.iter().filter(|exit| exit.branch == Some(expr.hir_id))
+                .map(|exit| exit.edge.switch).collect();
+            let test = tests.first().filter(|_| tests.len() == 1)?;
+            let TerminatorKind::SwitchInt { discr: Operand::Move(place), .. } =
+                &body[test.block].terminator().kind else { return None; };
+            let condition = place.as_local()?;
+            let decl = &body.local_decls[condition];
+            if decl.is_user_variable() || !decl.ty.is_bool() || decl.source_info.span != cond.span {
+                return None;
+            }
+            let brace = expr.span.with_lo(expr.span.hi() - rustc_span::BytePos(1));
+            let mut candidates = body.basic_blocks.iter_enumerated().filter(|(block, _)| checked.contains(block))
+                .flat_map(|(block, data)| data.statements.windows(2).enumerate().filter_map(move |(index, pair)| {
+                    let [completion, storage] = pair else { return None; };
+                    let at = Location { block, statement_index: index + 1 };
+                    (matches!(completion.kind, StatementKind::Assign(_))
+                        && (completion.source_info.span == then.span || completion.source_info.span == els.span)
+                        && matches!(storage.kind, StatementKind::StorageDead(local) if local == condition)
+                        && storage.source_info.span == brace
+                        && !rows.exit_only.contains(&at) && !rows.early_exit.contains_key(&at))
+                        .then_some(at)
+                }));
+            candidates.next().filter(|_| candidates.next().is_none())
+        }).or_else(|| {
             // A replacement may be the first effect after a folded RHS join.
             if !matches!(expr.kind, ExprKind::If(..) | ExprKind::Match(_, _, rustc_hir::MatchSource::Normal)) { return None; }
             let mut drops = body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
@@ -511,15 +539,19 @@ pub(super) fn switch_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings:
 /// The target's instructions belong to an arm if every real incoming
 /// edge commits to that same arm (including a shared short-circuit exit).
 pub(super) fn common_entry(
-    exits: &[SwitchExit], body: &Body<'_>, target: BasicBlock, incoming: &BTreeSet<BasicBlock>,
+    tcx: TyCtxt<'_>, exits: &[SwitchExit], body: &Body<'_>, target: BasicBlock,
+    incoming: &BTreeSet<BasicBlock>,
 ) -> Option<SourceArm> {
     let mut work: Vec<_> = incoming.iter().map(|&bb| (bb, target)).collect();
     let mut seen = BTreeSet::new();
     let mut committed = None;
     while let Some((bb, to)) = work.pop() {
         if !seen.insert((bb, to)) { continue; }
-        if matches!(body[bb].terminator().kind, TerminatorKind::SwitchInt { .. }) {
-            let arm = entered(exits, SwitchEdge { switch: body.terminator_loc(bb), successor: to })?;
+        let term = body.terminator_loc(bb);
+        let selected = candidate(tcx, body, term).filter(|_| matches!(
+            body[bb].terminator().kind, TerminatorKind::FalseEdge { real_target, .. } if real_target == to
+        ));
+        if let Some(arm) = selected.or_else(|| entered(exits, SwitchEdge { switch: term, successor: to })) {
             if committed.replace(arm).is_some_and(|a| a != arm) { return None; }
         } else {
             // A failed guard can pass through StorageDead and a FalseEdge

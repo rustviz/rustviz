@@ -5092,6 +5092,7 @@ impl VisualizationData {
                 }
                 if let Some(place) = synthetic {
                     return self.state_table.synthetic_row_cell(function, place, source_row, Some(arm))
+                        .or_else(|| self.state_table.synthetic_before_arm_code(function, place, arm, source_row))
                         .map(display_synthetic_cell);
                 }
                 let cell = self.state_table.arm_segment_cell(function, rap.name(), source_row,

@@ -856,7 +856,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 // can also enter the same source arm (e.g. either false
                 // operand of &&). A general CFG join is not an arm.
                 let incoming = real_predecessors(body, *t);
-                if incoming.len() != 1 && super::control::common_entry(switches, body, *t, &incoming).is_none() {
+                if incoming.len() != 1 && super::control::common_entry(self.tcx, switches, body, *t, &incoming).is_none() {
                     continue;
                 }
                 let locs: BTreeSet<Location> = row
@@ -881,7 +881,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                         if l.statement_index == 0 {
                             let common = common_entries.entry(l.block).or_insert_with(|| {
                                 let preds = real_predecessors(body, l.block);
-                                super::control::common_entry(switches, body, l.block, &preds)
+                                super::control::common_entry(self.tcx, switches, body, l.block, &preds)
                             });
                             if *common != Some(arm) { continue; }
                         }

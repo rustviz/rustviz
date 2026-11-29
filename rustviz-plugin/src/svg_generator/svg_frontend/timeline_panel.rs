@@ -1309,11 +1309,26 @@ fn caller_end(event: &Event) -> bool {
     matches!(event, Event::StaticDie { to: ResourceTy::Caller, .. } | Event::MutableDie { to: ResourceTy::Caller, .. })
 }
 
-fn branch_entry_state(state: &State) -> State {
-    match state {
+fn branch_entry_state(vd: &VisualizationData, rap: &ResourceAccessPoint, arm: &BranchData, active: bool) -> Option<State> {
+    let state = arm.entry_state.as_ref()?;
+    let unassigned = || {
+        let function = *vd.fn_source_lines.get(rap.hash())?;
+        let source = arm.source?;
+        let local = rap.scope_local()?;
+        let table = &vd.state_table;
+        let entry = table.branch_entry_cell(function, rap.name(), source.branch)?;
+        let selected = table.arm_boundary_cell(function, rap.name(), source, false)?;
+        [entry, selected].into_iter().all(|cell| cell.local == Some(local) && cell.init == Init::Unassigned)
+            .then_some(())
+    };
+    Some(match state {
         State::OutOfScope => State::FullPrivilege { s: LineState::Uninit },
+        // Uninit also represents a maybe-initialized value. Preserve
+        // the dashed entry only when both compiler boundaries show the
+        // same slot with no value.
+        State::FullPrivilege { s: LineState::Uninit } if active && unassigned().is_some() => state.clone(),
         state => convert_back(state),
-    }
+    })
 }
 
 fn arm_entry_state(parent: &State, active: bool) -> State {
@@ -1357,9 +1372,9 @@ fn render_branch_dots(
         // (#1371): left out, the dotted diamond forked in mid-line and
         // each arm's first dot said s is live in the conditional.
         let split_has_line = branch_history.iter().enumerate().any(|(i, arm)| {
-            arm.entry_state.as_ref().is_some_and(|entry| {
-                let parent = branch_entry_state(entry);
-                seg_drawn(rap, &arm_entry_state(&parent, i == 0 && !arm.e_data.is_empty()))
+            let active = i == 0 && !arm.e_data.is_empty();
+            branch_entry_state(visualization_data, rap, arm, active).is_some_and(|parent| {
+                seg_drawn(rap, &arm_entry_state(&parent, active))
             })
         });
         // A conditional on a column whose value was already moved
@@ -1902,8 +1917,13 @@ fn render_branch_dots(
                     &is.real_name(), rap.drops_nothing(), rap.is_mut(), &rap.drop_note(), by_cond, move_cell,
                 )
             })
-        } else if rap.is_ref() && !all_moved && branch_history.iter().filter(|b| !b.diverges).any(|b| {
-            matches!(b.states.last().map(|s| &s.2),
+        } else if rap.is_ref() && !all_moved && branch_history.iter().enumerate().filter(|(_, b)| !b.diverges).any(|(arm, b)| {
+            let checked_unchanged = join.is_some_and(|j| j.shared_ref_unchanged.is_some())
+                && layout.unreachable_arms.contains(&(event.get_id(), arm));
+            // Recovering a checked arm's connector can make it appear
+            // live all the way to the join. The retained reference still
+            // has the same compiler-proven definition.
+            checked_unchanged || matches!(b.states.last().map(|s| &s.2),
                 Some(State::OutOfScope | State::FullPrivilege { s: LineState::Uninit }))
         }) {
             join_has_line.then(|| {
@@ -10377,8 +10397,8 @@ fn render_branches(
             let arm_label = ty.string_of_branch(i);
             // Each leg can have a different entry state when the discriminant
             // proves that a variant cannot hold its sibling's reference.
-            let parent_active = branch_entry_state(branch.entry_state.as_ref()
-                .expect("branch column must have an entry state"));
+            let parent_active = branch_entry_state(visualization_data, rap, branch, is_active)
+                .expect("branch column must have an entry state");
             let mut leading_state = arm_entry_state(&parent_active, is_active);
             // A diverging leg can drop a value only on the paths that
             // assigned it. Join that leg to the fork at the maybe-held
@@ -10641,6 +10661,17 @@ fn render_branches(
                         end_state.clone()
                     } else if let Some((_, cell)) = ref_store {
                         display_cell(cell)
+                    } else if is_active && matches!(leading_state, State::FullPrivilege { s: LineState::Uninit })
+                        && matches!(branch.entry_state, Some(State::FullPrivilege { s: LineState::Uninit }))
+                        && dots.at.get(&(*hash, branch.t_data.x_val, column_top_y as i64))
+                            .is_some_and(|&index| dots.dots[index].events.iter().any(|event|
+                                matches!(*event, "acquire" | "copy" | "static_borrow" | "mutable_borrow")))
+                    {
+                        // The connector can reach a receipt at the
+                        // raised arm's first row. Its input state stops
+                        // at that mark. The remaining spans use their
+                        // own facts for the initialized value.
+                        State::OutOfScope
                     } else {
                         leading_state
                     };

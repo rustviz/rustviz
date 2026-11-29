@@ -620,6 +620,14 @@ impl StateTable {
         cells.as_ref()?.get(place)
     }
 
+    pub(crate) fn synthetic_before_arm_code(&self, function: FunctionStart, place: &TransientPlace,
+        arm: SourceArm, row: usize,
+    ) -> Option<&SyntheticCell> {
+        let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
+        (row < bounds.entry_row?).then_some(())?;
+        bounds.synthetic_entry.as_ref()?.get(place).filter(|cell| cell.init == Init::Own)
+    }
+
     pub(crate) fn synthetic_join_cell(&self, function: FunctionStart, place: &TransientPlace,
         arm: SourceArm,
     ) -> Option<&SyntheticCell> {

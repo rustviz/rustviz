@@ -51356,6 +51356,132 @@ fn issue_1969_loop_iterator_acquisition() {
 }
 
 #[test]
+fn issue_1966_irrefutable_candidate_reaches_the_join() {
+    let rv = run_with_local_backend("rv3_issues/1804_arm_shadowed_by_wildcard");
+    let svg = rv.timeline_panel_string();
+    let joins = rv_elements(&svg, "s@L8:dot:branch_join");
+    let [(_, title, (x, _), (y, _))] = joins.as_slice() else {
+        panic!("the runtime arm needs its join dot: {joins:?}");
+    };
+    // The candidate's real edge reaches the join without moving s.
+    // Borrow checking also follows the imaginary edge to drop(s).
+    assert_review_title(title, &["holds a value here on every path that runs",
+        "can't be used here", "Its resource is dropped when"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    assert_eq!(geometry.branch_segments("s").filter(|(start, end, _)| {
+        start.0 != end.0 && common::geometry::near(*end, (*x, *y))
+    }).count(), 1, "only the wildcard carries s into the join");
+
+    // Both branches copy a shared input directly to the return place.
+    // The checked-only branch's restored leg still leaves second alone.
+    let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
+    check_review_tip(&svg, "second@L54:dot:branch_join",
+        &["None of the branches above assigned second", "It still holds its shared reference"], &[]);
+}
+
+#[test]
+fn issue_1966_guard_failure_reaches_the_wildcard_join() {
+    let svg = run_with_local_backend("box_payload_whole_move_898").timeline_panel_string();
+    let joins = rv_elements(&svg, "b2.0@L21:dot:branch_join");
+    let [(_, title, (x, _), (y, _))] = joins.as_slice() else {
+        panic!("the wildcard carries b2.0 into the join: {joins:?}");
+    };
+    assert_review_title(title, &["was moved in at least one branch above",
+        "with the resource still held, it is dropped there"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The failed guard takes the wildcard after destroying its own
+    // temporaries. Only the wildcard reaches this join owning b2.0.
+    assert_eq!(geometry.branch_segments("b2.0").filter(|(start, end, _)| {
+        start.0 > end.0 && common::geometry::near(*end, (*x, *y))
+    }).count(), 1);
+}
+
+#[test]
+fn issue_1966_surviving_arm_reaches_a_folded_join() {
+    let svg = run_with_local_backend("collection_drop_holds_exit").timeline_panel_string();
+    let joins = rv_elements(&svg, "xs@L26:dot:branch_join");
+    let [(_, _, (x, _), (y, _))] = joins.as_slice() else {
+        panic!("the continuing arm needs its join dot: {joins:?}");
+    };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The else block completes the if before w's destructor and the next
+    // iteration. The break passes its own condition cleanup and skips the
+    // normal continuation. Neither path moves the shared reference.
+    assert_eq!(geometry.branch_segments("xs").filter(|(start, end, _)| {
+        start.0 > end.0 && common::geometry::near(*end, (*x, *y))
+    }).count(), 1, "the else arm should reach the join from the right");
+    assert!(geometry.main_segments("xs", "partial_privilege")
+        .any(|(start, _)| common::geometry::near(start, (*x, *y))));
+}
+
+#[test]
+fn issue_1966_iterator_reaches_the_join_through_its_arm() {
+    let svg = run_with_local_backend("temporary_drop_early_exit").timeline_panel_string();
+    let joins = rv_elements(&svg, "(temporary)@L30:dot:branch_join");
+    let [(_, _, (x, _), (y, _))] = joins.as_slice() else {
+        panic!("the continuing arm carries the iterator: {joins:?}");
+    };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // On the continuing edge, the loop goes back to next() using the
+    // same iterator. The early return destroys it on a different edge.
+    let segments: Vec<_> = geometry.branch_segments("(temporary)").collect();
+    let Some((seam, _, _)) = segments.iter().find(|(start, end, _)| {
+        start.0 > end.0 && common::geometry::near(*end, (*x, *y))
+    }) else {
+        panic!("the continuing arm must reach the iterator's join");
+    };
+    assert!(segments.iter().any(|(start, end, _)| {
+        start.0 == end.0 && start.1 < end.1 && common::geometry::near(*end, *seam)
+    }), "the arm must carry the iterator to the join connector");
+    check_review_tip(&svg, "(temporary)@L31:dot:temporary_drop",
+        &["is dropped when the `for` loop ends"], &[]);
+}
+
+#[test]
+fn issue_1966_deferred_owner_reaches_the_first_arm_store() {
+    let svg = run_with_local_backend("deferred_init_match").timeline_panel_string();
+    let forks = rv_elements(&svg, "s@L6:dot:branch");
+    let stores = rv_elements(&svg, "s@L8:dot:acquire");
+    let [(_, _, (fx, _), (fy, _))] = forks.as_slice() else { panic!("{forks:?}") };
+    let [(_, _, (sx, _), (sy, _))] = stores.as_slice() else { panic!("{stores:?}") };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let segments: Vec<_> = geometry.branch_segments("s").collect();
+    // The scrutinee switch enters the first arm with an unassigned s.
+    // The call stores its String only on normal return.
+    let Some((_, corner, _)) = segments.iter().find(|(start, end, _)| {
+        common::geometry::near(*start, (*fx, *fy))
+            && common::geometry::near(*end, (*sx, end.1))
+    }) else {
+        panic!("the unassigned slot needs a lead-in from the fork");
+    };
+    assert!(segments.iter().any(|(start, end, _)| {
+        common::geometry::near(*start, *corner) && common::geometry::near(*end, (*sx, *sy))
+    }));
+    check_review_tip(&svg, "s@L6:branch_line:full_privilege_uninit",
+        &["s has no value yet"], &["s is the owner"]);
+
+    let svg = run_with_local_backend("one_line_nested_fork_1278").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // Inside each nested match, a receives its value on the selected
+    // arm. That receipt ends the unassigned approach at its own dot.
+    assert!(!common::geometry::check(&geometry).iter().any(|(check, detail)| {
+        *check == "line-ends-nowhere" && (detail.starts_with("a@L39:") || detail.starts_with("a@L44:"))
+    }));
+
+    // The odd arm's String::from returns directly into s. Its stroke
+    // remains initialized below that receipt on the one-row arm.
+    let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
+    check_review_tip(&svg, "s@L5:branch_line:full_privilege",
+        &["s is the owner of the resource"], &["s has no value yet"]);
+}
+
+#[test]
 fn issue_1966_multiline_condition_forks_at_its_decision() {
     let svg = run_with_local_backend("rv3_issues/1782_iflet_brace_own_line").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();

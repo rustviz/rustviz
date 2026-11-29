@@ -7723,15 +7723,30 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if !e.end_places.contains(place) { return None; }
         super::control::entered(&switches, SwitchEdge { switch: e.location, successor: e.occurrence.successor?.block })
     }).collect();
-    let entry_edges = switches.iter().filter_map(|exit| {
+    let mut arm_edges: Vec<_> = switches.iter().filter_map(|exit| {
         let arm = super::SourceArm { branch: exit.branch?, index: exit.arm? };
         let edge = exit.edge;
         executed_successors(edge.switch).contains(&edge.successor.start_location())
             .then_some((arm, edge.successor))
-    });
-    let arm_edges: Vec<_> = entry_edges.clone().collect();
+    }).collect();
+    // An irrefutable match candidate can commit directly, before any
+    // switch. Its FalseEdge's imaginary successor still goes through the
+    // other candidates for borrow checking.
+    let candidate_entries = body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
+        let TerminatorKind::FalseEdge { real_target, .. } = data.terminator().kind else { return None };
+        let at = body.terminator_loc(block);
+        let arm = super::control::candidate(tcx, body, at)?;
+        // A switch can already have entered the same candidate. In
+        // that case the real target may also be a loop header with a
+        // backedge, which is not another entry into the arm.
+        if arm_edges.iter().any(|&(source, target)| source == arm && doms.dominates(target, block)) {
+            return None;
+        }
+        executed_successors(at).contains(&real_target.start_location()).then_some((arm, real_target))
+    }).collect::<Vec<_>>();
+    arm_edges.extend(candidate_entries);
     let mut arm_entries = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, BTreeSet<_>>>::default();
-    for (arm, block) in entry_edges {
+    for &(arm, block) in &arm_edges {
         arm_entries.entry(arm.branch).or_default().entry(arm.index).or_default().insert(block.start_location());
     }
     let executing_arms: rustc_data_structures::fx::FxHashSet<_> =
@@ -7754,7 +7769,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // the same arm can be reached directly and through cleanup.
             if entries.iter().all(|entry| {
                 let incoming = super::rows::real_predecessors(body, entry.block);
-                super::control::common_entry(&switches, body, entry.block, &incoming)
+                super::control::common_entry(tcx, &switches, body, entry.block, &incoming)
                     == Some(super::SourceArm { branch, index: arm })
             }) {
                 boundaries.own_rows = cx.rows.exits.iter().filter_map(|(&row, exits)| {
@@ -8550,7 +8565,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 arm_edges.iter().filter_map(|(arm, successor)|
                     (arm.branch == id && doms.dominates(*successor, pred.block)).then_some(arm.index)).collect()
             };
-            if let Some(&arm) = arms.first().filter(|_| arms.len() == 1) {
+            let arm = arms.first().copied().filter(|_| arms.len() == 1).or_else(|| {
+                // A shared cleanup can be reached by imaginary edges
+                // that defeat dominance on the checked CFG. Follow the
+                // real, unconditional predecessors back to their arm.
+                if !edge_runs(pred) || at.statement_index != 0 { return None; }
+                let path = super::control::common_entry(tcx, &switches, body, at.block, &BTreeSet::from([pred.block]))?;
+                (path.branch == id).then_some(path.index)
+            });
+            if let Some(arm) = arm {
                 by_arm.entry(arm).or_default().push(pred);
             }
         }
