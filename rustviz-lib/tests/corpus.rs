@@ -30226,9 +30226,8 @@ fn skipped_field_move_ends_its_hold_1869() {
     let last_use = r#"println!("{}", o4.n);"#;
     assert_skipped_field_hold(&run_with_local_backend(name), "other.r", "t4", "o4", last_use);
     // The false edge still has its own leg when the whole if shares a source row.
-    let src = read_corpus(name);
-    let compact = src.replace("if c {\n        o4.inner = other;\n        drop(x4);\n    }", "if c { o4.inner = other; drop(x4); }");
-    assert_ne!(compact, src);
+    let compact = compact_source(&read_corpus(name),
+        "if c {\n        o4.inner = other;\n        drop(x4);\n    }", "if c { o4.inner = other; drop(x4); }");
     assert_skipped_field_hold(&Rustviz::new(&compact).expect("render one-line field move"), "other.r", "t4", "o4", last_use);
 }
 
@@ -31465,6 +31464,41 @@ fn corpus_dir() -> PathBuf {
 fn read_corpus(name: &str) -> String {
     let path = corpus_dir().join(format!("{}.rs", name));
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {:?}: {}", path, e))
+}
+
+// Multiline edits in the geometry pins must match either checkout format.
+fn compact_source(source: &str, multiline: &str, compact: &str) -> String {
+    let source = source.replace("\r\n", "\n");
+    let edited = source.replace(multiline, compact);
+    assert_ne!(source, edited, "missing source to compact: {multiline:?}");
+    edited
+}
+
+#[test]
+fn crlf_source_has_the_same_timeline_as_lf() {
+    ensure_plugin_installed();
+    env::set_var("RV_RUNNER", "local");
+    // Exercise the skipped field move, both spellings of the callback result
+    // binding, checked-only joins, and span columns after tabs and UTF-8.
+    for (fixture, mutable_result) in [
+        ("field_write_in_arm_end_659", false),
+        ("edition2024/opaque_fork_end_1884", false),
+        ("edition2024/opaque_fork_end_1884", true),
+        ("checked_only_join_1929", false),
+        ("code_panel_tabs_1160", false),
+        ("non_ascii_names_1160", false),
+    ] {
+        let mut lf = read_corpus(fixture).replace("\r\n", "\n");
+        if mutable_result {
+            lf = lf.replace("let wr =", "let mut wr =");
+        }
+        let crlf = lf.replace('\n', "\r\n");
+        assert_ne!(lf, crlf, "{fixture}: expected a multiline fixture");
+        let render = |source| Rustviz::new(source).unwrap_or_else(|e| panic!("{fixture}: {e}"));
+        let (lf, crlf) = (render(&lf), render(&crlf));
+        assert!(lf.timeline_panel_string() == crlf.timeline_panel_string(), "{fixture}: line endings changed the timeline SVG");
+        assert!(lf.code_panel_string() == crlf.code_panel_string(), "{fixture}: line endings changed the code SVG");
+    }
 }
 
 fn ensure_plugin_installed() {
@@ -48943,8 +48977,7 @@ fn reference_fields_end_with_the_move_into_the_callback_1884() {
     let fixture = "edition2024/opaque_fork_end_1884";
     let rv = run_with_local_backend(fixture);
     let source = read_corpus(fixture);
-    let compact = source.replace("route(\n            inputs,\n        )", "route(inputs)");
-    assert_ne!(source, compact);
+    let compact = compact_source(&source, "route(\n            inputs,\n        )", "route(inputs)");
     for code in [source.clone(), compact] {
         let svg = if code == source { rv.timeline_panel_string() }
             else { Rustviz::new(&code).expect("render the callback").timeline_panel_string() };
@@ -49065,8 +49098,7 @@ fn nested_decision_names_the_borrowed_variant_payload_1884() {
 #[test]
 fn mutable_callback_binding_arrives_after_the_tuple_move_1884() {
     let source = read_corpus("edition2024/opaque_fork_end_1884").replace("let wr =", "let mut wr =");
-    let compact = source.replace("route(\n            inputs,\n        )", "route(inputs)");
-    assert_ne!(source, compact);
+    let compact = compact_source(&source, "route(\n            inputs,\n        )", "route(inputs)");
     for code in [source, compact] {
         let svg = Rustviz::new(&code).unwrap().timeline_panel_string();
         let moved = rv_elements(&svg, "inputs@").into_iter().find(|(id, ..)| id.ends_with(":dot:move")).unwrap();
