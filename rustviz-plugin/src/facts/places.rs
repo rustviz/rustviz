@@ -11,7 +11,7 @@ use super::schema::{BodyBindings, VariantFieldLabel};
 use rustc_middle::mir::{BasicBlock, Body, Local, Location, Place, PlaceElem, ProjectionElem, Rvalue, StatementKind, VarDebugInfoContents};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
 
-const ORDINALS: [&str; 5] = ["first", "second", "third", "fourth", "fifth"];
+const ORDINALS: [&str; 12] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"];
 
 /// How a closure body sees a captured variable.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -220,7 +220,8 @@ impl<'tcx> Names<'tcx> {
         } else if let Some(ordinal) = ORDINALS.get(field.index()) {
             format!("the {ordinal} value")
         } else {
-            format!("the value {}", field.index() + 1)
+            // "the value 13" would read like the number 13.
+            format!("the value at position {}", field.index() + 1)
         };
         let mut text = format!("{payload} inside {container}");
         let mut part = false;

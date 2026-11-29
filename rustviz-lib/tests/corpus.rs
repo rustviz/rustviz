@@ -45970,12 +45970,12 @@ fn variant_payload_labels_follow_declaration_order_1901() {
 }
 
 #[test]
-fn variant_payload_labels_use_a_number_after_fifth_1901() {
+fn variant_payload_labels_use_ordinals_1901() {
     let svg = run_with_local_backend("variant_payload_labels_1901").timeline_panel_string();
-    // MIR borrows fields at indices 4 and 5.
+    // MIR borrows fields at indices 4 and 5. "the value 6" would read like the number 6.
     check_review_tip(&svg, "input@L43-45:line:",
-        &["the fifth value inside the Many that input points to and the value 6 inside the Many that input points to"],
-        &["and value 6", "the sixth value", "field 5 of", "as Many", ").5"]);
+        &["the fifth value inside the Many that input points to and the sixth value inside the Many that input points to"],
+        &["the value 6", "and value 6", "field 5 of", "as Many", ").5"]);
 }
 
 #[test]
