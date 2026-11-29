@@ -60,6 +60,7 @@ impl Rustviz {
       field_lenders: HashMap::new(),
       approx_notes,
       row_lines: Vec::new(),
+      panel_lines: Vec::new(),
       raised_headers: HashSet::new(),
       fork_above: HashSet::new(),
       exits_at_split: BTreeSet::new(),
