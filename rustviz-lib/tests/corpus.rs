@@ -30137,9 +30137,12 @@ fn assert_skipped_field_hold(rv: &Rustviz, field: &str, lender: &str, holder: &s
     assert!(split.3.0 <= end_y && end_y < last_use_y && branch_end_y.is_none_or(|close| end_y <= close),
         "the skipped end lies within the branch: {dots:?}");
     assert!(ends[0].1.contains(&format!("The borrow checker keeps {lender} borrowed until the last use of {holder}.")));
-    let moved_at_join = format!("{field} was moved in at least one branch above, so it can't be used after the branches");
+    // Moving the enclosing value makes the Copy reference inaccessible.
+    let (parent, _) = field.rsplit_once('.').unwrap();
+    let moved_at_join = format!("{field} can't be used here because {parent} may have moved");
     let scope_end = dots.iter().find(|d| d.0.contains("ref_go_out_of_scope") && d.3.0 > last_use_y).unwrap();
     assert!(scope_end.1.contains(&moved_at_join), "the scope-end dot carries the post-join restriction: {dots:?}");
+    assert!(!scope_end.1.contains(&format!("{field} was moved")), "{scope_end:?}");
     let give_backs: Vec<_> = dot_ys(&tl, &format!("{lender}'s resource is no longer immutably borrowed")).into_iter()
         .filter(|&y| split.3.0 <= y && y <= scope_end.3.0).collect();
     assert_eq!(give_backs, vec![last_use_y]);
@@ -45043,7 +45046,7 @@ fn closure_argument_lends_mutably_into_the_call_result_1689() {
     let next = code_row_y(&code, "let _ = &mut b;");
     let tips = timeline_tooltips(&svg);
     let shared = tips.iter().find(|tip| tip.starts_with("Immutable borrow from a to value")).unwrap();
-    let mutable = "After wrap returns, value may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of b live while value is in use";
+    let mutable = "After wrap returns, value's value can hold a reference from a closure argument (value isn't a reference itself). The borrow checker keeps the mutable borrow of b live while value is in use";
     assert_closure_arrow(&svg, shared, "a", "value", call..last_use);
     assert_closure_arrow(&svg, mutable, "b", "value", call..last_use);
     assert_closure_arrow(&svg, "If value holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a", "value", "a", last_use..next);
@@ -45060,11 +45063,12 @@ fn closure_result_may_hold_nothing_1689() {
     let rv = render_cell(CLOSURE_RESULT_1689).unwrap();
     let svg = rv.timeline_panel_string();
     let tips = timeline_tooltips(&svg);
-    let must_not_contain = "Mutable borrow from ignored to h";
-    assert!(!forbidden_present(must_not_contain, &tips), "{must_not_contain}");
+    for must_not_contain in ["Mutable borrow from ignored to h", "h may hold a reference from the closure argument"] {
+        assert!(!forbidden_present(must_not_contain, &tips), "{must_not_contain}");
+    }
     let code = rv.code_panel_string();
     assert_closure_arrow(&svg,
-        "After ignore returns, h may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of ignored live while h is in use",
+        "After ignore returns, h's value can hold a reference (h isn't a reference itself). The borrow checker keeps the mutable borrow of ignored live while h is in use",
         "ignored", "h", code_row_y(&code, "let h = ignore(|| &mut ignored);")..code_row_y(&code, "assert!(h.is_none());"));
 }
 
@@ -45104,7 +45108,7 @@ fn assigned_closure_result_follows_the_mir_store_1689() {
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let last_use = code_row_y(&code, r#"println!("{replacement:?}");"#);
     assert_closure_arrow(&svg,
-        "After keep returns, replacement may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of assigned live while replacement is in use",
+        "After keep returns, replacement's value can hold a reference from a closure argument (replacement isn't a reference itself). The borrow checker keeps the mutable borrow of assigned live while replacement is in use",
         "assigned", "replacement", code_row_y(&code, "replacement = keep(|| &mut assigned);")..last_use);
     assert_closure_arrow(&svg, "If replacement holds a mutable borrow affecting assigned, that borrow ends here. It no longer restricts access to assigned", "replacement", "assigned",
         last_use..code_row_y(&code, "let _ = &mut assigned;"));
@@ -45126,7 +45130,7 @@ fn conditional_closure_results_follow_each_call_1689() {
     ] {
         let call = code_row_y(&code, &format!("keep(|| &mut {lender})"));
         let bound = code_row_y(&code, next);
-        let tip = format!("After keep returns, {holder} may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of {lender} live while {holder} is in use");
+        let tip = format!("After keep returns, {holder}'s value can hold a reference from a closure argument ({holder} isn't a reference itself). The borrow checker keeps the mutable borrow of {lender} live while {holder} is in use");
         let arrows = arrow_points(&svg, &tip);
         let [arrow] = arrows.as_slice() else { panic!("{lender}: expected one arrow, got {arrows:?}") };
         assert!((call..bound).contains(&arrow[0].1), "{lender}: {arrow:?} does not start in its call's arm");
@@ -45145,8 +45149,226 @@ fn closure_result_borrows_the_reference_slot_1689() {
         assert!(!forbidden_present(must_not_contain, &timeline_tooltips(&svg)), "{must_not_contain}");
     }
     assert_closure_arrow(&svg,
-        "After keep returns, slot_holder may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of the binding slot live while slot_holder is in use",
+        "After keep returns, slot_holder's value can hold a reference from a closure argument (slot_holder isn't a reference itself). The borrow checker keeps the mutable borrow of the binding slot live while slot_holder is in use",
         "slot", "slot_holder", code_row_y(&code, "let slot_holder = keep(|| &mut slot);")..code_row_y(&code, r#"println!("{slot_holder:?}");"#));
+}
+
+#[test]
+fn copy_reference_field_is_unavailable_below_a_move_join_1923() {
+    let svg = run_with_local_backend("drop_paths_1904").timeline_panel_string();
+    check_review_tip(&svg, "p.taken.0@L33:dot:branch_join",
+        &["p.taken.0 can't be used here because p.taken may have moved", "The field is still Copy"],
+        &["p.taken.0 was moved"]);
+    assert_copy_field_move_window(&svg, 33, 34, "line", false);
+}
+
+fn assert_copy_field_move_window(svg: &str, join: usize, restored: usize, kind: &str, resumes: bool) {
+    let fields: Vec<_> = common::svg::rv_elements(svg).into_iter().filter(|e|
+        e.var.as_deref() == Some("p.taken.0") && matches!(e.kind.as_str(), "line" | "branch_line" | "bracket")
+    ).filter_map(|e| {
+        let start: usize = e.line.as_deref()?.parse().ok()?;
+        let end: usize = e.line_end.as_deref()?.parse().ok()?;
+        Some((e, start, end))
+    }).collect();
+    let solid = |e: &common::svg::RvElement| e.state.as_deref() == Some("partial_privilege");
+    for row in join..restored {
+        assert!(!fields.iter().any(|(e, start, end)| *start <= row && row < *end && solid(e)),
+            "usable stroke crosses row {row}: {fields:?}");
+        let dashed = fields.iter().find(|(e, start, end)| e.kind == kind && *start <= row && row < *end
+            && e.state.as_deref() == Some("full_privilege_uninit"))
+            .unwrap_or_else(|| panic!("no dashed {kind} at row {row}: {fields:?}"));
+        check_review_tip(svg, &dashed.0.id,
+            &["p.taken.0 can't be used here because p.taken may have moved", "The field is still Copy"],
+            &["p.taken.0 may have been moved out"]);
+    }
+    if resumes {
+        assert!(fields.iter().any(|(e, start, end)| *start == restored && restored < *end
+            && e.kind == kind && solid(e)), "reference doesn't resume at {restored}: {fields:?}");
+    }
+}
+
+#[test]
+fn copy_reference_field_bracket_restarts_at_reassignment_1923() {
+    let svg = run_with_local_backend("drop_paths_1904").timeline_panel_string();
+    // Rustc rejects the Copy read after only one arm moves p.taken, even
+    // when another arm exits early. The assignment restores the field.
+    assert_copy_field_move_window(&svg, 39, 43, "line", true);
+    assert!(!rv_elements(&svg, "p.taken.0@L43-44:bracket:partial_privilege").is_empty());
+}
+
+#[test]
+fn nested_move_join_disables_copy_reference_field_1923() {
+    let svg = run_with_local_backend("drop_paths_1904").timeline_panel_string();
+    // The inner join remains inside the outer arm. Reading the sibling
+    // is allowed. Reading p.taken.0 there would give E0382 until the store.
+    assert_copy_field_move_window(&svg, 50, 52, "branch_line", true);
+}
+
+const CLOSURE_RESULT_1901: &str = "edition2024/closure_result_1901";
+
+#[test]
+fn direct_reference_closure_result_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    check_review_tip(&svg, "value>result@L15:arrow:mutable_borrow",
+        &["After run returns", "keeps the mutable borrow of value live while result is in use"],
+        &["shared borrow"]);
+    check_review_tip(&svg, "result>value@L16:arrow:mutable_die",
+        &["mutable borrow affecting value", "no longer restricts access to value"],
+        &["what it borrows from isn't shown"]);
+}
+
+#[test]
+fn closure_result_from_a_borrowed_callable_binding_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    check_review_tip(&svg, "value>result@L24:arrow:static_borrow",
+        &["After keep_shared returns", "result's value can hold a reference from a closure argument (result isn't a reference itself)",
+          "keeps the shared borrow of value live while result is in use", "can't overwrite or move the borrowed place"],
+        &["borrow of closure"]);
+}
+
+#[test]
+fn closure_result_from_a_borrowed_callable_field_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    check_review_tip(&svg, "value>result@L38:arrow:static_borrow",
+        &["After keep_shared returns", "result's value can hold a reference from a closure argument (result isn't a reference itself)",
+          "keeps the shared borrow of value live while result is in use"],
+        &["borrow of callback"]);
+}
+
+#[test]
+fn closure_result_from_a_captured_projection_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    check_review_tip(&svg, "pair.first>result@L50:arrow:mutable_borrow",
+        &["After keep returns", "keeps the mutable borrow of pair.first live"], &[]);
+    check_review_tip(&svg, "pair>result@L57:arrow:mutable_borrow",
+        &["After keep returns", "keeps pair.first exclusively borrowed while result is in use"],
+        &["borrow of the binding pair", "borrow of *pair"]);
+    let releases = rv_elements(&svg, "result>pair@L59:arrow:");
+    assert_eq!(releases.len(), 1, "{releases:?}");
+    check_review_tip(&svg, &releases[0].0,
+        &["The borrow affecting pair.first ends", "This borrow no longer restricts access to pair.first"],
+        &["result holds a unique immutable borrow"]);
+}
+
+#[test]
+fn closure_result_from_a_shared_projection_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    check_review_tip(&svg, "pair>result@L76:arrow:static_borrow",
+        &["After keep_shared returns", "keeps the shared borrow of pair.first live while result is in use"],
+        &["borrow of the binding pair", "borrow of *pair"]);
+    let releases = rv_elements(&svg, "result>pair@L78:arrow:");
+    assert_eq!(releases.len(), 1, "{releases:?}");
+    assert!(releases[0].1.contains("no longer restricts access to pair.first"), "{releases:?}");
+}
+
+#[test]
+fn ambiguous_closure_result_has_no_named_arrival_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    check_review_tip(&svg, "selected@L70:dot:",
+        &["After choose returns, selected holds the returned reference",
+          "The borrow checker tracks borrows from the closure arguments while selected is in use"],
+        &[]);
+    for lender in ["left", "right"] {
+        assert!(rv_elements(&svg, &format!("{lender}>selected@L70:arrow:")).is_empty());
+    }
+    check_review_tip(&svg, "selected@L71:dot:",
+        &["The mutable borrow of left kept live by the call ends",
+          "This borrow no longer restricts access to left",
+          "The mutable borrow of right kept live by the call ends",
+          "This borrow no longer restricts access to right"],
+        &["what it borrows from isn't shown"]);
+}
+
+#[test]
+fn closure_result_keeps_the_receiver_lifetime_explanation_1901() {
+    let svg = run_with_local_backend("rv3_issues/1634_unwrap_or_else_closure_ref").timeline_panel_string();
+    check_review_tip(&svg, "r@L5:dot:",
+        &["r holds the returned reference",
+          "signature gives the reference it returns the same lifetime as the references carried by its receiver"],
+        &["Immutable borrow from a to r"]);
+}
+
+#[test]
+fn ambiguous_closure_result_keeps_conditional_releases_1901() {
+    let svg = run_with_local_backend("rv3_issues/1634_unwrap_or_else_closure_ref").timeline_panel_string();
+    // Rustc rejects writes to both lenders before the result's last use.
+    // Only one reference is returned. Each candidate gets a conditional release.
+    for lender in ["a", "b"] {
+        check_review_tip(&svg, &format!("r>{lender}@L6:arrow:static_die"),
+            &[&format!("If r holds a shared borrow affecting {lender}"),
+              &format!("no longer restricts access to {lender}")],
+            &["what it borrows from isn't shown"]);
+    }
+}
+
+#[test]
+fn explicit_callable_arguments_restrict_the_lender_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    // Both Fn calls pass the callback in the explicit MIR argument tuple.
+    for (holder, row) in [("result", 90), ("ref_result", 93)] {
+        check_review_tip(&svg, &format!("x>{holder}@L{row}:arrow:static_borrow"),
+            &[&format!("keeps the shared borrow of x live while {holder} is in use")],
+            &["borrow of the binding cb"]);
+    }
+    check_review_tip(&svg, "cb@L93:dot:",
+        &["cb is passed to by_ref by shared reference", "by_ref may read it",
+          "cb's value is no longer immutably borrowed"],
+        &["cb's value is immutably borrowed by ref_result"]);
+}
+
+#[test]
+fn closure_result_names_the_variant_payload_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    for (id, clause) in [
+        ("option>result@L100:arrow:static_borrow", "Some variant in *option"),
+        ("result>option@L101:arrow:static_die", "no longer restricts access to"),
+        ("result@L100-101:line:full_privilege", "The borrow checker keeps"),
+    ] {
+        check_review_tip(&svg, id, &[clause, "Some variant in *option"], &["(*option as Some).0"]);
+    }
+}
+
+#[test]
+fn two_borrowed_callbacks_keep_both_release_arrows_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    // both constructs Some((f(), g())). Rustc rejects writes to either
+    // lender until the last use, when both restrictions are released.
+    for lender in ["left", "right"] {
+        check_review_tip(&svg, &format!("result>{lender}@L117:arrow:static_die"),
+            &[&format!("no longer restricts access to {lender}")], &[]);
+    }
+}
+
+#[test]
+fn unused_callback_restricts_access_without_supplying_the_reference_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    // only_arg's MIR returns its second argument. The caller's borrow of x
+    // still restricts the caller while the returned reference is in use.
+    check_review_tip(&svg, "ignored@L127:dot:",
+        &["only_arg returns, ignored holds the returned reference",
+          "The borrow checker still counts the borrows carried by the closure argument"],
+        &["may hold a reference from a closure argument"]);
+    check_review_tip(&svg, "ignored>x@L128:arrow:static_die",
+        &["The shared borrow of x kept live by the call ends", "This borrow no longer restricts access to x"],
+        &["If ignored holds a shared borrow affecting x"]);
+}
+
+#[test]
+fn closure_result_field_lifetime_is_not_the_whole_tuple_lifetime_1901() {
+    let svg = run_with_local_backend(CLOSURE_RESULT_1901).timeline_panel_string();
+    // The first field can outlive short. The second field can't.
+    check_review_tip(&svg, "result.0@L143:dot:",
+        &["result.0 holds the returned reference", "Ending the borrow doesn't move the borrowed value"],
+        &["the reference it returns the same lifetime as its second argument"]);
+    check_review_tip(&svg, "short>result.1@L143:arrow:static_borrow",
+        &["the reference it returns the same lifetime as its second argument"],
+        &["the tuple it returns the same lifetime as its second argument"]);
+}
+
+#[test]
+fn calling_a_closure_is_not_passing_a_closure_argument_1901() {
+    let svg = run_with_local_backend("rv3_issues/1758_closure_two_field_captures").timeline_panel_string();
+    check_review_tip(&svg, "r@L5:dot:", &["r is initialized with the value g() returns"], &["closure argument"]);
 }
 
 #[test]
@@ -45159,7 +45381,12 @@ fn closure_results_reach_their_own_fields_1689() {
         ("item", "packaged.item", "package", "let packaged = package(|| &mut item, &other);", "*packaged.item += 1;"),
         ("element", "tuple.1", "package_tuple", "let tuple = package_tuple(|| &mut element);", r#"println!("{:?}", tuple.1);"#),
     ] {
-        let tip = format!("After {callee} returns, {field} may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of {lender} live while {field} is in use");
+        let intro = if field == "packaged.item" {
+            "packaged.item holds the returned reference. The reference can come from a closure argument"
+        } else {
+            "tuple.1's value can hold a reference from a closure argument (tuple.1 isn't a reference itself)"
+        };
+        let tip = format!("After {callee} returns, {intro}. The borrow checker keeps the mutable borrow of {lender} live while {field} is in use");
         // The angled shaft starts at the edge of its dot, above the row.
         assert_closure_arrow(&svg, &tip, lender, field, code_row_y(&code, call) - 4.0..code_row_y(&code, use_) - 4.0);
     }
@@ -45178,7 +45405,7 @@ fn nested_closure_result_field_returns_its_loan_1689() {
         let call = code_row_y(&code, call);
         let last_use = code_row_y(&code, use_);
         let next = code_row_y(&code, next);
-        let tip = format!("After package_nested returns, nested.inner.0 may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of {lender} live while nested.inner.0 is in use");
+        let tip = format!("After package_nested returns, nested.inner.0 holds the returned reference. The reference can come from a closure argument. The borrow checker keeps the mutable borrow of {lender} live while nested.inner.0 is in use");
         assert_closure_arrow(&svg, &tip, lender, "nested.inner.0", call - 4.0..last_use - 4.0);
         assert_closure_arrow(&svg, &format!("If nested.inner.0 holds a {end_kind} affecting {lender}, that borrow ends here. It no longer restricts access to {lender}"), "nested.inner.0", lender,
             last_use - 4.0..next - 4.0);
@@ -45193,7 +45420,7 @@ fn distinct_closure_and_argument_loans_get_two_arrows_1689() {
     let tips = timeline_tooltips(&svg);
     for (holder, count) in [("separate", 2), ("same", 1)] {
         let ordinary = format!("Immutable borrow from both to {holder}");
-        let closure = format!("After shared_pair returns, {holder} may hold a reference from the closure argument. The borrow checker keeps the shared borrow of both live while {holder} is in use");
+        let closure = format!("After shared_pair returns, {holder}'s value can hold a reference from a closure argument ({holder} isn't a reference itself). The borrow checker keeps the shared borrow of both live while {holder} is in use");
         let arrivals: usize = tips.iter().filter(|t| t.starts_with(&ordinary) || **t == closure)
             .collect::<std::collections::BTreeSet<_>>().into_iter().map(|t| arrow_points(&svg, t).len()).sum();
         assert_eq!(arrivals, count, "{holder}");

@@ -2726,13 +2726,67 @@ pub fn aggregate_arm_borrow(lender: &str, holder: &String, mutable: bool, condit
         styled_name_html(holder), lender, styled_name_html(holder))
 }
 
-pub fn closure_result_borrow(lender: &str, holder: &str, call: Option<&str>, mutable: bool, of_ref_var: bool) -> String {
-    let lender = styled_name_html(lender);
+pub(crate) fn closure_result_borrow(holder: &str, call: Option<&str>, (lender, kind, of_ref_var): (&str, &str, bool), reference: bool,
+    facts: &crate::facts::schema::ClosureResultHolder,
+) -> String {
+    let intro = closure_result_intro(holder, call, reference, facts.returns_callback_reference);
     let holder = styled_name_html(holder);
-    let call = call.map_or_else(|| "the call".to_owned(), styled_name_html);
+    let lender = styled_name_html(lender);
     let place = if of_ref_var { format!("the binding {lender}") } else { lender };
-    let kind = if mutable { "mutable" } else { "shared" };
-    format!("After {call} returns, {holder} may hold a reference from the closure argument. The borrow checker keeps the {kind} borrow of {place} live while {holder} is in use")
+    let restriction = if kind == "unique" {
+        format!("keeps {place} exclusively borrowed while {holder} is in use")
+    } else {
+        let kind = if kind == "mut" { "mutable" } else { "shared" };
+        format!("keeps the {kind} borrow of {place} live while {holder} is in use")
+    };
+    let shared = if matches!(facts.source, crate::facts::schema::ClosureResultSource::Single(_)) && kind == "shared" {
+        ". While this shared borrow is live, you can't overwrite or move the borrowed place."
+    } else { "" };
+    format!("{intro}. The borrow checker {restriction}{shared}")
+}
+
+fn closure_result_intro(holder: &str, call: Option<&str>, reference: bool, callback: bool) -> String {
+    let call = call.map_or_else(|| "the call".to_owned(), styled_name_html);
+    let holder = styled_name_html(holder);
+    if reference {
+        let source = if callback { ". The reference can come from a closure argument" } else { "" };
+        format!("After {call} returns, {holder} holds the returned reference{source}")
+    } else {
+        let source = if callback { " from a closure argument" } else { "" };
+        format!("After {call} returns, {holder}'s value can hold a reference{source} ({holder} isn't a reference itself)")
+    }
+}
+
+pub(crate) fn closure_result_without_lender(holder: &String, call: Option<&str>, reference_tie: Option<&ArgTie>,
+    facts: &crate::facts::schema::ClosureResultHolder,
+) -> String {
+    let mut title = closure_result_intro(holder, call, reference_tie.is_some(), facts.returns_callback_reference);
+    let call = call.map_or_else(|| "the call".to_owned(), styled_name_html);
+    let holder_name = styled_name_html(holder);
+    if facts.excludes_callback {
+        title.push_str(". The borrow checker still counts the borrows carried by the closure argument");
+    } else {
+        title.push_str(&format!(". The borrow checker tracks borrows from the closure arguments while {holder_name} is in use"));
+    }
+    if let Some(tie) = reference_tie {
+        if !tie.tied.is_empty() {
+            let lifetime = signature_tie(&call, "the reference it returns", holder, &[], false, tie);
+            title.push_str(&format!(". {lifetime}"));
+        }
+        title.push_str(". Ending the borrow doesn't move the borrowed value.");
+    }
+    title
+}
+
+pub(crate) fn closure_projection_end(place: &str) -> String {
+    let place = styled_name_html(place);
+    format!("The borrow affecting {place} ends. This borrow no longer restricts access to {place}")
+}
+
+pub(crate) fn closure_unused_loan_end(place: &str, kind: &str) -> String {
+    let place = styled_name_html(place);
+    let kind = match kind { "shared" => "shared ", "mut" => "mutable ", _ => "" };
+    format!("The {kind}borrow of {place} kept live by the call ends. This borrow no longer restricts access to {place}")
 }
 
 pub(crate) fn conditional_loan_end(holder: &str, place: &str, kind: &str) -> String {
@@ -3892,6 +3946,13 @@ pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String 
         ""
     };
     format!("{me} may have no value here. Some paths the borrow checker considers never assigned it.{runtime} The borrow checker {moved}, so {me} can't be used here")
+}
+
+pub(crate) fn shared_field_parent_move(field: &str, parent: &str, maybe: bool) -> String {
+    let field = styled_name_html(field);
+    let parent = styled_name_html(parent);
+    let moved = if maybe { "may have moved" } else { "moved" };
+    format!("{field} can't be used here because {parent} {moved}. The field is still Copy.")
 }
 
 pub fn event_dot_partial_scope_drop(

@@ -7145,6 +7145,28 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     // A call's result: who it borrows from is decided by the callee's
     // signature (`ref_flow.rs`, #171), not by its receiver.
     if matches!(expr.kind, ExprKind::Call(..) | ExprKind::MethodCall(..)) {
+      if let TyKind::Ref(_, _, mutability) = *self.tcx.typeck(expr.hir_id.owner).expr_ty(expr).kind() {
+        if let Some(result) = self.closure_result_at(expr) {
+          let mut lenders = Vec::new();
+          let mut lender = ResourceTy::Anonymous;
+          if let Some(facts) = self.body_facts {
+            for field in result.holders.values() {
+              for loan in facts.loans.iter().filter(|loan|
+                field.restrictions.contains(&loan.loan) || field.argument_loans.contains(&loan.loan)) {
+                let Some(place) = self.closure_result_restriction(loan) else { continue };
+                if matches!(field.source, crate::facts::schema::ClosureResultSource::Single(id) if id == loan.loan) {
+                  lender = place;
+                } else if !mutability.is_mut() && !lenders.contains(&place) {
+                  lenders.push(place);
+                }
+              }
+            }
+          }
+          let aliasing = get_aliasing_data(&lender, &self.borrow_map);
+          lenders.retain(|place| *place != lender);
+          return (lender, aliasing, lenders);
+        }
+      }
       // A reference into an element whose value is itself a reference
       // (`refs.last_mut().unwrap()`) points into the collection, not
       // at what the element borrows (#1382).
@@ -8533,13 +8555,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     });
   }
 
-  fn closure_result(&self, holder: Option<Local>, call: &Expr<'_>) -> Option<&'a crate::facts::schema::ClosureResultLoans> {
+  pub(crate) fn closure_result_at(&self, call: &Expr<'_>) -> Option<&'a crate::facts::schema::ClosureResultLoans> {
     let sites = self.body_facts?.closure_result_loans.get(&call.hir_id)?;
     // One HIR expression can evaluate in several copies of a guard. Its
     // single drawn call cannot select a MIR occurrence in that case.
     if sites.len() != 1 { return None; }
     let [Some(result)] = sites.first_key_value()?.1.as_slice() else { return None };
-    (Some(result.holder) == holder).then_some(result)
+    Some(result)
+  }
+
+  fn closure_result(&self, holder: Option<Local>, call: &Expr<'_>) -> Option<&'a crate::facts::schema::ClosureResultLoans> {
+    self.closure_result_at(call).filter(|result| Some(result.holder) == holder)
   }
 
   pub fn has_closure_result(&self, holder: &str, value: &'tcx Expr<'tcx>) -> bool {
@@ -8552,6 +8578,27 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   fn closure_result_lender(&self, loan: &crate::facts::LoanInfo) -> Option<ResourceTy> {
     if !matches!(loan.kind, "shared" | "mut") || loan.through.is_some() { return None; }
     self.raps.place(loan.lender_local?, &loan.lender).map(|r| ResourceTy::Value(r.rap.clone()))
+  }
+
+  fn closure_result_restriction(&self, loan: &crate::facts::LoanInfo) -> Option<ResourceTy> {
+    use rustc_middle::mir::ProjectionElem;
+    if let Some(lender) = self.closure_result_lender(loan) {
+      return Some(lender);
+    }
+    let through = loan.through.as_deref().filter(|_| loan.source == "borrow" && !loan.part_of.is_empty())?;
+    // Draw a projected loan on the reference's column when the borrowed
+    // place has no column of its own. Downcasts have a typed description.
+    let rap = self.raps.place(loan.lender_local?, through)?.rap.clone();
+    let (_, borrow) = self.bwf.borrow_set.location_map().get_index(loan.loan)?;
+    let place = borrow.borrowed_place();
+    let label = match &loan.reference_label {
+      Some(label) => label.clone(),
+      None if place.projection.iter().all(|elem| matches!(elem, ProjectionElem::Deref | ProjectionElem::Field(..))) =>
+        loan.lender.clone(),
+      None => return None,
+    };
+    let holds = self.field_holds(place.ty(self.mir_body, self.tcx).ty, self.hir_body.value.hir_id.owner);
+    Some(ResourceTy::DerefField(rap, label, PlaceWrite::Update, holds))
   }
 
   fn record_lender_kind(kinds: &mut Vec<(ResourceTy, bool)>, lender: &ResourceTy, mutable: bool) {
@@ -8575,9 +8622,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       return;
     }
     let Some(result) = self.closure_result(self.raps.root_local(root), value).and_then(|r| r.holders.get(holder)) else { return };
-    for loan in facts.loans.iter().filter(|l| result.loans.contains(&l.loan)) {
-      let Some(lender) = self.closure_result_lender(loan) else { continue };
-      Self::record_lender_kind(kinds, &lender, loan.kind == "mut");
+    for loan in facts.loans.iter().filter(|l| result.restrictions.contains(&l.loan)) {
+      let Some(lender) = self.closure_result_restriction(loan) else { continue };
+      Self::record_lender_kind(kinds, &lender, matches!(loan.kind, "mut" | "unique"));
       if !lenders.contains(&lender) {
         lenders.push(lender);
       }
@@ -8589,7 +8636,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   fn closure_result_supplies_lender(&self, root: Option<Local>, holder: &str, call: &Expr<'_>, lender: &ResourceTy) -> bool {
     let Some(result) = self.closure_result(root, call).and_then(|r| r.holders.get(holder)) else { return false };
     let Some(facts) = self.body_facts else { return false };
-    let mut matching = facts.loans.iter().filter(|l| self.closure_result_lender(l).as_ref() == Some(lender));
+    let mut matching = facts.loans.iter().filter(|l| self.closure_result_restriction(l).as_ref() == Some(lender));
     matching.clone().any(|l| result.loans.contains(&l.loan))
       && !matching.any(|l| result.argument_loans.contains(&l.loan) && !result.loans.contains(&l.loan))
   }
@@ -10231,6 +10278,10 @@ pub fn emit_call_result_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'t
   let Some(rd) = self.borrow_map.get(lhs_rap.name()).cloned() else { return false };
   let root = lhs_rap.owner_local().or_else(|| self.raps.root_local(lhs_rap.name()));
   let closure_loans = self.closure_result(root, call).and_then(|r| r.holders.get(lhs_rap.name()));
+  if closure_loans.is_some_and(|field| lhs_rap.is_ref()
+    && matches!(field.source, crate::facts::schema::ClosureResultSource::Unresolved)) {
+    return false;
+  }
   let enum_borrows = self.enum_call_borrows(call).map(|mut borrows| {
     if let Some(closure) = closure_loans {
       borrows.retain(|b| !closure.loans.contains(&b.loan.loan));
@@ -10412,6 +10463,8 @@ pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'
   };
   let mut all: Vec<ResourceTy> = Vec::new();
   let mut unlent: Vec<(String, ResourceAccessPoint, String)> = Vec::new();
+  let root = st.local.or_else(|| self.raps.root_local(&st.name));
+  let closure_result = self.closure_result(root, call).is_some();
   // A tuple's elements too (`let q = pair(&s);`, #1341).
   for (field_name, _) in self.member_fields(ty) {
     let fname = format!("{}.{}", st.name, field_name);
@@ -10419,7 +10472,7 @@ pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'
     let frap = frap.rap.to_owned();
     let lenders: Vec<ResourceTy> = rd.all_lenders().into_iter()
       .filter(|l| matches!(l, ResourceTy::Value(_) | ResourceTy::Deref(_)))
-      .filter(|l| !self.closure_result_supplies_lender(st.local.or_else(|| self.raps.root_local(&st.name)), &fname, call, l))
+      .filter(|l| !self.closure_result_supplies_lender(root, &fname, call, l))
       .collect();
     // A reference field whose argument has no column (`part("a")`, a
     // call's result we don't track): the field still gets its value
@@ -10440,7 +10493,8 @@ pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'
       lenders: lenders.iter().map(|l| l.name()).collect(),
       also_unnamed: self.call_field_lenders(call, &field_name).1,
       tie: self.call_arg_tie(borrower, Some(&field_name)),
-      carrier: if matches!(ty.kind(), TyKind::Tuple(_)) { ViaCarrier::TupleField } else { ViaCarrier::StructField },
+      carrier: if closure_result && frap.is_ref() { ViaCarrier::Reference }
+        else if matches!(ty.kind(), TyKind::Tuple(_)) { ViaCarrier::TupleField } else { ViaCarrier::StructField },
       passed_on: passed_on.clone(),
     };
     let to = ResourceTy::Value(frap.clone());
@@ -11403,7 +11457,8 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
 
   /// The call's usual initialization runs before the arrows for the
   /// loans its closure operands contribute to the returned value.
-  fn draw_closure_result_borrows(&mut self, holder: &ResourceTy, call: &Expr<'_>) {
+  fn draw_closure_result_borrows(&mut self, holder: &ResourceTy, call: &'tcx Expr<'tcx>) {
+    use crate::facts::schema::ClosureResultSource;
     let ResourceTy::Value(root) = holder else { return };
     let Some(result) = self.closure_result(root.owner_local().or_else(|| self.raps.root_local(root.name())), call) else { return };
     let Some(facts) = self.body_facts else { return };
@@ -11415,20 +11470,44 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
     for (name, field) in &result.holders {
       let Some(rap) = self.raps.place(result.holder, name).map(|rd| rd.rap.clone()) else { continue };
       if !rap.holds_borrow() && !rap.is_ref() { continue; }
-      for loan in facts.loans.iter().filter(|loan| field.loans.contains(&loan.loan)) {
-        let Some(lender) = self.closure_result_lender(loan) else { continue };
-        let mutable = loan.kind == "mut";
+      let sources: Vec<_> = facts.loans.iter().filter(|loan| field.restrictions.contains(&loan.loan))
+        .filter(|loan| match field.source {
+          ClosureResultSource::Restrictions => true,
+          ClosureResultSource::Single(id) => id == loan.loan,
+          ClosureResultSource::Unresolved => false,
+        }).filter_map(|loan| Some((self.closure_result_restriction(loan)?, loan.kind))).collect();
+      if sources.is_empty() && !matches!(field.source, ClosureResultSource::Restrictions) {
         let id = *self.unique_id;
-        let of_ref_var = lender.is_ref();
+        self.closure_result_arrivals.insert(id, result.arrival);
+        let tie = rap.is_ref().then(|| {
+          if field.whole_result || field.signature_field.is_some() {
+            self.call_arg_tie(call, field.signature_field.as_deref())
+          } else {
+            Default::default()
+          }
+        });
+        self.row_layout.aggregate_titles.insert(id, crate::svg_generator::hover_messages::closure_result_without_lender(
+          rap.name(), func.as_deref(), tie.as_ref(), field,
+        ));
+        let evt = if rap.is_mutref() { Evt::MBorrow } else { Evt::SBorrow };
+        self.add_borrow_ev(result.row, evt, ResourceTy::Value(rap), ResourceTy::Anonymous, false);
+        continue;
+      }
+      for (lender, kind) in sources {
+        let mutable = matches!(kind, "mut" | "unique");
+        let id = *self.unique_id;
+        let of_ref_var = matches!(&lender, ResourceTy::Value(rap) if rap.is_ref());
+        let through = matches!(lender, ResourceTy::DerefField(..));
         self.closure_result_arrivals.insert(id, result.arrival);
         if !rap.is_ref() {
           self.row_layout.closure_result_holders.insert(*rap.hash());
         }
         self.row_layout.aggregate_titles.insert(id, crate::svg_generator::hover_messages::closure_result_borrow(
-          &lender.name(), rap.name(), func.as_deref(), mutable, of_ref_var,
+          rap.name(), func.as_deref(), (&lender.name(), kind, of_ref_var),
+          rap.is_ref(), field,
         ));
         let evt = if mutable { Evt::MBorrow } else { Evt::SBorrow };
-        self.add_borrow_ev_of_ref_var(result.row, evt, ResourceTy::Value(rap.clone()), lender, false, of_ref_var);
+        self.add_borrow_ev_of_ref_var(result.row, evt, ResourceTy::Value(rap.clone()), lender, through, of_ref_var);
       }
     }
   }
@@ -13930,6 +14009,45 @@ pub fn print_out_of_scope(&mut self){
           let place = projected.map_or_else(|| hover::styled_name_html(&lender.name()), |(_, p)| hover::projected_place_html(p));
           for id in first_id..*self.unique_id {
             self.row_layout.aggregate_titles.insert(id, hover::conditional_aggregate_end(k, &place));
+          }
+        }
+        if let (End::Arrow(_), [id], Some(facts)) = (end, loans.as_slice(), facts) {
+          let closure = facts.closure_result_loans.values().flat_map(|sites| sites.values()).flatten()
+            .flatten().filter(|call| Some(call.holder) == from_ro.scope_local())
+            .filter_map(|call| call.holders.get(k)).find(|field| field.loans.contains(id));
+          if let Some((closure, loan)) = closure.zip(facts.loans.iter().find(|loan| loan.loan == *id)) {
+            use crate::svg_generator::hover_messages as hover;
+            let title = if closure.excludes_callback && !closure.argument_loans.contains(id) {
+              Some(hover::closure_unused_loan_end(&lender.name(), loan.kind))
+            } else if loan.kind == "unique" && matches!(lender, ResourceTy::DerefField(..)) {
+              Some(hover::closure_projection_end(&lender.name()))
+            } else { None };
+            if let Some(title) = title {
+              for id in first_id..*self.unique_id {
+                self.row_layout.aggregate_titles.insert(id, title.clone());
+              }
+            }
+          }
+        }
+        if let (End::Arrow(line), ResourceTy::Anonymous, Some(facts)) = (end, &lender, facts) {
+          let fields: Vec<_> = facts.closure_result_loans.values().flat_map(|sites| sites.values())
+            .flatten().flatten().filter(|call| Some(call.holder) == from_ro.scope_local())
+            .filter_map(|call| call.holders.get(k))
+            .filter(|field| matches!(field.source, crate::facts::schema::ClosureResultSource::Unresolved))
+            .collect();
+          let clauses: BTreeSet<_> = facts.loans.iter().filter(|loan| {
+            loans.contains(&loan.loan) && fields.iter().any(|field|
+              field.restrictions.contains(&loan.loan) || field.argument_loans.contains(&loan.loan))
+              && self.reference_effects.ends(loan.loan).any(|end| end.release && end.row == line)
+          }).filter_map(|loan| {
+            let place = self.closure_result_restriction(loan)?;
+            Some(crate::svg_generator::hover_messages::closure_unused_loan_end(&place.name(), loan.kind))
+          }).collect();
+          if !clauses.is_empty() {
+            let title = clauses.into_iter().collect::<Vec<_>>().join(". ");
+            for id in first_id..*self.unique_id {
+              self.row_layout.aggregate_titles.insert(id, title.clone());
+            }
           }
         }
         if let (End::Arrow(line), ResourceTy::Anonymous, Some(read), Some(ix)) =
