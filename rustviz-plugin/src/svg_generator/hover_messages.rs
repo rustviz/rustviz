@@ -3367,6 +3367,12 @@ pub(crate) fn reference_slot_transfer(call: &str, source: &str, destination: &st
 /// #1352), which passes the borrow on like `unwrap`.
 pub const TRY_PASSES_ON: &str = "\u{1d}?";
 
+pub(crate) fn shared_field_from_mutable(field: &str, owner: &str) -> String {
+    let field = styled_name_html(field);
+    let owner = styled_name_html(owner);
+    format!("{field} holds a shared reference. The borrow checker keeps the mutable borrow of {owner} live while {field} is in use. {owner} can't be used while the borrow is live")
+}
+
 pub(crate) fn call_constraint_borrow(via: &BorrowVia, from: &ResourceTy, to: &ResourceTy,
     mutable: bool, projected: Option<&str>,
 ) -> String {

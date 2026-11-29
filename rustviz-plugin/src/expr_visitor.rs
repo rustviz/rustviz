@@ -463,6 +463,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   pub(crate) transfer_sites: BTreeMap<usize, Site>,
   pub(crate) shared_call_sites: BTreeMap<usize, Location>,
   pub(crate) call_field_arrivals: BTreeMap<usize, usize>,
+  pub(crate) shared_call_field_loans: BTreeMap<usize, usize>,
   pub(crate) argument_slots: BTreeMap<usize, (rustc_middle::mir::Location, usize)>,
   /// Ends drawn for the previous fields of an overwritten whole value.
   pub field_overwrite_ends: BTreeSet<usize>,
@@ -1261,6 +1262,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       transfer_sites: BTreeMap::new(),
       shared_call_sites: BTreeMap::new(),
       call_field_arrivals: BTreeMap::new(),
+      shared_call_field_loans: BTreeMap::new(),
       argument_slots: BTreeMap::new(),
       field_overwrite_ends: BTreeSet::new(),
       emitting_expr: None,
@@ -10608,16 +10610,32 @@ pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'
     });
     for (lender, is_mut) in lenders.iter().zip(kinds) {
       let id = *self.unique_id;
-      if let (false, Some((result, slot)), ResourceTy::Value(lender), Some(facts)) =
-        (is_mut, result_slot, lender, self.body_facts) {
+      if let (Some((result, slot)), ResourceTy::Value(owner), Some(facts)) =
+        (result_slot, lender, self.body_facts) {
         let mut loans = slot.loans.intersection(&result.argument_loans).filter(|&&id|
-          facts.loans.iter().any(|loan| loan.loan == id && loan.lender_local.is_some() && loan.lender_local == lender.scope_local()
-            && loan.columns.contains(lender.name())));
+          facts.loans.iter().any(|loan| loan.loan == id && loan.lender_local.is_some() && loan.lender_local == owner.scope_local()
+            && loan.columns.contains(owner.name())));
         if let Some(&loan) = loans.next().filter(|_| loans.next().is_none()) {
-          self.call_field_arrivals.insert(id, loan);
+          if !is_mut {
+            self.call_field_arrivals.insert(id, loan);
+          } else if frap.is_ref() && !frap.is_mutref()
+            && self.bwf.borrow_set.location_map().get_index(loan).is_some_and(|(_, data)|
+              matches!(data.kind(), rustc_middle::mir::BorrowKind::Mut { .. })
+                && data.borrowed_place().as_local().is_some_and(|local| Some(local) == owner.owner_local()))
+          {
+            let mut shared = facts.loans.iter().filter(|child| child.kind == "shared"
+              && child.made_through == [loan] && slot.loans.contains(&child.loan)
+              && result.argument_loans.contains(&child.loan));
+            if let Some(child) = shared.next().filter(|_| shared.next().is_none()) {
+              self.shared_call_field_loans.insert(child.loan, loan);
+              self.row_layout.shared_call_field_arrivals.insert(id);
+            }
+            self.row_layout.result_lend_titles.insert(id,
+              crate::svg_generator::hover_messages::shared_field_from_mutable(frap.name(), owner.name()));
+          }
         }
       }
-      let ev = if is_mut {
+      let ev = if is_mut && !self.row_layout.shared_call_field_arrivals.contains(&id) {
         ExternalEvent::MutableBorrow { from: lender.clone(), to: to.clone(), is_partial: false, is_reborrow: false, break_alt: None, via: Some(via.clone()), id, of_ref_var: false }
       } else {
         ExternalEvent::StaticBorrow { from: lender.clone(), to: to.clone(), is_partial: false, is_reborrow: false, break_alt: None, via: Some(via.clone()), id, of_ref_var: false }

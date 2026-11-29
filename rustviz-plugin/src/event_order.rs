@@ -713,6 +713,22 @@ impl<'tcx> Order<'_, 'tcx> {
         sites.iter().all(|e| e.order == at).then_some((at.0, at.1, at.2 as i8, 0))
     }
 
+    /// Ordering a selected release against a use needs the store or
+    /// call that the visitor associated with that event, even when more
+    /// than one loan on the row has the same displayed endpoints.
+    fn use_point(&self, event: &E, row: &Row) -> Option<Point> {
+        let id = event.get_id();
+        if let Some(store) = self.references.installs.get(&id).filter(|s| s.row == row.line) {
+            return Some(fact_point(store.fact));
+        }
+        if !matches!(event, E::PassByStaticReference { .. } | E::PassByMutableReference { .. }) { return None; }
+        if let Some(&at) = self.shared_call_sites.get(&id) {
+            let rank = self.body.basic_blocks.reverse_postorder().iter().position(|&b| b == at.block)?;
+            return Some((rank, at.statement_index, 0, 0));
+        }
+        self.call_input_point(event)
+    }
+
     /// The fact source of a reborrow can differ from the displayed
     /// receiver (e.g. an iterator hands an element to a reference).
     /// A parent loan given back on this path must outlast its reborrows.
@@ -1456,6 +1472,58 @@ impl<'tcx> Order<'_, 'tcx> {
         layout.aggregate_titles.insert(*id, title);
     }
 
+    /// A shared field can carry an exclusive loan through a call
+    /// result or a later reborrow. Describe the permission of the field
+    /// and the restriction of the original loan separately.
+    fn describe_shared_field(&self, event: &E, row: &Row, layout: &mut RowLayout) {
+        use crate::svg_generator::hover_messages::{shared_field_from_mutable, styled_name_html};
+        let (field, owner, id, arrives) = match event {
+            E::MutableBorrow { from: ResourceTy::Value(owner), to: ResourceTy::Value(field), via: Some(_), id, .. } =>
+                (field, owner, *id, true),
+            E::MutableDie { from: ResourceTy::Value(field), to: ResourceTy::Value(owner), still_borrowed_by, id, .. }
+                if still_borrowed_by.is_empty() => (field, owner, *id, false),
+            _ => return,
+        };
+        if !field.is_member() || !field.is_ref() || field.is_mutref() { return; }
+        let Some(local) = owner.owner_local() else { return };
+        let of_owner = |loan| self.loan(loan).is_some_and(|info|
+            info.kind == "mut" && self.borrowed_place(info).and_then(|place| place.as_local()) == Some(local));
+        let field_end = |edge: &Ev| edge.drop_route == DropRoute::Normal && edge.end_places.iter()
+            .any(|p| ExprVisitor::end_slot_matches(self.facts, p, field));
+        if arrives {
+            if normal_facts(row).any(|edge| matches!(edge.fact, Fact::Borrow { loan, .. }
+                if self.matches(event, edge) && of_owner(loan)
+                    && self.reference_facts.ends(loan).any(|end| end.release && field_end(end.fact))))
+            {
+                layout.result_lend_titles.entry(id)
+                    .or_insert_with(|| shared_field_from_mutable(field.name(), owner.name()));
+            }
+            return;
+        }
+        let Some(ids) = self.ends.get(&id) else { return };
+        // Keep the grouped caption when this field releases the
+        // restrictions of several possible lenders on the same row.
+        let mut parents = normal_facts(row).filter_map(|edge| {
+            let Fact::BorrowEnd { loan, .. } = edge.fact else { return None };
+            (field_end(edge) && self.loan(loan).is_some_and(|info| info.kind == "mut")).then_some(loan)
+        });
+        if let Some(first) = parents.next() {
+            if parents.any(|loan| loan != first) { return; }
+        }
+        let ends_here = |loan| self.reference_facts.ends(loan).any(|end| end.release && end.row == row.line && field_end(end.fact));
+        if ids.iter().any(|&loan| self.loan(loan).is_some_and(|child| child.kind == "shared"
+            && child.made_through.iter().copied().any(of_owner)) && ends_here(loan))
+        {
+            let name = styled_name_html(field.name());
+            layout.holder_handoff_titles.entry(id).or_insert_with(|| format!("{name}'s immutable borrow ends"));
+        } else if ids.iter().copied().any(|loan| of_owner(loan) && ends_here(loan)) {
+            let field = styled_name_html(field.name());
+            let owner = styled_name_html(owner.name());
+            layout.holder_handoff_titles.entry(id).or_insert_with(|| format!(
+                "{field} stops using its shared reference. The original mutable borrow of {owner} ends."));
+        }
+    }
+
     fn destructor_before_release(
         &self,
         drop: &E,
@@ -2118,6 +2186,7 @@ impl<'tcx> Order<'_, 'tcx> {
             };
             for &i in &indices {
                 let event = &events[i].1;
+                self.describe_shared_field(event, row, layout);
                 self.note_copied_call_sharers(event, row, layout);
                 if let Some(source) = self.multiline_call_release(event, row) {
                     layout.call_release_rows.insert(event.get_id(), source);
@@ -2204,6 +2273,9 @@ impl<'tcx> Order<'_, 'tcx> {
             // Insert each borrow boundary relative to the MIR effects on
             // its columns. An unrelated column or an unlocated event keeps
             // its position unless a proven dependency requires moving it.
+            let placed_ends: Vec<_> = indices.iter().map(|&i| &events[i].1).filter(|event|
+                matches!(event, E::MutableDie { still_borrowed_by, .. } if still_borrowed_by.is_empty())
+                    && layout.arm_end_occurrences.contains_key(&event.get_id())).collect();
             let points: Vec<_> = indices
                 .iter()
                 .map(|&i| {
@@ -2212,6 +2284,11 @@ impl<'tcx> Order<'_, 'tcx> {
                         .get(&events[i].1.get_id())
                         .copied()
                         .or_else(|| self.point(&events[i].1, row, straight_line))
+                        .or_else(|| {
+                            let event = &events[i].1;
+                            placed_ends.iter().any(|release| related(release, event))
+                                .then(|| self.use_point(event, row)).flatten()
+                        })
                 })
                 .collect();
             let mut dependencies = BTreeSet::new();
@@ -2607,6 +2684,8 @@ pub struct RowLayout {
     pub(crate) holder_end_mutability: BTreeMap<usize, bool>,
     pub(crate) holder_handoff_titles: BTreeMap<usize, String>,
     pub(crate) result_lend_titles: BTreeMap<usize, String>,
+    /// A shared reborrow arriving in a field while its parent keeps the lender restricted.
+    pub(crate) shared_call_field_arrivals: BTreeSet<usize>,
     pub(crate) alternative_reference_results: BTreeSet<usize>,
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
     pub(crate) staged_mutable_references: BTreeSet<usize>,
@@ -2723,6 +2802,7 @@ impl RowLayout {
         self.released_reference_fields.append(&mut other.released_reference_fields);
         self.shared_through_call.append(&mut other.shared_through_call);
         self.result_lend_titles.append(&mut other.result_lend_titles);
+        self.shared_call_field_arrivals.append(&mut other.shared_call_field_arrivals);
         self.temp_drop_flags.append(&mut other.temp_drop_flags);
         self.temp_scope_ends.append(&mut other.temp_scope_ends);
         self.loop_scope_owns.append(&mut other.loop_scope_owns);
