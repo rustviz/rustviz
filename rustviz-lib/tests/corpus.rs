@@ -25570,33 +25570,22 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "edition2024/two_ends_one_line_still_borrowed_1440",
-        // #1440: two shared loans of one lender end on one line, the end of
-        // the one made on that line on a row below the other's. The first
-        // end said the lender was "no longer immutably borrowed" while the
-        // other reference still borrowed it; it now names that reference
-        // (let-chain, in an arm, in an `else if`, a block in a `let`). And
-        // x5's end, copied to the start of the `else` arm, comes before
-        // r5's end there: s5 stays borrowed by r5 (#1442 said "no longer
-        // immutably borrowed"). The false line is also the correct text of
-        // the second end's dot, so `two_ends_one_line_first_names_other_1440`
-        // checks it per dot.
-        // The end and the lend to the reference it names share a dot: one
-        // line, not the end plus "v1's resource is immutably borrowed by
-        // _y1" (#1450).
+        // #1440: two shared loans end on the same source line. The
+        // pattern copies the payload before the call using the indexed
+        // reference. On the failure path it skips both operations.
+        // #1442: the else arm skips x5's use but uses r5.
         must_contain: &[
-            "v1's resource is no longer borrowed by x1, but is still immutably borrowed by _y1; v1 is read-only while the borrow is live",
-            "v2's resource is no longer borrowed by x2, but is still immutably borrowed by _y2; v2 is read-only while the borrow is live",
-            // Known wrong (#1884): MIR ends the loan reaching _y3 at
-            // the payload copy, before x3's last use in is_empty.
-            "v3's resource is no longer borrowed by x3, but is still immutably borrowed by _y3; v3 is read-only while the borrow is live",
-            "v4's resource is no longer borrowed by x4, but is still immutably borrowed by y4; v4 is read-only while the borrow is live",
+            "When the pattern matches, the shared borrow reaching _y1 ends at the copy. The shared borrow reaching x1 keeps v1 read-only while the borrow is live",
+            "When the pattern matches, the shared borrow reaching _y2 ends at the copy. The shared borrow reaching x2 keeps v2 read-only while the borrow is live",
+            "When the pattern matches, the shared borrow reaching _y3 ends at the copy. The shared borrow reaching x3 keeps v3 read-only while the borrow is live",
+            "The shared borrow reaching y4 ends when its call returns. The shared borrow reaching x4 keeps v4 read-only while the borrow is live",
             "s5's resource is no longer borrowed by x5, but is still immutably borrowed by r5",
         ],
         must_not_contain: &[
-            "v1's resource is immutably borrowed by _y1",
-            "v2's resource is immutably borrowed by _y2",
-            "v3's resource is immutably borrowed by _y3",
-            "v4's resource is immutably borrowed by y4",
+            "v1's resource is no longer borrowed by x1, but is still immutably borrowed by _y1",
+            "v2's resource is no longer borrowed by x2, but is still immutably borrowed by _y2",
+            "v3's resource is no longer borrowed by x3, but is still immutably borrowed by _y3",
+            "v4's resource is no longer borrowed by x4, but is still immutably borrowed by y4",
         ],
     },
     TooltipExpect {
@@ -31437,27 +31426,37 @@ fn same_loan_write_ends_nothing_1497() {
     }
 }
 
-/// #1440: on the line where two loans of v end, the first end's dot (with
-/// the line's other arrows, the borrow by the later one among them) names
-/// the reference that still borrows v; it said "no longer immutably
-/// borrowed", the text of the second end's dot, a row below. The lend to
-/// that reference is folded into the end's line (#1450).
-/// The v3 assertion pins the legacy order. #1884 tracks placing its two
-/// releases at the payload copy and the is_empty return, in that order.
+/// #1440: the unused pattern binding releases at its copy. The indexed
+/// reference's later release has its own dot on the lender's column.
 #[test]
 fn two_ends_one_line_first_names_other_1440() {
     let rv = run_with_local_backend("edition2024/two_ends_one_line_still_borrowed_1440");
     let timeline = rv.timeline_panel_string();
-    for (v, x, y) in [("v1", "x1", "_y1"), ("v2", "x2", "_y2"), ("v3", "x3", "_y3"), ("v4", "x4", "y4")] {
-        let lend = format!("{v}'s resource is no longer borrowed by {x}, but is still immutably borrowed by {y}; {v} is read-only while the borrow is live");
-        let gone = format!("{v}'s resource is no longer immutably borrowed");
-        let first = dots_listing_tooltip(&timeline, &lend);
-        assert_eq!(first.len(), 1, "{v}: one dot lends to {y}: {:?}", first);
-        let wrong = dots_where(&timeline, |lines| lines.iter().any(|l| *l == lend) && lines.iter().any(|l| *l == gone));
-        assert!(wrong.is_empty(), "{v}: the dot lending to {y} says {gone:?}");
-        let second = dots_with_tooltip(&timeline, &gone);
-        assert!(second.iter().any(|d| d.1 > first[0].1), "{v}: no {gone:?} dot below the first end: {:?}", second);
+    let mut failures = Vec::new();
+    for (v, x, y, skipped) in [
+        ("v1", "x1", "_y1", Some("the pattern fails")),
+        ("v2", "x2", "_y2", Some("a condition skips the last use")),
+        ("v3", "x3", "_y3", Some("the pattern fails")),
+        ("v4", "x4", "y4", None),
+    ] {
+        let continuing = format!("The shared borrow reaching {x} keeps {v} read-only while the borrow is live");
+        let (first, last) = if let Some(skipped) = skipped {
+            (format!("When the pattern matches, the shared borrow reaching {y} ends at the copy. {continuing}"),
+             format!("The shared borrow of {v} reaching {x} ends when {skipped} or when is_empty() returns. This borrow no longer restricts access to {v}. Ending the borrow doesn't move the resource"))
+        } else {
+            (format!("The shared borrow reaching {y} ends when its call returns. {continuing}"),
+             format!("{v}'s resource is no longer immutably borrowed"))
+        };
+        let marks = rv_elements(&timeline, &format!("{v}@"));
+        let release = |text: &str| marks.iter().filter(|(id, tip, ..)|
+            id.contains(":dot:static_reacquire") && tip == text).map(|(_, _, _, (y, _))| *y).collect::<Vec<_>>();
+        let earlier = release(&first);
+        let indexed = release(&last);
+        if !matches!((earlier.as_slice(), indexed.as_slice()), ([first], [second]) if first < second) {
+            failures.push(format!("{v}: expected the first release before the indexed release, got {earlier:?} and {indexed:?}"));
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

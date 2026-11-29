@@ -1296,6 +1296,140 @@ fn each_sibling_release_keeps_the_other_loan_only_where_it_is_used_1884() {
 }
 
 #[test]
+fn an_unused_reborrow_releases_its_parent_after_the_binding_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_1127_19_arrow_along_leg.rs");
+  check_body(PATH, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (holder, lender) = endpoints(event);
+      if holder.real_name() != "m" || lender.real_name() != "v" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      end.release.then_some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), path.len()))
+    }).collect();
+    // Two switch edges skip the reborrow. Its taken path keeps the
+    // parent through the FakeRead of the new local.
+    assert_eq!(releases, BTreeSet::from([
+      (bb(11, 2), bb(12, 0), 1), (bb(17, 2), bb(19, 0), 2), (bb(18, 3), bb(18, 4), 2),
+    ]));
+  });
+}
+
+#[test]
+fn a_moved_reference_releases_from_its_destination_slot_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1906_2711_38_event_on_dead_column.rs");
+  check_body(PATH, "run", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (holder, lender) = endpoints(event);
+      if lender.real_name() != "o" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      end.release.then_some((holder.real_name(), end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), path.len()))
+    }).collect();
+    // The move into m3 precedes the FakeRead that ends this loan. The two
+    // other paths bypass the move and end the same loan in m2.
+    assert_eq!(releases, BTreeSet::from([
+      ("m2".to_owned(), bb(3, 6), bb(10, 0), 1), ("m2".to_owned(), bb(5, 6), bb(8, 0), 2),
+      ("m3".to_owned(), bb(7, 4), bb(7, 5), 2),
+    ]));
+  });
+}
+
+#[test]
+fn an_unused_field_store_releases_each_input_loan_on_its_own_arm_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1968_6607_field_release_on_sibling_leg.rs");
+  check_body(PATH, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      if endpoints(event).0.real_name() != "h.r" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      let [(_, arm)] = path.as_slice() else { return None; };
+      (end.release && end.fact.occurrence.at == bb(5, 3)
+        && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence)).then_some((
+        endpoints(event).1.real_name(), end.fact.occurrence.successor.unwrap(), *arm,
+      ))
+    }).collect();
+    // Both call inputs contribute restrictions reaching the unused field.
+    // They release immediately after the field assignment on the first leg.
+    assert_eq!(releases, BTreeSet::from([
+      ("s".to_owned(), bb(5, 4), 0), ("s2".to_owned(), bb(5, 4), 0),
+    ]));
+  });
+}
+
+#[test]
+fn a_closures_capture_releases_on_the_bypass_and_after_the_call_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/loan_returned_in_one_arm_1417.rs");
+  check_body(PATH, "mut_closure_called_in_then", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (holder, lender) = endpoints(event);
+      if holder.real_name() != "c" || lender.real_name() != "b" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      let [(_, arm)] = path.as_slice() else { return None; };
+      end.release.then_some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm))
+    }).collect();
+    // The else edge skips the call. Only the other leg uses the capture
+    // through the normal return of FnMut::call_mut.
+    assert_eq!(releases, BTreeSet::from([(bb(1, 12), bb(4, 0), 1), (bb(2, 5), bb(3, 0), 0)]));
+  });
+}
+
+#[test]
+fn releasing_a_field_loan_keeps_the_loan_used_by_formatting_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/holder_field_last_used_in_arm_1496.rs");
+  check_body(PATH, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let ExternalEvent::StaticDie { from, to, still_borrowed_by, .. } = event else { return None };
+      if from.real_name() != "h.r" || to.real_name() != "s" { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      let [(_, arm)] = path.as_slice() else { return None; };
+      end.release.then_some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(),
+        *arm, still_borrowed_by.clone()))
+    }).collect();
+    // The read of h.n ends the field's shared restriction. The formatting
+    // arguments still contain a borrow of the separate reference r.
+    // The other leg skips both uses and releases both loans on entry.
+    assert_eq!(releases, BTreeSet::from([
+      (bb(2, 2), bb(8, 0), 1, Vec::new()), (bb(3, 8), bb(3, 9), 0, vec!["r".to_owned()]),
+    ]));
+  });
+}
+
+#[test]
+fn a_shared_field_and_its_copy_release_only_on_their_own_legs_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/fork_edge_places_1884.rs");
+  check_body(PATH, "partial", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let marks: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (holder, lender) = endpoints(event);
+      if lender.name() != "*s" || !["h.r", "q"].contains(&holder.real_name().as_str()) { return None; }
+      let [(_, arm)] = path.as_slice() else { return None; };
+      let ends = visitor.drawn_references.ends.get(&event.get_id())?;
+      let [first, second] = ends.as_slice() else { return None; };
+      assert_eq!(first.fact.occurrence, second.fact.occurrence);
+      assert_eq!(first.release, second.release);
+      let occurrence = first.fact.occurrence;
+      Some((*arm, holder.real_name(), first.release, occurrence.at, occurrence.successor.unwrap()))
+    }).collect();
+    // The copy of h.r is read on the first leg. Only the field is
+    // used on the other leg, so each bypass stops the unused copy.
+    assert_eq!(marks, BTreeSet::from([
+      (0, "h.r".to_owned(), false, bb(3, 5), bb(4, 0)),
+      (0, "q".to_owned(), true, bb(4, 3), bb(5, 0)),
+      (1, "q".to_owned(), false, bb(3, 5), bb(6, 0)),
+      (1, "h.r".to_owned(), true, bb(6, 3), bb(7, 0)),
+    ]));
+  });
+}
+
+#[test]
 fn holder_only_end_keeps_the_unique_immutable_loan_kind_6607() {
   const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_issues/1627_closure_unique_capture_of_mut_ref.rs");
   struct Check;

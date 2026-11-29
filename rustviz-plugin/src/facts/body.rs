@@ -4625,9 +4625,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         if !places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap) { return true; }
                         if borrowed != place || other.kind() != BorrowKind::Shared { return false; }
                         let mut holders = holder_places.get(&id.index()).into_iter().flatten().filter(|(slot, _)| {
+                            // Formatting can borrow the reference slot
+                            // itself. It keeps the slot's value live even
+                            // after the last direct use of that value.
+                            let borrowed_slot = || inscope.get().iter().any(|through| {
+                                let (_, borrow) = bwf.borrow_set.location_map().get_index(through.index()).unwrap();
+                                borrow.borrowed_place() == *slot
+                            });
                             decl_place_ty(tcx, body, *slot).is_ref()
-                                && held_by_place(*slot, t.start_index(to)).contains(&id.index())
                                 && direct.before(to, *slot).definite_loan() == Some(id.index())
+                                && (held_by_place(*slot, t.start_index(to)).contains(&id.index()) || borrowed_slot())
                         }).peekable();
                         if holders.peek().is_none() { return false; }
                         remaining.extend(holders.map(|(slot, name)| EndPlace::new(tcx, *slot, name.clone())));
