@@ -3188,9 +3188,9 @@ pub enum Event {
     // A struct's field while the struct is borrowed as a whole by a call
     // on this row (`c.reset()`, `inc(&mut c)`, `show(&c)`; #1311): the
     // field is borrowed with it, and the borrow ends on the row. Added to
-    // the field's column by `note_call_borrows_on_members` (a column-only
+    // the field's column by `note_member_borrows` (a column-only
     // note: no state change). `to`: who borrows the struct.
-    LentWithParent { parent: String, to: String, mutable: bool },
+    LentWithParent { parent: String, to: String, mutable: bool, projected: bool },
     // See ExternalEvent::DeadLoanNote. `shown`: the column is drawn
     // borrowed at the write (set while computing its states); a note
     // on a column that isn't is dropped then.
@@ -3673,138 +3673,69 @@ fn reference_used_later(rest: &[(usize, Event)]) -> bool {
     false
 }
 
-/// A struct or tuple borrowed as a whole (`let r = &mut p;`, `let (a, b)
-/// = &mut t;`) lends every field with it: rustc rejects a use of `p.name`
-/// while r is live (E0502), as it does a use of p. The borrow's events are
-/// on p's column only, so its fields' columns were drawn as unborrowed
-/// owners (#1130, #1193). Draw each field (and a nested struct's fields)
-/// in p's state for as long as p is lent, where the field itself is held
-/// and not borrowed more strongly. Rows of top-level timelines only.
-fn lend_struct_borrows_to_members(timelines: &mut BTreeMap<u64, Timeline>) {
-    // (parent name, the owner hash its members carry, lent spans)
-    let mut lent: Vec<(String, u64, Vec<(usize, usize, State)>)> = Vec::new();
-    for (hash, t) in timelines.iter() {
-        let ResourceAccessPoint::Struct(st) = &t.resource_access_point else { continue };
-        let spans: Vec<(usize, usize, State)> = t.states.iter()
-            .filter(|(a, b, s)| a < b && matches!(s, State::RevokedPrivilege { .. } | State::PartialPrivilege { .. }))
-            .cloned()
-            .collect();
-        if !spans.is_empty() {
-            lent.push((st.name.clone(), if st.is_member { st.owner } else { *hash }, spans));
-        }
-    }
-    if lent.is_empty() {
-        return;
-    }
-    for t in timelines.values_mut() {
-        let (name, owner) = match &t.resource_access_point {
-            ResourceAccessPoint::Struct(m) if m.is_member => (m.name.clone(), m.owner),
-            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) | ResourceAccessPoint::MutRef(_)
-            | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::Function(_) => continue,
-        };
-        for (pname, powner, spans) in lent.iter() {
-            if *powner != owner || !name.starts_with(&format!("{}.", pname)) {
-                continue;
-            }
-            for (a, b, pstate) in spans {
-                let mut out: Vec<(usize, usize, State)> = Vec::new();
-                for (x, y, s) in t.states.drain(..) {
-                    let held = matches!(s, State::FullPrivilege { s: LineState::Full })
-                        || (matches!(s, State::PartialPrivilege { .. }) && matches!(pstate, State::RevokedPrivilege { .. }));
-                    let (lo, hi) = (x.max(*a), y.min(*b));
-                    if !held || lo >= hi {
-                        out.push((x, y, s));
-                        continue;
-                    }
-                    let lent_state = match pstate {
-                        State::RevokedPrivilege { to, borrow_to, .. } =>
-                            State::RevokedPrivilege { to: to.clone(), borrow_to: borrow_to.clone(), prev_state: Box::new(s.clone()) },
-                        _ => State::PartialPrivilege { s: LineState::Full },
-                    };
-                    if x < lo { out.push((x, lo, s.clone())); }
-                    out.push((lo, hi, lent_state));
-                    if hi < y { out.push((hi, y, s)); }
-                }
-                t.states = out;
-            }
-        }
-    }
-}
-
-
-/// #1311: a struct borrowed as a whole by a call (`c.reset()`, `inc(&mut
-/// c)`, `show(&c)`) is lent and given back on one row, so it has no lent
-/// span for `lend_struct_borrows_to_members` to draw on its fields: their
-/// columns showed nothing on that row, as if the call couldn't touch them
-/// (`reset` writes `c.n`). Each field column that holds its value there
-/// gets a dot saying it is borrowed along with the struct. Not where the
-/// field has an event of its own on the row (its own dot speaks for it),
-/// nor where its column branches around the row (its top-level states
-/// don't hold it there).
-fn note_call_borrows_on_members(timelines: &mut BTreeMap<u64, Timeline>) {
-    // A lend given back to the same borrower on the same row, also in
-    // a branch's arm: (row, borrower, mutable).
-    fn call_lends(history: &[(usize, Event)], out: &mut Vec<(usize, String, bool)>) {
-        for (i, (l, e)) in history.iter().enumerate() {
-            match e {
-                Event::MutableLend { to, .. } | Event::StaticLend { to, .. } => {
-                    let mutable = matches!(e, Event::MutableLend { .. });
-                    let back = history[i + 1..].iter().take_while(|(l2, _)| l2 == l).any(|(_, e2)| match e2 {
-                        Event::MutableReacquire { from, .. } if mutable => from.name() == to.name(),
-                        Event::StaticReacquire { from, .. } if !mutable => from.name() == to.name(),
-                        _ => false,
-                    });
-                    if back && !out.iter().any(|(l2, t2, m2)| l2 == l && *t2 == to.name() && *m2 == mutable) {
-                        out.push((*l, to.name(), mutable));
-                    }
-                }
-                Event::Branch { branch_history, .. } => {
-                    for b in branch_history {
-                        call_lends(&b.e_data, out);
+/// A whole-place call's member dots show the fields initialized at the
+/// call. The issuing loan supplies the affected projections and its normal
+/// release supplies the "ends here" clause.
+pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
+    fn visit(
+        history: &[(usize, Event)],
+        path: &mut Vec<(usize, usize)>,
+        note: &mut impl FnMut(usize, usize, &ResourceTy, &[(usize, usize)]),
+    ) {
+        for (row, event) in history {
+            match event {
+                Event::MutableLend { id, to, .. } | Event::StaticLend { id, to, .. }
+                | Event::MutableReacquire { id, from: to, .. } | Event::StaticReacquire { id, from: to, .. } =>
+                    note(*row, *id, to, path),
+                Event::Branch { id, branch_history, .. } => {
+                    for (index, arm) in branch_history.iter().enumerate() {
+                        path.push((*id, index));
+                        visit(&arm.e_data, path, note);
+                        path.pop();
                     }
                 }
                 _ => {}
             }
         }
     }
-    fn has_event_at(history: &[(usize, Event)], line: usize) -> bool {
-        history.iter().any(|(l, e)| *l == line || match e {
-            Event::Branch { branch_history, .. } => branch_history.iter().any(|b| has_event_at(&b.e_data, line)),
-            _ => false,
-        })
-    }
-    // (parent name, the owner hash its members carry, row, borrower, mutable)
-    let mut calls: Vec<(String, u64, usize, String, bool)> = Vec::new();
-    for (hash, t) in timelines.iter() {
-        let ResourceAccessPoint::Struct(st) = &t.resource_access_point else { continue };
-        let mut lends = Vec::new();
-        call_lends(&t.history, &mut lends);
-        for (line, to, mutable) in lends {
-            calls.push((st.name.clone(), if st.is_member { st.owner } else { *hash }, line, to, mutable));
+
+    fn add_note(history: &mut Vec<(usize, Event)>, row: usize, path: &[(usize, usize)], note: Event) {
+        if let Some(((id, arm), rest)) = path.split_first() {
+            if let Some(Event::Branch { branch_history, .. }) = history.iter_mut()
+                .find_map(|(_, event)| (event.get_id() == *id).then_some(event))
+            {
+                if let Some(leg) = branch_history.get_mut(*arm) {
+                    add_note(&mut leg.e_data, row, rest, note);
+                }
+            }
+            return;
         }
+        // An existing mark on this column speaks for the field. A fork
+        // over this range puts its marks on the legs, off this column.
+        if history.iter().any(|(at, event)| *at == row || matches!(event, Event::Branch { split_point, merge_point, .. }
+            if *split_point <= row && row <= *merge_point)) {
+            return;
+        }
+        let at = history.partition_point(|(at, _)| *at < row);
+        history.insert(at, (row, note));
     }
-    if calls.is_empty() {
-        return;
+
+    let mut notes = Vec::new();
+    for timeline in vd.timelines.values() {
+        let parent = &timeline.resource_access_point;
+        visit(&timeline.history, &mut Vec::new(), &mut |row, id, to, path| {
+            let Some(call) = vd.row_layout.member_borrows.get(&id) else { return };
+            for member in &call.fields {
+                notes.push((*member.hash(), row, path.to_vec(), call.depth, Event::LentWithParent {
+                    parent: parent.name().clone(), to: to.name(), mutable: call.mutable, projected: call.projected,
+                }));
+            }
+        });
     }
-    // The innermost struct first (`c.inner` before `c`), so a field says
-    // what it is borrowed along with most directly.
-    calls.sort_by_key(|(p, _, l, _, _)| (*l, std::cmp::Reverse(p.len())));
-    for t in timelines.values_mut() {
-        let (name, owner) = match &t.resource_access_point {
-            ResourceAccessPoint::Struct(m) if m.is_member => (m.name.clone(), m.owner),
-            _ => continue,
-        };
-        for (pname, powner, line, to, mutable) in calls.iter() {
-            if *powner != owner || !name.starts_with(&format!("{}.", pname)) || has_event_at(&t.history, *line) {
-                continue;
-            }
-            let held = t.states.iter().any(|(a, b, s)| a < b && *a <= *line && *line <= *b
-                && matches!(s, State::FullPrivilege { s: LineState::Full } | State::PartialPrivilege { .. }));
-            if !held {
-                continue;
-            }
-            let at = t.history.iter().position(|(l, _)| *l > *line).unwrap_or(t.history.len());
-            t.history.insert(at, (*line, Event::LentWithParent { parent: pname.clone(), to: to.clone(), mutable: *mutable }));
+    notes.sort_by_key(|(_, _, _, depth, _)| std::cmp::Reverse(*depth));
+    for (hash, row, path, _, note) in notes {
+        if let Some(member) = vd.timelines.get_mut(&hash) {
+            add_note(&mut member.history, row, &path, note);
         }
     }
 }
@@ -4207,8 +4138,15 @@ impl Event {
             Event::PassRestDrop { parts } => {
                 hover_messages::event_dot_pass_rest_drop(parts)
             }
-            Event::LentWithParent { parent, to, mutable } => {
-                hover_messages::event_dot_lent_with_parent(my_name, parent, to, *mutable)
+            Event::LentWithParent { parent, to, mutable, projected } => {
+                if *projected {
+                    let kind = if *mutable { "mutable" } else { "shared" };
+                    let holder = hover_messages::styled_name_html(to);
+                    let field = hover_messages::styled_name_html(my_name);
+                    format!("{holder}'s {kind} borrow of {field} ends. This borrow no longer restricts access to {field}.")
+                } else {
+                    hover_messages::event_dot_lent_with_parent(my_name, parent, to, *mutable)
+                }
             }
             Event::TiedParamNote { lifetime, inputs, .. } => {
                 hover_messages::event_dot_tied_param_note(my_name, lifetime, *inputs)
@@ -5025,10 +4963,10 @@ pub struct VisualizationData {
     /// order the plugin found them.
     pub approx_notes: Vec<ApproxNote>,
 
-    /// The source line the code panel shows on each visual row (`None`
-    /// on rows it adds), set by `render_svg` before the timeline is
-    /// drawn: approximation notes are placed by source line.
+    /// Original source line for each visual row. Synthetic rows have no line.
     pub row_lines: Vec<Option<usize>>,
+    /// The corresponding line numbers in the code panel, after hiding source.
+    pub panel_lines: Vec<Option<usize>>,
 
     /// Columns (rap.hash()) of fns whose column headers go two rows above
     /// the signature instead of one, set by `render_svg`: a conditional
@@ -5054,6 +4992,43 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
+    /// A straight owner with one receipt and one storage end can draw its
+    /// lifetime directly from those marks when both have MIR boundaries.
+    /// Copy-out marks within the lifetime leave the place initialized.
+    fn straight_owner_spans(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
+        use crate::facts::schema::SegmentPoint;
+        use crate::facts::table::Init;
+
+        let rap @ ResourceAccessPoint::Owner(Owner { local: Some(local), is_closure: false, .. }) =
+            &timeline.resource_access_point else { return None };
+        let [(start, receipt), uses @ .., (end, Event::OwnerGoOutOfScope { ro, id, early: None, exit_site: None })] =
+            timeline.history.as_slice() else { return None };
+        if ro.owner_local() != Some(*local) || !uses.iter().all(|(_, event)| matches!(event, Event::Duplicate { .. })) {
+            return None;
+        }
+        let end_state = self.row_layout.scope_ends.get(id)?;
+        if !end_state.is_exact_initialized_normal() {
+            return None;
+        }
+
+        let point = match receipt {
+            Event::Acquire { .. } | Event::Copy { .. } => *self.row_layout.segment_points.get(&receipt.get_id())?,
+            Event::InitRefParam { .. } => SegmentPoint::Before(rustc_middle::mir::Location::START),
+            _ => return None,
+        };
+        let function = *self.fn_source_lines.get(hash)?;
+        let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
+        if cell.local != Some(*local) || cell.init != Init::Own || !cell.lent.is_empty() || cell.parts.is_some() {
+            return None;
+        }
+
+        Some(vec![
+            (1, *start, State::OutOfScope),
+            (*start, *end, State::FullPrivilege { s: LineState::Full }),
+            (*end, *end, State::OutOfScope),
+        ])
+    }
+
     /// Whether `event` is the lend of a call that reborrows through a
     /// `&mut` the column's value holds (`k.push('!')` with `k: Box<&mut
     /// String>`; `DeepPlace::held_mut`, #1282): k needn't be `mut`.
@@ -5817,7 +5792,6 @@ impl Visualizable for VisualizationData {
             (_, Event::AssignmentJoin { .. }) => State::FullPrivilege { s: LineState::Uninit },
             (_, Event::DeadElseNote) => (*previous_state).clone(),
             (_, Event::PassRestDrop { .. }) => (*previous_state).clone(),
-            (_, Event::LentWithParent { .. }) => (*previous_state).clone(),
             (_, Event::DeadLoanNote { .. }) => (*previous_state).clone(),
 
 
@@ -6234,10 +6208,12 @@ impl Visualizable for VisualizationData {
             if matches!(timeline.resource_access_point, ResourceAccessPoint::Function(_)) {
                 continue;
             }
-            self.compute_timeline_states(& mut timeline.history, &mut timeline.states, hash);
+            if let Some(spans) = self.straight_owner_spans(hash, timeline) {
+                timeline.states = spans;
+            } else {
+                self.compute_timeline_states(&mut timeline.history, &mut timeline.states, hash);
+            }
         }
-        lend_struct_borrows_to_members(&mut timelines);
-        note_call_borrows_on_members(&mut timelines);
         self.timelines = timelines;
     }
 

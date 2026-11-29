@@ -93,6 +93,7 @@ pub struct Cell {
     pub may: bool,
     /// At least one path can skip or overwrite the active borrow.
     pub may_lend: bool,
+    pub(crate) private_may_lend: BTreeSet<String>,
     /// A part of it with no name (an enum payload) was moved out on some
     /// paths only (`State.unnamed_maybe`).
     pub unnamed_maybe: bool,
@@ -365,19 +366,6 @@ impl StateTable {
         StateTable { bodies, drop_wording, joins, imaginary_arms, ..Default::default() }
     }
 
-    /// Hidden code still has MIR scope ends and residual exits. Keep the
-    /// drop wording and move its row keys with the code panel. Joins use
-    /// compiler identities, so they are independent of the SVG rows.
-    pub fn hide_rows(&mut self, keep: impl Fn(usize) -> bool, shift: impl Fn(usize) -> usize) {
-        let mut drop_wording = std::mem::take(&mut self.drop_wording);
-        for wording in drop_wording.values_mut() {
-            wording.scope_partials = std::mem::take(&mut wording.scope_partials).into_iter()
-                .filter(|(row, _)| keep(*row)).map(|(row, parts)| (shift(row), parts)).collect();
-        }
-        let joins = std::mem::take(&mut self.joins);
-        *self = Self { drop_wording, joins, ..Self::default() };
-    }
-
     /// The state of `column` of the MIR body `function` after `row`,
     /// carried from the nearest row at or above it that has a state of
     /// its own, but not above `floor` (the first row of the leg being
@@ -599,6 +587,7 @@ impl StateTable {
             cell.maybe_replaced_references = here.maybe_replaced_references;
             cell.reference_carriers = here.reference_carriers;
             cell.may_lend = here.may_lend;
+            cell.private_may_lend = here.private_may_lend;
             cell.borrowed_from = here.borrowed_from;
             cell.holder_sources = here.holder_sources;
             let same_type = cell.holder_type == here.holder_type;
@@ -1106,6 +1095,7 @@ fn cells_of(st: &State) -> Cells {
                 moved_in_arm: st.moved_in_arm.contains(col),
                 may,
                 may_lend: st.may_lend.contains(col),
+                private_may_lend: st.private_may_lend.get(col).cloned().unwrap_or_default(),
                 unnamed_maybe: st.unnamed_maybe.contains(col),
                 borrowed_from: st.holder_sources.get(col).cloned().unwrap_or_default(),
                 holder_sources: st
@@ -1333,6 +1323,8 @@ mod tests {
                 reference_label: None,
                 reference_drop_holders: Default::default(),
                 reference_targets: Default::default(),
+                private_fields: Default::default(),
+                member_fields: Vec::new(),
                 issued_on: None,
                 issuance_path: vec![],
                 loan: 0,

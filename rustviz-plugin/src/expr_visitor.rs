@@ -348,6 +348,16 @@ impl BodyRaps {
     self.active.get(column).copied()
   }
 
+  pub(crate) fn register_struct_local(&mut self, group: u64, local: Local) {
+    self.struct_locals.insert(group, local);
+  }
+
+  pub(crate) fn owner_or_group_local(&self, column: &ResourceAccessPoint) -> Option<Local> {
+    column.owner_local().or_else(|| {
+      self.struct_locals.get(&column.get_owner()).copied().filter(|_| column.is_member())
+    })
+  }
+
   fn root_local(&self, column: &str) -> Option<Local> {
     self.local(column).or_else(|| self.columns.get(column)?.rap.owner_local())
   }
@@ -1172,6 +1182,7 @@ pub struct LoopReturn {
 /// keeps running, its own `}` is the last row the code reaches (#1057).
 #[derive(Clone, Copy)]
 pub struct EndlessLoop {
+  pub id: rustc_hir::HirId,
   /// The loop's span, to tell a loop nested in it.
   pub span: rustc_span::Span,
   /// The lines of its `loop` keyword and its closing `}`.
@@ -2079,7 +2090,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     if let ResourceAccessPoint::Struct(s) = &r {
       if let Some(local) = local.filter(|_| !s.is_member) {
-        self.raps.struct_locals.insert(s.owner, local);
+        self.raps.register_struct_local(s.owner, local);
       }
     }
     match self.raps.columns.entry(key) {
@@ -9735,6 +9746,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
                 summary.span = *facts.scope_ends.boundaries.get(&local)?;
                 summary.boundary = self.tcx.sess.source_map().lookup_char_pos(summary.span.source_callsite().hi()).line;
                 summary.site = None;
+                summary.normal_occurrence = None;
                 summary.effect = crate::facts::ScopeDrop::ExitStorage;
                 Some(summary)
             })
@@ -9751,9 +9763,19 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             let boundary = facts.scope_ends.boundaries[&local].source_callsite();
             line = self.tcx.sess.source_map().lookup_char_pos(boundary.hi()).line;
             self.row_layout.unreachable_scope_ends.insert(id, true);
-        } else if let Some(end) = end {
-            line = if inline_exit { end.row } else if self.dead_ends.contains_key(&layout_end) { layout_end } else { end.boundary };
+        } else if let Some(mut end) = end {
+            if inline_exit {
+                line = end.row;
+            } else if self.dead_ends.contains_key(&layout_end) {
+                end.normal_occurrence = None;
+            } else {
+                line = end.boundary;
+            }
             exit_site = end.site;
+            if let Some(combined) = ends.iter().filter(|end| end.site.is_some()).map(|end| end.effect)
+                .reduce(crate::facts::ScopeDrop::merge_paths) {
+                self.row_layout.block_tail_bypass_drops.insert(id, combined);
+            }
             self.row_layout.scope_ends.insert(id, end);
         } else if !self.dead_ends.contains_key(&layout_end) {
             let calls = facts.scope_ends.terminal_calls.get(&local)?;
@@ -9763,9 +9785,53 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             line = row;
             self.row_layout.terminal_calls.insert(id);
         }
+    // A temporary's member column shares the MIR root's exits.
+    } else if let Some(temp) = self.raps.owner_or_group_local(&ro)
+        .and_then(|local| self.body_facts?.temporary(local)).filter(|temp| temp.extended) {
+        if let Some((row, conditional, cleanup)) = self.extended_temp_terminal(temp, leg) {
+            line = row;
+            self.row_layout.terminal_calls.insert(id);
+            if !ro.is_member() {
+                self.row_layout.terminal_temp_scopes.insert(id, (conditional, cleanup));
+            }
+        } else {
+            // An explicit exit can be the only normal end after a
+            // conditional nonreturning call in a different arm.
+            let facts = self.body_facts?;
+            if facts.scope_ends.terminal_calls.contains_key(&temp.local)
+                && !temp.root_ends.contains_key(&None)
+            {
+                let mut exits = temp.root_ends.keys().flatten().copied()
+                    .filter(|site| leg.is_none_or(|span| span.contains(*site)));
+                let site = exits.next()?;
+                if exits.next().is_some() { return None; }
+                line = self.tcx.sess.source_map().lookup_char_pos(site.lo()).line;
+                exit_site = Some(site);
+            }
+        }
     }
     *self.unique_id += 1;
     Some((line, ExternalEvent::GoOutOfScope { ro, id, exit_site, early: None }))
+}
+
+fn extended_temp_terminal(&self, temp: &crate::facts::TempInfo, leg: Option<rustc_span::Span>) -> Option<(usize, bool, Option<crate::facts::TempValue>)> {
+    let facts = self.body_facts?;
+    let local = temp.local;
+    if temp.root_ends.keys().any(|site|
+        site.is_none_or(|site| leg.is_none_or(|span| span.contains(site))))
+    {
+        return None;
+    }
+    let mut calls = facts.scope_ends.terminal_calls.get(&local)?.iter()
+        .filter(|(site, _)| leg.is_none_or(|span| span.contains(*site)));
+    let &(site, row) = calls.next()?;
+    if !calls.all(|other| other.0 == site) {
+        return None;
+    }
+    let at = facts.scope_ends.terminal_point(site)?;
+    let cleanup = facts.temporary_cleanup(local, at);
+    let conditional = facts.scope_ends.maybe_initialized_at_terminal.contains(&(local, at));
+    Some((row, conditional, cleanup))
 }
 
 fn add_scope_end(&mut self, ro: ResourceAccessPoint, layout_end: usize) {

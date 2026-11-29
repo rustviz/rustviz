@@ -1,6 +1,6 @@
 extern crate handlebars;
 
-use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
+use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, note_member_borrows, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
 use handlebars::Handlebars;
 use serde::Serialize;
@@ -1630,7 +1630,6 @@ fn hide_source_lines(annotated_src_str: &str, source_rs_str: &str, visualization
             sorted.iter().take_while(|&&r| r < l).count()
         };
         let shift = |l: usize| -> usize { l - removed_before(l) };
-        visualization_data.state_table.hide_rows(|l| !removed_set.contains(&l), shift);
 
         let pruned_a: String = annotated_src_str
             .lines()
@@ -2457,6 +2456,9 @@ pub fn render_svg(
     // below so that pass operates on the post-hide layout — `prev`
     // checks for fn neighbours, etc., reflect what the user will
     // actually see.
+    let visible_lines: Vec<_> = (1..=source_rs_str.lines().count())
+        .filter(|line| !hide_lines.contains(line))
+        .collect();
     let one_row_per_arm = one_row_layout(visualization_data);
     let (post_hide_a, post_hide_s) = hide_source_lines(annotated_src_str, source_rs_str, visualization_data, hide_lines);
     let annotated_src_str: &str = post_hide_a.as_str();
@@ -2474,6 +2476,7 @@ pub fn render_svg(
     let svg_code_template = CODE_PANEL_TEMPLATE;
     let svg_timeline_template = TIMELINE_PANEL_TEMPLATE;
     visualization_data.compute_states();
+    note_member_borrows(visualization_data);
     visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
 
     // println!("timelines {:#?}", visualization_data.timelines);
@@ -2502,13 +2505,20 @@ pub fn render_svg(
     let num_lines = line_of_code;
 
     // data for tl panel
-    visualization_data.row_lines = row_lines.clone();
+    visualization_data.row_lines = row_lines.iter()
+        .map(|line| line.and_then(|line| visible_lines.get(line - 1).copied()))
+        .collect();
+    visualization_data.panel_lines = row_lines;
     let (timeline_panel_string, max_width, min_height) = timeline_panel::render_timeline_panel(visualization_data);
     // Each element's `data-rv-id`, and its rows as code-panel lines.
-    let timeline_panel_string = rv_attrs::finalize(&timeline_panel_string, &row_lines);
-    let mut tl_rv = rv_attrs::invalid_states_attr(visualization_data, &row_lines);
+    let timeline_panel_string = rv_attrs::finalize(&timeline_panel_string, &visualization_data.panel_lines);
+    let mut tl_rv = rv_attrs::invalid_states_attr(visualization_data, &visualization_data.panel_lines);
     let unreachable = visualization_data.state_table.unreachable_rows()
-        .map(|((line, col), row)| format!("{line}:{col}:{row}")).collect::<Vec<_>>().join(" ");
+        .filter_map(|((line, col), row)| {
+            let line = visible_lines.binary_search(&line).ok()? + 1;
+            let row = visible_lines.binary_search(&row).ok()? + 1;
+            Some(format!("{line}:{col}:{row}"))
+        }).collect::<Vec<_>>().join(" ");
     if !unreachable.is_empty() {
         tl_rv.push_str(&format!(" data-rv-unreachable-rows=\"{unreachable}\""));
     }
