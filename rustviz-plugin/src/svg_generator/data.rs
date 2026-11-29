@@ -4884,6 +4884,18 @@ impl VisualizationData {
         exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
     }
 
+    pub(crate) fn shifted_projected_point<'a>(
+        &self, history: &'a [(usize, Event)], row: usize, source: usize,
+    ) -> Option<(&'a Event, SegmentPoint)> {
+        let (_, event) = history.iter().rev().find(|(at, event)| {
+            let boundary = if let Event::Branch { split_point, .. } = event { *split_point } else { *at };
+            boundary <= row
+        })?;
+        let point = self.mark_point(event)?;
+        let through = self.row_layout.shifted_projected_points.get(&(event.get_id(), point))?;
+        (source < *through).then_some((event, point))
+    }
+
     /// Plot fact-backed spans and report whether the reference stopped
     /// being used before the end of this path.
     fn display_spans(
@@ -5024,9 +5036,24 @@ impl VisualizationData {
             }
         }
         let first_mark = history.first().map(|(row, _)| *row);
+        // A let-else binding exists only on the successful continuation.
+        // Storage opened by rustc while testing the pattern does not put
+        // that binding in scope on the failure path.
+        let pattern_store = self.row_layout.let_else_span(rap).and_then(|span| {
+            history.iter().find_map(|(row, event)| {
+                (matches!(event, Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. }
+                    | Event::MutableBorrow { .. })
+                    && event.boundary_place().is_some_and(|place| place.scope_local() == rap.scope_local())
+                    && self.row_layout.let_else_success_events.get(&event.get_id()) == Some(&span))
+                    .then_some(*row)
+            })
+        });
         let row_state = |row| {
             let function = function?;
             let source_row = line(row)?;
+            if let Some((event, point)) = self.shifted_projected_point(history, row, source_row) {
+                return at(event, point);
+            }
             if let Some((source, (first, last))) = arm {
                 let arm = source?;
                 if !(first..last).contains(&row) {
@@ -5054,7 +5081,8 @@ impl VisualizationData {
         };
         let stopped_at = |row| reference_boundaries.range(..=row).next_back().is_some_and(|(_, stop)| *stop);
         let spans: Vec<_> = (top..=bottom).map(|row| {
-            let state = if stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge) {
+            let state = if pattern_store.is_some_and(|store| row < store)
+                || stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge) {
                 State::OutOfScope
             } else {
                 marks.get(&row).cloned().or_else(|| row_state(row)).unwrap_or(State::OutOfScope)

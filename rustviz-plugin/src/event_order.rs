@@ -49,6 +49,8 @@ struct Order<'a, 'tcx> {
     tcx: rustc_middle::ty::TyCtxt<'tcx>,
     facts: &'a BodyFacts,
     receipts: BTreeMap<Local, BTreeSet<Location>>,
+    projected_receipts: BTreeMap<Local, BTreeSet<Location>>,
+    effect_rows: BTreeMap<Location, BTreeSet<usize>>,
     moves: BTreeMap<Local, BTreeSet<Location>>,
     activations: BTreeMap<usize, Point>,
     spans: &'a HashMap<usize, Span>,
@@ -1775,7 +1777,7 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A receipt can be drawn at an operand or a pattern while its
     /// destination is initialized by a later MIR instruction.
-    fn direct_receipt(&self, event: &E, layout: &RowLayout) -> Option<SegmentPoint> {
+    fn direct_receipt(&self, event: &E, row: usize, layout: &RowLayout) -> Option<SegmentPoint> {
         let (E::StaticBorrow { to, .. } | E::MutableBorrow { to, .. } | E::Bind { to, .. }
             | E::Copy { to, .. } | E::Move { to, .. }) = event else { return None };
         let rap = to.extract_rap()?;
@@ -1786,7 +1788,31 @@ impl<'tcx> Order<'_, 'tcx> {
             return Some(SegmentPoint::After(*created));
         }
         if rap.is_member() {
-            if !rap.is_ref() || rap.is_mutref() { return None; }
+            if !rap.is_ref() {
+                let slot = self.projected_column(rap)?;
+                let source = *self.spans.get(&event.get_id())?;
+                let mut stores = self.receipts.get(&slot.local).into_iter().flatten()
+                    .chain(self.projected_receipts.get(&slot.local).into_iter().flatten()).copied()
+                    .filter(|&at| {
+                        let span = self.body.source_info(at).span;
+                        if !source.contains(span) && !span.contains(source) { return false; }
+                        let block = &self.body[at.block];
+                        let destination = match block.statements.get(at.statement_index) {
+                            Some(stmt) => match &stmt.kind {
+                                StatementKind::Assign(write) => write.0,
+                                _ => return false,
+                            },
+                            None => match block.terminator().kind {
+                                TerminatorKind::Call { destination, target: Some(_), .. } => destination,
+                                _ => return false,
+                            },
+                        };
+                        slot.projection.starts_with(&TransientPlace::new(self.tcx, destination).projection)
+                    });
+                let at = stores.next().filter(|_| stores.next().is_none())?;
+                return self.delayed_effect_row(at, row).map(|_| SegmentPoint::After(at));
+            }
+            if rap.is_mutref() { return None; }
             let slot = self.reference_slot(rap)?;
             if let Some(store) = self.references.installs.get(&event.get_id())
                 .filter(|store| TransientPlace::new(self.tcx, store.destination) == slot)
@@ -2007,9 +2033,29 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A displayed transfer may move a projection or read through a
     /// reference. Only a whole-slot move ends this slot's window.
-    fn direct_move(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
+    fn direct_move(&self, event: &E, row: usize, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
         let E::Move { from: ResourceTy::Value(rap), to, .. } = event else { return None };
         if rap.is_member() {
+            if !rap.is_ref() {
+                let slot = self.projected_column(rap)?;
+                if to.extract_rap().and_then(ResourceAccessPoint::scope_local) == Some(slot.local) {
+                    return None;
+                }
+                let span = *self.spans.get(&event.get_id())?;
+                let transfers = self.moves.get(&slot.local)?;
+                let mut matched = transfers.iter().copied().filter(|&at| {
+                    if self.delayed_effect_row(at, row).is_none() { return false; }
+                    let Some(stmt) = self.body[at.block].statements.get(at.statement_index) else { return false };
+                    if !span.contains(stmt.source_info.span) && !stmt.source_info.span.contains(span) { return false; }
+                    let moves_slot = |arg: &rustc_middle::mir::Operand<'tcx>| matches!(arg,
+                        rustc_middle::mir::Operand::Move(place) if place.local == slot.local
+                            && TransientPlace::new(self.tcx, *place) == slot);
+                    matches!(&stmt.kind, StatementKind::Assign(write)
+                        if matches!(&write.1, Rvalue::Aggregate(_, operands) if operands.iter().any(moves_slot)))
+                });
+                let at = matched.next().filter(|_| matched.next().is_none())?;
+                return Some((slot.local, SegmentPoint::After(at)));
+            }
             // The receiving field's installed loan gives the aggregate
             // store. The RHS operand must move the same field with its
             // enclosing value, at that very store.
@@ -2063,8 +2109,44 @@ impl<'tcx> Order<'_, 'tcx> {
         if !rap.is_member() {
             return Some(TransientPlace { local: rap.ref_local()?, projection: Vec::new() });
         }
-        let slots = self.facts.reference_fields.get(&(rap.scope_local()?, rap.name().clone()))?;
+        self.projected_column(rap)
+    }
+
+    fn projected_column(&self, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
+        let slots = self.facts.projected_columns.get(&(rap.scope_local()?, rap.name().clone()))?;
         slots.first().filter(|_| slots.len() == 1).cloned()
+    }
+
+    /// The receiving binding is initialized by moving an enum payload
+    /// from the owner depicted on the other side of the same mark.
+    fn arm_payload_move(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
+        let E::Move { from: ResourceTy::Value(owner), .. } = event else { return None };
+        let local = owner.scope_local()?;
+        let point @ SegmentPoint::After(at) = receipt? else { return None };
+        let stmt = self.body[at.block].statements.get(at.statement_index)?;
+        let StatementKind::Assign(assign) = &stmt.kind else { return None };
+        let Rvalue::Use(rustc_middle::mir::Operand::Move(place)) = assign.1 else { return None };
+        (place.local == local && matches!(place.projection.first(),
+            Some(rustc_middle::mir::ProjectionElem::Downcast(..)))).then_some((local, point))
+    }
+
+    fn match_projected_display(
+        &self, event: &E, row: usize, receipt: Option<SegmentPoint>, transfer: Option<SegmentPoint>,
+        layout: &mut RowLayout,
+    ) {
+        let (from, to) = endpoints(event);
+        for (place, point) in [(from, transfer), (to, receipt)] {
+            let Some(point @ SegmentPoint::After(at)) = point else { continue };
+            if !place.extract_rap().is_some_and(|rap| rap.is_member() && !rap.is_ref()) { continue; }
+            if let Some(effect_row) = self.delayed_effect_row(at, row) {
+                layout.shifted_projected_points.insert((event.get_id(), point), effect_row);
+            }
+        }
+    }
+
+    fn delayed_effect_row(&self, at: Location, row: usize) -> Option<usize> {
+        let rows = self.effect_rows.get(&at)?;
+        rows.first().copied().filter(|&effect_row| rows.len() == 1 && row < effect_row)
     }
 
     /// A plotted end of the reference itself, including caller references
@@ -2364,7 +2446,7 @@ impl<'tcx> Order<'_, 'tcx> {
                         layout.projected_reference_ends.insert(event.get_id(), input);
                     }
                 }
-                let receipt = self.direct_receipt(event, layout);
+                let receipt = self.direct_receipt(event, line, layout);
                 if let Some(point) = receipt {
                     layout.direct_receipts.insert(event.get_id(), point);
                 }
@@ -2375,8 +2457,13 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(end) = self.direct_temporary_end(event) {
                     layout.direct_temporary_ends.insert(event.get_id(), end);
                 }
-                if let Some(transfer) = self.direct_move(event, receipt) {
-                    layout.direct_moves.insert(event.get_id(), transfer);
+                let transfer = self.direct_move(event, line, receipt);
+                if let Some(boundary) = transfer {
+                    layout.direct_moves.insert(event.get_id(), boundary);
+                }
+                self.match_projected_display(event, line, receipt, transfer.map(|(_, point)| point), layout);
+                if let Some(payload_move) = source.and_then(|_| self.arm_payload_move(event, receipt)) {
+                    layout.arm_payload_moves.insert(event.get_id(), payload_move);
                 }
                 let preceding_scope = match event {
                     E::StaticDie { from: ResourceTy::Value(holder), .. }
@@ -2584,27 +2671,32 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
     let stored: BTreeSet<_> = layout.stored_lender_loans.values().flatten().copied().collect();
     layout.projected_loan_places.retain(|_, (loan, _)| stored.contains(loan));
     let mut receipts = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut projected_receipts = BTreeMap::<_, BTreeSet<_>>::new();
     let mut moves = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut effect_rows = BTreeMap::<_, BTreeSet<_>>::new();
     let body = visitor.mir_body;
-    for fact in facts.rows.iter().flat_map(normal_facts) {
+    for (row, fact) in facts.rows.iter().flat_map(|row| normal_facts(row).map(move |fact| (row.line, fact))) {
         let Some(local) = fact.place_local else { continue };
         let at = fact.occurrence.at;
         if matches!(fact.fact, Fact::Move { .. }) {
             moves.entry(local).or_default().insert(at);
+            effect_rows.entry(at).or_default().insert(row);
             continue;
         }
         if !matches!(fact.fact, Fact::Init { .. }) { continue; }
         let block = &body[at.block];
         let destination = match block.statements.get(at.statement_index).map(|stmt| &stmt.kind) {
-            Some(StatementKind::Assign(write)) => write.0.as_local(),
+            Some(StatementKind::Assign(write)) => Some(write.0),
             None if at == body.terminator_loc(at.block) => match block.terminator().kind {
-                TerminatorKind::Call { destination, target: Some(_), .. } => destination.as_local(),
+                TerminatorKind::Call { destination, target: Some(_), .. } => Some(destination),
                 _ => None,
             },
             _ => None,
         };
-        if destination == Some(local) {
-            receipts.entry(local).or_default().insert(at);
+        if let Some(destination) = destination.filter(|place| place.local == local) {
+            let index = if destination.projection.is_empty() { &mut receipts } else { &mut projected_receipts };
+            index.entry(local).or_default().insert(at);
+            effect_rows.entry(at).or_default().insert(row);
         }
     }
     let order = Order {
@@ -2626,6 +2718,8 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
         body: visitor.mir_body,
         facts,
         receipts,
+        projected_receipts,
+        effect_rows,
         moves,
         spans: &visitor.event_spans,
         transfers: &visitor.transfer_sites,
@@ -2833,6 +2927,9 @@ pub struct RowLayout {
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
     pub(crate) staged_mutable_references: BTreeSet<usize>,
     pub(crate) segment_points: BTreeMap<usize, SegmentPoint>,
+    pub(crate) arm_payload_moves: BTreeMap<usize, (Local, SegmentPoint)>,
+    /// Exact field effects whose marks precede the effect's source row.
+    pub(crate) shifted_projected_points: BTreeMap<(usize, SegmentPoint), usize>,
     /// MIR-backed affected fields for whole-place borrows.
     pub(crate) member_borrows: BTreeMap<usize, MemberBorrow>,
     pub(crate) member_releases: BTreeMap<usize, BTreeSet<usize>>,
@@ -2901,6 +2998,8 @@ impl RowLayout {
         self.holder_end_mutability.append(&mut other.holder_end_mutability);
         self.end_before_fork.append(&mut other.end_before_fork);
         self.segment_points.append(&mut other.segment_points);
+        self.arm_payload_moves.append(&mut other.arm_payload_moves);
+        self.shifted_projected_points.append(&mut other.shifted_projected_points);
         self.member_borrows.append(&mut other.member_borrows);
         self.member_releases.append(&mut other.member_releases);
         self.projected_copy_releases.append(&mut other.projected_copy_releases);

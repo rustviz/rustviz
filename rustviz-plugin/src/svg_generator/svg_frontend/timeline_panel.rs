@@ -10585,18 +10585,56 @@ fn render_branches(
                             && visualization_data.row_layout.reference_stops.contains_key(&event.get_id())
                             && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
                     });
-                    let state = if stopped { end_state.clone() } else { leading_state };
+                    let move_effect = (!rap.is_ref() && ends_at_move((branch_x, column_top_y)))
+                        .then(|| {
+                            let dot = &dots.dots[*dots.at.get(&(*hash, branch.t_data.x_val, column_top_y as i64))?];
+                            // A later receipt can share this dot with the
+                            // move. Its interval must carry the new value.
+                            if dot.events.contains(&"acquire") || dot.events.contains(&"copy") {
+                                return None;
+                            }
+                            let function = *visualization_data.fn_source_lines.get(hash)?;
+                            let (row, event) = branch.e_data.iter().rev().find(|(row, event)| {
+                                get_y_axis_pos(*row) as f64 == column_top_y && matches!(event, Event::Move { .. })
+                            })?;
+                            let layout = &visualization_data.row_layout;
+                            let id = event.get_id();
+                            let &(local, point) = layout.arm_payload_moves.get(&id).or_else(|| layout.direct_moves.get(&id))?;
+                            let cell = visualization_data.state_table.segment_point_cell(function, rap.name(), point)?;
+                            (cell.local == Some(local)).then_some((*row, point, cell))
+                        }).flatten();
+                    let state = if move_effect.is_some_and(|(_, _, cell)| cell.init == Init::Moved && !cell.borrowck_maybe) {
+                        State::OutOfScope
+                    } else if stopped {
+                        end_state.clone()
+                    } else {
+                        leading_state
+                    };
                     push_seg_if_renderable(
                         &mut segs, rap,
                         (branch_x, column_top_y), (branch_x, (get_y_axis_pos(first_row) - rise) as f64),
                         state, visualization_data, &arm_label, Leg::Column, *split_point, first_row,
                     );
-                    if rap.is_ref() {
-                        if let Some(seg) = segs.get_mut(next) {
+                    if let Some(seg) = segs.get_mut(next) {
+                        if rap.is_ref() {
                             if stopped && matches!(seg.state, State::FullPrivilege { s: LineState::Uninit }) {
                                 seg.title = hover_messages::state_ref_borrow_ended(rap.name());
                             } else {
                                 explain_boundary(seg, false);
+                            }
+                        } else if let Some((row, point, cell)) = move_effect.filter(|(_, _, cell)| has_partial_move(cell)) {
+                            let table = &visualization_data.state_table;
+                            let function = visualization_data.fn_source_lines[hash];
+                            let cell_for = |name: &str| table.segment_point_cell(function, name, point)
+                                .filter(|related| related.local == cell.local).cloned();
+                            if let Some((state, title)) = owner_segment_of(rap, visualization_data, row, &seg.state,
+                                Some(cell.clone()), None, true, false, &cell_for)
+                            {
+                                seg.state = state;
+                                seg.title = title;
+                                if rap.holds_borrow() {
+                                    seg.title.push_str(". Its enum type can hold references.");
+                                }
                             }
                         }
                     }
@@ -12145,8 +12183,12 @@ fn render_timeline(
                 let interior = between_marks || before_field_release || above_own_dot(row);
                 let point = (between_marks || before_field_release)
                     .then(|| segment_interval_point(visualization_data, row, history)).flatten();
-                let aggregate = line(row).and_then(|src| aggregate_move_point(&aggregate_moves, *seg_start, row, src));
-                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move);
+                let shifted = line(row).and_then(|src| {
+                    visualization_data.shifted_projected_point(history, row, src).map(|(_, point)| point)
+                        .or_else(|| aggregate_move_point(&aggregate_moves, *seg_start, row, src))
+                });
+                let piece = owner_segment(rap, visualization_data, row, state,
+                    interior || shifted.is_some(), shifted.or(point), to_block_move);
                 if piece.is_none() && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. })) {
                     trunk_ended |= visualization_data.fn_source_lines.get(hash).zip(line(w[0]))
                         .is_some_and(|(f, src)| trunk_ends_at_fields(visualization_data, *f, rap.name(), w[0], src));

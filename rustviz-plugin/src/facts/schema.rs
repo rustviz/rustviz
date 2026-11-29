@@ -267,10 +267,10 @@ pub struct BodyFacts {
     /// place and the compiler edge that enters its common cleanup.
     #[serde(skip)]
     pub(crate) synthetic_cleanup: SyntheticCleanup,
-    /// Compiler places behind projected reference columns, keyed by their
+    /// Compiler places behind projected columns, keyed by their
     /// parent local and display column.
     #[serde(skip)]
-    pub(crate) reference_fields: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
+    pub(crate) projected_columns: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
     /// Reference fields moved into a call with their aggregate. Each normal
     /// release and field identifies the loan and its reaching store.
     #[serde(skip)]

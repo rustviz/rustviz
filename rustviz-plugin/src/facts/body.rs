@@ -9178,11 +9178,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         synthetic_cleanup,
         window_only_points,
         moved_call_field_ends,
-        reference_fields: {
+        projected_columns: {
             let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
-            for (slot, name, _) in reference_slots {
+            for (_, slot, name) in columns.iter().chain(&synth) {
                 if !slot.projection.is_empty() {
-                    fields.entry((slot.local, name.clone())).or_default().insert(TransientPlace::new(tcx, slot));
+                    fields.entry((slot.local, name.clone())).or_default().insert(TransientPlace::new(tcx, *slot));
                 }
             }
             fields

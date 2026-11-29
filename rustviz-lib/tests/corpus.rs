@@ -50849,7 +50849,7 @@ fn p4_shared_owner_vec_get_is_restricted_only_on_the_some_leg() {
     let svg = run_with_local_backend("book/c8_03_vec_get_match").timeline_panel_string();
     // A shared read before using third compiles. v.push before using it
     // fails with E0502 in Some, and the same write compiles in None.
-    for id in ["v@L4:branch_line:partial_privilege", "v@L5:branch_line:partial_privilege"] {
+    for id in ["v@L4:branch_line:partial_privilege", "v@L5-6:branch_line:partial_privilege"] {
         let title = rv_elements(&svg, id).into_iter().find(|(actual, ..)| actual == id).unwrap().1;
         assert_review_title(&title, &[
             "The borrow checker treats v's resource as shared here, so v is read-only while the borrow is live",
@@ -50977,8 +50977,9 @@ fn p4_owner_review_iterator_restriction_follows_the_live_borrow() {
         "mutably borrowed by the `for` loop's iterator",
         "While the iterator or a reference it yielded keeps the borrow live, v can't be used",
     ], &["until the loop ends"]);
-    // An iteration that breaks can write v after the last use of x.
-    let early_end = tooltip_of_id(&svg, "v@L9-10:branch_line:full_privilege").unwrap();
+    // The break arm can write v after the last use of x and retains it
+    // through the break. A single stroke explains both rows.
+    let early_end = tooltip_of_id(&svg, "v@L9-11:branch_line:full_privilege").unwrap();
     assert_eq!(early_end, "v is the owner of the resource");
     // A yielded item moved into saved can keep the loan after the loop.
     let after_loop = tooltip_of_id(&svg, "items@L20-23:line:revoked_privilege").unwrap();
@@ -51008,7 +51009,8 @@ fn p4_owner_review_ambiguous_field_carrier_keeps_only_the_restriction() {
     let after_join = tooltip_of_id(&svg, "a@L8-9:line:partial_privilege").unwrap();
     assert_review_title(&after_join, &["a stays borrowed while hold.r is in use"], &["hold.r holds a shared borrow"]);
     let copied = run_with_local_backend("rv3_issues/1772_copied_out_of_old_holder").timeline_panel_string();
-    let after_store = tooltip_of_id(&copied, "a@L7-8:line:partial_privilege").unwrap();
+    // x keeps the same shared loan before and after h is overwritten.
+    let after_store = tooltip_of_id(&copied, "a@L6-8:line:partial_privilege").unwrap();
     assert_review_title(&after_store, &["x holds a shared borrow"], &["h.r holds a shared borrow"]);
 }
 
@@ -51016,12 +51018,10 @@ fn p4_owner_review_ambiguous_field_carrier_keeps_only_the_restriction() {
 fn p4_owner_review_interval_with_iterator_and_item_has_its_own_title() {
     let svg = run_with_local_backend("deref_write_ends_borrow").timeline_panel_string();
     // next() yields a reference that keeps the mutable borrow live, and
-    // the backedge may use it to call next() again. This interval isn't
-    // either of the earlier intervals that name just one holder.
-    for id in ["v@L7-8:line:revoked_privilege", "v@L8-9:line:revoked_privilege"] {
-        assert_eq!(tooltip_of_id(&svg, id).as_deref(),
-            Some("v's resource is mutably borrowed; v can't be used until the borrow ends"));
-    }
+    // the backedge may use it to call next() again. The shared boundary
+    // between those rows doesn't change what the stroke can say.
+    assert_eq!(tooltip_of_id(&svg, "v@L7-9:line:revoked_privilege").as_deref(),
+        Some("v's resource is mutably borrowed; v can't be used until the borrow ends"));
 }
 
 #[test]
@@ -51403,6 +51403,81 @@ fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
         &["Before this arm, z's resource is moved into the temporary tuple"], &[]);
     assert!(!moves.iter().chain(&drop).any(|(_, _, tip)| tip.contains("separate timeline path")),
         "z has already moved before the paths split");
+}
+
+#[test]
+fn issue_1966_owned_fields_reach_their_store_and_move_marks() {
+    // The aggregate store initializes both fields. The later struct
+    // update moves only username out of user1, and email remains usable.
+    for (fixture, field, acquisition, transfer) in [
+        ("book/c5_02_struct_field_assign", "user1.email", "user1.email@L9:dot:acquire", None),
+        ("book/c5_04_struct_update", "user1.username", "user1.username@L10:dot:acquire",
+            Some("user1.username@L15:dot:move")),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let geometry = common::geometry::parse(&doc);
+        let dot = |id| {
+            let elements = rv_elements(&svg, id);
+            let [(_, _, (x, _), (y, _))] = elements.as_slice() else { panic!("{id}: {elements:?}") };
+            (*x, *y)
+        };
+        let start = dot(acquisition);
+        assert!(geometry.main_segments(field, "full_privilege")
+            .any(|(from, _)| common::geometry::near(from, start)), "{fixture}: {acquisition}");
+        if let Some(transfer) = transfer {
+            let end = dot(transfer);
+            assert!(geometry.main_segments(field, "full_privilege")
+                .any(|(_, to)| common::geometry::near(to, end)), "{fixture}: {transfer}");
+            assert!(geometry.main_segments(field, "full_privilege")
+                .all(|(_, to)| to.0 != end.0 || to.1 <= end.1), "{fixture}: ownership after {transfer}");
+            check_review_tip(&svg, "user1.username@L18:dot:owner_go_out_of_scope",
+                &["No resource is dropped"], &[]);
+        }
+    }
+}
+
+#[test]
+fn issue_1966_pattern_payload_move_changes_its_arm_state_at_the_mark() {
+    let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
+    // The success edge moves the String into n before the arm's first
+    // statement. Rustc rejects using the whole Option there (E0382).
+    let segments = rv_elements(&svg, "name@L9-10:branch_line");
+    let moves = rv_elements(&svg, "name@L9:dot:move");
+    let [(_, _, (x, _), (y, _))] = moves.as_slice() else { panic!("{moves:?}") };
+    let segments: Vec<_> = segments.iter().filter(|(_, _, (left, right), (top, _))|
+        *left <= *x && *x <= *right && common::geometry::near((*x, *top), (*x, *y))).collect();
+    assert!(!segments.is_empty(), "no segment leaves the payload move");
+    for (_, tip, ..) in segments {
+        assert_review_title(tip, &["Part of name was moved out", "can't be used as a whole"],
+            &["name is the owner of the resource"]);
+    }
+}
+
+#[test]
+fn issue_1966_whole_move_ends_the_stroke_on_its_arm() {
+    let svg = run_with_local_backend("arm_join_boundaries_1966").timeline_panel_string();
+    let moves = rv_elements(&svg, "value@L22:dot:move");
+    let [(_, tip, (x, _), (y, _))] = moves.as_slice() else { panic!("{moves:?}") };
+    // The call consumes and drops value on the first arm. The second
+    // arm keeps it. Only the stroke into this move should touch the dot.
+    assert_review_title(tip, &["moved into drop, which drops it"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let at = (*x, *y);
+    assert!(geometry.branch_segments("value").any(|(_, end, _)| common::geometry::near(end, at)));
+    assert!(!geometry.branch_segments("value").any(|(start, _, _)| common::geometry::near(start, at)));
+
+    let svg = run_with_local_backend("edition2024/chain_move_then_assign_603").timeline_panel_string();
+    let marks = rv_elements(&svg, "z@L9:dot:move+acquire");
+    let [(_, tip, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    // MIR moves the old z, then the successful path stores the new z
+    // before testing its length and entering the arm.
+    assert_review_title(tip, &["z's resource is moved", "z acquires ownership of a resource"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(common::geometry::parse(&doc).branch_segments("z").any(|(start, _, _)| {
+        common::geometry::near(start, (*x, *y))
+    }));
 }
 
 #[test]
