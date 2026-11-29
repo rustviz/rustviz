@@ -2571,6 +2571,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             work.push((mpi, fp, false));
         }
     }
+    let mut column_places: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    for (_, place, name) in columns.iter().chain(&synth).filter(|(_, place, _)| !place.projection.is_empty()) {
+        column_places.entry((place.local, name.clone())).or_default().insert(TransientPlace::new(tcx, *place).projection);
+    }
     let displayed: std::collections::HashMap<_, _> = columns.iter().chain(&synth)
         .map(|(_, place, name)| ((place.local, &place.projection[..]), name.as_str())).collect();
     let parents: BTreeMap<_, _> = columns.iter().chain(&synth).filter_map(|(_, place, name)| {
@@ -3855,8 +3859,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         direct.before(at, borrowed.local.into()).definite_call()
                     })?;
                     let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
-                    let lender = call_relationships.call(body.terminator_loc(*block))?.return_lender.as_ref()?;
-                    Some((lender, held_by_place(slot, t.start_index(next))))
+                    let call = call_relationships.call(body.terminator_loc(*block))?;
+                    Some((call.return_borrow_issue?, held_by_place(slot, t.start_index(next))))
                 });
                 for &id in &ids {
                     let exclusive = loans.iter().any(|l| l.loan == id && l.kind == "mut");
@@ -3876,22 +3880,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     };
                     // A shared reborrow through a shared reference can outlive
                     // that binding. Follow the loan it actually points through.
-                    let mut stack = vec![id];
+                    let mut stack = vec![(id, direct_loan == Some(id))];
                     let newly_held = !before.contains(&id) && after.contains(&id);
                     let signature_tied = tied.contains(&(index + 1));
                     if !newly_held && !signature_tied { continue; }
                     let mut visited = BTreeSet::new();
-                    while let Some(source) = stack.pop() {
+                    while let Some((source, definite)) = stack.pop() {
                         if !visited.insert(source) { continue; }
                         let Some(l) = loans.iter().find(|l| l.loan == source) else { continue };
                         if l.source == "untracked" && l.through.is_some() && !l.made_through.is_empty() {
-                            stack.extend(l.made_through.iter().copied());
+                            stack.extend(l.made_through.iter().map(|&parent| {
+                                (parent, definite && definite_reborrow_sources.get(&source) == Some(&parent))
+                            }));
                         } else if matches!(l.source, "borrow" | "caller" | "untracked") {
                             let operand = if shared && l.kind == "mut" { StoredOperand::SharedReference } else { operand };
-                            let definite_source = direct_loan == Some(source)
-                                || returned_lender.as_ref().is_some_and(|(lender, carried)| carried.contains(&source)
-                                    && bwf.borrow_set.location_map().get_index(source).is_some_and(|(_, borrow)|
-                                        lender.matches(tcx, resolve_temp_deref(tcx, body, borrow.borrowed_place()))));
+                            let definite_source = definite || direct_loan == Some(source)
+                                || returned_lender.as_ref().is_some_and(|(issue, carried)|
+                                    carried.contains(&source) && l.issue == Some(*issue));
                             stored.push(ReceiverLoan {
                                 loan: source, argument: index + 1, operand, newly_held, signature_tied, definite_source,
                             });
@@ -3950,6 +3955,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     .map(|(_, borrow)| borrow.borrowed_place());
                 if let Some(call) = call_relationships.calls.iter_mut().find(|call| call.location == loc) {
                     call.return_lender = prior.and_then(|place| Some(EndPlace::new(tcx, place, cx.name(place)?)));
+                    call.return_borrow_issue = None;
                 }
             }
             let returned = held_by_place(*destination, after);
@@ -8958,6 +8964,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         inline_holder_ends,
         definite_hold_origins,
         definite_reborrow_sources,
+        column_places,
         evaluated_spans,
         implicit_mut_reborrows,
         effect_sites,

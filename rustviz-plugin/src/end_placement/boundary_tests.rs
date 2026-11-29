@@ -87,8 +87,8 @@ impl CheckBoundaries {
       // Put the recorded event on its sibling, then on the wrong row.
       // Its loan and instruction still match, but it no longer covers this edge.
       let mut sibling = path.clone();
-      sibling.last_mut().unwrap().1 ^= 1;
-      for (wrong_path, wrong_row) in [(sibling.as_slice(), row), (path.as_slice(), row + 1)] {
+      let sibling_case = sibling.last_mut().map(|arm| arm.1 ^= 1).map(|()| (sibling.as_slice(), row));
+      for (wrong_path, wrong_row) in sibling_case.into_iter().chain([(path.as_slice(), row + 1)]) {
         let remove = BTreeSet::from([event_id]);
         remove_from(visitor.preprocessed_events, visitor.event_line_map, &remove);
         insert(visitor.preprocessed_events, visitor.event_line_map, wrong_path, None, (wrong_row, event.clone()), false);
@@ -110,6 +110,28 @@ fn compile_fixture(path: &str, callbacks: &mut (impl rustc_driver::Callbacks + S
 fn check(mut case: CheckBoundaries) {
   compile_fixture(case.path, &mut case);
 }
+
+fn check_body(
+  path: &str, body: &str,
+  verify: impl for<'tcx> Fn(&mut ExprVisitor<'_, 'tcx>, &crate::facts::BodyFacts) + Send,
+) {
+  struct Check<'a, F> { path: &'a str, body: &'a str, verify: F }
+  impl<F> rustc_driver::Callbacks for Check<'_, F>
+  where F: for<'tcx> Fn(&mut ExprVisitor<'_, 'tcx>, &crate::facts::BodyFacts) + Send {
+    fn config(&mut self, config: &mut rustc_interface::Config) {
+      config.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+    }
+
+    fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: rustc_middle::ty::TyCtxt<'tcx>)
+      -> rustc_driver::Compilation {
+      visit_fixture(tcx, self.path, self.body, |_| {}, &self.verify);
+      rustc_driver::Compilation::Stop
+    }
+  }
+  compile_fixture(path, &mut Check { path, body, verify });
+}
+
+const REVIEW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/normal_ends_review_1884.rs");
 
 #[test]
 fn failed_pattern_ends_cover_only_their_own_row_and_successor() {
@@ -158,6 +180,160 @@ fn joined_vec_keeps_both_lenders_on_their_release_edges_1884() {
       exit_only: None,
     });
   }
+}
+
+#[test]
+fn stored_call_result_identifies_the_selected_loan_1884() {
+  check_body(REVIEW, "same_lender", |visitor, facts| {
+    let calls = &facts.call_relationships.calls;
+    let first = calls.iter().find(|call| call.return_lender.is_some()).unwrap();
+    let rustc_middle::mir::TerminatorKind::Call { args, .. } =
+      &visitor.mir_body[first.location.block].terminator().kind else { unreachable!() };
+    let issue = |arg| {
+      use rustc_middle::mir::ProjectionElem;
+      let body = visitor.mir_body;
+      let (at, borrowed) = crate::facts::call_wording::operand_borrow(body, first.location, arg).unwrap();
+      if borrowed.projection.as_slice() == [ProjectionElem::Deref] {
+        crate::facts::call_wording::operand_borrow(body, at, borrowed.local.into()).unwrap().0
+      } else {
+        at
+      }
+    };
+    let issues: Vec<_> = args.iter().map(|arg| issue(arg.node.place().unwrap())).collect();
+    assert_ne!(issues[0], issues[1]);
+    let receiver = calls.iter().find_map(|call| call.holders.as_ref()?.receiver.as_ref()).unwrap();
+    let candidates: BTreeSet<_> = receiver.loans.iter().map(|loan| loan.loan).collect();
+    let definite: BTreeSet<_> = receiver.loans.iter().filter(|loan| loan.definite_source)
+      .map(|loan| facts.loans.iter().find(|info| info.loan == loan.loan).unwrap().issue.unwrap())
+      .collect();
+    assert_eq!(candidates.len(), 2, "both loans constrain the result lifetime");
+    assert_eq!(definite, BTreeSet::from([issues[0]]), "callee returns its first operand");
+  });
+}
+
+#[test]
+fn sibling_receiver_fields_are_distinct_slots_1884() {
+  check_body(REVIEW, "sibling_slots", |visitor, facts| {
+    let mut receivers = facts.call_relationships.calls.iter()
+      .filter_map(|call| Some(&call.holders.as_ref()?.receiver.as_ref()?.place));
+    let first = receivers.next().unwrap();
+    let second = receivers.next().unwrap();
+    assert!(receivers.next().is_none());
+    assert_ne!(first.local, second.local);
+    assert_eq!(first.projection, second.projection);
+    let rap = |place: &crate::facts::EndPlace| &visitor.raps
+      .place(rustc_middle::mir::Local::from_usize(place.local), &place.name).unwrap().rap;
+    assert_eq!(rap(first), rap(second), "the sibling fields share a drawing column");
+    assert!(ExprVisitor::end_slot_matches(facts, first, rap(first)));
+    assert!(ExprVisitor::end_slot_matches(facts, second, rap(second)));
+    assert!(!ExprVisitor::end_slot_matches(facts, first, rap(second)));
+    assert!(!ExprVisitor::end_slot_matches(facts, second, rap(first)));
+  });
+}
+
+#[test]
+fn copied_reference_release_has_its_own_occurrence_1884() {
+  check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reborrow_copy_in_match_arm_1527.rs"), "mutable", |visitor, facts| {
+    let edge = facts.rows.iter().flat_map(|row| &row.facts).find(|e|
+      matches!(e.fact, Fact::BorrowEnd { .. }) && e.transfer_paths.iter().any(|path|
+        matches!(path.as_slice(), [from, to] if from.place.name == "r" && to.place.name == "_r2"))).unwrap();
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut copy_ends = slots.iter().filter(|(_, event, _)| {
+      let (from, to) = endpoints(event);
+      from.real_name() == "_r2" && to.real_name() == "m"
+    });
+    let (_, event, _) = copy_ends.next().unwrap();
+    assert!(copy_ends.next().is_none());
+    assert_eq!(visitor.row_layout.arm_end_occurrences.get(&event.get_id()), Some(&edge.occurrence));
+    let ends = &visitor.drawn_references.ends[&event.get_id()];
+    assert_eq!(ends.len(), 1);
+    assert_eq!(ends[0].fact.occurrence, edge.occurrence);
+  });
+}
+
+#[test]
+fn same_reference_local_can_reborrow_distinct_parent_loans_1884() {
+  check_body(REVIEW, "distinct_parents", |_, facts| {
+    let children: Vec<_> = facts.loans.iter().filter(|loan| loan.kind == "shared" && loan.source == "borrow"
+      && loan.through.as_deref() == Some("handle")).collect();
+    let [left, right] = children.as_slice() else { panic!("expected two reborrows through handle") };
+    assert_eq!(left.lender_local, right.lender_local);
+    let parent = |id| facts.definite_reborrow_sources[&id];
+    assert_ne!(parent(left.loan), parent(right.loan));
+    assert_eq!(ExprVisitor::common_reborrow_parent(facts, &[left.loan]), Some(parent(left.loan)));
+    assert_eq!(ExprVisitor::common_reborrow_parent(facts, &[left.loan, right.loan]), None);
+  });
+}
+
+#[test]
+fn nested_receiver_release_checks_both_normal_edges_1884() {
+  check_body(REVIEW, "nested_receivers", |visitor, facts| {
+    let loan = facts.loans.iter().find(|loan| loan.lender == "s" && loan.kind == "shared").unwrap().loan;
+    let ends: Vec<_> = visitor.reference_effects.ends(loan).filter(|end| end.release).collect();
+    let [push, read] = ends.as_slice() else { panic!("expected the push and read return edges") };
+    assert_eq!((push.row, read.row), (19, 23));
+    assert!(!visitor.unique_normal_release(loan, push.fact.occurrence));
+    assert!(!visitor.unique_normal_release(loan, read.fact.occurrence));
+  });
+}
+
+#[test]
+fn stored_caller_argument_and_older_receiver_loan_use_the_return_edge_1884() {
+  check_body(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stored_caller_argument_1884.rs"), "store", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    for (lender, row, at, successor) in [("r", 6, 6, 7), ("s", 5, 4, 5), ("s", 6, 6, 7)] {
+      let (_, release, path) = slots.iter().find(|(line, event, _)| {
+        let (from, to) = endpoints(event);
+        *line == row && from.real_name() == "vr" && to.real_name() == lender
+      }).expect("receiver release on this leg");
+      assert!(!path.is_empty());
+      let edge = visitor.row_layout.arm_end_occurrences.get(&release.get_id()).expect("exact receiver release edge");
+      assert_eq!((edge.at.block.index(), edge.successor.unwrap().block.index()), (at, successor));
+    }
+  });
+}
+
+#[test]
+fn projected_jump_keeps_the_projected_slot_on_both_edges_1884() {
+  check(CheckBoundaries {
+    path: REVIEW, body: "projected_jump", holder: "slot.reference", lender: "text",
+    edges: &[(71, 71, 1, 2), (72, 72, 3, 4)], exit_only: None,
+  });
+}
+
+#[test]
+fn fallthrough_jump_keeps_the_destination_of_the_move_1884() {
+  check(CheckBoundaries {
+    path: REVIEW, body: "transferred_jump", holder: "slot.reference", lender: "text",
+    edges: &[(80, 80, 1, 2)], exit_only: None,
+  });
+  check(CheckBoundaries {
+    path: REVIEW, body: "transferred_jump", holder: "shifted", lender: "text",
+    edges: &[(82, 82, 3, 4)], exit_only: None,
+  });
+}
+
+#[test]
+fn copied_generations_stop_at_their_own_call_returns_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_issues/1847_join_copied_both_ways.rs");
+  check_body(PATH, "copied_both_ways", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    for (holder, row, bb, successor, stop) in [
+      ("a5", 7, 3, 4, true), ("b5", 7, 4, 5, false), ("a5", 8, 2, 6, false),
+    ] {
+      let (_, end, path) = slots.iter().find(|(l, e, _)| {
+        let (from, to) = endpoints(e);
+        *l == row && from.real_name() == holder && to.real_name() == "s5"
+      }).expect("mark for each incoming generation");
+      assert!(!path.is_empty());
+      assert_eq!(matches!(end, ExternalEvent::RefDie { .. }), stop);
+      let occurrence = visitor.row_layout.arm_end_occurrences.get(&end.get_id()).expect("MIR edge");
+      assert_eq!((occurrence.at.block.index(), occurrence.successor.unwrap().block.index()), (bb, successor));
+    }
+  });
 }
 
 #[test]

@@ -145,6 +145,9 @@ pub(crate) struct CallRelationship {
     pub enum_holds_reference: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub return_lender: Option<super::EndPlace>,
+    /// The reaching borrow of the operand selected by the callee's return.
+    #[serde(skip)]
+    pub(crate) return_borrow_issue: Option<Location>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub holders: Option<super::CallHolders>,
     pub capture_fates: Vec<BTreeSet<CaptureFate>>,
@@ -346,29 +349,30 @@ pub(super) fn collect<'tcx>(
                 if referent(arg) != referent(result) { return None; }
             }
             let mut at = location;
-            let place = loop {
+            let (issue, place) = loop {
                 let (issue, place) = operand_borrow(body, at, arg)?;
                 if !place.is_indirect() || place.iter_projections().all(|(prefix, elem)|
                     elem != ProjectionElem::Deref || prefix.ty(&body.local_decls, tcx).ty.is_box())
                 {
-                    break place;
+                    break (issue, place);
                 }
                 if place.projection.as_slice() != [ProjectionElem::Deref] { return None; }
                 arg = Place::from(place.local);
                 at = issue;
             };
             let name = super::call_wording::binding_place(body, bindings, place)?;
-            Some(super::EndPlace::new(tcx, place, name))
+            Some((super::EndPlace::new(tcx, place, name), issue))
         };
-        let return_lender = if destination.ty(&body.local_decls, tcx).ty.is_ref() {
+        let returned_borrow = if destination.ty(&body.local_decls, tcx).ty.is_ref() {
             return_sources.as_ref().and_then(|sources| lender(sources, *destination))
         } else {
             None
         };
         for payload in &mut return_payloads {
             payload.lender = project(tcx, body, *destination, &payload.projection)
-                .and_then(|place| lender(&payload.sources, place));
+                .and_then(|place| lender(&payload.sources, place)).map(|(place, _)| place);
         }
+        let (return_lender, return_borrow_issue) = target.and(returned_borrow).unzip();
         facts.calls.push(CallRelationship {
             location,
             row: row(location),
@@ -378,7 +382,8 @@ pub(super) fn collect<'tcx>(
             return_sources: target.and(return_sources),
             return_payloads: if target.is_some() { return_payloads } else { Vec::new() },
             enum_holds_reference: target.and(enum_holds_reference),
-            return_lender: target.and(return_lender),
+            return_lender,
+            return_borrow_issue,
             holders: None,
             capture_fates,
             borrowed_captures,

@@ -43855,15 +43855,21 @@ fn ref_arm_copy_before_scope_end() {
 #[test]
 fn reborrow_copy_in_match_arm_restores_parent_between_ends() {
     let tl = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
-    let ids: Vec<String> = common::svg::rv_elements(&tl).into_iter().map(|e| e.id).collect();
     for line in [17, 31, 45, 68] {
-        let between: Vec<&String> = ids.iter()
-            .filter(|id| id.starts_with(&format!("m@L{line}:branch_line:full_privilege")) && !id.contains("uninit"))
-            .collect();
-        assert!(line == 31 || !between.is_empty(), "m isn't shown writable between _r2's end and its own on line {line}: {ids:?}");
-        assert!(ids.iter().any(|id| id.starts_with(&format!("m@L{line}:dot:static_reacquire"))
-                && !id.contains("mutable_die") && !id.contains("static_die")),
-            "no dot of its own for _r2's end on line {line}: {ids:?}");
+        let child = rv_elements(&tl, &format!("m@L{line}:dot:static_reacquire"));
+        let parent_kind = if line == 31 { "static_die" } else { "mutable_die" };
+        let parent = rv_elements(&tl, &format!("m@L{line}:dot:{parent_kind}"));
+        let ([(_, _, (child_x, _), (child_y, _))], [(_, _, (parent_x, _), (parent_y, _))]) =
+            (child.as_slice(), parent.as_slice()) else {
+                panic!("expected separate child and parent end dots on line {line}: {child:?}, {parent:?}");
+            };
+        assert!(child_x == parent_x && child_y < parent_y, "end dots out of order on line {line}");
+        if line != 31 {
+            let segments = rv_elements(&tl, &format!("m@L{line}:branch_line:full_privilege"));
+            assert!(segments.iter().any(|(id, _, (left, right), (start, end))|
+                !id.contains("uninit") && left <= child_x && child_x <= right && start == child_y && end == parent_y),
+                "m's writable segment must connect the two end dots on line {line}: {segments:?}");
+        }
     }
 }
 
@@ -43984,10 +43990,13 @@ fn forked_reborrow_copy_releases_only_from_the_last_holder_1884() {
         for row in rows {
             check_review_tip(&svg, &format!("r@L{row}:dot:"), &[
                 "r has no further use of this reference on this path.",
-                "The shared borrow continues through _r2.",
-            ], &[]);
+                "_r2 receives a copy of r. The shared borrow ends on this statement.",
+            ], &["The shared borrow continues through _r2."]);
             assert!(rv_elements(&svg, &format!("r>m@L{row}:arrow:static_die")).is_empty());
             assert_eq!(rv_elements(&svg, &format!("_r2>m@L{row}:arrow:static_die")).len(), 1);
+            check_review_tip(&svg, &format!("_r2>m@L{row}:arrow:static_die"), &[
+                "Ending the borrow doesn't move the resource",
+            ], &[]);
         }
     }
 }
@@ -44002,9 +44011,46 @@ fn forked_reborrow_field_copy_keeps_the_loan_until_the_read_1884() {
         "h.r has no further use of this reference on this path.",
         "The shared borrow continues through r.",
     ], &[]);
+    check_review_tip(&svg, "h.r@L46-48:branch_line:full_privilege_uninit", &[
+        "h.r has no further use of this reference on this path",
+    ], &["borrow has ended"]);
     assert!(rv_elements(&svg, "h.r>m@L47:arrow:static_die").is_empty());
     assert_eq!(rv_elements(&svg, "r>m@L47:arrow:static_die").len(), 1);
     assert_eq!(rv_elements(&svg, "h.r>m@L48:arrow:static_die").len(), 1);
+}
+
+#[test]
+fn stored_shared_reference_releases_original_mutable_borrow_1884() {
+    // The return of view has type &String. Until v's last use rustc
+    // enforces the exclusive loan used to create that shared reference.
+    let svg = run_with_local_backend("normal_ends_review_1884").timeline_panel_string();
+    check_review_tip(&svg, "v>s@L9:arrow:", &[
+        "v stores a shared reference. The original mutable borrow of s ends here.",
+    ], &["v's mutable borrow of s"]);
+}
+
+#[test]
+fn copied_generations_stop_after_their_uses_1884() {
+    let svg = run_with_local_backend("rv3_issues/1847_join_copied_both_ways").timeline_panel_string();
+    assert!(rv_elements(&svg, "a5>s5@L7:arrow:static_die").is_empty());
+    assert_eq!(rv_elements(&svg, "a5>s5@L8:arrow:static_die").len(), 1);
+    let stop = check_generation_dot(&svg, "a5", "a5 has no further use of this reference on this path.");
+    let last = check_generation_dot(&svg, "b5", "b5's immutable borrow ends");
+    let reacquire = rv_elements(&svg, "s5@L7:dot:static_reacquire");
+    assert_eq!(reacquire.len(), 1);
+    assert!(stop <= last && reacquire[0].3.0 >= last, "s5 must stay borrowed through the last read");
+}
+
+fn check_generation_dot(svg: &str, holder: &str, end: &str) -> f64 {
+    let dots = rv_elements(svg, &format!("{holder}@L7:dot:"));
+    let (_, tip, _, (stop, _)) = dots.iter().find(|(_, tip, _, _)| tip.contains(end))
+        .unwrap_or_else(|| panic!("{holder} must show its end on this path: {dots:?}"));
+    let last_use = format!("len no longer borrows the resource {holder} points to");
+    assert!(tip.find(&last_use).zip(tip.find(end)).is_some_and(|(use_at, end_at)| use_at < end_at),
+        "{holder} must finish its read before the end: {tip}");
+    assert!(dots.iter().any(|(_, tip, _, (_, y))| *y < *stop && tip.contains("copy")),
+        "{holder}'s copy must precede the read and end: {dots:?}");
+    *stop
 }
 
 /// #1529, #1516: a loan ends before the use of its lender that it can't
