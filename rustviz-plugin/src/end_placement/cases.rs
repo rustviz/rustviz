@@ -70,6 +70,23 @@ pub(super) struct ForkCases {
   pub common_holder: Option<rustc_middle::mir::Local>,
 }
 
+/// A source evaluated for this argument takes the release edge while a
+/// reborrow of the original slot takes a different edge of that decision.
+pub(super) fn joined_argument_bypass(
+  facts: &crate::facts::BodyFacts, argument: &crate::facts::JoinedArgument, source: usize,
+  parent: usize, holder: &crate::facts::EndPlace, end: &Ev,
+) -> bool {
+  let Some(other) = facts.loans.iter().find(|loan| loan.loan == source) else { return false };
+  let tied = |id| argument.reborrows.get(&id).is_some_and(|origin|
+    origin.holder.local == holder.local && origin.holder.projection == holder.projection
+      && origin.parents.contains(&parent));
+  !tied(source) && end.exact_end_places.contains(holder) && other.issuance_path.iter().any(|edge| {
+    edge.switch == end.occurrence.at && end.occurrence.successor == Some(edge.successor.start_location())
+      && facts.loans.iter().filter(|loan| tied(loan.loan)).flat_map(|loan| &loan.issuance_path)
+        .any(|chosen| chosen.switch == edge.switch && chosen.successor != edge.successor)
+  })
+}
+
 impl ExprVisitor<'_, '_> {
   pub(super) fn edge_release_title(
     &self, facts: &crate::facts::BodyFacts, event: &ExternalEvent, ends: &[Boundary<'_>],
@@ -212,14 +229,8 @@ impl ExprVisitor<'_, '_> {
           let mut others = sources.iter().copied().filter(|&id| !tied(id)).peekable();
           // Account for unnamed alternatives too, such as a direct borrow
           // of an owner. Every alternate source needs a proved bypass.
-          let has_bypass = |id| facts.loans.iter().find(|l| l.loan == id).is_some_and(|other| {
-            let selected = facts.loans.iter().filter(|source| tied(source.loan)).flat_map(|source| &source.issuance_path);
-            other.issuance_path.iter().any(|edge| selected.clone().any(|chosen|
-              chosen.switch == edge.switch && chosen.successor != edge.successor)
-              && ends(parent).any(|e| e.fact.occurrence.at == edge.switch
-                && e.fact.occurrence.successor == Some(edge.successor.start_location())
-                && e.fact.exact_end_places.contains(&origin.holder)))
-          });
+          let has_bypass = |id| ends(parent).any(|end|
+            joined_argument_bypass(facts, argument, id, parent, &origin.holder, end.fact));
           if let Some(first) = others.next().filter(|&id| exact && has_bypass(id)) {
             let single = others.peek().is_none();
             if others.all(has_bypass) {

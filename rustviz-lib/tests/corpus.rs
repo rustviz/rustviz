@@ -26152,6 +26152,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Mutable borrow from p1 to pm: Some's signature gives the value it returns the same lifetime as its argument; pm isn't a reference, but its value holds one",
             "Mutable borrow from p2 to pm: Some's signature gives the value it returns the same lifetime as its argument; pm isn't a reference, but its value holds one",
             "Mutable borrow from p1 to r: r is a reference moved out of pm; pm borrows from p1 and p2, so it may point into either, and both stay borrowed while r is in use",
+            "If r holds a mutable borrow affecting p1, that borrow ends here. It no longer restricts access to p1",
+            "If r holds a mutable borrow affecting p2, that borrow ends here. It no longer restricts access to p2",
             "Immutable borrow from f1 to hold.o: Some's signature gives the value it returns the same lifetime as its argument; hold.o isn't a reference, but its value holds one",
             "If hold.o holds a shared borrow affecting f1, that borrow ends here. It no longer restricts access to f1",
         ],
@@ -26165,6 +26167,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "^r's shared borrow of w1 ends. This borrow no longer restricts access to w1",
             "^d.a's shared borrow of s2 ends. This borrow no longer restricts access to s2",
             "hold.o is initialized with a Some value",
+            "If pm holds a mutable borrow affecting",
+            "pm's mutable borrow ends",
         ],
     },
     TooltipExpect {
@@ -26223,15 +26227,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "km holds a value that mutably borrows m2's resource (km isn't a reference itself)",
             "If kr holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "If kr holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
-            // #1464: on the path where `if let` doesn't match, km's borrow
-            // ends there (before: never, and m1 / m2 went State::Invalid).
-            "km's mutable borrow ends",
-            "If km holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
-            "If km holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
+            // The payload moves into r on the matching edge.
+            "If r holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
+            "If r holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
         ],
         must_not_contain: &[
             "=k immutably borrows a resource",
             "=km mutably borrows a resource",
+            "If km holds a mutable borrow affecting",
+            "km's mutable borrow ends",
             "r's mutable borrow ends (what it borrows from isn't shown)",
         ],
     },
@@ -26339,21 +26343,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "cond_holder_moved_1464",
-        // #1464: a holder whose branches borrow on lines of their own,
-        // moved into `if let`: on the path that doesn't match, its borrow
-        // ends there. main never ended it: m1 and m2 reached the
-        // `println!` still lent and went State::Invalid (no text to forbid;
-        // the invariant check pins that).
+        // #1464: each matched payload moves its reference into r. The
+        // fieldless edge leaves both owners usable.
         must_contain: &[
-            "If km holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
-            "If km holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
-            "If kc holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
-            "If kc holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
-            "If ki holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
-            "If ki holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
+            "If r holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
+            "If r holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
+        ],
+        must_not_contain: &[
+            "If km holds a mutable borrow affecting",
+            "If kc holds a mutable borrow affecting",
+            "If ki holds a mutable borrow affecting",
             "km's mutable borrow ends",
         ],
-        must_not_contain: &[],
     },
     TooltipExpect {
         name: "ctor_cond_assign_holder_1470",
@@ -26371,8 +26372,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If q2 holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "If m holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If m holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If mq holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If mq holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "If x holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "If x holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "If h holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If h holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "If h holds a borrow affecting d, that borrow ends here. It no longer restricts access to d",
@@ -26392,6 +26393,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If y.o holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
         ],
         must_not_contain: &[
+            "If mq holds a mutable borrow affecting",
             "u.0 immutably borrows a resource",
             "x.o immutably borrows a resource",
             "r2's shared borrow of a ends",
@@ -27074,18 +27076,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1475: a holder given a reference its branch declared (`let r =
         // &mut s1; Some(r)`, `Some(if .. { let r = &mut s1; r } ..)`, a
         // `match`'s arms) holds r's loan: moved into an `if let` / `match`,
-        // its borrow ends on the path that doesn't match. main never ended
-        // it there: s1 / s2 stayed lent to y1 / y2 at the `println!`
-        // (State::Invalid; `holder_local_ref_borrow_ends` pins the rows).
+        // the matching path moves its payload into x. The fieldless
+        // variant has no payload on its path, so no return comes from
+        // that aggregate there. The owners are usable after the join.
         // y4 (shared) gives s1 / s2 back after x's last use, and y5 keeps
         // them while `y5.take()` may still run (main: x gave them back
         // inside the loop, and y5's borrow ended "immutably").
         must_contain: &[
-            "If y1 holds a mutable borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If y1 holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If y2 holds a mutable borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
-            "If y2 holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "y3's mutable borrow ends",
+            "If x holds a mutable borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
+            "If x holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
             "If y4 holds a shared borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
             "If y4 holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
             "If y5 holds a mutable borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
@@ -27093,6 +27092,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "y5's mutable borrow ends",
         ],
         must_not_contain: &[
+            "If y1 holds a mutable borrow affecting",
+            "If y2 holds a mutable borrow affecting",
+            "y3's mutable borrow ends",
             "y5's immutable borrow ends",
         ],
     },
@@ -43742,18 +43744,15 @@ fn branch_ref_borrow_ends() {
 #[test]
 fn holder_local_ref_borrow_ends() {
     for (snippet, present, absent) in [
-        // y1 / y2 end on the `if let`'s other path (its `}` line, 19 / 31),
-        // where s1 and s2 are free again; main drew them lent to y1 up to
-        // the `println!`. y3's ends in the `None` arm (46), after the move
-        // into x in the `Some` arm (45; main drew both on the `match` line).
+        // y1, y2 and y3 move their payload into x on the matching edge.
+        // A fieldless edge has no payload and draws no return from it.
         // y5 holds them until the `while let` loop is over (87), not just
         // x's first use (86).
         ("cond_holder_local_ref_1475",
-         &["y1@L19:dot:mutable_die", "s1@L19:dot:mutable_reacquire", "s2@L19:dot:mutable_reacquire",
-           "y2@L31:dot:mutable_die", "s1@L31:dot:mutable_reacquire", "s2@L31:dot:mutable_reacquire",
-           "y3@L45:dot:move", "y3@L46:dot:mutable_die",
+         &["y1>x@L17:arrow:move", "y2>x@L29:arrow:move", "y3@L45:dot:move",
            "y5@L87:dot:mutable_die", "s1@L87:dot:mutable_reacquire"][..],
          &["s1@L19-20:line:revoked_privilege", "s2@L19-20:line:revoked_privilege",
+           "y1@L19:dot:mutable_die", "y2@L31:dot:mutable_die", "y3@L46:dot:mutable_die",
            "y3@L44:dot:branch+mutable_die", "s1@L86:dot:mutable_reacquire"][..]),
         // v's old loan of b ends at its last use (12); the first branch's
         // value borrows a (15); r has nothing after its scope end.
@@ -48355,6 +48354,20 @@ fn joined_call_groups_exits_that_reborrow_the_same_generation_1884() {
             "The borrow has already ended, if the loop ended with break rb",
             "Ending the borrow doesn't move the resource"],
         &["The borrow has already ended, if the loop ended with break ra"]);
+    // Both ra exits bypass rb's loan. The outer else uses both references
+    // independently, so its returns must stay on their own leg.
+    check_review_tip(&svg, "rb>b@L55:arrow:mutable_die",
+        &["ends when take returns, if the loop ended with break rb",
+            "This borrow has already ended on paths that pass a different reference",
+            "Ending the borrow doesn't move the resource"],
+        &["The borrow has already ended, if the loop ended with break rb"]);
+    for (holder, lender) in [("ra", "a"), ("rb", "b")] {
+        check_review_tip(&svg, &format!("{holder}>{lender}@L57:arrow:mutable_die"),
+            &["This borrow no longer restricts access", "Ending the borrow doesn't move the resource"],
+            &["break ra", "break rb", "has already ended"]);
+        check_review_tip(&svg, &format!("{holder}@L58:dot:branch_join"),
+            &["borrow ended in each branch above"], &[]);
+    }
 }
 
 #[test]
@@ -48389,6 +48402,27 @@ fn joined_payload_releases_keep_separate_transfer_histories_1884() {
         && edge[1]["store"]["at"] == serde_json::json!([2, 1])
         && edge[0]["projection"] == serde_json::json!([{"field": 0}]) && edge[1]["projection"] == edge[0]["projection"]),
         "{graph:?}");
+}
+
+#[test]
+fn joined_payload_release_stays_on_the_matching_leg_1884() {
+    let svg = run_with_local_backend("cond_holder_local_ref_1475").timeline_panel_string();
+    // MIR moves the Some field into x. On the fieldless edge there is
+    // no reference to return, and rustc permits writes to both owners.
+    for (holder, used_at, joined_at, skipped_arm) in [
+        ("y1", 18, 19, "else"), ("y2", 30, 31, "else"), ("y3", 45, 47, "None"),
+    ] {
+        for lender in ["s1", "s2"] {
+            let end = format!("x>{lender}@L{used_at}:arrow:mutable_die");
+            check_review_tip(&svg, &end,
+                &["If x holds a mutable borrow", &format!("It no longer restricts access to {lender}")], &[]);
+            assert!(rv_elements(&svg, &format!("{holder}>{lender}@")).iter()
+                .all(|(id, ..)| !id.contains(":arrow:mutable_die")));
+            let connector = format!("This segment leads from the {skipped_arm} branch to where the branches join");
+            check_review_tip(&svg, &format!("{lender}@L{joined_at}:branch_line:full_privilege_gray"),
+                &[&connector, &format!("{lender} is the owner of the resource")], &[]);
+        }
+    }
 }
 
 #[test]

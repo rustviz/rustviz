@@ -46,6 +46,28 @@ fn moved_release<'e, 'tcx>(
     .then_some((&source.place, holder))
 }
 
+/// A pattern can move one field out of an aggregate whose payload has
+/// several reaching definitions. Each loan keeps its own definition edge
+/// into the binding, although the binding has only one MIR assignment.
+fn moves_payload<'tcx>(
+  tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>,
+  end: &Ev, aggregate: &EndPlace,
+) -> bool {
+  let [holder] = end.end_places.as_slice() else { return false };
+  end.holder_transfers.iter().any(|[source, dest]| {
+    if source.place.local.index() != aggregate.local || dest.place.local.index() != holder.local
+      || dest.place.projection != holder.projection
+      || !source.place.projection.strip_prefix(aggregate.projection.as_slice()).is_some_and(|p| !p.is_empty()) {
+      return false;
+    }
+    let Some(store) = dest.store else { return false };
+    let Some(stmt) = body[store.at.block].statements.get(store.at.statement_index) else { return false };
+    let StatementKind::Assign(pair) = &stmt.kind else { return false };
+    matches!(pair.1, Rvalue::Use(Operand::Move(place)) if
+      source.place == crate::facts::TransientPlace::new(tcx, place) && holder.matches(tcx, pair.0))
+  })
+}
+
 /// A write through this reference can finish the loan after the old value
 /// has been dropped and the new value installed.
 fn write_through(body: &rustc_middle::mir::Body<'_>, at: Location, holder: Local) -> bool {
@@ -1090,6 +1112,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             .then_some(edge)
         }).collect();
       let mut sites = BTreeMap::<(Site, bool), &Ev>::new();
+      let mut argument_bypasses = Vec::new();
       let mut entry_alternatives = BTreeMap::<Site, Vec<&Ev>>::new();
       let mut exit_sites = BTreeMap::new();
       let mut fieldless_edges = Vec::new();
@@ -1202,6 +1225,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             && matches!(bb.terminator().kind, TerminatorKind::SwitchInt { .. })
           {
             // The selected successor belongs to a decision with no leg in this drawing.
+            if !hold && !joined_returns.is_empty() && e.drop_route == DropRoute::Normal {
+              argument_bypasses.push((s.path, e));
+            }
             continue;
           }
           if entry && e.drop_route == DropRoute::Normal {
@@ -1287,12 +1313,26 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // end place of its own, even when the nested pattern is understood.
       let sibling_calls = match fieldless_edges.as_slice() {
         &[(branch, arm, edge)] if !vacant_lenders.is_empty() || edge.caller_slot.is_some() => {
-          let other_lender = events().any(|other| {
-            matches!(other.fact, Fact::BorrowEnd { loan: n, .. } if n != loan)
-              && other.occurrence == edge.occurrence
-              && other.end_places.iter().any(&belongs)
-          });
-          if other_lender { None } else {
+          let mut alternatives = events().filter_map(|other| {
+            let Fact::BorrowEnd { loan: n, .. } = other.fact else { return None };
+            (n != loan && other.occurrence == edge.occurrence && other.end_places.iter().any(&belongs))
+              .then_some(n)
+          }).peekable();
+          let other_lender = alternatives.peek().is_some();
+          // The empty variant carries none of the joined definitions.
+          // Check the payload move and ending slot for every generation
+          // before placing releases for any of them.
+          let moved_payload = other_lender && !vacant_lenders.is_empty()
+            && edge.fieldless_operand.as_ref().is_some_and(|operand| {
+              std::iter::once(loan).chain(alternatives).all(|generation| {
+                let mut releases = self.reference_effects.ends(generation)
+                  .filter(|end| end.release && end.fact.drop_route == DropRoute::Normal
+                    && end.fact.occurrence != edge.occurrence).peekable();
+                releases.peek().is_some() && releases.all(|end|
+                  call_return(body, end.fact) && moves_payload(self.tcx, body, end.fact, operand))
+              })
+            });
+          if other_lender && !moved_payload { None } else {
             self.fieldless_sibling_returns(facts, &switches, &slots, &represented, loan, to, (branch, arm), edge)
           }
         }
@@ -1341,7 +1381,30 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let covers_releases = || events()
         .filter(|e| e.drop_route == crate::facts::DropRoute::Normal && matches!(e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
         .all(|e| sites.values().any(|end| end.occurrence == e.occurrence));
-      let joined_call_fork = !joined_returns.is_empty() && covers_releases()
+      // A decision inside a call operand may have no drawn leg. Count
+      // its release only if the argument histories account for it at the
+      // call, on the same enclosing leg as the placed return.
+      let covered_bypass = |end: &Ev| {
+        let Some((path, bypass)) = argument_bypasses.iter().find(|(_, e)| e.occurrence == end.occurrence)
+        else { return false };
+        let Some(successor) = bypass.occurrence.successor else { return false };
+        sites.iter().any(|((site, hold), returned)| {
+          let edge = returned.occurrence;
+          !hold && site.path == *path && joined_returns.contains(&edge)
+            && facts.joined_arguments.range((edge.at, 0)..=(edge.at, usize::MAX)).any(|(_, argument)| {
+              argument.reborrows.iter().any(|(&child, origin)| {
+                origin.definite_parent == Some(loan) && belongs(&origin.holder)
+                  && self.reference_effects.ends(child).any(|end| end.release && end.fact.occurrence == edge)
+                  && argument.loans.iter().any(|&source|
+                    super::cases::joined_argument_bypass(facts, argument, source, loan, &origin.holder, bypass))
+              })
+            })
+            && crate::facts::all_normal_paths_reach(body, successor.block, edge.at.block)
+        })
+      };
+      let joined_call_fork = !joined_returns.is_empty()
+        && events().filter(|e| e.drop_route == DropRoute::Normal && matches!(e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
+          .all(|end| sites.values().any(|placed| placed.occurrence == end.occurrence) || covered_bypass(end))
         && sites.len() > 1 && sites.keys().all(|(site, hold)| !hold && !site.path.is_empty())
         && sites.iter().any(|((site, _), end)| {
           joined_returns.contains(&end.occurrence) && sites.keys().any(|(other, _)| {
