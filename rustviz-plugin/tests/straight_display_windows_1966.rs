@@ -67,6 +67,22 @@ fn projected_copy_windows() {
     see(h.r);
 }
 
+fn projected_copy_arm_windows(take_arm: bool) {
+    let value = String::new();
+    let first = Holder { r: &value };
+    if take_arm {
+        let copy = Holder { r: first.r };
+        see(copy.r);
+    }
+}
+
+fn projected_aggregate_move_windows() {
+    let value = String::new();
+    let first = Holder { r: &value };
+    let second = first;
+    see(second.r);
+}
+
 fn pair() -> (String, String) {
     (String::from("taken"), String::from("remaining"))
 }

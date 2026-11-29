@@ -80,6 +80,15 @@ pub(crate) struct DirectLoanBoundary {
     pub(crate) point: SegmentPoint,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DirectReferenceEnd {
+    pub(crate) local: Local,
+    pub(crate) store: Location,
+    /// Normal storage boundary proved to follow this release, when its
+    /// scope mark was emitted first.
+    pub(crate) before_scope: Option<Location>,
+}
+
 struct TemporaryWindow<'a> {
     created: Location,
     drop: Location,
@@ -1993,9 +2002,22 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A displayed transfer may move a projection or read through a
     /// reference. Only a whole-slot move ends this slot's window.
-    fn direct_move(&self, event: &E) -> Option<(Local, SegmentPoint)> {
+    fn direct_move(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
         let E::Move { from: ResourceTy::Value(rap), to, .. } = event else { return None };
-        if rap.is_member() { return None; }
+        if rap.is_member() {
+            // The receiving field's installed loan gives the aggregate
+            // store. The RHS operand must move the same field with its
+            // enclosing value, at that very store.
+            let source = self.reference_slot(rap)?;
+            let target = self.reference_slot(to.extract_rap()?)?;
+            let point @ SegmentPoint::After(at) = receipt? else { return None };
+            let statement = self.body[at.block].statements.get(at.statement_index)?;
+            let StatementKind::Assign(write) = &statement.kind else { return None };
+            let Rvalue::Use(rustc_middle::mir::Operand::Move(operand)) = write.1 else { return None };
+            return (operand.as_local() == Some(source.local) && write.0.as_local() == Some(target.local)
+                && !source.projection.is_empty() && source.projection == target.projection)
+                .then_some((source.local, point));
+        }
         if let Some(local) = rap.owner_local().filter(|_| rap.is_temporary()) {
             let transfer = self.direct_temporary_storage(local)?.partial_move?;
             let target = to.extract_rap()?.scope_local()?;
@@ -2042,7 +2064,8 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A single MIR release or holder end for this particular reference
     /// slot, paired with the definition that supplied that loan.
-    fn direct_reference_end(&self, event: &E, continuing_release: Option<crate::facts::repoints::Boundary<'_>>) -> Option<(Local, Location)> {
+    fn direct_reference_end(&self, event: &E, continuing_release: Option<crate::facts::repoints::Boundary<'_>>,
+        scope: Option<Location>) -> Option<DirectReferenceEnd> {
         let (E::StaticDie { from: ResourceTy::Value(rap), .. }
             | E::MutableDie { from: ResourceTy::Value(rap), .. }
             | E::RefDie { from: ResourceTy::Value(rap), .. }) = event else { return None };
@@ -2083,7 +2106,11 @@ impl<'tcx> Order<'_, 'tcx> {
                 Some((store.occurrence, end.fact.occurrence))
             });
         let (store, end) = generations.next()?;
-        generations.all(|other| other == (store, end)).then_some((slot.local, store.at))
+        generations.all(|other| other == (store, end)).then(|| DirectReferenceEnd {
+            local: slot.local,
+            store: store.at,
+            before_scope: scope.filter(|&scope| crate::facts::repoints::occurrence_precedes(self.body, end, scope)),
+        })
     }
 
     /// The input to an end that names a projected reference slot. Require
@@ -2297,10 +2324,24 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(end) = self.direct_temporary_end(event) {
                     layout.direct_temporary_ends.insert(event.get_id(), end);
                 }
-                if let Some(transfer) = self.direct_move(event) {
+                if let Some(transfer) = self.direct_move(event, receipt) {
                     layout.direct_moves.insert(event.get_id(), transfer);
                 }
-                if let Some(end) = self.direct_reference_end(event, continuing_release) {
+                let preceding_scope = match event {
+                    E::StaticDie { from: ResourceTy::Value(holder), .. }
+                    | E::MutableDie { from: ResourceTy::Value(holder), .. }
+                    | E::RefDie { from: ResourceTy::Value(holder), .. } if holder.is_member() => {
+                        let mut scopes = events[..i].iter().filter_map(|(_, previous)| match previous {
+                            E::GoOutOfScope { ro, id, early: None, exit_site: None, .. } if ro == holder => {
+                                layout.scope_ends.get(id)?.normal_occurrence
+                            }
+                            _ => None,
+                        });
+                        scopes.next().filter(|_| scopes.next().is_none())
+                    }
+                    _ => None,
+                };
+                if let Some(end) = self.direct_reference_end(event, continuing_release, preceding_scope) {
                     layout.direct_reference_ends.insert(event.get_id(), end);
                 }
                 if let Some(call) = self.transient_member_borrow(event) {
@@ -2740,7 +2781,7 @@ pub struct RowLayout {
     pub(crate) lender_only_field_releases: BTreeSet<usize>,
     pub(crate) direct_receipts: BTreeMap<usize, SegmentPoint>,
     pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
-    pub(crate) direct_reference_ends: BTreeMap<usize, (Local, Location)>,
+    pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
     pub(crate) direct_loan_boundaries: BTreeMap<usize, DirectLoanBoundary>,
     pub(crate) direct_temporary_ends: BTreeMap<usize, DirectTemporaryEnd>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,

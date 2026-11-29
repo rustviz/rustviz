@@ -5009,6 +5009,10 @@ impl VisualizationData {
         let end = match drops.next() {
             Some(i) if drops.next().is_none() => i,
             Some(_) => return None,
+            // A projected reference declared on a branch can have its
+            // release emitted after the branch's scope mark.
+            None if rap.is_member() => timeline.history.iter().rposition(|(_, event)|
+                matches!(event, Event::RefGoOutOfScope { .. }))?,
             None => timeline.history.len().checked_sub(1)?,
         };
         let (scope_row, scope_end) = &timeline.history[end];
@@ -5054,7 +5058,10 @@ impl VisualizationData {
         let mut loan = None;
         let mut released = None;
         for (i, (row, event)) in timeline.history.iter().enumerate().filter(|(i, _)| *i != end) {
-            if from > *row || row > scope_row || self.row_layout.unreachable_events.contains(&event.get_id()) {
+            let late_release = rap.is_member() && i > end;
+            if from > *row || row > scope_row || self.row_layout.unreachable_events.contains(&event.get_id())
+                || late_release && !matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
+            {
                 return None;
             }
             let next = match event {
@@ -5083,8 +5090,13 @@ impl VisualizationData {
                     && self.row_layout.direct_moves.get(id).is_some_and(|&(source, _)| source == local) => continue,
                 Event::StaticDie { id, .. } | Event::MutableDie { id, .. } if rap.is_ref() && loan.is_none() => {
                     let (point, start) = definition?;
-                    let &(holder, store) = self.row_layout.direct_reference_ends.get(id)?;
-                    if holder != local || point != SegmentPoint::After(store) || start >= *row { return None; }
+                    let boundary = self.row_layout.direct_reference_ends.get(id)?;
+                    if boundary.local != local || point != SegmentPoint::After(boundary.store) || start >= *row
+                        || late_release && (row >= scope_row || boundary.before_scope.is_none()
+                            || boundary.before_scope != scope?.normal_occurrence)
+                    {
+                        return None;
+                    }
                     definition = None;
                     State::OutOfScope
                 }

@@ -247,8 +247,9 @@ fn straight_display_reference_end_names_the_definition() {
             ExternalEvent::StaticDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(local) => Some(id),
             _ => None,
         }).unwrap();
-        let &(holder, at) = v.row_layout.direct_reference_ends.get(end).expect("the release identifies its generation");
-        assert_eq!(holder, local);
+        let boundary = v.row_layout.direct_reference_ends.get(end).expect("the release identifies its generation");
+        assert_eq!(boundary.local, local);
+        let at = boundary.store;
         assert_eq!(v.row_layout.direct_receipts[receipt], SegmentPoint::After(at));
         assert!(matches!(&v.mir_body[at.block].statements[at.statement_index].kind,
             rustc_middle::mir::StatementKind::Assign(write)
@@ -401,13 +402,47 @@ fn straight_display_links_the_copied_reference_field() {
     with_display_windows("projected_copy_windows", "h.r", check_shared_window);
 }
 
+#[test]
+fn straight_display_links_a_projected_copy_on_one_arm() {
+    use crate::svg_generator::data::Event;
+    with_display_windows("projected_copy_arm_windows", "copy.r", |windows, history| {
+        check_reference_window(windows, history, |event| matches!(event, Event::Copy { .. }));
+    });
+}
+
+#[test]
+fn straight_display_links_both_reference_fields_across_an_aggregate_move() {
+    use crate::svg_generator::data::{Event, LineState, State};
+
+    with_display_windows("projected_aggregate_move_windows", "first.r", |windows, history| {
+        let received = history.iter().find_map(|(row, event)| matches!(event, Event::StaticBorrow { .. }).then_some(row)).unwrap();
+        let transferred = history.iter().find_map(|(row, event)| matches!(event, Event::Move { .. }).then_some(row)).unwrap();
+        assert!(matches!(windows, [(_, _, State::OutOfScope),
+            (start, end, State::PartialPrivilege { s: LineState::Full }),
+            (after_move, _, State::ResourceMoved { .. }),
+            (_, _, State::OutOfScope)] if start == received && end == transferred && after_move == transferred && start < end));
+    });
+    with_display_windows("projected_aggregate_move_windows", "second.r", |windows, history| {
+        check_reference_window(windows, history, |event| matches!(event, Event::Acquire { .. }));
+    });
+}
+
 fn check_shared_window(
     windows: &[(usize, usize, crate::svg_generator::data::State)],
     history: &[(usize, crate::svg_generator::data::Event)],
 ) {
+    use crate::svg_generator::data::Event;
+    check_reference_window(windows, history, |event| matches!(event, Event::StaticBorrow { .. }));
+}
+
+fn check_reference_window(
+    windows: &[(usize, usize, crate::svg_generator::data::State)],
+    history: &[(usize, crate::svg_generator::data::Event)],
+    receives: impl Fn(&crate::svg_generator::data::Event) -> bool,
+) {
     use crate::svg_generator::data::{Event, LineState, State};
 
-    let received = history.iter().find_map(|(row, event)| matches!(event, Event::StaticBorrow { .. }).then_some(row)).unwrap();
+    let received = history.iter().find_map(|(row, event)| receives(event).then_some(row)).unwrap();
     let ended = history.iter().find_map(|(row, event)| matches!(event, Event::StaticDie { .. }).then_some(row)).unwrap();
     assert!(matches!(windows, [(_, _, State::OutOfScope),
         (start, end, State::PartialPrivilege { s: LineState::Full }),
