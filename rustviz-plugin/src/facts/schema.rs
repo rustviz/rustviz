@@ -1451,6 +1451,12 @@ pub(crate) struct ScopeEnd {
 }
 
 impl ScopeEnd {
+    /// Sharing cleanup is insufficient to place an end on a particular
+    /// break or return. All incoming edges must name the same exit site.
+    pub(crate) fn at_inline_exit(ends: &[&Self]) -> Option<Self> {
+        Self::across(ends).filter(|end| end.site.is_some())
+    }
+
     /// A collapsed column can summarize several incoming edges of one
     /// destructor. Keep only the properties shared by those occurrences.
     pub(crate) fn across(ends: &[&Self]) -> Option<Self> {
@@ -1739,8 +1745,49 @@ impl Ev {
 
 #[cfg(test)]
 mod tests {
-    use super::{DropRoute, Ev, Fact};
+    use super::{DropRoute, Ev, Fact, ScopeDrop, ScopeEnd};
     use rustc_middle::mir::{BasicBlock, Location};
+    use rustc_span::{create_default_session_globals_then, BytePos, DUMMY_SP};
+
+    #[test]
+    fn shared_cleanup_cannot_choose_one_inline_exit() {
+        create_default_session_globals_then(|| {
+            let first = ScopeEnd {
+                optional_unwind: false,
+                legs: vec![],
+                array: None,
+                partial: None,
+                span: DUMMY_SP.with_lo(BytePos(100)).with_hi(BytePos(101)),
+                boundary: 19,
+                has_value: true,
+                payload_moved: false,
+                payload_maybe: false,
+                box_contents_need_drop: None,
+                box_has_allocation: false,
+                row: 15,
+                site: Some(DUMMY_SP.with_lo(BytePos(60)).with_hi(BytePos(68))),
+                effect: ScopeDrop::Whole,
+                flag: false,
+                empty_after_refinement: false,
+                flag_on_some_paths: false,
+                field_order: vec![],
+                moved: false,
+                unassigned: false,
+            };
+            let second = ScopeEnd {
+                row: 18,
+                site: Some(DUMMY_SP.with_lo(BytePos(80)).with_hi(BytePos(88))),
+                ..first.clone()
+            };
+            // Distinct returns have the same cleanup span and drop effect.
+            let both = [&first, &second];
+            assert_eq!(ScopeEnd::across(&both).unwrap().effect, ScopeDrop::Whole);
+            assert!(ScopeEnd::at_inline_exit(&both).is_none());
+            // If a branch already draws the first return, the last exit's
+            // actual row is unambiguous.
+            assert_eq!(ScopeEnd::at_inline_exit(&[&second]).unwrap().row, second.row);
+        });
+    }
 
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {

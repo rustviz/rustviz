@@ -8867,10 +8867,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }).collect();
     for call in &mut call_relationships.calls {
         call.holders = call_holders.remove(&call.location);
-        if !capture_loans.is_empty() {
-            if let TerminatorKind::Call { target: Some(target), .. } = body[call.location.block].terminator().kind {
-                inscope.seek_before_primary_effect(Location { block: target, statement_index: 0 });
-                call.retained_captures.extend(inscope.get().iter().filter_map(|id| capture_loans.get(&id)));
+        if let TerminatorKind::Call { target: Some(target), .. } = body[call.location.block].terminator().kind {
+            inscope.seek_before_primary_effect(target.start_location());
+            call.retained_captures.extend(inscope.get().iter().filter_map(|id| capture_loans.get(&id)));
+            if call.can_return && runs.contains(&call.location.block) {
+                let mut live: BTreeSet<_> = inscope.get().iter().map(|id| id.index()).collect();
+                // At a shared target, exclude loans contributed only by
+                // another incoming edge.
+                inscope.seek_after_primary_effect(call.location);
+                live.retain(|&id| inscope.get().contains(BorrowIndex::from_usize(id)));
+                call.return_loans = Some(live);
             }
         }
     }

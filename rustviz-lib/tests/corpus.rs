@@ -29575,6 +29575,154 @@ fn issue_1972_last_use_preserves_binding_and_permission_clauses() {
 }
 
 #[test]
+fn progen_7703_loop_fields_end_on_both_iteration_exits() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_loop_field_scope").timeline_panel_string();
+    // ElaborateDrops gives continue an unconditional drop. The break
+    // tests a drop flag that drop(p) clears when it takes the whole pair.
+    for place in ["p", "p.a", "p.b"] {
+        let continued = tooltip_of_id(&svg, &format!("{place}@L11:dot:owner_go_out_of_scope"))
+            .expect("scope end on continue");
+        assert!(continued.contains("Its resource is dropped."), "{continued}");
+        assert!(!continued.contains("drop flag"), "{continued}");
+        let broken = rv_elements(&svg, &format!("{place}@L15:dot:"));
+        assert!(broken.iter().any(|(id, tip, ..)| id.contains("owner_go_out_of_scope")
+            && tip.contains(&format!("{place} goes out of scope"))
+            && tip.contains("is dropped here only if")
+            && tip.contains("runtime drop flag")), "{broken:?}");
+    }
+    let explicit = tooltip_of_id(&svg, "p@L13:dot:").expect("move into drop");
+    assert!(explicit.contains("drop"), "{explicit}");
+    assert!(!explicit.contains("runtime drop flag"), "{explicit}");
+}
+
+#[test]
+fn progen_7703_field_loan_releases_on_the_store_and_bypass() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_loan_end").timeline_panel_string();
+    // rustc rejects mutable access to s2 before the decision and before
+    // the store. It permits it after the store and on the bypass.
+    assert!(tooltip_of_id(&svg, "h.r@L32:dot:static_die").is_none());
+    for row in [40, 44] {
+        let release = tooltip_of_id(&svg, &format!("s2@L{row}:dot:static_reacquire"))
+            .expect("lender's release on this arm");
+        assert!(release.contains("The shared borrow of s2 ends. This borrow no longer restricts access to s2."), "{release}");
+    }
+    // The two calls on the bypass borrow s2 only for the duration of
+    // their own calls. The former field loan has already ended.
+    for (row, passed) in [(40, "s2 is passed to len by shared reference"),
+        (41, "println! borrows s2 for formatting through an implicit shared reference")] {
+        let call = tooltip_of_id(&svg, &format!("s2@L{row}:dot:")).expect("call on the bypass");
+        let (_, returned) = call.split_once(passed).expect(&call);
+        assert!(returned.contains("s2's resource is no longer immutably borrowed"), "{call}");
+        assert!(!returned.contains("still immutably borrowed by h.r"), "{call}");
+    }
+}
+
+#[test]
+fn progen_7703_shared_segment_preserves_ownership() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_loan_end").timeline_panel_string();
+    // MIR initializes s2, then borrows it for holder without moving it.
+    // A mutable borrow immediately afterwards is rejected with E0502.
+    let incoming = rv_elements(&svg, "s2@L32");
+    assert!(incoming.iter().any(|(id, tip, ..)| id.contains(":line:partial_privilege")
+        && tip.contains("s2 is the owner of the resource")
+        && tip.contains("s2 stays borrowed while h is in use")
+        && !tip.contains("s2's resource is no longer immutably borrowed")), "{incoming:?}");
+}
+
+#[test]
+fn progen_7703_field_replacement_preserves_branch_geometry() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_loan_join").timeline_panel_string();
+    // The store is in one successor of the decision. Both successors
+    // reach the join with the field still in scope.
+    assert!(tooltip_of_id(&svg, "h.r@L43:dot:branch_join").is_some());
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let violations = common::geometry::check(&common::geometry::parse(&doc));
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[test]
+fn progen_7703_store_path_preserves_the_holder_lifetime() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_loan_join").timeline_panel_string();
+    // A mutable borrow before the store in this arm is E0502.
+    check_review_tip(&svg, "s2@L40-41:branch_line:partial_privilege", &[
+        "s2 stays borrowed while h is in use",
+    ], &["still immutably borrowed by h.r"]);
+    check_review_tip(&svg, "s2@L33:dot:", &[
+        "Another borrow of s2 is still live, so access to it is still restricted.",
+    ], &["still immutably borrowed by h.r", "The borrow checker still restricts access to s2."]);
+}
+
+#[test]
+fn progen_7703_opaque_call_result_keeps_the_borrowck_restriction() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_call_return").timeline_panel_string();
+    // holder returns &STATIC at runtime. Rustc nevertheless rejects a
+    // write here since the signature ties h's lifetime to s2.
+    check_review_tip(&svg, "s2@L29:dot:", &[
+        "s2 is passed to holder by shared reference",
+        "The borrow checker keeps s2 shared while h is in use.",
+        "s2 is read-only while the borrow is live.",
+    ], &["immutably borrowed by h.r"]);
+    check_review_tip(&svg, "s2>h.r@L29:arrow:static_borrow", &[
+        "The borrow checker tracks a shared borrow of s2 through h.r",
+        "holder's signature gives the struct it returns the same lifetime as its argument",
+    ], &["Immutable borrow from s2 to h.r"]);
+    check_review_tip(&svg, "s2@L29-", &[
+        "s2 is the owner of the resource",
+        "The borrow checker treats s2's resource as shared here",
+    ], &["s2's resource is being shared by one or more variables"]);
+}
+
+#[test]
+fn progen_7703_opaque_field_does_not_name_a_runtime_borrower() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_call_return").timeline_panel_string();
+    check_review_tip(&svg, "s2@L30:dot:", &[
+        "s2 is passed to len by shared reference",
+        "Another borrow of s2 is still live, so access to it is still restricted.",
+    ], &["immutably borrowed by h.r", "s2's resource is no longer immutably borrowed", "The borrow checker still restricts access to s2."]);
+}
+
+#[test]
+fn progen_7703_later_argument_can_end_the_earlier_field_loan() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_field_call_return").timeline_panel_string();
+    // Rustc accepts clear immediately after observe returns. The second
+    // operand overwrites the slot before the call can execute.
+    let tip = tooltip_of_id(&svg, "s2@L36:dot:").expect("observe call dot");
+    let (_, returned) = tip.split_once("s2 is passed to observe by shared reference").expect(&tip);
+    let (_, returned) = returned.split_once("observe may read it").expect(&tip);
+    assert!(returned.trim_start_matches([' ', '•'])
+        .starts_with("s2's resource is no longer immutably borrowed"), "{tip}");
+    assert!(!returned.contains("still immutably borrowed by h.r")
+        && !returned.contains("Another borrow of s2 is still live, so access to it is still restricted."), "{tip}");
+}
+
+#[test]
+fn progen_7703_nested_bypass_preserves_reference_and_call_clauses() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_nested_bypass").timeline_panel_string();
+    // On the bypass rustc accepts &mut s2 before both calls. h.r still
+    // contains a shared reference, including at the arm's merge.
+    for (row, passed) in [(57, "len may read it"),
+        (65, "println! borrows s2 for formatting through an implicit shared reference")] {
+        let tip = tooltip_of_id(&svg, &format!("s2@L{row}:dot:")).expect("bypass call dot");
+        let (_, returned) = tip.split_once(passed).expect(&tip);
+        assert!(returned.contains("s2's resource is no longer immutably borrowed"), "{tip}");
+        assert!(!returned.contains("still immutably borrowed by h.r")
+            && !returned.contains("Another borrow of s2 is still live, so access to it is still restricted."), "{tip}");
+    }
+    check_review_tip(&svg, "s2@L52:dot:", &[
+        "println! borrows s2 for formatting through an implicit shared reference",
+        "Another borrow of s2 is still live, so access to it is still restricted.",
+    ], &["still immutably borrowed by h.r", "s2's resource is no longer immutably borrowed"]);
+}
+
+#[test]
+fn progen_7703_reference_storage_survives_the_bypass_join() {
+    let svg = run_with_local_backend("edition2024/rv3_1974_nested_bypass").timeline_panel_string();
+    check_review_tip(&svg, "h.r@L73:branch_line:partial_privilege_gray", &[
+        "h.r holds an immutable reference, which allows reading its referent while in use.",
+    ], &["h.r's borrow has ended on this path"]);
+}
+
+#[test]
 fn unreachable_closure_preserves_enclosing_facts_1935() {
     let rv = run_with_local_backend("unreachable_closure_1935");
     let facts = rv.facts().expect("MIR facts");
