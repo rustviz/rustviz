@@ -30,6 +30,19 @@ pub struct CrateFacts {
     pub errors: Vec<String>,
 }
 
+pub(crate) struct JoinedArgument {
+    pub loans: BTreeSet<usize>,
+    /// The named slot that supplied each reborrow and the reference
+    /// generations that can reach it on that argument's history.
+    pub reborrows: BTreeMap<usize, JoinedReborrow>,
+}
+
+pub(crate) struct JoinedReborrow {
+    pub holder: EndPlace,
+    pub parents: BTreeSet<usize>,
+    pub definite_parent: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extraction {
     pub inner: String,
@@ -271,13 +284,22 @@ pub struct BodyFacts {
     /// Complete sources of a joined reference operand, keyed by its MIR call
     /// and argument index. Missing entries include opaque or unknown sources.
     #[serde(skip)]
-    pub(crate) joined_argument_loans: BTreeMap<(Location, usize), BTreeSet<usize>>,
-    /// The one loan that supplied the whole reference at reborrow issuance.
+    pub(crate) joined_arguments: BTreeMap<(Location, usize), JoinedArgument>,
+    /// Projected reference values which keep a parent loan live through a
+    /// reborrow, even when the parent is only one of several reaching values.
     #[serde(skip)]
-    pub(crate) exact_reborrow_parents: BTreeMap<usize, usize>,
+    pub(crate) retained_field_ends: BTreeMap<(usize, Occurrence), BTreeSet<EndPlace>>,
+    /// Releases through a slot whose reaching call result carries the
+    /// restriction in borrowck, with no established runtime lender.
+    #[serde(skip)]
+    pub(crate) call_result_ends: BTreeMap<(usize, Occurrence), BTreeSet<EndPlace>>,
     /// Normal loan ends that leave the initialized lender unrestricted.
     #[serde(skip)]
     pub(crate) usable_after_release: BTreeSet<(usize, Occurrence)>,
+    /// Other shared references proven to keep the same owned place
+    /// restricted at this release. Missing keys have no complete proof.
+    #[serde(skip)]
+    pub(crate) shared_after_release: BTreeMap<(usize, Occurrence), Vec<EndPlace>>,
     /// Owned non-Copy, non-reference fields in the binding's closure type.
     #[serde(skip)]
     pub(crate) closure_captures: BTreeMap<String, ClosureCaptures>,
@@ -330,6 +352,10 @@ pub struct BodyFacts {
     /// A whole-pointee reborrow's one proven reference origin at issuance.
     #[serde(skip)]
     pub(crate) definite_reborrow_sources: BTreeMap<usize, usize>,
+    /// The definite reference value used for a reborrow, including when
+    /// the child borrows a projection of the original referent.
+    #[serde(skip)]
+    pub(crate) reborrow_parents: BTreeMap<usize, usize>,
     #[serde(skip)]
     pub evaluated_spans: Vec<rustc_span::Span>,
     /// Mutable reborrows of a whole referent at the operand's MIR source span.
@@ -1775,6 +1801,17 @@ pub struct HolderStep {
     pub assigned_at: Option<(usize, usize)>,
 }
 
+/// A definition of a reference slot. The projection identifies the field
+/// even when several fields share a region or a displayed column.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HolderDefinition {
+    #[serde(flatten)]
+    pub place: TransientPlace,
+    /// Missing for a reference supplied by the caller.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub store: Option<Occurrence>,
+}
+
 /// A fact with its position on the row.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct Ev {
@@ -1836,6 +1873,10 @@ pub struct Ev {
     /// Locals are MIR local indices in this body. A path may stop at a merge.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub transfer_paths: Vec<Vec<HolderStep>>,
+    /// Reaching definition edges for this event's loan. Separate incoming
+    /// generations are traced even when the last definition is shared.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub holder_transfers: BTreeSet<[HolderDefinition; 2]>,
     /// Source column (1-based) where the MIR location's span starts.
     pub col: usize,
     /// The innermost arm of this event's row. For an early-exit drop,
@@ -1911,7 +1952,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
-            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
+            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], holder_transfers: Default::default(),
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },
         };

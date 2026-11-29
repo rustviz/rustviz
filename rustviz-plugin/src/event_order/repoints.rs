@@ -17,6 +17,8 @@ pub(crate) struct DrawnReferenceEffects<'a, 'tcx> {
     /// End events selected while placing the corresponding MIR boundaries.
     /// A single event on a join can represent more than one execution.
     pub ends: BTreeMap<usize, Vec<Boundary<'a>>>,
+    /// This end's continuing lender restrictions have been proved on its edge.
+    pub checked_shared_ends: BTreeSet<usize>,
     /// One drawn column may be shared by disjoint binding declarations.
     /// Use it to select a projected slot only when all its stores agree.
     slots: BTreeMap<u64, Option<EndPlace>>,

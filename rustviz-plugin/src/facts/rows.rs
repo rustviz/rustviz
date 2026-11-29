@@ -982,6 +982,27 @@ pub(crate) fn real_successor_blocks(body: &Body<'_>, bb: BasicBlock) -> Vec<Basi
         .collect()
 }
 
+/// Every normal continuation reaches this block. An exit or a cycle
+/// that can avoid it leaves its predecessors out of the fixed point.
+pub(crate) fn all_normal_paths_reach(body: &Body<'_>, from: BasicBlock, target: BasicBlock) -> bool {
+    let mut guaranteed = BTreeSet::from([target]);
+    loop {
+        let mut changed = false;
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            if data.is_cleanup || guaranteed.contains(&block) {
+                continue;
+            }
+            let successors = real_successor_blocks(body, block);
+            if !successors.is_empty() && successors.iter().all(|succ| guaranteed.contains(succ)) {
+                changed |= guaranteed.insert(block);
+            }
+        }
+        if !changed || guaranteed.contains(&from) {
+            return guaranteed.contains(&from);
+        }
+    }
+}
+
 /// A block from which every path ends in MIR's `unreachable` (the
 /// fall-through of a slice pattern's length test, a match's impossible
 /// `otherwise`), with nothing on the way but bookkeeping: no path runs it.
