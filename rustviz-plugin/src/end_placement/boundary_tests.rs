@@ -1337,6 +1337,183 @@ fn a_moved_reference_releases_from_its_destination_slot_1884() {
 }
 
 #[test]
+fn a_new_generation_ends_where_its_arm_finishes_using_it_1884() {
+  let cases = [
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1906_1127_01_copied_parameter.rs"),
+      "run", "r2", "v", bb(43, 4), bb(44, 0), &[0][..]),
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/same_dot_reborrow_1888.rs"),
+      "sibling", "r", "b", bb(1, 10), bb(2, 0), &[0][..]),
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/known_bugs/1578_match_scrutinee_ref_repointed.rs"),
+      "downgraded", "r", "o", bb(11, 2), bb(11, 3), &[0][..]),
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/rv3_1974_nested_bypass.rs"),
+      "main", "h.r", "p", bb(68, 10), bb(68, 11), &[1, 0][..]),
+  ];
+  for (fixture, body, holder, lender, at, next, arms) in cases {
+    check_body(fixture, body, |visitor, _| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+      let releases: Vec<_> = slots.iter().filter_map(|(_, event, path)| {
+        let (from, to) = endpoints(event);
+        if from.real_name() != holder || to.real_name() != lender { return None; }
+        let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+        (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+          .then(|| (end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(),
+            path.iter().map(|(_, arm)| *arm).collect::<Vec<_>>()))
+      }).collect();
+      // `last().unwrap()` installs r2's new generation only on the taken
+      // path. The other fixture instead reborrows *b in that path's store
+      // into r. Their releases follow the last call using the new value.
+      // The match-arm store is unused. The field store's restriction
+      // lasts through the aggregate's other field read in the same arm.
+      assert_eq!(releases, [(at, next, arms.to_vec())], "{body}");
+    });
+  }
+}
+
+#[test]
+fn a_joined_shared_copy_stops_on_the_sibling_call_edge_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1906_edge_holders.rs");
+  check_body(PATH, "run", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let marks: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let name = endpoints(event).0.real_name();
+      if name != "copy" && name != "last" { return None; }
+      let ends = visitor.drawn_references.ends.get(&event.get_id())?;
+      let [(_, arm)] = path.as_slice() else { return None };
+      let edge = *visitor.row_layout.arm_end_occurrences.get(&event.get_id())?;
+      assert!(ends.iter().all(|end| end.fact.occurrence == edge));
+      Some((name, *arm, matches!(event, ExternalEvent::RefDie { .. }), edge.at, edge.successor.unwrap()))
+    }).collect();
+    // The two calls borrow different slots. Each switch edge bypasses
+    // the other slot's last use. The earlier `?` can bypass both calls.
+    assert_eq!(marks, BTreeSet::from([
+      ("copy".to_owned(), 0, true, bb(7, 9), bb(10, 0)),
+      ("last".to_owned(), 0, false, bb(10, 3), bb(12, 0)),
+      ("last".to_owned(), 1, true, bb(7, 9), bb(11, 0)),
+      ("copy".to_owned(), 1, false, bb(11, 3), bb(13, 0)),
+    ]));
+  });
+}
+
+#[test]
+fn a_caller_slot_finishes_with_its_arm_local_reborrow_1884() {
+  let cases = [
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/same_dot_reborrow_1888.rs"), "sibling", "b",
+      [(0, bb(1, 10), bb(2, 0)), (1, bb(0, 8), bb(3, 0))]),
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1967_6607_let_chain_projected_release.rs"), "run", "m",
+      [(0, bb(7, 6), bb(7, 7)), (1, bb(11, 5), bb(11, 6))]),
+  ];
+  for (fixture, body, holder, expected) in cases {
+    check_body(fixture, body, |visitor, _| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+      let releases: Vec<_> = slots.iter().filter_map(|(_, event, path)| {
+        let (from, to) = endpoints(event);
+        if from.real_name() != holder || !matches!(to, ResourceTy::Caller) { return None; }
+        let [(_, arm)] = path.as_slice() else { return None; };
+        let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None; };
+        (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+          .then_some((*arm, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+      }).collect();
+      // For b, clear ends both loans. The sibling skips every use of b.
+      // For m, the temporary carrying the shared reborrow lasts through
+      // each aggregate binding's FakeRead, after r3's own stop.
+      assert_eq!(releases, expected, "{body}");
+    });
+  }
+}
+
+#[test]
+fn a_residual_exit_does_not_end_a_reference_on_the_continuing_leg_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1906_2711_45_oracle_usable.rs");
+  check_body(PATH, "run", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "r" || to.real_name() != "p.b" { return None; }
+      let [(_, arm)] = path.as_slice() else { return None };
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+        .then_some((*arm, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // The first test can end r on entry to its empty arm. In the else
+    // arm only the normal return from len_opt(r) is on the continuing
+    // timeline. The earlier ? takes its residual straight out of run.
+    assert_eq!(releases, BTreeSet::from([(0, bb(4, 0), bb(5, 0)), (1, bb(12, 12), bb(15, 0))]));
+  });
+}
+
+#[test]
+fn a_call_result_and_its_bypass_release_from_different_slots_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/box_holds_mut_ref_1282.rs");
+  check_body(PATH, "in_arm", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if to.real_name() != "s7" { return None; }
+      let [(_, arm)] = path.as_slice() else { return None };
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+        .then_some((from.real_name(), *arm, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // The false switch edge bypasses the move into Box::new. The loan
+    // stays with the boxed reference through the call to push.
+    assert!(releases.contains(&("r7".to_owned(), 1, bb(1, 7), bb(6, 0))), "{releases:?}");
+    assert!(releases.contains(&("k7".to_owned(), 0, bb(3, 5), bb(4, 0))), "{releases:?}");
+  });
+}
+
+#[test]
+fn the_owned_box_pointee_releases_on_each_nested_leg_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_1127_18_arrow_along_leg.rs");
+  check_body(PATH, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "r" || to.real_name() != "b" || path.is_empty() { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None; };
+      (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+        .then_some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), path.len()))
+    }).collect();
+    // The box's sibling arm mutably reborrows its pointee. Its other
+    // arm's shared borrow ends after the last condition call on each path.
+    assert_eq!(releases, BTreeSet::from([
+      (bb(9, 2), bb(22, 0), 1), (bb(11, 0), bb(12, 0), 2), (bb(13, 4), bb(14, 0), 2),
+    ]));
+  });
+}
+
+#[test]
+fn an_unnamed_operand_keeps_the_loan_after_its_source_slot_stops_1884() {
+  let cases = [
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1967_6607_let_chain_projected_release.rs"),
+      "run", "r3", [(bb(7, 3), bb(7, 4), 0), (bb(11, 2), bb(11, 3), 1)]),
+    (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/known_bugs/1677_drop_holder_rhs.rs"),
+      "no_destructor", "new", [(bb(7, 3), bb(7, 4), 0), (bb(5, 1), bb(5, 2), 1)]),
+  ];
+  for (fixture, body, holder, expected) in cases {
+    check_body(fixture, body, |visitor, _| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+      let stops: Vec<_> = slots.iter().filter_map(|(_, event, path)| {
+        if endpoints(event).0.real_name() != holder || !matches!(event, ExternalEvent::RefDie { .. }) { return None; }
+        let [(_, arm)] = path.as_slice() else { return None };
+        let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+        (!end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+          .then_some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm))
+      }).collect();
+      // The last direct use on each arm is a reborrow into a temporary.
+      // Its aggregate takes the temporary after the source slot stops.
+      assert_eq!(stops, expected, "{body}");
+    });
+  }
+}
+
+#[test]
 fn an_unused_field_store_releases_each_input_loan_on_its_own_arm_1884() {
   const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1968_6607_field_release_on_sibling_leg.rs");
   check_body(PATH, "main", |visitor, _| {

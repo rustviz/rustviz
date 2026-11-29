@@ -10868,9 +10868,26 @@ fn render_branches(
                         (branch_x, y2 as f64),
                         state, visualization_data, &arm_label, Leg::Column, *top, bot,
                     );
-                    if *top == own.0 {
-                        if let Some(seg) = segs.get_mut(n) {
+                    if let Some(seg) = segs.get_mut(n) {
+                        if *top == own.0 {
                             explain_boundary(seg, false);
+                        }
+                        // Padding below this arm skips the sibling's code.
+                        // A caller release can leave the incoming reference
+                        // initialized and usable after the arm's reborrow.
+                        if *top >= own.1 && matches!(seg.state, State::FullPrivilege { s: LineState::Gray })
+                            && branch.e_data.iter().any(|(_, event)|
+                                visualization_data.row_layout.caller_reborrow_returns.contains(&event.get_id()))
+                        {
+                            let cell = branch.source.zip(visualization_data.fn_source_lines.get(hash))
+                                .and_then(|(source, function)| visualization_data.state_table
+                                    .arm_boundary_cell(*function, rap.name(), source, true));
+                            if let Some(cell) = cell.filter(|cell| cell.init == Init::Own && !cell.may_lend && cell.lent.is_empty()) {
+                                let full = State::FullPrivilege { s: LineState::Full };
+                                let (_, title) = reference_segment(&full, rap, visualization_data, Some(cell));
+                                seg.title.push_str(" On this path, ");
+                                seg.title.push_str(&title);
+                            }
                         }
                     }
                 }

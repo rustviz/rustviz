@@ -2549,6 +2549,8 @@ pub struct RowLayout {
     pub(crate) stored_caller_releases: BTreeSet<usize>,
     /// Normal call returns that leave the incoming reference in its slot.
     pub(crate) retained_caller_slots: BTreeSet<usize>,
+    /// Incoming references still in their slot at the end of an arm's reborrow.
+    pub(crate) caller_reborrow_returns: BTreeSet<usize>,
     /// Existing release arrows matched to the normal end of a copied loan.
     pub(crate) copy_release_arrows: BTreeSet<usize>,
     /// A path stops using this slot at a copy of its reference.
@@ -2666,6 +2668,7 @@ impl RowLayout {
         self.fork_arrow_titles.append(&mut other.fork_arrow_titles);
         self.stored_caller_releases.append(&mut other.stored_caller_releases);
         self.retained_caller_slots.append(&mut other.retained_caller_slots);
+        self.caller_reborrow_returns.append(&mut other.caller_reborrow_returns);
         self.copy_release_arrows.append(&mut other.copy_release_arrows);
         self.fork_copy_stops.append(&mut other.fork_copy_stops);
         self.fork_end_cases.append(&mut other.fork_end_cases);
