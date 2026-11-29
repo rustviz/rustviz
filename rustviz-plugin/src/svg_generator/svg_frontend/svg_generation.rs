@@ -225,12 +225,23 @@ fn split_same_line_borrow_ends(
             }
         }
     }
+    // The usual split puts the end of a borrow made here below the
+    // stack. A compiler-proved earlier release belongs above the later
+    // release, even when it was made on this line.
+    for (i, early) in group.iter().enumerate() {
+        for (j, late) in group.iter().enumerate() {
+            if layout.shared_release_order.contains(&(early.get_id(), late.get_id())) {
+                moved[i] = false;
+                moved[j] = true;
+            }
+        }
+    }
     let mut front = Vec::new();
     let mut back = Vec::new();
     for (e, m) in group.iter().zip(moved) {
         if m { back.push(e.clone()) } else { front.push(e.clone()) }
     }
-    note_still_borrowed_below(&mut front, &back);
+    note_still_borrowed_below(&mut front, &back, &layout.checked_shared_ends);
     (front, back)
 }
 
@@ -241,7 +252,7 @@ fn split_same_line_borrow_ends(
 /// said "v's resource is no longer immutably borrowed" a row above _y's
 /// (#1440). Only ends of the same kind (two shared loans; two mutable
 /// ones can't overlap), each from another reference.
-fn note_still_borrowed_below(front: &mut [ExternalEvent], back: &[ExternalEvent]) {
+fn note_still_borrowed_below(front: &mut [ExternalEvent], back: &[ExternalEvent], checked: &BTreeSet<usize>) {
     let end_of = |e: &ExternalEvent| match e {
         ExternalEvent::StaticDie { from: ResourceTy::Value(r), to: ResourceTy::Value(l), .. } => Some((false, r.clone(), *l.hash())),
         ExternalEvent::MutableDie { from: ResourceTy::Value(r), to: ResourceTy::Value(l), .. } => Some((true, r.clone(), *l.hash())),
@@ -255,6 +266,7 @@ fn note_still_borrowed_below(front: &mut [ExternalEvent], back: &[ExternalEvent]
         | ExternalEvent::MutableBorrow { from: ResourceTy::Value(l), to: ResourceTy::Value(t), .. }
             if *l.hash() == lender && t.hash() == o.hash()));
     for k in 0..front.len() {
+        if checked.contains(&front[k].get_id()) { continue; }
         let Some((mutable, r, lender)) = end_of(&front[k]) else { continue };
         let later = &front[k + 1..];
         let sources = copy_sources(front.iter().chain(back.iter()), *r.hash());
@@ -328,7 +340,7 @@ fn sort_line_ends_by_row(e_data: &mut [(usize, ExternalEvent)], src_line: &HashM
 /// last used there: r2's end said nothing about r, and m's column read
 /// "can read and write" down to r's end (#1527). `src_line` is each
 /// event's source line by id, before the arm's rows were laid out.
-fn note_still_borrowed_on_later_rows(e_data: &mut [(usize, ExternalEvent)], src_line: &HashMap<usize, usize>) {
+fn note_still_borrowed_on_later_rows(e_data: &mut [(usize, ExternalEvent)], src_line: &HashMap<usize, usize>, checked: &BTreeSet<usize>) {
     let lender_of = |l: &ResourceTy| match l {
         ResourceTy::Value(l) => Some((false, *l.hash())),
         ResourceTy::Deref(l) => Some((true, *l.hash())),
@@ -340,6 +352,7 @@ fn note_still_borrowed_on_later_rows(e_data: &mut [(usize, ExternalEvent)], src_
         _ => None,
     };
     for i in 0..e_data.len() {
+        if checked.contains(&e_data[i].1.get_id()) { continue; }
         let Some((mutable, r, lender)) = end_of(&e_data[i].1) else { continue };
         let (row, line) = (e_data[i].0, src_line.get(&e_data[i].1.get_id()).copied());
         let sources = copy_sources(e_data.iter().map(|(_, e)| e), *r.hash());
@@ -1560,7 +1573,7 @@ pub fn mutate_branch_lines(
     row_layout.align_field_handoffs(&mut b_data.e_data);
     row_layout.align_store_events(&mut b_data.e_data, &stacked_stores);
     sort_line_ends_by_row(&mut b_data.e_data, &src_line);
-    note_still_borrowed_on_later_rows(&mut b_data.e_data, &src_line);
+    note_still_borrowed_on_later_rows(&mut b_data.e_data, &src_line, &row_layout.checked_shared_ends);
     extra_lines - old_extra_lines
 
 }

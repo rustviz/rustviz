@@ -6002,13 +6002,13 @@ pub fn event_dot_dead_loan_note(lender: &String, borrower: &String, repoint: Opt
     let (x, c) = (styled_name_html(lender), styled_name_html(borrower));
     match repoint {
         Some((n, true)) => format!(
-            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on paths that skip line {n}"
+            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s old borrow of {x} is already over here"
         ),
         Some((n, false)) => format!(
-            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on paths that skip line {n}"
+            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s old borrow of {x} is already over here"
         ),
         None => format!(
-            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on the other paths"
+            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s old borrow of {x} is already over here. That loan can stay live on paths that still use the old reference"
         ),
     }
 }

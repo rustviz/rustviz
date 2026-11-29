@@ -456,6 +456,13 @@ pub struct DeferredLet {
 }
 
 
+#[derive(Clone, Copy)]
+pub(crate) enum DeadLoanPlacement {
+  ProvedNote(usize),
+  NoRepoint,
+  UnprovedRepoint,
+}
+
 pub struct ExprVisitor<'a, 'tcx:'a> {
   pub facts: Option<&'a crate::facts::BodyFacts>,
   pub tcx: TyCtxt<'tcx>, // type context
@@ -907,8 +914,9 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// borrows `emit_holder_literal_borrows` draws: drawn after the old
   /// value's borrow ends and drop, which come first on the dot (#1097).
   pub deferred_holder_borrows: Option<Vec<(String, &'tcx Expr<'tcx>)>>,
-  /// (column, line) pairs `note_dead_loan_write` has looked at (#796).
-  pub dead_loan_checked: HashSet<(Local, rustc_middle::mir::Location)>,
+  /// Loan and holder at each path-specific write, with the note's event ID
+  /// when its explanation is proved independently of the drawing (#796).
+  pub(crate) dead_loan_checked: BTreeMap<(Local, rustc_middle::mir::Location), (usize, Local, DeadLoanPlacement)>,
 
 
   // Moves made in a branch that breaks out of a labeled block.
@@ -1369,7 +1377,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       arm_frames: Vec::new(),
       defer_old_ends: false,
       deferred_holder_borrows: None,
-      dead_loan_checked: HashSet::new(),
+      dead_loan_checked: BTreeMap::new(),
       break_moves: Vec::new(),
       loop_given: Vec::new(),
       loop_maybe_entry: Vec::new(),
@@ -2342,7 +2350,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       _ => expr.span,
     };
     let Some(dead) = self.dead_loan_at_write(local, site, line) else { return };
-    if !self.dead_loan_checked.insert((local, dead.location)) { return; }
+    let write = (local, dead.location);
+    if self.dead_loan_checked.contains_key(&write) { return; }
     let lender = self.raps.bindings.locals[&local].clone();
     // Keep ids unique, as in `propagate_struct_transfer`: most callers
     // bump unique_id after handing us the event, so the note took the
@@ -2354,6 +2363,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     let id = *self.unique_id;
     *self.unique_id += 1;
+    let placement = if dead.proved_explanation {
+      DeadLoanPlacement::ProvedNote(id)
+    } else if dead.repoint.is_some() {
+      DeadLoanPlacement::UnprovedRepoint
+    } else {
+      DeadLoanPlacement::NoRepoint
+    };
+    self.dead_loan_checked.insert(write, (dead.loan, dead.holder, placement));
     self.add_external_event(line, ExternalEvent::DeadLoanNote {
       ro: r.clone(), lender, borrower: dead.borrower, repoint: dead.repoint, id,
     });
@@ -6734,9 +6751,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let read = value_flow.and_then(|flow| {
       if in_macro { flow.read(arg.span) } else { flow.argument_read(arg.span, slots) }
     });
-    let joined_argument = self.break_alt.as_ref().and_then(|_| {
-      value_flow?.unique_argument(read.as_ref().filter(|r| r.exact)?, slots)
-    });
+    let joined_argument = value_flow.and_then(|flow| flow.unique_argument(read.as_ref().filter(|r| r.exact)?, slots))
+      .filter(|slot| self.break_alt.is_some() || self.body_facts.is_some_and(|facts| facts.joined_arguments.contains_key(slot)));
     if read.is_none() && !in_macro && slots.projected_literal.is_none() {
       if let Some(read) = value_flow.and_then(|flow| flow.read(arg.span)) {
         if let OperandEffect::Move(src) = &read.effect {
@@ -14323,7 +14339,7 @@ pub fn print_out_of_scope(&mut self){
     if let Some(facts) = facts {
       crate::event_order::order_body(self, facts);
     }
-    note_later_borrowers_in_arms(self.preprocessed_events, false);
+    note_later_borrowers_in_arms(self.preprocessed_events, false, &self.row_layout.checked_shared_ends);
     // (With the retired loans in `borrow_map` meanwhile, under keys of
     // their own: `w.len()` while an earlier `r` of a reused name still
     // borrows w.)
@@ -15115,9 +15131,9 @@ fn set_stored_moved_to(events: &mut [(usize, ExternalEvent)], id: usize, holders
 /// `x2`'s borrow copied to the start of the `else` arm in `if c {
 /// use(x2); } else { use(r); }` (#1425) said s was no longer borrowed
 /// while r still was, until its end in the arm (#1440).
-fn note_later_borrowers_in_arms(events: &mut [(usize, ExternalEvent)], in_arm: bool) {
+fn note_later_borrowers_in_arms(events: &mut [(usize, ExternalEvent)], in_arm: bool, checked_ends: &BTreeSet<usize>) {
   if in_arm {
-    note_later_borrowers(events);
+    note_later_borrowers(events, checked_ends);
   }
   for (_, e) in events.iter_mut() {
     let ExternalEvent::Branch { branches, branch_type, .. } = e else { continue };
@@ -15125,13 +15141,13 @@ fn note_later_borrowers_in_arms(events: &mut [(usize, ExternalEvent)], in_arm: b
       continue;
     }
     for b in branches.iter_mut() {
-      note_later_borrowers_in_arms(&mut b.e_data, true);
+      note_later_borrowers_in_arms(&mut b.e_data, true, checked_ends);
     }
   }
 }
 
 /// `note_later_borrowers_in_arms` on one arm's events.
-fn note_later_borrowers(events: &mut [(usize, ExternalEvent)]) {
+fn note_later_borrowers(events: &mut [(usize, ExternalEvent)], checked_ends: &BTreeSet<usize>) {
   let end = |e: &ExternalEvent| match e {
     ExternalEvent::StaticDie { from: ResourceTy::Value(r), to: ResourceTy::Value(l), .. } if r != l => Some((r.clone(), *l.hash())),
     _ => None,
@@ -15166,7 +15182,8 @@ fn note_later_borrowers(events: &mut [(usize, ExternalEvent)]) {
   let mut notes: Vec<(usize, Vec<String>)> = Vec::new();
   for (i, (line, e)) in events.iter().enumerate() {
     let Some((a, l)) = end(e) else { continue };
-    if matches!(e, ExternalEvent::StaticDie { still_borrowed_by, .. } if !still_borrowed_by.is_empty()) {
+    if checked_ends.contains(&e.get_id())
+      || matches!(e, ExternalEvent::StaticDie { still_borrowed_by, .. } if !still_borrowed_by.is_empty()) {
       continue;
     }
     let sources = copied_from(*a.hash());

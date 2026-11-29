@@ -3461,6 +3461,12 @@ fn render_dot(
                 }
             }
         }
+        if let Event::StaticReacquire { id, still_borrowed_by, .. } = event {
+            if !still_borrowed_by.is_empty() && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some() {
+                let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
+                data.title.push_str(&format!("; {lender} is read-only while the borrow is live"));
+            }
+        }
         if let Event::StaticReacquire { from: ResourceTy::Value(callee), id, .. }
             | Event::MutableReacquire { from: ResourceTy::Value(callee), id, .. } = event
         {
@@ -11290,14 +11296,15 @@ fn render_branches(
                 }
             }
 
-            // This leg combines several feasible incoming edges. Its
-            // approach to the qualified end has the same path dependence.
-            if let Some((row, cases)) = branch.e_data.iter()
-                .filter(|(_, e)| matches!(e, Event::MutableReacquire { .. } | Event::StaticReacquire { .. })).find_map(|(row, e)|
-                visualization_data.row_layout.fork_end_cases.get(&e.get_id()).map(|cases| (row, cases))) {
+            // Explain how this leg can be reached while keeping the
+            // incoming state's restriction up to its own release mark.
+            if let Some((row, cases)) = branch.e_data.iter().find_map(|(row, e)|
+                visualization_data.row_layout.fork_end_approach.get(&e.get_id()).map(|cases| (row, cases))) {
                 for seg in segs.iter_mut().filter(|seg| seg.rows.1 <= *row
                     && matches!(seg.state, State::RevokedPrivilege { .. } | State::PartialPrivilege { s: LineState::Full })) {
-                    seg.title.clone_from(cases);
+                    if !seg.title.ends_with('.') { seg.title.push('.'); }
+                    seg.title.push(' ');
+                    seg.title.push_str(cases);
                 }
             }
 
@@ -11546,7 +11553,8 @@ fn aggregate_move_point(
 fn qualified_end(vd: &VisualizationData, history: &[(usize, Event)]) -> Option<usize> {
     history.iter()
         .filter(|(_, e)| matches!(e, Event::MutableReacquire { .. } | Event::StaticReacquire { .. }))
-        .find(|(_, e)| vd.row_layout.fork_end_cases.contains_key(&e.get_id()))
+        .find(|(_, e)| vd.row_layout.fork_end_cases.contains_key(&e.get_id())
+            && !vd.row_layout.qualified_entry_ends.contains(&e.get_id()))
         .map(|(row, _)| *row)
 }
 

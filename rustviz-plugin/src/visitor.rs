@@ -8208,7 +8208,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               && facts.entered(end.location, end.occurrence.successor) == Some(bypass)
           })
         });
-        let drawn_as_branch = !always_matches && (drawn_for_effects || break_has_columns || copied_loan_ends_on_bypass);
+        let drawn_as_branch = !always_matches && (drawn_for_effects || break_has_columns || copied_loan_ends_on_bypass
+          || self.nested_condition_end_needs_bypass(expr.hir_id));
         // A tuple scrutinee's variables are moved whether or not the
         // body runs (#327), so that's a second path as well, unless
         // the pattern always matches (#981).
