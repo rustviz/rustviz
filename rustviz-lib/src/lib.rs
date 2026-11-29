@@ -149,8 +149,19 @@ pub const TELEMETRY_JS: &str = include_str!("rv-telemetry.js");
 
 /// Wall-clock cap on a sandboxed visualization request.
 const RUNNER_TIMEOUT: Duration = Duration::from_secs(20);
-/// Allow local toolchain startup and concurrent renders time to finish.
-const LOCAL_COMPILE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Default cap on a local render (the user's own toolchain, not the sandbox).
+/// Before #1979 local renders had no cap at all; 120 s proved too short for
+/// large programs on loaded machines (Windows CI timed out 64 corpus renders).
+/// Override with `RUSTVIZ_LOCAL_TIMEOUT_SECS`; `0` disables the cap.
+const LOCAL_COMPILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn local_compile_timeout() -> Duration {
+    match std::env::var("RUSTVIZ_LOCAL_TIMEOUT_SECS").ok().and_then(|s| s.trim().parse::<u64>().ok()) {
+        Some(0) => Duration::from_secs(60 * 60 * 24 * 365),
+        Some(secs) => Duration::from_secs(secs),
+        None => LOCAL_COMPILE_TIMEOUT,
+    }
+}
 
 /// Coarse classification of a [`Rustviz::new`] failure, for callers that
 /// present failures differently (the playground picks an HTTP status and
@@ -709,7 +720,7 @@ fn kill_process_group(child: &std::process::Child) {
 /// Run the local plugin against a temporary crate. Proc macros in user
 /// code execute with the same permissions as the host process.
 fn run_local(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
-    run_local_in(tempdir()?, code_str, plugin_command, LOCAL_COMPILE_TIMEOUT, cancelled)
+    run_local_in(tempdir()?, code_str, plugin_command, local_compile_timeout(), cancelled)
 }
 
 fn run_local_in(
