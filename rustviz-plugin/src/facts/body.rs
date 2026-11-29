@@ -8051,6 +8051,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         row.runtime_entry = entries.get(&line).map(|locs| locs.iter().any(|l| executes_at(l.block)));
         if let Some(points) = completed.get(&line) {
             row.after = state_at(points, true, false, None, None, None);
+            // The initializer's completion can be the only MIR boundary
+            // on its closing row. Its snapshot belongs to the same arm.
+            row.arm_paths = arm_paths(points);
             row.completed_let = true;
         }
         if let Some(locs) = entries.get(&line) {

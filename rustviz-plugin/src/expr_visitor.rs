@@ -2859,7 +2859,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       for (_, ev) in events {
         match ev {
           ExternalEvent::LoopExitMove { ro, at: MaybeMovedAt::ChainFail { .. } | MaybeMovedAt::WhileCondFail { .. }
-            | MaybeMovedAt::Loop { nothing_above: true, .. } | MaybeMovedAt::LoopHead | MaybeMovedAt::LoopRound { .. }, .. }
+            | MaybeMovedAt::Loop { nothing_above: true, .. } | MaybeMovedAt::LoopHead { refilled: false } | MaybeMovedAt::LoopRound { .. }, .. }
             if *ro.hash() == hash => lasts = true,
           ExternalEvent::Move { to: ResourceTy::Value(r), .. }
           | ExternalEvent::Copy { to: ResourceTy::Value(r), .. }
@@ -2900,7 +2900,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     for (_, e) in self.preprocessed_events.iter().rev() {
       if let ExternalEvent::LoopExitMove { ro, at, .. } = e {
         if ro.name() == name {
-          return *at == MaybeMovedAt::LoopHead;
+          return *at == (MaybeMovedAt::LoopHead { refilled: false });
         }
       }
       if changes(e, name) {
@@ -11762,7 +11762,27 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
         rustc_hir::Node::LetStmt(l) if !matches!(l.pat.kind, PatKind::Binding(..)))
       => {
       let values = self.labeled_block_values(rhs);
-      if values.len() > 1 {
+      // A sole break can be folded into the binding's own MIR store.
+      // The block has no tail in HIR, but the store still transfers the
+      // break operand to the binding.
+      let direct_result = if let ([(value, _)], Some(local), Some(facts)) = (
+        values.as_slice(), lhs.extract_rap().and_then(ResourceAccessPoint::owner_local), self.body_facts,
+      ) {
+        facts.rows.iter().flat_map(|row| &row.facts).any(|fact| {
+          if fact.place_local != Some(local) || !matches!(fact.fact, crate::facts::Fact::Init { .. }) {
+            return false;
+          }
+          let at = fact.occurrence.at;
+          self.mir_body[at.block].statements.get(at.statement_index).is_some_and(|stmt|
+            stmt.source_info.span.source_equal(value.span)
+              && matches!(&stmt.kind, rustc_middle::mir::StatementKind::Assign(pair)
+                if pair.0.as_local() == Some(local) && matches!(&pair.1,
+                  rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(_) | rustc_middle::mir::Operand::Copy(_)))))
+        })
+      } else {
+        false
+      };
+      if values.len() > 1 || direct_result {
         let saved = self.enter_deferred(rhs.hir_id);
         self.pair_break_alternatives(rhs, values, |this, v| this.match_rhs(lhs.clone(), v, evt.clone()));
         self.leave_deferred(saved);
@@ -15616,7 +15636,7 @@ fn ownership_after(events: &[(usize, ExternalEvent)], rap_name: &str, start: Opt
       // a move further down (#992), and the end of a `while` / `for`
       // loop that can stop after such a time round.
       ExternalEvent::LoopExitMove { ro, at: MaybeMovedAt::WhileCondFail { .. } | MaybeMovedAt::Loop { .. }
-        | MaybeMovedAt::LabeledBlock { .. } | MaybeMovedAt::LoopHead | MaybeMovedAt::LoopRound { .. }, .. } if ro.name() == rap_name => {
+        | MaybeMovedAt::LabeledBlock { .. } | MaybeMovedAt::LoopHead { .. } | MaybeMovedAt::LoopRound { .. }, .. } if ro.name() == rap_name => {
         return Some(Ownership::Maybe);
       }
       // Moved into a name an or-pattern binds, if its alternative

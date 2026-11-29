@@ -1278,8 +1278,8 @@ pub fn mutate_branch_lines(
                         extra_lines += padding;
                     }
                 }
-                if let Some(end) = release_row.filter(|_| gaps.fork_above) {
-                    let padding = (end + 1).saturating_sub(*l);
+                if let Some(end) = release_row {
+                    let padding = (end + 1 + usize::from(gaps.fork_above)).saturating_sub(*l);
                     if padding > 0 {
                         *l_map.entry(*l).or_insert(0) += padding;
                         *l += padding;

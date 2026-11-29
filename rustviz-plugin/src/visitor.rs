@@ -4193,7 +4193,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   }
 
   /// The diagram presents one body for all iterations. Mark places
-  /// that the first entry owns but a backedge can leave empty.
+  /// whose first entry and backedges disagree on initialization.
   fn note_loop_head(&mut self, expr: &'tcx Expr<'tcx>) {
     use crate::facts::LoopState;
     let Some(loops) = self.facts.map(|f| &f.loops) else { return; };
@@ -4211,11 +4211,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         && matches!(back, Some("moved" | "maybe"))
       {
         self.add_external_event(line, ExternalEvent::LoopExitMove {
-          ro: ro.clone(), definite: false, at: MaybeMovedAt::LoopHead, id: *self.unique_id,
+          ro: ro.clone(), definite: false, at: MaybeMovedAt::LoopHead { refilled: false }, id: *self.unique_id,
         });
         *self.unique_id += 1;
       }
       if first == Some("moved") && matches!(back, Some("own" | "maybe")) && change.wrote {
+        if head.state.get(name) == Some(&"maybe") {
+          self.add_external_event(line, ExternalEvent::LoopExitMove {
+            ro: ro.clone(), definite: false, at: MaybeMovedAt::LoopHead { refilled: true }, id: *self.unique_id,
+          });
+          *self.unique_id += 1;
+        }
         given.push(ro.clone());
       }
       if (entry.cause.get(name) == Some(&"moved") || entry.unnamed_maybe.contains(name))
@@ -4993,9 +4999,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let parts_for = |p: &crate::facts::PartialDrop, empty, box_parts, box_payload| {
       let by_cond = p.conditional.iter().filter_map(|name| self.raps.get(name))
         .any(|r| self.maybe_moved_by_let_now(r.rap.name()) || self.moved_by_chain_condition(&r.rap));
+      let initialized_on_backedge = p.conditional.iter().filter(|name| {
+        self.raps.get(*name).is_some_and(|r| self.given_by_loop_now(&r.rap))
+      }).cloned().collect();
       ReassignParts {
         moved: p.moved.clone(), maybe_moved: p.conditional.clone(), dropped: p.dropped.clone(),
-        refilled: p.refilled.clone(),
+        refilled: p.refilled.clone(), initialized_on_backedge,
         by_cond, flag: p.flag, empty, box_parts, box_payload,
         previous_option: None,
         box_has_allocation: box_parts && drop.box_has_allocation,
@@ -8095,7 +8104,25 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           let scoped = &if_scope | &scoped_in_events(&body_ev, &self.exit_drops);
           !body_live.is_subset(&scoped) || !guard_columns.is_empty()
         };
-        let drawn_as_branch = !always_matches && (drawn_for_effects || break_has_columns);
+        // A reference carried out of an earlier pattern can give its
+        // loan back at this decision's bypass or after a use in the body.
+        // Keep both legs so the release on the bypass isn't drawn before
+        // the use on the taken path.
+        let copied_loan_ends_on_bypass = self.facts.is_some_and(|facts| {
+          let bypass = crate::facts::SourceArm { branch: expr.hir_id, index: 1 };
+          facts.rows.iter().flat_map(|row| &row.facts).any(|end| {
+            let crate::facts::Fact::BorrowEnd { loan, .. } = end.fact else { return false; };
+            end.transfer_paths.iter().any(|path| path.split_last().is_some_and(|(_, sources)|
+              sources.iter().any(|step| {
+                let local = Local::from_usize(step.place.local);
+                step.place.projection.is_empty() && facts.binding_loans.get(&local).is_some_and(|inits|
+                  inits.iter().any(|(at, loans)| loans.contains(&loan)
+                    && step.assigned_at == Some((at.block.index(), at.statement_index))))
+              })))
+              && facts.entered(end.location, end.occurrence.successor) == Some(bypass)
+          })
+        });
+        let drawn_as_branch = !always_matches && (drawn_for_effects || break_has_columns || copied_loan_ends_on_bypass);
         // A tuple scrutinee's variables are moved whether or not the
         // body runs (#327), so that's a second path as well, unless
         // the pattern always matches (#981).

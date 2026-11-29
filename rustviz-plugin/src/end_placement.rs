@@ -2,7 +2,7 @@
 //! The source of an ending edge can precede the switch even when it is the
 //! assignment in a successor that prompted the walk to draw a give-back.
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::{Ev, Fact, LoanInfo};
+use crate::facts::{DropRoute, Ev, Fact, LoanInfo};
 use crate::facts::repoints::Boundary;
 use crate::svg_generator::data::{BranchType, ExternalEvent, ResourceAccessPoint, ResourceTy, StaticLender};
 use rustc_middle::mir::{Body, Location};
@@ -1078,21 +1078,39 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       }
       if let Some(local) = r.ref_local().filter(|_| !r.is_mutref()) {
         let belongs = |p: &crate::facts::EndPlace| p.local == local.index() && p.projection.is_empty();
+        let binding_arm = path.iter().find_map(|&(branch, arm)| {
+          if !self.arm_bindings.get(&branch)?.contains(&(arm, local)) { return None; }
+          let (_, ExternalEvent::Branch { branches, .. }) =
+            branch_at(self.preprocessed_events, branch, &mut Vec::new())? else { return None; };
+          branches[arm].source
+        });
+        let copied_from_binding = |end: &Ev| end.transfer_paths.iter().flatten().any(|step|
+          step.place.local == local.index() && step.place.projection.is_empty());
         let boundaries: Vec<_> = self.reference_effects.ends(loan_id).collect();
         let mut own = Vec::new();
         let mut tested_release = false;
         let mut has_handoff = false;
         let mut has_other = false;
         let mut complete = true;
+        let mut copied_releases = true;
         let mut sibling_placements = BTreeMap::new();
         for boundary in &boundaries {
           let end = boundary.fact;
+          let next = match end.fact {
+            Fact::BorrowEnd { to_line, .. } | Fact::HoldEnd { to_line, .. } => to_line,
+            _ => continue,
+          };
+          let (site, entry) = self.normal_fork_site(facts, &switches, boundary.row, end, next);
+          // The failed pattern can release the scrutinee loan before
+          // entering the binding's arm. Account for a reaching copy
+          // even if it now ends on another arm or in a later fork.
+          if !copied_from_binding(end) && binding_arm.is_some_and(|binding|
+            facts.entered(end.location, end.occurrence.successor)
+              .is_some_and(|entered| entered.branch == binding.branch && entered.index != binding.index))
+          {
+            continue;
+          }
           if end.end_places.iter().any(belongs) {
-            let next = match end.fact {
-              Fact::BorrowEnd { to_line, .. } | Fact::HoldEnd { to_line, .. } => to_line,
-              _ => continue,
-            };
-            let (site, entry) = self.normal_fork_site(facts, &switches, boundary.row, end, next);
             complete &= site.path.starts_with(path) && !site.path.iter().any(|&(id, _)|
               matches!(branch_at(self.preprocessed_events, id, &mut Vec::new()),
                 Some((_, ExternalEvent::Branch { branch_type: BranchType::Loop(..), .. }))));
@@ -1120,6 +1138,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
             own.push((site, *boundary));
           } else if boundary.release {
+            copied_releases &= copied_from_binding(end);
             // Another slot can name the reaching holder itself, or a
             // derived loan that ends at the same MIR boundary.
             let covered = slots.iter().any(|(row, other, path)| {
@@ -1189,7 +1208,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             has_other |= covered;
           }
         }
-        if complete && tested_release && has_handoff && has_other {
+        if complete && (tested_release || binding_arm.is_some() && copied_releases) && has_handoff && has_other {
           let loan = facts.loans.iter().find(|l| l.loan == loan_id).unwrap();
           let kind = crate::svg_generator::hover_messages::loan_kind_word(loan);
           let lender = self.fork_lender(loan);
@@ -1531,6 +1550,22 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           && e.end_places.iter().any(|p| p.name != *holder && h.split('|').any(|name| name == p.name)) {
           sibling_returns.insert((*loan, site.path[0].0, e.location));
         }
+        // A call ending the holder's loan can run before the nested
+        // fork's tests. Its mark belongs to the parent connector even
+        // when later operands reserve extra rows below the fork.
+        let body = &self.bwf.body;
+        if !is_own && !own && row == line && site.path.is_empty() && site.before.is_some()
+          && e.drop_route == DropRoute::Normal
+          && e.location == body.terminator_loc(e.location.block)
+          && matches!(body[e.location.block].terminator().kind,
+            rustc_middle::mir::TerminatorKind::Call { target: Some(target), .. }
+            if e.occurrence.successor == Some(target.start_location()))
+          && matches!(e.end_places.as_slice(), [place] if r.ref_local().is_some_and(|local|
+            place.local == local.index() && place.projection.is_empty()))
+        {
+          candidates.push((holder.as_str(), site, false, Boundary { loan: *loan, fact: e, release: true, row }));
+          continue;
+        }
         let Some(&(nested, _)) = site.path.first() else { continue };
         // The binding is drawn after this fork. The scrutinee's end on
         // failure cannot be used to move or discard the binding's own end.
@@ -1601,6 +1636,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         };
         let loans = edges.iter().map(|b| b.loan).collect::<BTreeSet<_>>();
         identify_end(&mut event, i > 0, loans.into_iter().collect(), self.unique_id, &mut self.end_loans);
+        if let Some(fork) = s.before.filter(|_| s.path.is_empty()) {
+          self.row_layout.end_before_fork.insert(event.get_id(), fork);
+          if let [edge] = edges.as_slice() {
+            self.row_layout.record_arm_point(event.get_id(), edge.fact);
+          }
+        }
         self.drawn_references.ends.insert(event.get_id(), edges);
         let mut path = origin.clone();
         path.extend(s.path);

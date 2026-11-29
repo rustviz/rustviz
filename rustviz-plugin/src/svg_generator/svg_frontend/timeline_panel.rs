@@ -1759,17 +1759,17 @@ fn render_branch_dots(
             } else {
                 hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name())
             };
-            if rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
+            let unchanged_after_handoff = join.is_some_and(|j| j.shared_ref_unchanged.is_some())
+                && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
+                    visualization_data.row_layout.holder_handoff_titles.contains_key(&e.get_id())));
+            let unchanged_at_fork = rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
-                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())))
-            {
+                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())));
+            if unchanged_at_fork || unchanged_after_handoff {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
             }
-            if join.is_some_and(|j| j.shared_ref_unchanged.is_some())
-                && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
-                    visualization_data.row_layout.holder_handoff_titles.contains_key(&e.get_id())))
-            {
+            if unchanged_after_handoff {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
@@ -2423,7 +2423,9 @@ fn scope_end_message(
                 hover_messages::event_dot_go_out_of_scope_box_plain_contents_maybe_moved(&name)
             } else if ro.box_contents_moved() {
                 hover_messages::event_dot_box_paths_go_out_of_scope(&name)
-            } else if end.is_some_and(|end| end.unassigned || !maybe_moved_at_end(exit_path.as_deref().unwrap_or(history))) || maybe_moved_by_kept_round(history.iter()) {
+            } else if end.is_some_and(|end| end.unassigned || !maybe_moved_at_end(exit_path.as_deref().unwrap_or(history)))
+                || maybe_moved_by_kept_round(exit_path.as_deref().unwrap_or(history).iter())
+            {
                 // After a loop that moves it on some time rounds only
                 // (#1019).
                 hover_messages::event_dot_go_out_of_scope_maybe_kept(&name, &ro.drop_note())
@@ -4147,6 +4149,7 @@ fn maybe_moved_by_kept_round<'a>(history: impl Iterator<Item = &'a (usize, Event
     for (_, e) in history {
         match e {
             Event::LoopExitMove { definite: false, at: MaybeMovedAt::LoopRound { kept: k } | MaybeMovedAt::Loop { kept: k, .. } } => kept = *k,
+            Event::LoopExitMove { at: MaybeMovedAt::LoopHead { refilled: true }, .. } => kept = true,
             // A conditional that assigns it in some branches only,
             // where it may have held nothing as it started (#1034):
             // the old value, the new one or nothing. (Also in a branch
@@ -4429,7 +4432,7 @@ fn chain_move_lasts(mut lasts: bool, events: &[(usize, Event)]) -> bool {
     for (_, e) in events {
         match e {
             Event::LoopExitMove { at: MaybeMovedAt::ChainFail { .. } | MaybeMovedAt::WhileCondFail { .. }
-                | MaybeMovedAt::Loop { nothing_above: true, .. } | MaybeMovedAt::LoopHead | MaybeMovedAt::LoopRound { .. }
+                | MaybeMovedAt::Loop { nothing_above: true, .. } | MaybeMovedAt::LoopHead { refilled: false } | MaybeMovedAt::LoopRound { .. }
                 | MaybeMovedAt::LabeledBlock { skipped: true, .. }, .. } => lasts = true,
             e if gives_new_value(e) => lasts = false,
             Event::Branch { branch_history, .. } => {
@@ -12597,6 +12600,9 @@ fn owner_segment_of(
                 format!("{}. {}", timeline_segment_title(&full, rap, vd, Some(row)), hover_messages::state_maybe(name, cell.cause))
             } else if cell.always_assigned && cell.cause == Some("unassigned") {
                 hover_messages::state_imaginary_unassigned(name)
+            } else if cell.cause == Some("moved") && rap.is_member() && rap.is_copy_owner() {
+                let name = styled_name_html(name);
+                format!("{name} may be unavailable because its containing value may have been moved, so {name} can't be used here")
             } else {
                 hover_messages::state_maybe(name, cell.cause)
             };

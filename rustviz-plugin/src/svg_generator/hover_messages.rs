@@ -725,13 +725,25 @@ pub fn event_dot_struct_drop_at_reassign_partial(my_name: &String, parts: &crate
     if !parts.moved.is_empty() {
         out.push_str(&format!(" Its previous {} {} moved out earlier.", moved_s, if moved_plural { "were" } else { "was" }));
     }
-    if !not_refilled.is_empty() {
+    let (backedge, other): (Vec<_>, Vec<_>) = not_refilled.into_iter()
+        .partition(|name| parts.initialized_on_backedge.contains(name));
+    if !backedge.is_empty() {
+        let (fields, plural) = join(&backedge);
+        let (verb, condition, flag) = if plural {
+            ("are", "each is initialized", " (Rust tracks this with runtime drop flags)")
+        } else {
+            ("is", "it is initialized", " (Rust tracks this with a runtime drop flag)")
+        };
+        let flag = if parts.flag { flag } else { "" };
+        out.push_str(&format!(" Its previous {fields} {verb} dropped here only if {condition} immediately before this assignment{flag}."));
+    }
+    if !other.is_empty() {
         if !parts.flag || parts.other_drops {
-            let (fields, plural) = join(&not_refilled);
+            let (fields, plural) = join(&other);
             out.push_str(&format!(" Its previous {} may have been moved out. Rust drops {} when still initialized.",
                 fields, if plural { "each of them" } else { "it" }));
         } else {
-            let (maybe_s, maybe_plural) = join(&not_refilled);
+            let (maybe_s, maybe_plural) = join(&other);
             out.push_str(&match (parts.by_cond, maybe_plural) {
                 (true, true) => format!(
                     " Its previous {} may have been moved out above, so each is dropped here only if nothing above \
@@ -6290,6 +6302,11 @@ pub fn event_dot_loop_head_maybe_moved(my_name: &String) -> String {
         "{0} may have been moved: the loop can come back here after {0} is moved further down, so {0} can't be used until it gets a new value",
         styled_name_html(my_name)
     )
+}
+
+pub fn event_dot_loop_head_maybe_refilled(my_name: &str) -> String {
+    let name = styled_name_html(my_name);
+    format!("The borrow checker can't prove that {name} holds a value at the start of the loop body. It considers paths where an earlier iteration left {name} initialized. {name} can't be used here until it gets a new value")
 }
 
 // At the end of a `while` / `for` loop, for such a variable: the loop
