@@ -95,7 +95,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     })
   }
 
-  pub(super) fn end_slot_matches(facts: &crate::facts::BodyFacts, place: &EndPlace, column: &ResourceAccessPoint) -> bool {
+  pub(crate) fn end_slot_matches(facts: &crate::facts::BodyFacts, place: &EndPlace, column: &ResourceAccessPoint) -> bool {
     let local = Local::from_usize(place.local);
     if column.scope_local() != Some(local) {
       return false;
