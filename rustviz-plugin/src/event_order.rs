@@ -120,6 +120,25 @@ impl<'tcx> Order<'_, 'tcx> {
         // loans. The reference can be used (or stored) through a fresh
         // reborrow, while borrow checking still tracks those candidates.
         let ids = self.ends.get(&id).map(Vec::as_slice).unwrap_or_default();
+        if let (false, [loan]) = (hold_end, ids) {
+            if let (Some(local), Some(lender), Some(info)) = (holder.ref_local(), endpoints(event).1.extract_rap(), self.loan(*loan)) {
+                if info.lender_local == lender.owner_local() && info.lender == *lender.name()
+                    && self.references.named_release(id, *loan, holder, self.reference_facts)
+                    && self.reference_facts.ends(*loan).any(|end| end.release
+                        && self.reference_facts.stores.get(&crate::facts::Occurrence {
+                            successor: None, ..end.fact.occurrence
+                        }).is_some_and(|store| store.destination.as_local() == Some(local)
+                            && store.installed == [*loan]
+                            && store.incoming.is_some_and(|old| old.iter().any(|&old| old != *loan
+                                && self.old_reference_ends_on_bypass(old, local, store.fact.location)))))
+                {
+                    layout.holder_handoff_titles.entry(id).or_insert_with(|| {
+                        crate::svg_generator::hover_messages::event_dot_borrow_of_ends(
+                            holder.name(), lender.name(), matches!(event, E::MutableDie { .. }))
+                    });
+                }
+            }
+        }
         for (&at, origins) in self.facts.returned_reference_loans.iter().filter(|(_, loans)| loans.len() > 1) {
             let mut places = origins.iter().filter_map(|&id| self.borrowed_place(self.loan(id)?));
             if !places.next().is_some_and(|first| places.any(|place| place != first)) { continue; }
@@ -181,6 +200,29 @@ impl<'tcx> Order<'_, 'tcx> {
             format!("{name}'s shared reference stops being used here. The borrow continues through another reference.")
         } else { return };
         layout.holder_handoff_titles.entry(id).or_insert(title);
+    }
+
+    /// The unused store replaces a generation whose last call is on a
+    /// sibling path. Its end used to share the store's drawing row.
+    fn old_reference_ends_on_bypass(&self, loan: usize, local: rustc_middle::mir::Local, store: Location) -> bool {
+        let ends = || self.reference_facts.ends(loan).filter(move |end| end.release
+            && end.fact.drop_route == DropRoute::Normal
+            && matches!(end.fact.end_places.as_slice(), [slot] if slot.local == local.index() && slot.projection.is_empty()));
+        ends().any(|end| {
+            let edge = end.fact.occurrence;
+            self.facts.entered(edge.at, edge.successor).is_some()
+                && edge.successor.is_some_and(|next| edge_dominates_use(&self.body.basic_blocks, edge.at, next, store))
+                && crate::facts::real_successor_blocks(self.body, edge.at.block).into_iter().any(|other| {
+                    let other = other.start_location();
+                    Some(other) != edge.successor && ends().any(|end| {
+                        let release = end.fact.occurrence;
+                        release.at == self.body.terminator_loc(release.at.block)
+                            && matches!(self.body[release.at.block].terminator().kind, TerminatorKind::Call { target: Some(next), .. }
+                                if release.successor == Some(next.start_location()))
+                            && edge_dominates_use(&self.body.basic_blocks, edge.at, other, release.at)
+                    })
+                })
+        })
     }
 
     /// When a historical loan ends on the same edge, the field's own
@@ -711,6 +753,22 @@ impl<'tcx> Order<'_, 'tcx> {
         };
         let at = sites[0].order;
         sites.iter().all(|e| e.order == at).then_some((at.0, at.1, at.2 as i8, 0))
+    }
+
+    /// Ordering a selected release against a use needs the store or
+    /// call that the visitor associated with that event, even when more
+    /// than one loan on the row has the same displayed endpoints.
+    fn use_point(&self, event: &E, row: &Row) -> Option<Point> {
+        let id = event.get_id();
+        if let Some(store) = self.references.installs.get(&id).filter(|s| s.row == row.line) {
+            return Some(fact_point(store.fact));
+        }
+        if !matches!(event, E::PassByStaticReference { .. } | E::PassByMutableReference { .. }) { return None; }
+        if let Some(&at) = self.shared_call_sites.get(&id) {
+            let rank = self.body.basic_blocks.reverse_postorder().iter().position(|&b| b == at.block)?;
+            return Some((rank, at.statement_index, 0, 0));
+        }
+        self.call_input_point(event)
     }
 
     /// The fact source of a reborrow can differ from the displayed
@@ -1456,6 +1514,58 @@ impl<'tcx> Order<'_, 'tcx> {
         layout.aggregate_titles.insert(*id, title);
     }
 
+    /// A shared field can carry an exclusive loan through a call
+    /// result or a later reborrow. Describe the permission of the field
+    /// and the restriction of the original loan separately.
+    fn describe_shared_field(&self, event: &E, row: &Row, layout: &mut RowLayout) {
+        use crate::svg_generator::hover_messages::{shared_field_from_mutable, styled_name_html};
+        let (field, owner, id, arrives) = match event {
+            E::MutableBorrow { from: ResourceTy::Value(owner), to: ResourceTy::Value(field), via: Some(_), id, .. } =>
+                (field, owner, *id, true),
+            E::MutableDie { from: ResourceTy::Value(field), to: ResourceTy::Value(owner), still_borrowed_by, id, .. }
+                if still_borrowed_by.is_empty() => (field, owner, *id, false),
+            _ => return,
+        };
+        if !field.is_member() || !field.is_ref() || field.is_mutref() { return; }
+        let Some(local) = owner.owner_local() else { return };
+        let of_owner = |loan| self.loan(loan).is_some_and(|info|
+            info.kind == "mut" && self.borrowed_place(info).and_then(|place| place.as_local()) == Some(local));
+        let field_end = |edge: &Ev| edge.drop_route == DropRoute::Normal && edge.end_places.iter()
+            .any(|p| ExprVisitor::end_slot_matches(self.facts, p, field));
+        if arrives {
+            if normal_facts(row).any(|edge| matches!(edge.fact, Fact::Borrow { loan, .. }
+                if self.matches(event, edge) && of_owner(loan)
+                    && self.reference_facts.ends(loan).any(|end| end.release && field_end(end.fact))))
+            {
+                layout.result_lend_titles.entry(id)
+                    .or_insert_with(|| shared_field_from_mutable(field.name(), owner.name()));
+            }
+            return;
+        }
+        let Some(ids) = self.ends.get(&id) else { return };
+        // Keep the grouped caption when this field releases the
+        // restrictions of several possible lenders on the same row.
+        let mut parents = normal_facts(row).filter_map(|edge| {
+            let Fact::BorrowEnd { loan, .. } = edge.fact else { return None };
+            (field_end(edge) && self.loan(loan).is_some_and(|info| info.kind == "mut")).then_some(loan)
+        });
+        if let Some(first) = parents.next() {
+            if parents.any(|loan| loan != first) { return; }
+        }
+        let ends_here = |loan| self.reference_facts.ends(loan).any(|end| end.release && end.row == row.line && field_end(end.fact));
+        if ids.iter().any(|&loan| self.loan(loan).is_some_and(|child| child.kind == "shared"
+            && child.made_through.iter().copied().any(of_owner)) && ends_here(loan))
+        {
+            let name = styled_name_html(field.name());
+            layout.holder_handoff_titles.entry(id).or_insert_with(|| format!("{name}'s immutable borrow ends"));
+        } else if ids.iter().copied().any(|loan| of_owner(loan) && ends_here(loan)) {
+            let field = styled_name_html(field.name());
+            let owner = styled_name_html(owner.name());
+            layout.holder_handoff_titles.entry(id).or_insert_with(|| format!(
+                "{field} stops using its shared reference. The original mutable borrow of {owner} ends."));
+        }
+    }
+
     fn destructor_before_release(
         &self,
         drop: &E,
@@ -2118,6 +2228,7 @@ impl<'tcx> Order<'_, 'tcx> {
             };
             for &i in &indices {
                 let event = &events[i].1;
+                self.describe_shared_field(event, row, layout);
                 self.note_copied_call_sharers(event, row, layout);
                 if let Some(source) = self.multiline_call_release(event, row) {
                     layout.call_release_rows.insert(event.get_id(), source);
@@ -2183,6 +2294,7 @@ impl<'tcx> Order<'_, 'tcx> {
             {
                 continue;
             }
+            self.order_shared_releases(&indices, events, row, map, layout);
             self.order_stores(&indices, events, layout);
             // Several generations can end on distinct calls on one
             // source row. Stage them only if the whole row has a
@@ -2204,6 +2316,9 @@ impl<'tcx> Order<'_, 'tcx> {
             // Insert each borrow boundary relative to the MIR effects on
             // its columns. An unrelated column or an unlocated event keeps
             // its position unless a proven dependency requires moving it.
+            let placed_ends: Vec<_> = indices.iter().map(|&i| &events[i].1).filter(|event|
+                matches!(event, E::MutableDie { still_borrowed_by, .. } if still_borrowed_by.is_empty())
+                    && layout.arm_end_occurrences.contains_key(&event.get_id())).collect();
             let points: Vec<_> = indices
                 .iter()
                 .map(|&i| {
@@ -2212,6 +2327,11 @@ impl<'tcx> Order<'_, 'tcx> {
                         .get(&events[i].1.get_id())
                         .copied()
                         .or_else(|| self.point(&events[i].1, row, straight_line))
+                        .or_else(|| {
+                            let event = &events[i].1;
+                            placed_ends.iter().any(|release| related(release, event))
+                                .then(|| self.use_point(event, row)).flatten()
+                        })
                 })
                 .collect();
             let mut dependencies = BTreeSet::new();
@@ -2259,7 +2379,8 @@ impl<'tcx> Order<'_, 'tcx> {
                             layout.transfer_stack.extend([ids.0, ids.1]);
                         }
                     }
-                    if exact_order || self.before(a, b, points[i], points[j], row) {
+                    if exact_order || layout.shared_release_order.contains(&ids) || layout.end_order.contains(&ids)
+                        || self.before(a, b, points[i], points[j], row) {
                         dependencies.insert(ids);
                         layout.dependencies.insert(ids);
                         if end(a) && end(b) {
@@ -2289,6 +2410,91 @@ impl<'tcx> Order<'_, 'tcx> {
             }
         }
         for (id, at) in handoffs { self.order_call_handoff(events, map, layout, id, at); }
+    }
+
+    /// A row can depict two releases of the same lender. Use their
+    /// compiler edges to decide whether a borrow survives the first one.
+    fn order_shared_releases(
+        &self, indices: &[usize], events: &mut [(usize, E)], row: &Row,
+        map: &mut BTreeMap<usize, Vec<E>>, layout: &mut RowLayout,
+    ) {
+        use crate::facts::repoints::precedes;
+        let shared = |i: usize| {
+            let E::StaticDie { from: ResourceTy::Value(holder), to: ResourceTy::Value(lender), id, .. } = &events[i].1
+                else { return None; };
+            let (local, owner) = (holder.ref_local()?, lender.owner_local()?);
+            if holder.is_member() || lender.is_member() || holder == lender { return None; }
+            let [loan] = self.ends.get(id)?.as_slice() else { return None; };
+            let (issued, borrow) = self.body_borrow(*loan)?;
+            if borrow != owner { return None; }
+            let placed = layout.arm_end_occurrences.get(id);
+            let ends: Vec<_> = self.reference_facts.ends(*loan).filter(|end| end.release
+                && end.fact.drop_route == DropRoute::Normal
+                && placed.map_or(end.row == row.line, |edge| end.fact.occurrence == *edge)
+                && matches!(end.fact.end_places.as_slice(), [p] if p.local == local.index() && p.projection.is_empty()))
+                .collect();
+            (!ends.is_empty()).then_some((*id, *loan, issued, owner, local, ends))
+        };
+        let shared: Vec<_> = indices.iter().filter_map(|&i| shared(i).map(|e| (i, e))).collect();
+        let remaining = |loan, end: &Ev| self.facts.shared_after_release.get(&(loan, end.occurrence));
+        for (i, (early, loan, issue, owner, holder, ends)) in &shared {
+            for (j, (late, other, other_issue, other_owner, next_holder, later)) in &shared {
+                if loan == other || owner != other_owner || holder == next_holder { continue; }
+                if let ([a], [b]) = (ends.as_slice(), later.as_slice()) {
+                    if a.fact.occurrence == b.fact.occurrence {
+                        // A single edge has no intermediate state. Use
+                        // borrow issuance (MIR order) to order the marks.
+                        if (issue, loan) < (other_issue, other) {
+                            layout.end_order.insert((*early, *late));
+                        }
+                        if let Some(names) = remaining(*loan, a.fact) {
+                            let E::StaticDie { still_borrowed_by, .. } = &mut events[*i].1 else { unreachable!() };
+                            *still_borrowed_by = names.iter().map(|p| p.name.clone()).collect();
+                            layout.checked_shared_ends.insert(*early);
+                        }
+                        continue;
+                    }
+                }
+                // This stack has two stages. Three releases of this
+                // lender would need a separate row for each live interval.
+                if shared.iter().filter(|(_, (_, _, _, other, _, _))| other == owner).count() != 2 { continue; }
+                let mut pairs = ends.iter().flat_map(|a| later.iter().filter_map(|b| {
+                    (precedes(self.body, a.fact, b.fact) && remaining(*loan, a.fact).is_some_and(|names|
+                        names.iter().any(|p| p.local == next_holder.index() && p.projection.is_empty())))
+                        .then_some((a.fact, b.fact))
+                }));
+                let Some((first, last)) = pairs.next().filter(|_| pairs.next().is_none()) else { continue; };
+                let both_placed = layout.has_arm_point(*early) && layout.has_arm_point(*late);
+                let listed = |id| map.get(&row.line).is_some_and(|es| es.iter().any(|e| e.get_id() == id));
+                if !(both_placed || listed(*early) && listed(*late)) { continue; }
+                let names = remaining(*loan, first).unwrap();
+                let E::StaticDie { still_borrowed_by, .. } = &mut events[*i].1 else { unreachable!() };
+                *still_borrowed_by = names.iter().map(|p| p.name.clone()).collect();
+                layout.checked_shared_ends.insert(*early);
+                if let Some(names) = remaining(*other, last) {
+                    let E::StaticDie { still_borrowed_by, .. } = &mut events[*j].1 else { unreachable!() };
+                    *still_borrowed_by = names.iter().map(|p| p.name.clone()).collect();
+                    layout.checked_shared_ends.insert(*late);
+                }
+                layout.shared_release_order.insert((*early, *late));
+                let arrows = map.entry(row.line).or_default();
+                for &k in [i, j] {
+                    let event = &events[k].1;
+                    if let Some(arrow) = arrows.iter_mut().find(|e| e.get_id() == event.get_id()) {
+                        *arrow = event.clone();
+                    } else {
+                        arrows.push(event.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn body_borrow(&self, loan: usize) -> Option<(Point, rustc_middle::mir::Local)> {
+        let info = self.loan(loan)?;
+        let at = info.issue?;
+        let rank = self.body.basic_blocks.reverse_postorder().iter().position(|&block| block == at.block)?;
+        Some(((rank, at.statement_index, 0, 0), self.borrowed_place(info)?.as_local()?))
     }
 
     /// A temporary call or capture loan released on a normal call return.
@@ -2598,6 +2804,11 @@ pub struct RowLayout {
     /// Whether the borrow itself ends on the statement that copies the reference.
     pub(crate) fork_copy_stops: BTreeMap<usize, bool>,
     pub(crate) fork_end_cases: BTreeMap<usize, String>,
+    pub(crate) fork_end_approach: BTreeMap<usize, String>,
+    pub(crate) qualified_entry_ends: BTreeSet<usize>,
+    /// Continuing shared loans read from the release edge.
+    pub(crate) checked_shared_ends: BTreeSet<usize>,
+    pub(crate) shared_release_order: BTreeSet<(usize, usize)>,
     /// Return-edge wording and the lender-only conclusion, when unrestricted.
     pub(crate) joined_end_titles: BTreeMap<usize, (String, Option<String>)>,
     /// Owned columns on the continuation of a replacement arm.
@@ -2609,6 +2820,8 @@ pub struct RowLayout {
     pub(crate) holder_end_mutability: BTreeMap<usize, bool>,
     pub(crate) holder_handoff_titles: BTreeMap<usize, String>,
     pub(crate) result_lend_titles: BTreeMap<usize, String>,
+    /// A shared reborrow arriving in a field while its parent keeps the lender restricted.
+    pub(crate) shared_call_field_arrivals: BTreeSet<usize>,
     pub(crate) alternative_reference_results: BTreeSet<usize>,
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
     pub(crate) staged_mutable_references: BTreeSet<usize>,
@@ -2716,6 +2929,10 @@ impl RowLayout {
         self.copy_release_arrows.append(&mut other.copy_release_arrows);
         self.fork_copy_stops.append(&mut other.fork_copy_stops);
         self.fork_end_cases.append(&mut other.fork_end_cases);
+        self.fork_end_approach.append(&mut other.fork_end_approach);
+        self.qualified_entry_ends.append(&mut other.qualified_entry_ends);
+        self.checked_shared_ends.append(&mut other.checked_shared_ends);
+        self.shared_release_order.append(&mut other.shared_release_order);
         self.joined_end_titles.append(&mut other.joined_end_titles);
         self.fork_write_owners.append(&mut other.fork_write_owners);
         self.fieldless_lenders.append(&mut other.fieldless_lenders);
@@ -2726,6 +2943,7 @@ impl RowLayout {
         self.released_reference_fields.append(&mut other.released_reference_fields);
         self.shared_through_call.append(&mut other.shared_through_call);
         self.result_lend_titles.append(&mut other.result_lend_titles);
+        self.shared_call_field_arrivals.append(&mut other.shared_call_field_arrivals);
         self.temp_drop_flags.append(&mut other.temp_drop_flags);
         self.temp_scope_ends.append(&mut other.temp_scope_ends);
         self.loop_scope_owns.append(&mut other.loop_scope_owns);

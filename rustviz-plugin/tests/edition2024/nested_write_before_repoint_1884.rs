@@ -36,3 +36,16 @@ fn converging(replace: bool, branch: bool) {
         see(r);
     }
 }
+
+fn common_repoint(write: bool) {
+    let mut s = String::from("old");
+    let t = String::from("new");
+    let mut r = &s;
+    if write {
+        s.push('!');
+    } else {
+        see(r);
+    }
+    r = &t;
+    see(r);
+}

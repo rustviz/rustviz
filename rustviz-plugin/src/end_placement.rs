@@ -698,10 +698,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       .filter(|(_, e, _)| e.get_id() < self.first_synthesized_end)
       .map(|(row, e, path)| (*row, e.clone(), path.clone()))
       .collect();
+    let mut promoted = BTreeSet::new();
     let mut emitted = BTreeSet::new();
     let mut remove = BTreeSet::new();
     let mut put = Vec::new();
-    for (line, ev, origin) in templates {
+    for (line, ev, origin) in &templates {
+      let (line, ev) = (*line, ev.clone());
       let ids = self.end_loans[&ev.get_id()].clone();
       if let Some((store, [end])) = self.drawn_references.replaced_by.get(&ev.get_id())
         .zip(self.drawn_references.ends.get(&ev.get_id()).map(Vec::as_slice))
@@ -720,11 +722,73 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           }
         }
       }
+      if let Some(placed) = self.shared_call_field_ends(facts, &switches, &ev, line, origin, &ids) {
+        if !placed.is_empty() {
+          remove.insert(ev.get_id());
+          put.extend(placed);
+        }
+        continue;
+      }
+      // A shared call result can keep the original exclusive loan live.
+      // Promote the holder stop only at its own last-holder edge.
+      if let ExternalEvent::RefDie { slot, from: ResourceTy::Value(holder), to: ResourceTy::Value(lender), id, .. } = &ev {
+        if let ([loan], Some(local), Some(holder_local)) = (ids.as_slice(), lender.owner_local(), holder.ref_local()) {
+          if !holder.is_mutref() && self.bwf.borrow_set.location_map().get_index(*loan).is_some_and(|(_, data)|
+            matches!(data.kind(), rustc_middle::mir::BorrowKind::Mut { .. })
+              && data.borrowed_place().as_local() == Some(local))
+          {
+            let releases: BTreeMap<_, _> = self.reference_effects.ends(*loan).filter_map(|release| {
+              let Fact::BorrowEnd { to_line, .. } = release.fact.fact else { return None };
+              if release.fact.drop_route != DropRoute::Normal || !matches!(release.fact.end_places.as_slice(),
+                [place] if place.local == holder_local.index() && place.projection.is_empty())
+              {
+                return None;
+              }
+              let site = self.normal_fork_site(facts, &switches, release.row, release.fact, to_line).0;
+              site.path.starts_with(origin).then_some((release.key(), (release, site)))
+            }).collect();
+            // The shared field's parent can end through this holder on
+            // multiple descendant arms. Require a release there on every
+            // normal edge of the original loan before splitting the slot.
+            let split = releases.len() > 1 && self.shared_call_field_loans.values().any(|parent| parent == loan)
+              && self.reference_effects.ends(*loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal)
+                .all(|end| releases.contains_key(&end.key()))
+              && releases.values().all(|(_, site)| site.path.len() > origin.len());
+            if split || releases.values().any(|(_, site)| site.matches(self.preprocessed_events, origin, line, *id)) {
+              let mut first = true;
+              for (key, (release, site)) in releases {
+                let covered = templates.iter().any(|(row, other, path)| {
+                  matches!(other, ExternalEvent::MutableDie { still_borrowed_by, .. } if still_borrowed_by.is_empty())
+                    && endpoints(other).1 == &ResourceTy::Value(lender.clone())
+                    && self.end_loans[&other.get_id()].contains(loan)
+                    && site.matches(self.preprocessed_events, path, *row, other.get_id())
+                });
+                if covered || !promoted.insert(key) { continue; }
+                let mut end = ExternalEvent::MutableDie {
+                  slot: *slot, from: ResourceTy::Value(holder.clone()), to: ResourceTy::Value(lender.clone()),
+                  id: *id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new(),
+                };
+                identify_end(&mut end, !first, ids.clone(), self.unique_id, &mut self.end_loans);
+                first = false;
+                let id = end.get_id();
+                self.row_layout.record_arm_point(id, release.fact);
+                self.drawn_references.ends.insert(id, vec![release]);
+                if let Some(title) = self.edge_release_title(facts, &end, &[release]) {
+                  self.row_layout.joined_end_titles.insert(id, title);
+                }
+                remove.insert(ev.get_id());
+                put.push((site, end));
+              }
+              if !first { continue; }
+            }
+          }
+        }
+      }
       let synthesized = ev.get_id() >= self.first_synthesized_end;
       if synthesized {
         if walk.iter().any(|(row, other, path)| {
           *row == line
-            && *path == origin
+            && path == origin
             && std::mem::discriminant(other) == std::mem::discriminant(&ev)
             && endpoints(other) == endpoints(&ev)
             && self.end_loans.get(&other.get_id()) == Some(&ids)
@@ -919,7 +983,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let paths: Vec<_> = sites.keys().map(|s| &s.path).collect();
         let mut common = paths[0].clone();
         common.truncate((0..common.len()).take_while(|&i| paths.iter().all(|p| p.get(i) == common.get(i))).count());
-        if sites.keys().any(|s| s.row == line && s.path == origin) {
+        if sites.keys().any(|s| s.row == line && &s.path == origin) {
           Site { path: origin.clone(), before: None, row: line }
         } else if let Some(boundary) = sites.keys().find(|s| s.row == line && s.before.is_some()) {
           boundary.clone()
@@ -946,7 +1010,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let detached = lender_only.contains(&site);
         let ends = if individual { boundaries.remove(&site).unwrap_or_default() }
           else { boundaries.values().flatten().copied().collect() };
-        if !detached && !individual && site.matches(self.preprocessed_events, &origin, line, ev.get_id()) {
+        if !detached && !individual && site.matches(self.preprocessed_events, origin, line, ev.get_id()) {
           self.drawn_references.ends.insert(ev.get_id(), ends);
           continue;
         }
@@ -1394,6 +1458,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut remove = BTreeSet::new();
     let mut put = Vec::new();
     for (line, ev, origin) in slots {
+      if let Some(placed) = self.reborrow_parent_ends(facts, &switches, &ev, line, &origin) {
+        if !placed.is_empty() {
+          remove.insert(ev.get_id());
+          put.extend(placed.into_iter().map(|(site, end)| (site.path, site.before, (site.row, end), false)));
+        }
+        continue;
+      }
       // The normal-fork pass has already placed this return on its
       // particular MIR edge, including a call after a nested decision.
       if self.row_layout.has_arm_point(ev.get_id()) { continue; }
@@ -1733,6 +1804,154 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     for (p, b, e, listed) in put {
       insert(self.preprocessed_events, self.event_line_map, &p, b, e, listed);
     }
+  }
+
+  /// A field's shared reborrow can stop at a different edge from the
+  /// exclusive input loan that the call signature keeps live.
+  fn shared_call_field_ends(
+    &mut self, facts: &'a crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>,
+    template: &ExternalEvent, line: usize, origin: &Path, ids: &[usize],
+  ) -> Option<Vec<(Site, ExternalEvent)>> {
+    let (from, to) = endpoints(template);
+    let field = from.extract_rap().filter(|r| r.is_ref() && !r.is_mutref() && r.is_member())?;
+    let mut families = ids.iter().filter_map(|loan| Some((*loan, *self.shared_call_field_loans.get(loan)?)));
+    let (child, parent) = families.next().filter(|_| families.next().is_none())?;
+    let normal = |end: &Boundary<'_>| end.release && end.fact.drop_route == DropRoute::Normal;
+    let mut ends = self.reference_effects.ends(child).filter(|end| normal(end)
+      && end.fact.end_places.iter().any(|p| Self::end_slot_matches(facts, p, field)));
+    let end = ends.next().filter(|first| ends.all(|other| other.key() == first.key()))?;
+    let site = |end: Boundary<'_>| {
+      let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { unreachable!() };
+      self.normal_fork_site(facts, switches, end.row, end.fact, to_line).0
+    };
+    let field_site = site(end);
+    let old = template.get_id();
+    if ids == [child] && matches!(template, ExternalEvent::RefDie { .. })
+      && field_site.matches(self.preprocessed_events, origin, line, old)
+    {
+      self.drawn_references.ends.insert(old, vec![end]);
+      return Some(Vec::new());
+    }
+    if ids.len() != 2 || !ids.contains(&parent)
+      || field_site.path != *origin || !matches!(template, ExternalEvent::MutableDie { still_borrowed_by, .. } if still_borrowed_by.is_empty())
+    {
+      return None;
+    }
+    let mut parents = self.reference_effects.ends(parent).filter(normal);
+    let release = parents.next().filter(|first| parents.all(|other| other.key() == first.key()))?;
+    let lender_site = site(release);
+    if !lender_site.matches(self.preprocessed_events, origin, line, old)
+      || (end.fact.occurrence != release.fact.occurrence
+        && !crate::facts::repoints::precedes(&self.bwf.body, end.fact, release.fact))
+    {
+      return None;
+    }
+    let mut placed = template.clone();
+    let ExternalEvent::MutableDie { from: holder, .. } = &mut placed else { unreachable!() };
+    *holder = ResourceTy::Anonymous;
+    identify_end(&mut placed, true, vec![parent], self.unique_id, &mut self.end_loans);
+    self.row_layout.record_arm_point(placed.get_id(), release.fact);
+    self.drawn_references.ends.insert(placed.get_id(), vec![release]);
+    if let Some(title) = self.edge_release_title(facts, &placed, &[release]) {
+      self.row_layout.joined_end_titles.insert(placed.get_id(), title);
+    }
+    let holder_end = ExternalEvent::RefDie {
+      slot: template.end_slot()?, from: from.clone(), to: to.clone(), id: old, num_curr_borrowers: 1,
+    };
+    self.end_loans.insert(old, vec![child]);
+    self.row_layout.record_arm_point(old, end.fact);
+    self.drawn_references.ends.insert(old, vec![end]);
+    Some(vec![(field_site, holder_end), (lender_site, placed)])
+  }
+
+  /// Release a whole-place exclusive loan on the edges that end its
+  /// reborrow, including separate returns in descendant arms.
+  fn reborrow_parent_ends(
+    &mut self, facts: &'a crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>,
+    template: &ExternalEvent, line: usize, origin: &Path,
+  ) -> Option<Vec<(Site, ExternalEvent)>> {
+    let ExternalEvent::MutableDie {
+      from: ResourceTy::Value(holder), to: ResourceTy::Value(lender), still_borrowed_by, id, slot, ..
+    } = template else { return None };
+    if origin.is_empty() || !holder.is_mutref() || !still_borrowed_by.is_empty() { return None; }
+    let [loan] = self.end_loans.get(id)?.as_slice() else { return None };
+    let loan = *loan;
+    let local = holder.ref_local()?;
+    let owner = lender.owner_local()?;
+    let borrow = self.bwf.borrow_set.location_map().get_index(loan)?.1;
+    if !matches!(borrow.kind(), rustc_middle::mir::BorrowKind::Mut { .. })
+      || borrow.borrowed_place().as_local() != Some(owner)
+      || !self.bwf.body.local_decls[owner].ty.is_box() { return None; }
+    let is_holder = |p: &crate::facts::EndPlace| p.local == local.index() && p.projection.is_empty();
+    let mut handoffs = self.reference_effects.ends(loan).filter_map(|hold| {
+      let Fact::HoldEnd { to_line, .. } = hold.fact.fact else { return None };
+      if hold.fact.drop_route != DropRoute::Normal || !hold.fact.end_places.iter().any(is_holder) {
+        return None;
+      }
+      let mut children = facts.loans.iter().filter(|child| child.issue == Some(hold.fact.occurrence.at)
+        && child.lender_local == Some(local) && child.made_through == [loan]
+        && !child.direct_locals.is_empty());
+      let child = children.next().filter(|_| children.next().is_none())?;
+      let site = self.normal_fork_site(facts, switches, hold.row, hold.fact, to_line).0;
+      Some((hold, child.loan, site))
+    });
+    let (hold, child, handoff) = handoffs.next().filter(|_| handoffs.next().is_none())?;
+    let child_ends: BTreeSet<_> = self.reference_effects.ends(child)
+      .filter(|end| end.release && end.fact.drop_route == DropRoute::Normal)
+      .map(|end| end.fact.occurrence).collect();
+    let mut releases = BTreeMap::new();
+    for end in self.reference_effects.ends(loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal) {
+      let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { unreachable!() };
+      let (site, _) = self.normal_fork_site(facts, switches, end.row, end.fact, to_line);
+      if !site.path.starts_with(origin) { continue; }
+      let through_child = child_ends.contains(&end.fact.occurrence)
+        && site.path.starts_with(&handoff.path)
+        && crate::facts::repoints::precedes(&self.bwf.body, hold.fact, end.fact);
+      if !through_child && !end.fact.end_places.iter().any(is_holder) { return None; }
+      if releases.insert(site, (end, through_child)).is_some_and(|(old, _)| old.key() != end.key()) {
+        return None;
+      }
+    }
+    if let Some((site, (end, _))) = releases.first_key_value().filter(|_| releases.len() == 1) {
+      if site.matches(self.preprocessed_events, origin, line, *id) {
+        self.row_layout.record_arm_point(*id, end.fact);
+        self.drawn_references.ends.insert(*id, vec![*end]);
+        if let Some(title) = self.edge_release_title(facts, template, &[*end]) {
+          self.row_layout.joined_end_titles.insert(*id, title);
+        }
+        return Some(Vec::new());
+      }
+    }
+    if !handoff.path.starts_with(origin) || !releases.values().any(|(_, child)| *child) { return None; }
+    let detached = |end: Boundary<'_>| !end.fact.end_places.iter().any(is_holder);
+    let mut placed = Vec::new();
+    // An unused reborrow can end with no direct holder of its parent.
+    // Keep the reference's own stop at the handoff in that case.
+    if releases.values().any(|(end, _)| detached(*end)) {
+      let holder_end = ExternalEvent::RefDie {
+        slot: *slot, from: ResourceTy::Value(holder.clone()), to: ResourceTy::Value(lender.clone()),
+        id: *id, num_curr_borrowers: 1,
+      };
+      self.row_layout.record_arm_point(*id, hold.fact);
+      self.drawn_references.ends.insert(*id, vec![hold]);
+      placed.push((handoff, holder_end));
+    }
+    for (site, (end, _)) in releases {
+      let mut event = template.clone();
+      if detached(end) {
+        let ExternalEvent::MutableDie { from, .. } = &mut event else { unreachable!() };
+        *from = ResourceTy::Anonymous;
+      }
+      identify_end(&mut event, !placed.is_empty(), vec![loan], self.unique_id, &mut self.end_loans);
+      let id = event.get_id();
+      self.row_layout.record_arm_point(id, end.fact);
+      self.drawn_references.ends.insert(id, vec![end]);
+      if let Some(title) = self.edge_release_title(facts, &event, &[end]) {
+        self.row_layout.joined_end_titles.insert(id, title);
+      }
+      placed.push((site, event));
+    }
+    Some(placed)
   }
 
   fn branch_switches(&self) -> BTreeMap<usize, Vec<Location>> {

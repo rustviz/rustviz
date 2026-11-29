@@ -78,25 +78,22 @@ fn write_through(body: &rustc_middle::mir::Body<'_>, at: Location, holder: Local
 }
 
 impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
-  /// An omitted else still needs a leg if it bypasses a condition call
-  /// in an already drawn nested fork. The call's return and the bypass
-  /// are different releases even when the outer body only reads.
-  pub(crate) fn nested_condition_end_needs_bypass(&self, branch: rustc_hir::HirId, events: &super::Events) -> bool {
+  /// A condition call and an edge that skips it can release the same
+  /// loan at different points. Find the test on the taken edge in MIR,
+  /// even when reaching it passes through another match or loop.
+  pub(crate) fn nested_condition_end_needs_bypass(&self, branch: rustc_hir::HirId) -> bool {
     let Some(facts) = self.body_facts else { return false };
     if facts.dead_arms.get(&branch).is_some_and(|arms| !arms.is_empty()) { return false; }
     let body = &self.bwf.body;
-    let mut work = vec![events];
-    let mut tests = BTreeSet::new();
-    while let Some(events) = work.pop() {
-      for (_, event) in events {
-        let ExternalEvent::Branch { branches, branch_type: BranchType::If(..), .. } = event else { continue };
-        if let Some(source) = branches.first().and_then(|arm| arm.source) {
-          tests.extend(facts.tests_of(source.branch));
-        }
-        work.extend(branches.iter().map(|arm| &arm.e_data));
-      }
-    }
-    if tests.is_empty() { return false; }
+    let feeds_test = |end: &Ev| {
+      if !call_return(body, end) { return false; }
+      let TerminatorKind::Call { destination, target: Some(next), .. } =
+        body[end.location.block].terminator().kind else { return false; };
+      let TerminatorKind::SwitchInt { discr, .. } = &body[next].terminator().kind else { return false; };
+      discr.place() == Some(destination)
+        && facts.switches.iter().any(|test| test.edge.switch == body.terminator_loc(next)
+          && test.branch.is_some_and(|owner| owner != branch))
+    };
     let ends = facts.rows.iter().flat_map(|row| &row.facts);
     ends.clone().any(|end| {
       let Fact::BorrowEnd { loan, .. } = end.fact else { return false };
@@ -113,7 +110,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               && returned.drop_route == DropRoute::Normal
               && matches!(returned.exact_end_places.as_slice(), [slot]
                 if slot.local == holder.local && slot.projection == holder.projection)
-              && call_return(body, returned) && returned.occurrence.successor.is_some_and(|at| tests.contains(&at))
+              && feeds_test(returned)
               && crate::event_order::edge_dominates_use(&body.basic_blocks, end.location, taken, returned.location)
           })
         })
@@ -164,7 +161,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     })
   }
 
-  pub(super) fn end_slot_matches(facts: &crate::facts::BodyFacts, place: &EndPlace, column: &ResourceAccessPoint) -> bool {
+  pub(crate) fn end_slot_matches(facts: &crate::facts::BodyFacts, place: &EndPlace, column: &ResourceAccessPoint) -> bool {
     let local = Local::from_usize(place.local);
     if column.scope_local() != Some(local) {
       return false;
@@ -2069,7 +2066,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if reference_fork && checked_shared {
           if let ExternalEvent::StaticDie { still_borrowed_by, .. } = &mut e {
             *still_borrowed_by = shared_after(edge).unwrap().iter().map(|place| place.name.clone()).collect();
-            self.drawn_references.checked_shared_ends.insert(e.get_id());
+            self.row_layout.checked_shared_ends.insert(e.get_id());
           }
         }
         // A direct MIR assignment transfers the same reference into its
@@ -2141,6 +2138,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               put.push((s.clone(), end, false));
             }
             *from = ResourceTy::Anonymous;
+            if cases.ends_on_entry {
+              self.row_layout.qualified_entry_ends.insert(e.get_id());
+            } else {
+              self.row_layout.fork_end_approach.insert(e.get_id(), cases.approach.clone());
+            }
             self.row_layout.fork_end_cases.insert(e.get_id(), text);
           }
         }

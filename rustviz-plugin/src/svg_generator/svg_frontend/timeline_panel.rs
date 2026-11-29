@@ -3441,7 +3441,9 @@ fn render_dot(
                 data.title = iterator_item_stop_title(&visualization_data.timelines[hash].resource_access_point, "on this path");
             }
         }
-        if matches!(event, Event::MutableLend { .. } | Event::StaticLend { .. }) {
+        if matches!(event, Event::MutableLend { .. } | Event::StaticLend { .. })
+            || matches!(event, Event::StaticBorrow { id, .. } if layout.shared_call_field_arrivals.contains(id))
+        {
             if let Some(text) = layout.result_lend_titles.get(&event.get_id()) {
                 data.title.clone_from(text);
             }
@@ -3457,6 +3459,12 @@ fn render_dot(
                     data.title.push(' ');
                     data.title.push_str(restored);
                 }
+            }
+        }
+        if let Event::StaticReacquire { id, still_borrowed_by, .. } = event {
+            if !still_borrowed_by.is_empty() && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some() {
+                let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
+                data.title.push_str(&format!("; {lender} is read-only while the borrow is live"));
             }
         }
         if let Event::StaticReacquire { from: ResourceTy::Value(callee), id, .. }
@@ -11288,14 +11296,15 @@ fn render_branches(
                 }
             }
 
-            // This leg combines several feasible incoming edges. Its
-            // approach to the qualified end has the same path dependence.
-            if let Some((row, cases)) = branch.e_data.iter()
-                .filter(|(_, e)| matches!(e, Event::MutableReacquire { .. } | Event::StaticReacquire { .. })).find_map(|(row, e)|
-                visualization_data.row_layout.fork_end_cases.get(&e.get_id()).map(|cases| (row, cases))) {
+            // Explain how this leg can be reached while keeping the
+            // incoming state's restriction up to its own release mark.
+            if let Some((row, cases)) = branch.e_data.iter().find_map(|(row, e)|
+                visualization_data.row_layout.fork_end_approach.get(&e.get_id()).map(|cases| (row, cases))) {
                 for seg in segs.iter_mut().filter(|seg| seg.rows.1 <= *row
                     && matches!(seg.state, State::RevokedPrivilege { .. } | State::PartialPrivilege { s: LineState::Full })) {
-                    seg.title.clone_from(cases);
+                    if !seg.title.ends_with('.') { seg.title.push('.'); }
+                    seg.title.push(' ');
+                    seg.title.push_str(cases);
                 }
             }
 
@@ -11544,7 +11553,8 @@ fn aggregate_move_point(
 fn qualified_end(vd: &VisualizationData, history: &[(usize, Event)]) -> Option<usize> {
     history.iter()
         .filter(|(_, e)| matches!(e, Event::MutableReacquire { .. } | Event::StaticReacquire { .. }))
-        .find(|(_, e)| vd.row_layout.fork_end_cases.contains_key(&e.get_id()))
+        .find(|(_, e)| vd.row_layout.fork_end_cases.contains_key(&e.get_id())
+            && !vd.row_layout.qualified_entry_ends.contains(&e.get_id()))
         .map(|(row, _)| *row)
 }
 
@@ -12232,6 +12242,7 @@ fn render_timeline(
             continue;
         }
         let mut bounds = vec![*seg_start];
+        let mut allocation_drop = None;
         if owner {
             // OOS includes the placeholder occupied by the arm legs.
             if matches!(state, State::OutOfScope | State::ResourceMoved { dropped_by_hand: true, .. }) {
@@ -12243,13 +12254,21 @@ fn render_timeline(
                 // dot with a borrow and release earlier in the statement.
                 // At a branch join or a replacement, the corresponding
                 // arm or store supplies its own connector.
-                let connects_drop = history.iter().any(|(l, e)| l == seg_start && matches!(e, Event::Move { .. }))
-                    && history.iter().any(|(l, e)| l == seg_end && matches!(e, Event::OwnerGoOutOfScope { early: None, .. }))
-                    && !history.iter().any(|(l, e)| seg_start <= l && l <= seg_end && matches!(e, Event::Branch { .. }));
-                if !connects_drop || !visualization_data.fn_source_lines.get(hash)
+                let scope_end = history.iter().find_map(|(row, event)| match event {
+                    Event::OwnerGoOutOfScope { id, early: None, exit_site, .. } if row == seg_end => Some((id, exit_site)),
+                    _ => None,
+                });
+                if scope_end.is_none()
+                    || !history.iter().any(|(l, e)| l == seg_start && matches!(e, Event::Move { .. }))
+                    || history.iter().any(|(l, e)| seg_start <= l && l <= seg_end && matches!(e, Event::Branch { .. }))
+                    || !visualization_data.fn_source_lines.get(hash)
                     .is_some_and(|&function| visualization_data.state_table.is_box(function, rap.name(), rap.scope_local())) {
                     continue;
                 }
+                allocation_drop = scope_end.filter(|(_, site)| site.is_none())
+                    .and_then(|(id, _)| visualization_data.row_layout.scope_ends.get(id))
+                    .filter(|end| end.has_value && end.box_has_allocation && !end.moved && !end.unassigned
+                        && end.effect.runs() && (end.payload_moved || end.payload_maybe));
             }
             bounds.extend(seg_start + 1..*seg_end);
         } else if table_ref_rows {
@@ -12297,7 +12316,16 @@ fn render_timeline(
                 let point = (between_marks || before_field_release)
                     .then(|| segment_interval_point(visualization_data, row, history)).flatten();
                 let aggregate = line(row).and_then(|src| aggregate_move_point(&aggregate_moves, *seg_start, row, src));
-                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move, skipped_store);
+                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move, skipped_store)
+                    .or_else(|| {
+                        // The incoming source-row snapshot can include
+                        // cleanup or be absent after a jump. Connect to
+                        // a scope end that proves the Box allocation
+                        // survives even if its payload is gone.
+                        let end = allocation_drop?;
+                        Some((State::FullPrivilege { s: LineState::Full },
+                            hover_messages::state_box_contents_moved(rap.name(), end.payload_maybe)))
+                    });
                 if piece.is_none() && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. })) {
                     trunk_ended |= visualization_data.fn_source_lines.get(hash).zip(line(w[0]))
                         .is_some_and(|(f, src)| trunk_ends_at_fields(visualization_data, *f, rap.name(), w[0], src));

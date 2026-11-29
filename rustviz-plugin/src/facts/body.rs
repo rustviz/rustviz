@@ -4512,7 +4512,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
     let mut named_shared_loans = BTreeMap::<_, BTreeSet<_>>::new();
     for li in &loans {
-        if li.kind == "shared" && !li.direct_locals.is_empty() {
+        if li.kind == "shared" && !li.holders.is_empty() {
             if let Some(local) = bwf.borrow_set.location_map().get_index(li.loan)
                 .and_then(|(_, data)| data.borrowed_place().as_local())
             {
@@ -4624,12 +4624,27 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let borrowed = resolve_temp_deref(tcx, body, other.borrowed_place());
                         if !places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap) { return true; }
                         if borrowed != place || other.kind() != BorrowKind::Shared { return false; }
+                        let holds_on_edge = |slot: Place<'tcx>| {
+                            let origins = direct.before(to, slot);
+                            let carries = origins.definite_loan() == Some(id.index())
+                                || origins.complete() && origins.retained.get(&id.index()) == Some(&true)
+                                || origins.definite_call().is_some();
+                            carries && held_by_place(slot, t.start_index(to)).contains(&id.index())
+                        };
                         let mut holders = holder_places.get(&id.index()).into_iter().flatten().filter(|(slot, _)| {
                             decl_place_ty(tcx, body, *slot).is_ref()
-                                && held_by_place(*slot, t.start_index(to)).contains(&id.index())
-                                && direct.before(to, *slot).definite_loan() == Some(id.index())
+                                && holds_on_edge(*slot)
                         }).peekable();
-                        if holders.peek().is_none() { return false; }
+                        if holders.peek().is_none() {
+                            // A reference returned through a call may
+                            // keep the loan by its signature, even when
+                            // no direct slot transfer recorded it.
+                            let mut through_call = columns.iter().filter(|(_, slot, _)| slot.as_local().is_some()
+                                && decl_place_ty(tcx, body, *slot).is_ref()
+                                && holds_on_edge(*slot)).peekable();
+                            if through_call.peek().is_none() { return false; }
+                            remaining.extend(through_call.map(|(_, slot, name)| EndPlace::new(tcx, *slot, name.clone())));
+                        }
                         remaining.extend(holders.map(|(slot, name)| EndPlace::new(tcx, *slot, name.clone())));
                         true
                     });

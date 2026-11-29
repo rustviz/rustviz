@@ -13149,7 +13149,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c immutably borrows a value",
             // A bullet of the `x += 1;` dot (after "x's value is copied" and
             // "x is assigned a new value").
-            "On this path c is given a new reference on line 11 before it is used again, so c's borrow of x is already over here; x stays borrowed only on paths that skip line 11",
+            "On this path c is given a new reference on line 11 before it is used again, so c's old borrow of x is already over here",
         ],
         must_not_contain: &[
             "c's immutable borrow ends• c immutably borrows a value",
@@ -20640,16 +20640,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "dead_loan_write_796",
         must_contain: &[
-            "x is assigned a new value. On this path c is given a new reference on line 19 before it is used again, so c's borrow of x is already over here; x stays borrowed only on paths that skip line 19",
+            "x is assigned a new value. On this path c is given a new reference on line 19 before it is used again, so c's old borrow of x is already over here",
             // A bullet of its dot, after "a is assigned a new value".
-            "On this path r was given a new reference on line 30, so r's borrow of a is already over here; a stays borrowed only on paths that skip line 30",
-            "d is assigned a new value. On this path q is given a new reference on line 45 before it is used again, so q's borrow of d is already over here; d stays borrowed only on paths that skip line 45",
+            "On this path r was given a new reference on line 30, so r's old borrow of a is already over here",
+            "d is assigned a new value. On this path q is given a new reference on line 45 before it is used again, so q's old borrow of d is already over here",
             // (m's "m has a separate timeline path for each branch of this conditional" is on the
             // match's split dot now, #1371, so the note is the write's only
             // bullet.)
-            "m is assigned a new value. On this path p is given a new reference on line 59 before it is used again, so p's borrow of m is already over here; m stays borrowed only on paths that skip line 59",
-            "s.n is assigned a new value. On this path f is given a new reference on line 75 before it is used again, so f's borrow of s is already over here; s stays borrowed only on paths that skip line 75",
-            "v[0] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first. On this path g is given a new reference on line 77 before it is used again, so g's borrow of v is already over here; v stays borrowed only on paths that skip line 77",
+            "m is assigned a new value. On this path p is given a new reference on line 59 before it is used again, so p's old borrow of m is already over here",
+            "s.n is assigned a new value. On this path f is given a new reference on line 75 before it is used again, so f's old borrow of s is already over here",
+            "v[0] is assigned a new value. This effect occurs only if indexing succeeds. An out-of-bounds index panics first. On this path g is given a new reference on line 77 before it is used again, so g's old borrow of v is already over here",
             // The single span is kept (borrow-checker view, #778).
             "x's value is no longer immutably borrowed",
             "s's value is no longer immutably borrowed",
@@ -20669,7 +20669,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "basic_if12",
         must_contain: &[
-            "On this path c was given a new reference on line 8, so c's borrow of x is already over here; x stays borrowed only on paths that skip line 8",
+            "On this path c was given a new reference on line 8, so c's old borrow of x is already over here",
         ],
         must_not_contain: &[
             "skip line 11",
@@ -22050,15 +22050,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The borrow checker keeps the mutable borrow of v live while x, a shared reference, is in use. v can't be used while the borrow is live",
             "If x holds a mutable borrow affecting v, that borrow ends here. It no longer restricts access to v",
             "x holds an immutable reference; it can read the borrowed value",
-            "Mutable borrow from e to he.r: downgrade's signature gives the reference it returns the same lifetime as its argument",
+            "he.r holds a shared reference. The borrow checker keeps the mutable borrow of e live while he.r is in use. e can't be used while the borrow is live: downgrade's signature gives the reference it returns the same lifetime as its argument",
             "If he.r holds a mutable borrow affecting e, that borrow ends here. It no longer restricts access to e",
-            "Mutable borrow from f to hf.r: mk's signature gives the struct it returns the same lifetime as its argument",
+            "hf.r holds a shared reference. The borrow checker keeps the mutable borrow of f live while hf.r is in use. f can't be used while the borrow is live: mk's signature gives the struct it returns the same lifetime as its argument",
             "If hf.r holds a mutable borrow affecting f, that borrow ends here. It no longer restricts access to f",
             "If rg2 holds a mutable borrow affecting g, that borrow ends here. It no longer restricts access to g",
             "Mutable borrow from w to xw: last_mut's signature gives the value it returns the same lifetime as the reference passed as its receiver; unwrap passes the borrow on",
             "If xw holds a mutable borrow affecting w, that borrow ends here. It no longer restricts access to w",
         ],
         must_not_contain: &[
+            "Mutable borrow from e to he.r",
+            "Mutable borrow from f to hf.r",
             "a's resource is mutably borrowed by ra",
             "is immutably borrowed by ra",
             "Immutable borrow from a to ra",
@@ -23227,12 +23229,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is mutably borrowed by r; s can't be used while the borrow is live",
             "p.n is assigned a new value",
             "t's resource is mutably borrowed by w; t can't be used while the borrow is live",
-            "x is assigned a new value. On this path z is given a new reference on line 55 before it is used again, so z's borrow of x is already over here; x stays borrowed only on paths that skip line 55",
+            "x is assigned a new value. On this path z is given a new reference on line 55 before it is used again, so z's old borrow of x is already over here",
         ],
         must_not_contain: &[
-            "r's borrow of s is already over here",
-            "q's borrow of p is already over here",
-            "w's borrow of t is already over here",
+            "r's old borrow of s is already over here",
+            "q's old borrow of p is already over here",
+            "w's old borrow of t is already over here",
         ],
     },
     TooltipExpect {
@@ -25462,7 +25464,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "=s's resource is mutably borrowed; s can't be used until the borrow ends",
             "=o's resource is mutably borrowed; o can't be used until the borrow ends",
-            "r's borrow of s is already over here; s stays borrowed only on the other paths",
+            "r's old borrow of s is already over here. That loan can stay live on paths that still use the old reference",
         ],
     },
     TooltipExpect {
@@ -25504,8 +25506,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "h.r's mutable borrow ends",
             "r2's mutable borrow ends",
             "On this path, r2's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
-            "Mutable borrow from s to t.0: downgrade's signature gives the reference it returns the same lifetime as its argument",
-            "t.0's mutable borrow ends",
+            "t.0 holds a shared reference. The borrow checker keeps the mutable borrow of s live while t.0 is in use. s can't be used while the borrow is live: downgrade's signature gives the reference it returns the same lifetime as its argument",
+            "t.0 stops using its shared reference. The original mutable borrow of s ends.",
             "r's mutable borrow ends",
             "The mutable borrow of s3 ends after the last use of r2. This borrow no longer restricts access to s3",
             "If h2.r holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the resource",
@@ -25516,6 +25518,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=r2's immutable borrow ends",
             "=r's immutable borrow ends",
             "t.0 immutably borrows a resource",
+            "Mutable borrow from s to t.0",
+            "t.0's mutable borrow ends",
             "Immutable borrow from s to t.0",
             "still immutably borrowed by t.0",
         ],
@@ -25584,19 +25588,17 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // line, not the end plus "v1's resource is immutably borrowed by
         // _y1" (#1450).
         must_contain: &[
-            "v1's resource is no longer borrowed by x1, but is still immutably borrowed by _y1; v1 is read-only while the borrow is live",
-            "v2's resource is no longer borrowed by x2, but is still immutably borrowed by _y2; v2 is read-only while the borrow is live",
-            // Known wrong (#1884): MIR ends the loan reaching _y3 at
-            // the payload copy, before x3's last use in is_empty.
-            "v3's resource is no longer borrowed by x3, but is still immutably borrowed by _y3; v3 is read-only while the borrow is live",
-            "v4's resource is no longer borrowed by x4, but is still immutably borrowed by y4; v4 is read-only while the borrow is live",
+            "v1's resource is no longer borrowed by _y1, but is still immutably borrowed by x1; v1 is read-only while the borrow is live",
+            "v2's resource is no longer borrowed by _y2, but is still immutably borrowed by x2; v2 is read-only while the borrow is live",
+            "v3's resource is no longer borrowed by _y3, but is still immutably borrowed by x3; v3 is read-only while the borrow is live",
+            "v4's resource is no longer borrowed by y4, but is still immutably borrowed by x4; v4 is read-only while the borrow is live",
             "s5's resource is no longer borrowed by x5, but is still immutably borrowed by r5",
         ],
         must_not_contain: &[
-            "v1's resource is immutably borrowed by _y1",
-            "v2's resource is immutably borrowed by _y2",
-            "v3's resource is immutably borrowed by _y3",
-            "v4's resource is immutably borrowed by y4",
+            "v1's resource is no longer borrowed by x1, but is still immutably borrowed by _y1",
+            "v2's resource is no longer borrowed by x2, but is still immutably borrowed by _y2",
+            "v3's resource is no longer borrowed by x3, but is still immutably borrowed by _y3",
+            "v4's resource is no longer borrowed by x4, but is still immutably borrowed by y4",
         ],
     },
     TooltipExpect {
@@ -25641,8 +25643,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // stretch drawn up to it. `dead_loan_note_on_write_row_1443` checks
         // it's on the write's dot.
         must_contain: &[
-            "On this path r8 isn't used again, so r8's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
-            "On this path r9 isn't used again, so r9's borrow of s9 is already over here; s9 stays borrowed only on the other paths",
+            "On this path r8 isn't used again, so r8's old borrow of s8 is already over here. That loan can stay live on paths that still use the old reference",
+            "On this path r9 isn't used again, so r9's old borrow of s9 is already over here. That loan can stay live on paths that still use the old reference",
         ],
         must_not_contain: &[
             "s8's resource is mutably borrowed; s8 can't be used until the borrow ends",
@@ -27007,18 +27009,19 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Main drew a new immutable loan of s while s was mutably borrowed.
         must_contain: &[
             "Mutable borrow from s to r2: id's signature gives the reference it returns the same lifetime as its argument",
-            "Mutable borrow from s to h.r: holder's signature gives the struct it returns the same lifetime as its argument",
             "If r2 holds a borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If h.r holds a borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "s's resource is mutably borrowed by r2; s can't be used while the borrow is live",
             "r2's mutable borrow ends",
-            "h.r's mutable borrow ends",
+            "h.r's immutable borrow ends",
             "Mutable borrow from s to r3: as_str's signature gives the reference it returns the same lifetime as the reference passed as its receiver",
         ],
         must_not_contain: &[
             "Immutable borrow from s to r3",
             "Immutable borrow from s to r2",
             "Immutable borrow from s to h.r",
+            "Mutable borrow from s to h.r",
+            "s's resource is mutably borrowed by h.r",
+            "h.r's mutable borrow ends",
             "r2's shared borrow of s ends",
             "h.r's shared borrow of s ends",
             "s's resource is immutably borrowed by r2",
@@ -27145,9 +27148,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // after the write. An assignment there (`s8 = ..`, rb) still gets
         // none, as #796's near misses: its dot shows rb's loan ending.
         must_contain: &[
-            "On this path r8 isn't used again, so r8's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
-            "On this path r9 isn't used again, so r9's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
-            "On this path ra isn't used again, so ra's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
+            "On this path r8 isn't used again, so r8's old borrow of s8 is already over here. That loan can stay live on paths that still use the old reference",
+            "On this path r9 isn't used again, so r9's old borrow of s8 is already over here. That loan can stay live on paths that still use the old reference",
+            "On this path ra isn't used again, so ra's old borrow of s8 is already over here. That loan can stay live on paths that still use the old reference",
         ],
         must_not_contain: &[
             "On this path rb",
@@ -27807,12 +27810,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a is assigned a copy of b's reference",
             "a's mutable borrow ends",
             "h.r is assigned a shared reborrow through r4. h.r holds an immutable reference; it can read the borrowed resource",
-            "h.r's mutable borrow ends",
+            "h.r's immutable borrow ends",
         ],
         must_not_contain: &[
             "a's immutable borrow ends",
             "h.r is assigned a copy of r4's reference",
-            "h.r's immutable borrow ends",
+            "h.r's mutable borrow ends",
+            "s4's resource is mutably borrowed by h.r",
             // r4 is a copy of h.r, whose loan of s4 is mutable
             // (`downgrade(&mut s4)`): its end gives nothing back (h.r
             // holds the loan on) and is a mutable one too.
@@ -28819,6 +28823,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the closure passed to apply captures *p by mutable reference",
             "the closure passed to apply captures c by reference. Its contents can change even through a shared borrow",
             "Mutable borrow from left or right to held.item: wrap's signature gives the struct it returns the same lifetime as its argument. wrap receives a shared reborrow of the reference returned by choose_mut. The code in choose_mut has return paths from both inputs. At the caller, both stay borrowed while held.item is in use",
+            "held.item holds a shared reference. The borrow checker keeps the mutable borrow of left live while held.item is in use. left can't be used while the borrow is live",
+            "The reference in held.item no longer keeps its possible lenders borrowed (left or right)",
             "Immutable borrow from right to picked: select's signature gives the reference it returns the same lifetime as the references stored in its first argument. At the caller, both stay borrowed while picked is in use",
             "A mutable reference through r is passed to save (as self). save may read or write through it (mutable reborrow — r can't be used while the reborrow is live); save's signature lets it store this reference in out, so r stays borrowed while out is in use",
             "x isn't returned on this path. The signature ties references carried by the inputs to the result lifetime 'a, so the caller keeps their referents borrowed while it uses the result.",
@@ -31442,19 +31448,19 @@ fn same_loan_write_ends_nothing_1497() {
 /// the reference that still borrows v; it said "no longer immutably
 /// borrowed", the text of the second end's dot, a row below. The lend to
 /// that reference is folded into the end's line (#1450).
-/// The v3 assertion pins the legacy order. #1884 tracks placing its two
-/// releases at the payload copy and the is_empty return, in that order.
+/// The three pattern copies finish before the is_empty call returns.
+/// In the block, y4.len() returns before x4.len() is evaluated.
 #[test]
 fn two_ends_one_line_first_names_other_1440() {
     let rv = run_with_local_backend("edition2024/two_ends_one_line_still_borrowed_1440");
     let timeline = rv.timeline_panel_string();
     for (v, x, y) in [("v1", "x1", "_y1"), ("v2", "x2", "_y2"), ("v3", "x3", "_y3"), ("v4", "x4", "y4")] {
-        let lend = format!("{v}'s resource is no longer borrowed by {x}, but is still immutably borrowed by {y}; {v} is read-only while the borrow is live");
+        let lend = format!("{v}'s resource is no longer borrowed by {y}, but is still immutably borrowed by {x}; {v} is read-only while the borrow is live");
         let gone = format!("{v}'s resource is no longer immutably borrowed");
         let first = dots_listing_tooltip(&timeline, &lend);
-        assert_eq!(first.len(), 1, "{v}: one dot lends to {y}: {:?}", first);
+        assert_eq!(first.len(), 1, "{v}: one dot shows {x} still borrowing: {:?}", first);
         let wrong = dots_where(&timeline, |lines| lines.iter().any(|l| *l == lend) && lines.iter().any(|l| *l == gone));
-        assert!(wrong.is_empty(), "{v}: the dot lending to {y} says {gone:?}");
+        assert!(wrong.is_empty(), "{v}: the dot releasing {y} says {gone:?}");
         let second = dots_with_tooltip(&timeline, &gone);
         assert!(second.iter().any(|d| d.1 > first[0].1), "{v}: no {gone:?} dot below the first end: {:?}", second);
     }
@@ -31467,7 +31473,7 @@ fn dead_loan_note_on_write_row_1443() {
     let rv = run_with_local_backend("dead_loan_note_row_1443");
     let timeline = rv.timeline_panel_string();
     for (r, s, m) in [("r8", "s8", "m8"), ("r9", "s9", "m9")] {
-        let note = format!("On this path {r} isn't used again, so {r}'s borrow of {s} is already over here; {s} stays borrowed only on the other paths");
+        let note = format!("On this path {r} isn't used again, so {r}'s old borrow of {s} is already over here. That loan can stay live on paths that still use the old reference");
         let lend = format!("{s}'s resource is mutably borrowed by {m}; {s} can't be used while the borrow is live");
         let at_note = dots_listing_tooltip(&timeline, &note);
         let at_write = dots_listing_tooltip(&timeline, &lend);
@@ -31510,7 +31516,10 @@ fn corpus_dir() -> PathBuf {
 
 fn read_corpus(name: &str) -> String {
     let path = corpus_dir().join(format!("{}.rs", name));
-    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {:?}: {}", path, e))
+    // A Windows checkout gives fixtures CRLF line endings. Several tests edit the
+    // source with `\n`-based patterns (#1869, #1884), so normalize here; the
+    // plugin's own CRLF handling has its own parity test.
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {:?}: {}", path, e)).replace("\r\n", "\n")
 }
 
 fn ensure_plugin_installed() {
@@ -47847,7 +47856,7 @@ fn p4_sibling_result_keeps_mutable_loan() {
 #[test]
 fn p4_sibling_write_explains_repoint() {
     let svg = run_with_local_backend("p4_write_loan").timeline_panel_string();
-    check_review_tip(&svg, "x@L7:dot:", &["z's borrow of x is already over here"], &["z's borrow of y is already over here"]);
+    check_review_tip(&svg, "x@L7:dot:", &["z's old borrow of x is already over here"], &["z's old borrow of y is already over here"]);
 }
 
 fn p4_var_types(body: &str) -> Vec<(String, String)> {
@@ -49320,8 +49329,8 @@ fn write_before_repoint_keeps_the_explanation_after_the_release_1884() {
     check_review_tip(&svg, "s@L11:dot:",
         &["s's resource is no longer immutably borrowed", "s is passed to push by mutable reference",
             "r is given a new reference on line 12 before it is used again",
-            "s stays borrowed only on paths that skip line 12"],
-        &["r was given a new reference"]);
+            "r's old borrow of s is already over here"],
+        &["r was given a new reference", "paths that skip line 12"]);
     let dot = tooltip_of_id(&svg, "s@L11:dot:").unwrap();
     assert!(dot.find("no longer immutably borrowed").unwrap() < dot.find("is mutably borrowed by push").unwrap(), "{dot}");
 }
@@ -49334,10 +49343,105 @@ fn write_before_repoint_after_converging_paths_keeps_its_explanation_1884() {
     check_review_tip(&svg, "s@L27:dot:",
         &["s's resource is no longer immutably borrowed", "s is passed to push by mutable reference",
             "r is given a new reference on line 33 before it is used again",
-            "s stays borrowed only on paths that skip line 33"],
-        &["r was given a new reference"]);
+            "r's old borrow of s is already over here"],
+        &["r was given a new reference", "paths that skip line 33"]);
     let dot = tooltip_of_id(&svg, "s@L27:dot:").unwrap();
     assert!(dot.find("no longer immutably borrowed").unwrap() < dot.find("is mutably borrowed by push").unwrap(), "{dot}");
+}
+
+#[test]
+fn b6_review_write_note_names_the_old_loan() {
+    let svg = run_with_local_backend("edition2024/nested_write_before_repoint_1884").timeline_panel_string();
+    // Both arms execute the store. Only the else arm still uses the old r.
+    check_review_tip(&svg, "s@L45:dot:",
+        &["r is given a new reference on line 49", "r's old borrow of s is already over here"],
+        &["paths that skip line 49"]);
+    let svg = run_with_local_backend("ref_end_on_other_path_1425").timeline_panel_string();
+    check_review_tip(&svg, "s5@L71:dot:",
+        &["s5's resource is mutably borrowed by m5", "x5's old borrow of s5 is already over here"],
+        &["s5 stays borrowed only on the other paths"]);
+}
+
+#[test]
+fn b6_review_qualified_ends_keep_the_leg_state() {
+    let svg = run_with_local_backend("edition2024/chain_last_use_borrow_end_1279").timeline_panel_string();
+    check_review_tip(&svg, "d@L45-46:branch_line:revoked_privilege",
+        &["d's value is mutably borrowed", "d can't be used until the borrow ends"],
+        &["This borrow no longer restricts access"]);
+    check_review_tip(&svg, "d@L47:dot:mutable_reacquire",
+        &["already ended when bump(r5) returned", "This borrow no longer restricts access to d",
+            "Ending the borrow doesn't move the value"], &[]);
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_26_arrow_along_leg").timeline_panel_string();
+    check_review_tip(&svg, "s2@L10-14:branch_line:full_privilege",
+        &["s2 is the owner of the resource"], &["mutably borrowed"]);
+}
+
+#[test]
+fn b6_review_unused_replacement_names_its_lender() {
+    for (fixture, lender) in [("borrow_read_in_arm_repoint_else", "y"), ("repoint_if_chain_read_middle_806", "z")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, "c@L12:dot:",
+            &[&format!("c's immutable borrow of {lender} ends")], &["c's immutable borrow ends"]);
+    }
+}
+
+#[test]
+fn b6_review_shared_ends_on_one_edge_have_no_intermediate_borrow() {
+    let rv = run_with_local_backend("ref_reassigned_other_ref_dead_1439");
+    let svg = rv.timeline_panel_string();
+    let facts = fact_body(rv.facts().unwrap(), "match_arm");
+    let ends: Vec<_> = row_facts(facts, 54).into_iter().filter(|e|
+        e["ev"] == "BorrowEnd" && e["lender"] == "s4").collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends[0]["occurrence"], ends[1]["occurrence"]);
+    // Rustc accepts a write at the start of the arm, before the repoint.
+    check_review_tip(&svg, "s4@L54:dot:static_reacquire",
+        &["s4's resource is no longer immutably borrowed"], &["still immutably borrowed"]);
+    let r = rv_elements(&svg, "r4>s4@L54:arrow:static_die");
+    let x = rv_elements(&svg, "x4>s4@L54:arrow:static_die");
+    assert_eq!((r.len(), x.len()), (1, 1));
+    assert!(r[0].3.0 <= x[0].3.0, "the tie follows MIR borrow issuance");
+}
+
+#[test]
+fn b6_review_distinct_shared_ends_have_distinct_dots() {
+    let svg = run_with_local_backend("edition2024/overlapping_shared_fork_1884").timeline_panel_string();
+    let dots = rv_elements(&svg, "s@L11:dot:static_reacquire");
+    let [entry, after_call] = dots.as_slice() else { panic!("{dots:?}") };
+    assert!(entry.1.contains("no longer borrowed by q, but is still immutably borrowed by r"), "{entry:?}");
+    assert!(!entry.1.contains("s's resource is no longer immutably borrowed"), "{entry:?}");
+    assert!(after_call.1.contains("s's resource is no longer immutably borrowed"), "{after_call:?}");
+    let read = rv_elements(&svg, "r@L11:dot:").into_iter()
+        .find(|(_, tip, ..)| tip.contains("passed to see")).expect("see(r) is drawn");
+    assert!(entry.3.0 < read.3.0 && read.3.0 == after_call.3.0, "{dots:?}, {read:?}");
+}
+
+#[test]
+fn b6_review_condition_calls_inside_match_and_loop_have_a_bypass() {
+    let svg = run_with_local_backend("nested_condition_bypass_1884").timeline_panel_string();
+    // The outer false edges skip the calls. The taken edges release
+    // after look (via_match can also skip it in the wildcard arm).
+    for (test, call, bypass) in [(8, 11, 18), (25, 27, 33)] {
+        check_review_tip(&svg, &format!("s@L{test}:dot:branch"),
+            &["s has a separate timeline path for each branch"], &[]);
+        for row in [call, bypass] {
+            check_review_tip(&svg, &format!("r>s@L{row}:arrow:static_die"),
+                &["r's shared borrow of s ends", "This borrow no longer restricts access to s"], &[]);
+        }
+    }
+}
+
+#[test]
+fn b6_review_joined_call_qualifies_the_generation_of_one_holder() {
+    let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
+    // All three exits use ra. Only the last exit overwrites it with &mut b.
+    for lender in ["a", "b"] {
+        check_review_tip(&svg, &format!("ra>{lender}@L73:arrow:mutable_die"),
+            &[&format!("ends when take returns on paths where ra supplied this borrow of {lender}"),
+                &format!("This borrow no longer restricts access to {lender}"),
+                "Ending the borrow doesn't move the resource"],
+            &["if the loop ended with break ra", "on paths where ra supplied the argument"]);
+    }
 }
 
 #[test]
@@ -52798,4 +52902,194 @@ fn issue_1993_break_continuation_keeps_the_capture_move() {
         &read_corpus(name), &svg, &rv.code_panel_string(),
     );
     assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[test]
+fn issue_1997_box_allocation_reaches_its_drop_after_a_break() {
+    let name = "rv3_1997_box_loop";
+    let svg = render_cell(name).unwrap().timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // MIR moves *b into p.a, then the break reaches the normal Box
+    // cleanup. Drop elaboration retains the allocation cleanup alone.
+    for row in 8..14 {
+        assert!(doc.descendants().any(|node| {
+            let start = node.attribute("data-rv-line").and_then(|row| row.parse::<u32>().ok());
+            let end = node.attribute("data-rv-line-end").and_then(|row| row.parse::<u32>().ok());
+            node.attribute("data-rv-var") == Some("b")
+                && node.attribute("data-rv-kind") == Some("line")
+                && start.zip(end).is_some_and(|(start, end)| start <= row && row < end)
+                && node.attribute("data-tooltip-text").is_some_and(|tip| tip.contains("contents were moved out"))
+        }), "missing allocation between rows {row} and {}", row + 1);
+    }
+    check_review_tip(&svg, "b@L14:dot:owner_go_out_of_scope",
+        &["only its heap allocation is freed"], &["including the String it holds"]);
+    assert!(common::geometry::check(&common::geometry::parse(&doc)).is_empty());
+}
+
+#[test]
+fn issue_1997_nested_reborrow_releases_box_before_shared_call() {
+    let name = "rv3_1997_nested_shared_call";
+    let svg = render_cell(name).unwrap().timeline_panel_string();
+    // rustc ends the original loan of b and the unused reborrow on
+    // the same MIR edge, before clone borrows *b on that source line.
+    assert_drawn_sequence(name, "b", "13", &["mutable borrow of b ends",
+        "immutably borrowed by clone", "no longer immutably borrowed"]);
+    check_review_tip(&svg, "b@L13:dot:",
+        &["mutable borrow of b ends"], &["m2's mutable borrow of b ends"]);
+    assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
+}
+
+#[test]
+fn issue_1997_nested_reborrow_keeps_the_later_mutable_call_on_its_column() {
+    let name = "rv3_1997_nested_mut_call";
+    let svg = render_cell(name).unwrap().timeline_panel_string();
+    // The second as_mut issues a new loan. The call taking its result
+    // ends that loan on the same row, and the Box still owns its String.
+    assert_drawn_sequence(name, "b", "16", &["mutable borrow of b ends",
+        "immutably borrowed by clone", "no longer immutably borrowed"]);
+    check_review_tip(&svg, "b@L16:dot:", &["mutable borrow of b ends"], &["m2's mutable borrow of b ends"]);
+    assert_drawn_sequence(name, "b", "17", &["mutably borrowed by as_mut", "no longer mutably borrowed"]);
+    assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
+}
+
+#[test]
+fn issue_1997_nested_reborrow_releases_box_on_each_call_return() {
+    let svg = render_cell("rv3_1997_nested_shared_call").unwrap().timeline_panel_string();
+    // Each push uses m3 through its own receiver reborrow. On return
+    // all three loans end, including the original as_mut loan of b.
+    let arms = ["28", "30"].map(|row| drawn_clauses(&svg, "b", row));
+    for clauses in &arms {
+        assert!(clauses.iter().any(|(_, _, tip)| tip.contains("mutable borrow of b ends")), "{arms:?}");
+    }
+    let join = drawn_clauses(&svg, "b", "32")[0].0;
+    assert!(arms[0][0].0 < join && join < arms[1][0].0, "{arms:?}");
+}
+
+#[test]
+fn issue_1997_downgraded_loan_ends_before_repointing_to_its_lender() {
+    let name = "rv3_1997_downgrade_field";
+    let svg = render_cell(name).unwrap().timeline_panel_string();
+    // The unused result field stops holding its shared reborrow before
+    // println reads r. The original mutable loan ends after that read,
+    // so the next row can issue a fresh shared loan of s2.
+    check_review_tip(&svg, "s2@L18:dot:mutable_reacquire",
+        &["mutable borrow of s2 ends"], &["h.r's mutable borrow"]);
+    assert_drawn_sequence(name, "s2", "19", &["immutably borrowed by r", "no longer immutably borrowed"]);
+    assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
+}
+
+#[test]
+fn issue_1997_downgraded_loan_ends_before_same_row_repoints() {
+    // The formatting call returns before either shared borrow is issued.
+    let name = "rv3_1997_downgrade_field";
+    assert_drawn_sequence(name, "s2", "26",
+        &["mutable borrow of s2 ends", "immutably borrowed by r", "no longer immutably borrowed"]);
+    assert_drawn_sequence(name, "r", "26", &["no longer immutably borrowed", "mutable borrow of s2 ends",
+        "immutably borrows a resource", "r's immutable borrow ends",
+        "immutably borrows a resource", "r's immutable borrow ends"]);
+}
+
+#[test]
+fn issue_1997_downgraded_loan_releases_the_lender_on_each_arm() {
+    let svg = render_cell("rv3_1997_downgrade_field").unwrap().timeline_panel_string();
+    // The exclusive loan survives each arm's formatting read and ends
+    // on that call's normal return, before the fresh loan at the join.
+    let arms = ["34", "36"].map(|row| drawn_clauses(&svg, "s2", row));
+    for clauses in &arms {
+        assert!(clauses.iter().any(|(_, _, tip)| tip.contains("mutable borrow of s2 ends")), "{arms:?}");
+    }
+    let join = drawn_clauses(&svg, "s2", "38")[0].0;
+    assert!(arms[0][0].0 < join && join < arms[1][0].0, "{arms:?}");
+}
+
+#[test]
+fn issue_1997_shared_call_field_has_a_shared_borrow() {
+    let svg = render_cell("rv3_1997_downgrade_field").unwrap().timeline_panel_string();
+    // holder takes and returns a shared reference. The original
+    // exclusive loan from downgrade continues through r at this point.
+    check_review_tip(&svg, "s2@L17:dot:", &["shared reference", "mutable borrow of s2"],
+        &["mutably borrowed by h.r"]);
+}
+
+#[test]
+fn issue_1997_shared_call_field_releases_its_shared_borrow() {
+    let svg = render_cell("rv3_1997_downgrade_field").unwrap().timeline_panel_string();
+    for row in [17, 25, 32] {
+        check_review_tip(&svg, &format!("h.r@L{row}:dot:"), &["h.r's immutable borrow ends"], &["h.r's mutable borrow ends"]);
+    }
+    let svg = render_cell("rv3_1997_loan_siblings").unwrap().timeline_panel_string();
+    check_review_tip(&svg, "h.r@L20:dot:", &["h.r's immutable borrow ends"], &["h.r's mutable borrow ends"]);
+}
+
+#[test]
+fn issue_1997_shared_field_and_original_loan_can_end_together() {
+    let svg = render_cell("downgrade_through_call_1510").unwrap().timeline_panel_string();
+    // Both loans end on the formatting call's return. Only the original
+    // exclusive loan's release restores access on the lender's column.
+    check_review_tip(&svg, "s>h.r@L32:arrow:", &["h.r holds a shared reference", "mutable borrow of s",
+        "holder's signature gives the struct it returns the same lifetime as its argument"],
+        &["Mutable borrow from s to h.r"]);
+    check_review_tip(&svg, "s@L33:dot:", &["mutable borrow of s ends", "no longer mutably borrowed"], &[]);
+    check_review_tip(&svg, "h.r@L33:dot:", &["h.r's immutable borrow ends"], &["h.r's mutable borrow ends"]);
+}
+
+#[test]
+fn issue_1997_reassigned_field_ends_the_shared_reborrow() {
+    let svg = render_cell("reassign_same_loan_1497_1517").unwrap().timeline_panel_string();
+    check_review_tip(&svg, "s4@L49:dot:", &["h.r holds a shared reference", "mutable borrow of s4"],
+        &["s4's resource is mutably borrowed by h.r"]);
+    check_review_tip(&svg, "h.r@L52:dot:", &["h.r's immutable borrow ends"], &["h.r's mutable borrow ends"]);
+}
+
+#[test]
+fn issue_1997_shared_field_can_carry_the_original_mutable_loan() {
+    let svg = render_cell("downgrade_ends_1414").unwrap().timeline_panel_string();
+    // The literal stores the shared result of downgrade. Its original
+    // exclusive loan ends without a separate shared reborrow in this body.
+    check_review_tip(&svg, "s@L26:dot:", &["h.r holds a shared reference", "mutable borrow of s"],
+        &["s's resource is mutably borrowed by h.r"]);
+    check_review_tip(&svg, "h.r@L27:dot:", &["stops using its shared reference", "mutable borrow of s ends"],
+        &["h.r's mutable borrow ends"]);
+    // The next function stores an actual &mut String in its field.
+    check_review_tip(&svg, "h.r@L33:dot:", &["h.r's mutable borrow ends"], &[]);
+}
+
+#[test]
+fn issue_1997_box_allocation_reaches_its_drop_after_a_labeled_join() {
+    let name = "rv3_1997_box_labeled";
+    let svg = render_cell(name).unwrap().timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The labeled break bypasses the move of *b. Both paths free the
+    // allocation, and drop elaboration tests whether the String remains.
+    check_review_tip(&svg, "b@L37-38:line:", &["contents may have been moved out"], &["contents were moved out"]);
+    check_review_tip(&svg, "b@L38:dot:owner_go_out_of_scope",
+        &["contents are dropped only if", "heap allocation is freed here"], &["only its heap allocation is freed"]);
+    assert!(common::geometry::check(&common::geometry::parse(&doc)).is_empty());
+}
+
+#[test]
+fn issue_1997_loan_boundaries_follow_the_remaining_uses() {
+    let name = "rv3_1997_loan_siblings";
+    let svg = render_cell(name).unwrap().timeline_panel_string();
+    // Keeping the field in use prevents the first loan of s from ending
+    // at r's original last read or the overwrite. After both final uses,
+    // rustc accepts the mutable call on s.
+    for row in ["18", "19", "20"] {
+        assert!(!drawn_clauses(&svg, "s", row).iter().any(|(_, _, tip)| tip.contains("no longer mutably borrowed")));
+    }
+    assert_drawn_sequence(name, "s", "21", &["no longer mutably borrowed"]);
+    // The original as_mut loan ends after child.push on the taken arm
+    // and before the fresh receiver borrow on the bypass. The post-join
+    // call creates and ends a third, independent receiver borrow.
+    let taken = drawn_clauses(&svg, "b", "30");
+    let bypass = drawn_clauses(&svg, "b", "31");
+    let joined = drawn_clauses(&svg, "b", "33");
+    let release = |tip: &str| tip.contains("mutable borrow of b ends");
+    assert!(taken.iter().any(|(_, _, tip)| release(tip)), "{taken:?}");
+    assert!(bypass.iter().any(|(_, _, tip)| release(tip)), "{bypass:?}");
+    assert_drawn_sequence(name, "b", "31", &["mutable borrow of b ends",
+        "mutably borrowed by push", "no longer mutably borrowed"]);
+    assert!(taken[0].0 < joined[0].0 && joined[0].0 < bypass[0].0, "{taken:?}, {joined:?}, {bypass:?}");
+    assert!(!joined.iter().any(|(_, _, tip)| release(tip)), "{joined:?}");
+    assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
 }
