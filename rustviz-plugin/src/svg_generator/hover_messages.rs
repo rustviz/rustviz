@@ -7495,11 +7495,11 @@ pub(crate) fn array_loan_release(holder: Option<&str>, lender: &str, kind: &str)
     format!("{subject} ends. This borrow no longer restricts access to {place}.")
 }
 
-pub(crate) fn reference_hold_end(holder: &str, lender: &str, kind: &str) -> String {
+pub(crate) fn reference_hold_end(holder: &str, lender: Option<&str>, kind: &str) -> String {
     let holder = styled_name_html(holder);
-    let lender = styled_name_html(lender);
     let borrow = if kind == "mut" { "original mutable borrow" } else { "shared borrow" };
-    format!("{holder} stops using its shared reference. The {borrow} of {lender} remains live.")
+    let place = lender.map_or_else(String::new, |lender| format!(" of {lender}"));
+    format!("{holder} stops using its shared reference. The {borrow}{place} remains live.")
 }
 
 pub(crate) const POSSIBLY_CONTINUING_LOANS: &str =

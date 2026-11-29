@@ -6950,6 +6950,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // it is part of a condition itself (a let-chain's `{ r = &s;
           // .. }`, #603), whose other paths are drawn as the chain's.
           let write_span = (!self.in_condition(expr)).then_some(expr.span);
+          let store = write_span.and_then(|_| self.reference_effects.assignment(lhs_expr.span, expr.span));
+          let earlier_copy_end = store.filter(|s| s.destination.as_local().is_some() && !lhs_rap.is_mutref())
+            .and_then(|s| self.reference_effects.earlier_copy_end(self.tcx, &self.bwf.body, s));
           // Another reference to the lender whose loan is over on the
           // paths to this write by the time r's old loan ends (`x2` in
           // `let x2 = &s; x2.len(); r.len(); r = &t;`, or read only in
@@ -7016,7 +7019,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // Reads of the old lenders before the old loan ends (`println!("{}",
           // b);` between `let mut r = &b;` and `r = &t;`) leave them shared
           // by r (#1492).
-          if !self.ref_handed_off(lhs_rap.name()) && !keeps_old_loan && !taken_over {
+          if earlier_copy_end.is_none() && !self.ref_handed_off(lhs_rap.name()) && !keeps_old_loan && !taken_over {
             let lenders: Vec<String> = ref_data.all_lenders().iter()
               .filter(|l| matches!(l, ResourceTy::Value(r) if !r.is_ref()) && !ref_data.mut_of(l))
               .map(|l| l.real_name())
@@ -7030,7 +7033,22 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
           }
           let ends_lo = *self.unique_id;
-          if self.ref_handed_off(lhs_rap.name()) || keeps_old_loan {
+          if let Some(end) = earlier_copy_end {
+            let id = *self.unique_id;
+            *self.unique_id += 1;
+            self.late_old_ends.push((end.row, ExternalEvent::RefDie {
+              id, slot: id, from: lhs_rty.clone(), to: to_ro.clone(), num_curr_borrowers: 1,
+            }));
+            self.end_loans.insert(id, vec![end.loan]);
+            self.drawn_references.replaced_by.insert(id, store.unwrap());
+            self.drawn_references.ends.insert(id, vec![end]);
+            self.row_layout.record_arm_point(id, end.fact);
+            if let Some(loan) = self.body_facts.and_then(|facts| facts.loans.iter().find(|loan| loan.loan == end.loan)) {
+              let title = self.hold_end_title(lhs_rap.name(), loan);
+              self.row_layout.holder_handoff_titles.insert(id, title);
+            }
+          }
+          else if self.ref_handed_off(lhs_rap.name()) || keeps_old_loan {
           }
           else if (borrowers.len() > 1 && !only_loan) || taken_over { // there is another active reference at this point, the resource cannot be returned
             // The shared loan lives on in another arm (`r = &t;` in one
@@ -7160,8 +7178,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // Use the defining stores of the value this assignment replaces.
           // Its old copy can already be dead here, even though a different
           // holder keeps the loan alive in a sibling arm.
-          if write_span.is_some() {
-            let store = self.reference_effects.assignment(lhs_expr.span, expr.span);
+          if write_span.is_some() && earlier_copy_end.is_none() {
             let issued = || ref_data.borrow_span.and_then(|span| self.loan_at_span(span));
             if let Some(store) = store.filter(|s| s.incoming.is_none()) {
               // The contents at the overwrite are unknown. An earlier,
@@ -7218,8 +7235,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                           || crate::facts::repoints::precedes(&self.bwf.body, store.fact, b.fact)));
                       if let Some(end) = ends.next().filter(|_| ends.next().is_none()) {
                         self.drawn_references.ends.insert(*id, vec![end]);
-                        self.row_layout.aggregate_titles.insert(*id,
-                          crate::svg_generator::hover_messages::reference_hold_end(&me, &loan.lender, loan.kind));
+                        let title = self.hold_end_title(&me, loan);
+                        self.row_layout.aggregate_titles.insert(*id, title);
                       }
                     }
                   }

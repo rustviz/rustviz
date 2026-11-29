@@ -232,8 +232,29 @@ impl ExprVisitor<'_, '_> {
     }
   }
 
-  /// Use a source column or the fact layer's projection wording. Some MIR
-  /// downcasts have no source-level name for the borrowed payload.
+  /// Describe a holder stop with the proven referent's source label.
+  pub(crate) fn hold_end_title(&self, holder: &str, loan: &crate::facts::LoanInfo) -> String {
+    let facts = self.body_facts;
+    // A whole-pointee reborrow through a proven parent has the same
+    // referent. Use the parent's label when it is a variant payload.
+    let parent_payload = (|| {
+      let facts = facts?;
+      let parent = facts.definite_reborrow_sources.get(&loan.loan)?;
+      facts.loans.iter().find(|info| info.loan == *parent && info.payload.is_some())
+    })();
+    let loan_with_label = if loan.payload.is_none() && loan.projected.is_none() {
+      parent_payload.unwrap_or(loan)
+    } else {
+      loan
+    };
+    let lender = loan_with_label.projected.as_ref()
+      .map(crate::svg_generator::hover_messages::projected_place_html)
+      .or_else(|| self.fork_lender(loan_with_label))
+      .or_else(|| loan_with_label.reference_label.as_ref().map(|label| styled_name_html(&label.text)));
+    crate::svg_generator::hover_messages::reference_hold_end(holder, lender.as_deref(), loan.kind)
+  }
+
+  /// Use a source column or the fact layer's projection wording.
   pub(super) fn fork_lender(&self, loan: &crate::facts::LoanInfo) -> Option<String> {
     if let Some(place) = &loan.projected {
       return Some(crate::svg_generator::hover_messages::projected_place_html(place));

@@ -5700,10 +5700,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         !exits.is_empty()
     });
     let mut leg_entries = BTreeMap::<Span, BTreeSet<_>>::new();
-    let spans = switches.iter().filter_map(|s| {
-        let (owner, index) = (s.branch?, s.arm?);
-        let (_, targets) = exclusive_edges.iter().find(|(edge, _)| *edge == s.edge)?;
-        let span = match tcx.hir_node(owner) {
+    let mut leg_bypasses = BTreeMap::<Span, BTreeSet<_>>::new();
+    let arm_span = |owner, index: usize| {
+        Some(match tcx.hir_node(owner) {
             rustc_hir::Node::Expr(e) => match e.kind {
                 rustc_hir::ExprKind::If(_, yes, no) => if index == 0 { yes.span } else { no?.span },
                 rustc_hir::ExprKind::Match(_, arms, _) => arms.get(index)?.body.span,
@@ -5711,11 +5710,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             },
             rustc_hir::Node::LetStmt(stmt) if index == 0 => stmt.els?.span,
             _ => return None,
-        };
-        Some((span, targets))
-    });
-    for (span, targets) in spans {
-        leg_entries.entry(span).or_default().extend(targets);
+        })
+    };
+    for s in &switches {
+        let (Some(owner), Some(index)) = (s.branch, s.arm) else { continue };
+        let Some((_, targets)) = exclusive_edges.iter().find(|(edge, _)| *edge == s.edge) else { continue };
+        if let Some(span) = arm_span(owner, index) {
+            leg_entries.entry(span).or_default().extend(targets);
+        }
+        for sibling in switches.iter().filter(|other| other.branch == Some(owner) && other.arm != Some(index)) {
+            if let Some(span) = sibling.arm.and_then(|arm| arm_span(owner, arm)) {
+                leg_bypasses.entry(span).or_default().extend(targets);
+            }
+        }
     }
     let argument_fields: Vec<_> = body.basic_blocks.iter().flat_map(|block| &block.statements).filter_map(|stmt| {
         let StatementKind::Assign(assignment) = &stmt.kind else { return None };
@@ -5751,6 +5758,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         // Test the executable copies of both the arm entry and the end.
         let legs = scope_legs(dom, &leg_entries, sites);
+        let bypassed_legs = scope_legs(dom, &leg_bypasses, sites);
         let boundary = cx.r.line_hi(cx.r.span_of(loc));
         let row = site.map_or(boundary, |span| cx.r.line_lo(span));
         let mut parts = match rt_md.rev_lookup.find(Place::from(local).as_ref()) {
@@ -5783,7 +5791,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
                         || target.is_some() && !closure_has_no_return(tcx, func))),
                 partial: parts.iter().position(|(l, col, _)| *l == local && col == name).map(|i| parts.swap_remove(i).2),
-                array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
+                array: None, legs: legs.clone(), bypassed_legs: bypassed_legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
                 field_order: place.projection.iter().filter_map(|e| match e {
                     ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
                 }).collect(),

@@ -3656,7 +3656,7 @@ fn render_dot(
         }
         let rap = &visualization_data.timelines[hash].resource_access_point;
         let id = event.get_id();
-        if layout.projected_copy_releases.contains(&id) && !rap.is_ref()
+        if layout.field_release_owner.contains(&id) && !rap.is_ref()
             && matches!(event, Event::StaticReacquire { .. })
         {
             let table = &visualization_data.state_table;
@@ -12274,6 +12274,8 @@ fn render_timeline(
         // that supplies it. Keep the connector up to that transfer dot.
         let to_block_move = owner && history.iter().any(|(at, event)| at == seg_end &&
             matches!(event, Event::Move { break_alt: Some(alt), .. } if alt.runtime != AltRuntime::Skipped));
+        let skipped_store = owner && history.iter().any(|(at, event)| at == seg_start
+            && matches!(event, Event::OwnerDropAtReassign { skipped: true, .. }));
         for w in bounds.windows(2) {
             // Connect events such as a join and a conditional drop only if
             // the MIR continuation can hold the closure the whole way. A
@@ -12295,7 +12297,7 @@ fn render_timeline(
                 let point = (between_marks || before_field_release)
                     .then(|| segment_interval_point(visualization_data, row, history)).flatten();
                 let aggregate = line(row).and_then(|src| aggregate_move_point(&aggregate_moves, *seg_start, row, src));
-                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move);
+                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move, skipped_store);
                 if piece.is_none() && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. })) {
                     trunk_ended |= visualization_data.fn_source_lines.get(hash).zip(line(w[0]))
                         .is_some_and(|(f, src)| trunk_ends_at_fields(visualization_data, *f, rap.name(), w[0], src));
@@ -12481,7 +12483,7 @@ fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, ro
 /// only below its last mark. Between marks use the MIR effect boundary.
 fn owner_segment(
     rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, layout: &State,
-    interior: bool, point: Option<crate::facts::schema::SegmentPoint>, to_block_move: bool,
+    interior: bool, point: Option<crate::facts::schema::SegmentPoint>, to_block_move: bool, skipped_store: bool,
 ) -> Option<(State, String)> {
     let function = *vd.fn_source_lines.get(rap.hash())?;
     let src = rv_attrs::line_of(row, &vd.row_lines)?;
@@ -12492,13 +12494,20 @@ fn owner_segment(
         table.segment_cell(function, rap.name(), src)
             .or_else(|| table.arms_joined_cell(function, rap.name(), src))
     };
-    let (state, mut title) = owner_segment_of(rap, vd, row, layout, cell, None, false, to_block_move, &|column| {
+    let moved_after_skipped_store = skipped_store && !to_block_move
+        && cell.as_ref().is_some_and(|cell| cell.init == crate::facts::table::Init::Moved);
+    let (mut state, mut title) = owner_segment_of(rap, vd, row, layout, cell, None, false, to_block_move, &|column| {
         if interior {
             table.segment_point_cell(function, column, point?).cloned()
         } else {
             table.segment_cell(function, column, src)
         }
     })?;
+    // Replay can carry the store's solid segment past its checked-only
+    // path. On a continuing path that still has the move, draw it dashed.
+    if moved_after_skipped_store {
+        state = State::FullPrivilege { s: LineState::Uninit };
+    }
     if interior && matches!(state, State::PartialPrivilege { s: LineState::Full })
         && !rap.holds_value() && !rap.holds_borrow()
     {

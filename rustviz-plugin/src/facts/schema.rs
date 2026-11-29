@@ -1514,6 +1514,8 @@ pub(crate) struct ScopeEnd {
     /// This edge is an alternative to the normal return of a call.
     pub optional_unwind: bool,
     pub legs: Vec<rustc_span::Span>,
+    /// This boundary is reached on a sibling edge that skips these legs.
+    pub bypassed_legs: Vec<rustc_span::Span>,
     pub array: Option<ScopeArray>,
     pub partial: Option<PartialDrop>,
     pub span: rustc_span::Span,
@@ -1561,6 +1563,7 @@ impl ScopeEnd {
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
         end.legs.retain(|leg| ends.iter().all(|e| e.legs.contains(leg)));
+        end.bypassed_legs.retain(|leg| ends.iter().all(|e| e.bypassed_legs.contains(leg)));
         if !ends.iter().all(|e| e.array == end.array) { end.array = None; }
         if !ends.iter().all(|e| e.partial == end.partial) { end.partial = None; }
         end.flag = ends.iter().all(|e| e.flag);
@@ -1869,6 +1872,7 @@ mod tests {
                 definitely_initialized: true,
                 optional_unwind: false,
                 legs: vec![],
+                bypassed_legs: vec![],
                 array: None,
                 partial: None,
                 span: DUMMY_SP.with_lo(BytePos(100)).with_hi(BytePos(101)),

@@ -703,6 +703,23 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut put = Vec::new();
     for (line, ev, origin) in templates {
       let ids = self.end_loans[&ev.get_id()].clone();
+      if let Some((store, [end])) = self.drawn_references.replaced_by.get(&ev.get_id())
+        .zip(self.drawn_references.ends.get(&ev.get_id()).map(Vec::as_slice))
+      {
+        if let Fact::HoldEnd { to_line, .. } = end.fact.fact {
+          if self.reference_effects.earlier_copy_end(self.tcx, &self.bwf.body, *store).is_some_and(|copy| copy.key() == end.key()) {
+            let (mut site, entry) = self.normal_fork_site(facts, &switches, end.row, end.fact, to_line);
+            if !site.matches(self.preprocessed_events, &origin, line, ev.get_id()) {
+              if entry {
+                site.before = events_at(self.preprocessed_events, &site.path).and_then(|events| events.first()).map(|(_, e)| e.get_id());
+              }
+              remove.insert(ev.get_id());
+              put.push((site, ev));
+            }
+            continue;
+          }
+        }
+      }
       let synthesized = ev.get_id() >= self.first_synthesized_end;
       if synthesized {
         if walk.iter().any(|(row, other, path)| {
@@ -1468,6 +1485,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         loans = matched;
       }
       let mut candidates = Vec::new();
+      let mut field_ends = BTreeMap::<_, Vec<_>>::new();
+      let mut copy_arms = BTreeSet::new();
+      let mut release_arms = BTreeSet::new();
       let mut handoffs = BTreeMap::new();
       let mut skipped_let_else = false;
       let let_else_local = r.ref_local().filter(|&local|
@@ -1494,7 +1514,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           bound_ends.push(Boundary { loan: *loan, fact: e, release: !own, row });
         }
         let mut site = Site { path: Vec::new(), row, before: None };
-        self.locate(&arm.e_data, &switches, e.display_location, e, next, &mut site);
+        let entry = self.locate(&arm.e_data, &switches, e.display_location, e, next, &mut site);
         // The branch into an arm may first pass an imaginary edge or a
         // discriminant test. Its first executable successor has the arm span.
         if site.path.is_empty() {
@@ -1592,19 +1612,59 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         {
           continue;
         }
+        let field_end = r.is_member() && !is_own && loans.as_slice() == [*loan]
+          && matches!(branch_type, crate::svg_generator::data::BranchType::Match(..));
         // The edge into a branch releases this loan before its first
         // instruction, including a new shared loan of that same place.
         if let Some(&(id, a)) = site.path.last() {
           if let Some((_, ExternalEvent::Branch { branches, .. })) = branch_at(&arm.e_data, id, &mut Vec::new()) {
             let entered = &branches[a];
-            if next == site.row && !entered.source.is_some_and(|s| crate::facts::location_arms(self.tcx, &self.bwf.body, facts, e.location).contains(&s)) {
+            if field_end && entry
+              || next == site.row && !entered.source.is_some_and(|s| crate::facts::location_arms(self.tcx, &self.bwf.body, facts, e.location).contains(&s))
+            {
               site.before = entered.e_data.iter().find(|(l, _)| *l >= site.row).map(|(_, e)| e.get_id());
             }
+          }
+        }
+        if field_end {
+          let sources = e.end_places.iter().filter(|p| Self::end_slot_matches(facts, p, r));
+          let releases_field = !own && sources.clone().next().is_some();
+          let copy = body[e.location.block].statements.get(e.location.statement_index).is_some_and(|st| {
+            use rustc_middle::mir::{Operand, Rvalue, StatementKind};
+            let StatementKind::Assign(pair) = &st.kind else { return false };
+            let Rvalue::Use(Operand::Copy(source)) = pair.1 else { return false };
+            sources.clone().any(|p| p.matches(self.tcx, source))
+              && e.continuing_places.iter().chain(&e.end_places).any(|p| p.matches(self.tcx, pair.0))
+          });
+          if copy {
+            copy_arms.insert(site.path[0]);
+          } else if entry && releases_field {
+            release_arms.insert(site.path[0]);
+          }
+          if copy || releases_field {
+            field_ends.entry((site.clone(), copy)).or_default().push(Boundary {
+              loan: *loan, fact: e, release: !own && !copy, row,
+            });
           }
         }
         candidates.push((if returns_caller { holder } else { h.as_str() }, site, own && !is_own, Boundary { loan: *loan, fact: e, release: !own, row }));
       }
       let mut dests = nested_destinations(candidates, holder, root.map(String::as_str), line);
+      // A copy and a sibling entry release identify the field's template.
+      // Include later releases in other arms, such as a call using the field.
+      let split_field = copy_arms.iter().any(|&(fork, arm)| {
+        release_arms.iter().any(|&(other, sibling)| fork == other && arm != sibling)
+      });
+      if split_field {
+        for (site, edges) in &mut dests {
+          for edge in edges.drain(..) {
+            if edge.release && !field_ends.values().flatten().any(|known| known.key() == edge.key()) {
+              field_ends.entry(site.clone()).or_default().push(edge);
+            }
+          }
+        }
+        dests = field_ends.into_iter().collect();
+      }
       if dests.is_empty() && handoffs.len() == 1 {
         let ((site, loan, successor), boundary) = handoffs.pop_first().unwrap();
         // This replaces the whole template. A release on a different
@@ -1640,6 +1700,25 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           self.row_layout.end_before_fork.insert(event.get_id(), fork);
           if let [edge] = edges.as_slice() {
             self.row_layout.record_arm_point(event.get_id(), edge.fact);
+          }
+        }
+        if split_field {
+          if let [edge] = edges.as_slice() {
+            let id = event.get_id();
+            self.row_layout.record_arm_point(id, edge.fact);
+            if only_holder {
+              let title = if matches!(edge.fact.fact, Fact::HoldEnd { .. }) {
+                facts.loans.iter().find(|loan| loan.loan == edge.loan).map(|loan| self.hold_end_title(holder, loan))
+              } else {
+                let holder = crate::svg_generator::hover_messages::styled_name_html(holder);
+                Some(format!("This is the last use of the reference in {holder}."))
+              };
+              if let Some(title) = title {
+                self.row_layout.holder_handoff_titles.insert(id, title);
+              }
+            } else {
+              self.row_layout.field_release_owner.insert(id);
+            }
           }
         }
         self.drawn_references.ends.insert(event.get_id(), edges);

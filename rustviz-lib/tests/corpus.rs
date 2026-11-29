@@ -52480,3 +52480,150 @@ fn issue_1985_copy_keeps_its_loan_across_successive_forks() {
     let (violations, _, _) = common::oracle::check(&read_corpus(name), &svg, &rv.code_panel_string());
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+fn check_1993_invariant(name: &str, kind: &str) -> String {
+    use common::invariants::{check, parse};
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let violations = check(&parse(&svg), &read_corpus(name));
+    assert!(!violations.iter().any(|(inv, _)| *inv == kind), "{name}: {violations:?}");
+    svg
+}
+
+#[test]
+fn issue_1993_chain_capture_leaves_no_value_on_the_success_leg() {
+    // MIR moves x into c2 on success. The drop of x itself is on the
+    // failed length test. The return drops c2 with its capture.
+    let name = "edition2024/rv3_1993_chain_capture";
+    let svg = check_1993_invariant(name, "drop-without-value");
+    check_review_tip(&svg, "x@L8:dot:", &["No resource is dropped"], &["Its resource is dropped"]);
+    check_review_tip(&svg, "c2@L6:dot:", &["captured resource is dropped"], &[]);
+    check_review_tip(&svg, "o@L3:dot:loop_exit_move", &["x goes out of scope and its resource is dropped"], &[]);
+}
+
+#[test]
+fn issue_1993_match_field_ends_on_its_own_successor() {
+    // Only the matched arm copies h.r into r2. The other arm stops
+    // keeping s2 borrowed through h.r as soon as the pattern fails.
+    let svg = check_1993_invariant("rv3_1993_nested_match_copy", "event-on-dead-column");
+    check_review_tip(&svg, "h.r>s2@L20:arrow:", &["no longer restricts access to s2"], &[]);
+    check_review_tip(&svg, "s2@L20:dot:static_reacquire",
+        &["s2's resource is no longer immutably borrowed", "s2 is the owner of the resource"], &[]);
+}
+
+#[test]
+fn issue_1993_unused_copy_releases_only_once() {
+    // The assignment copies the reference and neither slot is used again.
+    let svg = run_with_local_backend("rv3_1993_nested_match_copy").timeline_panel_string();
+    check_review_tip(&svg, "h.r@L18:dot:duplicate",
+        &["h.r's reference is copied", "last use of the reference in h.r"], &["h.r's immutable borrow ends"]);
+    check_review_tip(&svg, "r2>s2@L18:arrow:static_die", &["that borrow ends here"], &[]);
+    assert!(rv_elements(&svg, "h.r>s2@L18:arrow:static_die").is_empty());
+    assert_eq!(rv_elements(&svg, "r2>s2@L18:arrow:static_die").len(), 1);
+}
+
+#[test]
+fn issue_1993_field_copy_can_keep_the_loan_live() {
+    // rustc rejects a mutable borrow of s2 before the use of r2.
+    let svg = check_1993_invariant("rv3_1993_match_copy_live", "event-on-dead-column");
+    check_review_tip(&svg, "h.r@L18:dot:duplicate",
+        &["h.r's reference is copied", "The shared borrow of s2 remains live"], &["h.r's immutable borrow ends"]);
+    assert!(rv_elements(&svg, "h.r>s2@L18:arrow:static_die").is_empty());
+    check_review_tip(&svg, "r2>s2@L19:arrow:static_die", &["no longer restricts access to s2"], &[]);
+}
+
+#[test]
+fn issue_1993_match_field_releases_on_all_arms() {
+    // The matched copy is unused. The third-pattern call keeps the loan
+    // through its own return. The wildcard can borrow s2 again immediately.
+    let svg = check_1993_invariant("rv3_1993_match_copy_three_arms", "event-on-dead-column");
+    check_review_tip(&svg, "r2>s2@L18:arrow:static_die", &["no longer restricts access to s2"], &[]);
+    check_review_tip(&svg, "h.r>s2@L21:arrow:static_die", &["no longer restricts access to s2"], &[]);
+    check_review_tip(&svg, "h.r>s2@L24:arrow:static_die", &["no longer restricts access to s2"], &[]);
+    let dots = rv_elements(&svg, "s2@L24:dot:static_reacquire+static_lend");
+    let [(_, tip, _, lend_y)] = dots.as_slice()
+    else { panic!("expected the wildcard's release and fresh lend on their first row") };
+    let release = tip.find("no longer immutably borrowed").unwrap();
+    let lend = tip.find("immutably borrowed by r3").unwrap();
+    assert!(release < lend, "{tip}");
+    let releases = rv_elements(&svg, "h.r>s2@L24:arrow:static_die");
+    let [(_, _, _, release_y)] = releases.as_slice()
+    else { panic!("expected one release arrow on wildcard entry, got {releases:?}") };
+    assert!(release_y.0 <= lend_y.0 && lend_y.0 <= release_y.1, "{release_y:?} misses {lend_y:?}");
+}
+
+#[test]
+fn issue_1993_call_release_precedes_the_later_chain_loan() {
+    // is_empty ends r's loan on return, before the switch that can
+    // evaluate the later operand and issue a different loan of o.
+    for (name, row) in [
+        ("edition2024/rv3_1993_chain_pre_fork_end", 4),
+        ("edition2024/rv3_1993_chain_bypass", 30),
+    ] {
+        let svg = check_1993_invariant(name, "event-on-dead-column");
+        let release = rv_elements(&svg, &format!("r>o@L{row}:arrow:static_die"));
+        assert_eq!(release.len(), 1, "{name}: {release:?}");
+        assert!(release[0].1.contains("no longer restricts access to o"));
+        let dots = rv_elements(&svg, &format!("o@L{row}:dot:"));
+        let fork = dots.iter().find(|(_, tip, ..)| tip.contains("has a separate timeline path for each branch"))
+            .expect("the following condition forks o");
+        assert!(release[0].3.1.is_finite() && release[0].3.1 < fork.3.0,
+            "{name}: release arrow {release:?} must land above {fork:?}");
+    }
+}
+
+#[test]
+fn issue_1993_chain_break_releases_before_the_call_it_skips() {
+    // The break edge can take &mut o without running r.is_empty().
+    let svg = check_1993_invariant("edition2024/rv3_1993_chain_bypass", "event-on-dead-column");
+    let releases: Vec<_> = rv_elements(&svg, "r>o@").into_iter()
+        .filter(|(id, ..)| id.contains(":arrow:static_die"))
+        .map(|(id, ..)| id).collect();
+    assert_eq!(releases, ["r>o@L28:arrow:static_die", "r>o@L30:arrow:static_die"]);
+}
+
+#[test]
+fn issue_1993_repoint_ends_only_the_loan_reaching_each_path() {
+    for name in ["rv3_1993_inline_repoint", "rv3_1993_nested_repoint"] {
+        let svg = check_1993_invariant(name, "event-on-dead-column");
+        check_review_tip(&svg, "r@L13:dot:", &["r stops using its shared reference", "The shared borrow of s2 remains live"],
+            &["r's immutable borrow ends"]);
+    }
+}
+
+#[test]
+fn issue_1993_repoint_keeps_the_sibling_sharer_before_the_fork() {
+    let svg = check_1993_invariant("rv3_1993_repoint_sibling_use", "event-on-dead-column");
+    check_review_tip(&svg, "s2@L20:dot:",
+        &["no longer borrowed by println!, but is still immutably borrowed by h.r and r"], &[]);
+    check_review_tip(&svg, "r@L28:dot:static_die",
+        &["r stops using its shared reference", "The shared borrow of s2 remains live"], &["r's immutable borrow ends"]);
+}
+
+#[test]
+fn issue_1993_repoint_names_the_payload_in_source_terms() {
+    // The MIR borrow and its whole-pointee reborrow both refer to Some's String.
+    let svg = check_1993_invariant("rv3_1993_repoint_payload", "event-on-dead-column");
+    check_review_tip(&svg, "r@L10:dot:",
+        &["r stops using its shared reference", "The shared borrow of the String inside o's Some variant remains live"],
+        &["(o as Some).0", "shared borrow of *s2", "r's immutable borrow ends"]);
+}
+
+#[test]
+fn issue_1993_repoint_legs_join_at_the_join_mark() {
+    check_1993_invariant("rv3_1993_nested_repoint", "fork-without-dot");
+    check_1993_invariant("rv3_1993_repoint_sibling_use", "fork-without-dot");
+}
+
+#[test]
+fn issue_1993_break_continuation_keeps_the_capture_move() {
+    let name = "rv3_1993_labeled_break_move";
+    let rv = run_with_local_backend(name);
+    let svg = rv.timeline_panel_string();
+    assert_eq!(line_state_at(&svg, "s", 10).as_deref(), Some("full_privilege_uninit"));
+    // The store can only reach return. Inserting a borrow of s on the
+    // labeled block's continuation gives E0382.
+    let (violations, _, _) = common::oracle::check(
+        &read_corpus(name), &svg, &rv.code_panel_string(),
+    );
+    assert!(violations.is_empty(), "{violations:?}");
+}

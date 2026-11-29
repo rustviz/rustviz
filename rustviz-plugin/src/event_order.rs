@@ -1376,6 +1376,46 @@ impl<'tcx> Order<'_, 'tcx> {
         }
     }
 
+    /// An overwrite can stop a copy from carrying its old loan on just
+    /// one path. Check the call's own return before naming that copy.
+    fn note_copied_call_sharers(&self, event: &E, row: &Row, layout: &mut RowLayout) {
+        if self.references.replaced_by.is_empty() { return; }
+        let E::PassByStaticReference { id, from: ResourceTy::Value(lender), stored_in,
+            result_keeps_borrow: false, .. } = event else { return };
+        if stored_in.0.is_some() || lender.is_ref() { return; }
+        let Some(lender_local) = lender.scope_local() else { return };
+        let Some(point) = self.point(event, row, false) else { return };
+        let mut loans = normal_facts(row).filter_map(|fact| {
+            let Fact::Borrow { loan, kind: "shared", .. } = fact.fact else { return None };
+            (fact_point(fact) == point
+                && self.borrowed_place(self.loan(loan)?)?.as_local() == Some(lender_local)).then_some(loan)
+        });
+        let Some(loan) = loans.next().filter(|_| loans.next().is_none()) else { return };
+        let mut releases = self.reference_facts.ends(loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal);
+        let Some(end) = releases.next().filter(|_| releases.next().is_none()).map(|end| end.fact.occurrence) else { return };
+        let Some(to) = end.successor else { return };
+        let Some(state) = self.facts.segment_points.get(&SegmentPoint::Edge { from: end.at, to }) else { return };
+        let Some(lent) = state.lent.get(lender.name()).filter(|_| state.locals.get(lender.name()) == Some(&Some(lender_local)))
+        else { return };
+        for (end_id, store) in &self.references.replaced_by {
+            let Some([hold]) = self.references.ends.get(end_id).map(Vec::as_slice) else { continue };
+            if hold.release || !lent.iter().any(|loan| loan.loan == hold.loan)
+                || !self.reference_facts.earlier_copy_end(self.tcx, self.body, *store)
+                    .is_some_and(|earlier| earlier.key() == hold.key())
+            {
+                continue;
+            }
+            let Some(local) = store.destination.as_local() else { continue };
+            for place in hold.fact.end_places.iter().filter(|p| p.local == local.index() && p.projection.is_empty()) {
+                if state.locals.get(&place.name) == Some(&Some(local))
+                    && state.holds.get(&place.name).is_some_and(|loans| loans.contains(&hold.loan))
+                {
+                    layout.copied_call_sharers.entry(*id).or_default().insert(place.name.clone());
+                }
+            }
+        }
+    }
+
     /// A field's borrowck origin can outlive the value in its slot. Use
     /// the return edge for the lender's permissions, without treating
     /// the origin as proof of what the field points to.
@@ -2078,6 +2118,7 @@ impl<'tcx> Order<'_, 'tcx> {
             };
             for &i in &indices {
                 let event = &events[i].1;
+                self.note_copied_call_sharers(event, row, layout);
                 if let Some(source) = self.multiline_call_release(event, row) {
                     layout.call_release_rows.insert(event.get_id(), source);
                 }
@@ -2116,7 +2157,7 @@ impl<'tcx> Order<'_, 'tcx> {
                                         if !place.projection.is_empty() && place.projection.iter()
                                             .all(|part| matches!(part, rustc_middle::mir::ProjectionElem::Field(..))))))
                             {
-                                layout.projected_copy_releases.insert(event.get_id());
+                                layout.field_release_owner.insert(event.get_id());
                             }
                         }
                     }
@@ -2523,6 +2564,7 @@ pub struct RowLayout {
     pub(crate) shared_projected_calls: BTreeSet<usize>,
     pub(crate) restored: BTreeSet<(usize, usize)>,
     pub(crate) ended_before_call: BTreeMap<usize, BTreeSet<String>>,
+    pub(crate) copied_call_sharers: BTreeMap<usize, BTreeSet<String>>,
     /// Call marks on a column with an independently released field loan.
     pub(crate) field_call_returns: BTreeMap<usize, FieldCallReturn>,
     /// The borrowck loans released independently of their projected slots.
@@ -2542,6 +2584,9 @@ pub struct RowLayout {
     pub(crate) arm_end_occurrences: BTreeMap<usize, crate::facts::Occurrence>,
     /// An end that precedes all tests of this drawn fork.
     pub(crate) end_before_fork: BTreeMap<usize, usize>,
+    /// A condition call releases its loan before the remaining tests.
+    /// Give this release room above the fork, even at the top level.
+    pub(crate) pre_chain_releases: BTreeSet<usize>,
     pub(crate) fork_arrow_titles: BTreeMap<usize, String>,
     /// Call-return arrows that cross from the receiver leg to a caller slot.
     pub(crate) stored_caller_releases: BTreeSet<usize>,
@@ -2570,6 +2615,9 @@ pub struct RowLayout {
     pub(crate) member_borrows: BTreeMap<usize, MemberBorrow>,
     /// A release on the outgoing edge of a copy from a MIR projection.
     pub(crate) projected_copy_releases: BTreeSet<usize>,
+    /// Field-related releases whose lender dot can teach ownership when
+    /// the selected MIR edge restores unrestricted access.
+    pub(crate) field_release_owner: BTreeSet<usize>,
     /// A previous field loan ending after the reference in the field changed.
     pub(crate) lender_only_field_releases: BTreeSet<usize>,
     pub(crate) reference_receipts: BTreeMap<usize, SegmentPoint>,
@@ -2636,9 +2684,11 @@ impl RowLayout {
         self.arm_points.append(&mut other.arm_points);
         self.holder_end_mutability.append(&mut other.holder_end_mutability);
         self.end_before_fork.append(&mut other.end_before_fork);
+        self.pre_chain_releases.append(&mut other.pre_chain_releases);
         self.segment_points.append(&mut other.segment_points);
         self.member_borrows.append(&mut other.member_borrows);
         self.projected_copy_releases.append(&mut other.projected_copy_releases);
+        self.field_release_owner.append(&mut other.field_release_owner);
         self.lender_only_field_releases.append(&mut other.lender_only_field_releases);
         self.alternative_reference_results.append(&mut other.alternative_reference_results);
         self.shared_results_from_mutable.append(&mut other.shared_results_from_mutable);

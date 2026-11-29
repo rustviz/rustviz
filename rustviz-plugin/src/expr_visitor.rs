@@ -9706,7 +9706,14 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             *self.unique_id += 1;
             return Some((line, ExternalEvent::GoOutOfScope { ro, id, exit_site, early: None }));
         }
-        let ends: Vec<_> = facts.scope_ends.for_place(local, ro.name()).iter().filter(|e| !e.optional_unwind).collect();
+        // Failed let-chain operands can drop an already bound value.
+        // MIR gives their cleanup the same span as the successful body's
+        // end, even though it cannot be reached from that body.
+        let mut ends: Vec<_> = facts.scope_ends.for_place(local, ro.name()).iter()
+            .filter(|e| !e.optional_unwind).collect();
+        if let Some(span) = leg.filter(|s| ends.iter().any(|end| end.legs.contains(s))) {
+            ends.retain(|end| end.legs.contains(&span) || !end.bypassed_legs.contains(&span));
+        }
         let normal: Vec<_> = ends.iter().copied().filter(|end| end.site.is_none()).collect();
         let within_leg: Vec<_> = normal.iter().copied().filter(|end|
             leg.is_some_and(|span| span.contains(end.span))).collect();
@@ -13371,7 +13378,7 @@ pub fn print_out_of_scope(&mut self){
         let renewed = ix.as_ref().map(|ix| ix.renewed_at(&k, rd.assigned_at)).unwrap_or_default();
         held.retain(|l| l.line >= rd.assigned_at || l.direct_holders.first() != Some(&k) || renewed.contains(&l.loan));
       }
-      let ended = self.drawn_references.ended_before_install(rd.borrow_span, self.mir_body, &self.reference_effects);
+      let ended = self.drawn_references.ended_before_install(self.tcx, rd.borrow_span, self.mir_body, &self.reference_effects);
       let loans: Vec<usize> = held.into_iter().map(|l| l.loan).filter(|id| !ended.contains(id)).collect();
       slot_loans.push(loans);
       slots.push(Slot { key: k, rd, rows: (from, usize::MAX), arm: false });
@@ -15190,6 +15197,7 @@ fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], la
               && s.lenders.iter().any(|l| l == lender.name())
           })
           .map(|s| s.name.clone())
+          .chain(layout.copied_call_sharers.get(id).into_iter().flatten().cloned())
           .fold(Vec::new(), |mut names, n| {
             // (Nested loops over the lender, or a holder with two loans
             // of it, `keep(&mut v, &s)` twice: one mention.)
