@@ -5267,6 +5267,12 @@ impl Visualizable for VisualizationData {
             return previous_state.clone();
         }
         if event_invalid(event) { return State::Invalid; }
+        if matches!(event, Event::MutableDie { to: ResourceTy::Caller, .. } | Event::StaticDie { to: ResourceTy::Caller, .. })
+            && self.row_layout.caller_reborrow_returns.contains(&event.get_id()) {
+            // The reborrow ends here or is skipped. The incoming
+            // reference stays in its slot and keeps its access.
+            return previous_state.clone();
+        }
         if matches!(event, Event::Move { break_alt: Some(BreakAlt { runtime: AltRuntime::Skipped, .. }), .. }) {
             // The move is shown for borrow checking. It leaves the value
             // in place on every executable path through this block.

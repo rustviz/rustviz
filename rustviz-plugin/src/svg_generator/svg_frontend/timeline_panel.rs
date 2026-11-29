@@ -1754,11 +1754,20 @@ fn render_branch_dots(
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
                     visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())));
             if unchanged_at_fork || unchanged_after_handoff {
-                title.push_str(". ");
+                title.push_str(if unchanged_after_handoff { "&lt;br&gt;" } else { ". " });
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
             }
+            let caller_slot_kept = join.is_some_and(|j| j.cell.init == Init::Own && !j.change.moved)
+                && branch_history.iter().all(|arm| arm.e_data.iter().any(|(_, end)|
+                    layout.retained_caller_slots.contains(&end.get_id())
+                        && matches!(end, Event::StaticDie { is, .. } | Event::MutableDie { is, .. }
+                            if is.extract_rap() == Some(rap))));
+            if caller_slot_kept && !unchanged_at_fork && !unchanged_after_handoff {
+                let name = styled_name_html(rap.name());
+                title.push_str(&format!("&lt;br&gt;{name} isn't moved on the paths that reach this join"));
+            }
             if unchanged_after_handoff {
-                title.push_str(". ");
+                title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
@@ -3464,7 +3473,10 @@ fn render_dot(
             }
         }
         if let Event::StaticReacquire { id, still_borrowed_by, .. } = event {
-            if !still_borrowed_by.is_empty() && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some() {
+            if !still_borrowed_by.is_empty()
+                && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some()
+                && !data.title.ends_with(" read-only while the borrow is live")
+            {
                 let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
                 data.title.push_str(&format!("; {lender} is read-only while the borrow is live"));
             }
@@ -10898,9 +10910,26 @@ fn render_branches(
                         (branch_x, y2 as f64),
                         state, visualization_data, &arm_label, Leg::Column, *top, bot,
                     );
-                    if *top == own.0 {
-                        if let Some(seg) = segs.get_mut(n) {
+                    if let Some(seg) = segs.get_mut(n) {
+                        if *top == own.0 {
                             explain_boundary(seg, false);
+                        }
+                        // Padding below this arm skips the sibling's code.
+                        // A caller release can leave the incoming reference
+                        // initialized and usable after the arm's reborrow.
+                        if *top >= own.1 && matches!(seg.state, State::FullPrivilege { s: LineState::Gray })
+                            && branch.e_data.iter().any(|(_, event)|
+                                visualization_data.row_layout.caller_reborrow_returns.contains(&event.get_id()))
+                        {
+                            let cell = branch.source.zip(visualization_data.fn_source_lines.get(hash))
+                                .and_then(|(source, function)| visualization_data.state_table
+                                    .arm_boundary_cell(*function, rap.name(), source, true));
+                            if let Some(cell) = cell.filter(|cell| cell.init == Init::Own && !cell.may_lend && cell.lent.is_empty()) {
+                                let full = State::FullPrivilege { s: LineState::Full };
+                                let (_, title) = reference_segment(&full, rap, visualization_data, Some(cell));
+                                seg.title.push_str(" On this path, ");
+                                seg.title.push_str(&title);
+                            }
                         }
                     }
                 }

@@ -702,7 +702,7 @@ fn preceding_call<'tcx>(body: &Body<'tcx>, loc: Location, predicate: impl Fn(&Op
     None
 }
 
-fn is_residual_conversion<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
+pub(crate) fn is_residual_conversion<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
     func.const_fn_def().is_some_and(|(def, _)| {
         tcx.is_lang_item(def, rustc_hir::LangItem::TryTraitFromResidual)
             || tcx.is_lang_item(def, rustc_hir::LangItem::ResidualIntoTryType)
@@ -3424,23 +3424,29 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     event.1.drop_route = DropRoute::Unwind;
                 }
                 event.1.occurrence.successor = Some(successor);
-                // A direct loan of an entire local can give back access at
-                // this particular boundary when borrowck permits access on
-                // the normal successor and the value is initialized.
+                // A direct loan can give back access to its exact place
+                // when that place is initialized and no remaining loan
+                // overlaps it on the normal successor.
                 if !diverges && event.1.occurrence.exit.is_none() {
                     if let Some((_, data)) = bwf.borrow_set.location_map().get_index(b.index()) {
-                        if let Some(local) = data.borrowed_place().as_local() {
+                        let place = data.borrowed_place();
+                        let tracked = match move_data.rev_lookup.find(place.as_ref()) {
+                            LookupResult::Exact(path) | LookupResult::Parent(Some(path)) => Some(path),
+                            LookupResult::Parent(None) => None,
+                        };
+                        let owned = place.projection.iter().all(|elem| matches!(elem, ProjectionElem::Field(..)))
+                            || place.projection.as_slice() == [ProjectionElem::Deref] && body.local_decls[place.local].ty.is_box();
+                        if let Some(mpi) = tracked.filter(|_| owned) {
                             // The synthetic origins used to trace a value
                             // through calls aren't borrowck restrictions.
                             if inscope.get().iter().all(|other| {
                                 let (_, bd) = bwf.borrow_set.location_map().get_index(other.index()).unwrap();
-                                !places_conflict(tcx, body, bd.borrowed_place(), local.into(), PlaceConflictBias::Overlap)
+                                !places_conflict(tcx, body, bd.borrowed_place(), place, PlaceConflictBias::Overlap)
                             })
-                                && move_data.rev_lookup.find_local(local).is_some_and(|mpi|
-                                    {
-                                        let state = flow.state(&[successor], false, mpi);
-                                        state.word() == "own" && !state.payload_maybe && !state.payload_moved
-                                    })
+                                && {
+                                    let state = flow.state(&[successor], false, mpi);
+                                    state.word() == "own" && !state.payload_maybe && !state.payload_moved
+                                }
                             {
                                 usable_after_release.insert((b.index(), event.1.occurrence));
                             }
@@ -4637,8 +4643,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             carries && held_by_place(slot, t.start_index(to)).contains(&id.index())
                         };
                         let mut holders = holder_places.get(&id.index()).into_iter().flatten().filter(|(slot, _)| {
+                            // Formatting can borrow the reference slot
+                            // itself. It keeps the slot's value live even
+                            // after the last direct use of that value.
+                            let borrowed_slot = || inscope.get().iter().any(|through| {
+                                let (_, borrow) = bwf.borrow_set.location_map().get_index(through.index()).unwrap();
+                                borrow.borrowed_place() == *slot
+                            });
                             decl_place_ty(tcx, body, *slot).is_ref()
-                                && holds_on_edge(*slot)
+                                && (holds_on_edge(*slot)
+                                    || direct.before(to, *slot).definite_loan() == Some(id.index())
+                                        && borrowed_slot())
                         }).peekable();
                         if holders.peek().is_none() {
                             // A reference returned through a call may
