@@ -52679,3 +52679,36 @@ fn issue_1985_copy_keeps_its_loan_across_successive_forks() {
     let (violations, _, _) = common::oracle::check(&read_corpus(name), &svg, &rv.code_panel_string());
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+#[test]
+fn moved_caller_reference_ends_on_the_pattern_bypass_1884() {
+    let name = "geometry_1907/rv3_1907_2711_06_arrow_along_leg";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    // The pattern's None edge skips the binding of r2. Its return
+    // belongs at the else entry, separate from r2's scope end.
+    check_review_tip(&svg, "m2@L17:dot:mutable_die", &["m2's mutable borrow ends"], &[]);
+    assert!(rv_elements(&svg, "m2@L16:dot:mutable_die").is_empty());
+    check_review_tip(&svg, "r2>m2@L15:arrow:static_die",
+        &["r2's shared borrow of *m2 ends", "Ending the borrow doesn't move the resource"], &[]);
+}
+
+#[test]
+fn caller_reference_stops_only_on_the_paths_that_keep_its_slot_1884() {
+    // In each function MIR moves m into m2 on just one path. The
+    // destination's unused binding ends there. The other switch edges
+    // and the last call using m end the original slot on their paths.
+    let cases = [
+        ("edition2024/progen_1906_2711_01_late_copy", &[23, 32, 36][..], 28),
+        ("edition2024/rv3_1969_00001", &[33, 36, 40, 48][..], 44),
+    ];
+    for (name, rows, transfer) in cases {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        for row in rows {
+            check_review_tip(&svg, &format!("m@L{row}:dot:"), &["m's mutable borrow ends"], &[]);
+        }
+        check_review_tip(&svg, &format!("m@L{transfer}:dot:move"),
+            &["m's mutable reference is moved", "not the resource it points to"], &["m's mutable borrow ends"]);
+        check_review_tip(&svg, &format!("m2@L{transfer}:dot:acquire"),
+            &["m2 is bound to a mutable reference", "m2's mutable borrow ends"], &[]);
+    }
+}

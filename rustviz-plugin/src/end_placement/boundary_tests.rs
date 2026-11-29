@@ -1337,6 +1337,51 @@ fn a_moved_reference_releases_from_its_destination_slot_1884() {
 }
 
 #[test]
+fn a_moved_caller_reference_releases_in_its_own_slot_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_2711_06_arrow_along_leg.rs");
+  check_body(PATH, "run", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: Vec<_> = slots.iter().filter_map(|(row, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "m2" || !matches!(to, ResourceTy::Caller) { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      let [(_, arm)] = path.as_slice() else { return None };
+      end.release.then(|| (*arm, *row, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap()))
+    }).collect();
+    // MIR moves the caller's reference into m2. The Some path uses
+    // it to make r2 and releases after the binding's FakeRead. The
+    // other successor of the discriminant skips the reborrow.
+    assert_eq!(releases, [(0, 15, bb(7, 4), bb(7, 5)), (1, 17, bb(5, 5), bb(8, 0))]);
+  });
+}
+
+#[test]
+fn a_moved_caller_reference_releases_on_an_exit_and_its_continuation_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_2711_15_arrow_along_leg.rs");
+  check_body(PATH, "run", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(row, event, path)| {
+      let (from, to) = endpoints(event);
+      if from.real_name() != "m3" || !matches!(to, ResourceTy::Caller) { return None; }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id())?.as_slice() else { return None };
+      (end.release && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&end.fact.occurrence))
+        .then(|| (*row, end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(),
+          path.iter().map(|&(_, arm)| arm).collect::<Vec<_>>()))
+    }).collect();
+    // One path skips using the alias, two paths finish with their own direct
+    // reborrow, and the early return skips the final shared reborrow.
+    assert_eq!(releases, BTreeSet::from([
+      (8, bb(0, 6), bb(1, 0), vec![0]),
+      (12, bb(24, 2), bb(24, 3), vec![1, 0]),
+      (20, bb(36, 2), bb(37, 0), vec![1, 1, 2, 0]),
+      (23, bb(40, 3), bb(40, 4), vec![1, 1]),
+    ]));
+  });
+}
+
+#[test]
 fn a_new_generation_ends_where_its_arm_finishes_using_it_1884() {
   let cases = [
     (concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1906_1127_01_copied_parameter.rs"),
