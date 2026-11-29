@@ -44218,12 +44218,15 @@ fn ref_old_loan_and_never_fn_ids_1486_1556_1557_1553() {
         ("self_assign_mut_ref_1556",
          &["r@L13:dot:resliced_in_place"][..],
          &["r@L13:dot:mutable_lend", "p.r@L24:dot:mutable_lend"][..]),
-        // B6 still draws the match-arm return on L14 after the L13 MIR edge.
-        // The other arm reads r on L17. The a.len() temporary ends on L10.
+        // The match releases both possible old references on entry to the
+        // 0 arm, before the store. The other arm reads r on L17. x keeps b
+        // borrowed independently, and a.len()'s temporary ends on L10.
         ("repoint_ref_cond_call_loan_1557",
-         &["a@L14:dot:static_reacquire\"", "a@L17:dot:static_reacquire\"", "a2@L30:dot:static_reacquire\"",
+         &["a@L13:dot:static_reacquire\"", "r@L13:dot:static_die\"", "r@L14:dot:static_borrow\"",
+           "a@L17:dot:static_reacquire\"", "a2@L30:dot:static_reacquire\"",
            "a2@L34:dot:static_reacquire\"", "a3@L47:dot:static_reacquire\""][..],
-         &["a@L10:dot:static_reacquire\"", "r@L10:dot:static_die\"", "a2@L29:dot:static_reacquire\"",
+         &["a@L10:dot:static_reacquire\"", "a@L14:dot:static_reacquire\"", "r@L14:dot:static_die",
+           "b@L13:dot:static_reacquire\"", "r@L10:dot:static_die\"", "a2@L29:dot:static_reacquire\"",
            "r2@L29:dot:static_die\"", "a3@L43:dot:branch_join+static_reacquire"][..]),
         // `fail()` panics: s is dropped where it's called (as for a
         // `panic!()` there); `maybe(2)` may not: s4 isn't dropped at the
