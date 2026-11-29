@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-time Google Cloud setup for rustviz-events. NOT RUN YET: for the
-# maintainer to review and run by hand.
+# One-time Google Cloud setup for rustviz-events. Run by hand (applied to
+# rustviz-playground on 2026-11-29); set RV_GCP_PROJECT for another project.
 #
 #   playground/events/infra/setup.sh            # print every command (dry run, the default)
 #   playground/events/infra/setup.sh --apply    # run them
@@ -65,6 +65,27 @@ run() {
     if [ "$APPLY" = 1 ]; then "$@"; fi
 }
 
+# Add one entry to a dataset's access list (idempotent). `bq
+# add-iam-policy-binding` on a dataset needs allowlisting ("This feature
+# requires allowlisting"), so this edits the dataset's access list instead:
+# READER = roles/bigquery.dataViewer, WRITER = roles/bigquery.dataEditor.
+grant_dataset() { # grant_dataset PROJECT:DATASET READER|WRITER [serviceAccount:]EMAIL
+    printf '+ grant %s on %s to %s (bq show | add access entry | bq update --source)\n' "$2" "$1" "$3"
+    [ "$APPLY" = 1 ] || return 0
+    local tmp
+    tmp=$(mktemp)
+    bq show --format=prettyjson "$1" | python3 -c '
+import json, sys
+role, email, out = sys.argv[1], sys.argv[2].split(":", 1)[-1], sys.argv[3]
+acc = json.load(sys.stdin).get("access", [])
+entry = {"role": role, "userByEmail": email}
+if entry not in acc:
+    acc.append(entry)
+json.dump({"access": acc}, open(out, "w"))
+' "$2" "$3" "$tmp"
+    bq update --source "$tmp" "$1"
+}
+
 SERVICE_LOGS="resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"${SERVICE}\""
 
 views() {
@@ -91,6 +112,10 @@ fi
 
 [ "$APPLY" = 1 ] || echo "# DRY RUN: nothing is changed. Re-run with --apply to execute."
 
+echo "# 0. APIs (enabling is free; Secret Manager is off in a new project)"
+run gcloud services enable run.googleapis.com logging.googleapis.com bigquery.googleapis.com \
+    secretmanager.googleapis.com artifactregistry.googleapis.com --project "$PROJECT"
+
 echo "# 1. Service account"
 run gcloud iam service-accounts create rv-events --project "$PROJECT" \
     --display-name "rustviz-events collector (Cloud Run)"
@@ -106,10 +131,8 @@ run bq --location "$LOCATION" mk --dataset \
 run bq --location "$LOCATION" mk --dataset \
     --description "RustViz playground programs (code text), one row per distinct program. Restricted." \
     "${PROJECT}:rv_programs"
-# Dataset-level grant (needs a bq CLI with dataset IAM support, 2024+;
-# otherwise add the same role on the dataset's Sharing page in the console).
-run bq add-iam-policy-binding --member "serviceAccount:${SA}" \
-    --role roles/bigquery.dataViewer "${PROJECT}:rv_research"
+# Dataset-level grant: read rv_research only (not rv_programs).
+grant_dataset "${PROJECT}:rv_research" READER "serviceAccount:${SA}"
 
 echo "# 3. Log sinks -> BigQuery (partitioned by day)"
 run gcloud logging sinks create rv-events-to-bq \
@@ -132,7 +155,7 @@ for pair in rv-events-to-bq:rv_research rv-programs-to-bq:rv_programs rv-run-res
     else
         writer="<writerIdentity of ${sink}>"
     fi
-    run bq add-iam-policy-binding --member "$writer" --role roles/bigquery.dataEditor "${PROJECT}:${ds}"
+    grant_dataset "${PROJECT}:${ds}" WRITER "$writer"
 done
 
 echo "# 4. Keep IPs (request logs) and event payloads out of Cloud Logging storage"

@@ -1,8 +1,10 @@
 # rustviz-events: telemetry collector and usage dashboard
 
-**Status: not deployed.** Nothing here runs anywhere yet, and no page sends
-events to it. Telemetry stays off everywhere unless an endpoint is
-configured (see the telemetry proposal, plan item 3).
+**Status: deployed, not switched on.** The collector runs on Cloud Run
+(project `rustviz-playground`, service `rustviz-events`, since 2026-11-29),
+but no page sends events to it: telemetry stays off everywhere until a site
+is built with the endpoint (`VITE_RV_TELEMETRY_ENDPOINT` for the playground,
+`telemetry-endpoint` in the tutorial's `book.toml`).
 
 A small actix-web service (same stack as the playground's compile API):
 
@@ -137,9 +139,10 @@ aggregation, BigQuery response parsing).
 | `RV_EVENTS_BQ_TOKEN` | unset (metadata server) | access token for running the dashboard locally against BigQuery, e.g. `$(gcloud auth print-access-token)` |
 | `PORT` / `RV_BIND` | `127.0.0.1:8090` | Cloud Run sets `PORT` (binds `0.0.0.0:$PORT`) |
 
-## Deploying (maintainer, after review)
+## Deploying
 
-Nothing below has been run. In order:
+Done once for `rustviz-playground` on 2026-11-29; repeat it for another
+project with `RV_GCP_PROJECT=<project>` set for both scripts. In order:
 
 1. Review `infra/setup.sh` and run it with no arguments (a dry run that
    prints every command), then with `--apply`. It creates the `rv-events`
@@ -152,12 +155,17 @@ Nothing below has been run. In order:
    TAG=us-central1-docker.pkg.dev/rustviz-playground/rustviz/events:$(git rev-parse --short HEAD)
    docker build -f playground/events/Dockerfile -t "$TAG" . && docker push "$TAG"
    ```
+   On an arm64 Mac use Cloud Build instead (see `deploy.sh`'s header).
 3. `playground/events/deploy.sh "$TAG"`: Cloud Run, min 0 / max 2
    instances, its own service account, the token from Secret Manager. It
-   refuses to deploy without the request-log exclusion and finishes with a
-   smoke test that writes no event.
+   refuses to deploy without both request-log exclusions (collector and
+   compile API) and finishes with a smoke test that writes no event. Set
+   `RV_EVENTS_ALLOWED_ORIGINS` if a site moves off `https://rustviz.github.io`.
 4. Once the first real events have arrived (the sink tables only exist
-   then): `playground/events/infra/setup.sh --apply views`.
+   then): `playground/events/infra/setup.sh --apply views`. The
+   `server_run_results` view additionally needs one `rv_run_result` line
+   from the compile API (`RV_LOG_RUN_RESULTS=1`), so run it again after the
+   first playground compile with logging on.
 5. Point the clients at the service URL (`rv-telemetry.js` config,
    mdbook-rustviz `telemetry-endpoint`), which is a separate change.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploy an already-pushed rustviz-events image to Cloud Run.
-# NOT RUN YET: for the maintainer, after infra/setup.sh --apply.
+# Deploy an already-pushed rustviz-events image to Cloud Run, after
+# infra/setup.sh --apply.
 #
 #   playground/events/deploy.sh IMAGE
 #
@@ -8,6 +8,10 @@
 #   docker build -f playground/events/Dockerfile \
 #       -t us-central1-docker.pkg.dev/rustviz-playground/rustviz/events:$(git rev-parse --short HEAD) .
 #   docker push us-central1-docker.pkg.dev/rustviz-playground/rustviz/events:<tag>
+# On an arm64 Mac, build with Cloud Build instead (native amd64, no emulation):
+#   TAG=us-central1-docker.pkg.dev/rustviz-playground/rustviz/events:$(git rev-parse --short HEAD)
+#   printf 'steps:\n- name: gcr.io/cloud-builders/docker\n  args: [build, -f, playground/events/Dockerfile, -t, %s, .]\nimages: [%s]\n' "$TAG" "$TAG" > /tmp/cb.yaml
+#   gcloud builds submit --project rustviz-playground --region us-central1 --config /tmp/cb.yaml .
 #
 # There is no CI deploy job for this service on purpose: deploy by hand
 # until telemetry is switched on.
@@ -31,12 +35,14 @@ PROJECT="${RV_GCP_PROJECT:-rustviz-playground}"
 REGION="${RV_GCP_REGION:-us-central1}"
 ORIGINS="${RV_EVENTS_ALLOWED_ORIGINS:-https://rustviz.github.io}"
 
-if ! gcloud logging sinks describe _Default --project "$PROJECT" --format json |
-        grep -q rv-events-request-logs; then
-    echo "Refusing to deploy: the _Default bucket has no rv-events-request-logs exclusion," >&2
-    echo "so Cloud Run request logs (with client IPs) would be stored. Run infra/setup.sh --apply." >&2
-    exit 1
-fi
+default_sink=$(gcloud logging sinks describe _Default --project "$PROJECT" --format json)
+for exclusion in rv-events-request-logs rv-api-request-logs; do
+    if ! grep -q "\"$exclusion\"" <<<"$default_sink"; then
+        echo "Refusing to deploy: the _Default bucket has no $exclusion exclusion," >&2
+        echo "so Cloud Run request logs (with client IPs) would be stored. Run infra/setup.sh --apply." >&2
+        exit 1
+    fi
+done
 
 # `^@^` switches gcloud's env-var delimiter to `@` so a comma-separated
 # origin list survives.
@@ -59,10 +65,12 @@ gcloud run deploy "$SERVICE" \
 URL=$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format='value(status.url)')
 echo "Deployed ${IMAGE} to ${URL}"
 
-# Smoke test without writing an event: health, CORS preflight, an empty
+# Smoke test without writing an event: liveness, CORS preflight, an empty
 # batch (accepted: 0), and a foreign origin (403).
 fail() { echo "Smoke test failed: $*" >&2; exit 1; }
-[ "$(curl -s "${URL}/healthz")" = ok ] || fail "/healthz"
+# Not /healthz: Cloud Run's front end reserves paths ending in "z" and
+# answers them with its own 404 before the request reaches the service.
+curl -sf "${URL}/robots.txt" | grep -q '^Disallow: /' || fail "/robots.txt"
 code=$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS "${URL}/v1/events" \
     -H 'Origin: https://rustviz.github.io' -H 'Access-Control-Request-Method: POST')
 [ "$code" = 204 ] || fail "preflight returned $code"
