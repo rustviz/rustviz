@@ -43848,26 +43848,19 @@ fn ref_arm_copy_before_scope_end() {
     }
 }
 
-/// #1527: in the `0` arm of each `match` of
-/// `reborrow_copy_in_match_arm_1527`, `let _r2 = r;` ends _r2's borrow on
-/// the line's row and r's (with m's own) on a row below, and m's dashed
-/// "borrow has ended" rest starts at the lower dot (the invariants check
-/// it starts at a dot). _r2 is a copy of r and the last holder of their
-/// loan on this path: r isn't used on it again, so between the two dots m
-/// is no longer shared (rustc accepts `m.clear()` right after `let _r2 =
-/// r;`). Where m is a `&mut` (lines 17, 45, 68) its column there is "can
-/// read and write" (full privilege). (The #1527 fix and the first P2-1b
-/// version drew m still shared with r there, and _r2's end said "still
-/// immutably borrowed by r": P2-1b review, Codex.)
+/// #1527: the copy arm first releases the shared reborrow through _r2,
+/// then ends m's original borrow. Rustc accepts `m.clear()` right after
+/// the unused copy, so m has full privilege between the two dots when
+/// it holds a mutable reference.
 #[test]
-fn reborrow_copy_in_match_arm_keeps_lender_shared() {
+fn reborrow_copy_in_match_arm_restores_parent_between_ends() {
     let tl = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
     let ids: Vec<String> = common::svg::rv_elements(&tl).into_iter().map(|e| e.id).collect();
     for line in [17, 31, 45, 68] {
         let between: Vec<&String> = ids.iter()
             .filter(|id| id.starts_with(&format!("m@L{line}:branch_line:full_privilege")) && !id.contains("uninit"))
             .collect();
-        assert!(line == 31 || !between.is_empty(), "m isn't shown writable between _r2's and r's ends on line {line}: {ids:?}");
+        assert!(line == 31 || !between.is_empty(), "m isn't shown writable between _r2's end and its own on line {line}: {ids:?}");
         assert!(ids.iter().any(|id| id.starts_with(&format!("m@L{line}:dot:static_reacquire"))
                 && !id.contains("mutable_die") && !id.contains("static_die")),
             "no dot of its own for _r2's end on line {line}: {ids:?}");
@@ -43945,7 +43938,6 @@ fn assert_dot_lines_in_order(name: &str, want: &[&str]) {
 #[test]
 fn arm_borrow_ends_in_order_1512_1513_1537() {
     assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
-        "h.r no longer borrows the resource m points to",
         "r no longer borrows the resource m points to",
         "m holds a mutable reference; it can read and write the borrowed resource",
         "m's mutable borrow ends",
@@ -43966,6 +43958,53 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
         "m's mutable reference is moved (not the resource it points to)",
         "m's mutable borrow ends",
     ]);
+}
+
+#[test]
+fn stored_borrow_ends_on_the_push_return_1884() {
+    // Vec::push installs the as_str result on its normal return.
+    // The vector has no later use of the reference. rustc allows x2 to
+    // be dropped immediately after the call, before the vector's drop.
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    check_review_tip(&svg, "vr>x2@L10:arrow:static_die", &[
+        "vr's shared borrow of x2 ends. This borrow no longer restricts access to x2.",
+    ], &["If vr holds a borrow"]);
+}
+
+#[test]
+fn forked_reborrow_copy_releases_only_from_the_last_holder_1884() {
+    // MIR copies r into _r2 on this arm. There is one release of the
+    // shared reborrow, after that copy. A write through m after the copy
+    // compiles. A write before a subsequent use of the copy is E0502.
+    for (fixture, rows) in [
+        ("reborrow_copy_in_match_arm_1527", &[17, 31, 45, 68][..]),
+        ("branch_legs_table_review_1866", &[61][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for row in rows {
+            check_review_tip(&svg, &format!("r@L{row}:dot:"), &[
+                "r has no further use of this reference on this path.",
+                "The shared borrow continues through _r2.",
+            ], &[]);
+            assert!(rv_elements(&svg, &format!("r>m@L{row}:arrow:static_die")).is_empty());
+            assert_eq!(rv_elements(&svg, &format!("_r2>m@L{row}:arrow:static_die")).len(), 1);
+        }
+    }
+}
+
+#[test]
+fn forked_reborrow_field_copy_keeps_the_loan_until_the_read_1884() {
+    // h.r is copied before len reads through r. A write through m
+    // between the copy and len is E0502. The write compiles after len.
+    let svg = run_with_local_backend("match_binding_end_in_nested_arm_1513").timeline_panel_string();
+    check_review_tip(&svg, "h.r@L46:dot:", &[
+        "h.r's reference is copied",
+        "h.r has no further use of this reference on this path.",
+        "The shared borrow continues through r.",
+    ], &[]);
+    assert!(rv_elements(&svg, "h.r>m@L47:arrow:static_die").is_empty());
+    assert_eq!(rv_elements(&svg, "r>m@L47:arrow:static_die").len(), 1);
+    assert_eq!(rv_elements(&svg, "h.r>m@L48:arrow:static_die").len(), 1);
 }
 
 /// #1529, #1516: a loan ends before the use of its lender that it can't

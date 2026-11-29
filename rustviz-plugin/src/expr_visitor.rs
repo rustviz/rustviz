@@ -14325,6 +14325,9 @@ pub fn print_out_of_scope(&mut self){
   /// back on each path, so it gets a column in the conditional too.
   /// Loops are left alone: a borrow used in a loop body lasts across
   /// iterations.
+  ///
+  /// Only templates the compiler-edge passes could not place reach
+  /// this fallback.
   fn end_outer_borrows_in_arms(&mut self) {
     // What holds a borrow from where it's assigned: a reference or a
     // value holding one, or a struct one of whose reference fields does

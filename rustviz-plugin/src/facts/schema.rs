@@ -101,6 +101,10 @@ pub struct ReceiverLoan {
     pub operand: StoredOperand,
     pub newly_held: bool,
     pub signature_tied: bool,
+    /// The reaching reference itself borrows this place on every path
+    /// into the call. A lifetime constraint alone cannot prove this.
+    #[serde(skip)]
+    pub(crate) definite_source: bool,
 }
 
 /// A possible write through an argument, with both places in the caller

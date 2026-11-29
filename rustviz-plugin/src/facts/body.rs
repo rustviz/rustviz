@@ -3703,7 +3703,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let refp = Place { local: bp.local, projection: tcx.mk_place_elems(&bp.projection[..last_deref]) };
             let mut v: Vec<usize> = held_by_place(refp, t.start_index(loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
             v.sort();
-            if l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref)
+            if (bp.projection.as_slice() == [ProjectionElem::Deref]
+                || l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref))
                 && decl_place_ty(tcx, body, refp).is_ref()
             {
                 if let Some(id) = direct.before(loc, refp).definite_loan().filter(|id| v.contains(id)) {
@@ -3829,7 +3830,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // A direct borrow operand has a known target, even if that
                 // target itself holds other loans (e.g. push(&x), x: &T).
                 // A call result need not identify a single referent.
-                let direct = |id: usize| {
+                let direct_issue = |id: usize| {
                     if id < base {
                         bwf.borrow_set.location_map().get_index(id).is_some_and(|(_, bd)| bd.assigned_place() == place)
                     } else {
@@ -3838,11 +3839,28 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 };
                 #[expect(clippy::disallowed_methods, reason = "only tests membership among MIR destinations")]
                 let literal = cx.vec_results.values().any(|(_, result)| *result == place);
-                let direct_operand = ty.is_ref() && ids.iter().any(|&id| direct(id));
+                let direct_operand = ty.is_ref() && ids.iter().any(|&id| direct_issue(id));
                 let shared = matches!(ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut());
+                let origins = (ty.is_ref() && !ids.is_empty()).then(|| direct.before(loc, place));
+                let direct_loan = origins.as_ref().and_then(|origins| origins.definite_loan());
+                let returned_lender = origins.as_ref().and_then(|origins| {
+                    let (next, slot) = origins.definite_call().or_else(|| {
+                        // A call argument can reborrow the whole result
+                        // through a staging temporary before passing it on.
+                        let (at, borrowed) = super::call_wording::operand_borrow(body, loc, place)?;
+                        if borrowed.projection.as_slice() != [ProjectionElem::Deref]
+                            || body.local_decls[borrowed.local].is_user_variable() {
+                            return None;
+                        }
+                        direct.before(at, borrowed.local.into()).definite_call()
+                    })?;
+                    let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
+                    let lender = call_relationships.call(body.terminator_loc(*block))?.return_lender.as_ref()?;
+                    Some((lender, held_by_place(slot, t.start_index(next))))
+                });
                 for &id in &ids {
                     let exclusive = loans.iter().any(|l| l.loan == id && l.kind == "mut");
-                    if direct_operand && !direct(id) && !exclusive { continue; }
+                    if direct_operand && !direct_issue(id) && !exclusive { continue; }
                     let operand = if shared && (!direct_operand || exclusive) {
                         StoredOperand::SharedReference
                     } else if ty.is_mutable_ptr() && !inner.walk().filter_map(|a| a.as_type()).any(|t|
@@ -3870,7 +3888,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             stack.extend(l.made_through.iter().copied());
                         } else if matches!(l.source, "borrow" | "caller" | "untracked") {
                             let operand = if shared && l.kind == "mut" { StoredOperand::SharedReference } else { operand };
-                            stored.push(ReceiverLoan { loan: source, argument: index + 1, operand, newly_held, signature_tied });
+                            let definite_source = direct_loan == Some(source)
+                                || returned_lender.as_ref().is_some_and(|(lender, carried)| carried.contains(&source)
+                                    && bwf.borrow_set.location_map().get_index(source).is_some_and(|(_, borrow)|
+                                        lender.matches(tcx, resolve_temp_deref(tcx, body, borrow.borrowed_place()))));
+                            stored.push(ReceiverLoan {
+                                loan: source, argument: index + 1, operand, newly_held, signature_tied, definite_source,
+                            });
                         }
                     }
                 }
