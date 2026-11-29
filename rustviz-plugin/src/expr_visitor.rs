@@ -894,8 +894,8 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// borrows `emit_holder_literal_borrows` draws: drawn after the old
   /// value's borrow ends and drop, which come first on the dot (#1097).
   pub deferred_holder_borrows: Option<Vec<(String, &'tcx Expr<'tcx>)>>,
-  /// (column, line) pairs `note_dead_loan_write` has looked at (#796).
-  pub dead_loan_checked: HashSet<(Local, rustc_middle::mir::Location)>,
+  /// (local, occurrence) pairs with a path-specific write note (#796).
+  pub dead_loan_checked: BTreeSet<(Local, rustc_middle::mir::Location)>,
 
 
   // Moves made in a branch that breaks out of a labeled block.
@@ -1352,7 +1352,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       arm_frames: Vec::new(),
       defer_old_ends: false,
       deferred_holder_borrows: None,
-      dead_loan_checked: HashSet::new(),
+      dead_loan_checked: BTreeSet::new(),
       break_moves: Vec::new(),
       loop_given: Vec::new(),
       loop_maybe_entry: Vec::new(),

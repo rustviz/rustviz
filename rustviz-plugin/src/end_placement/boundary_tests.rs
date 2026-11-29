@@ -279,6 +279,62 @@ fn nested_receiver_release_checks_both_normal_edges_1884() {
 }
 
 #[test]
+fn nested_reference_releases_keep_their_normal_successors_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/outer_ref_end_in_nested_if.rs");
+  check_body(FIXTURE, "main", |visitor, facts| {
+    let loan = facts.loans.iter().find(|loan| loan.lender == "s" && loan.source == "borrow").unwrap().loan;
+    let releases: BTreeSet<_> = visitor.reference_effects.ends(loan)
+      .filter(|end| end.release && end.fact.drop_route == crate::facts::DropRoute::Normal)
+      .map(|end| end.key()).collect();
+    assert_eq!(releases.len(), 3);
+    let switches = visitor.branch_switches();
+    let mut templates = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut templates);
+    let placed: Vec<_> = templates.iter().filter(|(_, event, _)| {
+      let (from, to) = endpoints(event);
+      from.real_name() == "r" && to.real_name() == "s"
+    }).collect();
+    assert_eq!(placed.len(), releases.len());
+    let mut recorded = BTreeSet::new();
+    for (_, event, path) in placed {
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { panic!("each release must retain its own MIR occurrence") };
+      let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { unreachable!() };
+      let (site, _) = visitor.normal_fork_site(facts, &switches, end.row, end.fact, to_line);
+      assert!(!path.is_empty());
+      assert_eq!(*path, site.path);
+      assert!(recorded.insert(end.key()));
+    }
+    assert_eq!(recorded, releases);
+  });
+}
+
+#[test]
+fn copied_reference_stops_on_both_sibling_edges_1884() {
+  const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/aggregate_hold_end_1941.rs");
+  check_body(FIXTURE, "branch_stops", |visitor, facts| {
+    let loan = facts.loans.iter().find(|loan| loan.lender == "a" && loan.kind == "shared").unwrap().loan;
+    let mut templates = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut templates);
+    let mut placed: Vec<_> = templates.into_iter().filter_map(|(row, event, path)| {
+      if !matches!(&event, ExternalEvent::RefDie { from, .. } if from.real_name() == "r") {
+        return None;
+      }
+      let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
+      else { return None };
+      assert!(!end.release);
+      assert_eq!(end.loan, loan);
+      assert!(matches!(end.fact.continuing_places.as_slice(), [p] if p.name == "keep"));
+      let [(_, arm)] = path.as_slice() else { panic!("the holder stops inside the branch") };
+      assert_eq!(row, end.row);
+      Some((row, *arm))
+    }).collect();
+    placed.sort_unstable();
+    assert_eq!(placed, [(141, 0), (143, 1)]);
+  });
+}
+
+#[test]
 fn nested_receiver_releases_keep_the_move_and_bypasses_on_their_own_edges_1884() {
   const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/geometry_1907/rv3_1907_1127_36_arrow_along_leg.rs");
   check_body(FIXTURE, "main", |visitor, facts| {

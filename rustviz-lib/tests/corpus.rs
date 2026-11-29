@@ -39029,8 +39029,9 @@ fn a_dot_ending_two_loans_names_each_lender() {
 
 /// #801: `c = &x` before an `if` that reads `c` in the `if` arm and
 /// re-points it in the `else` arm. `x` stays borrowed in the `if` arm
-/// until `c`'s last use there (the `println!`), and in the `else` arm
-/// until `c` is overwritten (`c = &y;`). The old head drew the `else`
+/// until `c`'s last use there (the `println!`). On entry to the `else` arm
+/// the old reference is already unused, so `x` can be written before
+/// `c = &y;`. The old head drew the `else`
 /// arm's end at the `println!` row (a line of the other arm) and gave the
 /// `if` arm no end, so `x`'s column was drawn twice over those rows
 /// (`corpus_expected_ok_produce_well_formed_svg` flags that too).
@@ -39039,14 +39040,14 @@ fn old_lender_ends_in_each_arm_when_read_in_if_and_repointed_in_else() {
     let rv = run_with_local_backend("borrow_read_in_arm_repoint_else");
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let read_y = code_row_y(&code, "println!(\"{}\", c);");
-    let write_y = code_row_y(&code, "c = &y;");
+    let bypass_y = code_row_y(&code, "} else {");
     let mut ends = dots_listing_tooltip(&timeline, "x's value is no longer immutably borrowed");
     ends.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     assert_eq!(ends.len(), 2, "x's borrow should end once per arm: {:?}", ends);
     assert!((ends[0].1 - read_y).abs() < 10.0,
         "x's borrow in the `if` arm ends at c's last use there, the `println!` (y={}), not at {:?}", read_y, ends[0]);
-    assert!((ends[1].1 - write_y).abs() < 10.0,
-        "x's borrow in the `else` arm ends at `c = &y;` (y={}), not at {:?}", write_y, ends[1]);
+    assert!((ends[1].1 - bypass_y).abs() < 10.0,
+        "x's borrow ends on entry to the `else` arm (y={}), before the overwrite, not at {:?}", bypass_y, ends[1]);
 }
 
 /// #771: `r = if *r > 0 { &b } else { &c };` reads `*r` first, so the
@@ -40022,8 +40023,10 @@ fn borrow_made_in_one_arm_ends_only_on_that_arm() {
 
 /// #806: `c = &x;` before a conditional whose arms re-point `c` (`c = &y;`,
 /// `c = &z;`) or read it. The borrow checker ends `x`'s loan on each path:
-/// at the re-pointing write on an arm that re-points `c`, at `c`'s last use
-/// on an arm that reads it. Main ended it on the first arm only (the later
+/// by the re-pointing write on an arm that re-points `c`, at `c`'s last use
+/// on an arm that reads it. If a switch ends the old borrow before a
+/// later overwrite, the corresponding arm can mark the end at entry.
+/// Main ended it on the first arm only (the later
 /// arms saw `c` already pointing at `y`), so `x` was drawn as lent on the
 /// other paths and `c`'s column ran on to the join with a dot with no
 /// tooltip.
@@ -40035,7 +40038,7 @@ fn old_lender_ends_once_per_arm_when_repointed_in_several_arms() {
         ("repoint_match_arms_806", &["0 => c = &y,", "1 => c = &z,", "2 => c = &w,", "_ => println!(\"{}\", c),"]),
         ("repoint_match_read_first_806", &["0 => println!(\"{}\", c),", "1 => c = &y,", "_ => c = &z,"]),
         ("repoint_if_chain_806", &["c = &y;", "c = &z;", "println!(\"{}\", c);"]),
-        ("repoint_if_chain_read_middle_806", &["c = &y;", "println!(\"{}\", c);", "c = &z;"]),
+        ("repoint_if_chain_read_middle_806", &["c = &y;", "println!(\"{}\", c);", "} else {"]),
     ];
     for (name, lines) in cases {
         let rv = run_with_local_backend(name);
