@@ -32492,7 +32492,7 @@ fn straight_member_spans_follow_the_borrowed_mir_place() {
     let whole = run_with_local_backend("field_write_through_ref_column").timeline_panel_string();
     check_review_tip(&whole, "s.inner.n@L24-27:line:revoked_privilege",
         &["s.inner.n is mutably borrowed along with s by r1", "can't be used until the borrow ends"],
-        &["holds a copyable value"]);
+        &[]);
     assert!(rv_elements(&whole, "s.inner.n@L24-25:line:").is_empty());
     assert!(rv_elements(&whole, "s.inner.n@L25-27:line:").is_empty());
 
@@ -32503,6 +32503,15 @@ fn straight_member_spans_follow_the_borrowed_mir_place() {
         &["p.1 holds a copyable value"], &["borrowed", "can't be used"]);
     assert!(rv_elements(&part, "p.1@L26-28:line:").is_empty());
     assert!(rv_elements(&part, "p.1@L28-31:line:").is_empty());
+}
+
+#[test]
+fn private_field_shows_the_whole_place_borrow() {
+    let svg = run_with_local_backend("p4_scope_and_private_field").timeline_panel_string();
+    check_review_tip(&svg, "q.secret@L16-18:line:revoked_privilege",
+        &["q.secret is the owner of the resource", "q.secret is mutably borrowed along with q by whole",
+          "can't be used until the borrow ends"], &[]);
+    assert_eq!(line_state_at(&svg, "q.secret", 19).as_deref(), Some("full_privilege"));
 }
 
 /// `(cx, cy)` of every dot in a timeline panel whose tooltip is

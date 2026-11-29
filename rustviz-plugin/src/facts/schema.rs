@@ -924,6 +924,9 @@ pub struct LoanInfo {
     pub(crate) reference_drop_holders: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) reference_targets: BTreeMap<(rustc_middle::mir::Local, String), ReferenceTarget>,
+    /// Private display fields wholly covered by the borrowed MIR place.
+    #[serde(skip)]
+    pub(crate) private_fields: BTreeSet<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issued_on: Option<SwitchEdge>,
     /// Switch edges required to reach the MIR issuance, including enclosing
@@ -1423,6 +1426,9 @@ pub(crate) struct ScopeArray {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ScopeEnd {
+    /// A single executable MIR occurrence on the ordinary continuation.
+    pub normal_occurrence: Option<Location>,
+    pub definitely_initialized: bool,
     /// This edge is an alternative to the normal return of a call.
     pub optional_unwind: bool,
     pub legs: Vec<rustc_span::Span>,
@@ -1451,10 +1457,19 @@ pub(crate) struct ScopeEnd {
 }
 
 impl ScopeEnd {
+    pub(crate) fn is_exact_initialized_normal(&self) -> bool {
+        self.normal_occurrence.is_some()
+            && self.definitely_initialized
+            && matches!(self.effect, ScopeDrop::Storage | ScopeDrop::Whole)
+            && !self.payload_moved && !self.payload_maybe
+    }
+
     /// A collapsed column can summarize several incoming edges of one
     /// destructor. Keep only the properties shared by those occurrences.
     pub(crate) fn across(ends: &[&Self]) -> Option<Self> {
         let mut end = (*ends.iter().min_by_key(|e| (e.span, e.boundary, e.row))?).clone();
+        if ends.len() != 1 { end.normal_occurrence = None; }
+        end.definitely_initialized = ends.iter().all(|e| e.definitely_initialized);
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
         end.legs.retain(|leg| ends.iter().all(|e| e.legs.contains(leg)));
@@ -1486,6 +1501,7 @@ pub(crate) struct ScopeEnds {
     /// Calls with no normal successor, observed while the local's storage is live.
     /// These mark the end of a timeline even when no destructor executes.
     pub(crate) terminal_calls: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_span::Span, usize)>>,
+    pub(crate) terminal_points: BTreeMap<rustc_span::Span, BTreeSet<Location>>,
     pub(crate) boundaries: BTreeMap<rustc_middle::mir::Local, rustc_span::Span>,
     /// Named bindings whose storage never becomes live in executable MIR.
     pub(crate) unreachable: BTreeMap<rustc_middle::mir::Local, bool>,
@@ -1888,6 +1904,9 @@ pub struct TempInfo {
     /// For each exit (or normal continuation), do all executable root drops check a flag?
     #[serde(skip)]
     pub(crate) root_flags: BTreeMap<Option<rustc_span::Span>, bool>,
+    /// Root drops before elaboration, including occurrences that drop nothing.
+    #[serde(skip)]
+    pub(crate) root_ends: BTreeMap<Option<rustc_span::Span>, BTreeMap<Occurrence, TempValue>>,
     #[serde(skip)]
     pub(crate) has_root_drop: bool,
     pub what: String,

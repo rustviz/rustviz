@@ -1170,6 +1170,7 @@ pub struct LoopReturn {
 /// keeps running, its own `}` is the last row the code reaches (#1057).
 #[derive(Clone, Copy)]
 pub struct EndlessLoop {
+  pub id: rustc_hir::HirId,
   /// The loop's span, to tell a loop nested in it.
   pub span: rustc_span::Span,
   /// The lines of its `loop` keyword and its closing `}`.
@@ -9660,6 +9661,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
                 summary.span = *facts.scope_ends.boundaries.get(&local)?;
                 summary.boundary = self.tcx.sess.source_map().lookup_char_pos(summary.span.source_callsite().hi()).line;
                 summary.site = None;
+                summary.normal_occurrence = None;
                 summary.effect = crate::facts::ScopeDrop::ExitStorage;
                 Some(summary)
             })
@@ -9676,8 +9678,12 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             let boundary = facts.scope_ends.boundaries[&local].source_callsite();
             line = self.tcx.sess.source_map().lookup_char_pos(boundary.hi()).line;
             self.row_layout.unreachable_scope_ends.insert(id, true);
-        } else if let Some(end) = end {
-            line = if self.dead_ends.contains_key(&layout_end) { layout_end } else { end.boundary };
+        } else if let Some(mut end) = end {
+            if self.dead_ends.contains_key(&layout_end) {
+                end.normal_occurrence = None;
+            } else {
+                line = end.boundary;
+            }
             exit_site = end.site;
             self.row_layout.scope_ends.insert(id, end);
         } else if !self.dead_ends.contains_key(&layout_end) {

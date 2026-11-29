@@ -162,6 +162,93 @@ fn with_fixture_visitor(fixture: &str, name: &str, check: impl Fn(&mut ExprVisit
     });
 }
 
+fn check_straight_owner_end(fixture: &str, name: &str, column: &'static str,
+    effect: ScopeDrop, explicit: bool, ordinary: bool, initialized: bool,
+) {
+    with_fixture_visitor(fixture, name, move |v| {
+        let rap = v.raps.get(column).unwrap().rap.clone();
+        let (_, ExternalEvent::GoOutOfScope { id, exit_site, early: None, .. }) =
+            v.scope_event(rap, v.facts.unwrap().last_line, None).unwrap() else { panic!("expected a scope mark") };
+        let end = &v.row_layout.scope_ends[&id];
+        assert_eq!(exit_site.is_some(), explicit);
+        assert_eq!(end.effect, effect);
+        // Each counterexample satisfies the old initialization guard.
+        assert!(end.has_value);
+        assert!(!end.payload_moved && !end.payload_maybe);
+        assert_eq!(end.normal_occurrence.is_some(), ordinary);
+        assert_eq!(end.definitely_initialized, initialized);
+        assert_eq!(end.is_exact_initialized_normal(), ordinary && initialized);
+    });
+}
+
+#[test]
+fn straight_owner_end_excludes_an_explicit_return() {
+    check_straight_owner_end("p4_scope_and_private_field", "explicit_exit", "x", ScopeDrop::Storage, true, false, true);
+}
+
+#[test]
+fn straight_owner_end_excludes_a_closing_brace_summary() {
+    check_straight_owner_end("inner_block_before_all_exit_1139", "panics", "c", ScopeDrop::ExitStorage, false, false, true);
+}
+
+#[test]
+fn straight_owner_end_requires_initialization_on_every_path() {
+    check_straight_owner_end("p4_scope_and_private_field", "conditional_value", "resource", ScopeDrop::Conditional, false, true, false);
+    check_straight_owner_end("p4_scope_and_private_field", "normal_end", "x", ScopeDrop::Storage, false, true, true);
+}
+
+#[test]
+fn lifetime_extended_scope_mark_matches_its_temporary_drop() {
+    with_fixture_visitor("extended_temporary", "main", |v| {
+        v.emit_borrow_ends();
+        v.mark_temp_moves(0);
+        let rap = &v.raps.get("(temporary)").unwrap().rap;
+        let local = rap.owner_local().unwrap();
+        let temporary = v.facts.unwrap().temporary(local).unwrap();
+        let (end, value) = temporary.root_ends[&None].first_key_value().unwrap();
+        assert!(end.exit.is_none());
+        assert!(matches!(v.mir_body[end.at.block].terminator().kind,
+            TerminatorKind::Drop { place, .. } if place.as_local() == Some(local)));
+        let id = v.preprocessed_events.iter().find_map(|(_, event)| match event {
+            ExternalEvent::GoOutOfScope { ro, id, .. } if ro == rap => Some(id),
+            _ => None,
+        }).unwrap();
+        assert_eq!(*value, TempValue::Whole);
+        assert_eq!(v.row_layout.temp_scope_ends.get(id), Some(&TempValue::Whole));
+    });
+}
+
+#[test]
+fn a_breakless_loop_scope_mark_reads_the_backedge() {
+    with_fixture_visitor("loop_runs_on_1057", "onlybr", |v| {
+        v.emit_borrow_ends();
+        let id = v.preprocessed_events.iter().find_map(|(_, event)| match event {
+            ExternalEvent::GoOutOfScope { ro, id, early: Some(early), .. }
+                if ro.name() == "g" && early.runs_on.is_some() => Some(id),
+            _ => None,
+        }).unwrap();
+        assert!(v.row_layout.loop_scope_owns.contains(id));
+    });
+}
+
+#[test]
+fn a_process_exit_mark_reads_the_terminal_call_input() {
+    use super::schema::SegmentPoint;
+    with_fixture_visitor("process_exit_no_drops_1172", "body_level", |v| {
+        let (id, local) = v.preprocessed_events.iter().find_map(|(_, event)| match event {
+            ExternalEvent::GoOutOfScope { ro, id, early: Some(early), .. }
+                if ro.name() == "u" && early.process_exit.is_some() => Some((id, ro.owner_local()?)),
+            _ => None,
+        }).unwrap();
+        let SegmentPoint::Before(at) = v.row_layout.terminal_scope_points[id] else { panic!("expected the call input") };
+        assert_eq!(v.mir_body.terminator_loc(at.block), at);
+        assert!(matches!(v.mir_body[at.block].terminator().kind, TerminatorKind::Call { target: None, .. }));
+        let state = &v.facts.unwrap().segment_points[&SegmentPoint::Before(at)];
+        assert_eq!(state.locals["u"], Some(local));
+        assert_eq!(state.state["u"], "own");
+    });
+}
+
 #[test]
 fn scope_review_each_box_binding_declares_only_its_own_fields() {
     with_visitor("siblings", |v| {

@@ -91,7 +91,7 @@ pub(super) fn collect<'tcx>(
         held_by.dedup();
         temps.insert(local, TempInfo {
             local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
-            root_flags: BTreeMap::new(), has_root_drop: false,
+            root_flags: BTreeMap::new(), root_ends: BTreeMap::new(), has_root_drop: false,
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
             what: what.chars().take(40).collect(), ty: ty.to_string(), created_line, held_by,
         });
@@ -286,6 +286,7 @@ pub(super) fn drop_event<'tcx>(
     cx: &Cx<'_, 'tcx>, rt: &mut Flow<'_, '_, 'tcx>, temp: &mut TempInfo,
     loc: Location, place: Place<'tcx>, sites: &[Location], after: bool,
     exit: Option<(Span, Location, Option<Location>)>, route: DropRoute, flag: bool,
+    scope_end: bool,
     moved_entry: &BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
 ) -> Option<(usize, Ev)> {
     let LookupResult::Exact(path) = rt.md.rev_lookup.find(place.as_ref()) else { return None };
@@ -303,6 +304,11 @@ pub(super) fn drop_event<'tcx>(
             remainder.value = TempValue::Whole;
         }
     }
+    let occurrence = Occurrence { at: loc, exit: exit.map(|(_, at, _)| at), successor: exit.and_then(|e| e.2) };
+    if scope_end && temp.extended && place.projection.is_empty() {
+        let site = exit.map(|e| e.0.with_parent(None));
+        temp.root_ends.entry(site).or_default().insert(occurrence, remainder.value);
+    }
     if remainder.value == TempValue::Empty { return None; }
     temp.has_root_drop |= place.projection.is_empty() && route != DropRoute::Unwind;
     let (mut row, mut ev) = cx.place_ev(exit.map_or(loc, |(_, at, _)| at), place.local, Fact::TempDrop {
@@ -310,7 +316,7 @@ pub(super) fn drop_event<'tcx>(
         early_exit: exit.filter(|_| route != DropRoute::Unwind).map(|(site, _, _)| cx.r.line_lo(site)),
         place: TransientPlace::new(cx.tcx, place), remainder, flag,
     });
-    ev.occurrence = Occurrence { at: loc, exit: exit.map(|(_, at, _)| at), successor: exit.and_then(|e| e.2) };
+    ev.occurrence = occurrence;
     ev.order = cx.rows.order(loc);
     ev.drop_route = route;
     if place.projection.is_empty() {

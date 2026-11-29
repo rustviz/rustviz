@@ -2070,7 +2070,7 @@ fn scope_end_message(
     mut name: String,
     visualization_data: &VisualizationData,
 ) -> (String, bool) {
-        use crate::facts::ScopeDrop;
+        use crate::facts::{ScopeDrop, TempValue};
         let mut title;
         let Event::OwnerGoOutOfScope { ro, id, .. } = event else { unreachable!() };
         // A static outlives the function (#690).
@@ -2090,7 +2090,13 @@ fn scope_end_message(
         let is_plain = ro.is_plain_value()
             || never_drops;
         let end = visualization_data.row_layout.scope_ends.get(id);
-        let effect = end.map(|end| end.effect);
+        let temp = visualization_data.row_layout.temp_scope_ends.get(id);
+        let effect = end.map(|end| end.effect).or_else(|| Some(match temp? {
+            TempValue::Whole => ScopeDrop::Whole,
+            TempValue::Conditional => ScopeDrop::Conditional,
+            TempValue::Remaining => ScopeDrop::Remaining,
+            TempValue::Empty => ScopeDrop::Empty,
+        }));
         if end.is_some_and(|end| end.empty_after_refinement) {
             let name = styled_name_html(&name);
             return (format!("{name} goes out of scope. If its value was moved out before this exit, there is nothing to drop here."), false);
@@ -2098,7 +2104,9 @@ fn scope_end_message(
         // For named places the destructor's own state decides the mark.
         // Replay is still used for synthetic columns and special exit
         // explanations that have no ordinary MIR storage boundary.
-        let resource_hold = end.map_or(resource_hold, |end| end.has_value && !end.payload_moved && !end.payload_maybe);
+        let resource_hold = end.map(|end| end.has_value && !end.payload_moved && !end.payload_maybe)
+            .or_else(|| temp.map(|value| *value == TempValue::Whole))
+            .unwrap_or(resource_hold);
         let can_be_conditional = effect.is_none_or(|h| h == ScopeDrop::Conditional);
         if effect == Some(ScopeDrop::ExitStorage) {
             return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
@@ -2433,26 +2441,24 @@ fn scope_end_message(
     (title, false)
 }
 
-/// At the `}` of a `loop` nothing breaks out of (#1057): whether the
-/// column holds a resource that is dropped where it leaves the loop
-/// (`Some(true)`), or is a reference or a value with nothing to drop
-/// (`Some(false)`). `None` when an owner may not hold its resource there
-/// (moved before the loop, on some paths, or in part): nothing is drawn,
-/// as after a conditional whose every branch leaves (#515, #1043).
-fn loop_runs_on_owns(line_number: &usize, hash: &u64, history: &[(usize, Event)], resource_hold: bool, visualization_data: &VisualizationData) -> Option<bool> {
-    let ro = &visualization_data.timelines[hash].resource_access_point;
+/// Whether the depicted boundary still has a whole resource that needs drop.
+fn resource_at_terminal_boundary(ro: &ResourceAccessPoint, event: &Event, vd: &VisualizationData) -> Option<bool> {
     if ro.is_ref() || ro.never_drops() || ro.is_plain_value() || ro.is_union() || ro.is_manually_drop()
-        || (ro.is_closure() && closure_move_capture_count(visualization_data, *hash) == 0)
+        || (ro.is_closure() && closure_move_capture_count(vd, *ro.hash()) == 0)
     {
         return Some(false);
     }
-    let partial = matches!(ro, ResourceAccessPoint::Struct(_)) && (|| {
-        let function = *visualization_data.fn_source_lines.get(hash)?;
-        let row = rv_attrs::line_of(*line_number, &visualization_data.row_lines)?;
-        visualization_data.state_table.incoming_cell(function, ro.name(), row)
-    })().is_none_or(|cell| cell.init != crate::facts::table::Init::Own
-        || cell.parts.as_ref().is_some_and(|parts| !parts.moved.is_empty() || !parts.maybe.is_empty()));
-    let whole = resource_hold && !maybe_moved_at_end(history) && !partial;
+    let id = event.get_id();
+    let whole = if matches!(event, Event::OwnerGoOutOfScope { early: Some(EarlyReturns { runs_on: Some(_), .. }), .. }) {
+        vd.row_layout.loop_scope_owns.contains(&id)
+    } else {
+        let point = *vd.row_layout.terminal_scope_points.get(&id)?;
+        let function = *vd.fn_source_lines.get(ro.hash())?;
+        let cell = vd.state_table.segment_point_cell(function, ro.name(), point)?;
+        ro.owner_local().is_some_and(|local| cell.local == Some(local))
+            && cell.init == Init::Own && !cell.unnamed_maybe
+            && cell.parts.as_ref().is_none_or(|p| p.moved.is_empty() && p.maybe.is_empty())
+    };
     whole.then_some(true)
 }
 
@@ -2694,7 +2700,7 @@ fn render_dot(
                 Event::OwnerGoOutOfScope { early: Some(EarlyReturns { process_exit: Some(exit), .. }), .. } => {
                     // At a `process::exit`: the process ends, no
                     // destructor runs (#1172). A plain dot.
-                    let owns = loop_runs_on_owns(line_number, hash, history, resource_hold, visualization_data);
+                    let owns = resource_at_terminal_boundary(rap, event, visualization_data);
                     data.title = hover_messages::event_dot_process_exit(&name, owns, exit);
                     append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
                     continue;
@@ -2704,7 +2710,7 @@ fn render_dot(
                     // At the `}` of a `loop` nothing breaks out of: still
                     // alive while the loop keeps running (#1057). A plain
                     // dot: nothing is dropped here.
-                    if let Some(owns) = loop_runs_on_owns(line_number, hash, history, resource_hold, visualization_data) {
+                    if let Some(owns) = resource_at_terminal_boundary(rap, event, visualization_data) {
                         data.title = hover_messages::event_dot_loop_runs_on(&name, owns, on.exits, on.moved);
                         append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
                     }
@@ -10407,13 +10413,14 @@ fn render_branches(
                                 table.arm_boundary_cell(function, column, arm, joining).cloned()
                             }
                         };
-                        if let Some(cell) = cell_for(rap.name()) {
-                            if let Some((state, title)) = owner_segment_of(rap, visualization_data, seg.rows.0, &seg.state,
-                                Some(cell), None, true, to_move && !use_entry, &cell_for)
-                            {
-                                seg.state = state;
-                                seg.title = title;
-                            }
+                        let piece = match cell_for(rap.name()) {
+                            Some(cell) => owner_segment_of(rap, visualization_data, seg.rows.0, &seg.state,
+                                Some(cell), None, true, to_move && !use_entry, &cell_for),
+                            None => private_member_segment(rap, visualization_data, function, seg.rows.0, &seg.state, true, &cell_for),
+                        };
+                        if let Some((state, title)) = piece {
+                            seg.state = state;
+                            seg.title = title;
                         }
                     }
                 }
@@ -11500,7 +11507,9 @@ fn leg_table_pieces(
                 let value = owner_value_title(rap, visualization_data, function, cell, Some(row));
                 Some((st, format!("{value}. {borrow}")))
             }).flatten();
-        let from_table = cell.is_some() || entry_piece.is_some() || inner_partial.is_some();
+        let private_piece = (cell.is_none() && !keeps_restriction).then(||
+            private_member_segment(rap, visualization_data, function, row, state, true, &cell_for)).flatten();
+        let from_table = cell.is_some() || entry_piece.is_some() || inner_partial.is_some() || private_piece.is_some();
         let piece = inner_partial.or(entry_piece).or_else(|| {
             let cell = cell?;
             owner_segment_of(rap, visualization_data, row, state, Some(cell.clone()), None, true, to_move, &cell_for).or_else(|| {
@@ -11510,7 +11519,7 @@ fn leg_table_pieces(
                 Some((State::FullPrivilege { s: LineState::Uninit },
                     partly_moved_cell_title(rap, table, function, src, &cell, &cell_for)?))
             })
-        });
+        }).or(private_piece);
         let (st, title) = match piece {
             Some((st, title)) => (st, Some(title)),
             None => (state.clone(), None),
@@ -12226,7 +12235,7 @@ fn owner_segment_of(
         if matches!(layout, State::ResourceMoved { .. }) {
             return None;
         }
-        return legacy();
+        return private_member_segment(rap, vd, fn_line, row, layout, arm, cell_for).or_else(legacy);
     };
     let full = State::FullPrivilege { s: LineState::Full };
     if matches!(layout, State::ResourceMoved { .. }) && !(cell.init == Init::Partly && table.is_box(fn_line, name)) {
@@ -12356,6 +12365,23 @@ fn owner_segment_of(
     }
     // (A loan of an enum's payload restricts the owner's line, P1-3b.)
     Some((part_loan_style.unwrap_or(state), title))
+}
+
+/// A displayed private field can lack a cell. Read only loans whose
+/// MIR borrowed place contains the field, at the same drawing boundary.
+fn private_member_segment(
+    rap: &ResourceAccessPoint, vd: &VisualizationData, function: FunctionStart, row: usize,
+    layout: &State, arm: bool, cell_for: &impl Fn(&str) -> Option<crate::facts::table::Cell>,
+) -> Option<(State, String)> {
+    let ResourceAccessPoint::Struct(Struct { is_member: true, owner, local: Some(local), .. }) = rap else { return None };
+    let root = &vd.timelines.get(owner)?.resource_access_point;
+    let mut cell = cell_for(root.name()).filter(|cell| cell.local == Some(*local))?;
+    cell.lent.retain(|loan| vd.state_table.loan(function, loan.loan).is_some_and(|info|
+        info.lender_local == Some(*local) && info.private_fields.contains(rap.name())));
+    if cell.lent.is_empty() { return None; }
+    let (state, borrow, ..) = owner_loan_title(rap, vd, function, &cell, layout, row, false, arm);
+    let value = timeline_segment_title(layout, rap, vd, Some(row));
+    Some((state, if value.is_empty() { borrow } else { format!("{value}. {borrow}") }))
 }
 
 /// Keep the sharing explanation and explain the drop obligation.
@@ -12580,7 +12606,8 @@ fn owner_loan_title(
         Some(h) => hover_messages::LentTo::Var(h),
         None => hover_messages::LentTo::Unknown,
     };
-    let whole = loans.iter().all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.whole.contains(name)));
+    let whole = loans.iter().all(|l| table.loan(fn_line, l.loan).is_some_and(|i| i.whole.contains(name)
+        || i.lender_local == rap.owner_local() && i.private_fields.contains(name)));
     if !whole && !frozen && !matches!(layout, State::ResourceMoved { .. }) {
         state = layout.clone();
     }

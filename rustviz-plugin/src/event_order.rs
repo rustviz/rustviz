@@ -2246,6 +2246,9 @@ pub(crate) enum StoredLoan {
 #[derive(Default, Debug)]
 pub struct RowLayout {
     pub(crate) temp_drop_flags: BTreeSet<usize>,
+    pub(crate) temp_scope_ends: BTreeMap<usize, crate::facts::TempValue>,
+    pub(crate) loop_scope_owns: BTreeSet<usize>,
+    pub(crate) terminal_scope_points: BTreeMap<usize, SegmentPoint>,
     pub(crate) temp_moves: BTreeMap<usize, crate::svg_generator::data::TempMoveDisplay>,
     /// The scope-ending MIR occurrence selected before rows are shifted or
     /// stacked. Two exits on the same printed line can have different drops.
@@ -2427,6 +2430,9 @@ impl RowLayout {
         self.shared_through_call.append(&mut other.shared_through_call);
         self.result_lend_titles.append(&mut other.result_lend_titles);
         self.temp_drop_flags.append(&mut other.temp_drop_flags);
+        self.temp_scope_ends.append(&mut other.temp_scope_ends);
+        self.loop_scope_owns.append(&mut other.loop_scope_owns);
+        self.terminal_scope_points.append(&mut other.terminal_scope_points);
         self.temp_moves.append(&mut other.temp_moves);
         self.unreachable_scope_ends.append(&mut other.unreachable_scope_ends);
         self.unreachable_bindings.append(&mut other.unreachable_bindings);

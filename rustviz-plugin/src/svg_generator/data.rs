@@ -4995,13 +4995,13 @@ impl VisualizationData {
 
         let rap @ ResourceAccessPoint::Owner(Owner { local: Some(local), is_closure: false, .. }) =
             &timeline.resource_access_point else { return None };
-        let [(start, receipt), uses @ .., (end, Event::OwnerGoOutOfScope { ro, id, early: None, .. })] =
+        let [(start, receipt), uses @ .., (end, Event::OwnerGoOutOfScope { ro, id, early: None, exit_site: None })] =
             timeline.history.as_slice() else { return None };
         if ro.owner_local() != Some(*local) || !uses.iter().all(|(_, event)| matches!(event, Event::Duplicate { .. })) {
             return None;
         }
         let end_state = self.row_layout.scope_ends.get(id)?;
-        if !end_state.has_value || end_state.payload_moved || end_state.payload_maybe {
+        if !end_state.is_exact_initialized_normal() {
             return None;
         }
 

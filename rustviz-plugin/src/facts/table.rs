@@ -1312,6 +1312,7 @@ mod tests {
                 reference_label: None,
                 reference_drop_holders: Default::default(),
                 reference_targets: Default::default(),
+                private_fields: Default::default(),
                 issued_on: None,
                 issuance_path: vec![],
                 loan: 0,
