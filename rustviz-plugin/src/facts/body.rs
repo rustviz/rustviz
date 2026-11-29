@@ -3884,9 +3884,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let newly_held = !before.contains(&id) && after.contains(&id);
                     let signature_tied = tied.contains(&(index + 1));
                     if !newly_held && !signature_tied { continue; }
-                    let mut visited = BTreeSet::new();
+                    let mut visited = BTreeMap::new();
+                    let mut sources = BTreeMap::new();
                     while let Some((source, definite)) = stack.pop() {
-                        if !visited.insert(source) { continue; }
+                        if visited.get(&source).is_some_and(|&prior| prior || !definite) { continue; }
+                        visited.insert(source, definite);
                         let Some(l) = loans.iter().find(|l| l.loan == source) else { continue };
                         if l.source == "untracked" && l.through.is_some() && !l.made_through.is_empty() {
                             stack.extend(l.made_through.iter().map(|&parent| {
@@ -3897,11 +3899,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                             let definite_source = definite || direct_loan == Some(source)
                                 || returned_lender.as_ref().is_some_and(|(issue, carried)|
                                     carried.contains(&source) && l.issue == Some(*issue));
-                            stored.push(ReceiverLoan {
+                            sources.insert(source, ReceiverLoan {
                                 loan: source, argument: index + 1, operand, newly_held, signature_tied, definite_source,
                             });
                         }
                     }
+                    stored.extend(sources.into_values());
                 }
             }
             if !stored.is_empty() {

@@ -44200,6 +44200,15 @@ fn forked_reborrow_copy_releases_only_from_the_last_holder_1884() {
 }
 
 #[test]
+fn unused_forked_copy_ends_the_borrow_on_this_path_1884() {
+    let svg = run_with_local_backend("reborrow_copy_in_match_arm_1527").timeline_panel_string();
+    check_review_tip(&svg, "r@L45-", &[
+        "r has no further use of this reference on this path",
+        "r's borrow has ended on this path",
+    ], &["The shared borrow continues"]);
+}
+
+#[test]
 fn forked_reborrow_field_copy_keeps_the_loan_until_the_read_1884() {
     // h.r is copied before len reads through r. A write through m
     // between the copy and len is E0502. The write compiles after len.
@@ -44236,7 +44245,19 @@ fn copied_generations_stop_after_their_uses_1884() {
     let last = check_generation_dot(&svg, "b5", "b5's immutable borrow ends");
     let reacquire = rv_elements(&svg, "s5@L7:dot:static_reacquire");
     assert_eq!(reacquire.len(), 1);
-    assert!(stop <= last && reacquire[0].3.0 >= last, "s5 must stay borrowed through the last read");
+    assert!(stop < last, "a5 and b5 end at distinct call returns: {stop} >= {last}");
+    assert_eq!(reacquire[0].3.0, last, "s5 becomes usable at the last return");
+}
+
+#[test]
+fn copied_generations_join_says_the_shared_borrow_ended_1847() {
+    let svg = run_with_local_backend("rv3_issues/1847_join_copied_both_ways").timeline_panel_string();
+    let marks = rv_elements(&svg, "a5@");
+    let joins: Vec<_> = marks.iter().filter(|(id, ..)| id.ends_with(":dot:branch_join")).collect();
+    let [(id, ..)] = joins.as_slice() else { panic!("expected one a5 join: {marks:?}") };
+    check_review_tip(&svg, id, &[
+        "The shared borrow of s5 has ended on every path above",
+    ], &["The conditional above ends here"]);
 }
 
 fn check_generation_dot(svg: &str, holder: &str, end: &str) -> f64 {

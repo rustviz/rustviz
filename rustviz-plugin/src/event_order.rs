@@ -8,7 +8,7 @@ pub(crate) use repoints::DrawnReferenceEffects;
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
-use rustc_middle::mir::{Body, Location, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{Body, Local, Location, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_span::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1986,19 +1986,10 @@ impl<'tcx> Order<'_, 'tcx> {
             }
             self.order_stores(&indices, events, layout);
             // Several generations can end on distinct calls on one
-            // source row. Keep their stops on the MIR-ordered stack.
-            if let Some(group) = indices.iter().map(|&i| events[i].1.get_id()).find(|id| layout.generation_ends.contains(id)) {
-                for &i in &indices {
-                    let event = &events[i].1;
-                    let id = event.get_id();
-                    let point = layout.arm_points.get(&id).copied()
-                        .or_else(|| self.call_input_point(event))
-                        .or_else(|| self.stack_transfer(event))
-                        .or_else(|| self.point(event, row, straight_line));
-                    if let Some(point) = point {
-                        layout.stack_points.insert(id, (group, point));
-                    }
-                }
+            // source row. Stage them only if the whole row has a
+            // compiler order on this execution path.
+            if let Some(group) = indices.iter().map(|&i| events[i].1.get_id()).find(|id| layout.generation_ends.contains_key(id)) {
+                self.order_generations(&indices, events, row, straight_line, group, layout);
             }
             for &i in &indices {
                 self.annotate(&mut events[i].1, row, layout);
@@ -2363,7 +2354,8 @@ pub struct RowLayout {
     /// Existing release arrows matched to the normal end of a copied loan.
     pub(crate) copy_release_arrows: BTreeSet<usize>,
     /// A path stops using this slot at a copy of its reference.
-    pub(crate) fork_copy_stops: BTreeSet<usize>,
+    /// Whether the borrow itself ends on the statement that copies the reference.
+    pub(crate) fork_copy_stops: BTreeMap<usize, bool>,
     pub(crate) fork_end_cases: BTreeMap<usize, String>,
     /// Return-edge wording and the lender-only conclusion, when unrestricted.
     pub(crate) joined_end_titles: BTreeMap<usize, (String, Option<String>)>,
@@ -2394,7 +2386,7 @@ pub struct RowLayout {
     pub(crate) unique_closure_captures: BTreeSet<usize>,
     pub(crate) closure_captures: BTreeMap<usize, Vec<usize>>,
     pub(crate) stack_points: BTreeMap<usize, (usize, Point)>,
-    pub(crate) generation_ends: BTreeSet<usize>,
+    pub(crate) generation_ends: BTreeMap<usize, (Local, String)>,
     pub(crate) uncertain_store_ends: BTreeSet<usize>,
     pub(crate) available_after_store_end: BTreeMap<usize, usize>,
     pub(crate) field_generations: BTreeMap<usize, FieldGeneration>,

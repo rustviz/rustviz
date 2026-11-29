@@ -1744,14 +1744,19 @@ fn render_branch_dots(
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
-        } else if borrow_ended_in_every_arm && branch_history.iter().any(|arm| arm.e_data.iter().any(|(_, e)|
-            layout.generation_ends.contains(&e.get_id()) && layout.fork_copy_stops.contains(&e.get_id())))
-        {
-            // The arms finish different generations. Their ends describe
-            // those references individually while the join marks the merge.
-            Some(hover_messages::event_dot_branch_merge_conditional_ends())
         } else if borrow_ended_in_every_arm {
-            let mut title = hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name());
+            let generation_lenders: BTreeSet<_> = branch_history.iter().flat_map(|arm| &arm.e_data)
+                .filter(|(_, e)| layout.fork_copy_stops.contains_key(&e.get_id()))
+                .filter_map(|(_, e)| layout.generation_ends.get(&e.get_id())).collect();
+            // An arm can finish the shared borrow through a different holder.
+            let mut title = if generation_lenders.len() == 1 {
+                let (_, lender) = generation_lenders.first().unwrap();
+                format!("The shared borrow of {} has ended on every path above", styled_name_html(lender))
+            } else if !generation_lenders.is_empty() {
+                "The shared borrow has ended on every path above".to_owned()
+            } else {
+                hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name())
+            };
             if rap.is_ref() && !rap.is_mutref() && join.is_some_and(|j| j.cell.init == Init::Own)
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
                     visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())))
@@ -10758,10 +10763,15 @@ fn render_branches(
             let ended_path_title = || {
                 if iterator_item_stopped(&branch.e_data, &visualization_data.row_layout) {
                     iterator_item_stop_title(rap, "on this path")
-                } else if branch.e_data.iter().any(|(_, event)|
-                    visualization_data.row_layout.fork_copy_stops.contains(&event.get_id()))
+                } else if let Some(&ends_on_copy) = branch.e_data.iter().find_map(|(_, event)|
+                    visualization_data.row_layout.fork_copy_stops.get(&event.get_id()))
                 {
-                    format!("{} has no further use of this reference on this path", styled_name_html(rap.name()))
+                    let mut title = format!("{} has no further use of this reference on this path", styled_name_html(rap.name()));
+                    if ends_on_copy {
+                        title.push_str(". ");
+                        title.push_str(&hover_messages::state_ref_borrow_ended(rap.name()));
+                    }
+                    title
                 } else {
                     hover_messages::state_ref_borrow_ended(rap.name())
                 }
