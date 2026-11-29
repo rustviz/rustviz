@@ -2550,7 +2550,7 @@ mod tests {
     fn arm(events: Vec<(usize, ExternalEvent)>, line_map: BTreeMap<usize, Vec<ExternalEvent>>) -> ExtBranchData {
         ExtBranchData {
             source: None, source_span: None, imaginary: None, e_data: events, line_map,
-            decl_vars: HashSet::new(), diverges: false, exits: vec![], break_carries: vec![],
+            decl_vars: HashSet::new(), diverges: false, exits: vec![], break_carries: vec![], break_jump: None,
         }
     }
 

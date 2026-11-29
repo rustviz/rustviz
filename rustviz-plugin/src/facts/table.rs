@@ -12,7 +12,7 @@ use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State};
+use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -231,6 +231,7 @@ struct BodyTable {
     call_returns: BTreeSet<rustc_middle::mir::Location>,
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
     arm_boundaries: FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaryCells>>,
+    loop_breaks: FxIndexMap<rustc_hir::HirId, Vec<LoopBreakCells>>,
     /// Column names, in the facts' order.
     columns: Vec<String>,
     parents: BTreeMap<String, String>,
@@ -257,6 +258,12 @@ struct ArmBoundaryCells {
     entry: Option<Cells>,
     join: Option<Cells>,
     join_runs: bool,
+}
+
+#[derive(Debug)]
+struct LoopBreakCells {
+    jump: rustc_hir::HirId,
+    before_shared_storage_ends: Option<(BTreeSet<Local>, Cells)>,
 }
 
 type ScopePartials = BTreeMap<(Option<(rustc_span::BytePos, rustc_span::BytePos)>, rustc_middle::mir::Local, String), Option<PartialDrop>>;
@@ -631,6 +638,30 @@ impl StateTable {
         let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
         let cell = bounds.join.as_ref()?.get(column.name())?;
         (bounds.join_runs && cell.local == Some(column.scope_local()?)).then_some(cell)
+    }
+
+    /// Whole-owner availability on this break's exits to the given
+    /// loop. Every MIR copy of the jump must agree about the same
+    /// local and preserve it through any shared storage cleanup.
+    pub(crate) fn whole_owner_on_break(
+        &self, function: FunctionStart, target: rustc_hir::HirId, jump: rustc_hir::HirId,
+        column: &crate::svg_generator::data::ResourceAccessPoint,
+    ) -> Option<bool> {
+        let local = column.scope_local()?;
+        let edges = self.bodies.get(&function.body)?.loop_breaks.get(&target)?;
+        agreed(edges.iter().filter(|edge| edge.jump == jump).map(|edge| {
+            let (storage_ends, cells) = edge.before_shared_storage_ends.as_ref()?;
+            let cell = cells.get(column.name())?;
+            if cell.local != Some(local) || cell.borrowck_maybe || storage_ends.contains(&local) {
+                return None;
+            }
+            match cell.init {
+                Init::Moved => Some(false),
+                Init::Own if cell.parts.is_none() && !cell.may && !cell.may_lend && cell.lent.is_empty()
+                    && !cell.unnamed_maybe && cell.manually_taken.is_none() => Some(true),
+                _ => None,
+            }
+        }))?
     }
 
     pub(crate) fn returns_from_call(&self, function: FunctionStart, at: rustc_middle::mir::Location) -> bool {
@@ -1183,6 +1214,16 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             join_runs: bounds.join_runs,
         })).collect())
     }).collect();
+    let loop_breaks = b.loops.iter().map(|(&target, state)| {
+        let breaks = state.edges.iter().filter(|edge| edge.kind == LoopEdgeKind::Break).filter_map(|edge| {
+            Some(LoopBreakCells {
+                jump: edge.jump?,
+                before_shared_storage_ends: edge.shared_storage_ends.as_ref().filter(|_| edge.runs)
+                    .map(|ends| (ends.clone(), cells_of(&edge.state))),
+            })
+        }).collect();
+        (target, breaks)
+    }).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)
             .flat_map(|binding| binding.loans.intersection(&it.loans))).map(|&loan| (it.storage, loan))).collect();
@@ -1197,7 +1238,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let call_returns = b.call_relationships.calls.iter().filter(|call| call.can_return).map(|call| call.location).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
-    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
+    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, loop_breaks, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
 }
 
 fn body_joins(b: &BodyFacts) -> BodyJoins {

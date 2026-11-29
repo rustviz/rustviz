@@ -1406,6 +1406,9 @@ pub struct ExtBranchData {
     // gave a variable can reach the code after the loop it breaks out of.
     pub exits: Vec<BranchExit>,
 
+    /// A single resolved break that leaves the arm, with its exact target.
+    pub(crate) break_jump: Option<(rustc_hir::HirId, rustc_hir::HirId)>,
+
     // The variables the arm's `break value`s out of a loop mention
     // (sorted): the loop's value carries their borrows out of it, so a
     // borrow of theirs doesn't end at the `break` (#662).
@@ -2881,6 +2884,7 @@ pub struct BranchData {
   pub diverges: bool,
   // See ExtBranchData::exits.
   pub exits: Vec<BranchExit>,
+  pub(crate) break_jump: Option<(rustc_hir::HirId, rustc_hir::HirId)>,
   // The variable's state as control reaches the split, after every
   // event of the line the branch splits on (a match arm's binding
   // `Some(x) => match b {` comes before the inner split, #502). Set by
@@ -6562,7 +6566,8 @@ impl Visualizable for VisualizationData {
                             is_struct_group: false,
                             is_member: false, 
                             owner: 0
-                          }, e_data: new_b_history, width: 0, states: Vec::new(), diverges: b.diverges, entry_state: None, exits: b.exits.clone() });
+                          }, e_data: new_b_history, width: 0, states: Vec::new(), diverges: b.diverges, entry_state: None,
+                            exits: b.exits.clone(), break_jump: b.break_jump });
                     }
 
                     b_history.push((line_number,  
@@ -6833,7 +6838,8 @@ impl Visualizable for VisualizationData {
                             is_struct_group: false,
                             is_member: false, 
                             owner: 0
-                        }, e_data: b_history, width: 0, states: Vec::new(), diverges: branch.diverges, entry_state: None, exits: branch.exits.clone() });
+                        }, e_data: b_history, width: 0, states: Vec::new(), diverges: branch.diverges, entry_state: None,
+                            exits: branch.exits.clone(), break_jump: branch.break_jump });
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 
                                         join: join_id.and_then(|id| self.state_table.join_cell(body, id, var)).cloned().map(std::rc::Rc::new),

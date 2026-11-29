@@ -3466,6 +3466,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         ExitFrame::Branch { .. } => None,
       });
     self.exit_scopes.insert(*self.unique_id, ExitScope { loop_id });
+    if let Some(target) = loop_id {
+      self.row_layout.branch_loop_targets.insert(*self.unique_id, target);
+    }
   }
 
   /// Whether a borrow made before the `if` without `else` `if_expr`
@@ -8339,10 +8342,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     };
     // A branch of type `!` (`return`, `panic!()`) never reaches
     // the merge (#296).
-    let (if_diverges, if_exits, if_carries) = self.branch_divergence(BranchBody::Expr(if_expr), &if_ev, &if_decl);
-    let (else_diverges, else_exits, else_carries) = match else_expr.filter(|_| !dead_else) {
+    let (if_diverges, if_exits, if_carries, if_break) = self.branch_divergence(BranchBody::Expr(if_expr), &if_ev, &if_decl);
+    let (else_diverges, else_exits, else_carries, else_break) = match else_expr.filter(|_| !dead_else) {
       Some(e) => self.branch_divergence(BranchBody::Expr(e), &else_ev, &else_decl),
-      None => (imaginary_else.is_some(), Vec::new(), Vec::new()),
+      None => (imaginary_else.is_some(), Vec::new(), Vec::new(), None),
     };
     // With no written else, the second branch is the implicit empty
     // path. A failed scrutinee or let chain can still have events there.
@@ -8356,6 +8359,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         decl_vars: if_decl,
         diverges: if_diverges,
         exits: if_exits,
+        break_jump: if_break,
         break_carries: if_carries,
       },
       ExtBranchData {
@@ -8366,6 +8370,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         decl_vars: if else_expr.is_some() { else_decl } else { HashSet::new() },
         diverges: else_diverges,
         exits: else_exits,
+        break_jump: else_break,
         break_carries: else_carries,
       },
     ];
@@ -8840,8 +8845,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let branch_line_map = create_line_map(&branch_e_data);
         // An arm of type `!` (`_ => unreachable!()`) never
         // reaches the merge (#296).
-        let (diverges, exits, break_carries) = self.branch_divergence(BranchBody::Expr(arm.body), &branch_e_data, &arm_decls);
-        branch_data.push(ExtBranchData { source: Some(crate::facts::SourceArm { branch: expr.hir_id, index: arm_idx }), source_span: self.arm_span(arm.span), imaginary: None, e_data: branch_e_data, line_map: branch_line_map, decl_vars: arm_decls, diverges, exits, break_carries });
+        let (diverges, exits, break_carries, break_jump) = self.branch_divergence(BranchBody::Expr(arm.body), &branch_e_data, &arm_decls);
+        branch_data.push(ExtBranchData { source: Some(crate::facts::SourceArm { branch: expr.hir_id, index: arm_idx }), source_span: self.arm_span(arm.span), imaginary: None, e_data: branch_e_data, line_map: branch_line_map, decl_vars: arm_decls, diverges, exits, break_carries, break_jump });
       }
     }
     self.arm_borrows_end(arm_borrows);
@@ -12418,7 +12423,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       else_ev.extend(self.scope_event(var.clone(), merge, Some(els.span)));
     }
     decl_vars.extend(decl);
-    let (diverges, exits, break_carries) = self.branch_divergence(BranchBody::LetElse(els), &else_ev, &decl_vars);
+    let (diverges, exits, break_carries, break_jump) = self.branch_divergence(BranchBody::LetElse(els), &else_ev, &decl_vars);
     let collapsed = branch_is_collapsed(split, merge);
     let else_slice = if collapsed { (split, merge) } else { (split + 1, merge) };
     let match_slice = if collapsed { (merge, merge) } else { (merge, merge.saturating_sub(1)) };
@@ -12427,10 +12432,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       source: Some(crate::facts::SourceArm { branch: self.tcx.parent_hir_id(pat.hir_id), index: 1 }), source_span: self.arm_span(pat.span),
       imaginary: None,
       e_data: Vec::new(), line_map: BTreeMap::new(), decl_vars: HashSet::new(),
-      diverges: false, exits: Vec::new(), break_carries: Vec::new(),
+      diverges: false, exits: Vec::new(), break_carries: Vec::new(), break_jump: None,
     };
     let branches = vec![
-      ExtBranchData { source: Some(failure_arm), source_span: self.arm_span(els.span), imaginary: None, e_data: else_ev, line_map: else_map, decl_vars, diverges, exits, break_carries },
+      ExtBranchData { source: Some(failure_arm), source_span: self.arm_span(els.span), imaginary: None, e_data: else_ev, line_map: else_map, decl_vars, diverges, exits, break_carries, break_jump },
       matched,
     ];
     // The matched path is named by the pattern as written.
@@ -15520,10 +15525,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     body: BranchBody<'tcx>,
     events: &[(usize, ExternalEvent)],
     decls: &HashSet<ResourceAccessPoint>,
-  ) -> (bool, Vec<BranchExit>, Vec<String>) {
+  ) -> (bool, Vec<BranchExit>, Vec<String>, Option<(HirId, HirId)>) {
     // (A let-else's `else` block always diverges: rustc requires it.)
     if matches!(body, BranchBody::Expr(e) if !self.expr_diverges(e)) {
-      return (false, Vec::new(), Vec::new());
+      return (false, Vec::new(), Vec::new(), None);
     }
     let leaves = branch_leaves(self.tcx, body);
     let moved = moved_out_of_outer(events, decls);
@@ -15538,7 +15543,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         });
       }
     }
-    (true, leaves.exits, leaves.break_carries)
+    let break_jump = match leaves.loop_breaks.as_slice() {
+      [jump] => Some(*jump),
+      _ => None,
+    };
+    (true, leaves.exits, leaves.break_carries, break_jump)
   }
 
   /// The names of the variables registered so far.

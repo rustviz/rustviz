@@ -7,7 +7,7 @@ use super::rows::{real_predecessors, real_successor_blocks};
 use rustc_data_structures::fx::FxIndexMap;
 use super::schema::{SwitchEdge, SwitchExit};
 use rustc_hir::{Arm, ExprKind, HirId, Node};
-use rustc_middle::mir::{BasicBlock, Body, Location, Operand, StatementKind, TerminatorKind};
+use rustc_middle::mir::{BasicBlock, Body, Local, Location, Operand, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
@@ -609,7 +609,7 @@ pub(super) struct LoopBoundary {
     pub exits: Vec<LoopExit>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct LoopExit {
     pub jump: HirId,
     pub exhaustion: bool,
@@ -619,6 +619,9 @@ pub(super) struct LoopExit {
     /// The edge into the continuation, after loop-scope cleanup.
     pub last: Location,
     pub continuation: Location,
+    /// Locals whose storage ends after the incoming edge, if all shared
+    /// cleanup is storage bookkeeping.
+    pub shared_storage_ends: Option<BTreeSet<Local>>,
     /// The final store or call supplying this break's result.
     pub result: Option<Location>,
 }
@@ -731,6 +734,7 @@ fn loop_exit(
     let mut incoming = None;
     let mut result = None;
     let mut seen = BTreeSet::new();
+    let mut shared_storage_ends = Some(BTreeSet::new());
     while seen.insert(from) {
         if interrupted(body.source_info(from).span) { return None; }
         let data = &body[from.block];
@@ -741,9 +745,19 @@ fn loop_exit(
                 if !anchors.contains(&from) { return None; }
                 result = Some(from);
             }
+            if incoming.is_some() {
+                match (&stmt.kind, &mut shared_storage_ends) {
+                    (StatementKind::StorageDead(local), Some(ends)) => { ends.insert(*local); }
+                    (StatementKind::StorageDead(_), None) => {}
+                    _ => shared_storage_ends = None,
+                }
+            }
             from.successor_within_block()
         } else {
             let term = data.terminator();
+            if incoming.is_some() && !matches!(term.kind, TerminatorKind::Goto { .. }) {
+                shared_storage_ends = None;
+            }
             let target = match term.kind {
                 TerminatorKind::Goto { target } if anchors.contains(&from)
                     || term.source_info.span.is_dummy() || span.contains(term.source_info.span) => target,
@@ -763,7 +777,7 @@ fn loop_exit(
         let info = body.source_info(next);
         if !info.span.is_dummy() && !span.contains(info.span) && !anchors.contains(&next) {
             let (edge_from, to) = incoming.unwrap_or((from, next));
-            return Some(LoopExit { jump, exhaustion, from: edge_from, to, last: from, continuation: next, result });
+            return Some(LoopExit { jump, exhaustion, from: edge_from, to, last: from, continuation: next, result, shared_storage_ends });
         }
         from = next;
     }

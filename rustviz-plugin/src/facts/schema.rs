@@ -659,6 +659,9 @@ pub struct LoopEdge {
     pub runs: bool,
     #[serde(skip)]
     pub jump: Option<rustc_hir::HirId>,
+    /// The shared cleanup, if it consists only of ending local storage.
+    #[serde(skip)]
+    pub(crate) shared_storage_ends: Option<BTreeSet<rustc_middle::mir::Local>>,
     pub state: State,
 }
 

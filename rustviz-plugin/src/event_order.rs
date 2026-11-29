@@ -2762,6 +2762,8 @@ pub struct RowLayout {
     pub(crate) reassigned_receivers: BTreeSet<usize>,
     arm_points: BTreeMap<usize, Point>,
     pub(crate) arm_end_occurrences: BTreeMap<usize, crate::facts::Occurrence>,
+    /// The loop containing a displayed fork, identified by rustc.
+    pub(crate) branch_loop_targets: BTreeMap<usize, rustc_hir::HirId>,
     /// An end that precedes all tests of this drawn fork.
     pub(crate) end_before_fork: BTreeMap<usize, usize>,
     pub(crate) fork_arrow_titles: BTreeMap<usize, String>,
@@ -2838,6 +2840,7 @@ impl RowLayout {
     }
 
     pub fn append(&mut self, other: &mut Self) {
+        self.branch_loop_targets.append(&mut other.branch_loop_targets);
         self.stack_points.append(&mut other.stack_points);
         self.uncertain_store_ends.append(&mut other.uncertain_store_ends);
         self.available_after_store_end.append(&mut other.available_after_store_end);

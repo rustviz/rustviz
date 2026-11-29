@@ -339,6 +339,63 @@ fn owner_arm_join_has_no_value_after_its_move_1966() {
     check_owner_arm_join("owner_moved_before_join", 0, State::OutOfScope);
 }
 
+fn check_owner_break_join(name: &str, replay_tail: crate::svg_generator::data::State, expected: Option<(bool, Vec<usize>)>) {
+    use crate::svg_generator::data::Event;
+    use crate::svg_generator::svg_frontend::timeline_panel::break_join_dot;
+
+    with_fixture_layout("break_join_boundaries_1966", name, "text", move |vd, hash| {
+        let timeline = &vd.timelines[&hash];
+        let mut event = timeline.history.iter().find_map(|(_, event)| {
+            matches!(event, Event::Branch { .. }).then(|| event.clone())
+        }).expect("a fork on the owner's column");
+        let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
+        assert_eq!(branch_history.len(), 2);
+        // Replace the replayed tails with the opposite availability so
+        // only the compiler edges can give the dot the correct state.
+        for arm in branch_history {
+            arm.states = vec![(0, 0, replay_tail.clone())];
+        }
+        assert_eq!(break_join_dot(&vd, &timeline.resource_access_point, &event), expected);
+    });
+}
+
+#[test]
+fn owner_break_join_follows_cleanup_1966() {
+    // Both breaks retain the String. The guard releases its borrow after
+    // running Drop, before the continuation appends 'c'.
+    check_owner_break_join("owner_after_break_cleanup", crate::svg_generator::data::State::Invalid, Some((false, vec![0, 1])));
+}
+
+#[test]
+fn owner_break_join_tracks_which_break_moved_the_value_1966() {
+    use crate::svg_generator::data::{LineState, State};
+    check_owner_break_join("owner_moved_before_break_join", State::FullPrivilege { s: LineState::Full }, None);
+}
+
+#[test]
+fn owner_break_join_does_not_combine_distinct_targets_1966() {
+    use crate::svg_generator::data::Event;
+
+    with_fixture_layout("break_join_boundaries_1966", "owner_at_two_break_targets", "text", |vd, hash| {
+        let timeline = &vd.timelines[&hash];
+        let (id, arms) = timeline.history.iter().find_map(|(_, event)| match event {
+            Event::Branch { id, branch_history, .. } => Some((*id, branch_history)),
+            _ => None,
+        }).expect("a fork on the owner's column");
+        let target = vd.row_layout.branch_loop_targets[&id];
+        let function = vd.fn_source_lines[&hash];
+        let (outer_jump, outer_target) = arms[0].break_jump.unwrap();
+        let (inner_jump, inner_target) = arms[1].break_jump.unwrap();
+        assert_eq!(target, inner_target);
+        assert_ne!(target, outer_target);
+        let on_break = |target, jump| vd.state_table.whole_owner_on_break(function, target,
+            jump, &timeline.resource_access_point);
+        assert_eq!(on_break(target, outer_jump), None);
+        assert_eq!(on_break(target, inner_jump), Some(true));
+        assert_eq!(on_break(outer_target, outer_jump), Some(true));
+    });
+}
+
 #[test]
 fn straight_display_keeps_two_owner_generations_on_a_stacked_row() {
     use crate::svg_generator::data::{LineState, State};

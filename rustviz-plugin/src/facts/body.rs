@@ -8147,7 +8147,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut edge = |from, to, kind, jump| {
             let runs = running(from, to);
             let state = state_at(&[from], true, !runs, (!runs).then_some(&[]), None, None);
-            LoopEdge { from, to, kind, runs, jump, state }
+            LoopEdge { from, to, kind, runs, jump, state, shared_storage_ends: None }
         };
         let head_entry = at.block.start_location();
         let mut edges = Vec::new();
@@ -8155,7 +8155,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         edges.extend(backedges.iter().map(|&from| edge(from, head_entry, LoopEdgeKind::Backedge, None)));
         edges.extend(exits.iter().map(|exit| {
             let kind = if exit.exhaustion { LoopEdgeKind::Exhaustion } else { LoopEdgeKind::Break };
-            edge(exit.from, exit.to, kind, Some(exit.jump))
+            let mut edge = edge(exit.from, exit.to, kind, Some(exit.jump));
+            if kind == LoopEdgeKind::Break {
+                edge.shared_storage_ends.clone_from(&exit.shared_storage_ends);
+            }
+            edge
         }));
         edges.dedup_by_key(|e| (e.from, e.to, e.jump));
         let head = state_at(&[at], false, false, None, None, None);
@@ -8177,7 +8181,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .then(|| state_at(&executable_backedges, true, false, None, None, None));
         let runtime_exits: Vec<_> = exits.iter().filter(|e| running(e.from, e.to)).map(|e| e.from).collect();
         let continuation = (!runtime_exits.is_empty()).then(|| {
-            let first = exits[0];
+            let first = &exits[0];
             let adjacent: BTreeMap<_, _> = exits.iter().map(|e| (e.last, e.continuation)).collect();
             let exact = exits.iter().all(|exit| exit.continuation == first.continuation)
                 && (first.continuation.statement_index > 0

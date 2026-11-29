@@ -1477,22 +1477,9 @@ fn render_branch_dots(
         // A conditional whose arms all leave the function has no normal
         // continuation. A loop whose arms break can still have an exit.
         if !branch_history.is_empty() && branch_history.iter().all(|b| b.diverges) {
-            // Unless some of them `break` out of a loop (#759): the
-            // column goes on after the loop, in the state those branches
-            // left it (`compute_branch_states`), from a dot here, so it
-            // doesn't start in mid-air below the arms' stop bars (#1296).
-            let broke: Vec<State> = branch_history.iter()
-                .filter(|b| breaks_out_only(&b.exits))
-                .filter_map(|b| b.states.last().map(|s| s.2.clone()))
-                .collect();
-            let (state, exhausted) = state_after_loop_exits(&broke, matches!(event, Event::Branch { on_exhaustion: true, .. }), branch_history);
-            if seg_drawn(rap, &state) {
-                // The branches it goes on from: those that break still
-                // holding something (not one that dropped it, #410).
-                let live: Vec<_> = branch_history.iter().enumerate()
-                    .filter(|(_, b)| breaks_out_only(&b.exits)
-                        && b.states.last().is_some_and(|s| seg_drawn(rap, &convert_back(&s.2))))
-                    .map(|(i, _)| i).collect();
+            // A break can carry a value past the loop (#759). Draw the
+            // dot that starts the column below the arms' stop bars (#1296).
+            if let Some((exhausted, live)) = break_join_dot(visualization_data, rap, event) {
                 let carried = match live.as_slice() {
                     [arm] if branch_history.len() == 2 && branch_history.iter().all(|b| b.exits.as_slice() == [BranchExit::Break]) => {
                         let b = &branch_history[*arm];
@@ -3853,6 +3840,52 @@ fn iterator_item_stop_title(rap: &ResourceAccessPoint, path: &str) -> String {
         title.push_str(&format!(" {name} holds a shared reference, which allows reading its referent while in use."));
     }
     title
+}
+
+/// The break join of a whole owner whose arms each leave the same loop
+/// through a single break. The arms' post-cleanup edges decide which
+/// paths carry the owner to the loop continuation.
+fn owner_break_join_arms(
+    vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
+) -> Option<Vec<usize>> {
+    let Event::Branch { id, branch_history, on_exhaustion: false, .. } = event else { return None };
+    if branch_history.is_empty() || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure) {
+        return None;
+    }
+    let function = *vd.fn_source_lines.get(rap.hash())?;
+    let target = *vd.row_layout.branch_loop_targets.get(id)?;
+    let mut carrying = Vec::new();
+    for (index, arm) in branch_history.iter().enumerate() {
+        let (jump, jump_target) = arm.break_jump?;
+        if !arm.diverges || arm.imaginary.is_some() || arm.exits.as_slice() != [BranchExit::Break] || jump_target != target {
+            return None;
+        }
+        if vd.state_table.whole_owner_on_break(function, target, jump, rap)? {
+            carrying.push(index);
+        }
+    }
+    Some(carrying)
+}
+
+/// Inputs to the join dot below a fork whose arms all leave. The flag
+/// identifies iterator exhaustion, and the indices identify carrying breaks.
+pub(crate) fn break_join_dot(
+    vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
+) -> Option<(bool, Vec<usize>)> {
+    let Event::Branch { branch_history, on_exhaustion, .. } = event else { return None };
+    if let Some(carrying) = owner_break_join_arms(vd, rap, event) {
+        return (carrying.len() == branch_history.len()).then_some((false, carrying));
+    }
+    let breaks = || branch_history.iter().enumerate().filter_map(|(i, arm)| {
+        if !breaks_out_only(&arm.exits) { return None; }
+        Some((i, &arm.states.last()?.2))
+    });
+    let states: Vec<_> = breaks().map(|(_, state)| state.clone()).collect();
+    let (state, exhausted) = state_after_loop_exits(&states, *on_exhaustion, branch_history);
+    if !seg_drawn(rap, &state) { return None; }
+    let carrying = breaks().filter(|(_, state)| seg_drawn(rap, &convert_back(state)))
+        .map(|(i, _)| i).collect();
+    Some((exhausted, carrying))
 }
 
 /// A whole owner can run through a join connector if its own normal MIR
@@ -13971,6 +14004,7 @@ mod tests {
             states: Vec::new(),
             diverges: false,
             exits: Vec::new(),
+            break_jump: None,
             entry_state: None,
         }
     }
