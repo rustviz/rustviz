@@ -1023,7 +1023,7 @@ fn ordered_effect_rows(
     (rows.len() > 1).then(|| rows.into_values().chain(unranked).collect())
 }
 
-/// Split proven successive assignments to the same slot into drawing rows.
+/// Split effects in a proven MIR sequence into drawing rows.
 fn ordered_store_rows(events: &[ExternalEvent], order: &BTreeMap<usize, (usize, (usize, usize, i8, usize))>) -> Option<Vec<Vec<ExternalEvent>>> {
     let &(group, _) = order.get(&events.first()?.get_id())?;
     let mut rows = BTreeMap::<_, Vec<_>>::new();
@@ -1339,15 +1339,35 @@ pub fn mutate_branch_lines(
                         on_pattern_line.then(|| side_by_side_bindings(ev, b_data)).flatten()
                             .or_else(|| chain_bindings_side_by_side(ev, binding_columns).then(Vec::new))
                     });
-                    let ordered = res.as_deref().and_then(|ev| ordered_store_rows(ev, &row_layout.stack_points).or_else(|| ordered_effect_rows(ev, &row_layout.assignment_order, true)).or_else(|| ordered_effect_rows(ev, &row_layout.call_rows, false)));
+                    let ordered = res.as_deref().and_then(|ev| {
+                        let points = &row_layout.stack_points;
+                        if let Some(&(group, _)) = ev.first().and_then(|e| points.get(&e.get_id()))
+                            .filter(|(group, _)| row_layout.generation_ends.contains_key(group))
+                        {
+                            // Intermediate holder stops draw only dots. Give them
+                            // rows in the same MIR sequence as the return arrows.
+                            let mut effects = ev.to_vec();
+                            effects.extend(b_data.e_data.iter().filter_map(|(_, e)| {
+                                let id = e.get_id();
+                                (matches!(e, ExternalEvent::RefDie { .. })
+                                    && row_layout.generation_ends.contains_key(&id)
+                                    && points.get(&id).is_some_and(|&(g, _)| g == group)).then(|| e.clone())
+                            }));
+                            ordered_store_rows(&effects, points)
+                        } else {
+                            ordered_store_rows(ev, points)
+                        }
+                        .or_else(|| ordered_effect_rows(ev, &row_layout.assignment_order, true))
+                        .or_else(|| ordered_effect_rows(ev, &row_layout.call_rows, false))
+                    });
                     let ex = match res {
-                    Some(ev) if ordered.is_some() => {
+                    Some(_) if ordered.is_some() => {
                         let mut row = new_line_num;
-                        for group in ordered.unwrap() {
+                        for mut group in ordered.unwrap() {
                             stacked_stores.extend(group.iter().map(ExternalEvent::get_id));
                             for event in &group {
                                 skippable_ev.insert(event.get_id());
-                                if let Some((l, _)) = b_data.e_data[i..].iter_mut().find(|(_, e)| e.get_id() == event.get_id()) {
+                                if let Some((l, _)) = b_data.e_data.iter_mut().find(|(_, e)| e.get_id() == event.get_id()) {
                                     *l = row;
                                 }
                                 for (l, drop) in &mut b_data.e_data[i..] {
@@ -1358,11 +1378,14 @@ pub fn mutate_branch_lines(
                                 }
                             }
                             same_line_shift = Some((line_num, row - line_num));
-                            let count = group.len();
-                            new_line_map.insert(row, group);
+                            group.retain(ExternalEvent::is_arrow_ev);
+                            let count = group.len().max(1);
+                            if !group.is_empty() {
+                                new_line_map.insert(row, group);
+                            }
                             row += count;
                         }
-                        reserve_stack_rows(l_map, new_line_num, ev.len() - 1)
+                        reserve_stack_rows(l_map, new_line_num, row - new_line_num - 1)
                     }
                     Some(ev) if side_by_side.is_some() => {
                         // All on the line's own row, and left out of the

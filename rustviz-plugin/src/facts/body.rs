@@ -2574,6 +2574,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             work.push((mpi, fp, false));
         }
     }
+    let mut column_places: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    for (_, place, name) in columns.iter().chain(&synth).filter(|(_, place, _)| !place.projection.is_empty()) {
+        column_places.entry((place.local, name.clone())).or_default().insert(TransientPlace::new(tcx, *place).projection);
+    }
     let displayed: std::collections::HashMap<_, _> = columns.iter().chain(&synth)
         .map(|(_, place, name)| ((place.local, &place.projection[..]), name.as_str())).collect();
     let parents: BTreeMap<_, _> = columns.iter().chain(&synth).filter_map(|(_, place, name)| {
@@ -3716,7 +3720,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let refp = Place { local: bp.local, projection: tcx.mk_place_elems(&bp.projection[..last_deref]) };
             let mut v: Vec<usize> = held_by_place(refp, t.start_index(loc)).into_iter().filter(|x| *x != l.loan && published.contains(x)).collect();
             v.sort();
-            if l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref)
+            if (bp.projection.as_slice() == [ProjectionElem::Deref]
+                || l.source == "untracked" && bp.projection.last() == Some(&ProjectionElem::Deref))
                 && decl_place_ty(tcx, body, refp).is_ref()
             {
                 if let Some(id) = direct.before(loc, refp).definite_loan().filter(|id| v.contains(id)) {
@@ -3842,7 +3847,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // A direct borrow operand has a known target, even if that
                 // target itself holds other loans (e.g. push(&x), x: &T).
                 // A call result need not identify a single referent.
-                let direct = |id: usize| {
+                let direct_issue = |id: usize| {
                     if id < base {
                         bwf.borrow_set.location_map().get_index(id).is_some_and(|(_, bd)| bd.assigned_place() == place)
                     } else {
@@ -3851,11 +3856,28 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 };
                 #[expect(clippy::disallowed_methods, reason = "only tests membership among MIR destinations")]
                 let literal = cx.vec_results.values().any(|(_, result)| *result == place);
-                let direct_operand = ty.is_ref() && ids.iter().any(|&id| direct(id));
+                let direct_operand = ty.is_ref() && ids.iter().any(|&id| direct_issue(id));
                 let shared = matches!(ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut());
+                let origins = (ty.is_ref() && !ids.is_empty()).then(|| direct.before(loc, place));
+                let direct_loan = origins.as_ref().and_then(|origins| origins.definite_loan());
+                let returned_lender = origins.as_ref().and_then(|origins| {
+                    let (next, slot) = origins.definite_call().or_else(|| {
+                        // A call argument can reborrow the whole result
+                        // through a staging temporary before passing it on.
+                        let (at, borrowed) = super::call_wording::operand_borrow(body, loc, place)?;
+                        if borrowed.projection.as_slice() != [ProjectionElem::Deref]
+                            || body.local_decls[borrowed.local].is_user_variable() {
+                            return None;
+                        }
+                        direct.before(at, borrowed.local.into()).definite_call()
+                    })?;
+                    let [block] = body.basic_blocks.predecessors()[next.block].as_slice() else { return None };
+                    let call = call_relationships.call(body.terminator_loc(*block))?;
+                    Some((call.return_borrow_issue?, held_by_place(slot, t.start_index(next))))
+                });
                 for &id in &ids {
                     let exclusive = loans.iter().any(|l| l.loan == id && l.kind == "mut");
-                    if direct_operand && !direct(id) && !exclusive { continue; }
+                    if direct_operand && !direct_issue(id) && !exclusive { continue; }
                     let operand = if shared && (!direct_operand || exclusive) {
                         StoredOperand::SharedReference
                     } else if ty.is_mutable_ptr() && !inner.walk().filter_map(|a| a.as_type()).any(|t|
@@ -3871,21 +3893,31 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     };
                     // A shared reborrow through a shared reference can outlive
                     // that binding. Follow the loan it actually points through.
-                    let mut stack = vec![id];
+                    let mut stack = vec![(id, direct_loan == Some(id))];
                     let newly_held = !before.contains(&id) && after.contains(&id);
                     let signature_tied = tied.contains(&(index + 1));
                     if !newly_held && !signature_tied { continue; }
-                    let mut visited = BTreeSet::new();
-                    while let Some(source) = stack.pop() {
-                        if !visited.insert(source) { continue; }
+                    let mut visited = BTreeMap::new();
+                    let mut sources = BTreeMap::new();
+                    while let Some((source, definite)) = stack.pop() {
+                        if visited.get(&source).is_some_and(|&prior| prior || !definite) { continue; }
+                        visited.insert(source, definite);
                         let Some(l) = loans.iter().find(|l| l.loan == source) else { continue };
                         if l.source == "untracked" && l.through.is_some() && !l.made_through.is_empty() {
-                            stack.extend(l.made_through.iter().copied());
+                            stack.extend(l.made_through.iter().map(|&parent| {
+                                (parent, definite && definite_reborrow_sources.get(&source) == Some(&parent))
+                            }));
                         } else if matches!(l.source, "borrow" | "caller" | "untracked") {
                             let operand = if shared && l.kind == "mut" { StoredOperand::SharedReference } else { operand };
-                            stored.push(ReceiverLoan { loan: source, argument: index + 1, operand, newly_held, signature_tied });
+                            let definite_source = definite || direct_loan == Some(source)
+                                || returned_lender.as_ref().is_some_and(|(issue, carried)|
+                                    carried.contains(&source) && l.issue == Some(*issue));
+                            sources.insert(source, ReceiverLoan {
+                                loan: source, argument: index + 1, operand, newly_held, signature_tied, definite_source,
+                            });
                         }
                     }
+                    stored.extend(sources.into_values());
                 }
             }
             if !stored.is_empty() {
@@ -3939,6 +3971,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     .map(|(_, borrow)| borrow.borrowed_place());
                 if let Some(call) = call_relationships.calls.iter_mut().find(|call| call.location == loc) {
                     call.return_lender = prior.and_then(|place| Some(EndPlace::new(tcx, place, cx.name(place)?)));
+                    call.return_borrow_issue = None;
                 }
             }
             let returned = held_by_place(*destination, after);
@@ -9031,6 +9064,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         inline_holder_ends,
         definite_hold_origins,
         definite_reborrow_sources,
+        column_places,
         evaluated_spans,
         implicit_mut_reborrows,
         effect_sites,

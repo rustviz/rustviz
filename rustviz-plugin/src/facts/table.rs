@@ -1301,6 +1301,7 @@ mod tests {
             inline_holder_ends: vec![],
             definite_hold_origins: Default::default(),
             definite_reborrow_sources: Default::default(),
+            column_places: Default::default(),
             evaluated_spans: Vec::new(),
             implicit_mut_reborrows: Default::default(),
             effect_sites: Default::default(),

@@ -335,7 +335,68 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
         }
     }
 
-    fn call_input_point(&self, event: &E) -> Option<super::Point> {
+    pub(super) fn order_generations(
+        &self, indices: &[usize], events: &[(usize, E)], row: &Row, straight_line: bool, group: usize,
+        layout: &mut RowLayout,
+    ) {
+        let blocks = self.body.basic_blocks.reverse_postorder();
+        let points: Option<Vec<_>> = indices.iter().map(|&i| {
+            let event = &events[i].1;
+            let id = event.get_id();
+            let call_effect = || {
+                let (from, _) = endpoints(event);
+                match event {
+                    E::PassByMutableReference { .. } | E::PassByStaticReference { .. } =>
+                        self.call_input_point(event).map(|point| (point, None)),
+                    E::StaticDie { .. } | E::MutableDie { .. }
+                        if from.extract_rap().is_some_and(ResourceAccessPoint::is_fn) => {
+                            let at = self.reference_facts.call(*self.spans.get(&id)?)?;
+                            let rustc_middle::mir::TerminatorKind::Call { target: Some(target), .. } =
+                                self.body[at.block].terminator().kind else { return None };
+                            let rank = blocks.iter().position(|&b| b == at.block)?;
+                            let edge = crate::facts::Occurrence { at, exit: None, successor: Some(target.start_location()) };
+                            Some(((rank, at.statement_index, 1, 0), Some(edge)))
+                        }
+                    _ => None,
+                }
+            };
+            let (point, edge) = layout.arm_points.get(&id).copied()
+                .map(|point| (point, layout.arm_end_occurrences.get(&id).copied()))
+                .or_else(call_effect)
+                .or_else(|| {
+                    let point = self.stack_transfer(event)?;
+                    let block = blocks[point.0];
+                    let at = self.body.terminator_loc(block);
+                    let edge = match self.body[block].terminator().kind {
+                        rustc_middle::mir::TerminatorKind::Call { target: Some(target), .. }
+                            if point.1 == at.statement_index && matches!(event, E::Bind { .. } | E::Copy { .. } | E::Move { .. })
+                                && !endpoints(event).1.extract_rap().is_some_and(ResourceAccessPoint::is_fn) =>
+                            Some(crate::facts::Occurrence { at, exit: None, successor: Some(target.start_location()) }),
+                        _ => None,
+                    };
+                    let point = if edge.is_some() { (point.0, point.1, 1, point.3) } else { point };
+                    Some((point, edge))
+                })
+                .or_else(|| self.point(event, row, straight_line).map(|point| (point, None)))?;
+            Some((id, point, edge))
+        }).collect();
+        let Some(mut points) = points else { return };
+        points.sort_by_key(|&(_, point, edge)| (point, edge));
+        if !points.windows(2).all(|w| {
+            let (_, before, before_edge) = w[0];
+            let (_, after, after_edge) = w[1];
+            if before == after {
+                return before_edge.zip(after_edge).is_none_or(|(a, b)| a == b);
+            }
+            self.earlier(before, after) && before_edge.is_none_or(|edge| {
+                after_edge == Some(edge) || occurrence_precedes(self.body, edge,
+                    rustc_middle::mir::Location { block: blocks[after.0], statement_index: after.1 })
+            })
+        }) { return; }
+        layout.stack_points.extend(points.into_iter().map(|(id, point, _)| (id, (group, point))));
+    }
+
+    pub(super) fn call_input_point(&self, event: &E) -> Option<super::Point> {
         use rustc_middle::mir::{Rvalue, StatementKind, TerminatorKind};
         let span = *self.spans.get(&event.get_id())?;
         let at = self.reference_facts.call(span)?;
@@ -363,7 +424,7 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
     /// A displayed transfer can combine several MIR operations (for
     /// example the read and write of a compound assignment). Place it
     /// when its destination is actually assigned.
-    fn stack_transfer(&self, event: &E) -> Option<super::Point> {
+    pub(super) fn stack_transfer(&self, event: &E) -> Option<super::Point> {
         use rustc_middle::mir::{Operand, Rvalue, StatementKind, TerminatorKind};
         if let E::GoOutOfScope { ro, .. } = event {
             use crate::facts::Fact;
@@ -421,7 +482,7 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
                         }
                     }
                 } else {
-                    matches!(&data.terminator().kind, TerminatorKind::Call { destination, .. }
+                    matches!(&data.terminator().kind, TerminatorKind::Call { destination, target: Some(_), .. }
                         if dest.is_some() && destination.as_local() == dest)
                 };
                 matches.then_some((rank, i, 0, 0))

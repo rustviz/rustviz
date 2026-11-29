@@ -8037,6 +8037,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // (#410).
         let exit_branch = self.expr_diverges(if_expr)
           && body_ev.iter().any(|(_, e)| self.exit_drops.contains(&e.get_id()));
+        let releases_at_labeled_break = self.expr_diverges(if_expr)
+          && branch_leaves(self.tcx, BranchBody::Expr(if_expr)).exits == [BranchExit::BreakBlock]
+          && self.labeled_break_end_needs_arm(crate::facts::SourceArm { branch: expr.hir_id, index: 0 });
         // A body that assigns a `let x;` local is drawn as a branch
         // too when x may have no value on the implicit `else` path
         // (#244): the join says so.
@@ -8076,7 +8079,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // borrows from) forks (#1386).
         #[expect(clippy::disallowed_methods, reason = "any(): order is irrelevant")]
         let takes_temp = scrutinee_temps.iter().any(|t| t.is_split_scrutinee_temporary() && takes_from(&body_ev, t));
-        let drawn_for_effects = events_move_out_of_outer(&body_ev, &if_scope) || exit_branch
+        let drawn_for_effects = events_move_out_of_outer(&body_ev, &if_scope) || exit_branch || releases_at_labeled_break
           || takes_temp || assigns_maybe_init || assigns_then_exits || assigns_maybe_held
           || (self.expr_diverges(if_expr) && {
             let sm = self.tcx.sess.source_map();

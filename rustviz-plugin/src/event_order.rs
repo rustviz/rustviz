@@ -8,7 +8,7 @@ pub(crate) use repoints::DrawnReferenceEffects;
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
-use rustc_middle::mir::{Body, Location, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{Body, Local, Location, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_span::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1985,6 +1985,12 @@ impl<'tcx> Order<'_, 'tcx> {
                 continue;
             }
             self.order_stores(&indices, events, layout);
+            // Several generations can end on distinct calls on one
+            // source row. Stage them only if the whole row has a
+            // compiler order on this execution path.
+            if let Some(group) = indices.iter().map(|&i| events[i].1.get_id()).find(|id| layout.generation_ends.contains_key(id)) {
+                self.order_generations(&indices, events, row, straight_line, group, layout);
+            }
             for &i in &indices {
                 self.annotate(&mut events[i].1, row, layout);
                 if let Some(arrow) =
@@ -2343,6 +2349,13 @@ pub struct RowLayout {
     /// An end that precedes all tests of this drawn fork.
     pub(crate) end_before_fork: BTreeMap<usize, usize>,
     pub(crate) fork_arrow_titles: BTreeMap<usize, String>,
+    /// Call-return arrows that cross from the receiver leg to a caller slot.
+    pub(crate) stored_caller_releases: BTreeSet<usize>,
+    /// Existing release arrows matched to the normal end of a copied loan.
+    pub(crate) copy_release_arrows: BTreeSet<usize>,
+    /// A path stops using this slot at a copy of its reference.
+    /// Whether the borrow itself ends on the statement that copies the reference.
+    pub(crate) fork_copy_stops: BTreeMap<usize, bool>,
     pub(crate) fork_end_cases: BTreeMap<usize, String>,
     /// Return-edge wording and the lender-only conclusion, when unrestricted.
     pub(crate) joined_end_titles: BTreeMap<usize, (String, Option<String>)>,
@@ -2373,6 +2386,7 @@ pub struct RowLayout {
     pub(crate) unique_closure_captures: BTreeSet<usize>,
     pub(crate) closure_captures: BTreeMap<usize, Vec<usize>>,
     pub(crate) stack_points: BTreeMap<usize, (usize, Point)>,
+    pub(crate) generation_ends: BTreeMap<usize, (Local, String)>,
     pub(crate) uncertain_store_ends: BTreeSet<usize>,
     pub(crate) available_after_store_end: BTreeMap<usize, usize>,
     pub(crate) field_generations: BTreeMap<usize, FieldGeneration>,
@@ -2419,6 +2433,7 @@ impl RowLayout {
 
     pub fn append(&mut self, other: &mut Self) {
         self.stack_points.append(&mut other.stack_points);
+        self.generation_ends.append(&mut other.generation_ends);
         self.uncertain_store_ends.append(&mut other.uncertain_store_ends);
         self.available_after_store_end.append(&mut other.available_after_store_end);
         self.arm_points.append(&mut other.arm_points);
@@ -2441,6 +2456,9 @@ impl RowLayout {
         self.staged_replacements.append(&mut other.staged_replacements);
         self.assignment_order.append(&mut other.assignment_order);
         self.fork_arrow_titles.append(&mut other.fork_arrow_titles);
+        self.stored_caller_releases.append(&mut other.stored_caller_releases);
+        self.copy_release_arrows.append(&mut other.copy_release_arrows);
+        self.fork_copy_stops.append(&mut other.fork_copy_stops);
         self.fork_end_cases.append(&mut other.fork_end_cases);
         self.joined_end_titles.append(&mut other.joined_end_titles);
         self.fork_write_owners.append(&mut other.fork_write_owners);

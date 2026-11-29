@@ -14197,8 +14197,8 @@ pub fn print_out_of_scope(&mut self){
     self.place_arm_local_ends();
     self.place_scrutinee_ends();
     self.place_last_holders();
-    let empty_payloads = self.place_proven_fork_ends();
-    self.end_outer_borrows_in_arms();
+    let (empty_payloads, fallthrough_releases) = self.place_proven_fork_ends();
+    self.end_outer_borrows_in_arms(&fallthrough_releases);
     self.place_nested_ends();
     // The exit walk must see the MIR returns inside a let-else, including
     // both arms of a nested test. Otherwise it adds another at the join.
@@ -14487,7 +14487,10 @@ pub fn print_out_of_scope(&mut self){
   /// back on each path, so it gets a column in the conditional too.
   /// Loops are left alone: a borrow used in a loop body lasts across
   /// iterations.
-  fn end_outer_borrows_in_arms(&mut self) {
+  ///
+  /// A compiler-placed fall-through release stays outside the fork
+  /// even if its call shares a source row with the break.
+  fn end_outer_borrows_in_arms(&mut self, fallthrough_releases: &BTreeSet<usize>) {
     // What holds a borrow from where it's assigned: a reference or a
     // value holding one, or a struct one of whose reference fields does
     // (`x` for `x.part`).
@@ -14503,7 +14506,7 @@ pub fn print_out_of_scope(&mut self){
     let mut i = 0;
     while i < self.preprocessed_events.len() {
       let (line, ev) = &self.preprocessed_events[i];
-      if self.row_layout.iterator_item_stops.contains(&ev.get_id()) {
+      if fallthrough_releases.contains(&ev.get_id()) || self.row_layout.iterator_item_stops.contains(&ev.get_id()) {
         i += 1;
         continue;
       }
