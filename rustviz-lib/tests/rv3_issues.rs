@@ -33,7 +33,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 // ─── The case format ────────────────────────────────────────────────
 
@@ -943,8 +942,7 @@ fn facts_of(dir: Option<&str>, name: &str, src: &str, crash: Option<&KnownCrash>
     std::fs::write(proj.join("rust-toolchain.toml"), include_str!("../../rust-toolchain.toml")).map_err(|e| e.to_string())?;
     std::fs::write(proj.join("src/lib.rs"), src).map_err(|e| e.to_string())?;
     let dump = tmp.path().join("facts.json");
-    let out = Command::new("cargo")
-        .arg("rv-plugin")
+    let out = common::plugin::command()
         .current_dir(&proj)
         .env("CARGO_TERM_COLOR", "never")
         .env("RV3_FACTS", &dump)

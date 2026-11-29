@@ -236,7 +236,7 @@ pub fn theme_css() -> String {
     css.push_str("    @media (prefers-color-scheme: dark) {\n        :root:not([data-rv-theme]) {\n");
     css.push_str(&declarations(DEFAULT_DARK_THEME, "            "));
     css.push_str("        }\n    }\n");
-    for t in THEMES.iter().filter(|t| !std::ptr::eq(**t, DEFAULT_THEME)) {
+    for t in THEMES.iter().filter(|t| t.name != DEFAULT_THEME.name) {
         css.push_str(&format!("    [data-rv-theme=\"{}\"] {{\n", t.name));
         css.push_str(&declarations(t, "        "));
         css.push_str("    }\n");
@@ -285,7 +285,7 @@ mod tests {
                 "#ff6cce", "#00d6fc", "#b99f35", "#15a710", "#000000", "#463ae9",
             ]
         );
-        assert!(std::ptr::eq(DEFAULT_THEME, &LIGHT));
+        assert_eq!(DEFAULT_THEME.name, LIGHT.name);
     }
 
     #[test]
@@ -326,10 +326,11 @@ mod tests {
         let names: Vec<String> = LIGHT.vars().into_iter().map(|(k, _)| k).collect();
         assert_eq!(names.len(), 14 + 12);
         for t in THEMES {
-            let block = css
-                .split(&format!("[data-rv-theme=\"{}\"] {{", t.name))
-                .nth(1)
+            let selector = format!("[data-rv-theme=\"{}\"] {{", t.name);
+            let (_, block) = css
+                .split_once(&selector)
                 .unwrap_or_else(|| panic!("no block for {}", t.name));
+            assert!(!block.contains(&selector), "duplicate declaration block for {}", t.name);
             let block = &block[..block.find('}').unwrap()];
             for n in &names {
                 assert!(block.contains(&format!("{n}: ")), "{} lacks {n}", t.name);

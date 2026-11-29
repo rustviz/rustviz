@@ -26,8 +26,26 @@ pub struct CrateFacts {
     pub version: u32,
     pub bodies: Vec<BodyFacts>,
     /// Bodies the fact layer failed on (a panic caught per body), as
-    /// "<def path>: <message>". Empty in a healthy run.
-    pub errors: Vec<String>,
+    /// "<def path>: <message>" in the fact dump. Empty in a healthy run.
+    pub errors: Vec<BodyError>,
+}
+
+#[derive(Debug)]
+pub struct BodyError {
+    pub(crate) func: String,
+    pub(crate) message: String,
+}
+
+impl std::fmt::Display for BodyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.func, self.message)
+    }
+}
+
+impl Serialize for BodyError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
