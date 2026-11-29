@@ -52,24 +52,28 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // Arrows fanned into one dot from below (#1312): one head still comes
     // in at 70-85 degrees along the column under the dot.
     // Programs kept from the closed 2.x fix PRs (known_bugs/README.md); each is tracked by the issue named.
-    ("known_bugs/1578_match_scrutinee_ref_repointed", "invalid-state", 1578),
-    ("known_bugs/1585_unused_ref_binding_nested_return", "invalid-state", 1585),
     ("known_bugs/1585_unused_ref_binding_nested_return", "line-through-fork", 1585),
     ("known_bugs/1598_else_if_let_implicit_else_join", "fork-without-dot", 1598),
     ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column", 1625),
-    ("known_bugs/1625_repoint_live_reborrow", "invalid-state", 1625),
     ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign", 1645),
-    ("known_bugs/1662_arm_loan_kinds", "invalid-state", 1662),
-    ("known_bugs/1823_shared_ref_of_mut_kinds", "invalid-state", 1823),
-    ("known_bugs/1823_shared_ref_of_mut_siblings", "invalid-state", 1823),
     // Ownership failures that predate the geometry fixes in #1907.
+];
+
+/// Former replay diagnostic cases. Run the table boundary invariant on
+/// all six independently of the corpus filters used by the invariant gate.
+pub const FACT_BOUNDARY_REPROS: &[(&str, u32)] = &[
+    ("known_bugs/1578_match_scrutinee_ref_repointed", 1578),
+    ("known_bugs/1585_unused_ref_binding_nested_return", 1585),
+    ("known_bugs/1625_repoint_live_reborrow", 1625),
+    ("known_bugs/1662_arm_loan_kinds", 1662),
+    ("known_bugs/1823_shared_ref_of_mut_kinds", 1823),
+    ("known_bugs/1823_shared_ref_of_mut_siblings", 1823),
 ];
 
 /// The invariants, by the name the failure list and messages use.
 pub const INVARIANTS: &[(&str, &str)] = &[
-    ("invalid-state",
-     "the plugin's state machine reached State::Invalid (no rule for an event in the column's state), \
-      so the column draws nothing from there on (data-rv-invalid on the timeline's <svg>)"),
+    ("fact-boundary",
+     "an exact receipt or transfer refers to a MIR point that has no cell for the pictured place"),
     ("event-on-dead-column",
      "a column is lent, moved, copied or has a borrow end on a row its line doesn't reach \
       (after it was moved or before it has a value), with no event on that dot giving it a value"),
@@ -217,7 +221,7 @@ pub struct Fig {
     header_vars: HashSet<String>,
     /// Hashes of reference columns (they have a bracket).
     ref_hashes: HashSet<String>,
-    invalid: String,
+    missing_boundaries: String,
     /// Where things are drawn, for the geometric invariants.
     geo: super::geometry::Geo,
 }
@@ -253,7 +257,7 @@ fn num(n: roxmltree::Node, a: &str) -> f64 {
 pub fn parse(svg: &str) -> Fig {
     let doc = roxmltree::Document::parse(svg).expect("well-formed timeline SVG");
     let mut fig = Fig {
-        invalid: doc.root_element().attribute("data-rv-invalid").unwrap_or("").to_owned(),
+        missing_boundaries: doc.root_element().attribute("data-rv-fact-boundary").unwrap_or("").to_owned(),
         geo: super::geometry::parse(&doc),
         ..Default::default()
     };
@@ -465,8 +469,8 @@ fn is_for_head(src: &str, line: u32) -> bool {
 /// Every violation in one timeline: (invariant, what and where).
 pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = super::geometry::check(&fig.geo);
-    if !fig.invalid.is_empty() {
-        out.push(("invalid-state", fig.invalid.clone()));
+    if !fig.missing_boundaries.is_empty() {
+        out.push(("fact-boundary", fig.missing_boundaries.clone()));
     }
     // `// rustviz: skip` hides a line's events (the fixture asks for an
     // incomplete picture), so a column can look used before it has a value.
@@ -836,8 +840,13 @@ mod unit {
     }
 
     #[test]
-    fn invalid_states_and_kinds_are_caught() {
-        assert_eq!(check(&parse(&svg("", " data-rv-invalid=\"s@L4-6\"")), "")[0].0, "invalid-state");
+    fn a_missing_fact_boundary_is_caught() {
+        assert_eq!(check(&parse(&svg("", r#" data-rv-fact-boundary="s@L4:receipt""#)), ""),
+            vec![("fact-boundary", "s@L4:receipt".to_owned())]);
+    }
+
+    #[test]
+    fn a_mismatched_borrow_kind_is_caught() {
         let r = [header("r", 2), line("r", 2, 95, 155, "full_privilege"),
                  dot("r", 2, 95, "mutable_borrow", false, "b"), dot("r", 2, 155, "static_die ref_go_out_of_scope", false, "e")].concat();
         assert_eq!(invs(&r), vec!["borrow-kind-mismatch"]);

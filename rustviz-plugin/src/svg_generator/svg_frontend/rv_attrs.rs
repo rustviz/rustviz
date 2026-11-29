@@ -284,7 +284,6 @@ pub fn state_name(s: &State) -> String {
             State::RevokedPrivilege { .. } => "manually_taken_mut",
             _ => "manually_taken",
         }.to_owned(),
-        State::Invalid => ("invalid", None),
     };
     match ls {
         Some(LineState::ConditionalRemainder) => "conditional_remainder".to_owned(),
@@ -430,45 +429,57 @@ pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
     out
 }
 
-/// ` data-rv-invalid="…"` for the timeline's root `<svg>`, or `""`:
-/// every stretch of a column whose state is `State::Invalid`, as
-/// `var@L<line>[-<end>]`, sorted and space-separated. `calc_state` falls
-/// through to Invalid when it has no rule for an event in the state the
-/// column is in; such a stretch draws nothing, so the column silently
-/// vanishes (#1122). Tests read this attribute to catch it
-/// (`rustviz-lib/tests/invariants.rs`); it changes nothing drawn.
-pub fn invalid_states_attr(vd: &VisualizationData, row_lines: &[Option<usize>]) -> String {
-    fn walk(name: &str, states: &[(usize, usize, State)], history: &[(usize, Event)],
-            row_lines: &[Option<usize>], out: &mut Vec<String>) {
-        for (a, b, st) in states {
-            if matches!(st, State::Invalid) {
-                let (Some(a), Some(b)) = (line_of(*a, row_lines), line_of(*b, row_lines)) else { continue };
-                out.push(if a == b { format!("{}@L{}", name, a) } else { format!("{}@L{}-{}", name, a, b) });
+/// Report an exact receipt or transfer whose recorded MIR point cannot
+/// resolve the pictured place in the table. Ambiguous marks carry no
+/// exact link and make no claim under this check.
+pub fn fact_boundaries_attr(vd: &VisualizationData, row_lines: &[Option<usize>]) -> String {
+    fn walk(vd: &VisualizationData, rap: &ResourceAccessPoint, history: &[(usize, Event)],
+        row_lines: &[Option<usize>], out: &mut Vec<String>,
+    ) {
+        let Some(&function) = vd.fn_source_lines.get(rap.hash()) else { return };
+        let synthetic = vd.row_layout.synthetic_places.get(rap.hash());
+        for (row, event) in history {
+            if let Event::Branch { branch_history, .. } = event {
+                for arm in branch_history {
+                    walk(vd, rap, &arm.e_data, row_lines, out);
+                }
+                continue;
             }
-        }
-        for (_, e) in history {
-            if let Event::Branch { branch_history, .. } = e {
-                for b in branch_history {
-                    walk(name, &b.states, &b.e_data, row_lines, out);
+            let id = event.get_id();
+            let boundary = match event {
+                Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. }
+                | Event::MutableBorrow { .. } => vd.row_layout.direct_receipts.get(&id)
+                    .map(|&point| ("receipt", point,
+                        event.boundary_place().and_then(ResourceAccessPoint::scope_local))),
+                Event::Move { .. } => vd.row_layout.direct_moves.get(&id)
+                    .map(|&(local, point)| ("transfer", point, Some(local))),
+                _ => None,
+            };
+            let Some((kind, point, local)) = boundary else { continue };
+            let found = if let Some(place) = synthetic {
+                vd.state_table.synthetic_point_cell(function, place, point).is_some()
+            } else {
+                vd.state_table.segment_point_cell(function, rap.name(), point)
+                    .is_some_and(|cell| local.is_none_or(|local| cell.local == Some(local)))
+            };
+            if !found {
+                if let Some(line) = line_of(*row, row_lines) {
+                    let name = escape(&display_text(rap.name()));
+                    out.push(format!("{name}@L{line}:{kind}"));
                 }
             }
         }
     }
-    let mut out = Vec::new();
-    for t in vd.timelines.values() {
-        if matches!(t.resource_access_point, ResourceAccessPoint::Function(_)) {
-            continue;
-        }
-        let name = escape(&display_text(t.resource_access_point.name()));
-        let name: String = name.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
-        walk(&name, &t.states, &t.history, row_lines, &mut out);
+    let mut missing = Vec::new();
+    for timeline in vd.timelines.values().filter(|t| !t.resource_access_point.is_fn()) {
+        walk(vd, &timeline.resource_access_point, &timeline.history, row_lines, &mut missing);
     }
-    out.sort();
-    out.dedup();
-    if out.is_empty() {
+    missing.sort();
+    missing.dedup();
+    if missing.is_empty() {
         String::new()
     } else {
-        format!(" data-rv-invalid=\"{}\"", out.join(" "))
+        format!(" data-rv-fact-boundary=\"{}\"", missing.join(" "))
     }
 }
 

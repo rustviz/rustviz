@@ -20,7 +20,7 @@ struct SvgData {
     tl_width: i32,
     height: i32,
     /// Attributes for the timeline's root `<svg>` that draw nothing
-    /// (`rv_attrs::invalid_states_attr`).
+    /// (`rv_attrs::fact_boundaries_attr`).
     tl_rv: String,
 }
 
@@ -2452,12 +2452,6 @@ pub fn render_svg(
 
     let svg_code_template = CODE_PANEL_TEMPLATE;
     let svg_timeline_template = TIMELINE_PANEL_TEMPLATE;
-    visualization_data.compute_states();
-    note_member_borrows(visualization_data);
-    visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
-
-    // println!("timelines {:#?}", visualization_data.timelines);
-    
     let a_lines = annotated_src_str.lines();
     let s_lines = source_rs_str.lines();
 
@@ -2486,10 +2480,13 @@ pub fn render_svg(
         .map(|line| line.and_then(|line| visible_lines.get(line - 1).copied()))
         .collect();
     visualization_data.panel_lines = row_lines;
+    visualization_data.populate_display_spans();
+    note_member_borrows(visualization_data);
+    visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
     let (timeline_panel_string, max_width, min_height) = timeline_panel::render_timeline_panel(visualization_data);
     // Each element's `data-rv-id`, and its rows as code-panel lines.
     let timeline_panel_string = rv_attrs::finalize(&timeline_panel_string, &visualization_data.panel_lines);
-    let mut tl_rv = rv_attrs::invalid_states_attr(visualization_data, &visualization_data.panel_lines);
+    let mut tl_rv = rv_attrs::fact_boundaries_attr(visualization_data, &visualization_data.panel_lines);
     let unreachable = visualization_data.state_table.unreachable_rows()
         .filter_map(|((line, col), row)| {
             let line = visible_lines.binary_search(&line).ok()? + 1;

@@ -34256,6 +34256,78 @@ fn corpus_invariants_hold() {
     );
 }
 
+#[test]
+fn fact_boundaries_for_former_replay_diagnostic_cases_1966() {
+    for &(name, issue) in common::invariants::FACT_BOUNDARY_REPROS {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        assert!(!svg.contains("data-rv-invalid"), "#{issue} ({name}): the retired replay diagnostic is present");
+        assert!(!svg.contains("data-rv-fact-boundary"), "#{issue} ({name}): an exact mark lost its MIR place");
+    }
+}
+
+#[test]
+fn straight_row_snapshot_connects_parameter_to_fork_1966() {
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_04_arrow_along_leg").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    // The two arguments are initialized on entry. MIR never moves them
+    // before the outer if let, where the early-return leg drops them.
+    for column in ["o", "v"] {
+        let (x, y, _) = drawn_clauses(&svg, column, "3").into_iter()
+            .find(|(_, _, tip)| tip.contains("a separate timeline path"))
+            .unwrap_or_else(|| panic!("{column}: a live parameter reaches the fork"));
+        let fork = (f64::from(x), f64::from(y));
+        assert!(geometry.main_segments(column, "full_privilege")
+            .any(|(_, end)| common::geometry::near(end, fork)),
+            "{column}: its ownership line must reach the fork");
+    }
+}
+
+#[test]
+fn projected_shared_reference_access_comes_from_its_receipt_1966() {
+    let svg = run_with_local_backend("arm_ref_binding_passed_on_1327").timeline_panel_string();
+    // The Some arm stores a shared reference to the variant's payload
+    // before its value is passed to show. It never grants write access.
+    check_review_tip(&svg, "x1@L16:dot:static_borrow", &[
+        "At receipt, x1 holds an immutable reference; it can read the borrowed resource",
+        "A shared reference through x1 is passed to show",
+        "x1's immutable borrow ends",
+    ], &["x1 holds a mutable reference", "x1 can read and write"]);
+}
+
+#[test]
+fn shared_column_boundaries_follow_each_bindings_local_1966() {
+    let svg = run_with_local_backend("same_name_plain_owners_share").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // The two sibling blocks have different x locals. Each owns its
+    // enum value before moving it into the y declared in the same block.
+    for row in ["6", "11"] {
+        assert!(doc.descendants().any(|node| {
+            node.attribute("data-rv-kind") == Some("line")
+                && node.attribute("data-rv-var") == Some("x")
+                && node.attribute("data-rv-line") == Some(row)
+                && node.attribute("data-rv-state") == Some("full_privilege")
+        }), "the binding of x at line {row} must reach its move");
+    }
+    assert!(!svg.contains("data-rv-fact-boundary"), "each exact move must resolve its own x");
+}
+
+#[test]
+fn callable_receiver_span_uses_the_normal_return_1966() {
+    let svg = run_with_local_backend("fnmut_call_unchanged").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // MIR passes &mut f to FnMut::call_mut. After it returns, the caller
+    // can take a shared reference to f and can still call it again.
+    let after_first_call: Vec<_> = doc.descendants().filter(|node| {
+        node.attribute("data-rv-kind") == Some("line")
+            && node.attribute("data-rv-var") == Some("f")
+            && node.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n <= 7)
+            && node.attribute("data-rv-line-end").and_then(|s| s.parse::<usize>().ok()).is_some_and(|n| n >= 8)
+    }).collect();
+    assert!(after_first_call.iter().any(|node| node.attribute("data-rv-state") == Some("full_privilege")));
+    assert!(after_first_call.iter().all(|node| node.attribute("data-rv-state") != Some("revoked_privilege")));
+}
+
 fn geometry_repros() -> Vec<String> {
     let dir = "geometry_1907";
     let mut names: Vec<_> = fs::read_dir(corpus_dir().join(dir)).unwrap()
@@ -38120,7 +38192,7 @@ fn old_loan_end_does_not_restore_access_to_the_new_reference() {
     assert!(title.contains("the value r points to is mutably borrowed by new through r"), "{title}");
     assert!(tooltip_of_id(&svg, "r@L6-7:line:revoked_privilege")
         .is_some_and(|t| t.contains("mutably borrowed by new through r")));
-    assert!(!svg.contains("data-rv-invalid="));
+    assert!(!svg.contains("data-rv-fact-boundary="));
 }
 
 #[test]
@@ -46654,7 +46726,7 @@ fn pattern_return_and_empty_arm_end_separately_1884() {
 #[test]
 fn mixed_stored_loans_end_mutable_first_1884() {
     let svg = run_with_local_backend("mixed_stored_loans_exit_1884").timeline_panel_string();
-    assert!(!svg.contains("data-rv-invalid"), "a column went invalid");
+    assert!(!svg.contains("data-rv-fact-boundary"), "an exact point could not resolve its displayed place");
 }
 
 /// Run each identity pin through the regular corpus renderer and with a
@@ -50864,7 +50936,7 @@ fn issue_1957_exchange_of_a_shared_reference_payload_preserves_the_copyable_hold
     let rv = run_with_local_backend("rv3_1957_shared_payload_swap");
     let svg = rv.timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    assert_eq!(doc.root_element().attribute("data-rv-invalid"), None);
+    assert_eq!(doc.root_element().attribute("data-rv-fact-boundary"), None);
     check_review_tip(&svg, "copied@L10:dot:copy", &["copied is initialized with a copy of slot"], &[]);
     for (row, holder) in [(27, "copied_left"), (28, "copied_right"), (39, "copied_left"), (40, "copied_right")] {
         let source = holder.strip_prefix("copied_").unwrap();

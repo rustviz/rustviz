@@ -558,6 +558,7 @@ const BOOK: &[Snippet] = &[
             "L6 s goes out of scope. A value inside s was moved out earlier. No value inside s remains to drop here. No resource is dropped. For Some, the String payload was moved out.",
             "The following applies only if the pattern matches. Move from s to x",
             "The following applies only if the pattern matches. x acquires ownership of a resource",
+            "L4 Part of s was moved out, so s can't be used as a whole",
             "x is the owner of the resource",
             "x's resource is moved to the caller",
             "x goes out of scope. No resource is dropped.",
@@ -570,8 +571,6 @@ const BOOK: &[Snippet] = &[
             "The following applies only if the pattern matches. x is the owner of the resource",
             "The following applies only if the pattern matches. x's resource is moved to the caller",
             "The following applies only if the pattern matches. x goes out of scope",
-            // The stroke into the move mark still depicts the whole Option; its payload moves at the mark.
-            "Part of s was moved out, so s can't be used as a whole",
         ],
         ..E
     },
@@ -1973,6 +1972,21 @@ fn check_book_paths(id: &str, timeline: &str) {
 
     let tooltip = |n: roxmltree::Node| clean_tooltip(n.attribute("data-tooltip-text").unwrap_or_default());
     match id {
+        "c6_08_let_else" => {
+            // The None edge returns without moving a payload. On the
+            // continuing edge, the pattern move precedes the partial state.
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let geo = parse(&doc);
+            let (moved, _) = timeline_dot(&doc, "s", "4", "move");
+            let partial = "Part of s was moved out, so s can't be used as a whole";
+            for line in doc.descendants().filter(|n| tooltip(*n).contains(partial)) {
+                assert_eq!(line.attribute("data-rv-kind"), Some("line"), "{id}: only the continuation can show the partial value");
+                assert_eq!(line.attribute("data-rv-var"), Some("s"));
+                assert_eq!(line.attribute("data-rv-line"), Some("4"));
+            }
+            assert!(geo.main_segments("s", "full_privilege").any(|(from, _)| near(from, moved)),
+                "{id}: the partial span starts at the payload move");
+        }
         "c6_11_enum_method" => {
             // MIR switches on the discriminant of *self. Only Write borrows
             // its payload through self. Quit prints without using self again.

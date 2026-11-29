@@ -5008,17 +5008,6 @@ fn fields_borrowed(my_name: &String, places: &[(String, bool)], borrower: &str, 
     }
 }
 
-// should not appear for visualization in a correct program
-pub fn state_invalid(my_name: &String) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "something is wrong with the timeline of {0}",
-        my_name_fmt
-    )
-}
-
 // ── Conditional join-point messages ────────────────────────────────
 //
 // Tooltip on the per-variable merge dot at the bottom of an `if` /

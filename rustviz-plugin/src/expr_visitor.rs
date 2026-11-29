@@ -4238,6 +4238,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         if read.exact {
           self.transfer_sites.insert(*self.unique_id, read.site);
         }
+        if !staged {
+          if let [at] = invocations.as_slice() {
+            let point = crate::facts::schema::SegmentPoint::After(*at);
+            if facts.segment_points.contains_key(&point) {
+              self.row_layout.callable_receiver_returns.insert(*self.unique_id, point);
+            }
+          }
+        }
         // An unconditional FnMut receiver keeps the call dot's own wording;
         // a staged one (the call may never start) needs the conditional text.
         if !*mutable || staged {
@@ -11520,7 +11528,7 @@ pub fn match_rhs(&mut self, lhs: ResourceTy, rhs:&'tcx Expr, evt: Evt){
     // Without this, `rhs.span` for `let v = vec![…]` points into the
     // macro's own source file (e.g. `liballoc/macros.rs`), so the
     // Bind event is attributed to a line that doesn't exist in the
-    // user's snippet — `compute_states` then sees the Acquire event
+    // user's snippet — the receipt mark then appears
     // ordered *after* the binding's GoOutOfScope at end-of-fn, and
     // the rendered timeline column has no visible state segment or
     // drop. `source_callsite` resolves to the user's `let` line.

@@ -8726,6 +8726,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     // Keep the same compiler coordinates for owners, fields and references.
     let mut points = BTreeSet::from([SegmentPoint::Before(Location::START)]);
+    points.extend(call_relationships.calls.iter()
+        .filter(|call| call.kind.is_callable() && call.can_return)
+        .filter_map(|call| {
+            let TerminatorKind::Call { target: Some(target), .. } =
+                body[call.location.block].terminator().kind else { return None };
+            (body.basic_blocks.predecessors()[target].as_slice() == [call.location.block])
+                .then_some(SegmentPoint::After(call.location))
+        }));
     points.extend(loans.iter().filter(|loan| loan.whole.len() > 1)
         .filter_map(|loan| loan.issue.map(SegmentPoint::Before)));
     for row in &out_rows {

@@ -8312,7 +8312,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // to the join dot at `merge_point` (see render_timeline's
     // Branch arm). Clamping the else-branch's end there keeps
     // it consistent with the column-trim done in
-    // compute_branch_states.
+    // branch display.
     //
     // Branches that share lines (#117) are drawn on the split..merge
     // rows themselves; each is active on its own lines.

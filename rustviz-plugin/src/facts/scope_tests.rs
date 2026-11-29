@@ -415,8 +415,8 @@ fn check_owner_arm_join(name: &str, arm: usize, expected: crate::svg_generator::
         }).expect("a fork on the owner's column");
         let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
         // The incoming edge must give the connector its own state, even
-        // when no replayed span supplies an end for this arm.
-        branch_history[arm].states = vec![(0, 0, State::Invalid)];
+        // when the arm has no visible segment.
+        branch_history[arm].states = vec![(0, 0, State::OutOfScope)];
         assert_eq!(arm_end_state(&vd, &timeline.resource_access_point, &event, arm), expected);
     });
 }
@@ -438,56 +438,54 @@ fn owner_arm_join_has_no_value_after_its_move_1966() {
 
 #[test]
 fn owner_passive_arm_connects_its_own_boundaries_1966() {
-    use crate::svg_generator::data::{branch_column_rows, Event, LineState, State};
+    use crate::svg_generator::data::{Event, LineState, State};
 
     with_fixture_layout("arm_join_boundaries_1966", "owner_with_passive_arm", "value", |vd, hash| {
         let history = &vd.timelines[&hash].history;
         let fork = history.iter().position(|(_, event)| matches!(event, Event::Branch { .. })).unwrap();
         let receipt = &history[fork - 1].1;
         assert!(matches!(receipt, Event::Acquire { .. }));
-        let Event::Branch { id, ty, split_point, merge_point, branch_history, .. } = &history[fork].1
+        let Event::Branch { branch_history, .. } = &history[fork].1
             else { unreachable!() };
-        let mut arm = branch_history[1].clone();
-        assert!(arm.e_data.is_empty());
-        arm.states.clear();
-        // This leg leaves `value` untouched and the continuation can
-        // append to it. The previous span must not decide its state.
-        let end = vd.populate_arm_states(&hash, *id, 1, &mut arm, ty.get_start_end(1),
-            branch_column_rows(*split_point, *merge_point), &State::Invalid, Some(receipt.get_id()));
+        assert!(branch_history[1].e_data.is_empty());
+        let mut vd = vd;
+        vd.populate_display_spans();
+        let Event::Branch { branch_history, .. } = &vd.timelines[&hash].history[fork].1
+            else { unreachable!() };
+        let arm = &branch_history[1];
         let full = State::FullPrivilege { s: LineState::Full };
-        assert_eq!(end, full);
         assert_eq!(arm.entry_state, Some(full));
         assert!(arm.states.iter().any(|(top, bottom, state)| top < bottom
             && matches!(state, State::FullPrivilege { s: LineState::Full })));
     });
 }
 
-fn check_owner_after_breaks(name: &str, replay: crate::svg_generator::data::State, expected: crate::svg_generator::data::State) {
+fn check_owner_after_breaks(name: &str, expected: crate::svg_generator::data::State) {
     use crate::svg_generator::data::Event;
 
     with_fixture_layout("break_join_boundaries_1966", name, "text", move |vd, hash| {
         let Event::Branch { id, branch_history, on_exhaustion, .. } = vd.timelines[&hash].history
             .iter().find_map(|(_, event)| matches!(event, Event::Branch { .. }).then_some(event)).unwrap()
             else { unreachable!() };
-        let replay = vec![replay.clone(); branch_history.len()];
-        assert_eq!(vd.display_loop_exit_state(&hash, *id, branch_history, *on_exhaustion, &replay), expected);
+        let rap = &vd.timelines[&hash].resource_access_point;
+        assert_eq!(vd.display_loop_exit_state(rap, *id, branch_history, *on_exhaustion), expected);
     });
 }
 
 #[test]
 fn owner_continuation_follows_its_break_cleanup_1966() {
     use crate::svg_generator::data::{LineState, State};
-    check_owner_after_breaks("owner_after_break_cleanup", State::Invalid, State::FullPrivilege { s: LineState::Full });
+    check_owner_after_breaks("owner_after_break_cleanup", State::FullPrivilege { s: LineState::Full });
 }
 
 #[test]
 fn owner_continuation_cannot_read_after_a_break_moves_it_1966() {
-    use crate::svg_generator::data::{LineState, ResourceTy, State};
-    check_owner_after_breaks("owner_moved_before_break_join", State::FullPrivilege { s: LineState::Full },
+    use crate::svg_generator::data::{ResourceTy, State};
+    check_owner_after_breaks("owner_moved_before_break_join",
         State::ResourceMoved { move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false });
 }
 
-fn check_owner_break_join(name: &str, replay_tail: crate::svg_generator::data::State, expected: Option<(bool, Vec<usize>)>) {
+fn check_owner_break_join(name: &str, span_tail: crate::svg_generator::data::State, expected: Option<(bool, Vec<usize>)>) {
     use crate::svg_generator::data::Event;
     use crate::svg_generator::svg_frontend::timeline_panel::break_join_dot;
 
@@ -498,10 +496,10 @@ fn check_owner_break_join(name: &str, replay_tail: crate::svg_generator::data::S
         }).expect("a fork on the owner's column");
         let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
         assert_eq!(branch_history.len(), 2);
-        // Replace the replayed tails with the opposite availability so
+        // Replace the display spans with the opposite availability so
         // only the compiler edges can give the dot the correct state.
         for arm in branch_history {
-            arm.states = vec![(0, 0, replay_tail.clone())];
+            arm.states = vec![(0, 0, span_tail.clone())];
         }
         assert_eq!(break_join_dot(&vd, &timeline.resource_access_point, &event), expected);
     });
@@ -511,7 +509,7 @@ fn check_owner_break_join(name: &str, replay_tail: crate::svg_generator::data::S
 fn owner_break_join_follows_cleanup_1966() {
     // Both breaks retain the String. The guard releases its borrow after
     // running Drop, before the continuation appends 'c'.
-    check_owner_break_join("owner_after_break_cleanup", crate::svg_generator::data::State::Invalid, Some((false, vec![0, 1])));
+    check_owner_break_join("owner_after_break_cleanup", crate::svg_generator::data::State::OutOfScope, Some((false, vec![0, 1])));
 }
 
 #[test]

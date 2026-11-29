@@ -2,8 +2,8 @@ extern crate handlebars;
 use crate::facts::table::{FunctionStart, Init, JoinCell};
 use crate::facts::call_wording::ReferenceArgument;
 use crate::facts::SharedReferenceJoin;
-use crate::svg_generator::data::{state_after_loop_exits, AltRuntime};
-use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, breaks_out_only, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, convert_back, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
+use crate::svg_generator::data::AltRuntime;
+use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, convert_back, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::OwnerLine;
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
@@ -1355,14 +1355,12 @@ fn render_branch_dots(
         // conditional, #722). The legs start at the split dot then too
         // (#1371): left out, the dotted diamond forked in mid-line and
         // each arm's first dot said s is live in the conditional.
-        let split_has_line = branch_history.first()
-            .and_then(|b| b.entry_state.as_ref())
-            .is_none_or(|entry| {
+        let split_has_line = branch_history.iter().enumerate().any(|(i, arm)| {
+            arm.entry_state.as_ref().is_some_and(|entry| {
                 let parent = branch_entry_state(entry);
-                branch_history.iter().enumerate().any(|(i, arm)| {
-                    seg_drawn(rap, &arm_entry_state(&parent, i == 0 && !arm.e_data.is_empty()))
-                })
-            });
+                seg_drawn(rap, &arm_entry_state(&parent, i == 0 && !arm.e_data.is_empty()))
+            })
+        });
         // A conditional on a column whose value was already moved
         // away (a nested `if` in an arm after `match (x, y)` moved
         // x into the temporary tuple): x isn't live in it, and no
@@ -2452,7 +2450,9 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
     use crate::facts::table::Init;
     let layout = &vd.row_layout;
     let (row, event) = &history[i];
-    let (Event::StaticDie { readable, .. } | Event::MutableDie { readable, .. }) = event else { return None };
+    if !matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. }) {
+        return None;
+    }
     let here = event_dot_y(history, i);
     let mut on_dot = history[..i].iter().enumerate().rev()
         .take_while(|(j, (r, _))| r == row && event_dot_y(history, *j) == here)
@@ -2491,27 +2491,21 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
                         None => false,
                     }
             });
-        if let Some(cell) = before_end.and_then(cell_at)
-        {
+        if let Some(cell) = before_end.and_then(cell_at) {
             let holds_value = !cell.reference_type?.referent_needs_drop;
             if usable(cell) && ids.is_none_or(|ids| cell.holds.is_empty() || ids.iter().any(|id| cell.holds.contains(id))) {
                 return Some((i, ReferenceAccess { at_receipt: false, holds_value }));
             }
-            // Keep a proved receipt clause with the acquisition. Its
-            // permissions describe the value the store just installed.
-            let id = acquired.get_id();
-            let usable_at_receipt = if let Some(&point) = layout.direct_receipts.get(&id) {
-                // A successful store into the direct reference local
-                // gives it a usable reference at the store itself.
-                cell_at(point).is_none_or(usable)
-            } else {
-                layout.segment_points.get(&id).copied().and_then(cell_at).is_some_and(usable)
-            };
-            return usable_at_receipt.then_some((receipt, ReferenceAccess { at_receipt: true, holds_value }));
         }
+        // The store and release can share a dot. A store snapshot can
+        // still establish the new reference's access at the acquisition.
+        let id = acquired.get_id();
+        let point = *layout.direct_receipts.get(&id).or_else(|| layout.segment_points.get(&id))?;
+        let cell = cell_at(point).filter(|cell| usable(cell))?;
+        let holds_value = !cell.reference_type?.referent_needs_drop;
+        return Some((receipt, ReferenceAccess { at_receipt: true, holds_value }));
     }
-    // Some projected marks still lack a matching compiler boundary.
-    readable.then_some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_copy() }))
+    None
 }
 
 /// Introduce the closure capture first, then explain that the previous
@@ -3851,16 +3845,7 @@ pub(crate) fn break_join_dot(
     if let Some(carrying) = vd.owner_break_join_arms(rap, *id, branch_history, *on_exhaustion) {
         return (carrying.len() == branch_history.len()).then_some((false, carrying));
     }
-    let breaks = || branch_history.iter().enumerate().filter_map(|(i, arm)| {
-        if !breaks_out_only(&arm.exits) { return None; }
-        Some((i, &arm.states.last()?.2))
-    });
-    let states: Vec<_> = breaks().map(|(_, state)| state.clone()).collect();
-    let (state, exhausted) = state_after_loop_exits(&states, *on_exhaustion, branch_history);
-    if !seg_drawn(rap, &state) { return None; }
-    let carrying = breaks().filter(|(_, state)| seg_drawn(rap, &convert_back(state)))
-        .map(|(i, _)| i).collect();
-    Some((exhausted, carrying))
+    None
 }
 
 /// A whole owner can run through a join connector if its own normal MIR
@@ -12996,7 +12981,7 @@ fn reference_segment(
     let name = rap.name();
     let muted = matches!(layout, State::FullPrivilege { s: LineState::Gray | LineState::Uninit }
         | State::PartialPrivilege { s: LineState::Gray }
-        | State::ResourceMoved { .. } | State::OutOfScope | State::Invalid);
+        | State::ResourceMoved { .. } | State::OutOfScope);
     let facts = vd.fn_source_lines.get(rap.hash()).zip(cell)
         .filter(|(_, cell)| rap.ref_local().is_none_or(|local| cell.local == Some(local)));
     let kind = facts.and_then(|(_, cell)| cell.reference_type);

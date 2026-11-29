@@ -199,6 +199,8 @@ struct RowCells {
     /// The row's events by column, each with the arm it happens in.
     why: BTreeMap<String, Vec<(Option<usize>, Why)>>,
     arms: Vec<(ArmInfo, Cells)>,
+    synthetic: SyntheticCells,
+    synthetic_arms: Vec<SyntheticCells>,
 }
 
 /// Only expose a property of a drawn arm when all its MIR exits agree.
@@ -243,6 +245,7 @@ struct BodyTable {
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
     call_returns: BTreeSet<rustc_middle::mir::Location>,
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
+    synthetic_branch_entries: FxIndexMap<rustc_hir::HirId, SyntheticCells>,
     arm_boundaries: FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaryCells>>,
     loop_breaks: FxIndexMap<rustc_hir::HirId, Vec<LoopBreakCells>>,
     /// Column names, in the facts' order.
@@ -271,6 +274,8 @@ struct ArmBoundaryCells {
     entry: Option<Cells>,
     join: Option<Cells>,
     join_runs: bool,
+    synthetic_entry: Option<SyntheticCells>,
+    synthetic_join: Option<SyntheticCells>,
 }
 
 #[derive(Debug)]
@@ -543,6 +548,42 @@ impl StateTable {
         point: SegmentPoint,
     ) -> Option<&SyntheticCell> {
         self.bodies.get(&function.body)?.synthetic_points.get(&point)?.get(place)
+    }
+
+    pub(crate) fn synthetic_row_cell(&self, function: FunctionStart, place: &TransientPlace,
+        row: usize, arm: Option<SourceArm>,
+    ) -> Option<&SyntheticCell> {
+        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
+        if let Some(arm) = arm {
+            if row.indices(arm).next().is_some() {
+                return agreed(row.indices(arm).map(|i| row.synthetic_arms[i].get(place)))?;
+            }
+            if !row.arm_paths.is_empty() && row.arm_paths.iter().all(|path| path.contains(&arm)) {
+                return row.synthetic.get(place);
+            }
+            return None;
+        }
+        row.synthetic.get(place)
+    }
+
+    pub(crate) fn synthetic_branch_entry(&self, function: FunctionStart, place: &TransientPlace,
+        arm: SourceArm,
+    ) -> Option<&SyntheticCell> {
+        self.bodies.get(&function.body)?.synthetic_branch_entries.get(&arm.branch)?.get(place)
+    }
+
+    pub(crate) fn synthetic_arm_boundary(&self, function: FunctionStart, place: &TransientPlace,
+        arm: SourceArm, joining: bool,
+    ) -> Option<&SyntheticCell> {
+        let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
+        let cells = if joining { &bounds.synthetic_join } else { &bounds.synthetic_entry };
+        cells.as_ref()?.get(place)
+    }
+
+    pub(crate) fn synthetic_join_cell(&self, function: FunctionStart, place: &TransientPlace,
+        arm: SourceArm,
+    ) -> Option<&SyntheticCell> {
+        self.bodies.get(&function.body)?.synthetic_joins.get(&arm.branch)?.joined.get(place)
     }
 
     /// The checked state and runtime remainder for each executable input
@@ -1230,6 +1271,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), continues_to: r.continues_to, arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), single_incoming_row: r.single_incoming_row, cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), runtime_entry: r.runtime_entry, completed_bindings: r.completed_bindings.iter().flat_map(cells_of).collect(), block_end: r.block_end, completed_let: r.completed_let, jumps: r.jumps, ..Default::default() };
         rc.before_scope_end = r.before_scope_end.iter().filter_map(|(column, state)|
             Some((column.clone(), cells_of(state).remove(column)?))).collect();
+        rc.synthetic = r.after.synthetic.clone();
         for a in &r.arms {
             let exit = b.switches.binary_search_by_key(&a.edge, |e| e.edge).ok().map(|i| &b.switches[i]);
             let branch = exit.and_then(|e| e.branch);
@@ -1237,6 +1279,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             let info = ArmInfo { edge: a.edge, branch, source, runs: a.runs, runs_at_runtime: a.runs_at_runtime,
                 parent: a.parent, has_exit: a.has_exit, continuing: a.continuing.as_ref().map(cells_of) };
             rc.arms.push((info, cells_of(&a.after)));
+            rc.synthetic_arms.push(a.after.synthetic.clone());
         }
         for ev in &r.facts {
             let arm = ev.arm;
@@ -1283,6 +1326,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let parents = b.columns.iter().filter_map(|c| Some((c.name.clone(), c.parent.clone()?))).collect();
     let branch_entries = b.branch_entries.iter().map(|(&branch, state)| (branch, cells_of(state))).collect();
+    let synthetic_branch_entries = b.branch_entries.iter().map(|(&branch, state)|
+        (branch, state.synthetic.clone())).collect();
     let arm_boundaries = b.arm_boundaries.iter().map(|(&branch, arms)| {
         (branch, arms.iter().map(|(&index, bounds)| (index, ArmBoundaryCells {
             entry_row: bounds.entry_row,
@@ -1290,6 +1335,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             entry: bounds.entry.as_ref().map(cells_of),
             join: bounds.join.as_ref().map(cells_of),
             join_runs: bounds.join_runs,
+            synthetic_entry: bounds.entry.as_ref().map(|state| state.synthetic.clone()),
+            synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
         })).collect())
     }).collect();
     let loop_breaks = b.loops.iter().map(|(&target, state)| {
@@ -1347,7 +1394,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }).collect();
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
         synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
-        drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, loop_breaks, first_line: b.first_line,
+        drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loop_breaks, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places,
         array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone() }
