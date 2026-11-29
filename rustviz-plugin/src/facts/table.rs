@@ -56,7 +56,7 @@ pub enum Why {
     /// Moved out, to a variable, `f()`, `<return>`.
     Moved { to: String },
     /// A field of it (any depth) moved out (`let x = p.a;` for `p`).
-    FieldMoved { field: String, to: String },
+    FieldMoved { field: String, to: String, local: Option<Local> },
     /// A loan restricting the column went out of scope on the CFG edge to
     /// `to_line` (at source column `to_col`): "no further use", "holder
     /// overwritten", "<x> out of scope", "<x> dropped".
@@ -237,7 +237,7 @@ struct BodyTable {
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<String>>,
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
     column_drop_glue: BTreeMap<String, BTreeMap<Local, bool>>,
-    boxes: BTreeSet<String>,
+    box_types: BTreeMap<String, BTreeMap<Local, bool>>,
     uniform_option_refs: BTreeMap<String, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
     loans: BTreeMap<usize, LoanInfo>,
@@ -968,8 +968,14 @@ impl StateTable {
         }
     }
 
-    pub fn is_box(&self, function: FunctionStart, column: &str) -> bool {
-        self.bodies.get(&function.body).is_some_and(|b| b.boxes.contains(column))
+    pub fn is_box(&self, function: FunctionStart, column: &str, local: Option<Local>) -> bool {
+        let Some(types) = self.bodies.get(&function.body).and_then(|b| b.box_types.get(column)) else {
+            return false;
+        };
+        match local {
+            Some(local) => types.get(&local) == Some(&true),
+            None => types.values().all(|&boxed| boxed),
+        }
     }
 
     pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
@@ -1140,7 +1146,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                     if let Some(local) = ev.place_local { moved_places.entry(local).or_default().insert(path.clone()); }
                     add(path, Why::Moved { to: to.clone() });
                     for c in containing(path) {
-                        add(&c, Why::FieldMoved { field: path.clone(), to: to.clone() });
+                        add(&c, Why::FieldMoved { field: path.clone(), to: to.clone(), local: ev.place_local });
                     }
                 }
                 Fact::Init { path, reassign, maybe_had, from } => add(path, Why::Assigned { reassign: *reassign, maybe_had: *maybe_had, none: from == "Option::None" }),
@@ -1165,10 +1171,11 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let array_lengths = b.columns.iter().filter_map(|c| Some(((c.local, c.name.clone()), c.array_len?))).collect();
     let mut column_drop_glue = BTreeMap::<_, BTreeMap<_, _>>::new();
+    let mut box_types: BTreeMap<String, BTreeMap<Local, bool>> = BTreeMap::new();
     for c in &b.columns {
         column_drop_glue.entry(c.name.clone()).or_default().insert(c.local, c.needs_drop);
+        box_types.entry(c.name.clone()).or_default().insert(c.local, c.is_box);
     }
-    let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.name.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
     let hidden_fields = b.columns.iter().filter(|c| c.hidden_fields).map(|c| c.name.clone()).collect();
     let mut successor_counts = BTreeMap::new();
@@ -1199,7 +1206,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let call_returns = b.call_relationships.calls.iter().filter(|call| call.can_return).map(|call| call.location).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
-    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
+    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, call_returns, closure_captures: b.closure_captures.clone(), drop_holders: b.drop_holders.clone(), branch_entries, arm_boundaries, first_line: b.first_line, last_line: b.last_line, function_body_start: b.function_body_start, rows, columns, parents, moved_places, array_lengths, column_drop_glue, box_types, uniform_option_refs: b.uniform_option_refs.clone(), loans, hidden_fields, dead_lines: b.dead_lines.clone() }
 }
 
 fn body_joins(b: &BodyFacts) -> BodyJoins {
@@ -1507,7 +1514,7 @@ mod tests {
     fn a_field_move_explains_the_struct() {
         let c = table().cell(start(1), "p", 6, 0).unwrap();
         assert_eq!(c.init, Init::Partly);
-        assert_eq!(c.why, vec![Why::FieldMoved { field: "p.a".into(), to: "x".into() }]);
+        assert_eq!(c.why, vec![Why::FieldMoved { field: "p.a".into(), to: "x".into(), local: None }]);
     }
 
     #[test]

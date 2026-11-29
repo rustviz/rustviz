@@ -1,5 +1,5 @@
 extern crate handlebars;
-use crate::facts::table::{FunctionStart, Init, JoinCell};
+use crate::facts::table::{FunctionStart, Init, JoinCell, Why};
 use crate::facts::call_wording::ReferenceArgument;
 use crate::facts::SharedReferenceJoin;
 use crate::svg_generator::data::{state_after_loop_exits, AltRuntime};
@@ -43,6 +43,8 @@ struct PendingDot {
     event: bool,
     /// A function-call icon (`f`) is drawn here.
     call: bool,
+    /// Keep the call glyph beside the event mark when an arrow arrives here.
+    incoming_arrow: bool,
     never_initialized: bool,
     /// The column's name, the row the dot is on and the events drawn on
     /// it, for its `data-rv-*` attributes (`rv_attrs`).
@@ -122,6 +124,14 @@ struct ColumnMarks {
 }
 
 impl DotLayer {
+    fn note_incoming_arrow(&mut self, hash: u64, x: i64, y: i64) {
+        if !self.lanes.recording && !self.lanes.probing {
+            if let Some(&i) = self.at.get(&(hash, x, y)) {
+                self.dots[i].incoming_arrow = true;
+            }
+        }
+    }
+
     fn branch_stretches(&self) -> impl Iterator<Item = Piece> + '_ {
         self.legs.iter().chain(&self.branch_cols).copied()
     }
@@ -145,7 +155,7 @@ impl DotLayer {
             dots.push(PendingDot {
                 hash, x, y, owner_key, is_member,
                 lines: Vec::new(), staged_drop_lines: Vec::new(), replacement_drop_lines: Vec::new(),
-                drop: false, event: false, call: false, never_initialized: false,
+                drop: false, event: false, call: false, incoming_arrow: false, never_initialized: false,
                 var: column.name.clone(), row, events: Vec::new(), operation_ids: Vec::new(), projected_access: false, notes: Vec::new(),
             });
             dots.len() - 1
@@ -457,15 +467,13 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
         let data = EventDotData { hash: dot.hash, dot_x: cx, dot_y: cy, title };
         return registry.render("dot_template", &WithRv { data: &data, rv }).unwrap();
     }
-    // An event dot with a call icon on it: one hover target for both.
-    // The `f` glyph covers the dot, so a drop on this dot can't use the
-    // usual white triangle inside it (it would be hidden). Draw the drop
-    // mark just below the dot instead, in the column's colour: a
-    // downward triangle where the column ends.
+    // The event and call share one hover target. Leave the centre clear
+    // for the incoming arrow's dot and for the drop notch.
+    let icon_y = if dot.incoming_arrow || dot.drop { cy - 14 } else { cy };
     let triangle = if dot.drop {
         format!(
-            "            <polygon class=\"drop-mark\" data-hash=\"{}\" points=\"{},{} {},{} {},{}\"/>\n",
-            dot.hash, cx - 4, cy + 12, cx + 4, cy + 12, cx, cy + 17,
+            "            <polygon points=\"{},{} {},{} {},{}\" style=\"fill: var(--rv-drop-notch); stroke: none; pointer-events: none;\"/>\n",
+            cx - 3, cy - 1, cx + 3, cy - 1, cx, cy + 3,
         )
     } else {
         String::new()
@@ -474,7 +482,7 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
         "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
          \x20           <circle cx=\"{cx}\" cy=\"{cy}\" r=\"5\" data-hash=\"{hash}\"/>\n\
          {triangle}\
-         \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{cy}\"/>\n\
+         \x20           <use xlink:href=\"#functionDot\" data-hash=\"{hash}\" x=\"{cx}\" y=\"{icon_y}\"/>\n\
          \x20       </g>\n",
         title = title, cx = cx, cy = cy, hash = dot.hash, triangle = triangle, rv = rv,
     )
@@ -572,6 +580,8 @@ struct ArrowData {
     names: (String, String),
     #[serde(skip)]
     columns: (Option<u64>, Option<u64>),
+    #[serde(skip)]
+    column_hops: bool,
     /// An arrow from a column to itself (a literal's or static's borrow
     /// ending, drawn beside the column) drawn on the dot's right instead
     /// of its left (`ArrowLanes::self_right`).
@@ -707,7 +717,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     // their positions.
     let mut dots = render_dots_string(visualization_data, &resource_owners_layout); // dot events
     let mut marks = ColumnMarks::default();
-    render_timelines(&mut output, visualization_data, &resource_owners_layout, &registry, &dots, &mut marks); // vertical bars
+    render_timelines(&mut output, visualization_data, &resource_owners_layout, &registry, &mut dots, &mut marks); // vertical bars
     render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry); // headers
     dots.bars = marks.bars;
     dots.legs = marks.legs;
@@ -717,8 +727,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     render_arrows_string_external_events_version(&mut output, visualization_data, &resource_owners_layout, &mut dots, &registry); // arrows
     let width = render_argument_results(&mut output, visualization_data, &mut dots, &registry, width);
     // A join or scope-end mark can sit below the last code baseline.
-    // Include the whole glyph, including the drop marker on call dots.
-    let dot_bottom = dots.dots.iter().map(|d| d.y + if d.call && d.drop { 17 } else { 5 }).max().unwrap_or(0);
+    let dot_bottom = dots.dots.iter().map(|d| d.y + 5).max().unwrap_or(0);
     let segment_bottom = dots.legs.iter().chain(&dots.cols).chain(&dots.brackets)
         .map(|&(a, b)| a.1.max(b.1) + BRANCH_HALF_W)
         .chain(dots.bars.iter().map(|&(_, y)| y + STOP_BAR_HOVER_HALF_H))
@@ -2368,8 +2377,11 @@ fn scope_end_message(
             // fields still holding a value are dropped,
             // and those moved on some paths only maybe
             // (#395).
-            let title = hover_messages::event_dot_partial_scope_drop(&name, split, false, is_box);
-            return (title, split.drops_resource);
+            let emptied_box = !split.incomplete && !split.moved.is_empty()
+                && split.dropped.is_empty() && split.conditional.is_empty()
+                && end.is_some_and(|e| e.effect.runs() && e.box_contents_need_drop.is_some());
+            let title = hover_messages::event_dot_partial_scope_drop(&name, split, false, is_box || emptied_box);
+            return (title, split.drops_resource || emptied_box);
         } else if effect == Some(ScopeDrop::Remaining) {
             return (event.print_message_with_name(&mut name)
                 + ". Any remaining initialized parts that need dropping are dropped.", true);
@@ -2591,7 +2603,15 @@ fn render_dot(
                 _ => before_breaks = Some((*line_number, held)),
             }
         }
-        let event_y = event_dot_y(history, i);
+        let call_release = visualization_data.row_layout.call_release_rows.get(&event.get_id());
+        let release_row = if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
+            call_release.and_then(|release| {
+                visualization_data.row_lines.iter().position(|line| *line == Some(release.source))
+            })
+        } else {
+            None
+        };
+        let event_y = release_row.map(get_y_axis_pos).unwrap_or_else(|| event_dot_y(history, i));
         held = holds_value_after(held, event);
         moved_out = match event {
             e if e.is_box_payload_move() => moved_out && !held,
@@ -3499,6 +3519,12 @@ fn render_dot(
                 _ => {},
             }
         }
+        if let Event::MutableLend { is, to, .. } = event {
+            if call_release.is_some_and(|release| release.reserved) {
+                data.title = hover_messages::state_reserved(&is.name(), Some(&to.name()));
+                data.title.push_str(". When the call starts, it gets exclusive access through the mutable reference");
+            }
+        }
         let mut event_kind = rv_attrs::event_name(event);
         if matches!(event, Event::StaticLend { .. } | Event::MutableLend { .. }
             | Event::StaticBorrow { .. } | Event::MutableBorrow { .. }) {
@@ -3566,7 +3592,8 @@ fn render_dot(
         });
         // push to individual timelines
         let lend_id = match event {
-            Event::StaticLend { id, .. } | Event::MutableLend { id, .. } => Some(*id),
+            Event::StaticLend { id, .. } | Event::MutableLend { id, .. }
+            | Event::StaticDie { id, .. } => Some(*id),
             _ => None,
         };
         let borrower_title = visualization_data.row_layout.shadowed_borrow_lenders.get(&event.get_id()).and_then(|lender| {
@@ -3628,7 +3655,7 @@ fn render_dot(
             if matches!(is, ResourceTy::Deref(..) | ResourceTy::DerefField(..) | ResourceTy::Index(..))) {
             dots.entry(data.hash, data.dot_x, data.dot_y, *line_number, timeline_data).projected_access = true;
         }
-        append_dot(data, timeline_data, dots, lend_id, event_kind, *line_number);
+        append_dot(data, timeline_data, dots, lend_id, event_kind, release_row.unwrap_or(*line_number));
         if let Some((tip, true)) = access_tip {
             let tip = qualify(tip);
             let dot = dots.entry(*hash, timeline_data.x_val, event_y, *line_number, timeline_data);
@@ -5947,7 +5974,10 @@ const CALL_ICON_CLEARANCE: f64 = 3.0;
 fn head_lands_on_call_icon(target: &(f64, f64), dots: &DotLayer) -> bool {
     target.0.fract() == 0.0
         && target.1.fract() == 0.0
-        && dots.call_spots.contains(&(target.0 as i64, target.1 as i64))
+        && {
+            let point = (target.0 as i64, target.1 as i64);
+            dots.call_spots.contains(&point) && !dots.positions.contains(&point)
+        }
 }
 
 /// How far an arrow's tail starts from the centre of its source dot:
@@ -5995,6 +6025,7 @@ fn render_hopping_arrow(
     legs: &[Piece],
     turn: Option<i64>,
     branch_hops: bool,
+    column_hops: bool,
 ) -> Option<(String, Vec<Piece>, Vec<(f64, f64)>, Vec<Hop>)> {
     let (lo_x, hi_x) = if x1 < x2 { (x1, x2) } else { (x2, x1) };
     let dot_positions = &dots.positions;
@@ -6010,24 +6041,14 @@ fn render_hopping_arrow(
             if *dy == y && *dx > lo_x && *dx < hi_x { Some(*dx) } else { None }
         })
         .collect();
-    if branch_hops {
+    if branch_hops || column_hops {
         let y = y as f64;
         let direction = (x1 - x2).signum() as f64;
         let tail = x2 as f64 + TAIL_CLEARANCE * direction;
         let base = x1 as f64 - head_offset * direction;
         let shaft = ((tail, y), (base, y));
-        let crossings: BTreeSet<_> = dots.branch_stretches()
-            .filter_map(|leg| horizontal_crossing_x(shaft, leg))
-            .map(|x| x.round() as i64).collect();
-        for x in crossings {
-            // A hop needs its full diameter. Where crossings are close,
-            // keep the arc already protecting the event dot or leg.
-            let room = HOP_RADIUS as i64;
-            if direction * (x as f64 - tail) > HOP_RADIUS && direction * (base - x as f64) > HOP_RADIUS
-                && overlap_xs.range(x - 2 * room..=x + 2 * room).next().is_none() {
-                overlap_xs.insert(x);
-            }
-        }
+        add_crossing_hops(&mut overlap_xs, shaft, dots.legs.iter().chain(
+            if column_hops { &dots.cols } else { &dots.branch_cols }).copied());
     }
     if overlap_xs.is_empty() { return None; }
 
@@ -7786,6 +7807,26 @@ fn render_generic_arrow(
     if let Some(checked) = unreachable {
         title = unreachable_title(checked, &title);
     }
+    if let ExternalEvent::StaticDie { static_lender: Some(StaticLender::Literal { noun }), .. } = external_event {
+        if from.is_same_underlying(to) {
+            let timeline = fetch_timeline(from.hash(), visualization_data, resource_owners_layout, id);
+            let y = column_event_y(visualization_data, from.hash(), id, *line_number);
+            if let Some((_, end)) = dots.at.get(&(*from.hash(), timeline.x_val, y))
+                .and_then(|&i| dots.dots[i].lines.iter_mut().find(|(event, _)| *event == Some(id)))
+            {
+                // The literal has no column. Put its lifetime on the same
+                // bullet as this reference's own end, in event order.
+                if !dots.lanes.recording && !dots.lanes.probing {
+                    if *end == hover_messages::event_dot_static_return(&from.name()) || end.is_empty() {
+                        *end = title;
+                    } else {
+                        end.push_str(&format!(". This reference points to a {noun}, which lives for the whole program"));
+                    }
+                }
+                return;
+            }
+        }
+    }
 
     // order of points is to -> from
     let mut data = ArrowData {
@@ -7799,6 +7840,8 @@ fn render_generic_arrow(
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
         columns: (from.extract_rap().map(|r| *r.hash()), to.extract_rap().map(|r| *r.hash())),
         self_right: dots.lanes.self_right.contains(&(external_event.get_id(), *line_number)),
+        column_hops: matches!(external_event, ExternalEvent::Move { .. } | ExternalEvent::Copy { .. })
+            && [from, to].into_iter().all(|ty| ty.extract_rap().is_some_and(|rap| !rap.is_fn())),
     };
 
     let arrow_length = 20;
@@ -7836,6 +7879,7 @@ fn render_generic_arrow(
             // a hand-tuned partial fix for the same problem.
             let x1 = to_timeline.x_val;
             let y1 = column_event_y(visualization_data, to_variable.hash(), external_event.get_id(), *line_number);
+            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
             let y2 = y1;
             // The arrow is mostly its head; when the dot also
             // carries a call icon the head stops farther out (see
@@ -8049,7 +8093,9 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         }
         let timeline = fetch_timeline(param.hash(), visualization_data, resource_owners_layout, *id);
         let cx = timeline.x_val as f64;
-        let cy = column_event_y(visualization_data, param.hash(), *id, *line_number) as f64;
+        let y = column_event_y(visualization_data, param.hash(), *id, *line_number);
+        dots.note_incoming_arrow(*param.hash(), timeline.x_val, y);
+        let cy = y as f64;
 
         // L sized so the visible horizontal span equals
         // `target_visible` from the bend out to the arrow
@@ -8172,18 +8218,21 @@ fn render_argument_results(
             format!("The {} is passed to {destination}", value.trim_start_matches("the "))
         };
         let kind = rv_attrs::external_event_name(event);
-        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
-        let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
-        let head = format!("{},{} {},{y} {},{}", x + 38, y - 5, x + 48, x + 38, y + 5);
+        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row);
+        // These two marks belong to one transfer. Calls to the same
+        // function on the same row still get distinct SVG element ids.
+        let logo_rv = |part| rv(rv_attrs::FN).at(x.to_string()).part(part).attrs();
+        let shaft = format!("{} {y} {} {y}", x + 10, x + 48);
+        let head = format!("{},{} {},{y} {},{}", x + 48, y - 5, x + 58, x + 48, y + 5);
         out.arrows.push_str(&format!(
             "<g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{}><polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{shaft}\" style=\"fill: none;\"/><polygon points=\"{head}\" class=\"arrow-head\"/></g>\n",
-            rv(rv_attrs::ARROW),
+            rv(rv_attrs::ARROW).attrs(),
         ));
         let producer = FunctionLogoData {
-            x, y: y + 5, hash: from.hash, title: hover_messages::function_logo_title(from), rv: rv(rv_attrs::FN),
+            x, y: y + 5, hash: from.hash, title: hover_messages::function_logo_title(from), rv: logo_rv("producer"),
         };
         let consumer = FunctionLogoData {
-            x: x + 58, y: y + 5, hash: to.hash, title: hover_messages::function_logo_title(to), rv: rv(rv_attrs::FN),
+            x: x + 58, y: y + 5, hash: to.hash, title: hover_messages::function_logo_title(to), rv: logo_rv("consumer"),
         };
         for logo in [producer, consumer] {
             out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
@@ -8461,6 +8510,9 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
         let x2 = from_timeline.x_val;
         let y1 = column_event_y(visualization_data, to_variable.hash(), external_event.get_id(), *line_number);
         let y2 = column_event_y(visualization_data, from_variable.hash(), external_event.get_id(), *line_number);
+        if (x1, y1) != (x2, y2) {
+            dots.note_incoming_arrow(*to_variable.hash(), x1, y1);
+        }
         // A return whose source is where another return on this
         // row ends (`s` gives back to `r`, `r` to `x`) would be
         // drawn level with it and read as one long arrow
@@ -8590,6 +8642,7 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
                 },
                 dots.lanes.leg_turn.get(&key).copied(),
                 dots.lanes.branch_hops.contains(&key),
+                data.column_hops,
             )).flatten() {
                 dots.lanes.capture(Drawn {
                     key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
@@ -8783,7 +8836,7 @@ fn finish_arrow(mut data: ArrowData, mut head_offset: f64, from: &ResourceTy, ou
             // A track off its dots' row hops the dots on it (#1344), the
             // way an arrow level on its row does (`render_hopping_arrow`).
             let route: Vec<(f64, f64)> = data.coordinates.iter().rev().copied().collect();
-            let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, &dots.positions) };
+            let hops = if dots.lanes.probing && !dots.lanes.probe_hops { None } else { track_hops(&route, dots, data.column_hops) };
             if let Some((d, pieces, arcs, n)) = hops {
                 dots.lanes.capture(Drawn {
                     key: data.key, tip: data.title.clone(), var: data.names.0.clone(), to: data.names.1.clone(),
@@ -8845,8 +8898,9 @@ fn file_arrow(rendered: String, from: &ResourceTy, output: &mut BTreeMap<i64, (T
 /// dot is in the way (a level arrow of one piece is
 /// `render_hopping_arrow`'s). A hop bulges up, or down where a dot
 /// half a row above would be under it.
-fn track_hops(route: &[(f64, f64)], dots: &DotPositions) -> Option<(String, Vec<Piece>, Vec<Hop>, usize)> {
+fn track_hops(route: &[(f64, f64)], layer: &DotLayer, column_hops: bool) -> Option<(String, Vec<Piece>, Vec<Hop>, usize)> {
     const R: f64 = HOP_RADIUS;
+    let dots = &layer.positions;
     if route.len() < 3 {
         return None;
     }
@@ -8855,12 +8909,16 @@ fn track_hops(route: &[(f64, f64)], dots: &DotPositions) -> Option<(String, Vec<
             return Vec::new();
         }
         let (lo, hi) = (p.0.min(q.0), p.0.max(q.0));
-        let mut xs: Vec<i64> = dots.iter().filter(|&&(x, y)| y == p.1 as i64 && x as f64 > lo + R && (x as f64) < hi - R)
+        let mut xs: BTreeSet<i64> = dots.iter().filter(|&&(x, y)| y == p.1 as i64 && x as f64 > lo + R && (x as f64) < hi - R)
             .map(|&(x, _)| x).collect();
-        if q.0 < p.0 {
-            xs.reverse();
+        if column_hops {
+            add_crossing_hops(&mut xs, (p, q), layer.legs.iter().chain(&layer.cols).copied());
         }
-        xs
+        if q.0 < p.0 {
+            xs.into_iter().rev().collect()
+        } else {
+            xs.into_iter().collect()
+        }
     };
     if route.windows(2).all(|w| on((w[0], w[1])).is_empty()) {
         return None;
@@ -8882,7 +8940,7 @@ fn track_hops(route: &[(f64, f64)], dots: &DotPositions) -> Option<(String, Vec<
             pieces.push((at, (near, y)));
             arcs.push(Hop { center: (xf, y), up, right });
             at = (far, y);
-            n += 1;
+            n += usize::from(dots.contains(&(x, y as i64)));
         }
         d.push_str(&format!(" L {} {}", q.0, q.1));
         pieces.push((at, q));
@@ -8927,6 +8985,23 @@ fn horizontal_crossing_x((p, q): Piece, (a, b): Piece) -> Option<f64> {
     let t = (p.1 - a.1) / (b.1 - a.1);
     let x = a.0 + t * (b.0 - a.0);
     ((0.0..=1.0).contains(&t) && p.0.min(q.0) < x && x < p.0.max(q.0)).then_some(x)
+}
+
+/// Add hops where an arrow crosses a column. Keep existing dot hops
+/// when both marks fit under one hop or their arcs would collide.
+fn add_crossing_hops(xs: &mut BTreeSet<i64>, shaft: Piece, columns: impl Iterator<Item = Piece>) {
+    let (p, q) = shaft;
+    let (lo, hi) = (p.0.min(q.0), p.0.max(q.0));
+    let room = HOP_RADIUS as i64;
+    let crossings: BTreeSet<_> = columns.filter_map(|column| horizontal_crossing_x(shaft, column))
+        .map(|x| x.round() as i64).collect();
+    for x in crossings {
+        if (x as f64) > lo + HOP_RADIUS && (x as f64) < hi - HOP_RADIUS
+            && xs.range(x - 2 * room..=x + 2 * room).next().is_none()
+        {
+            xs.insert(x);
+        }
+    }
 }
 
 /// Every arrow event with the row it is drawn on, including those nested
@@ -9251,7 +9326,54 @@ fn untangle(
         drawn
     };
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Heads);
-    repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
+    space_transfer_triangles(visualization_data, resource_owners_layout, dots, registry, drawn);
+}
+
+/// Two transfers into one dot can also share a source with a return to
+/// the other source. Give the inner transfer a full track of separation
+/// from the outer one where that fits without obscuring another mark.
+fn space_transfer_triangles(
+    vd: &VisualizationData,
+    columns: &BTreeMap<u64, TimelineColumnData>,
+    dots: &mut DotLayer,
+    registry: &Handlebars,
+    mut drawn: Vec<Drawn>,
+) {
+    let ends = &dots.lanes.ends;
+    let candidates: Vec<_> = drawn.iter().filter_map(|inner| {
+        let &(target, middle, _) = ends.get(&inner.key)?;
+        if target.1 != middle.1 || target == middle { return None; }
+        let on_track = |arrow: &Drawn, y: i64| arrow.pieces.iter().any(|&(a, b)|
+            a.1 == y as f64 && b.1 == a.1 && dist(a, b) >= 2.0 * HOP_RADIUS);
+        drawn.iter().find_map(|outer| {
+            let &(other_target, outside, _) = ends.get(&outer.key)?;
+            if target != other_target || outside.1 != target.1 || !on_track(outer, target.1)
+                || (outside.0 - middle.0) * (middle.0 - target.0) <= 0
+                || !drawn.iter().any(|back| ends.get(&back.key).is_some_and(|&(t, s, _)| t == outside && s == middle))
+            {
+                return None;
+            }
+            let track = *dots.lanes.lane_y.get(&inner.key)?;
+            ((track - target.1).abs() == LANE_STEP && on_track(inner, track))
+                .then_some((inner.key, track + (track - target.1)))
+        })
+    }).collect();
+    for (key, y) in candidates {
+        let old = dots.lanes.settings();
+        dots.lanes.lane_y.insert(key, y);
+        let next = probe_arrows(vd, columns, dots, registry);
+        if transfer_spacing_is_safe(&drawn, &next, dots) {
+            drawn = next;
+        } else {
+            dots.lanes.set(old);
+        }
+    }
+}
+
+fn transfer_spacing_is_safe(before: &[Drawn], after: &[Drawn], dots: &DotLayer) -> bool {
+    let before = route_obstructions(before, dots, MarkClearance::DotGap, true);
+    route_obstructions(after, dots, MarkClearance::DotGap, true).is_subset(&before)
 }
 
 fn repair_dot_routes(
@@ -9534,6 +9656,27 @@ fn crosses_branches_off_row(arrow: &Drawn, dots: &DotLayer) -> bool {
         })
 }
 
+/// Between-column routes must stay inside the timeline and cross a
+/// fork's diagonal or arm columns on the event row.
+fn gutter_route_hits<'a>(drawing: &'a [Drawn], dots: &'a DotLayer) -> impl Iterator<Item = RouteHit> + 'a {
+    let left = dots.positions.first().map(|p| p.0 as f64).into_iter()
+        .chain(dots.legs.iter().chain(&dots.cols).map(|(p, q)| p.0.min(q.0)))
+        .fold(f64::INFINITY, f64::min);
+    let gutter = drawing.iter().filter_map(move |a| {
+        dots.lanes.ends.get(&a.key)?;
+        // A literal's or static's stand-alone end arrow has no lender column.
+        let stub = dots.lanes.borrow_end_stubs.contains(&a.key)
+            && matches!(a.pieces.as_slice(), [(p, q)] if p.1 == q.1) && a.arcs.is_empty();
+        let limit = left - if stub { 30.75 } else { 8.0 };
+        (a.pieces.iter().copied().chain(a.arcs.iter().map(|arc| arc.ends()))
+            .any(|(p, q)| p.0.min(q.0) < limit) || a.tri.iter().any(|p| p.0 < limit))
+            .then_some(RouteHit::Gutter(a.key))
+    });
+    let off_row = drawing.iter().filter(move |a| crosses_branches_off_row(a, dots))
+        .map(|a| RouteHit::OffRowBranch(a.key));
+    gutter.chain(off_row)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RouteRepair { Legs, Dots, Crossings, Heads, Gutter }
 
@@ -9566,26 +9709,11 @@ fn repair_arrow_routes(
             .filter(|&(_, _, kind)| kind == ArrowMarkHit::Head)
             .flat_map(|(i, j, _)| [drawn[i].key, drawn[j].key]));
     }
-    // Caller and function arrows can end in the gutter. A route between
-    // columns has no endpoint there. Allow a dot radius and half a shaft.
-    let left = dots.positions.first().map(|p| p.0 as f64).into_iter()
-        .chain(dots.legs.iter().chain(&dots.cols).map(|(p, q)| p.0.min(q.0)))
-        .fold(f64::INFINITY, f64::min);
-    let gutter_keys = |d: &[Drawn], lanes: &ArrowLanes| d.iter()
-        .filter_map(|a| {
-            lanes.ends.get(&a.key)?;
-            // A straight stub from a dot back to its own column represents a
-            // single event. Reserve its 18 px shaft offset and 12.75 px head
-            // on the left so it needn't point towards the next column.
-            let stub = lanes.borrow_end_stubs.contains(&a.key)
-                && matches!(a.pieces.as_slice(), [(p, q)] if p.1 == q.1) && a.arcs.is_empty();
-            let limit = left - if stub { 30.75 } else { 8.0 };
-            (a.pieces.iter().copied().chain(a.arcs.iter().map(|arc| arc.ends()))
-                .any(|(p, q)| p.0.min(q.0) < limit) || a.tri.iter().any(|p| p.0 < limit))
-                .then_some(a.key)
-        }).collect::<BTreeSet<_>>();
     if repair == RouteRepair::Gutter {
-        keys.extend(gutter_keys(&drawn, &dots.lanes));
+        keys.extend(gutter_route_hits(&drawn, dots).filter_map(|hit| match hit {
+            RouteHit::Gutter(key) => Some(key),
+            _ => None,
+        }));
     }
     if keys.is_empty() {
         return drawn;
@@ -9605,28 +9733,27 @@ fn repair_arrow_routes(
     let hi_x = dots.positions.iter().map(|&(x, _)| x as f64)
         .chain(drawn.iter().flat_map(|d| d.pieces.iter().flat_map(|&(p, q)| [p.0, q.0])))
         .fold(f64::NEG_INFINITY, f64::max);
-    // A later head repair can adjust a bend or move its neighbor
-    // while keeping the crossings already placed by the dot repair.
-    let arc_crossings = |drawing: &[Drawn]| {
-        drawing.iter().flat_map(|a| {
-            a.arcs.iter().map(move |arc| (a.key, arc.center.0 as i64, arc.center.1 as i64))
-        }).collect::<BTreeSet<_>>()
+    // A head repair may move a transfer's track. Its column crossings
+    // then move with it. Preserve hops placed to clear dots and deliberately
+    // routed branch crossings.
+    let hop_dots = dots.positions.clone();
+    let branch_hops = dots.lanes.branch_hops.clone();
+    let crossings: BTreeSet<_> = if repair == RouteRepair::Heads {
+        drawn.iter().flat_map(|a| a.arcs.iter().filter_map(|arc| {
+            let center = (arc.center.0 as i64, arc.center.1 as i64);
+            (hop_dots.contains(&center) || branch_hops.contains(&a.key)).then_some((a.key, center))
+        })).collect()
+    } else {
+        BTreeSet::new()
     };
-    let crossings = if repair == RouteRepair::Heads { arc_crossings(&drawn) } else { BTreeSet::new() };
     let allowed = |d: &[Drawn], ends: &Ends, loops: &BTreeSet<ArrowKey>| {
         d.iter().flat_map(|d| d.pieces.iter().flat_map(|&(p, q)| [p.0, q.0])).all(|x| x >= 10.0 && x <= hi_x + 45.0)
-            && (crossings.is_empty() || crossings.is_subset(&arc_crossings(d)))
+            && crossings.iter().all(|&(key, center)| d.iter().any(|a| a.key == key
+                && a.arcs.iter().any(|arc| center == (arc.center.0 as i64, arc.center.1 as i64))))
             && d.iter().all(|a| !runs_past_ends(a, ends) || loops.contains(&a.key))
     };
-    let obstructions = |d: &[Drawn], dots: &DotLayer| {
-        let mut hits = route_hits(d, dots, clearance);
-        if repair == RouteRepair::Gutter {
-            hits.extend(gutter_keys(d, &dots.lanes).into_iter().map(RouteHit::Gutter));
-            hits.extend(d.iter().filter(|a| crosses_branches_off_row(a, dots))
-                .map(|a| RouteHit::OffRowBranch(a.key)));
-        }
-        hits
-    };
+    let obstructions = |d: &[Drawn], dots: &DotLayer|
+        route_obstructions(d, dots, clearance, repair == RouteRepair::Gutter);
     let redraw = |dots: &mut DotLayer, settings: LaneSettings| {
         dots.lanes.set(settings);
         let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
@@ -9821,6 +9948,14 @@ fn arc_head_route_hits(drawn: &[Drawn]) -> impl Iterator<Item = RouteHit> + '_ {
 
 /// Each obstruction keeps the identities of the marks that meet. Clearing
 /// one of them cannot pay for introducing another, even of the same kind.
+fn route_obstructions(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance, check_gutter: bool) -> BTreeSet<RouteHit> {
+    let mut hits = route_hits(drawn, dots, clearance);
+    if check_gutter {
+        hits.extend(gutter_route_hits(drawn, dots));
+    }
+    hits
+}
+
 fn route_hits(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) -> BTreeSet<RouteHit> {
     let mark = |i: usize| (drawn[i].key, drawn[i].logo.is_some());
     let mut hits = BTreeSet::new();
@@ -10521,6 +10656,20 @@ fn render_branches(
                 );
                 if let Some(seg) = segs.get_mut(split_segment) {
                     explain_boundary(seg, false);
+                    if visualization_data.row_layout.guard_break_forks.contains(id) {
+                        let entry = visualization_data.fn_source_lines.get(hash).zip(branch.source)
+                            .and_then(|(&function, arm)| visualization_data.state_table.branch_entry_cell(function, rap.name(), arm.branch));
+                        let path = hover_messages::state_arm_split(&arm_label);
+                        if seg.title == path {
+                            if rap.is_copy_owner() && entry.is_some_and(|cell| cell.init == Init::Own && !cell.may) {
+                                seg.title = format!("{}. {path}", hover_messages::state_full_privilege_copyable(rap.name()));
+                            }
+                        } else {
+                            if !seg.title.ends_with('.') { seg.title.push('.'); }
+                            seg.title.push(' ');
+                            seg.title.push_str(&path);
+                        }
+                    }
                 }
                 if is_active && branch.diverges && !branch.e_data.is_empty() && branch.e_data.iter().all(|(_, e)| caller_end(e)) {
                     if let Some(seg) = segs.get_mut(split_segment) {
@@ -11953,7 +12102,7 @@ fn render_timeline(
     visualization_data: &VisualizationData,
     timeline_data: &TimelineColumnData,
     registry: &Handlebars,
-    dots: &DotLayer,
+    dots: &mut DotLayer,
     bars: &mut ColumnMarks,
 ) {
     if rap.is_fn() { return; } // functions have no timelines
@@ -12029,7 +12178,7 @@ fn render_timeline(
                     && history.iter().any(|(l, e)| l == seg_end && matches!(e, Event::OwnerGoOutOfScope { early: None, .. }))
                     && !history.iter().any(|(l, e)| seg_start <= l && l <= seg_end && matches!(e, Event::Branch { .. }));
                 if !connects_drop || !visualization_data.fn_source_lines.get(hash)
-                    .is_some_and(|&function| visualization_data.state_table.is_box(function, rap.name())) {
+                    .is_some_and(|&function| visualization_data.state_table.is_box(function, rap.name(), rap.scope_local())) {
                     continue;
                 }
             }
@@ -12167,9 +12316,44 @@ fn render_timeline(
                 // For `untangle`: a head coming steeply into a dot along
                 // the column hides it (#1488).
                 bars.cols.push(((data.x1, y1 as f64), (data.x2, y2 as f64)));
+                if matches!(rap, ResourceAccessPoint::Struct(_))
+                    && !dots.at.contains_key(&(*hash, timeline_data.x_val, y2))
+                {
+                    let mark = visualization_data.fn_source_lines.get(hash).zip(line(line_end))
+                        .and_then(|(&function, source)| aggregate_move_endpoint(rap, visualization_data, function, source));
+                    if let Some(title) = mark {
+                        dots.add_event(*hash, timeline_data.x_val, y2, timeline_data, title,
+                            false, None, "fields_moved", line_end);
+                    }
+                }
             }
         }
     }
+}
+
+/// A moved child can inherit that state from a move of the whole aggregate.
+fn aggregate_move_endpoint(rap: &ResourceAccessPoint, vd: &VisualizationData,
+                           function: FunctionStart, source: usize) -> Option<String> {
+    let table = &vd.state_table;
+    let cell = table.cell(function, rap.name(), source, source)?;
+    let local = cell.local?;
+    if cell.init != Init::Partly || !cell.why.iter().any(|why| {
+        matches!(why, Why::FieldMoved { local: Some(moved), .. } if *moved == local)
+    }) {
+        return None;
+    }
+    let fields = table.fields_of(function, rap.name());
+    let moved = &cell.parts.as_ref()?.moved;
+    if fields.is_empty() || !table.fields_complete(function, rap.name())
+        || !fields.iter().all(|field| moved.contains(field))
+    {
+        return None;
+    }
+    Some(if table.is_box(function, rap.name(), cell.local) {
+        hover_messages::state_box_contents_moved(rap.name(), false)
+    } else {
+        format!("All of {}'s fields have been moved out", styled_name_html(rap.name()))
+    })
 }
 
 fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, history: &[(usize, Event)]) -> Option<crate::facts::table::Cell> {
@@ -12248,7 +12432,7 @@ fn owner_segment_of(
         return legacy();
     };
     let full = State::FullPrivilege { s: LineState::Full };
-    if matches!(layout, State::ResourceMoved { .. }) && !(cell.init == Init::Partly && table.is_box(fn_line, name)) {
+    if matches!(layout, State::ResourceMoved { .. }) && !(cell.init == Init::Partly && table.is_box(fn_line, name, cell.local)) {
         return None;
     }
     if imaginary.is_none() && cell.init == Init::Partly
@@ -13749,7 +13933,7 @@ fn render_timelines(
     visualization_data: &VisualizationData,
     resource_owners_layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
-    dots: &DotLayer,
+    dots: &mut DotLayer,
     bars: &mut ColumnMarks,
 ){
     let timelines = &visualization_data.timelines;
@@ -14132,7 +14316,7 @@ mod tests {
         assert!(needs_route_repair(std::slice::from_ref(&arrow), &dots));
 
         dots.positions.insert((50, 40));
-        let (_, pieces, arcs, _) = track_hops(&[(0.0, 80.0), (24.0, 40.0), (76.0, 40.0), (100.0, 80.0)], &dots.positions).unwrap();
+        let (_, pieces, arcs, _) = track_hops(&[(0.0, 80.0), (24.0, 40.0), (76.0, 40.0), (100.0, 80.0)], &dots, false).unwrap();
         arrow.pieces = pieces;
         arrow.arcs = arcs;
         let drawing = [arrow];
@@ -14143,14 +14327,14 @@ mod tests {
 
     #[test]
     fn a_repair_cannot_put_a_crossing_arc_through_another_head() {
-        let dots = DotLayer::default();
         let head = Drawn {
             key: (1, 1), tip: "head".into(),
             tri: vec![(55.0, 37.0), (43.0, 40.0), (55.0, 43.0)],
             ..Default::default()
         };
         let route = [(15.0, 52.0), (25.0, 50.0), (75.0, 50.0)];
-        let (_, pieces, arcs, _) = track_hops(&route, &BTreeSet::from([(50, 50)])).unwrap();
+        let dots = DotLayer { positions: BTreeSet::from([(50, 50)]), ..Default::default() };
+        let (_, pieces, arcs, _) = track_hops(&route, &dots, false).unwrap();
         let shaft = Drawn { key: (2, 2), tip: "hop".into(), pieces, ..Default::default() };
         let before = route_hits(&[head.clone(), shaft.clone()], &dots, MarkClearance::DotGap);
         let after = route_hits(&[head, Drawn { arcs, ..shaft }], &dots, MarkClearance::DotGap);
@@ -14177,6 +14361,30 @@ mod tests {
         let after = route_hits(&[shaft_overlap], &dots, MarkClearance::DotGap);
         assert_eq!(before, BTreeSet::from([RouteHit::Column(key, 0)]));
         assert!(!after.is_subset(&before), "the candidate introduces a shaft overlap");
+    }
+
+    #[test]
+    fn transfer_spacing_preserves_the_gutter_and_branch_crossing() {
+        let key = (1, 1);
+        let mut dots = DotLayer {
+            legs: vec![((70.0, 48.0), (90.0, 66.0))],
+            positions: BTreeSet::from([(20, 40), (120, 40)]),
+            ..Default::default()
+        };
+        dots.lanes.ends.insert(key, ((120, 40), (20, 40), 40));
+        let route = |pieces| Drawn { key, pieces, ..Default::default() };
+        let original = route(vec![((26.0, 40.0), (102.0, 40.0))]);
+        let outside = route(vec![((11.0, 25.0), (102.0, 25.0))]);
+        let off_row = route(vec![((26.0, 55.0), (102.0, 55.0))]);
+        for candidate in [outside, off_row] {
+            // Neither candidate touches a mark or shares a shaft with an
+            // arm, so the original spacing check would have accepted it.
+            let before = std::slice::from_ref(&original);
+            let after = std::slice::from_ref(&candidate);
+            assert!(route_hits(after, &dots, MarkClearance::DotGap)
+                .is_subset(&route_hits(before, &dots, MarkClearance::DotGap)));
+            assert!(!transfer_spacing_is_safe(before, after, &dots));
+        }
     }
 
     #[test]

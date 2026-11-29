@@ -1876,6 +1876,9 @@ impl<'tcx> Order<'_, 'tcx> {
             };
             for &i in &indices {
                 let event = &events[i].1;
+                if let Some(source) = self.multiline_call_release(event, row) {
+                    layout.call_release_rows.insert(event.get_id(), source);
+                }
                 if self.stages_mutable_reference(event, row) {
                     layout.staged_mutable_references.insert(event.get_id());
                 }
@@ -2038,6 +2041,50 @@ impl<'tcx> Order<'_, 'tcx> {
         }
         for (id, at) in handoffs { self.order_call_handoff(events, map, layout, id, at); }
     }
+
+    /// A temporary call or capture loan released on a normal call return.
+    /// Match the displayed lend to a single MIR borrow of its local.
+    fn multiline_call_release(&self, event: &E, row: &Row) -> Option<CallRelease> {
+        let (from, mutable) = match event {
+            E::PassByStaticReference { from, stored_in, result_keeps_borrow: false, .. } if stored_in.0.is_none() => (from, false),
+            E::PassByMutableReference { from, stored_in, result_keeps_borrow: false, .. } if stored_in.0.is_none() => (from, true),
+            _ => return None,
+        };
+        let local = from.extract_rap()?.scope_local()?;
+        let point = self.point(event, row, false)?;
+        let mut loans = normal_facts(row).filter_map(|fact| {
+            let Fact::Borrow { loan, kind, .. } = fact.fact else { return None };
+            if matches!(kind, "mut" | "unique") != mutable
+                || (point != fact_point(fact) && self.activations.get(&loan) != Some(&point))
+                || self.borrowed_place(self.loan(loan)?)?.as_local() != Some(local)
+            {
+                return None;
+            }
+            Some(loan)
+        });
+        let loan = loans.next().filter(|_| loans.next().is_none())?;
+        let mut releases = self.facts.rows.iter().flat_map(|r| {
+            normal_facts(r).filter_map(move |fact| {
+                if !matches!(fact.fact, Fact::BorrowEnd { loan: id, .. } if id == loan) {
+                    return None;
+                }
+                Some((r.line, fact.occurrence))
+            })
+        });
+        let (source, end) = releases.next().filter(|_| releases.next().is_none())?;
+        let call = self.body[end.at.block].terminator();
+        let issue = self.body.source_info(self.loan(loan)?.issue?).span;
+        match call.kind {
+            TerminatorKind::Call { target: Some(next), .. }
+                if end.at == self.body.terminator_loc(end.at.block)
+                    && end.successor == Some(next.start_location())
+                    && call.source_info.span.contains(issue) && source > row.line => Some(CallRelease {
+                        source,
+                        reserved: self.activations.contains_key(&loan),
+                    }),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
@@ -2155,7 +2202,13 @@ pub(crate) enum StoredLoan {
     UniqueCapture,
 }
 
-/// Coincident effects on one column can include a dot without an arrow.
+/// The normal return of a call that releases a temporary loan.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallRelease {
+    pub source: usize,
+    pub reserved: bool,
+}
+
 #[derive(Default, Debug)]
 pub struct RowLayout {
     pub(crate) temp_drop_flags: BTreeSet<usize>,
@@ -2279,6 +2332,9 @@ pub struct RowLayout {
     before: BTreeSet<(usize, usize)>,
     field_handoffs: BTreeMap<usize, usize>,
     pub(crate) call_rows: BTreeMap<usize, (usize, usize)>,
+    /// Temporary loans returned by calls spanning multiple source rows.
+    pub(crate) call_release_rows: BTreeMap<usize, CallRelease>,
+    pub(crate) guard_break_forks: BTreeSet<usize>,
     same_dot: BTreeMap<usize, Vec<usize>>,
 }
 
@@ -2391,6 +2447,8 @@ impl RowLayout {
         self.later_field_effects.append(&mut other.later_field_effects);
         self.name_field_ends.append(&mut other.name_field_ends);
         self.call_rows.append(&mut other.call_rows);
+        self.call_release_rows.append(&mut other.call_release_rows);
+        self.guard_break_forks.append(&mut other.guard_break_forks);
         self.field_handoffs.append(&mut other.field_handoffs);
         self.same_dot.append(&mut other.same_dot);
         self.before.append(&mut other.before);
