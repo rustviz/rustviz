@@ -45924,8 +45924,8 @@ fn nested_and_adjacent_fork_end_edges_1884() {
     assert_ne!(decision([31, 32], false), decision([33, 34], true));
 }
 
-/// rustc rejects a second mutable borrow of s after the conditional break
-/// (E0499). The exit edge and fall-through move have distinct end sites.
+/// rustc accepts a write to s on the break path and after drop(m).
+/// It rejects the write on the fall-through before the move (E0499).
 #[test]
 fn conditional_break_does_not_release_fallthrough_1884() {
     let rv = run_with_local_backend("labeled_block_move_in_arm_1531");
@@ -45936,8 +45936,42 @@ fn conditional_break_does_not_release_fallthrough_1884() {
         assert_eq!(e["end_places"][0]["name"], "m");
     }
     let svg = rv.timeline_panel_string();
-    assert!(svg.contains("s@L8:dot:mutable_reacquire"));
-    assert!(!svg.contains("s@L7:dot:mutable_reacquire"));
+    for row in [7, 8, 11] {
+        assert_eq!(rv_elements(&svg, &format!("m>s@L{row}:arrow:mutable_die")).len(), 1,
+            "one release on the break or call-return edge at L{row}");
+    }
+    let (_, _, (break_x, _), _) = &rv_elements(&svg, "s@L7:dot:mutable_reacquire")[0];
+    let (_, _, (fallthrough_x, _), (_, fallthrough_y)) = &rv_elements(&svg, "s@L8:dot:mutable_reacquire")[0];
+    assert_ne!(break_x, fallthrough_x, "the switch exit is on the break leg");
+    assert!(rv_elements(&svg, "s@L7-8:branch_line:revoked_privilege").iter().any(
+        |(_, _, (x, _), (_, y))| x == fallthrough_x && y == fallthrough_y),
+        "the fall-through leg stays borrowed up to the call");
+}
+
+#[test]
+fn prior_receiver_loan_ends_after_push_on_the_nonempty_path_1884() {
+    // Moving s2 just before push fails with E0505. It compiles after
+    // push, and at entry to the arm that never uses vr.
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    for row in [53, 56] {
+        assert_eq!(rv_elements(&svg, &format!("vr>s2@L{row}:arrow:static_die")).len(), 1);
+    }
+    let tip = tooltip_of_id(&svg, "vr@L56:dot:").unwrap();
+    let stored = tip.find("vr holds a resource that immutably borrows s4's resource").unwrap();
+    let ended = tip.find("vr's immutable borrow ends").unwrap();
+    assert!(stored < ended, "{tip}");
+}
+
+#[test]
+fn top_level_labeled_break_and_call_return_have_distinct_ends_1884() {
+    let svg = run_with_local_backend("labeled_block_move_in_arm_1531").timeline_panel_string();
+    for row in [31, 32] {
+        assert_eq!(rv_elements(&svg, &format!("reference>text@L{row}:arrow:mutable_die")).len(), 1,
+            "one release on the break or call-return edge at L{row}");
+    }
+    let (_, _, (break_x, _), _) = &rv_elements(&svg, "text@L31:dot:mutable_reacquire")[0];
+    let (_, _, (fallthrough_x, _), _) = &rv_elements(&svg, "text@L32:dot:mutable_reacquire")[0];
+    assert_ne!(break_x, fallthrough_x, "the switch exit is on the break leg");
 }
 
 #[test]

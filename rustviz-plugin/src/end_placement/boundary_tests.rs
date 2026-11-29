@@ -68,8 +68,11 @@ impl CheckBoundaries {
       let Fact::BorrowEnd { loan, .. } = edge.fact else { unreachable!() };
       assert_eq!(edge.occurrence.at.block.index(), bb);
       assert_eq!(edge.occurrence.successor.unwrap().block.index(), successor);
-      let (_, event, path) = slots.iter().find(|(line, e, _)|
-        *line == row && endpoints(e).0.real_name() == self.holder && endpoints(e).1.real_name() == self.lender).unwrap();
+      let (_, event, path) = slots.iter().find(|(line, e, _)| {
+        let (from, to) = endpoints(e);
+        *line == row && from.real_name() == self.holder && (to.real_name() == self.lender
+          || matches!(to, ResourceTy::Caller) && edge.caller_slot.as_ref().is_some_and(|p| p.name == self.holder))
+      }).unwrap();
       let event_id = event.get_id();
       let key = (loan, edge.occurrence);
       let ends = visitor.drawn_references.ends.get(&event_id).expect("placed release lost its MIR edge");
@@ -124,6 +127,37 @@ fn split_nested_ends_keep_their_own_row_and_successor() {
     path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/match_binding_end_in_nested_arm_1513.rs"),
     body: "binding_else", holder: "x", lender: "t", edges: &[(20, 20, 8, 9), (19, 21, 5, 10)], exit_only: None,
   });
+}
+
+#[test]
+fn prior_receiver_loan_ends_on_each_slice_arm_1884() {
+  // The empty slice goes straight to the join. The nonempty arm stores
+  // another reference in vr before the original loan of s2 can end.
+  check(CheckBoundaries {
+    path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/arm_local_lender_outer_holder_1498.rs"),
+    body: "let_in_slice_arm", holder: "vr", lender: "s2", edges: &[(53, 53, 8, 11), (56, 56, 13, 14)],
+    exit_only: None,
+  });
+}
+
+#[test]
+fn caller_loan_has_a_bypass_and_a_reborrow_return_1884() {
+  check(CheckBoundaries {
+    path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/book/c6_11_enum_method.rs"),
+    body: "Message::call", holder: "self", lender: "*self", edges: &[(9, 9, 2, 4), (10, 10, 8, 9)],
+    exit_only: None,
+  });
+}
+
+#[test]
+fn joined_vec_keeps_both_lenders_on_their_release_edges_1884() {
+  for lender in ["a", "b"] {
+    check(CheckBoundaries {
+      path: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fork_joined_vec_1884.rs"),
+      body: "joined", holder: "v", lender, edges: &[(5, 7, 11, 14), (6, 6, 12, 13)],
+      exit_only: None,
+    });
+  }
 }
 
 #[test]
