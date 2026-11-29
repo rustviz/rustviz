@@ -4351,7 +4351,7 @@ pub fn state_table_partly_moved_hedged(my_name: &String, surely: &[String], mayb
     };
     format!(
         "{0} {3} partially moved: {1}, so {0} can't be used as a whole{2}",
-        styled_name_html(my_name), said, if others_usable { "; its other fields still can" } else { "" },
+        styled_name_html(my_name), said, if others_usable { ". Its other fields are still usable" } else { "" },
         if surely.is_empty() && partly.is_empty() { "may be" } else { "is" }
     )
 }
@@ -4629,8 +4629,8 @@ pub fn event_dot_closure_value_acquire(my_name: &String, from_name: &String, is_
 // `Vec<&T>`, a `Box<dyn Fn() + '_>`): its resource is dropped (#484). A
 // holder with nothing to drop (an `Iter`) never gets this suffix: its
 // scope end claims no drop.
-pub fn event_dot_holder_drop_suffix() -> String {
-    ". Its resource is dropped, but not the data it borrowed.".to_owned()
+pub fn event_dot_holder_drop_suffix(with_temporary: bool) -> String {
+    event_dot_resource_dropped_suffix(", but not the data it borrowed", with_temporary)
 }
 
 // More than one ResourceOwner has access to the underlying resource
@@ -8096,8 +8096,13 @@ pub fn runtime_drop_flag() -> &'static str {
 
 /// A scope end that drops the column's resource; `drop_note` is the
 /// column's own addition (see `ResourceAccessPoint::drop_note`).
-pub fn event_dot_resource_dropped_suffix(drop_note: &str) -> String {
-    format!(". Its resource is dropped{}.", drop_note)
+pub fn event_dot_resource_dropped_suffix(drop_note: &str, with_temporary: bool) -> String {
+    let drop = if with_temporary {
+        "It is dropped with the enclosing temporary"
+    } else {
+        "Its resource is dropped"
+    };
+    format!(". {drop}{drop_note}.")
 }
 
 /// What a closure does with a variable it mentions, as the verb the

@@ -2452,6 +2452,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       _ => None,
     });
     if process_exit.is_some() {
+      let point = self.body_facts.and_then(|facts| {
+        let mut locations = facts.scope_ends.terminal_points.get(&site.source_callsite().with_parent(None))?.iter();
+        let at = *locations.next()?;
+        locations.next().is_none().then_some(crate::facts::schema::SegmentPoint::Before(at))
+      });
       // The callee may abort, loop, or unwind. A terminal dot describes
       // the end of the picture without promising a destructor ran.
       if let Some(body) = self.body_facts {
@@ -2478,6 +2483,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         *self.unique_id += 1;
         self.exit_drops.insert(id);
         let early = Some(EarlyReturns { process_exit: process_exit.clone(), ..EarlyReturns::default() });
+        if let Some(point) = point {
+          self.row_layout.terminal_scope_points.insert(id, point);
+        }
         self.add_external_event(line, ExternalEvent::GoOutOfScope { ro: rap, id, exit_site: Some(site.source_callsite()), early });
       }
       for rap in scoped {
@@ -2639,6 +2647,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // one) ended above was dropped there already.
       if rd.rap.is_temporary() && rd.scope < line {
         continue;
+      }
+      if pictured_by_facts {
+        if let Some(drops) = self.row_layout.parameter_drops.get(rd.rap.hash()) {
+          if drops.get(&site.map(|span| span.source_callsite().with_parent(None)))
+              .is_some_and(|effect| effect.runs()) {
+            out.push((idx, rd.rap.clone()));
+          }
+          continue;
+        }
       }
       // One its drop flag decides about (moved, or given a value, on
       // some paths only) is included too: the exit drops it if it
@@ -3021,6 +3038,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       return;
     }
     let this = EndlessLoop {
+      id: l.hir_id,
       span: l.span,
       first: span_to_line(&l.span, &self.tcx),
       last: span_end_line(&l.span, &self.tcx),
@@ -3203,6 +3221,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut unreached: HashMap<usize, usize> = HashMap::new();
     // Those of an owner after a loop that never repeats: removed.
     let mut removed: HashSet<usize> = HashSet::new();
+    let mut loop_scope_owns = BTreeSet::new();
     let mut mark = |line: usize, ev: &mut ExternalEvent| match ev {
       ExternalEvent::GoOutOfScope { ro, early, id, .. } if !exit_ids.contains(id)
         && !early.as_ref().is_some_and(|e| e.process_exit.is_some()) => {
@@ -3248,6 +3267,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // loop keeps running: its column runs on to the loop's `}`
           // (#1057).
           let moved = moved_in(ro.hash(), lp.first, lp.last);
+          if self.body_facts.and_then(|f| f.loops.get(&lp.id)).and_then(|lp| lp.next_iteration.as_ref())
+            .is_some_and(|state| ro.owner_local().is_some_and(|local| state.locals.get(ro.name()) == Some(&Some(local)))
+              && state.state.get(ro.name()) == Some(&"own")
+              && state.parts.get(ro.name()).is_none_or(|p| p.moved.is_empty() && p.maybe.is_empty())
+              && !state.unnamed_maybe.contains(ro.name())) {
+            loop_scope_owns.insert(*id);
+          }
           *early = Some(EarlyReturns { runs_on: Some(LoopRunsOn { exits: lp.exits, moved }), ..EarlyReturns::default() });
           unreached.insert(*id, lp.last);
         }
@@ -3274,6 +3300,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     };
     walk(self.preprocessed_events.as_mut_slice(), &mut mark);
     walk_map(&mut *self.event_line_map, &mut mark);
+    self.row_layout.loop_scope_owns.extend(loop_scope_owns);
     if !unreached.is_empty() {
       move_ids(&mut self.preprocessed_events, &mut *self.event_line_map, &unreached);
     }
@@ -3706,7 +3733,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   pub fn mark_temp_moves(&mut self, from: usize) {
     use crate::facts::TempValue;
     fn walk(this: &ExprVisitor<'_, '_>, events: &[(usize, ExternalEvent)],
-            roots: &BTreeMap<u64, rustc_middle::mir::Local>, out: &mut BTreeMap<usize, TempMoveDisplay>, flags: &mut BTreeSet<usize>, dead: &mut HashSet<usize>) -> BTreeSet<u64> {
+            roots: &BTreeMap<u64, rustc_middle::mir::Local>, out: &mut BTreeMap<usize, TempMoveDisplay>,
+            flags: &mut BTreeSet<usize>, scopes: &mut BTreeMap<usize, TempValue>, dead: &mut HashSet<usize>) -> BTreeSet<u64> {
       let mut empty = BTreeSet::new();
       for (_, e) in events {
         let drop = match e {
@@ -3718,9 +3746,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if let Some((ro, id, site)) = drop {
           let anchor = site.map(|s| s.source_callsite().with_parent(None));
           let group = if ro.is_member() { ro.get_owner() } else { *ro.hash() };
-          if roots.get(&group).and_then(|&l| this.body_facts?.temporary(l))
-            .and_then(|t| t.root_flags.get(&anchor)) == Some(&true) {
-            flags.insert(id);
+          if let Some(temp) = roots.get(&group).and_then(|&l| this.body_facts?.temporary(l)) {
+            if temp.root_flags.get(&anchor) == Some(&true) {
+              flags.insert(id);
+            }
+            if matches!(e, ExternalEvent::GoOutOfScope { early: None, .. }) {
+              if let Some(values) = temp.root_ends.get(&anchor) {
+                let mut values = values.values();
+                // The lowered let-else may have distinct normal drops of
+                // this same temporary. Use their effect when they agree.
+                if let Some(&value) = values.next().filter(|first| values.all(|value| value == *first)) {
+                  // A whole root drop also drops its owned fields. A
+                  // partial drop needs evidence about the individual field.
+                  if !ro.is_member() || !ro.never_drops() && value == TempValue::Whole {
+                    scopes.insert(id, value);
+                  }
+                }
+              }
+            }
           }
         }
         if let Some((column, effect)) = this.temp_move(e) {
@@ -3730,7 +3773,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if let ExternalEvent::Branch { branches, live_vars, .. } = e {
           let mut common: Option<BTreeSet<u64>> = None;
           for arm in branches {
-            let ended = walk(this, &arm.e_data, roots, out, flags, dead);
+            let ended = walk(this, &arm.e_data, roots, out, flags, scopes, dead);
             if !arm.diverges {
               if let Some(common) = &mut common {
                 common.retain(|k| ended.contains(k));
@@ -3820,13 +3863,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut out = BTreeMap::new();
     let mut dead = HashSet::new();
     let mut flags = BTreeSet::new();
+    let mut scopes = BTreeMap::new();
     // A root drop also controls its pictured fields. The group owner
     // identifies the column, including extended temporary struct fields.
     #[expect(clippy::disallowed_methods, reason = "collected by unique column hash into a BTreeMap")]
     let roots = self.raps.values().filter(|rd| rd.rap.is_temporary())
       .filter_map(|rd| Some((*rd.rap.hash(), rd.rap.owner_local()?))).collect();
-    walk(self, &self.preprocessed_events[from..], &roots, &mut out, &mut flags, &mut dead);
+    walk(self, &self.preprocessed_events[from..], &roots, &mut out, &mut flags, &mut scopes, &mut dead);
     self.row_layout.temp_drop_flags.extend(flags);
+    self.row_layout.temp_scope_ends.extend(scopes);
     self.row_layout.temp_moves.extend(out);
     if !dead.is_empty() {
       let mut tail = self.preprocessed_events.split_off(from);
@@ -4580,6 +4625,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       .filter_map(|(_, e)| e.is_gos_ev().cloned())
       .collect()
   }
+
+  fn mark_parameter_scope_end(&mut self, argument: Local, binding: Option<Local>, column: u64) {
+    let Some(facts) = self.body_facts else { return };
+    if facts.scope_ends.future_arguments.contains(&argument) {
+      self.row_layout.future_parameters.insert(column);
+    } else if let Some(drops) = facts.scope_ends.argument_drops.get(&(argument, binding)) {
+      self.row_layout.parameter_drops.insert(column, drops.clone());
+    }
+  }
 }
 
 impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
@@ -4653,6 +4707,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
         self.mark_owner_type(&col, ty);
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+        self.mark_parameter_scope_end(parameter, None, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();
         self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: Some(ParamRest { fn_name, parts: Vec::new() }) });
         *self.unique_id += 1;
@@ -4735,6 +4790,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
+              self.mark_parameter_scope_end(parameter, binding, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;
               // The borrows are added once every parameter is
@@ -4826,6 +4882,10 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
           }
           self.add_external_event(line_num, ExternalEvent::InitRefParam { param: self.raps.get(&name).unwrap().rap.to_owned(), id: *self.unique_id, own_param, in_pattern: None, rest: rest.take() });
           *self.unique_id += 1;
+          if pat.hir_id == param.pat.hir_id && !ty.is_ref() {
+            let hash = *self.raps.get(&name).unwrap().rap.hash();
+            self.mark_parameter_scope_end(parameter, None, hash);
+          }
           // A by-value struct parameter owns its fields' resources too
           // (and drops them at the end of the body unless moved on).
           self.bind_struct_fields(line_num, &name);
@@ -12652,10 +12712,19 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 
   fn identify_extended_temp(&mut self, name: &str, expr: &Expr<'_>) {
     let local = self.body_facts.and_then(|b| b.expression_temp(expr.hir_id)).map(|t| t.local);
-    match self.raps.get_mut(name).map(|r| &mut r.rap) {
-      Some(ResourceAccessPoint::Owner(o)) => o.local = local,
-      Some(ResourceAccessPoint::Struct(s)) => s.local = local,
-      _ => {}
+    let group = match self.raps.get_mut(name).map(|r| &mut r.rap) {
+      Some(ResourceAccessPoint::Struct(s)) => {
+        s.local = local;
+        Some(s.owner)
+      }
+      Some(ResourceAccessPoint::Owner(o)) => {
+        o.local = local;
+        None
+      }
+      _ => None,
+    };
+    if let Some((group, local)) = group.zip(local) {
+      self.raps.register_struct_local(group, local);
     }
   }
 
