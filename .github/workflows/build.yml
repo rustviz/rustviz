@@ -47,7 +47,9 @@ jobs:
         # only, for speed; the full matrix runs again when rv3 goes to main.
         os: ${{ fromJSON((github.event_name == 'pull_request' && github.base_ref != 'main') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows runners take ~25 min to build and >35 min for the corpus tests (rv3 run 46205208496 was
+    # cancelled at 60 min while tests were still passing), so give that leg more room.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 60 }}
     # Use bash everywhere — Windows runners ship Git Bash under the
     # `bash` shell name, so the same shell snippets work on all three
     # OSes. Default `cmd` on Windows would need separate snippets.
