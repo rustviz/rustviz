@@ -2085,6 +2085,14 @@ impl<'tcx> Order<'_, 'tcx> {
         };
         let mut generations = ends.into_iter().filter(|end| end.fact.drop_route == DropRoute::Normal)
             .filter_map(|end| {
+                let at = end.fact.occurrence;
+                // An end drawn against the original lender can also
+                // describe a reborrow released on the same normal edge.
+                let moved_into_call = self.facts.moved_call_field_ends.get(&at)
+                    .and_then(|fields| fields.get(&slot)).into_iter().flatten()
+                    .filter(move |(loan, _)| end.release && (*loan == end.loan
+                        || self.loan(*loan).is_some_and(|loan| loan.made_through.contains(&end.loan))))
+                    .map(move |&(_, store)| (store, at));
                 let loan = self.loan(end.loan)?;
                 let named = end.fact.wording_end_places.iter().any(matches_slot);
                 let mut stores = loan.holder_stores.iter().filter(|store| {
@@ -2102,9 +2110,10 @@ impl<'tcx> Order<'_, 'tcx> {
                         && self.receipts.get(&slot.local)
                             .is_some_and(|sites| sites.len() == 1 && sites.contains(&store.occurrence.at))
                 });
-                let store = stores.next().filter(|first| stores.all(|other| other.occurrence == first.occurrence))?;
-                Some((store.occurrence, end.fact.occurrence))
-            });
+                let direct = stores.next().filter(|first| stores.all(|other| other.occurrence == first.occurrence))
+                    .map(|store| (store.occurrence, at));
+                Some(direct.into_iter().chain(moved_into_call))
+            }).flatten();
         let (store, end) = generations.next()?;
         generations.all(|other| other == (store, end)).then(|| DirectReferenceEnd {
             local: slot.local,

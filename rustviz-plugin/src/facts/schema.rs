@@ -264,6 +264,10 @@ pub struct BodyFacts {
     /// parent local and display column.
     #[serde(skip)]
     pub(crate) reference_fields: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
+    /// Reference fields moved into a call with their aggregate. Each normal
+    /// release and field identifies the loan and its reaching store.
+    #[serde(skip)]
+    pub(crate) moved_call_field_ends: BTreeMap<Occurrence, BTreeMap<TransientPlace, BTreeSet<(usize, Occurrence)>>>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<String>>,

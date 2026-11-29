@@ -1338,7 +1338,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
 
     /// Named places moved into a call argument. At a join, follow each real
     /// predecessor to the assignment that supplies the argument on that path.
-    fn drop_sources(
+    fn moved_argument_sources(
         &self, call: Location, operand: Place<'tcx>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
     ) -> Vec<(Location, Place<'tcx>)> {
         let mut inputs = Vec::new();
@@ -2613,7 +2613,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             child = parent;
         }
-        for (at, source) in cx.drop_sources(call, source, &runs) {
+        for (at, source) in cx.moved_argument_sources(call, source, &runs) {
             // Fields without their own move path are taken by the same
             // move, including reference fields of Copy type.
             if !move_data.loc_map[at].iter().any(|&m| move_data.move_paths[move_data.moves[m].path].place == source) {
@@ -4347,6 +4347,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut reassign_drop_holders = BTreeMap::<_, BTreeSet<_>>::new();
     let mut reassign_drop_loans = BTreeMap::<_, BTreeSet<_>>::new();
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut moved_call_field_ends = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
+    let mut moved_call_fields = BTreeMap::new();
+    let has_projected_reference = reference_slots.iter().any(|(slot, ..)| !slot.projection.is_empty());
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
@@ -4359,6 +4362,43 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if why == "non-returning call" {
             *holder = if places.is_empty() { "<temp>".into() }
                 else { places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("|") };
+        }
+        let release = ev.occurrence;
+        let call = release.at;
+        let normal_call_args = match &body[call.block].terminator().kind {
+            TerminatorKind::Call { args, target: Some(target), .. }
+                if has_projected_reference && li.runs && ev.drop_route == DropRoute::Normal
+                    && executes_at(call.block) && call == body.terminator_loc(call.block)
+                    && release.successor == Some(target.start_location()) => Some(args),
+            _ => None,
+        };
+        if let Some(args) = normal_call_args {
+            let fields = moved_call_fields.entry(call).or_insert_with(|| {
+                args.iter().flat_map(|arg| {
+                    let Operand::Move(arg) = arg.node else { return None };
+                    let sources = cx.moved_argument_sources(call, arg, &runs);
+                    let &[(at_move, source)] = sources.as_slice() else { return None };
+                    // Straight staging in this block fixes the operand's
+                    // origin without choosing among incoming paths.
+                    if at_move.block != call.block || !move_data.loc_map[at_move].iter().any(|&m|
+                        move_data.move_paths[move_data.moves[m].path].place == source)
+                    {
+                        return None;
+                    }
+                    Some(reference_slots.iter().filter_map(move |(field, _, _)| {
+                        let rest = field.projection.strip_prefix(source.projection.as_slice())?;
+                        (field.local == source.local && !rest.is_empty()).then_some((at_move, *field))
+                    }))
+                }).flatten().collect::<Vec<_>>()
+            });
+            for &(at_move, field) in fields.iter() {
+                let incoming = stores.definitions(at_move, field);
+                if incoming.unknown || incoming.argument || incoming.uninitialized { continue; }
+                let Some(&store) = incoming.sites.first().filter(|_| incoming.sites.len() == 1) else { continue };
+                if direct.reaching(&[store], field).definite_loan() != Some(*loan) { continue; }
+                moved_call_field_ends.entry(release).or_default()
+                    .entry(TransientPlace::new(tcx, field)).or_default().insert((*loan, store));
+            }
         }
         let at = ev.location;
         if let TerminatorKind::Drop { place, target, .. } = body[at.block].terminator().kind {
@@ -8976,6 +9016,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         usable_after_release,
         segment_points,
         window_only_points,
+        moved_call_field_ends,
         reference_fields: {
             let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
             for (slot, name, _) in reference_slots {

@@ -427,6 +427,15 @@ fn straight_display_links_both_reference_fields_across_an_aggregate_move() {
     });
 }
 
+#[test]
+fn straight_display_ends_a_projected_copy_at_the_aggregate_call() {
+    use crate::svg_generator::data::Event;
+
+    with_display_windows("projected_copy_into_call_windows", "copy.r", |windows, history| {
+        check_reference_window(windows, history, |event| matches!(event, Event::Copy { .. }));
+    });
+}
+
 fn check_shared_window(
     windows: &[(usize, usize, crate::svg_generator::data::State)],
     history: &[(usize, crate::svg_generator::data::Event)],
