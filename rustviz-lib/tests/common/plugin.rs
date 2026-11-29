@@ -40,8 +40,30 @@ pub fn installed_path() -> &'static Path {
     })
 }
 
+/// The toolchain's library directory, which `cargo-rv-plugin` (linked against
+/// `librustc_driver`) needs on the loader path. `cargo rv-plugin` gets it from
+/// rustup's proxy; invoking the installed binary by path (#2002) does not, so a
+/// test binary run outside `cargo test` (e.g. by progen) could not start it.
+fn toolchain_lib_dir() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let out = Command::new("rustc").args(["--print", "sysroot"]).output().ok()?;
+        let sysroot = PathBuf::from(String::from_utf8(out.stdout).ok()?.trim());
+        Some(sysroot.join(if cfg!(windows) { "bin" } else { "lib" }))
+    }).as_deref()
+}
+
+fn add_toolchain_libs(cmd: &mut Command) {
+    let Some(dir) = toolchain_lib_dir() else { return };
+    let var = if cfg!(windows) { "PATH" } else if cfg!(target_os = "macos") { "DYLD_FALLBACK_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" };
+    let mut paths = vec![dir.to_path_buf()];
+    if let Some(old) = env::var_os(var) { paths.extend(env::split_paths(&old)); }
+    if let Ok(joined) = env::join_paths(paths) { cmd.env(var, joined); }
+}
+
 pub fn command_at(plugin: &Path) -> Command {
     let mut cmd = Command::new(plugin);
+    add_toolchain_libs(&mut cmd);
     // rustc_plugin expects Cargo's external-subcommand argv.
     cmd.arg("rv-plugin")
         .env_remove("CARGO_TARGET_DIR")
