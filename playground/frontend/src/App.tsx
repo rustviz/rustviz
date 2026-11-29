@@ -518,13 +518,11 @@ const Description: React.FC = () => (
           <a href="/privacy/#your-data">Your data</a> shows your random ID
           and lets you turn recording off.
         </p>
-        {/* MAINTAINER placeholder: replace with the study's wording (name,
-            PI, contact) once the IRB has decided; keep it in sync with
-            public/privacy/index.html. */}
+        {/* Study sentence from the IRB amendment (HUM00191188); keep it in
+            sync with public/privacy/index.html. */}
         <p className="privacy-footer">
-          [Placeholder for the research-study sentence: study name, who runs
-          it (PI) and a contact address. To be written by the maintainer /
-          IRB.]
+          This is part of a University of Michigan research study run by
+          Cyrus Omar (<a href="mailto:comar@umich.edu">comar@umich.edu</a>).
         </p>
       </>
     )}
