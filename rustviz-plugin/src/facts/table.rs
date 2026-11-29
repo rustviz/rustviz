@@ -91,6 +91,7 @@ pub struct Cell {
     pub may: bool,
     /// At least one path can skip or overwrite the active borrow.
     pub may_lend: bool,
+    pub(crate) private_may_lend: BTreeSet<String>,
     /// A part of it with no name (an enum payload) was moved out on some
     /// paths only (`State.unnamed_maybe`).
     pub unnamed_maybe: bool,
@@ -578,6 +579,7 @@ impl StateTable {
             cell.maybe_replaced_references = here.maybe_replaced_references;
             cell.reference_carriers = here.reference_carriers;
             cell.may_lend = here.may_lend;
+            cell.private_may_lend = here.private_may_lend;
             cell.borrowed_from = here.borrowed_from;
             cell.holder_sources = here.holder_sources;
             let same_type = cell.holder_type == here.holder_type;
@@ -1081,6 +1083,7 @@ fn cells_of(st: &State) -> Cells {
                 moved_in_arm: st.moved_in_arm.contains(col),
                 may,
                 may_lend: st.may_lend.contains(col),
+                private_may_lend: st.private_may_lend.get(col).cloned().unwrap_or_default(),
                 unnamed_maybe: st.unnamed_maybe.contains(col),
                 borrowed_from: st.holder_sources.get(col).cloned().unwrap_or_default(),
                 holder_sources: st
@@ -1307,6 +1310,7 @@ mod tests {
                 reference_drop_holders: Default::default(),
                 reference_targets: Default::default(),
                 private_fields: Default::default(),
+                member_fields: Vec::new(),
                 issued_on: None,
                 issuance_path: vec![],
                 loan: 0,

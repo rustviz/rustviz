@@ -3185,7 +3185,7 @@ pub enum Event {
     // field is borrowed with it, and the borrow ends on the row. Added to
     // the field's column by `note_member_borrows` (a column-only
     // note: no state change). `to`: who borrows the struct.
-    LentWithParent { parent: String, to: String, mutable: bool },
+    LentWithParent { parent: String, to: String, mutable: bool, projected: bool },
     // See ExternalEvent::DeadLoanNote. `shown`: the column is drawn
     // borrowed at the write (set while computing its states); a note
     // on a column that isn't is dropped then.
@@ -3677,16 +3677,17 @@ pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
     fn visit(
         history: &[(usize, Event)],
         path: &mut Vec<(usize, usize)>,
-        call: &mut impl FnMut(usize, usize, &ResourceTy, &[(usize, usize)], &[(usize, Event)]),
+        note: &mut impl FnMut(usize, usize, &ResourceTy, &[(usize, usize)]),
     ) {
-        for (i, (row, event)) in history.iter().enumerate() {
+        for (row, event) in history {
             match event {
-                Event::MutableLend { id, to, .. } | Event::StaticLend { id, to, .. } =>
-                    call(*row, *id, to, path, &history[i + 1..]),
+                Event::MutableLend { id, to, .. } | Event::StaticLend { id, to, .. }
+                | Event::MutableReacquire { id, from: to, .. } | Event::StaticReacquire { id, from: to, .. } =>
+                    note(*row, *id, to, path),
                 Event::Branch { id, branch_history, .. } => {
                     for (index, arm) in branch_history.iter().enumerate() {
                         path.push((*id, index));
-                        visit(&arm.e_data, path, call);
+                        visit(&arm.e_data, path, note);
                         path.pop();
                     }
                 }
@@ -3696,15 +3697,15 @@ pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
     }
 
     fn add_note(history: &mut Vec<(usize, Event)>, row: usize, path: &[(usize, usize)], note: Event) {
-        for (index, (id, arm)) in path.iter().enumerate() {
+        if let Some(((id, arm), rest)) = path.split_first() {
             if let Some(Event::Branch { branch_history, .. }) = history.iter_mut()
                 .find_map(|(_, event)| (event.get_id() == *id).then_some(event))
             {
                 if let Some(leg) = branch_history.get_mut(*arm) {
-                    add_note(&mut leg.e_data, row, &path[index + 1..], note);
+                    add_note(&mut leg.e_data, row, rest, note);
                 }
-                return;
             }
+            return;
         }
         // An existing mark on this column speaks for the field. A fork
         // over this range puts its marks on the legs, off this column.
@@ -3717,34 +3718,22 @@ pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
     }
 
     let mut notes = Vec::new();
-    for (hash, timeline) in &vd.timelines {
+    for timeline in vd.timelines.values() {
         let parent = &timeline.resource_access_point;
-        let Some(&function) = vd.fn_source_lines.get(hash) else { continue };
-        visit(&timeline.history, &mut Vec::new(), &mut |row, id, to, path, later| {
+        visit(&timeline.history, &mut Vec::new(), &mut |row, id, to, path| {
             let Some(call) = vd.row_layout.member_borrows.get(&id) else { return };
-            if call.loan.is_some_and(|loan| !later.iter().take_while(|(other, event)| {
-                *other == row && !matches!(event, Event::Branch { .. })
-            }).any(|(_, event)| {
-                matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
-                    && vd.row_layout.member_releases.get(&event.get_id()).is_some_and(|ids| ids.contains(&loan))
-            })) {
-                return;
-            }
-            for (hash, member) in &vd.timelines {
-                let rap = &member.resource_access_point;
-                if matches!(rap, ResourceAccessPoint::Struct(Struct { is_member: true, .. }))
-                    && vd.fn_source_lines.get(hash).is_some_and(|start| start.body == function.body)
-                    && rap.scope_local() == Some(call.local) && call.fields.contains(rap.name())
-                {
-                    notes.push((*hash, row, path.to_vec(), Event::LentWithParent {
-                        parent: parent.name().clone(), to: to.name(), mutable: call.mutable,
-                    }));
-                }
+            for member in &call.fields {
+                notes.push((*member.hash(), row, path.to_vec(), call.depth, Event::LentWithParent {
+                    parent: parent.name().clone(), to: to.name(), mutable: call.mutable, projected: call.projected,
+                }));
             }
         });
     }
-    for (hash, row, path, note) in notes {
-        add_note(&mut vd.timelines.get_mut(&hash).unwrap().history, row, &path, note);
+    notes.sort_by_key(|(_, _, _, depth, _)| std::cmp::Reverse(*depth));
+    for (hash, row, path, _, note) in notes {
+        if let Some(member) = vd.timelines.get_mut(&hash) {
+            add_note(&mut member.history, row, &path, note);
+        }
     }
 }
 
@@ -4143,8 +4132,15 @@ impl Event {
             Event::PassRestDrop { parts } => {
                 hover_messages::event_dot_pass_rest_drop(parts)
             }
-            Event::LentWithParent { parent, to, mutable } => {
-                hover_messages::event_dot_lent_with_parent(my_name, parent, to, *mutable)
+            Event::LentWithParent { parent, to, mutable, projected } => {
+                if *projected {
+                    let kind = if *mutable { "mutable" } else { "shared" };
+                    let holder = hover_messages::styled_name_html(to);
+                    let field = hover_messages::styled_name_html(my_name);
+                    format!("{holder}'s {kind} borrow of {field} ends. This borrow no longer restricts access to {field}.")
+                } else {
+                    hover_messages::event_dot_lent_with_parent(my_name, parent, to, *mutable)
+                }
             }
             Event::TiedParamNote { lifetime, inputs, .. } => {
                 hover_messages::event_dot_tied_param_note(my_name, lifetime, *inputs)

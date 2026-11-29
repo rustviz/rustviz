@@ -9781,6 +9781,10 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
                 line = end.boundary;
             }
             exit_site = end.site;
+            if let Some(combined) = ends.iter().filter(|end| end.site.is_some()).map(|end| end.effect)
+                .reduce(crate::facts::ScopeDrop::merge_paths) {
+                self.row_layout.block_tail_bypass_drops.insert(id, combined);
+            }
             self.row_layout.scope_ends.insert(id, end);
         } else if !self.dead_ends.contains_key(&layout_end) {
             let calls = facts.scope_ends.terminal_calls.get(&local)?;
@@ -9791,22 +9795,38 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             self.row_layout.terminal_calls.insert(id);
         }
     } else if ro.is_temporary() && !ro.is_member() {
-        if let Some((row, unwinds)) = self.extended_temp_terminal(&ro, leg) {
+        if let Some((row, conditional, cleanup)) = self.extended_temp_terminal(&ro, leg) {
             line = row;
             self.row_layout.terminal_calls.insert(id);
-            self.row_layout.terminal_temp_scopes.insert(id, unwinds);
+            self.row_layout.terminal_temp_scopes.insert(id, (conditional, cleanup));
+        } else if let Some(temp) = ro.owner_local().and_then(|local| self.body_facts?.temporary(local)) {
+            // An explicit exit can be the only normal end after a
+            // conditional nonreturning call in a different arm.
+            let facts = self.body_facts?;
+            if temp.extended && facts.scope_ends.terminal_calls.contains_key(&temp.local)
+                && !temp.root_ends.contains_key(&None)
+            {
+                let mut exits = temp.root_ends.keys().flatten().copied()
+                    .filter(|site| leg.is_none_or(|span| span.contains(*site)));
+                let site = exits.next()?;
+                if exits.next().is_some() { return None; }
+                line = self.tcx.sess.source_map().lookup_char_pos(site.lo()).line;
+                exit_site = Some(site);
+            }
         }
     }
     *self.unique_id += 1;
     Some((line, ExternalEvent::GoOutOfScope { ro, id, exit_site, early: None }))
 }
 
-fn extended_temp_terminal(&self, ro: &ResourceAccessPoint, leg: Option<rustc_span::Span>) -> Option<(usize, bool)> {
+fn extended_temp_terminal(&self, ro: &ResourceAccessPoint, leg: Option<rustc_span::Span>) -> Option<(usize, bool, Option<crate::facts::TempValue>)> {
     use crate::facts::{DropRoute, Fact, TempValue};
     let facts = self.body_facts?;
     let local = ro.owner_local()?;
     let temp = facts.temporary(local)?;
-    if !temp.extended || temp.root_ends.contains_key(&None) {
+    if !temp.extended || temp.root_ends.keys().any(|site|
+        site.is_none_or(|site| leg.is_none_or(|span| span.contains(site))))
+    {
         return None;
     }
     let mut calls = facts.scope_ends.terminal_calls.get(&local)?.iter()
@@ -9820,12 +9840,17 @@ fn extended_temp_terminal(&self, ro: &ResourceAccessPoint, leg: Option<rustc_spa
     if points.next().is_some() {
         return None;
     }
-    let unwinds = facts.rows.iter().flat_map(|row| &row.facts).any(|event| {
-        event.drop_route == DropRoute::Unwind && event.occurrence.exit == Some(at)
-            && matches!(&event.fact, Fact::TempDrop { place, remainder, .. }
-                if place.local == local && place.projection.is_empty() && remainder.value == TempValue::Whole)
+    let cleanup = facts.rows.iter().flat_map(|row| &row.facts).find_map(|event| {
+        if event.drop_route != DropRoute::Unwind || event.occurrence.exit != Some(at) { return None; }
+        match &event.fact {
+            Fact::TempDrop { place, remainder, .. }
+                if place.local == local && place.projection.is_empty() && remainder.value != TempValue::Empty =>
+                    Some(remainder.value),
+            _ => None,
+        }
     });
-    Some((row, unwinds))
+    let conditional = facts.scope_ends.maybe_initialized_at_terminal.contains(&(local, at));
+    Some((row, conditional, cleanup))
 }
 
 fn add_scope_end(&mut self, ro: ResourceAccessPoint, layout_end: usize) {

@@ -4341,7 +4341,7 @@ pub fn state_table_partly_moved_hedged(my_name: &String, surely: &[String], mayb
     };
     format!(
         "{0} {3} partially moved: {1}, so {0} can't be used as a whole{2}",
-        styled_name_html(my_name), said, if others_usable { "; its other fields still can" } else { "" },
+        styled_name_html(my_name), said, if others_usable { ". Its other fields are still usable" } else { "" },
         if surely.is_empty() && partly.is_empty() { "may be" } else { "is" }
     )
 }

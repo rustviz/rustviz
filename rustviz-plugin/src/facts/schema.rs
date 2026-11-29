@@ -950,6 +950,9 @@ pub struct LoanInfo {
     /// Private display fields wholly covered by the borrowed MIR place.
     #[serde(skip)]
     pub(crate) private_fields: BTreeSet<String>,
+    /// Displayed descendants of the borrowed MIR place, including private fields.
+    #[serde(skip)]
+    pub(crate) member_fields: Vec<EndPlace>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issued_on: Option<SwitchEdge>,
     /// Switch edges required to reach the MIR issuance, including enclosing
@@ -1303,6 +1306,12 @@ pub struct State {
     /// of the strongest kind restricting the column.
     #[serde(skip)]
     pub may_lend: BTreeSet<String>,
+    /// Private fields with an initialized value at a loan issue.
+    #[serde(skip)]
+    pub(crate) initialized_private_members: BTreeSet<(rustc_middle::mir::Local, String)>,
+    /// Private descendants that can bypass their strongest covering loans.
+    #[serde(skip)]
+    pub(crate) private_may_lend: BTreeMap<String, BTreeSet<String>>,
     /// Columns a part of which, with no name of its own (an enum payload),
     /// was moved out on some paths only (`parts` can't list it).
     #[serde(skip)]
@@ -1423,6 +1432,16 @@ impl ScopeDrop {
         matches!(self, Self::Whole | Self::Conditional | Self::Remaining | Self::ByPath)
     }
 
+    /// Summarize how much drop glue runs across alternative exits.
+    pub(crate) fn merge_paths(self, other: Self) -> Self {
+        match (self, other) {
+            (left, right) if left == right => left,
+            (Self::Whole | Self::Remaining, Self::Whole | Self::Remaining) => Self::Remaining,
+            (left, right) if !left.runs() && !right.runs() => Self::Empty,
+            _ => Self::Conditional,
+        }
+    }
+
     pub(super) fn from_how(how: &str) -> Self {
         match how {
             "drops" => Self::Whole,
@@ -1529,12 +1548,14 @@ impl ScopeEnd {
 pub(crate) struct ScopeEnds {
     /// Arguments moved directly into the future returned by an async wrapper.
     pub(crate) future_arguments: BTreeSet<rustc_middle::mir::Local>,
-    /// Unnamed ABI arguments that drop a wholly initialized value on ordinary exits.
-    pub(crate) whole_argument_drops: BTreeSet<rustc_middle::mir::Local>,
+    /// Drops of an unnamed argument and of its by-reference pattern bindings,
+    /// on the ordinary boundary or at an explicit exit.
+    pub(crate) argument_drops: BTreeMap<(rustc_middle::mir::Local, Option<rustc_middle::mir::Local>), ArgumentDrops>,
     /// Calls with no normal successor, observed while the local's storage is live.
     /// These mark the end of a timeline even when no destructor executes.
     pub(crate) terminal_calls: BTreeMap<rustc_middle::mir::Local, Vec<(rustc_span::Span, usize)>>,
     pub(crate) terminal_points: BTreeMap<rustc_span::Span, BTreeSet<Location>>,
+    pub(crate) maybe_initialized_at_terminal: BTreeSet<(rustc_middle::mir::Local, Location)>,
     pub(crate) boundaries: BTreeMap<rustc_middle::mir::Local, rustc_span::Span>,
     /// Named bindings whose storage never becomes live in executable MIR.
     pub(crate) unreachable: BTreeMap<rustc_middle::mir::Local, bool>,
@@ -1542,6 +1563,8 @@ pub(crate) struct ScopeEnds {
     pub(crate) unreached_boundaries: BTreeSet<rustc_middle::mir::Local>,
     places: BTreeMap<rustc_middle::mir::Local, BTreeMap<String, Vec<ScopeEnd>>>,
 }
+
+pub(crate) type ArgumentDrops = BTreeMap<Option<rustc_span::Span>, ScopeDrop>;
 
 impl ScopeEnds {
     pub(super) fn insert(&mut self, local: rustc_middle::mir::Local, column: &str, end: ScopeEnd) {

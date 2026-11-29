@@ -2647,6 +2647,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       if rd.rap.is_temporary() && rd.scope < line {
         continue;
       }
+      if pictured_by_facts {
+        if let Some(drops) = self.row_layout.parameter_drops.get(rd.rap.hash()) {
+          if drops.get(&site.map(|span| span.source_callsite().with_parent(None)))
+              .is_some_and(|effect| effect.runs()) {
+            out.push((idx, rd.rap.clone()));
+          }
+          continue;
+        }
+      }
       // One its drop flag decides about (moved, or given a value, on
       // some paths only) is included too: the exit drops it if it
       // still holds a value (#1194).
@@ -4616,12 +4625,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       .collect()
   }
 
-  fn mark_parameter_scope_end(&mut self, argument: Local, column: u64) {
+  fn mark_parameter_scope_end(&mut self, argument: Local, binding: Option<Local>, column: u64) {
     let Some(facts) = self.body_facts else { return };
     if facts.scope_ends.future_arguments.contains(&argument) {
       self.row_layout.future_parameters.insert(column);
-    } else if facts.scope_ends.whole_argument_drops.contains(&argument) {
-      self.row_layout.whole_parameter_drops.insert(column);
+    } else if let Some(drops) = facts.scope_ends.argument_drops.get(&(argument, binding)) {
+      self.row_layout.parameter_drops.insert(column, drops.clone());
     }
   }
 }
@@ -4697,7 +4706,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
         self.add_owner(col.clone(), false, false, self.ty_is_plain(ty, owner_id), self.ty_has_interior_mut(ty, owner_id), self.current_scope, !self.inside_branch);
         self.mark_owner_type(&col, ty);
         let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
-        self.mark_parameter_scope_end(parameter, *col_rap.hash());
+        self.mark_parameter_scope_end(parameter, None, *col_rap.hash());
         let fn_name = self.tcx.item_name(owner_id.to_def_id()).to_string();
         self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: None, in_pattern: None, rest: Some(ParamRest { fn_name, parts: Vec::new() }) });
         *self.unique_id += 1;
@@ -4780,7 +4789,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
               // The caller's value arrives in the column, and `s`
               // borrows it, both on the signature's line.
               let col_rap = self.raps.get(&col).unwrap().rap.to_owned();
-              self.mark_parameter_scope_end(parameter, *col_rap.hash());
+              self.mark_parameter_scope_end(parameter, binding, *col_rap.hash());
               self.add_external_event(line_num, ExternalEvent::InitRefParam { param: col_rap, id: *self.unique_id, own_param: own_param.clone(), in_pattern: None, rest: rest.take() });
               *self.unique_id += 1;
               // The borrows are added once every parameter is
@@ -4874,7 +4883,7 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
           *self.unique_id += 1;
           if pat.hir_id == param.pat.hir_id && !ty.is_ref() {
             let hash = *self.raps.get(&name).unwrap().rap.hash();
-            self.mark_parameter_scope_end(parameter, hash);
+            self.mark_parameter_scope_end(parameter, None, hash);
           }
           // A by-value struct parameter owns its fields' resources too
           // (and drops them at the end of the body unless moved on).

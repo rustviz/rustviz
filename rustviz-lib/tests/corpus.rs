@@ -1633,6 +1633,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // against either regression by checking the header text.
             "u._a, mutable",
             "u._b, mutable",
+            "=u._a",
+            "=u._b",
             // The read / borrow must not lose their source.
             "x is bound to a copyable value",
             "u is initialized with a copy of y",
@@ -21141,16 +21143,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // fields left can still be used only where the facts show each of
         // them whole on every path: not after q.a may have been moved.)
         must_contain: &[
-            "p is partially moved: p.a was moved out, so p can't be used as a whole; its other fields still can",
-            "u is partially moved: u.0 was moved out, so u can't be used as a whole; its other fields still can",
-            "o is partially moved: o.inner.x was moved out, so o can't be used as a whole; its other fields still can",
-            "o is partially moved: o.inner.x and o.inner.y were moved out, so o can't be used as a whole; its other fields still can",
-            "o.inner is partially moved: o.inner.x was moved out, so o.inner can't be used as a whole; its other fields still can",
+            "p is partially moved: p.a was moved out, so p can't be used as a whole. Its other fields are still usable",
+            "u is partially moved: u.0 was moved out, so u can't be used as a whole. Its other fields are still usable",
+            "o is partially moved: o.inner.x was moved out, so o can't be used as a whole. Its other fields are still usable",
+            "o is partially moved: o.inner.x and o.inner.y were moved out, so o can't be used as a whole. Its other fields are still usable",
+            "o.inner is partially moved: o.inner.x was moved out, so o.inner can't be used as a whole. Its other fields are still usable",
             "q may be partially moved: q.a may have been moved out, so q can't be used as a whole",
-            "r is partially moved: r.a was moved out, so r can't be used as a whole; its other fields still can",
+            "r is partially moved: r.a was moved out, so r can't be used as a whole. Its other fields are still usable",
             "r is the owner of the resource",
         ],
-        must_not_contain: &["q is partially moved: q.a may have been moved out, so q can't be used as a whole; its other fields still can"],
+        must_not_contain: &["q is partially moved: q.a may have been moved out, so q can't be used as a whole. Its other fields are still usable"],
     },
     TooltipExpect {
         name: "non_ascii_names_1160",
@@ -28765,7 +28767,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // &de.a and accepts &de.b.
         name: "known_bugs/1595_struct_arm_parts_moved",
         must_contain: &[
-            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to de. At the entry to the borrow checker's imaginary path, de is the owner of the resource. After this code on that path, de is partially moved: de.a was moved out, so de can't be used as a whole; its other fields still can",
+            "The `if let` pattern above always matches, so this else branch never runs: nothing in it happens to de. At the entry to the borrow checker's imaginary path, de is the owner of the resource. After this code on that path, de is partially moved: de.a was moved out, so de can't be used as a whole. Its other fields are still usable",
             "de.a still holds its value at runtime. The borrow checker considers a move on an unreachable path, so de.a can't be used here",
         ],
         must_not_contain: &["de.a isn't moved in any of the branches above"],
@@ -30617,6 +30619,7 @@ fn hidden_partial_exit_1904() {
     check_review_tip(&svg, "p@L7-8:line:", &[
         "p.a was moved out",
         "p can't be used as a whole",
+        "Its other fields are still usable",
         "p still owns p.b",
     ], &["p is the owner of the resource"]);
     check_review_tip(&svg, "p.b@L8:dot:owner_go_out_of_scope", &["p.b's resource is never dropped"],
@@ -35821,7 +35824,7 @@ fn progen_1906_review_box_replacement() {
 fn progen_1906_review_retained_owner() {
     let svg = run_with_local_backend("break_field_out_1280").timeline_panel_string();
     check_review_tip(&svg, "p@L59:branch_line:full_privilege", &[
-        "p.bio was moved out", "p can't be used as a whole", "its other fields still can", "p still owns p.name",
+        "p.bio was moved out", "p can't be used as a whole", "Its other fields are still usable", "p still owns p.name",
     ], &["p.bio may have been moved out", "nor can any of its fields"]);
 }
 
@@ -36166,10 +36169,10 @@ fn assert_owner_title(snippet: &str, var: &str, from: usize, until: usize, state
 fn owner_titles_explain_cell_qualifiers() {
     let snippet = "rv3_segment_qualifiers";
     for (var, from, until, want, forbidden) in [
-        ("pair", 8, 9, "pair.word was moved out", "its other fields still can"),
-        ("pair", 8, 9, "pair.count is mutably borrowed by r", "its other fields still can"),
+        ("pair", 8, 9, "pair.word was moved out", "Its other fields are still usable"),
+        ("pair", 8, 9, "pair.count is mutably borrowed by r", "Its other fields are still usable"),
         ("pair", 14, 16, "pair.1 still holds its value at runtime", "pair.1 may have been"),
-        ("pair", 14, 16, "move on an unreachable path", "its other fields still can"),
+        ("pair", 14, 16, "move on an unreachable path", "Its other fields are still usable"),
         ("pair", 20, 21, "r holds a shared borrow", "owner of the resource"),
         // E0381, with no move from `value` on either path.
         ("value", 32, 34, "unreachable path that skips the assignment", "move"),
@@ -36274,7 +36277,7 @@ fn part_loans_restrict_the_owner_line() {
         ("1671_field_borrow_parent_restricted", "p.n", 6, "full_privilege", "copyable", "mutably borrowed"),
         ("1671_field_borrow_parent_restricted", "p", 7, "full_privilege", "owner", "mutably borrowed"),
         ("1666_struct_last_field_moved_in_every_arm_b", "p", 3, "revoked_privilege", "p is the owner of the resource; p.b is mutably borrowed by r, so you can't use p as a whole", "While"),
-        ("1666_struct_last_field_moved_in_every_arm_b", "p", 4, "revoked_privilege", "p.a was moved out, so p can't be used as a whole. p.b is mutably borrowed by r", "other fields still can"),
+        ("1666_struct_last_field_moved_in_every_arm_b", "p", 4, "revoked_privilege", "p.a was moved out, so p can't be used as a whole. p.b is mutably borrowed by r", "other fields are still usable"),
         // While h holds `&*s.p`, rustc (pinned nightly) accepts `&s`, and, with
         // `let mut s` (the fixture's s isn't `mut`, so assigning it is E0384),
         // `s = S { .. }` and `s.p = &mut c`; it rejects moving s (E0505) and
@@ -36457,14 +36460,14 @@ fn struct_line_text_reads_the_state_table() {
         ("rv3_table_titles_1848", "b", 35, 37, None, "b.inner.x and b.inner.y were moved out", "b.inner was moved out"),
         // A move on the `} else { .. }` row, then a comment row.
         ("rv3_table_titles_1848", "p", 44, 47, None, "p.x may have been moved out, so p can't be used as a whole", "still can"),
-        // "Its other fields still can" where the facts show every field not
+        // "Its other fields are still usable" where the facts show every field not
         // surely moved out whole and not lent `&mut` (the Book's shapes);
         // not where a sibling may have been moved, or is mutably borrowed.
-        ("book/c4_14_partial_move_field", "p", 8, 10, None, "p.name was moved out, so p can't be used as a whole; its other fields still can", "may have been"),
-        ("book/c5_04_struct_update", "user1", 15, 18, None, "user1.username was moved out, so user1 can't be used as a whole; its other fields still can", "may have been"),
+        ("book/c4_14_partial_move_field", "p", 8, 10, None, "p.name was moved out, so p can't be used as a whole. Its other fields are still usable", "may have been"),
+        ("book/c5_04_struct_update", "user1", 15, 18, None, "user1.username was moved out, so user1 can't be used as a whole. Its other fields are still usable", "may have been"),
         ("rv3_table_titles_1848", "t", 74, 76, None, "t.a was moved out and t.b may have been moved out, so t can't be used as a whole", "still can"),
         ("rv3_table_titles_1848", "t", 81, 82, None, "t.a was moved out, so t can't be used as a whole", "still can"),
-        ("rv3_table_titles_1848", "t", 82, 84, None, "t.a was moved out, so t can't be used as a whole; its other fields still can", "may have been"),
+        ("rv3_table_titles_1848", "t", 82, 84, None, "t.a was moved out, so t can't be used as a whole. Its other fields are still usable", "may have been"),
         // An array element has no column: its field is named "part of", and
         // nothing claims the fields left can be used.
         ("rv3_table_titles_1848", "p", 58, 60, None, "*p.q was moved out and part of p.a was moved out", "still can"),
@@ -38299,9 +38302,131 @@ fn whole_place_call_marks_its_field_on_the_calling_arm() {
 #[test]
 fn pattern_reference_cannot_read_the_sibling_field() {
     let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_25_arrow_along_leg").timeline_panel_string();
-    // r has type &String and points to p.a. It gives no access to p.b.
+    // MIR borrows through the first field of the match input into r.
+    check_review_tip(&svg, "p.a@L29:dot:lent_with_parent",
+        &["r's shared borrow of p.a ends. This borrow no longer restricts access to p.a."], &[]);
     let dots = rv_elements(&svg, "p.b@L29:dot");
-    assert!(dots.iter().all(|(_, title, ..)| !title.contains("by r, which can read p.b")), "{dots:#?}");
+    assert!(dots.iter().all(|(id, title, ..)| !id.contains("lent_with_parent")
+        && !title.contains("borrowed by r") && !title.contains("r's shared borrow")), "{dots:#?}");
+}
+
+#[test]
+fn replay_1988_parameter_drops_follow_the_argument_place_and_exit() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Drop elaboration drops .0 of the mixed argument, after dropping
+    // the binding that owns .1. Both paths in wildcard drop its argument.
+    for row in [10, 13, 15] {
+        check_review_tip(&svg, &format!("(parameter)@L{row}:dot:owner_go_out_of_scope"),
+            &["Its resource is dropped."], &["No resource is dropped"]);
+    }
+}
+
+#[test]
+fn replay_1988_private_member_call_borrows_the_private_field() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // The call passes &mut q; the method can clear the inaccessible field.
+    check_review_tip(&svg, "q.secret@L31:dot:lent_with_parent",
+        &["q.secret is mutably borrowed along with q by reset", "which may change q.secret", "the borrow ends here"], &[]);
+}
+
+#[test]
+fn replay_1988_private_member_only_borrows_on_whole_place_edge() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // One arm's borrow of q.number leaves q.secret outside that loan.
+    check_review_tip(&svg, "q.secret@L36-38:line:", &["q.secret", "on some paths only"],
+        &["q.secret is mutably borrowed along with q", "q.secret stays borrowed while r is in use"]);
+}
+
+#[test]
+fn replay_1988_member_dots_distinguish_sibling_locals() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Each arm has a distinct MIR local, and both are borrowed by show.
+    for row in [53, 56] {
+        check_review_tip(&svg, &format!("p.right@L{row}:dot:lent_with_parent"),
+            &["p.right is immutably borrowed along with p by show", "the borrow ends here"], &[]);
+    }
+}
+
+#[test]
+fn replay_1988_call_note_sits_on_the_calling_arm() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Only the true successor calls show. p.left is untouched in the
+    // false successor, so its note must be off the common column.
+    let trunk = rv_elements(&svg, "p.left@L60:dot:acquire")[0].2.0;
+    let note = rv_elements(&svg, "p.left@L61:dot:lent_with_parent");
+    assert!(note.iter().any(|(_, title, x, _)| x.0 < trunk
+        && title.contains("p.left is immutably borrowed along with p by show")), "{note:?}");
+}
+
+#[test]
+fn replay_1988_prefers_the_inner_borrow_for_its_own_member() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Both calls return on this row. Only touch receives &p.left.
+    check_review_tip(&svg, "p.left.field@L65:dot:lent_with_parent",
+        &["p.left.field is immutably borrowed along with p.left by touch", "the borrow ends here"], &["by show"]);
+    check_review_tip(&svg, "p.right@L65:dot:lent_with_parent",
+        &["p.right is immutably borrowed along with p by show"], &["by touch"]);
+}
+
+#[test]
+fn replay_1988_projected_call_results_release_the_field() {
+    for (case, row, holder) in [
+        ("edition2024/rv3_1974_field_loan_end", 44, "h.r"),
+        ("edition2024/rv3_1974_field_loan_join", 41, "h.r"),
+        ("edition2024/rv3_1974_field_call_return", 36, "h.r"),
+        ("short_last_leg_head_1540", 21, "_h2.r"),
+    ] {
+        // Callee MIR returns &self.a. The receiver loan ends on the
+        // field's unused result path, and the result cannot read p.b.
+        let svg = run_with_local_backend(case).timeline_panel_string();
+        let text = format!("{holder}'s shared borrow of p.a ends. This borrow no longer restricts access to p.a.");
+        check_review_tip(&svg, &format!("p.a@L{row}:dot:lent_with_parent"), &[&text], &[]);
+        assert!(rv_elements(&svg, &format!("p.b@L{row}:dot")).iter()
+            .all(|(_, title, ..)| !title.contains(holder)), "{case}");
+    }
+}
+
+#[test]
+fn replay_1988_projected_temporary_lives_through_the_terminal_call() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // The borrow targets Pair::right, and the cleanup drops the Pair.
+    check_review_tip(&svg, "(temporary)@L71:dot:owner_go_out_of_scope", &[
+        "this call never returns",
+        "The let binding extends the temporary's lifetime",
+        "If the call unwinds, the temporary is dropped during cleanup.",
+    ], &["A let borrowed this temporary"]);
+}
+
+#[test]
+fn replay_1988_terminal_temporary_can_be_absent() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Only the first arm creates the Pair. Elaborated cleanup at stop
+    // checks its drop flag before dropping it.
+    check_review_tip(&svg, "(temporary)@L109:dot:owner_go_out_of_scope", &[
+        "On paths that create the temporary",
+        "keeps it alive past the end of its statement.",
+        "the temporary is dropped during cleanup on paths where it still holds a value.",
+    ], &["A let borrowed this temporary"]);
+}
+
+#[test]
+fn replay_1988_temporary_has_a_drop_on_the_explicit_return() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // A normal MIR Drop follows the return on the non-panicking path.
+    assert!(rv_elements(&svg, "(temporary)@L76:dot").iter()
+        .all(|(_, title, ..)| !title.contains("The timeline for")), "the trunk continues through the panic bypass");
+    check_review_tip(&svg, "(temporary)@L78:dot:owner_go_out_of_scope",
+        &["goes out of scope on this exit", "It is dropped here."], &["this call never returns"]);
+}
+
+#[test]
+fn replay_1988_break_scope_reads_the_runtime_continuation() {
+    let svg = run_with_local_backend("p4_replay_1988").timeline_panel_string();
+    // Every continuing iteration has already passed item to drop.
+    // The breaking iteration moves it into the return value instead.
+    check_review_tip(&svg, "item@L88:dot:owner_go_out_of_scope",
+        &["No resource is dropped", "item was moved above", "moved to the caller by the break"],
+        &["Its resource is dropped here on every iteration", "only if no branch above moved it"]);
 }
 
 #[test]
@@ -42479,8 +42604,8 @@ fn a_struct_whose_fields_are_all_moved_out_has_no_line_after() {
     ] {
         let row = code_row_y(&code, last_move);
         let mut lines = state_lines_with_tooltip(&timeline, &format!("{var} is the owner of the resource"));
-        lines.extend(state_lines_with_tooltip(&timeline, &format!("{var} is partially moved: {var}.a was moved out, so {var} can't be used as a whole; its other fields still can")));
-        lines.extend(state_lines_with_tooltip(&timeline, &format!("{var} is partially moved: {var}.x was moved out, so {var} can't be used as a whole; its other fields still can")));
+        lines.extend(state_lines_with_tooltip(&timeline, &format!("{var} is partially moved: {var}.a was moved out, so {var} can't be used as a whole. Its other fields are still usable")));
+        lines.extend(state_lines_with_tooltip(&timeline, &format!("{var} is partially moved: {var}.x was moved out, so {var} can't be used as a whole. Its other fields are still usable")));
         assert!(!lines.is_empty(), "{name}: no line for {var}");
         let below: Vec<&(f64, f64)> = lines.iter().filter(|(_, y2)| *y2 > row + 1.0).collect();
         assert!(below.is_empty(), "{name}: {var}'s line goes on below `{last_move}` (y={row}): {below:?}");
@@ -47077,7 +47202,7 @@ fn same_line_bodies(svg: &str) {
     // left::take moves all of p. In right::take rustc rejects &p after
     // the move of p.0 (E0382), but accepts the read of p.1.
     check_review_tip(svg, "p@L2:dot:init_ref_param+move", &["moved into drop", "No resource is dropped"], &[]);
-    check_review_tip(svg, "p@L3-", &["p.0 was moved out", "can't be used as a whole", "its other fields still can"],
+    check_review_tip(svg, "p@L3-", &["p.0 was moved out", "can't be used as a whole", "Its other fields are still usable"],
         &["p is the owner of the resource"]);
 }
 
@@ -51141,7 +51266,7 @@ fn p4_owner_review_aggregate_field_move_stays_on_its_arm() {
     // MIR moves base.b into replacement and a shared read of base.a
     // still compiles. Inspecting the whole value compiles in the sibling.
     let inside = tooltip_of_id(&svg, "base@L46-50:branch_line:full_privilege").unwrap();
-    assert_review_title(&inside, &["base.b was moved out", "its other fields still can"],
+    assert_review_title(&inside, &["base.b was moved out", "Its other fields are still usable"],
         &["may be partially moved"]);
     let sibling = rv_elements(&svg, "base@L50-51:branch_line:")
         .into_iter().find(|(id, ..)| id == "base@L50-51:branch_line:full_privilege").unwrap();

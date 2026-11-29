@@ -2102,20 +2102,23 @@ fn scope_end_message(
             || never_drops;
         let end = visualization_data.row_layout.scope_ends.get(id);
         let temp = visualization_data.row_layout.temp_scope_ends.get(id).copied();
-        let argument = (early.is_none() && exit_site.is_none()
-            && visualization_data.row_layout.whole_parameter_drops.contains(hash)).then_some(TempValue::Whole);
-        let synthetic = temp.or(argument);
-        let effect = end.map(|end| end.effect).or_else(|| Some(match synthetic? {
+        let argument = early.is_none().then(|| visualization_data.row_layout.parameter_drops.get(hash)).flatten();
+        let argument_effect = argument.and_then(|drops|
+            drops.get(&exit_site.map(|span| span.source_callsite().with_parent(None))).copied());
+        let effect = end.map(|end| end.effect).or(argument_effect).or_else(|| Some(match temp? {
             TempValue::Whole => ScopeDrop::Whole,
             TempValue::Conditional => ScopeDrop::Conditional,
             TempValue::Remaining => ScopeDrop::Remaining,
             TempValue::Empty => ScopeDrop::Empty,
         }));
+        if argument.is_some() && effect.is_none() {
+            return (hover_messages::event_dot_owner_go_out_of_scope(&name), false);
+        }
         if end.is_some_and(|end| end.empty_after_refinement) {
             let name = styled_name_html(&name);
             return (format!("{name} goes out of scope. If its value was moved out before this exit, there is nothing to drop here."), false);
         }
-        let resource_hold = end.map_or_else(|| synthetic == Some(TempValue::Whole),
+        let resource_hold = end.map_or_else(|| effect == Some(ScopeDrop::Whole),
             |end| end.has_value && !end.payload_moved && !end.payload_maybe);
         let can_be_conditional = effect.is_none_or(|h| h == ScopeDrop::Conditional);
         if effect == Some(ScopeDrop::ExitStorage) {
@@ -2261,33 +2264,32 @@ fn scope_end_message(
             // way, which drops it. (The move's arrow may have a row of
             // its own, next to this one.)
             let block = broken_out_of_block(visualization_data, *hash);
-            let other: Vec<(usize, Event)> = history.iter()
-                .filter(|(l, e)| match (&block, e) {
-                    (Some(_), Event::Move { break_out: true, .. } | Event::OwnerGoOutOfScope { .. }) => false,
-                    (Some(_), _) => true,
-                    _ => l < line_number || (l == line_number
-                        && !matches!(e, Event::Move { break_out: true, .. } | Event::OwnerGoOutOfScope { .. })),
-                })
-                .cloned().collect();
-            let held = other.iter().fold(false, |h, (_, e)| holds_value_after(h, e));
-            if maybe_moved_at_end(&other) {
+            let drop_on_continuation = if block.as_ref().is_some_and(|(alt, _)| alt.end == AltEnd::BlockTail) {
+                visualization_data.row_layout.block_tail_bypass_drops.get(id).copied()
+            } else {
+                effect
+            };
+            if drop_on_continuation == Some(ScopeDrop::Conditional) {
                 return (match &block {
                         Some((alt, _)) => hover_messages::event_dot_block_break_out_go_out_of_scope_maybe_moved(&name, &ro.drop_note(), alt),
                         None => hover_messages::event_dot_break_out_go_out_of_scope_maybe_moved(&name, &ro.drop_note()),
                     }, true);
             }
-            if !held {
+            if drop_on_continuation == Some(ScopeDrop::Empty) && end.is_some_and(|end| end.moved) {
                 title = match &block {
                     Some(_) => hover_messages::event_dot_block_break_out_go_out_of_scope_moved(&name),
                     None => hover_messages::event_dot_break_out_go_out_of_scope_moved(&name),
                 };
                 return (title, false);
             }
-            return (match &block {
+            if drop_on_continuation.is_some_and(ScopeDrop::runs) {
+                return (match &block {
                     Some((alt, Some(part))) => hover_messages::event_dot_block_break_out_part_go_out_of_scope(&name, alt, part),
                     Some((alt, None)) => hover_messages::event_dot_block_break_out_go_out_of_scope(&name, alt),
                     None => hover_messages::event_dot_break_out_go_out_of_scope(&name),
                 }, true);
+            }
+            return (event.print_message_with_name(&mut name), false);
         } else if effect.is_none_or(|h| h == ScopeDrop::Empty) && !ro.holds_value() && init_at_end(history) == Some(InitJoin::AllMoved) {
             // Every branch that assigned it moved it (#244).
             title = hover_messages::event_dot_go_out_of_scope_init_all_moved(&name);
@@ -2439,7 +2441,12 @@ fn scope_end_message(
             let title = if ro.is_temporary() {
                 // A `let`-extended temporary (#400): say why
                 // it lives, and so drops, only here.
-                hover_messages::event_dot_temporary_go_out_of_scope(&name)
+                if exit_site.is_some() && temp == Some(TempValue::Whole) {
+                    format!("{} goes out of scope on this exit. The let binding extended its lifetime past the end of its statement. It is dropped here.",
+                        styled_name_html(&name))
+                } else {
+                    hover_messages::event_dot_temporary_go_out_of_scope(&name)
+                }
             } else {
                 let mut title = event.print_message_with_name(&mut name);
                 if ro.holds_borrow() && !holder_never_borrows(visualization_data, ro) {
@@ -2705,10 +2712,20 @@ fn render_dot(
             if matches!(event, Event::OwnerGoOutOfScope { .. } | Event::RefGoOutOfScope { .. })
                 && visualization_data.row_layout.terminal_calls.contains(&event.get_id()) {
                 data.title = format!("The timeline for {} ends here because this call never returns.", hover_messages::styled_name_html(&name));
-                if let Some(&unwinds) = visualization_data.row_layout.terminal_temp_scopes.get(&event.get_id()) {
-                    data.title.push_str(" A let borrowed this temporary, so it was kept alive past the end of its statement.");
-                    if unwinds {
-                        data.title.push_str(" If the call unwinds, the temporary is dropped during cleanup.");
+                if let Some(&(conditional, cleanup)) = visualization_data.row_layout.terminal_temp_scopes.get(&event.get_id()) {
+                    data.title.push_str(if conditional {
+                        " On paths that create the temporary, its let binding keeps it alive past the end of its statement."
+                    } else {
+                        " The let binding extends the temporary's lifetime, so it was kept alive past the end of its statement."
+                    });
+                    if let Some(cleanup) = cleanup {
+                        use crate::facts::TempValue;
+                        data.title.push_str(match cleanup {
+                            TempValue::Whole => " If the call unwinds, the temporary is dropped during cleanup.",
+                            TempValue::Conditional => " If the call unwinds, the temporary is dropped during cleanup on paths where it still holds a value.",
+                            TempValue::Remaining => " If the call unwinds, the temporary's remaining initialized parts that need dropping are dropped during cleanup.",
+                            TempValue::Empty => unreachable!(),
+                        });
                     }
                 }
                 append_dot(data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
@@ -12572,6 +12589,7 @@ fn private_member_segment(
     cell.lent.retain(|loan| vd.state_table.loan(function, loan.loan).is_some_and(|info|
         info.lender_local == Some(*local) && info.private_fields.contains(rap.name())));
     if cell.lent.is_empty() { return None; }
+    cell.may_lend = cell.private_may_lend.contains(rap.name());
     let (state, borrow, ..) = owner_loan_title(rap, vd, function, &cell, layout, row, false, arm);
     let value = timeline_segment_title(layout, rap, vd, Some(row));
     Some((state, if value.is_empty() { borrow } else { format!("{value}. {borrow}") }))

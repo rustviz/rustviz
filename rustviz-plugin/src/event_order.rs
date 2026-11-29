@@ -6,7 +6,7 @@ mod repoints;
 pub(crate) use repoints::DrawnReferenceEffects;
 
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row};
+use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, LoanInfo, SegmentPoint, Row, TransientPlace};
 use crate::svg_generator::data::{ExternalEvent as E, InitBy, ResourceAccessPoint, ResourceTy};
 use rustc_middle::mir::{Body, Location, Place, Rvalue, StatementKind, TerminatorKind};
 use rustc_span::Span;
@@ -61,15 +61,16 @@ struct Order<'a, 'tcx> {
     call_field_arrivals: &'a BTreeMap<usize, usize>,
     let_else_branches: &'a BTreeSet<usize>,
     arm_bindings: &'a BTreeMap<usize, Vec<(usize, rustc_middle::mir::Local)>>,
+    raps: &'a crate::expr_visitor::BodyRaps,
 }
 
 #[derive(Debug)]
 pub(crate) struct MemberBorrow {
-    pub(crate) local: rustc_middle::mir::Local,
-    pub(crate) fields: BTreeSet<String>,
+    parent: ResourceAccessPoint,
+    pub(crate) fields: Vec<ResourceAccessPoint>,
     pub(crate) mutable: bool,
-    /// A named holder's release has its own drawing mark.
-    pub(crate) loan: Option<usize>,
+    pub(crate) depth: usize,
+    pub(crate) projected: bool,
 }
 
 fn place(r: &ResourceTy) -> Option<String> {
@@ -101,11 +102,6 @@ impl<'tcx> Order<'_, 'tcx> {
         let Some(holder) = from.extract_rap() else { return };
         let name = styled_name_html(holder.name());
         let ends = self.references.ends.get(&id).map(Vec::as_slice).unwrap_or_default();
-        let releases: BTreeSet<_> = ends.iter().filter(|end| end.release)
-            .map(|end| end.loan).collect();
-        if !releases.is_empty() {
-            layout.member_releases.insert(id, releases);
-        }
         let hold_end = matches!(event, E::RefDie { .. });
         let kind = |id| self.loan(id).map(|loan| loan.kind);
         if hold_end {
@@ -227,40 +223,31 @@ impl<'tcx> Order<'_, 'tcx> {
         Some(place)
     }
 
-    /// Identify a whole-place borrow and the affected initialized fields.
-    /// An inline call includes its release. A named holder releases the
-    /// borrow at a separate mark that may share the same dot.
+    /// A call can borrow a whole place and release it on its normal return.
     fn transient_member_borrow(&self, event: &E) -> Option<MemberBorrow> {
-        let (parent, kind, holder) = match event {
+        use crate::facts::call_wording::operand_borrow;
+
+        let (parent, kind) = match event {
             E::PassByStaticReference { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), stored_in, result_keeps_borrow: false, .. }
-                if stored_in.0.is_none() => (parent, "shared", None),
+                if stored_in.0.is_none() => (parent, "shared"),
             E::PassByMutableReference { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), stored_in, result_keeps_borrow: false, .. }
-                if stored_in.0.is_none() => (parent, "mut", None),
-            E::StaticBorrow { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), to, via: None, .. } =>
-                (parent, "shared", Some(to.extract_rap()?.ref_local()?)),
-            E::MutableBorrow { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), to, via: None, .. } =>
-                (parent, "mut", Some(to.extract_rap()?.ref_local()?)),
+                if stored_in.0.is_none() => (parent, "mut"),
             _ => return None,
         };
         let local = parent.owner_local()?;
         let span = self.spans.get(&event.get_id())?.with_parent(None);
         let overlaps_expression = |other: Span| span.contains(other) || other.contains(span);
         let mut loans = self.facts.loans.iter().filter(|loan| loan.lender_local == Some(local)
-            && loan.kind == kind && loan.whole.contains(parent.name())).filter_map(|loan| {
-            let issue = loan.issue?;
+            && loan.kind == kind && loan.lender == *parent.name()).filter(|loan| {
+            let Some(issue) = loan.issue else { return false };
             let issued = self.body.source_info(issue).span.with_parent(None);
-            if let Some(holder) = holder {
-                return (loan.direct_locals.contains(&holder) && overlaps_expression(issued))
-                    .then_some((loan, issue));
-            }
             let macro_site = loan.in_macro.as_ref().map(|_| issued.source_callsite().with_parent(None));
             let mut ends = self.reference_facts.ends(loan.loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal);
             let matches = |end: crate::facts::repoints::Boundary<'_>| {
                 let at = end.fact.occurrence.at;
                 let ended = self.body.source_info(at).span.with_parent(None);
                 if let Some(site) = macro_site {
-                    // Formatting may carry the loan through an intermediate
-                    // argument, so it can end in another call of the expansion.
+                    // Formatting can hold the loan across several calls in one expansion.
                     let expansion = ended.source_callsite().with_parent(None);
                     let drawing = span.source_callsite().with_parent(None);
                     if site == expansion && site == drawing
@@ -272,29 +259,81 @@ impl<'tcx> Order<'_, 'tcx> {
                 let TerminatorKind::Call { args, target: Some(target), .. } = &self.body[at.block].terminator().kind else { return false };
                 end.fact.occurrence.successor == Some(target.start_location()) && overlaps_expression(ended)
                     && (overlaps_expression(issued) || args.iter().any(|arg| arg.node.place().is_some_and(|arg| {
-                        crate::facts::call_wording::operand_borrow(self.body, at, arg).is_some_and(|(origin, _)| origin == issue)
+                        operand_borrow(self.body, at, arg).is_some_and(|(origin, _)| origin == issue)
                     })))
             };
-            (ends.next().is_some_and(matches) && ends.all(matches)).then_some((loan, issue))
+            ends.next().is_some_and(matches) && ends.all(matches)
         });
-        let (loan, issue) = loans.next().filter(|_| loans.next().is_none())?;
-        let state = self.facts.segment_points.get(&SegmentPoint::Before(issue))?;
-        let descendant = |field: &str| {
-            let mut name = field;
-            while let Some(ancestor) = self.facts.columns.iter()
-                .find(|column| column.local == local && column.name == name)
-                .and_then(|column| column.parent.as_deref())
-            {
-                if ancestor == parent.name() { return true; }
-                name = ancestor;
-            }
-            false
+        let loan = loans.next().filter(|_| loans.next().is_none())?;
+        self.member_borrow(parent, loan, self.borrowed_place(loan)?)
+    }
+
+    /// Recover the part a named reference could actually reach, even when
+    /// its creation initially put the whole aggregate under a loan.
+    fn named_member_release(&self, event: &E) -> Option<MemberBorrow> {
+        use crate::facts::call_relationships::{Projection, member_referent, project};
+        use crate::facts::schema::EndProjection;
+
+        let (from, to) = match event {
+            E::StaticDie { from, to, .. } | E::MutableDie { from, to, .. } => (from, to),
+            _ => return None,
         };
-        let fields = loan.whole.iter().filter(|&field| {
-            state.locals.get(field) == Some(&Some(local)) && state.state.get(field) == Some(&"own")
-                && descendant(field)
-        }).cloned().collect();
-        Some(MemberBorrow { local, fields, mutable: kind == "mut", loan: holder.map(|_| loan.loan) })
+        let ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)) = to else { return None };
+        let holder = from.extract_rap()?;
+        let local = parent.owner_local()?;
+        let id = event.get_id();
+        let same_holder = |slot: &crate::facts::EndPlace| self.raps
+            .place(rustc_middle::mir::Local::from_usize(slot.local), &slot.name)
+            .is_some_and(|rd| rd.rap.hash() == holder.hash());
+        let named = |end: &crate::facts::repoints::Boundary<'_>| {
+            end.release && end.fact.drop_route != DropRoute::Unwind && self.loan(end.loan).is_some_and(|loan|
+                loan.lender_local == Some(local) && loan.lender == *parent.name())
+                && end.fact.end_places.iter().any(same_holder)
+        };
+        let candidates: Vec<_> = if let Some(ends) = self.references.ends.get(&id) {
+            ends.iter().filter(|end| named(end)).copied().collect()
+        } else {
+            self.ends.get(&id)?.iter().flat_map(|&id| self.reference_facts.ends(id)).filter(named).collect()
+        };
+        let [end] = candidates.as_slice() else { return None };
+        let loan = self.loan(end.loan)?;
+        if loan.line != end.row || loan.member_fields.is_empty() { return None; }
+        let borrowed = self.borrowed_place(loan)?;
+        let mut slots = end.fact.end_places.iter().filter(|slot| same_holder(slot));
+        let slot = slots.next().filter(|_| slots.next().is_none())?;
+        let steps: Option<Vec<_>> = slot.projection.iter().map(|step| match step {
+            EndProjection::Deref => Some(Projection::Deref),
+            EndProjection::Field(field) => Some(Projection::Field(*field)),
+            EndProjection::Downcast(variant) => Some(Projection::Variant(*variant)),
+            _ => None,
+        }).collect();
+        let slot = project(self.tcx, self.body, Place::from(rustc_middle::mir::Local::from_usize(slot.local)), &steps?)?;
+        let fact = end.fact.occurrence;
+        let at = if fact.at.statement_index < self.body[fact.at.block].statements.len() {
+            fact.at.successor_within_block()
+        } else {
+            fact.successor?
+        };
+        let selected = member_referent(self.tcx, self.body, at, slot, borrowed)?;
+        self.member_borrow(parent, loan, selected)
+    }
+
+    fn member_borrow(&self, parent: &ResourceAccessPoint, loan: &LoanInfo, selected: Place<'tcx>) -> Option<MemberBorrow> {
+        let local = selected.local;
+        let projected = selected.projection.len() > self.borrowed_place(loan)?.projection.len();
+        let selected = TransientPlace::new(self.tcx, selected);
+        let state = self.facts.segment_points.get(&SegmentPoint::Before(loan.issue?))?;
+        let fields = loan.member_fields.iter().filter_map(|field| {
+            if projected && field.projection != selected.projection { return None; }
+            let name = &field.name;
+            let initialized = state.locals.get(name) == Some(&Some(local)) && state.state.get(name) == Some(&"own")
+                || state.initialized_private_members.contains(&(local, name.clone()));
+            let member = &self.raps.place(local, name)?.rap;
+            (initialized && member.is_member() && parent.hash() != member.hash()).then(|| member.clone())
+        }).collect::<Vec<_>>();
+        (!fields.is_empty()).then_some(MemberBorrow {
+            parent: parent.clone(), fields, mutable: loan.kind == "mut", depth: selected.projection.len(), projected,
+        })
     }
 
     fn matches(&self, ev: &E, f: &Ev) -> bool {
@@ -2025,7 +2064,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(point) = self.reference_receipt(event) {
                     layout.reference_receipts.insert(event.get_id(), point);
                 }
-                if let Some(call) = self.transient_member_borrow(event) {
+                if let Some(call) = self.transient_member_borrow(event).or_else(|| self.named_member_release(event)) {
                     layout.member_borrows.insert(event.get_id(), call);
                 }
                 if let Some(site) = self.aggregate_move(event).filter(|(point, row)|
@@ -2284,6 +2323,7 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
         closure_arrivals: &visitor.closure_result_arrivals,
         let_else_branches: &visitor.let_else_branches,
         arm_bindings: &visitor.arm_bindings,
+        raps: &visitor.raps,
     };
     order.place_arm_ends(
         visitor.preprocessed_events,
@@ -2293,6 +2333,29 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
     );
     order.across_arms(visitor.preprocessed_events, &mut Vec::new(), &mut visitor.row_layout);
     order.order_list(visitor.preprocessed_events, visitor.event_line_map, &mut visitor.row_layout, false, true);
+    member_borrow_branches(visitor.preprocessed_events, &visitor.row_layout);
+}
+
+/// Give a member with an arm-specific note a leg of its own. The
+/// enclosing borrow's column already establishes which fork to use.
+fn member_borrow_branches(events: &mut [(usize, E)], layout: &RowLayout) -> Vec<usize> {
+    let mut notes = Vec::new();
+    for (_, event) in events {
+        if let E::Branch { live_vars, branches, .. } = event {
+            let calls: BTreeSet<_> = branches.iter_mut().flat_map(|arm| member_borrow_branches(&mut arm.e_data, layout))
+                .collect();
+            for id in calls {
+                let call = &layout.member_borrows[&id];
+                if live_vars.contains(&call.parent) {
+                    live_vars.extend(call.fields.iter().cloned());
+                    notes.push(id);
+                }
+            }
+        } else if layout.member_borrows.contains_key(&event.get_id()) {
+            notes.push(event.get_id());
+        }
+    }
+    notes
 }
 
 /// Read the independent columns in their existing order, emitting any
@@ -2384,10 +2447,12 @@ pub struct RowLayout {
     /// The scope-ending MIR occurrence selected before rows are shifted or
     /// stacked. Two exits on the same printed line can have different drops.
     pub(crate) scope_ends: BTreeMap<usize, crate::facts::ScopeEnd>,
+    /// Explicit exits that bypass the final expression of a labeled block.
+    pub(crate) block_tail_bypass_drops: BTreeMap<usize, crate::facts::ScopeDrop>,
     /// Parameter columns whose original argument is moved into the returned future.
     pub(crate) future_parameters: BTreeSet<u64>,
-    /// Synthetic owners for whole ABI arguments dropped on ordinary exits.
-    pub(crate) whole_parameter_drops: BTreeSet<u64>,
+    /// Destructor effects for synthetic parameter columns, keyed by exit.
+    pub(crate) parameter_drops: BTreeMap<u64, crate::facts::schema::ArgumentDrops>,
     /// Lexical boundaries for locals whose storage never becomes live.
     pub(crate) unreachable_scope_ends: BTreeMap<usize, bool>,
     /// Whether non-executing storage is still present in borrowck MIR.
@@ -2409,7 +2474,7 @@ pub struct RowLayout {
     pub(crate) terminal_calls: BTreeSet<usize>,
     /// A lifetime-extended temporary at a terminal call, and whether it
     /// has a whole-value drop on the call's unwind edge.
-    pub(crate) terminal_temp_scopes: BTreeMap<usize, bool>,
+    pub(crate) terminal_temp_scopes: BTreeMap<usize, (bool, Option<crate::facts::TempValue>)>,
     /// Both column dots and the connecting arrow describe the same aggregate operand.
     pub(crate) pattern_payloads: BTreeMap<usize, (String, &'static str)>,
     pub(crate) aggregate_titles: BTreeMap<usize, String>,
@@ -2490,7 +2555,6 @@ pub struct RowLayout {
     pub(crate) segment_points: BTreeMap<usize, SegmentPoint>,
     /// MIR-backed affected fields for whole-place borrows.
     pub(crate) member_borrows: BTreeMap<usize, MemberBorrow>,
-    pub(crate) member_releases: BTreeMap<usize, BTreeSet<usize>>,
     /// A release on the outgoing edge of a copy from a MIR projection.
     pub(crate) projected_copy_releases: BTreeSet<usize>,
     /// A previous field loan ending after the reference in the field changed.
@@ -2559,7 +2623,6 @@ impl RowLayout {
         self.end_before_fork.append(&mut other.end_before_fork);
         self.segment_points.append(&mut other.segment_points);
         self.member_borrows.append(&mut other.member_borrows);
-        self.member_releases.append(&mut other.member_releases);
         self.projected_copy_releases.append(&mut other.projected_copy_releases);
         self.lender_only_field_releases.append(&mut other.lender_only_field_releases);
         self.alternative_reference_results.append(&mut other.alternative_reference_results);
@@ -2574,8 +2637,9 @@ impl RowLayout {
         self.terminal_calls.append(&mut other.terminal_calls);
         self.terminal_temp_scopes.append(&mut other.terminal_temp_scopes);
         self.scope_ends.append(&mut other.scope_ends);
+        self.block_tail_bypass_drops.append(&mut other.block_tail_bypass_drops);
         self.future_parameters.append(&mut other.future_parameters);
-        self.whole_parameter_drops.append(&mut other.whole_parameter_drops);
+        self.parameter_drops.append(&mut other.parameter_drops);
         self.assignment_stores.append(&mut other.assignment_stores);
         self.staged_replacements.append(&mut other.staged_replacements);
         self.assignment_order.append(&mut other.assignment_order);
