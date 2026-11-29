@@ -4,4 +4,5 @@
 pub mod geometry;
 pub mod invariants;
 pub mod oracle;
+pub mod plugin;
 pub mod svg;

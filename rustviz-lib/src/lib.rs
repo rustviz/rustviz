@@ -481,6 +481,20 @@ impl Rustviz {
         parse_output(&raw)
     }
 
+    /// Run the local backend with an already selected plugin command.
+    /// Used by integration tests to select the installed build explicitly.
+    #[doc(hidden)]
+    pub fn new_with_local_plugin(code_str: &str, plugin: Command) -> Result<Rustviz, Box<dyn Error>> {
+        let raw = run_local_in(
+            tempdir()?,
+            code_str,
+            |cwd| configure_plugin_command(plugin, cwd),
+            local_compile_timeout(),
+            &AtomicBool::new(false),
+        )?;
+        parse_output(&raw)
+    }
+
     /// SVG markup for the code panel — the source listing with
     /// per-variable colored spans that the helpers script
     /// highlights on hover.
@@ -775,7 +789,12 @@ fn prepare_local_crate(root: &Path, code_str: &str) -> Result<PathBuf, Box<dyn E
 /// a crate cargo thinks is fresh never runs the driver (empty stdout, #1494).
 fn plugin_command(cwd: &Path) -> Command {
     let mut cmd = Command::new("cargo");
-    cmd.arg("rv-plugin")
+    cmd.arg("rv-plugin");
+    configure_plugin_command(cmd, cwd)
+}
+
+fn configure_plugin_command(mut cmd: Command, cwd: &Path) -> Command {
+    cmd
         // Plain diagnostics: these end up in user-facing error cards, and
         // CI (or a user's shell) may set CARGO_TERM_COLOR=always.
         .env("CARGO_TERM_COLOR", "never")

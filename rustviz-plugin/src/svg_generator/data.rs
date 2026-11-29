@@ -5646,6 +5646,11 @@ impl Visualizable for VisualizationData {
             // same revocation rather than starting a second one.
             (State::RevokedPrivilege{ .. }, Event::MutableLend{ .. }) => (*previous_state).clone(),
 
+            // The field receives a shared reborrow of a still-live
+            // exclusive loan. The field's arrival keeps the lender revoked.
+            (State::RevokedPrivilege { .. }, Event::StaticLend { id, .. })
+                if self.row_layout.shared_call_field_arrivals.contains(id) => previous_state.clone(),
+
             // A reference variable re-pointed through the `&mut` that
             // borrows it (`*r = &t` with `r = &mut x`, #904): x still
             // can't be used while r's borrow is live, and holds the new

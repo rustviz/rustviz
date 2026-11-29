@@ -470,6 +470,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   pub(crate) transfer_sites: BTreeMap<usize, Site>,
   pub(crate) shared_call_sites: BTreeMap<usize, Location>,
   pub(crate) call_field_arrivals: BTreeMap<usize, usize>,
+  pub(crate) shared_call_field_loans: BTreeMap<usize, usize>,
   pub(crate) argument_slots: BTreeMap<usize, (rustc_middle::mir::Location, usize)>,
   /// Ends drawn for the previous fields of an overwritten whole value.
   pub field_overwrite_ends: BTreeSet<usize>,
@@ -1269,6 +1270,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       transfer_sites: BTreeMap::new(),
       shared_call_sites: BTreeMap::new(),
       call_field_arrivals: BTreeMap::new(),
+      shared_call_field_loans: BTreeMap::new(),
       argument_slots: BTreeMap::new(),
       field_overwrite_ends: BTreeSet::new(),
       emitting_expr: None,
@@ -6749,9 +6751,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let read = value_flow.and_then(|flow| {
       if in_macro { flow.read(arg.span) } else { flow.argument_read(arg.span, slots) }
     });
-    let joined_argument = self.break_alt.as_ref().and_then(|_| {
-      value_flow?.unique_argument(read.as_ref().filter(|r| r.exact)?, slots)
-    });
+    let joined_argument = value_flow.and_then(|flow| flow.unique_argument(read.as_ref().filter(|r| r.exact)?, slots))
+      .filter(|slot| self.break_alt.is_some() || self.body_facts.is_some_and(|facts| facts.joined_arguments.contains_key(slot)));
     if read.is_none() && !in_macro && slots.projected_literal.is_none() {
       if let Some(read) = value_flow.and_then(|flow| flow.read(arg.span)) {
         if let OperandEffect::Move(src) = &read.effect {
@@ -9723,7 +9724,14 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             *self.unique_id += 1;
             return Some((line, ExternalEvent::GoOutOfScope { ro, id, exit_site, early: None }));
         }
-        let ends: Vec<_> = facts.scope_ends.for_place(local, ro.name()).iter().filter(|e| !e.optional_unwind).collect();
+        // Failed let-chain operands can drop an already bound value.
+        // MIR gives their cleanup the same span as the successful body's
+        // end, even though it cannot be reached from that body.
+        let mut ends: Vec<_> = facts.scope_ends.for_place(local, ro.name()).iter()
+            .filter(|e| !e.optional_unwind).collect();
+        if let Some(span) = leg.filter(|s| ends.iter().any(|end| end.legs.contains(s))) {
+            ends.retain(|end| end.legs.contains(&span) || !end.bypassed_legs.contains(&span));
+        }
         let normal: Vec<_> = ends.iter().copied().filter(|end| end.site.is_none()).collect();
         let within_leg: Vec<_> = normal.iter().copied().filter(|end|
             leg.is_some_and(|span| span.contains(end.span))).collect();
@@ -10618,16 +10626,32 @@ pub fn emit_struct_field_borrows(&mut self, lhs: &ResourceTy, call: &'tcx Expr<'
     });
     for (lender, is_mut) in lenders.iter().zip(kinds) {
       let id = *self.unique_id;
-      if let (false, Some((result, slot)), ResourceTy::Value(lender), Some(facts)) =
-        (is_mut, result_slot, lender, self.body_facts) {
+      if let (Some((result, slot)), ResourceTy::Value(owner), Some(facts)) =
+        (result_slot, lender, self.body_facts) {
         let mut loans = slot.loans.intersection(&result.argument_loans).filter(|&&id|
-          facts.loans.iter().any(|loan| loan.loan == id && loan.lender_local.is_some() && loan.lender_local == lender.scope_local()
-            && loan.columns.contains(lender.name())));
+          facts.loans.iter().any(|loan| loan.loan == id && loan.lender_local.is_some() && loan.lender_local == owner.scope_local()
+            && loan.columns.contains(owner.name())));
         if let Some(&loan) = loans.next().filter(|_| loans.next().is_none()) {
-          self.call_field_arrivals.insert(id, loan);
+          if !is_mut {
+            self.call_field_arrivals.insert(id, loan);
+          } else if frap.is_ref() && !frap.is_mutref()
+            && self.bwf.borrow_set.location_map().get_index(loan).is_some_and(|(_, data)|
+              matches!(data.kind(), rustc_middle::mir::BorrowKind::Mut { .. })
+                && data.borrowed_place().as_local().is_some_and(|local| Some(local) == owner.owner_local()))
+          {
+            let mut shared = facts.loans.iter().filter(|child| child.kind == "shared"
+              && child.made_through == [loan] && slot.loans.contains(&child.loan)
+              && result.argument_loans.contains(&child.loan));
+            if let Some(child) = shared.next().filter(|_| shared.next().is_none()) {
+              self.shared_call_field_loans.insert(child.loan, loan);
+              self.row_layout.shared_call_field_arrivals.insert(id);
+            }
+            self.row_layout.result_lend_titles.insert(id,
+              crate::svg_generator::hover_messages::shared_field_from_mutable(frap.name(), owner.name()));
+          }
         }
       }
-      let ev = if is_mut {
+      let ev = if is_mut && !self.row_layout.shared_call_field_arrivals.contains(&id) {
         ExternalEvent::MutableBorrow { from: lender.clone(), to: to.clone(), is_partial: false, is_reborrow: false, break_alt: None, via: Some(via.clone()), id, of_ref_var: false }
       } else {
         ExternalEvent::StaticBorrow { from: lender.clone(), to: to.clone(), is_partial: false, is_reborrow: false, break_alt: None, via: Some(via.clone()), id, of_ref_var: false }
@@ -13388,7 +13412,7 @@ pub fn print_out_of_scope(&mut self){
         let renewed = ix.as_ref().map(|ix| ix.renewed_at(&k, rd.assigned_at)).unwrap_or_default();
         held.retain(|l| l.line >= rd.assigned_at || l.direct_holders.first() != Some(&k) || renewed.contains(&l.loan));
       }
-      let ended = self.drawn_references.ended_before_install(rd.borrow_span, self.mir_body, &self.reference_effects);
+      let ended = self.drawn_references.ended_before_install(self.tcx, rd.borrow_span, self.mir_body, &self.reference_effects);
       let loans: Vec<usize> = held.into_iter().map(|l| l.loan).filter(|id| !ended.contains(id)).collect();
       slot_loans.push(loans);
       slots.push(Slot { key: k, rd, rows: (from, usize::MAX), arm: false });
@@ -14315,7 +14339,7 @@ pub fn print_out_of_scope(&mut self){
     if let Some(facts) = facts {
       crate::event_order::order_body(self, facts);
     }
-    note_later_borrowers_in_arms(self.preprocessed_events, false, &self.drawn_references.checked_shared_ends);
+    note_later_borrowers_in_arms(self.preprocessed_events, false, &self.row_layout.checked_shared_ends);
     // (With the retired loans in `borrow_map` meanwhile, under keys of
     // their own: `w.len()` while an earlier `r` of a reused name still
     // borrows w.)
@@ -15208,6 +15232,7 @@ fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], la
               && s.lenders.iter().any(|l| l == lender.name())
           })
           .map(|s| s.name.clone())
+          .chain(layout.copied_call_sharers.get(id).into_iter().flatten().cloned())
           .fold(Vec::new(), |mut names, n| {
             // (Nested loops over the lender, or a holder with two loans
             // of it, `keep(&mut v, &s)` twice: one mention.)

@@ -26,8 +26,26 @@ pub struct CrateFacts {
     pub version: u32,
     pub bodies: Vec<BodyFacts>,
     /// Bodies the fact layer failed on (a panic caught per body), as
-    /// "<def path>: <message>". Empty in a healthy run.
-    pub errors: Vec<String>,
+    /// "<def path>: <message>" in the fact dump. Empty in a healthy run.
+    pub errors: Vec<BodyError>,
+}
+
+#[derive(Debug)]
+pub struct BodyError {
+    pub(crate) func: String,
+    pub(crate) message: String,
+}
+
+impl std::fmt::Display for BodyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.func, self.message)
+    }
+}
+
+impl Serialize for BodyError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 pub(crate) struct JoinedArgument {
@@ -1032,6 +1050,9 @@ pub struct LoanInfo {
     /// The borrowed place as the source writes it (`s`, `p.a`, `v[_]`,
     /// `*b`, `(o as Some).0`).
     pub lender: String,
+    /// Drop glue of the borrowed MIR place, which can differ from its column.
+    #[serde(skip)]
+    pub(crate) borrowed_drop_glue: Option<super::drop_wording::DropGlue>,
     /// The issued borrow is of the contents of a Box.
     #[serde(skip)]
     pub(crate) box_payload: bool,
@@ -1039,10 +1060,9 @@ pub struct LoanInfo {
     /// The root is identified by lender_local even with identical source text.
     #[serde(skip)]
     pub(crate) temp_fields: Option<String>,
-    /// Direct binding of a borrow of the whole temporary and whether
-    /// that borrowed type has drop glue.
+    /// Direct binding of a borrow of the whole temporary.
     #[serde(skip)]
-    pub(crate) temp_borrow: Option<(rustc_middle::mir::Local, bool)>,
+    pub(crate) temp_borrow: Option<rustc_middle::mir::Local>,
     #[serde(skip)]
     pub(crate) projected: Option<ProjectedPlace>,
     #[serde(skip)]
@@ -1129,6 +1149,10 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    pub(crate) fn borrowed_noun(&self) -> Option<&'static str> {
+        self.borrowed_drop_glue?.noun()
+    }
+
     pub(crate) fn reference_place(&self) -> &str {
         self.reference_label.as_ref().map_or(&self.lender, |label| &label.text)
     }
@@ -1540,6 +1564,8 @@ pub(crate) struct ScopeEnd {
     /// This edge is an alternative to the normal return of a call.
     pub optional_unwind: bool,
     pub legs: Vec<rustc_span::Span>,
+    /// This boundary is reached on a sibling edge that skips these legs.
+    pub bypassed_legs: Vec<rustc_span::Span>,
     pub array: Option<ScopeArray>,
     pub partial: Option<PartialDrop>,
     pub span: rustc_span::Span,
@@ -1587,6 +1613,7 @@ impl ScopeEnd {
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
         end.legs.retain(|leg| ends.iter().all(|e| e.legs.contains(leg)));
+        end.bypassed_legs.retain(|leg| ends.iter().all(|e| e.bypassed_legs.contains(leg)));
         if !ends.iter().all(|e| e.array == end.array) { end.array = None; }
         if !ends.iter().all(|e| e.partial == end.partial) { end.partial = None; }
         end.flag = ends.iter().all(|e| e.flag);
@@ -1910,6 +1937,7 @@ mod tests {
                 definitely_initialized: true,
                 optional_unwind: false,
                 legs: vec![],
+                bypassed_legs: vec![],
                 array: None,
                 partial: None,
                 span: DUMMY_SP.with_lo(BytePos(100)).with_hi(BytePos(101)),

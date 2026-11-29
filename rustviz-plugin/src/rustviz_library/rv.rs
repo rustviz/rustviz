@@ -37,6 +37,7 @@ impl Rustviz {
     approx_notes: Vec<ApproxNote>,
     state_table: crate::facts::table::StateTable,
     row_layout: crate::event_order::RowLayout,
+    fact_errors: &[crate::facts::BodyError],
   ) -> Result<Rustviz>{
     /* ******************************************
             --- Build VisualizationData ---
@@ -71,11 +72,43 @@ impl Rustviz {
             --- Render SVG images ---
     ****************************************** */
     let (code_panel, timeline_panel, height) =
-      svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines);
+      svg_generation::render_svg(a_src_str, src_str, &mut vd, &hidden_source_lines, fact_errors);
     // A column of a variable of the same name as another in a separate
     // scope is named with marks the output doesn't show (#598).
     let code_panel = crate::expr_visitor_utils::display_text(&code_panel);
     let timeline_panel = crate::expr_visitor_utils::display_text(&timeline_panel);
     Ok(Rustviz { code_panel, timeline_panel, height, facts: None })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::facts::BodyError;
+
+  #[test]
+  fn incomplete_figure_names_the_failed_body_without_a_fact_dump_2003() {
+    let source = "struct D;\nimpl Drop for D {\n    fn drop(&mut self) {}\n}\n";
+    let render = |errors: &[BodyError]| Rustviz::new(
+      &source.replace('&', "&amp;"), source, vec![], BTreeMap::new(), 1,
+      HashMap::new(), HashMap::new(), vec![], vec![], HashSet::new(),
+      vec![], Default::default(), Default::default(), errors,
+    ).unwrap();
+    let healthy = render(&[]);
+    let incomplete = render(&[BodyError {
+      func: "<D as Drop>::drop".into(),
+      message: "injected panic".into(),
+    }]);
+    assert!(incomplete.facts.is_none());
+    assert!(!healthy.code_panel.contains("rv-fact-failure"));
+    assert!(incomplete.code_panel.contains("class=\"rv-fact-failure\""));
+    assert!(incomplete.code_panel.contains("RustViz hit an internal error"));
+    assert!(incomplete.code_panel.contains("&lt;D as Drop&gt;::drop"));
+    assert!(incomplete.code_panel.contains("This figure may be incomplete. Please report it."));
+    assert!(!incomplete.code_panel.contains("injected panic"));
+    assert!(incomplete.height > healthy.height);
+    for panel in [incomplete.code_panel, incomplete.timeline_panel] {
+      assert!(panel.contains(&format!("height=\"{}px\"", incomplete.height)));
+    }
   }
 }

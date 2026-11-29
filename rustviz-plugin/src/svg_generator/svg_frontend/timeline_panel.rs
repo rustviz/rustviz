@@ -3283,6 +3283,8 @@ fn render_dot(
                         data.title = title;
                     } else if let Some(title) = variant_payload_release_title(event, visualization_data, hash) {
                         data.title = title;
+                    } else if let Some(title) = owner_release_title(event, &mut name, visualization_data) {
+                        data.title = title;
                     } else {
                         let may_be_none = matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                             && option_ref_copy(visualization_data, hash, &name, Some(*line_number)).is_some()
@@ -3450,7 +3452,9 @@ fn render_dot(
                 data.title = iterator_item_stop_title(&visualization_data.timelines[hash].resource_access_point, "on this path");
             }
         }
-        if matches!(event, Event::MutableLend { .. } | Event::StaticLend { .. }) {
+        if matches!(event, Event::MutableLend { .. } | Event::StaticLend { .. })
+            || matches!(event, Event::StaticBorrow { id, .. } if layout.shared_call_field_arrivals.contains(id))
+        {
             if let Some(text) = layout.result_lend_titles.get(&event.get_id()) {
                 data.title.clone_from(text);
             }
@@ -3466,6 +3470,15 @@ fn render_dot(
                     data.title.push(' ');
                     data.title.push_str(restored);
                 }
+            }
+        }
+        if let Event::StaticReacquire { id, still_borrowed_by, .. } = event {
+            if !still_borrowed_by.is_empty()
+                && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some()
+                && !data.title.ends_with(" read-only while the borrow is live")
+            {
+                let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
+                data.title.push_str(&format!("; {lender} is read-only while the borrow is live"));
             }
         }
         if let Event::StaticReacquire { from: ResourceTy::Value(callee), id, .. }
@@ -3665,7 +3678,7 @@ fn render_dot(
         }
         let rap = &visualization_data.timelines[hash].resource_access_point;
         let id = event.get_id();
-        if layout.projected_copy_releases.contains(&id) && !rap.is_ref()
+        if layout.field_release_owner.contains(&id) && !rap.is_ref()
             && matches!(event, Event::StaticReacquire { .. })
         {
             let table = &visualization_data.state_table;
@@ -5219,6 +5232,26 @@ fn holder_holds_value(vd: &VisualizationData, rap: &ResourceAccessPoint) -> bool
 fn binding_drop_glue(vd: &VisualizationData, rap: &ResourceAccessPoint) -> Option<crate::facts::table::ColumnDropGlue> {
     let function = *vd.fn_source_lines.get(rap.hash())?;
     vd.state_table.column_drop_glue(function, rap.name(), rap.owner_local())
+}
+
+fn owner_release_title(event: &Event, name: &mut String, vd: &VisualizationData) -> Option<String> {
+    let (Event::StaticReacquire { is, still_borrowed_by, .. }
+        | Event::MutableReacquire { is, still_borrowed_by, .. }) = event else { return None };
+    if !still_borrowed_by.is_empty() { return None; }
+    let noun = match is {
+        ResourceTy::Value(owner) if !owner.is_ref() => binding_drop_glue(vd, owner)?.glue.noun(),
+        ResourceTy::Deref(owner) if !owner.is_ref() => {
+            // This dot names the Box payload. Its drop glue can differ from the Box's.
+            let function = *vd.fn_source_lines.get(owner.hash())?;
+            let [id] = vd.state_table.end_loans.get(&event.get_id())?.as_slice() else { return None };
+            let loan = vd.state_table.loan(function, *id)?;
+            if !loan.box_payload || loan.lender_local != owner.owner_local() { return None; }
+            loan.borrowed_noun()
+        }
+        _ => return None,
+    };
+    let lender = styled_name_html(event.deref_name(name));
+    Some(hover_messages::borrow_end_restored(&lender, matches!(event, Event::MutableReacquire { .. }), noun))
 }
 
 // Title for a vertical timeline segment. Routes around the generic
@@ -7800,8 +7833,11 @@ fn render_generic_arrow(
             // is known even when no single loan describes the holder's path.
             let kind_of = |id| lookup(id).and_then(hover_messages::loan_kind_word);
             let kind = ids.first().and_then(|id| kind_of(*id)).filter(|k| ids.iter().all(|id| kind_of(*id) == Some(*k)));
-            if let Some(kind) = layout.available_after_store_end.get(&id).and_then(|id| kind_of(*id)) {
-                hover_messages::arrow_repoint_release(from, to, kind)
+            if let Some((released, kind)) = layout.available_after_store_end.get(&id).and_then(|id| {
+                let released = lookup(*id)?;
+                Some((released, hover_messages::loan_kind_word(released)?))
+            }) {
+                hover_messages::arrow_repoint_release(from, to, kind, released)
             } else {
                 hover_messages::arrow_end_title(from, to, static_lender.as_ref(), *of_ref_var, loan, kind,
                     layout.pattern_payloads.get(&id), layout.named_loan_ends.get(&id).copied())
@@ -7811,10 +7847,11 @@ fn render_generic_arrow(
             visualization_data.row_layout.result_lend_titles.get(&external_event.get_id())),
     };
 
-    if layout.copy_release_arrows.contains(&id) && !title.contains("Ending the borrow doesn't move the") {
-        let noun = if crate::svg_generator::data::borrowed_place_holds_value(to) { "value" } else { "resource" };
+    let movement_prefix = hover_messages::BORROW_END_MOVEMENT;
+    if let Some(movement) = layout.copy_release_movement.get(&id).filter(|_| !title.contains(movement_prefix)) {
         if !title.ends_with('.') { title.push('.'); }
-        title.push_str(&format!(" Ending the borrow doesn't move the {noun}"));
+        title.push(' ');
+        title.push_str(movement);
     }
     let projected = layout.projected_loan_places.get(&id)
         .map(|(_, place)| hover_messages::projected_place_html(place));
@@ -7823,14 +7860,19 @@ fn render_generic_arrow(
         // A proven release can refine who borrows what. The ordinary
         // arrow's distinction between ending a loan and moving its
         // referent still applies, with the noun selected for that type.
-        let movement = ["Ending the borrow doesn't move the resource", "Ending the borrow doesn't move the value"]
-            .into_iter().find(|clause| !end.contains("Ending the borrow doesn't move the")
-                && (title.contains(*clause) || layout.fork_arrow_titles.get(&id).is_some_and(|text| text.contains(*clause))));
+        let movement = if end.contains(movement_prefix) {
+            None
+        } else {
+            title.split_once(movement_prefix)
+                .or_else(|| layout.fork_arrow_titles.get(&id)?.split_once(movement_prefix))
+                .map(|(_, rest)| rest.trim_end_matches('.').to_owned())
+        };
         title.clone_from(end);
         if let Some(clause) = movement {
             if !title.ends_with('.') { title.push('.'); }
             title.push(' ');
-            title.push_str(clause);
+            title.push_str(movement_prefix);
+            title.push_str(&clause);
         }
     } else if let Some(operand) = layout.aggregate_titles.get(&id).or_else(|| layout.call_slot_ends.get(&id)) {
         title.clone_from(operand);
@@ -11314,14 +11356,15 @@ fn render_branches(
                 }
             }
 
-            // This leg combines several feasible incoming edges. Its
-            // approach to the qualified end has the same path dependence.
-            if let Some((row, cases)) = branch.e_data.iter()
-                .filter(|(_, e)| matches!(e, Event::MutableReacquire { .. } | Event::StaticReacquire { .. })).find_map(|(row, e)|
-                visualization_data.row_layout.fork_end_cases.get(&e.get_id()).map(|cases| (row, cases))) {
+            // Explain how this leg can be reached while keeping the
+            // incoming state's restriction up to its own release mark.
+            if let Some((row, cases)) = branch.e_data.iter().find_map(|(row, e)|
+                visualization_data.row_layout.fork_end_approach.get(&e.get_id()).map(|cases| (row, cases))) {
                 for seg in segs.iter_mut().filter(|seg| seg.rows.1 <= *row
                     && matches!(seg.state, State::RevokedPrivilege { .. } | State::PartialPrivilege { s: LineState::Full })) {
-                    seg.title.clone_from(cases);
+                    if !seg.title.ends_with('.') { seg.title.push('.'); }
+                    seg.title.push(' ');
+                    seg.title.push_str(cases);
                 }
             }
 
@@ -11570,7 +11613,8 @@ fn aggregate_move_point(
 fn qualified_end(vd: &VisualizationData, history: &[(usize, Event)]) -> Option<usize> {
     history.iter()
         .filter(|(_, e)| matches!(e, Event::MutableReacquire { .. } | Event::StaticReacquire { .. }))
-        .find(|(_, e)| vd.row_layout.fork_end_cases.contains_key(&e.get_id()))
+        .find(|(_, e)| vd.row_layout.fork_end_cases.contains_key(&e.get_id())
+            && !vd.row_layout.qualified_entry_ends.contains(&e.get_id()))
         .map(|(row, _)| *row)
 }
 
@@ -12258,6 +12302,7 @@ fn render_timeline(
             continue;
         }
         let mut bounds = vec![*seg_start];
+        let mut allocation_drop = None;
         if owner {
             // OOS includes the placeholder occupied by the arm legs.
             if matches!(state, State::OutOfScope | State::ResourceMoved { dropped_by_hand: true, .. }) {
@@ -12269,13 +12314,21 @@ fn render_timeline(
                 // dot with a borrow and release earlier in the statement.
                 // At a branch join or a replacement, the corresponding
                 // arm or store supplies its own connector.
-                let connects_drop = history.iter().any(|(l, e)| l == seg_start && matches!(e, Event::Move { .. }))
-                    && history.iter().any(|(l, e)| l == seg_end && matches!(e, Event::OwnerGoOutOfScope { early: None, .. }))
-                    && !history.iter().any(|(l, e)| seg_start <= l && l <= seg_end && matches!(e, Event::Branch { .. }));
-                if !connects_drop || !visualization_data.fn_source_lines.get(hash)
+                let scope_end = history.iter().find_map(|(row, event)| match event {
+                    Event::OwnerGoOutOfScope { id, early: None, exit_site, .. } if row == seg_end => Some((id, exit_site)),
+                    _ => None,
+                });
+                if scope_end.is_none()
+                    || !history.iter().any(|(l, e)| l == seg_start && matches!(e, Event::Move { .. }))
+                    || history.iter().any(|(l, e)| seg_start <= l && l <= seg_end && matches!(e, Event::Branch { .. }))
+                    || !visualization_data.fn_source_lines.get(hash)
                     .is_some_and(|&function| visualization_data.state_table.is_box(function, rap.name(), rap.scope_local())) {
                     continue;
                 }
+                allocation_drop = scope_end.filter(|(_, site)| site.is_none())
+                    .and_then(|(id, _)| visualization_data.row_layout.scope_ends.get(id))
+                    .filter(|end| end.has_value && end.box_has_allocation && !end.moved && !end.unassigned
+                        && end.effect.runs() && (end.payload_moved || end.payload_maybe));
             }
             bounds.extend(seg_start + 1..*seg_end);
         } else if table_ref_rows {
@@ -12300,6 +12353,8 @@ fn render_timeline(
         // that supplies it. Keep the connector up to that transfer dot.
         let to_block_move = owner && history.iter().any(|(at, event)| at == seg_end &&
             matches!(event, Event::Move { break_alt: Some(alt), .. } if alt.runtime != AltRuntime::Skipped));
+        let skipped_store = owner && history.iter().any(|(at, event)| at == seg_start
+            && matches!(event, Event::OwnerDropAtReassign { skipped: true, .. }));
         for w in bounds.windows(2) {
             // Connect events such as a join and a conditional drop only if
             // the MIR continuation can hold the closure the whole way. A
@@ -12321,7 +12376,16 @@ fn render_timeline(
                 let point = (between_marks || before_field_release)
                     .then(|| segment_interval_point(visualization_data, row, history)).flatten();
                 let aggregate = line(row).and_then(|src| aggregate_move_point(&aggregate_moves, *seg_start, row, src));
-                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move);
+                let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move, skipped_store)
+                    .or_else(|| {
+                        // The incoming source-row snapshot can include
+                        // cleanup or be absent after a jump. Connect to
+                        // a scope end that proves the Box allocation
+                        // survives even if its payload is gone.
+                        let end = allocation_drop?;
+                        Some((State::FullPrivilege { s: LineState::Full },
+                            hover_messages::state_box_contents_moved(rap.name(), end.payload_maybe)))
+                    });
                 if piece.is_none() && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. })) {
                     trunk_ended |= visualization_data.fn_source_lines.get(hash).zip(line(w[0]))
                         .is_some_and(|(f, src)| trunk_ends_at_fields(visualization_data, *f, rap.name(), w[0], src));
@@ -12507,7 +12571,7 @@ fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, ro
 /// only below its last mark. Between marks use the MIR effect boundary.
 fn owner_segment(
     rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, layout: &State,
-    interior: bool, point: Option<crate::facts::schema::SegmentPoint>, to_block_move: bool,
+    interior: bool, point: Option<crate::facts::schema::SegmentPoint>, to_block_move: bool, skipped_store: bool,
 ) -> Option<(State, String)> {
     let function = *vd.fn_source_lines.get(rap.hash())?;
     let src = rv_attrs::line_of(row, &vd.row_lines)?;
@@ -12518,13 +12582,20 @@ fn owner_segment(
         table.segment_cell(function, rap.name(), src)
             .or_else(|| table.arms_joined_cell(function, rap.name(), src))
     };
-    let (state, mut title) = owner_segment_of(rap, vd, row, layout, cell, None, false, to_block_move, &|column| {
+    let moved_after_skipped_store = skipped_store && !to_block_move
+        && cell.as_ref().is_some_and(|cell| cell.init == crate::facts::table::Init::Moved);
+    let (mut state, mut title) = owner_segment_of(rap, vd, row, layout, cell, None, false, to_block_move, &|column| {
         if interior {
             table.segment_point_cell(function, column, point?).cloned()
         } else {
             table.segment_cell(function, column, src)
         }
     })?;
+    // Replay can carry the store's solid segment past its checked-only
+    // path. On a continuing path that still has the move, draw it dashed.
+    if moved_after_skipped_store {
+        state = State::FullPrivilege { s: LineState::Uninit };
+    }
     if interior && matches!(state, State::PartialPrivilege { s: LineState::Full })
         && !rap.holds_value() && !rap.holds_borrow()
     {

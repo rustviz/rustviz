@@ -6,9 +6,11 @@
 //! `RV_RUNNER=local` backend; reinstall it after plugin changes
 //! (`cargo install --locked --path rustviz-plugin`).
 
-use std::env;
+#[allow(dead_code)]
+#[path = "common/plugin.rs"]
+mod plugin;
+
 use std::fs;
-use std::process::{Command, Stdio};
 
 use rustviz_lib::{error_kind, ErrorKind, Rustviz, DOES_NOT_COMPILE_INTRO, UNSUPPORTED_PREFIX};
 
@@ -50,31 +52,15 @@ const TYPE_ERROR: &str = r#"fn main() {
 }
 "#;
 
-fn ensure_plugin_installed() {
-    let ok = Command::new("cargo")
-        .args(["rv-plugin", "--help"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    assert!(
-        ok,
-        "`cargo rv-plugin` not on PATH. Run `cargo install --path rustviz-plugin --locked` \
-         before `cargo test`."
-    );
-}
-
 fn render(src: &str) -> Result<Rustviz, Box<dyn std::error::Error>> {
-    ensure_plugin_installed();
-    env::set_var("RV_RUNNER", "local");
-    Rustviz::new(src)
+    plugin::ensure_installed();
+    plugin::render(src)
 }
 
 /// Run `cargo rv-plugin` directly on `src` (what `rustviz-lib`'s local
 /// backend does) and return (success, stderr).
 fn run_plugin_raw(src: &str) -> (bool, String) {
-    ensure_plugin_installed();
+    plugin::ensure_installed();
     let dir = tempfile::tempdir().unwrap();
     let crate_dir = dir.path().join("user-code");
     fs::create_dir_all(crate_dir.join("src")).unwrap();
@@ -85,8 +71,7 @@ fn run_plugin_raw(src: &str) -> (bool, String) {
     .unwrap();
     fs::write(crate_dir.join("rust-toolchain.toml"), rustviz_lib::TOOLCHAIN).unwrap();
     fs::write(crate_dir.join("src").join("lib.rs"), src).unwrap();
-    let out = Command::new("cargo")
-        .arg("rv-plugin")
+    let out = plugin::command()
         .current_dir(&crate_dir)
         // The developer escape hatches restore the full panic output.
         .env_remove("RUST_BACKTRACE")

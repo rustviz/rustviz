@@ -315,10 +315,11 @@ fn manually_taken<'tcx>(
 
 /// Walk a shared destructor's suffix back to the continuing inputs. Read
 /// after the incoming effect (including a call initializing its destination).
+/// A shared exit from the checked CFG may be unreachable at runtime, leaving
+/// no exits to cut from the walk.
 fn continuing_drop_inputs(body: &Body<'_>, local: Local, drop: Location, exits: &BTreeSet<Location>, folded_edges: &BTreeSet<(BasicBlock, BasicBlock)>, runs: &BTreeSet<BasicBlock>,
                          original_blocks: &BTreeMap<BasicBlock, BasicBlock>) -> Vec<Location> {
     let original = |bb: BasicBlock| original_blocks.get(&bb).copied().unwrap_or(bb);
-    debug_assert!(!exits.is_empty() || !folded_edges.is_empty());
     let mut work = vec![drop];
     let mut seen = BTreeSet::new();
     let mut inputs = Vec::new();
@@ -3107,12 +3108,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             line: cx.row_of(*loc),
             col: cx.rows.col.get(loc).copied().unwrap_or(0),
             lender,
+            borrowed_drop_glue: Some(drop_glue(bp.ty(body, tcx).ty)),
             box_payload: bp.iter_projections().last().is_some_and(|(base, step)|
                 step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box()),
             projected: cx.names.projected(tcx, body, bp),
             payload: cx.names.payload(tcx, body, bp),
             temp_borrow: bp.as_local().filter(|_| source == "temporary")
-                .and_then(|_| bd.assigned_place().as_local()).map(|l| (l, known_needs_drop(bp.ty(body, tcx).ty))),
+                .and_then(|_| bd.assigned_place().as_local()),
             temp_fields: (source == "temporary" && bp.projection.iter().all(|p| matches!(p, ProjectionElem::Field(..))))
                 .then(|| cx.names.name_in_temp(body, bp, String::new())),
             columns: cols,
@@ -3188,6 +3190,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             line,
             col,
             lender: u.lender.clone(),
+            borrowed_drop_glue: u.place.map(|p| p.ty(body, tcx).ty)
+                .or_else(|| body.local_decls[u.param?].ty.builtin_deref(false))
+                .map(drop_glue),
             box_payload: u.place.is_some_and(|p| p.iter_projections().last().is_some_and(|(base, step)|
                 step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box())),
             temp_fields: None, temp_borrow: None,
@@ -4518,7 +4523,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
     let mut named_shared_loans = BTreeMap::<_, BTreeSet<_>>::new();
     for li in &loans {
-        if li.kind == "shared" && !li.direct_locals.is_empty() {
+        if li.kind == "shared" && !li.holders.is_empty() {
             if let Some(local) = bwf.borrow_set.location_map().get_index(li.loan)
                 .and_then(|(_, data)| data.borrowed_place().as_local())
             {
@@ -4630,6 +4635,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let borrowed = resolve_temp_deref(tcx, body, other.borrowed_place());
                         if !places_conflict(tcx, body, borrowed, place, PlaceConflictBias::Overlap) { return true; }
                         if borrowed != place || other.kind() != BorrowKind::Shared { return false; }
+                        let holds_on_edge = |slot: Place<'tcx>| {
+                            let origins = direct.before(to, slot);
+                            let carries = origins.definite_loan() == Some(id.index())
+                                || origins.complete() && origins.retained.get(&id.index()) == Some(&true)
+                                || origins.definite_call().is_some();
+                            carries && held_by_place(slot, t.start_index(to)).contains(&id.index())
+                        };
                         let mut holders = holder_places.get(&id.index()).into_iter().flatten().filter(|(slot, _)| {
                             // Formatting can borrow the reference slot
                             // itself. It keeps the slot's value live even
@@ -4639,10 +4651,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 borrow.borrowed_place() == *slot
                             });
                             decl_place_ty(tcx, body, *slot).is_ref()
-                                && direct.before(to, *slot).definite_loan() == Some(id.index())
-                                && (held_by_place(*slot, t.start_index(to)).contains(&id.index()) || borrowed_slot())
+                                && (holds_on_edge(*slot)
+                                    || direct.before(to, *slot).definite_loan() == Some(id.index())
+                                        && borrowed_slot())
                         }).peekable();
-                        if holders.peek().is_none() { return false; }
+                        if holders.peek().is_none() {
+                            // A reference returned through a call may
+                            // keep the loan by its signature, even when
+                            // no direct slot transfer recorded it.
+                            let mut through_call = columns.iter().filter(|(_, slot, _)| slot.as_local().is_some()
+                                && decl_place_ty(tcx, body, *slot).is_ref()
+                                && holds_on_edge(*slot)).peekable();
+                            if through_call.peek().is_none() { return false; }
+                            remaining.extend(through_call.map(|(_, slot, name)| EndPlace::new(tcx, *slot, name.clone())));
+                        }
                         remaining.extend(holders.map(|(slot, name)| EndPlace::new(tcx, *slot, name.clone())));
                         true
                     });
@@ -5823,10 +5845,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         !exits.is_empty()
     });
     let mut leg_entries = BTreeMap::<Span, BTreeSet<_>>::new();
-    let spans = switches.iter().filter_map(|s| {
-        let (owner, index) = (s.branch?, s.arm?);
-        let (_, targets) = exclusive_edges.iter().find(|(edge, _)| *edge == s.edge)?;
-        let span = match tcx.hir_node(owner) {
+    let mut leg_bypasses = BTreeMap::<Span, BTreeSet<_>>::new();
+    let arm_span = |owner, index: usize| {
+        Some(match tcx.hir_node(owner) {
             rustc_hir::Node::Expr(e) => match e.kind {
                 rustc_hir::ExprKind::If(_, yes, no) => if index == 0 { yes.span } else { no?.span },
                 rustc_hir::ExprKind::Match(_, arms, _) => arms.get(index)?.body.span,
@@ -5834,11 +5855,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             },
             rustc_hir::Node::LetStmt(stmt) if index == 0 => stmt.els?.span,
             _ => return None,
-        };
-        Some((span, targets))
-    });
-    for (span, targets) in spans {
-        leg_entries.entry(span).or_default().extend(targets);
+        })
+    };
+    for s in &switches {
+        let (Some(owner), Some(index)) = (s.branch, s.arm) else { continue };
+        let Some((_, targets)) = exclusive_edges.iter().find(|(edge, _)| *edge == s.edge) else { continue };
+        if let Some(span) = arm_span(owner, index) {
+            leg_entries.entry(span).or_default().extend(targets);
+        }
+        for sibling in switches.iter().filter(|other| other.branch == Some(owner) && other.arm != Some(index)) {
+            if let Some(span) = sibling.arm.and_then(|arm| arm_span(owner, arm)) {
+                leg_bypasses.entry(span).or_default().extend(targets);
+            }
+        }
     }
     let argument_fields: Vec<_> = body.basic_blocks.iter().flat_map(|block| &block.statements).filter_map(|stmt| {
         let StatementKind::Assign(assignment) = &stmt.kind else { return None };
@@ -5874,6 +5903,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         // Test the executable copies of both the arm entry and the end.
         let legs = scope_legs(dom, &leg_entries, sites);
+        let bypassed_legs = scope_legs(dom, &leg_bypasses, sites);
         let boundary = cx.r.line_hi(cx.r.span_of(loc));
         let row = site.map_or(boundary, |span| cx.r.line_lo(span));
         let mut parts = match rt_md.rev_lookup.find(Place::from(local).as_ref()) {
@@ -5906,7 +5936,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
                         || target.is_some() && !closure_has_no_return(tcx, func))),
                 partial: parts.iter().position(|(l, col, _)| *l == local && col == name).map(|i| parts.swap_remove(i).2),
-                array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
+                array: None, legs: legs.clone(), bypassed_legs: bypassed_legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
                 field_order: place.projection.iter().filter_map(|e| match e {
                     ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
                 }).collect(),

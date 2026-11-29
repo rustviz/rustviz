@@ -3327,13 +3327,7 @@ pub fn event_dot_closure_capture_mut_borrow(my_name: &String, from_name: &String
 // |   |
 // o-->*   the star event (&)
 pub fn event_dot_static_reacquire(my_name: &String, holds_value: bool) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "{0}'s {1} is no longer immutably borrowed",
-        my_name_fmt, held(holds_value)
-    )
+    borrow_end_restored(&styled_name_html(my_name), false, Some(held(holds_value)))
 }
 
 // 1   0
@@ -3342,13 +3336,13 @@ pub fn event_dot_static_reacquire(my_name: &String, holds_value: bool) -> String
 // |
 // o-->*   the star event (&mut)
 pub fn event_dot_mut_reacquire(my_name: &String, holds_value: bool) -> String {
-    // update styling
-    let my_name_fmt = styled_name_html(my_name);
-    
-    format!(
-        "{0}'s {1} is no longer mutably borrowed",
-        my_name_fmt, held(holds_value)
-    )
+    borrow_end_restored(&styled_name_html(my_name), true, Some(held(holds_value)))
+}
+
+pub(crate) fn borrow_end_restored(lender: &str, mutable: bool, noun: Option<&str>) -> String {
+    let adverb = if mutable { "mutably" } else { "immutably" };
+    let subject = noun.map_or_else(|| lender.to_owned(), |noun| format!("{lender}'s {noun}"));
+    format!("{subject} is no longer {adverb} borrowed")
 }
 
 
@@ -3366,6 +3360,12 @@ pub(crate) fn reference_slot_transfer(call: &str, source: &str, destination: &st
 /// In a `BorrowVia`'s `passed_on`, the `?` operator (`v.first()?`,
 /// #1352), which passes the borrow on like `unwrap`.
 pub const TRY_PASSES_ON: &str = "\u{1d}?";
+
+pub(crate) fn shared_field_from_mutable(field: &str, owner: &str) -> String {
+    let field = styled_name_html(field);
+    let owner = styled_name_html(owner);
+    format!("{field} holds a shared reference. The borrow checker keeps the mutable borrow of {owner} live while {field} is in use. {owner} can't be used while the borrow is live")
+}
 
 pub(crate) fn call_constraint_borrow(via: &BorrowVia, from: &ResourceTy, to: &ResourceTy,
     mutable: bool, projected: Option<&str>,
@@ -5996,13 +5996,13 @@ pub fn event_dot_dead_loan_note(lender: &String, borrower: &String, repoint: Opt
     let (x, c) = (styled_name_html(lender), styled_name_html(borrower));
     match repoint {
         Some((n, true)) => format!(
-            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on paths that skip line {n}"
+            "{DEAD_LOAN_NOTE_START} {c} was given a new reference on line {n}, so {c}'s old borrow of {x} is already over here"
         ),
         Some((n, false)) => format!(
-            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on paths that skip line {n}"
+            "{DEAD_LOAN_NOTE_START} {c} is given a new reference on line {n} before it is used again, so {c}'s old borrow of {x} is already over here"
         ),
         None => format!(
-            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s borrow of {x} is already over here; {x} stays borrowed only on the other paths"
+            "{DEAD_LOAN_NOTE_START} {c} isn't used again, so {c}'s old borrow of {x} is already over here. That loan can stay live on paths that still use the old reference"
         ),
     }
 }
@@ -7374,11 +7374,20 @@ pub fn loan_kind_word(loan: &crate::facts::LoanInfo) -> Option<&'static str> {
 
 /// The named holder carried this loan and the whole lender is usable on
 /// its normal successor. Retain the distinction between a return and a move.
-pub fn arrow_repoint_release(from: &ResourceTy, to: &ResourceTy, kind: &str) -> String {
+pub fn arrow_repoint_release(from: &ResourceTy, to: &ResourceTy, kind: &str, loan: &crate::facts::LoanInfo) -> String {
     let holder = styled_name_html(&from.name());
     let lender = styled_name_html(&to.name());
-    let value = if crate::svg_generator::data::borrowed_place_holds_value(to) { "value" } else { "resource" };
-    format!("{holder}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
+    let movement = borrow_end_movement(loan.borrowed_noun());
+    format!("{holder}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}. {movement}")
+}
+
+pub(crate) const BORROW_END_MOVEMENT: &str = "Ending the borrow doesn't move ";
+
+pub(crate) fn borrow_end_movement(noun: Option<&str>) -> String {
+    match noun {
+        Some(noun) => format!("{BORROW_END_MOVEMENT}the {noun}"),
+        None => format!("{BORROW_END_MOVEMENT}what was borrowed"),
+    }
 }
 
 /// An end arrow is anchored on the lender's column. Only an identified
@@ -7412,17 +7421,16 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
         _ => column.clone(),
     };
     if let (Some(kind), Some(l)) = (kind, loan) {
-        let temporary = l.temp_borrow.filter(|(binding, _)| l.issuance_path.is_empty()
+        let temporary = l.temp_borrow.filter(|binding| l.issuance_path.is_empty()
             && from.extract_rap().and_then(|r| r.ref_local()) == Some(*binding)
             && l.lender_local.is_some() && to.extract_rap().and_then(|r| r.owner_local()) == l.lender_local);
         let named = (l.direct_holder.as_deref() == Some(&from.name())
             || l.kind == "unique" && l.direct_holders.contains(&from.name()))
             && (l.lender == to.name() || l.through.as_deref() == Some(&to.name()) && l.lender == format!("*{}", to.name()));
         if l.runs && l.issued_on.is_none() && (temporary.is_some() || named) {
-            let plain = temporary.map_or_else(|| of_ref_var || crate::svg_generator::data::borrowed_place_holds_value(to), |(_, glue)| !glue);
-            let value = if plain { "value" } else { "resource" };
+            let movement = borrow_end_movement(l.borrowed_noun());
             let access = if box_payload { &column } else { &place };
-            return format!("{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. Ending the borrow doesn't move the {value}");
+            return format!("{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. {movement}");
         }
         let same_owner = to.extract_rap().and_then(|r| r.scope_local())
             .is_some_and(|local| l.lender_local == Some(local));
@@ -7431,17 +7439,17 @@ pub fn arrow_end_title(from: &ResourceTy, to: &ResourceTy, static_lender: Option
             let path = if l.issued_on.is_some() || !l.issuance_path.is_empty() {
                 "On this path, "
             } else { "" };
-            let value = held(of_ref_var || crate::svg_generator::data::borrowed_place_holds_value(to));
+            let movement = borrow_end_movement(l.borrowed_noun());
             let access = if box_payload { &column } else { &place };
-            return format!("{path}{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. Ending the borrow doesn't move the {value}");
+            return format!("{path}{holder}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {access}. {movement}");
         }
     }
     let borrow = kind.map_or_else(|| "borrow".to_string(), |kind| format!("{kind} borrow"));
     let mut title = format!("If {holder} holds a {borrow} affecting {place}, that borrow ends here. It no longer restricts access to {place}");
-    if named_end == Some(false) && loan.is_some_and(|l| l.runs && l.whole.contains(&to.name()))
+    if let Some(l) = loan.filter(|l| named_end == Some(false) && l.runs && l.whole.contains(&to.name()))
     {
-        let value = held(of_ref_var || crate::svg_generator::data::borrowed_place_holds_value(to));
-        title.push_str(&format!(". Ending the borrow doesn't move the {value}"));
+        title.push_str(". ");
+        title.push_str(&borrow_end_movement(l.borrowed_noun()));
     }
     title
 }
@@ -7495,11 +7503,11 @@ pub(crate) fn array_loan_release(holder: Option<&str>, lender: &str, kind: &str)
     format!("{subject} ends. This borrow no longer restricts access to {place}.")
 }
 
-pub(crate) fn reference_hold_end(holder: &str, lender: &str, kind: &str) -> String {
+pub(crate) fn reference_hold_end(holder: &str, lender: Option<&str>, kind: &str) -> String {
     let holder = styled_name_html(holder);
-    let lender = styled_name_html(lender);
     let borrow = if kind == "mut" { "original mutable borrow" } else { "shared borrow" };
-    format!("{holder} stops using its shared reference. The {borrow} of {lender} remains live.")
+    let place = lender.map_or_else(String::new, |lender| format!(" of {lender}"));
+    format!("{holder} stops using its shared reference. The {borrow}{place} remains live.")
 }
 
 pub(crate) const POSSIBLY_CONTINUING_LOANS: &str =

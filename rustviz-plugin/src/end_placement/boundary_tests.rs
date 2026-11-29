@@ -1717,3 +1717,24 @@ fn a_guarded_match_releases_a_reborrow_on_its_executable_arms_1884() {
     }
   });
 }
+
+#[test]
+fn a_generation_passed_through_a_loop_join_releases_on_its_call_edge_1884() {
+  check_body("tests/joined_call_histories_1884.rs", "same_holder", |visitor, facts| {
+    // Only the final break installs b's loan in ra. All breaks pass
+    // through the same take call, but only one passes this generation.
+    let edge = facts.rows.iter().flat_map(|row| &row.facts).find(|event| {
+      matches!(&event.fact, Fact::BorrowEnd { lender, .. } if lender == "b")
+    }).expect("the compiler records the release of b");
+    assert_eq!(edge.occurrence.at.block.index(), 9);
+    assert_eq!(edge.occurrence.successor.unwrap().block.index(), 10);
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), Some(&visitor.end_loans), &mut slots);
+    let (_, event, path) = slots.iter().find(|(_, event, _)| {
+      let (from, to) = endpoints(event);
+      from.real_name() == "ra" && to.real_name() == "b"
+    }).expect("the rendered return of b");
+    assert!(matches!(path.as_slice(), [(_, 0)]), "{path:?}");
+    assert_eq!(visitor.row_layout.arm_end_occurrences.get(&event.get_id()), Some(&edge.occurrence));
+  });
+}

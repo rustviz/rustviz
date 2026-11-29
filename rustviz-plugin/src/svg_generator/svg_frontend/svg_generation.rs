@@ -5,6 +5,7 @@ use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
 use handlebars::Handlebars;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt::Write;
 use crate::svg_generator::svg_frontend::templates::*;
 use crate::svg_generator::svg_frontend::themes::theme_css;
 use log::info;
@@ -15,6 +16,7 @@ struct SvgData {
     visualization_name: String,
     css: String,
     code: String,
+    fact_failure_note: String,
     diagram: String,
     tl_id: String,
     tl_width: i32,
@@ -223,12 +225,23 @@ fn split_same_line_borrow_ends(
             }
         }
     }
+    // The usual split puts the end of a borrow made here below the
+    // stack. A compiler-proved earlier release belongs above the later
+    // release, even when it was made on this line.
+    for (i, early) in group.iter().enumerate() {
+        for (j, late) in group.iter().enumerate() {
+            if layout.shared_release_order.contains(&(early.get_id(), late.get_id())) {
+                moved[i] = false;
+                moved[j] = true;
+            }
+        }
+    }
     let mut front = Vec::new();
     let mut back = Vec::new();
     for (e, m) in group.iter().zip(moved) {
         if m { back.push(e.clone()) } else { front.push(e.clone()) }
     }
-    note_still_borrowed_below(&mut front, &back);
+    note_still_borrowed_below(&mut front, &back, &layout.checked_shared_ends);
     (front, back)
 }
 
@@ -239,7 +252,7 @@ fn split_same_line_borrow_ends(
 /// said "v's resource is no longer immutably borrowed" a row above _y's
 /// (#1440). Only ends of the same kind (two shared loans; two mutable
 /// ones can't overlap), each from another reference.
-fn note_still_borrowed_below(front: &mut [ExternalEvent], back: &[ExternalEvent]) {
+fn note_still_borrowed_below(front: &mut [ExternalEvent], back: &[ExternalEvent], checked: &BTreeSet<usize>) {
     let end_of = |e: &ExternalEvent| match e {
         ExternalEvent::StaticDie { from: ResourceTy::Value(r), to: ResourceTy::Value(l), .. } => Some((false, r.clone(), *l.hash())),
         ExternalEvent::MutableDie { from: ResourceTy::Value(r), to: ResourceTy::Value(l), .. } => Some((true, r.clone(), *l.hash())),
@@ -253,6 +266,7 @@ fn note_still_borrowed_below(front: &mut [ExternalEvent], back: &[ExternalEvent]
         | ExternalEvent::MutableBorrow { from: ResourceTy::Value(l), to: ResourceTy::Value(t), .. }
             if *l.hash() == lender && t.hash() == o.hash()));
     for k in 0..front.len() {
+        if checked.contains(&front[k].get_id()) { continue; }
         let Some((mutable, r, lender)) = end_of(&front[k]) else { continue };
         let later = &front[k + 1..];
         let sources = copy_sources(front.iter().chain(back.iter()), *r.hash());
@@ -326,7 +340,7 @@ fn sort_line_ends_by_row(e_data: &mut [(usize, ExternalEvent)], src_line: &HashM
 /// last used there: r2's end said nothing about r, and m's column read
 /// "can read and write" down to r's end (#1527). `src_line` is each
 /// event's source line by id, before the arm's rows were laid out.
-fn note_still_borrowed_on_later_rows(e_data: &mut [(usize, ExternalEvent)], src_line: &HashMap<usize, usize>) {
+fn note_still_borrowed_on_later_rows(e_data: &mut [(usize, ExternalEvent)], src_line: &HashMap<usize, usize>, checked: &BTreeSet<usize>) {
     let lender_of = |l: &ResourceTy| match l {
         ResourceTy::Value(l) => Some((false, *l.hash())),
         ResourceTy::Deref(l) => Some((true, *l.hash())),
@@ -338,6 +352,7 @@ fn note_still_borrowed_on_later_rows(e_data: &mut [(usize, ExternalEvent)], src_
         _ => None,
     };
     for i in 0..e_data.len() {
+        if checked.contains(&e_data[i].1.get_id()) { continue; }
         let Some((mutable, r, lender)) = end_of(&e_data[i].1) else { continue };
         let (row, line) = (e_data[i].0, src_line.get(&e_data[i].1.get_id()).copied());
         let sources = copy_sources(e_data.iter().map(|(_, e)| e), *r.hash());
@@ -1558,7 +1573,7 @@ pub fn mutate_branch_lines(
     row_layout.align_field_handoffs(&mut b_data.e_data);
     row_layout.align_store_events(&mut b_data.e_data, &stacked_stores);
     sort_line_ends_by_row(&mut b_data.e_data, &src_line);
-    note_still_borrowed_on_later_rows(&mut b_data.e_data, &src_line);
+    note_still_borrowed_on_later_rows(&mut b_data.e_data, &src_line, &row_layout.checked_shared_ends);
     extra_lines - old_extra_lines
 
 }
@@ -1849,7 +1864,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     // each dot in the body's semantic order, including off-map call uses.
     let sequence: HashMap<_, _> = visualization_data.preprocess_external_events.iter()
         .enumerate().map(|(i, (_, e))| (e.get_id(), i)).collect();
-    let mut placed = Vec::new();
+    let mut placed: Vec<(usize, ExternalEvent)> = Vec::new();
     let mut stacked_stores = BTreeSet::new();
     let mut i: usize = 0;
     let size: usize = visualization_data.preprocess_external_events.len();
@@ -1938,6 +1953,18 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     // further down, inside an arm (#1417).
     let mut split_rows: Option<(usize, usize)> = None;
     while i < size {
+        let layout = &visualization_data.row_layout;
+        let release_row = match &visualization_data.preprocess_external_events[i].1 {
+            ExternalEvent::Branch { id, .. }
+                if layout.pre_chain_releases.iter().any(|end| layout.end_before_fork.get(end) == Some(id)) =>
+            {
+                placed.iter().filter_map(|(row, event)| {
+                    let end = event.get_id();
+                    (layout.pre_chain_releases.contains(&end) && layout.end_before_fork.get(&end) == Some(id)).then_some(*row)
+                }).max()
+            }
+            _ => None,
+        };
         let (line_num, event) = visualization_data.preprocess_external_events.get_mut(i).unwrap();
         let mut branch_line = 0;
         if skippable_ev.contains(&event.get_id()) {
@@ -1955,10 +1982,18 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
         match event {
             // need to mutate line numbers of events inside the branch
             ExternalEvent::Branch { branches, split_point, merge_point, branch_type, live_vars, id, .. } => {
+                let gaps = OneLineArmGaps::of(branches, branch_type, *merge_point, *line_num, live_vars, &line_insertion_map, &visualization_data.binding_columns, &visualization_data.arrow_tracks, false, one_row_per_arm.contains(id), one_row_per_arm, &visualization_data.row_layout);
+                if let Some(end) = release_row {
+                    let row = *split_point + extra_lines;
+                    let padding = (end + 1 + usize::from(gaps.fork_above)).saturating_sub(row);
+                    if padding > 0 {
+                        *line_insertion_map.entry(row).or_default() += padding;
+                        extra_lines += padding;
+                    }
+                }
                 split_rows = (*merge_point > *split_point).then_some((*split_point, extra_lines));
                 *split_point += extra_lines;
                 branch_line = *line_num + extra_lines;
-                let gaps = OneLineArmGaps::of(branches, branch_type, *merge_point, *line_num, live_vars, &line_insertion_map, &visualization_data.binding_columns, &visualization_data.arrow_tracks, false, one_row_per_arm.contains(id), one_row_per_arm, &visualization_data.row_layout);
                 let extra_before = extra_lines;
                 let fork_row = *split_point - usize::from(gaps.fork_above);
                 for (j, branch) in branches.iter_mut().enumerate() {
@@ -2445,6 +2480,7 @@ pub fn render_svg(
     source_rs_str: &str,
     visualization_data: &mut VisualizationData,
     hide_lines: &HashSet<usize>,
+    fact_errors: &[crate::facts::BodyError],
 ) -> (String, String, i32){
     info!("preprocessed events : {:#?}", visualization_data.preprocess_external_events);
     info!("ev_line_map: {:#?}", visualization_data.event_line_map);
@@ -2530,7 +2566,29 @@ pub fn render_svg(
     // approximation; +40 px padding accounts for the line-number
     // gutter and a little right-side margin. Cap to a 400 px floor so
     // tiny snippets keep the historical visual proportions.
-    let code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
+    let mut code_panel_width = std::cmp::max(400, (max_x_space as i32) * 9 + 40);
+    // Keep the notes below the source and timeline, without moving any
+    // source row or requiring the reader to hover over a surviving dot.
+    let mut height = ((num_lines + 1) * LINE_SPACE as i32 + BOTTOM_MARGIN
+        - (OLD_FIRST_ROW_Y - FIRST_ROW_Y) as i32).max(min_height);
+    let mut fact_failure_note = String::new();
+    if !fact_errors.is_empty() {
+        fact_failure_note.push_str("\n    <g class=\"rv-fact-failure\" fill=\"var(--rv-code)\" font-family=\"sans-serif\" font-size=\"14\">");
+        // Student-facing: say "functions", and never print compiler paths such as `f::{closure#0}`.
+        let funcs: Vec<String> = fact_errors.iter().map(|error| fact_failure_label(&error.func)).collect();
+        let lines = std::iter::once("RustViz hit an internal error while analysing these functions:".to_owned())
+            .chain(funcs)
+            .chain(std::iter::once("This figure may be incomplete. Please report it.".to_owned()));
+        for line in lines {
+            let line = line.as_str();
+            code_panel_width = code_panel_width.max(line.chars().count() as i32 * 10 + 40);
+            height += 20;
+            let escaped = handlebars::html_escape(line);
+            write!(fact_failure_note, "\n        <text x=\"30\" y=\"{height}\">{escaped}</text>").unwrap();
+        }
+        fact_failure_note.push_str("\n    </g>");
+        height += BOTTOM_MARGIN;
+    }
     let mut svg_data = SvgData {
         visualization_name: "vis".to_owned(),
         // Both panels share one stylesheet, with a colour rule for
@@ -2539,14 +2597,11 @@ pub fn render_svg(
             + CSS_TEMPLATE
             + &hash_css(max_hash_in(&code_panel_string).max(max_hash_in(&timeline_panel_string))),
         code: code_panel_string,
+        fact_failure_note,
         diagram: timeline_panel_string,
         tl_id: "tl_".to_owned() + "vis",
         tl_width: code_panel_width,
-        // The last code line's text sits at y = LINE_SPACE * (num_lines + 1).
-        // Keep a margin below the code and include any timeline marks
-        // placed below it.
-        height: ((num_lines + 1) * LINE_SPACE as i32 + BOTTOM_MARGIN
-            - (OLD_FIRST_ROW_Y - FIRST_ROW_Y) as i32).max(min_height),
+        height,
         tl_rv,
     };
 
@@ -2675,5 +2730,24 @@ mod tests {
         let arms = [arm(vec![(8, end)], BTreeMap::new())];
         assert_eq!(rows_below_late_arm_events(&arms, &HashSet::from([holder]), 6), 3);
         assert_eq!(rows_below_late_arm_events(&arms, &HashSet::new(), 6), 0);
+    }
+}
+
+/// A function name for the internal-error note: `outer::{closure#0}` becomes
+/// "a closure in `outer`", and other paths keep their last segments.
+fn fact_failure_label(func: &str) -> String {
+    match func.find("::{closure") {
+        Some(i) => format!("a closure in `{}`", &func[..i]),
+        None => format!("`{func}`"),
+    }
+}
+
+#[cfg(test)]
+mod fact_failure_label_tests {
+    use super::fact_failure_label;
+    #[test]
+    fn closures_and_functions_read_like_source() {
+        assert_eq!(fact_failure_label("question_mark"), "`question_mark`");
+        assert_eq!(fact_failure_label("closure_never_returns::{closure#0}"), "a closure in `closure_never_returns`");
     }
 }

@@ -1,7 +1,7 @@
 //! Reference stores and releases in one borrowck body. A source expression
 //! selects a store once, when the visitor emits its arrow. After that, even
 //! identical arrows use the MIR destination and occurrence of that store.
-use super::{BodyFacts, DropRoute, Ev, Fact, Occurrence};
+use super::{BodyFacts, DropRoute, EndPlace, Ev, Fact, Occurrence};
 use rustc_middle::mir::{Body, Local, Location, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
 use rustc_span::Span;
@@ -141,6 +141,27 @@ impl<'a, 'tcx> ReferenceEffects<'a, 'tcx> {
 
     pub fn ends(&self, loan: usize) -> impl Iterator<Item = Boundary<'a>> + '_ {
         self.boundaries.get(&loan).into_iter().flatten().copied()
+    }
+
+    /// A copy from a reference field can stop holding its loan before this
+    /// store. The MIR transfer can identify the copy even when the field's
+    /// referent came from an opaque call.
+    pub fn earlier_copy_end(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, store: Store<'a, 'tcx>) -> Option<Boundary<'a>> {
+        let Fact::Repoint { old, definitions, .. } = &store.fact.fact else { return None };
+        let [definition] = definitions.as_slice() else { return None };
+        let slot = EndPlace::new(tcx, store.destination, String::new());
+        let is_slot = |place: &EndPlace| place.local == slot.local && place.projection == slot.projection;
+        let mut ends = self.hold_ends.values().flatten().copied().filter(|end| {
+            old.is_empty() && !store.installed.contains(&end.loan) && !end.fact.continuing_places.is_empty()
+                && end.fact.end_places.iter().any(is_slot)
+                && end.fact.transfer_paths.iter().any(|route| {
+                    let [.., source, copy] = route.as_slice() else { return false };
+                    !source.place.projection.is_empty() && is_slot(&copy.place)
+                        && copy.assigned_at == Some((definition.at.block.index(), definition.at.statement_index))
+                })
+                && precedes(body, end.fact, store.fact)
+        });
+        ends.next().filter(|_| ends.next().is_none())
     }
 
     /// A HoldEnd proves the restriction continues. The value origins of

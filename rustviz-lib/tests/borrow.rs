@@ -19,13 +19,11 @@
 mod common;
 
 use common::svg::attr;
-use std::env;
 
 use rustviz_lib::Rustviz;
 
 fn run(src: &str) -> Rustviz {
-    env::set_var("RV_RUNNER", "local");
-    Rustviz::new(src).unwrap_or_else(|e| panic!("plugin error:\n{}", e))
+    common::plugin::render(src).unwrap_or_else(|e| panic!("plugin error:\n{}", e))
 }
 
 /// Strip the styled `&lt;span …&gt;…&lt;/span&gt;` wrappers that

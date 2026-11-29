@@ -732,6 +732,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             // after placing the release only when the write's normal
             // continuation necessarily reaches that store.
             let location = writes[0].0;
+            // This proves the replacement on the write's path. Another
+            // path can still use the old reference and reach the same store.
             let before_repoint = writes.len() == 1 && repoint.is_some_and(|(_, before)| !before)
                 && later.len() == 1 && later.first().is_some_and(|store| {
                     if store.block == location.block {

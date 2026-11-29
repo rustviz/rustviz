@@ -113,11 +113,12 @@ cargo test --workspace --locked
 ```
 
 The corpus tests in `rustviz-lib/tests/` (`corpus.rs`, `book.rs`, ...)
-run the **installed** plugin (`cargo rv-plugin` on your `PATH`), not
-the source tree. After changing the plugin, reinstall it with `cargo
-install --locked --path rustviz-plugin` before running them, or they
-silently test a stale build. On Windows, run `build` and `test` as
-`--workspace --exclude rustviz` and then `-p rustviz` separately:
+run the **installed** plugin by absolute path. After changing the plugin,
+reinstall it with `cargo install --locked --path rustviz-plugin` before
+running them, or they silently test a stale build. For a custom install
+root, set `CARGO_INSTALL_ROOT` for the tests, especially on Windows where
+Cargo adds workspace build directories to `PATH`. On Windows, run `build`
+and `test` as `--workspace --exclude rustviz` and then `-p rustviz` separately:
 `rustviz` and `rustviz-cli` both produce a `rustviz` bin, and linking
 both in one invocation fails with LNK1104 (CI does the same).
 

@@ -9,6 +9,16 @@ pub(crate) enum DropGlue {
     Known,
 }
 
+impl DropGlue {
+    pub(crate) fn noun(self) -> Option<&'static str> {
+        match self {
+            Self::None => Some("value"),
+            Self::Known => Some("resource"),
+            Self::Conditional => None,
+        }
+    }
+}
+
 pub(crate) fn drop_glue<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, env: TypingEnv<'tcx>) -> DropGlue {
     let ty = tcx.erase_and_anonymize_regions(ty);
     if type_needs_drop(tcx, ty, env) {

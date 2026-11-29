@@ -17,8 +17,6 @@ pub(crate) struct DrawnReferenceEffects<'a, 'tcx> {
     /// End events selected while placing the corresponding MIR boundaries.
     /// A single event on a join can represent more than one execution.
     pub ends: BTreeMap<usize, Vec<Boundary<'a>>>,
-    /// This end's continuing lender restrictions have been proved on its edge.
-    pub checked_shared_ends: BTreeSet<usize>,
     /// One drawn column may be shared by disjoint binding declarations.
     /// Use it to select a projected slot only when all its stores agree.
     slots: BTreeMap<u64, Option<EndPlace>>,
@@ -82,6 +80,7 @@ impl<'a, 'tcx> DrawnReferenceEffects<'a, 'tcx> {
     /// normal releases precede this store, including the outgoing edge.
     pub fn ended_before_install(
         &self,
+        tcx: rustc_middle::ty::TyCtxt<'tcx>,
         rhs: Option<Span>,
         body: &Body<'tcx>,
         effects: &ReferenceEffects<'a, 'tcx>,
@@ -89,7 +88,7 @@ impl<'a, 'tcx> DrawnReferenceEffects<'a, 'tcx> {
         let Some(store) = rhs.and_then(|s| self.rhs.get(&s.with_parent(None))).copied().flatten() else {
             return BTreeSet::new();
         };
-        self.installs
+        let mut ended: BTreeSet<_> = self.installs
             .values()
             .filter(|s| s.destination == store.destination && precedes(body, s.fact, store.fact))
             .flat_map(|s| s.installed)
@@ -102,7 +101,16 @@ impl<'a, 'tcx> DrawnReferenceEffects<'a, 'tcx> {
                 ends.next().is_some_and(|end| precedes(body, end.fact, store.fact))
                     && ends.all(|end| precedes(body, end.fact, store.fact))
             })
-            .collect()
+            .collect();
+        if let Some(end) = effects.earlier_copy_end(tcx, body, store).filter(|end| {
+            // Other branches can still end the old loan through this slot.
+            // Their templates are needed even though this store replaces it.
+            effects.ends(end.loan).filter(|b| b.release).all(|b| !b.fact.end_places.iter().any(|p|
+                p.local == store.destination.local.index() && p.projection.is_empty()))
+        }) {
+            ended.insert(end.loan);
+        }
+        ended
     }
 
     /// Attach a synthesized end at emission time. If several normal edges
