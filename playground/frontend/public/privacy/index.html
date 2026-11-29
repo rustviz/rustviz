@@ -14,9 +14,10 @@
   consent mode) only when it has an endpoint; without it, "Your data" says
   logging is not enabled and shows no button.
 
-  MAINTAINER: everything in a .todo box is a placeholder to replace (study
-  wording, retention, IRB). Keep the "What is recorded" list in
-  sync with rv-telemetry.js (whatList) and the event schema.
+  The study wording follows the information sheet (Attachment A) of the IRB
+  amendment to HUM00191188; change it only together with the IRB. Keep the
+  "What is recorded" list in sync with rv-telemetry.js (whatList) and the
+  event schema.
 -->
 <style>
   :root { --bg: #ffffff; --fg: #1d1d1f; --muted: #555; --link: #0b57d0; --todo-bg: #fff6d6; --todo-border: #c9a227; }
@@ -37,9 +38,14 @@
 <body>
 <main>
 <h1>RustViz usage logging and privacy</h1>
-<p class="muted">Applies to the RustViz playground and the RustViz tutorial when usage logging is turned on. Last updated: <span class="todo">[date]</span>.</p>
+<p class="muted">Applies to the RustViz playground and the RustViz tutorial when usage logging is turned on. Last updated: 29 November 2026.</p>
 
-<div class="todo">[Placeholder for the research-study paragraph: the study's name, who runs it (principal investigator), the purpose, the IRB determination and number if any, and a contact address. To be written by the maintainer / IRB.]</div>
+<p><strong>Research study: How people learn Rust with RustViz.</strong> University of Michigan. Principal investigator: Cyrus Omar, Computer Science and Engineering (<a href="mailto:comar@umich.edu">comar@umich.edu</a>). IRB: University of Michigan IRB Health Sciences and Behavioral Sciences, HUM00191188.</p>
+<p>When you use the RustViz tutorial or playground, we record how you use them (listed below). You don't need to do anything to take part, and it takes no extra time. <strong>Taking part is voluntary.</strong> You can turn recording off at any time with the button in <a href="#your-data">Your data</a>, and you can still use every part of RustViz with recording off.</p>
+<p><strong>Risks:</strong> we don't record who you are. The main risk is that something you type into a playground program (for example your name in a comment) could identify you. Please don't put personal information in your programs.</p>
+<p><strong>Benefits:</strong> none to you directly, beyond RustViz itself. What we learn may help people learn Rust, and help us improve RustViz.</p>
+<p><strong>Compensation:</strong> none.</p>
+<p><strong>Age:</strong> RustViz is meant for adults. If you are under 18, please turn recording off in <a href="#your-data">Your data</a>.</p>
 
 <h2>Why we record</h2>
 <p>RustViz is a research project at the University of Michigan. We record how people use the tutorial and the playground to learn how people come to understand Rust's ownership and borrowing, and to find out what RustViz explains badly or cannot draw.</p>
@@ -56,7 +62,7 @@
 <h2>What is not recorded</h2>
 <ul>
   <li>No name, e-mail address or account. We never ask who you are.</li>
-  <li>No IP address: our event collector does not record it, and its request logs are excluded from storage. <span class="todo">[Maintainer: confirm once deployed. Google Cloud, which hosts the collector and the playground's compile service, processes your IP address to deliver requests; the compile service's own request logs are kept by Google Cloud Logging for <em>N</em> days. State that here, or exclude those logs too.]</span></li>
+  <li>No IP address. Your browser's IP address necessarily reaches GitHub, which hosts these pages, and Google Cloud, which runs our event collector and the playground's compile service, so that they can answer. We do not record it: neither service writes it down, and Google Cloud's request logs for both services, which would contain it, are not stored.</li>
   <li>No cookies and no third-party analytics or advertising scripts.</li>
   <li>Nothing you type outside the playground's editor. The tutorial's own example programs are not sent: a diagram is identified by a fingerprint of its program.</li>
 </ul>
@@ -75,10 +81,14 @@
 <p>To have what was recorded with your ID deleted, e-mail your ID to <a href="mailto:comar@umich.edu">comar@umich.edu</a>. We cannot find your data without it, and we cannot tell who you are from it.</p>
 
 <h2>How the data is kept and used</h2>
-<div class="todo">[Placeholder: where the data is stored (Google BigQuery, project <code>rustviz-playground</code>), who can access it (named researchers), how long it is kept, how deletion requests are handled and how fast, and what is published (aggregate results and de-identified excerpts only). To be written by the maintainer / IRB.]</div>
+<p>The data are stored on Google Cloud (Google BigQuery, in the United States). Only the principal investigator can access them. The text of playground programs is kept apart from the rest and is never published as is.</p>
+<p>We keep the recorded data for seven years after the last publication that uses them, and then delete them. Results are published in research papers and talks, only as summaries (for example averages and charts across many visitors) and short examples from which no one can be identified. Summaries with no IDs and no program text may be kept indefinitely.</p>
+<p>To have the data recorded with your ID deleted, e-mail the ID shown in <a href="#your-data">Your data</a> to <a href="mailto:comar@umich.edu">comar@umich.edu</a>. We will delete it within 30 days and then delete your e-mail. We cannot delete data that are already part of published summaries. We cannot find your data without your ID.</p>
 
 <h2 id="contact">Contact</h2>
-<p>Questions, and requests to delete data: <a href="mailto:comar@umich.edu">comar@umich.edu</a>.</p>
+<p>Questions about the research, and requests to delete data: Cyrus Omar, <a href="mailto:comar@umich.edu">comar@umich.edu</a>.</p>
+<p>Questions about your rights as a research participant: University of Michigan IRB Health Sciences and Behavioral Sciences, 2800 Plymouth Road, Building 520, Room 2144, Ann Arbor, MI 48109-2800, (734) 936-0933, <a href="mailto:irbhsbs@umich.edu">irbhsbs@umich.edu</a>.</p>
+<p>The University of Michigan IRB Health Sciences and Behavioral Sciences has determined that this study is no more than minimal risk and exempt from ongoing IRB oversight.</p>
 </main>
 <script>
   // "Your data": status, random ID and the off/on switch. It loads
