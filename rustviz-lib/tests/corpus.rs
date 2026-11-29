@@ -38084,6 +38084,35 @@ fn old_loan_end_does_not_restore_access_to_the_new_reference() {
 }
 
 #[test]
+fn whole_place_call_marks_its_field_on_the_calling_arm() {
+    let svg = run_with_local_backend("p4_member_call_arms").timeline_panel_string();
+    let dots = rv_elements(&svg, "p.right@L9:dot");
+    // reset receives &mut p on the if edge and clears right. The other
+    // edge writes right directly. Both writes have their own arm marks.
+    let borrow = dots.iter().find(|(id, title, ..)| id.contains("lent_with_parent") && title ==
+        "p.right is mutably borrowed along with p by reset, which may change p.right; the borrow ends here");
+    let replace = dots.iter().find(|(id, title, ..)| id.contains("acquire") && title.contains("its previous resource is dropped"));
+    assert!(borrow.zip(replace).is_some_and(|(borrow, replace)| borrow.2.0 < replace.2.0), "{dots:#?}");
+}
+
+#[test]
+fn pattern_reference_cannot_read_the_sibling_field() {
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_2711_25_arrow_along_leg").timeline_panel_string();
+    // r has type &String and points to p.a. It gives no access to p.b.
+    let dots = rv_elements(&svg, "p.b@L29:dot");
+    assert!(dots.iter().all(|(_, title, ..)| !title.contains("by r, which can read p.b")), "{dots:#?}");
+}
+
+#[test]
+fn moved_fields_do_not_leave_a_fully_owned_trunk_at_a_fork() {
+    let svg = run_with_local_backend("edition2024/progen_1906_1127_08_oracle_usable").timeline_panel_string();
+    let legs = rv_elements(&svg, "p@L16:branch_line:full_privilege");
+    assert!(legs.iter().any(|(_, title, ..)| title.contains("p.a and p.b were moved out")
+        && title.contains("nothing is left in p to drop")), "{legs:#?}");
+    assert!(legs.iter().all(|(_, title, ..)| title != "p is the owner of the resource"), "{legs:#?}");
+}
+
+#[test]
 fn collapsed_call_dot_credits_access_to_the_reference_receipt() {
     let svg = run_with_local_backend("pattern_mutref_field_match").timeline_panel_string();
     let dots = tooltip_lines(&svg);

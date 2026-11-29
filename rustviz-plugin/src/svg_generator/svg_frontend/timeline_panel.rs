@@ -13264,21 +13264,18 @@ fn trunk_ends_at_fields(vd: &VisualizationData, func: FunctionStart, name: &str,
         }) else {
             return false;
         };
-        if t.states
-            .iter()
-            .any(|(a, b, s)| *a <= row && row < *b && matches!(s, State::ResourceMoved { dropped_by_hand: false, .. }))
-            && table.segment_cell(func, f, src).is_some_and(|c| c.init == Init::Moved)
-        {
-            return true;
-        }
-        if t.history.iter().any(|(_, e)| match e {
-            Event::Branch { split_point, merge_point, .. } if *split_point <= row && row < *merge_point => {
-                rv_attrs::line_of(*merge_point, &vd.row_lines)
-                    .and_then(|r| table.segment_cell(func, f, r))
-                    .is_some_and(|c| c.init == Init::Moved)
-            }
-            _ => false,
+        let cell = if let Some(join) = t.history.iter().find_map(|(_, event)| match event {
+            Event::Branch { split_point, merge_point, join, .. } if *split_point <= row && row < *merge_point =>
+                Some(join.as_deref()),
+            _ => None,
         }) {
+            join.map(|join| join.cell.clone())
+        } else if rv_attrs::line_of(row + 1, &vd.row_lines) == Some(src) {
+            segment_interval_cell(&t.resource_access_point, vd, row, &t.history)
+        } else {
+            table.segment_cell(func, f, src)
+        };
+        if cell.is_some_and(|c| c.init == Init::Moved && table.has_move(func, f, &c)) {
             return true;
         }
         trunk_ends_at_fields(vd, func, f, row, src)

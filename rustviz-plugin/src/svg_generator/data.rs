@@ -3183,7 +3183,7 @@ pub enum Event {
     // A struct's field while the struct is borrowed as a whole by a call
     // on this row (`c.reset()`, `inc(&mut c)`, `show(&c)`; #1311): the
     // field is borrowed with it, and the borrow ends on the row. Added to
-    // the field's column by `note_call_borrows_on_members` (a column-only
+    // the field's column by `note_member_borrows` (a column-only
     // note: no state change). `to`: who borrows the struct.
     LentWithParent { parent: String, to: String, mutable: bool },
     // See ExternalEvent::DeadLoanNote. `shown`: the column is drawn
@@ -3670,80 +3670,81 @@ fn reference_used_later(rest: &[(usize, Event)]) -> bool {
     false
 }
 
-/// #1311: a struct borrowed as a whole by a call (`c.reset()`, `inc(&mut
-/// c)`, `show(&c)`) is lent and given back on one row, so it has no lent
-/// span for the state table to show on its fields: their
-/// columns showed nothing on that row, as if the call couldn't touch them
-/// (`reset` writes `c.n`). Each field column that holds its value there
-/// gets a dot saying it is borrowed along with the struct. Not where the
-/// field has an event of its own on the row (its own dot speaks for it),
-/// nor where its column branches around the row (its top-level states
-/// don't hold it there).
-fn note_call_borrows_on_members(timelines: &mut BTreeMap<u64, Timeline>) {
-    // A lend given back to the same borrower on the same row, also in
-    // a branch's arm: (row, borrower, mutable).
-    fn call_lends(history: &[(usize, Event)], out: &mut Vec<(usize, String, bool)>) {
-        for (i, (l, e)) in history.iter().enumerate() {
-            match e {
-                Event::MutableLend { to, .. } | Event::StaticLend { to, .. } => {
-                    let mutable = matches!(e, Event::MutableLend { .. });
-                    let back = history[i + 1..].iter().take_while(|(l2, _)| l2 == l).any(|(_, e2)| match e2 {
-                        Event::MutableReacquire { from, .. } if mutable => from.name() == to.name(),
-                        Event::StaticReacquire { from, .. } if !mutable => from.name() == to.name(),
-                        _ => false,
-                    });
-                    if back && !out.iter().any(|(l2, t2, m2)| l2 == l && *t2 == to.name() && *m2 == mutable) {
-                        out.push((*l, to.name(), mutable));
-                    }
-                }
-                Event::Branch { branch_history, .. } => {
-                    for b in branch_history {
-                        call_lends(&b.e_data, out);
+/// A whole-place call's member dots show the fields initialized at the
+/// call. The issuing loan supplies the affected projections and its normal
+/// release supplies the "ends here" clause.
+pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
+    fn visit(
+        history: &[(usize, Event)],
+        path: &mut Vec<(usize, usize)>,
+        call: &mut impl FnMut(usize, usize, &ResourceTy, &[(usize, usize)], &[(usize, Event)]),
+    ) {
+        for (i, (row, event)) in history.iter().enumerate() {
+            match event {
+                Event::MutableLend { id, to, .. } | Event::StaticLend { id, to, .. } =>
+                    call(*row, *id, to, path, &history[i + 1..]),
+                Event::Branch { id, branch_history, .. } => {
+                    for (index, arm) in branch_history.iter().enumerate() {
+                        path.push((*id, index));
+                        visit(&arm.e_data, path, call);
+                        path.pop();
                     }
                 }
                 _ => {}
             }
         }
     }
-    fn has_event_at(history: &[(usize, Event)], line: usize) -> bool {
-        history.iter().any(|(l, e)| *l == line || match e {
-            Event::Branch { branch_history, .. } => branch_history.iter().any(|b| has_event_at(&b.e_data, line)),
-            _ => false,
-        })
-    }
-    // (parent name, the owner hash its members carry, row, borrower, mutable)
-    let mut calls: Vec<(String, u64, usize, String, bool)> = Vec::new();
-    for (hash, t) in timelines.iter() {
-        let ResourceAccessPoint::Struct(st) = &t.resource_access_point else { continue };
-        let mut lends = Vec::new();
-        call_lends(&t.history, &mut lends);
-        for (line, to, mutable) in lends {
-            calls.push((st.name.clone(), if st.is_member { st.owner } else { *hash }, line, to, mutable));
-        }
-    }
-    if calls.is_empty() {
-        return;
-    }
-    // The innermost struct first (`c.inner` before `c`), so a field says
-    // what it is borrowed along with most directly.
-    calls.sort_by_key(|(p, _, l, _, _)| (*l, std::cmp::Reverse(p.len())));
-    for t in timelines.values_mut() {
-        let (name, owner) = match &t.resource_access_point {
-            ResourceAccessPoint::Struct(m) if m.is_member => (m.name.clone(), m.owner),
-            _ => continue,
-        };
-        for (pname, powner, line, to, mutable) in calls.iter() {
-            if *powner != owner || !name.starts_with(&format!("{}.", pname)) || has_event_at(&t.history, *line) {
-                continue;
+
+    fn add_note(history: &mut Vec<(usize, Event)>, row: usize, path: &[(usize, usize)], note: Event) {
+        for (index, (id, arm)) in path.iter().enumerate() {
+            if let Some(Event::Branch { branch_history, .. }) = history.iter_mut()
+                .find_map(|(_, event)| (event.get_id() == *id).then_some(event))
+            {
+                if let Some(leg) = branch_history.get_mut(*arm) {
+                    add_note(&mut leg.e_data, row, &path[index + 1..], note);
+                }
+                return;
             }
-            let held = t.states.iter().any(|(a, b, s)| a < b && *a <= *line && *line <= *b
-                && matches!(s, State::FullPrivilege { s: LineState::Full } | State::PartialPrivilege { .. }));
-            if !held {
-                continue;
-            }
-            let at = t.history.iter().position(|(l, _)| *l > *line).unwrap_or(t.history.len());
-            t.history.insert(at, (*line, Event::LentWithParent { parent: pname.clone(), to: to.clone(), mutable: *mutable }));
         }
+        // An existing mark on this column speaks for the field. A fork
+        // over this range puts its marks on the legs, off this column.
+        if history.iter().any(|(at, event)| *at == row || matches!(event, Event::Branch { split_point, merge_point, .. }
+            if *split_point <= row && row <= *merge_point)) {
+            return;
+        }
+        let at = history.partition_point(|(at, _)| *at < row);
+        history.insert(at, (row, note));
+    }
+
+    let mut notes = Vec::new();
+    for (hash, timeline) in &vd.timelines {
+        let parent = &timeline.resource_access_point;
+        let Some(&function) = vd.fn_source_lines.get(hash) else { continue };
+        visit(&timeline.history, &mut Vec::new(), &mut |row, id, to, path, later| {
+            let Some(call) = vd.row_layout.member_borrows.get(&id) else { return };
+            if call.loan.is_some_and(|loan| !later.iter().take_while(|(other, event)| {
+                *other == row && !matches!(event, Event::Branch { .. })
+            }).any(|(_, event)| {
+                matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
+                    && vd.row_layout.member_releases.get(&event.get_id()).is_some_and(|ids| ids.contains(&loan))
+            })) {
+                return;
+            }
+            for (hash, member) in &vd.timelines {
+                let rap = &member.resource_access_point;
+                if matches!(rap, ResourceAccessPoint::Struct(Struct { is_member: true, .. }))
+                    && vd.fn_source_lines.get(hash).is_some_and(|start| start.body == function.body)
+                    && rap.scope_local() == Some(call.local) && call.fields.contains(rap.name())
+                {
+                    notes.push((*hash, row, path.to_vec(), Event::LentWithParent {
+                        parent: parent.name().clone(), to: to.name(), mutable: call.mutable,
+                    }));
+                }
+            }
+        });
+    }
+    for (hash, row, path, note) in notes {
+        add_note(&mut vd.timelines.get_mut(&hash).unwrap().history, row, &path, note);
     }
 }
 
@@ -5780,7 +5781,6 @@ impl Visualizable for VisualizationData {
             (_, Event::AssignmentJoin { .. }) => State::FullPrivilege { s: LineState::Uninit },
             (_, Event::DeadElseNote) => (*previous_state).clone(),
             (_, Event::PassRestDrop { .. }) => (*previous_state).clone(),
-            (_, Event::LentWithParent { .. }) => (*previous_state).clone(),
             (_, Event::DeadLoanNote { .. }) => (*previous_state).clone(),
 
 
@@ -6203,7 +6203,6 @@ impl Visualizable for VisualizationData {
                 self.compute_timeline_states(&mut timeline.history, &mut timeline.states, hash);
             }
         }
-        note_call_borrows_on_members(&mut timelines);
         self.timelines = timelines;
     }
 

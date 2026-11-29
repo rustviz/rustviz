@@ -61,6 +61,15 @@ struct Order<'a, 'tcx> {
     arm_bindings: &'a BTreeMap<usize, Vec<(usize, rustc_middle::mir::Local)>>,
 }
 
+#[derive(Debug)]
+pub(crate) struct MemberBorrow {
+    pub(crate) local: rustc_middle::mir::Local,
+    pub(crate) fields: BTreeSet<String>,
+    pub(crate) mutable: bool,
+    /// A named holder's release has its own drawing mark.
+    pub(crate) loan: Option<usize>,
+}
+
 fn place(r: &ResourceTy) -> Option<String> {
     match r {
         ResourceTy::Value(v) if v.is_fn() => Some(format!("{}()", v.name())),
@@ -90,6 +99,11 @@ impl<'tcx> Order<'_, 'tcx> {
         let Some(holder) = from.extract_rap() else { return };
         let name = styled_name_html(holder.name());
         let ends = self.references.ends.get(&id).map(Vec::as_slice).unwrap_or_default();
+        let releases: BTreeSet<_> = ends.iter().filter(|end| end.release)
+            .map(|end| end.loan).collect();
+        if !releases.is_empty() {
+            layout.member_releases.insert(id, releases);
+        }
         let hold_end = matches!(event, E::RefDie { .. });
         let kind = |id| self.loan(id).map(|loan| loan.kind);
         if hold_end {
@@ -209,6 +223,76 @@ impl<'tcx> Order<'_, 'tcx> {
         let StatementKind::Assign(assignment) = &statement.kind else { return None };
         let Rvalue::Ref(_, _, place) = assignment.1 else { return None };
         Some(place)
+    }
+
+    /// Identify a whole-place borrow and the affected initialized fields.
+    /// An inline call includes its release. A named holder releases the
+    /// borrow at a separate mark that may share the same dot.
+    fn transient_member_borrow(&self, event: &E) -> Option<MemberBorrow> {
+        let (parent, kind, holder) = match event {
+            E::PassByStaticReference { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), stored_in, result_keeps_borrow: false, .. }
+                if stored_in.0.is_none() => (parent, "shared", None),
+            E::PassByMutableReference { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), stored_in, result_keeps_borrow: false, .. }
+                if stored_in.0.is_none() => (parent, "mut", None),
+            E::StaticBorrow { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), to, via: None, .. } =>
+                (parent, "shared", Some(to.extract_rap()?.ref_local()?)),
+            E::MutableBorrow { from: ResourceTy::Value(parent @ ResourceAccessPoint::Struct(_)), to, via: None, .. } =>
+                (parent, "mut", Some(to.extract_rap()?.ref_local()?)),
+            _ => return None,
+        };
+        let local = parent.owner_local()?;
+        let span = self.spans.get(&event.get_id())?.with_parent(None);
+        let overlaps_expression = |other: Span| span.contains(other) || other.contains(span);
+        let mut loans = self.facts.loans.iter().filter(|loan| loan.lender_local == Some(local)
+            && loan.kind == kind && loan.whole.contains(parent.name())).filter_map(|loan| {
+            let issue = loan.issue?;
+            let issued = self.body.source_info(issue).span.with_parent(None);
+            if let Some(holder) = holder {
+                return (loan.direct_locals.contains(&holder) && overlaps_expression(issued))
+                    .then_some((loan, issue));
+            }
+            let macro_site = loan.in_macro.as_ref().map(|_| issued.source_callsite().with_parent(None));
+            let mut ends = self.reference_facts.ends(loan.loan).filter(|end| end.release && end.fact.drop_route == DropRoute::Normal);
+            let matches = |end: crate::facts::repoints::Boundary<'_>| {
+                let at = end.fact.occurrence.at;
+                let ended = self.body.source_info(at).span.with_parent(None);
+                if let Some(site) = macro_site {
+                    // Formatting may carry the loan through an intermediate
+                    // argument, so it can end in another call of the expansion.
+                    let expansion = ended.source_callsite().with_parent(None);
+                    let drawing = span.source_callsite().with_parent(None);
+                    if site == expansion && site == drawing
+                        || overlaps_expression(site) && expansion.contains(site) && expansion.contains(drawing) {
+                        return true;
+                    }
+                }
+                if at != self.body.terminator_loc(at.block) { return false; }
+                let TerminatorKind::Call { args, target: Some(target), .. } = &self.body[at.block].terminator().kind else { return false };
+                end.fact.occurrence.successor == Some(target.start_location()) && overlaps_expression(ended)
+                    && (overlaps_expression(issued) || args.iter().any(|arg| arg.node.place().is_some_and(|arg| {
+                        crate::facts::call_wording::operand_borrow(self.body, at, arg).is_some_and(|(origin, _)| origin == issue)
+                    })))
+            };
+            (ends.next().is_some_and(matches) && ends.all(matches)).then_some((loan, issue))
+        });
+        let (loan, issue) = loans.next().filter(|_| loans.next().is_none())?;
+        let state = self.facts.segment_points.get(&SegmentPoint::Before(issue))?;
+        let descendant = |field: &str| {
+            let mut name = field;
+            while let Some(ancestor) = self.facts.columns.iter()
+                .find(|column| column.local == local && column.name == name)
+                .and_then(|column| column.parent.as_deref())
+            {
+                if ancestor == parent.name() { return true; }
+                name = ancestor;
+            }
+            false
+        };
+        let fields = loan.whole.iter().filter(|&field| {
+            state.locals.get(field) == Some(&Some(local)) && state.state.get(field) == Some(&"own")
+                && descendant(field)
+        }).cloned().collect();
+        Some(MemberBorrow { local, fields, mutable: kind == "mut", loan: holder.map(|_| loan.loan) })
     }
 
     fn matches(&self, ev: &E, f: &Ev) -> bool {
@@ -1865,6 +1949,9 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(point) = self.reference_receipt(event) {
                     layout.reference_receipts.insert(event.get_id(), point);
                 }
+                if let Some(call) = self.transient_member_borrow(event) {
+                    layout.member_borrows.insert(event.get_id(), call);
+                }
                 if let Some(site) = self.aggregate_move(event).filter(|(point, row)|
                     *row > line && self.facts.segment_points.contains_key(point))
                 {
@@ -2254,6 +2341,9 @@ pub struct RowLayout {
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
     pub(crate) staged_mutable_references: BTreeSet<usize>,
     pub(crate) segment_points: BTreeMap<usize, SegmentPoint>,
+    /// MIR-backed affected fields for whole-place borrows.
+    pub(crate) member_borrows: BTreeMap<usize, MemberBorrow>,
+    pub(crate) member_releases: BTreeMap<usize, BTreeSet<usize>>,
     /// A release on the outgoing edge of a copy from a MIR projection.
     pub(crate) projected_copy_releases: BTreeSet<usize>,
     /// A previous field loan ending after the reference in the field changed.
@@ -2310,6 +2400,8 @@ impl RowLayout {
         self.holder_end_mutability.append(&mut other.holder_end_mutability);
         self.end_before_fork.append(&mut other.end_before_fork);
         self.segment_points.append(&mut other.segment_points);
+        self.member_borrows.append(&mut other.member_borrows);
+        self.member_releases.append(&mut other.member_releases);
         self.projected_copy_releases.append(&mut other.projected_copy_releases);
         self.lender_only_field_releases.append(&mut other.lender_only_field_releases);
         self.alternative_reference_results.append(&mut other.alternative_reference_results);

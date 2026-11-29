@@ -1,6 +1,6 @@
 extern crate handlebars;
 
-use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
+use crate::svg_generator::data::{branch_is_collapsed, is_param_value_line, note_member_borrows, returned_closure, ExtBranchData, ExternalEvent, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, StaticLender, Visualizable, VisualizationData, FIRST_ROW_Y, OLD_FIRST_ROW_Y, LINE_SPACE};
 use crate::svg_generator::svg_frontend::{code_panel, rv_attrs, timeline_panel};
 use handlebars::Handlebars;
 use serde::Serialize;
@@ -2451,6 +2451,7 @@ pub fn render_svg(
     let svg_code_template = CODE_PANEL_TEMPLATE;
     let svg_timeline_template = TIMELINE_PANEL_TEMPLATE;
     visualization_data.compute_states();
+    note_member_borrows(visualization_data);
     visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
 
     // println!("timelines {:#?}", visualization_data.timelines);

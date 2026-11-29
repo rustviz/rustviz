@@ -8593,6 +8593,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     // Keep the same compiler coordinates for owners, fields and references.
     let mut points = BTreeSet::from([SegmentPoint::Before(Location::START)]);
+    points.extend(loans.iter().filter(|loan| loan.whole.len() > 1)
+        .filter_map(|loan| loan.issue.map(SegmentPoint::Before)));
     for row in &out_rows {
         let effects: Vec<_> = row.facts.iter().filter(|e| e.drop_route == DropRoute::Normal).collect();
         // A transfer and a release on its outgoing edge are distinct
