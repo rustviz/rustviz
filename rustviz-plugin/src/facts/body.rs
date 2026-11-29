@@ -3959,10 +3959,31 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         if !held.is_empty() { returned_reference_loans.insert(loc, held); }
                     }
                 }
-                continue;
             }
+            // Fn::call and its variants lower the callable itself to a
+            // receiver operand. That is a closure call, not an argument
+            // carrying a borrow into another function's result.
+            use super::call_relationships::{ReturnSource, kind};
+            let fn_def = func.const_fn_def().map(|(def, _)| def);
+            let callable = kind(tcx, fn_def).is_callable();
             if dest_ty.is_closure() { continue; }
-            if !args.iter().filter_map(|a| a.node.place()).any(|p| decl_place_ty(tcx, body, p).is_closure()) { continue; }
+            let operands: Vec<_> = if callable {
+                args.get(1).and_then(|arg| arg.node.place()).into_iter().flat_map(|tuple| {
+                    let fields = decl_place_ty(tcx, body, tuple).tuple_fields();
+                    fields.iter().enumerate().map(move |(i, ty)|
+                        tuple.project_deeper(&[ProjectionElem::Field(i.into(), ty)], tcx))
+                }).collect()
+            } else {
+                args.iter().filter_map(|arg| arg.node.place()).collect()
+            };
+            let closure_type = |operand| {
+                let original = decl_place_ty(tcx, body, operand);
+                let mut ty = original;
+                while let TyKind::Ref(_, referent, _) = *ty.kind() { ty = referent; }
+                ty.is_closure().then_some((ty, ty != original))
+            };
+            let closure_count = operands.iter().copied().filter_map(closure_type).count();
+            if closure_count == 0 { continue; }
             // Even a call with no retained loan is a distinct occurrence
             // of a repeated guard. One recoverable result cannot identify
             // the HIR expression if another occurrence has no result facts.
@@ -3972,12 +3993,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             if returned.is_empty() { continue; }
             let mut captured = BTreeSet::new();
             let mut ordinary = BTreeSet::new();
-            for arg in args {
-                let Some(operand) = arg.node.place() else { continue };
-                let TyKind::Closure(def, args) = *decl_place_ty(tcx, body, operand).kind() else {
+            let mut indirect = false;
+            for operand in operands {
+                let Some((closure, borrowed)) = closure_type(operand) else {
                     ordinary.extend(held_by_place(operand, before));
                     continue;
                 };
+                let TyKind::Closure(def, args) = *closure.kind() else { unreachable!() };
                 let output = args.as_closure().sig().skip_binder().output();
                 let TyKind::Ref(region, ..) = *output.kind() else { continue };
                 let Some(origin) = region_vid(region) else { continue };
@@ -3986,7 +4008,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // The outer origin names the reference the closure can
                 // return. For `&mut slot` it carries the loan of the slot,
                 // while the inner origin carries the slot's own reference.
-                captured.extend(held_in(&[Origin::from(origin)], before).intersection(&held_by_place(operand, before)).copied());
+                let incoming = if borrowed { held_in(&regions_of(closure), before) } else { held_by_place(operand, before) };
+                captured.extend(held_in(&[Origin::from(origin)], before).intersection(&incoming).copied());
+                indirect |= borrowed;
             }
             if captured.is_disjoint(&returned) { continue; }
             let Some((holder, arrival)) = stored else { continue };
@@ -4006,11 +4030,54 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }) else { continue };
                 // Consult this field's own origins. A field without origins
                 // cannot carry the loans of a sibling field.
-                let returned = held_in(&regions_of(ty), after);
-                let loans: BTreeSet<_> = returned.intersection(&captured).filter(|id| published.contains(id)).copied().collect();
-                if !loans.is_empty() {
-                    let argument_loans = returned.intersection(&ordinary).filter(|id| published.contains(id)).copied().collect();
-                    holders.insert(name.clone(), ClosureResultHolder { loans, argument_loans });
+                let origins = match *ty.kind() {
+                    TyKind::Ref(region, ..) => region_vid(region).map(Origin::from).into_iter().collect(),
+                    _ => regions_of(ty),
+                };
+                let returned = held_in(&origins, after);
+                let retained: BTreeSet<_> = returned.intersection(&captured).filter(|id| published.contains(id)).copied().collect();
+                if !retained.is_empty() {
+                    let argument_loans: BTreeSet<_> = returned.intersection(&ordinary).filter(|id| published.contains(id)).copied().collect();
+                    let projected: Vec<_> = loans.iter().filter(|loan| loan.source == "borrow"
+                        && loan.through.is_some() && !loan.part_of.is_empty() && retained.contains(&loan.loan)).collect();
+                    // A reborrow can carry its caller-side origin as well.
+                    // Keep the projected loan as the restriction on this
+                    // result when the only closure operand carries both.
+                    let mut restrictions = retained.clone();
+                    if let (1, [projection]) = (closure_count, projected.as_slice()) {
+                        restrictions.retain(|id| !projection.made_through.contains(id) || argument_loans.contains(id)
+                            || !loans.iter().any(|loan| loan.loan == *id && loan.source == "caller"));
+                    }
+                    let excludes_callback = !callable && dest_ty.is_ref()
+                        && call_relationships.call(loc).and_then(|call| call.return_sources.as_ref()).is_some_and(|sources|
+                            sources.iter().all(|source| match source {
+                                ReturnSource::Input { index, .. } => args.get(*index)
+                                    .and_then(|arg| arg.node.place()).is_some_and(|place| closure_type(place).is_none()),
+                                ReturnSource::Constant => true,
+                                _ => false,
+                            }));
+                    let returns_callback_reference = fn_def.filter(|_| !callable).is_some_and(|def|
+                        super::call_relationships::callback_return_inputs(tcx, def, fields).iter().any(|&i|
+                            args.get(i).and_then(|arg| arg.node.place()).and_then(closure_type).is_some()));
+                    let source = if ty.is_ref() || indirect || !projected.is_empty() {
+                        let mut candidates = restrictions.union(&argument_loans);
+                        match (candidates.next(), candidates.next()) {
+                            (Some(&id), None) if !excludes_callback => ClosureResultSource::Single(id),
+                            _ => ClosureResultSource::Unresolved,
+                        }
+                    } else {
+                        ClosureResultSource::Restrictions
+                    };
+                    let signature_field = match (fields, dest_ty.kind()) {
+                        ([ProjectionElem::Field(index, _)], TyKind::Tuple(_)) => Some(index.index().to_string()),
+                        ([ProjectionElem::Field(index, _)], TyKind::Adt(def, _)) if def.is_struct() =>
+                            Some(def.non_enum_variant().fields[*index].name.to_string()),
+                        _ => None,
+                    };
+                    holders.insert(name.clone(), ClosureResultHolder {
+                        loans: retained, argument_loans, restrictions, source, excludes_callback, returns_callback_reference,
+                        signature_field, whole_result: fields.is_empty(),
+                    });
                 }
             }
             if !holders.is_empty() {
@@ -6839,14 +6906,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 continue;
             }
             st.state.insert(name.clone(), w);
-            if w == "moved" && place.ty(body, tcx).ty.is_ref() {
-                if let Some(parent) = ancestors(&move_data, *mpi).into_iter().skip(1)
-                    .find(|&parent| flow.state(exits, after, parent).word() == "moved")
-                    .and_then(column_name)
-                {
-                    st.reference_moved_with.insert(name.clone(), parent);
-                }
-            }
             if s.payload_maybe || s.payload_moved {
                 st.maybe_empty_box.insert(name.clone());
             }
@@ -6901,6 +6960,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     "moved"
                 };
                 st.cause.insert(name.clone(), cause);
+            }
+            if place.ty(body, tcx).ty.is_ref() && (w == "moved" || st.cause.get(name) == Some(&"moved")) {
+                if let Some(parent) = ancestors(&move_data, *mpi).into_iter().skip(1)
+                    .find(|&parent| if w == "moved" {
+                        flow.state(exits, after, parent).word() == "moved"
+                    } else {
+                        moved_here(parent, false)
+                    })
+                    .and_then(column_name)
+                {
+                    st.reference_moved_with.insert(name.clone(), parent);
+                }
             }
             if (w == "partly" || w == "own") && (!s.sub_moved.is_empty() || !s.sub_maybe.is_empty()) {
                 // A part borrowck counts as moved on some paths only is moved
@@ -7044,6 +7115,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 }
                 st.cause.insert(name.clone(), cause);
+                if pw == "maybe" && cause == "moved" && fp.ty(body, tcx).ty.is_ref() {
+                    st.reference_moved_with.insert(name.clone(), pn.clone());
+                }
             }
         }
         // When different locals are active on different paths the column has no single state.

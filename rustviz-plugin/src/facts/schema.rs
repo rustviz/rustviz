@@ -210,6 +210,29 @@ pub struct ClosureResultHolder {
     pub loans: BTreeSet<usize>,
     /// Loans also carried by an ordinary argument into this place.
     pub argument_loans: BTreeSet<usize>,
+    /// Loans to depict separately. A projected reborrow can subsume the
+    /// synthetic loan of its caller-side origin.
+    #[serde(skip)]
+    pub(crate) restrictions: BTreeSet<usize>,
+    #[serde(skip)]
+    pub(crate) source: ClosureResultSource,
+    /// The result's MIR proves it comes from an ordinary input or constant.
+    #[serde(skip)]
+    pub(crate) excludes_callback: bool,
+    #[serde(skip)]
+    pub(crate) returns_callback_reference: bool,
+    /// An immediate field of the call destination, taken from its MIR projection.
+    #[serde(skip)]
+    pub(crate) signature_field: Option<String>,
+    #[serde(skip)]
+    pub(crate) whole_result: bool,
+}
+
+pub(crate) enum ClosureResultSource {
+    /// The aggregate can retain several independent restrictions.
+    Restrictions,
+    Single(usize),
+    Unresolved,
 }
 
 /// Within one body, a declaration identifies a user MIR local. Several locals

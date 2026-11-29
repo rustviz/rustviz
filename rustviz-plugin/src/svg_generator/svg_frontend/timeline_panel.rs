@@ -1682,7 +1682,18 @@ fn render_branch_dots(
             mixed.may_hold_value && !is_branch_temp_col(rap)));
         // The irrefutable-pattern join already explains which arm ran.
         let runtime_assigned = join.map(|j| &j.cell).filter(|c| c.always_assigned && !branch_history.iter().any(|b| b.imaginary.is_some()));
-        let title = if let Some(j) = join.filter(|j| j.checked_only
+        let title = if let Some(cell) = join.filter(|j| !j.change.staged_result && !j.checked_only)
+            .map(|j| &j.cell)
+            .filter(|c| shared_field_parent_move(rap, c))
+        {
+            let state = hover_messages::shared_field_parent_move(rap.name(), cell.reference_moved_with.as_deref().unwrap(), cell.init == Init::Maybe);
+            let mut title = format!("{state} It has to be initialized again before it can be used.");
+            if borrow_ended_in_every_arm {
+                title.push(' ');
+                title.push_str(&hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name()));
+            }
+            Some(title)
+        } else if let Some(j) = join.filter(|j| j.checked_only
             && (j.cell.init == Init::Maybe || j.change.wrote || j.change.moved || field_initialized))
         {
             let name = styled_name_html(rap.name());
@@ -12166,6 +12177,7 @@ fn render_timeline(
     }).collect();
     let aggregate_moves = aggregate_moves_on_path(rap, visualization_data, &[]);
     let mut trunk_ended = false;
+    let mut definite_field_move = None;
     for (seg_start, seg_end, state) in states {
         let short_circuit_join = table_ref_rows && matches!(state, State::ResourceMoved { .. })
             && history.iter().any(|(_, e)| {
@@ -12272,7 +12284,15 @@ fn render_timeline(
                 (State::FullPrivilege { s: LineState::Uninit }, title)
             } else if table_ref_rows {
                 let cell = reference_interval_cell(rap, visualization_data, w[0], history);
-                if short_circuit_join && cell.as_ref().is_some_and(|c| c.init == crate::facts::table::Init::Maybe && c.cause == Some("moved")) {
+                if let Some(join) = shared_field_move_join(rap, w[0], history).filter(|cell| cell.init == Init::Moved) {
+                    definite_field_move = join.reference_moved_with.as_deref();
+                } else if cell.as_ref().is_some_and(|cell| cell.init == Init::Own) {
+                    definite_field_move = None;
+                }
+                if let Some(parent) = definite_field_move.filter(|_| matches!(state,
+                    State::PartialPrivilege { s: LineState::Full } | State::RevokedPrivilege { .. })) {
+                    (State::FullPrivilege { s: LineState::Uninit }, hover_messages::shared_field_parent_move(rap.name(), parent, false))
+                } else if short_circuit_join && cell.as_ref().is_some_and(|c| c.init == Init::Maybe && c.cause == Some("moved")) {
                     (state.clone(), hover_messages::state_maybe(rap.name(), Some("moved")))
                 } else {
                     reference_segment(state, rap, visualization_data, cell.as_ref())
@@ -12375,7 +12395,29 @@ fn aggregate_move_endpoint(rap: &ResourceAccessPoint, vd: &VisualizationData,
     })
 }
 
+/// A Copy field becomes unavailable when an enclosing MIR place moves.
+fn shared_field_parent_move(rap: &ResourceAccessPoint, cell: &crate::facts::table::Cell) -> bool {
+    rap.is_member() && !rap.is_mutref() && matches!(cell.init, Init::Moved | Init::Maybe)
+        && cell.reference_moved_with.is_some()
+}
+
+fn shared_field_move_join<'a>(rap: &ResourceAccessPoint, row: usize, history: &'a [(usize, Event)]) -> Option<&'a crate::facts::table::Cell> {
+    if rap.is_member() && !rap.is_mutref() {
+        history.iter().find_map(|(_, event)| match event {
+            Event::Branch { merge_point, join: Some(join), .. }
+                if *merge_point == row && join.change.moved && !join.change.staged_result && shared_field_parent_move(rap, &join.cell) =>
+                Some(&join.cell),
+            _ => None,
+        })
+    } else {
+        None
+    }
+}
+
 fn reference_interval_cell(rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, history: &[(usize, Event)]) -> Option<crate::facts::table::Cell> {
+    if let Some(cell) = shared_field_move_join(rap, row, history) {
+        return Some(cell.clone());
+    }
     if vd.row_lines.get(row + 1).is_some_and(Option::is_none) {
         // A call's result dot can sit above the rows that evaluate the
         // other arguments; until the call returns, its slot is as it was
@@ -12625,7 +12667,11 @@ fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line:
             .filter_map(|&id| vd.state_table.loan(fn_line, id))
         {
             match loan.source {
-                "borrow" => { lenders.insert(Some(loan.projected.as_ref().map_or_else(|| styled_name_html(&loan.lender), hover_messages::projected_place_html))); }
+                "borrow" => {
+                    let place = loan.projected.as_ref().map(hover_messages::projected_place_html)
+                        .unwrap_or_else(|| styled_name_html(loan.reference_label.as_ref().unwrap_or(&loan.lender)));
+                    lenders.insert(Some(place));
+                }
                 "temporary" => temporary = true,
                 _ => {}
             }
@@ -13226,6 +13272,13 @@ fn reference_segment(
             hover_messages::state_ref_moved(name, mutable)
         }
     };
+    if let Some((_, cell)) = facts.filter(|(_, cell)| cell.init == Init::Maybe && shared_field_parent_move(rap, cell)) {
+        if !matches!(layout, State::OutOfScope | State::Invalid | State::ResourceMoved { .. } |
+            State::FullPrivilege { s: LineState::Gray } | State::PartialPrivilege { s: LineState::Gray }) {
+            let title = hover_messages::shared_field_parent_move(name, cell.reference_moved_with.as_deref().unwrap(), true);
+            return (State::FullPrivilege { s: LineState::Uninit }, title);
+        }
+    }
     let readable = || {
         let value = kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop);
         if mutable {
@@ -14000,9 +14053,27 @@ fn render_ref_line(
             match state {
                 State::OutOfScope | State::ResourceMoved { .. } => {
                     let Some((top, bracket_state)) = open.take() else { continue };
-                    if let Some(ys) = apexes.segment_ys(top, *start, None).filter(|(y1, y2)| y1 < y2) {
-                        append_reference_bracket(output, registry, brackets, vd, history, rap, &columns[hash],
-                            (top, *start), ys, bracket_state);
+                    let mut segment = top;
+                    let mut unavailable = false;
+                    for row in top..=*start {
+                        // When there is a branch on this column, its legs
+                        // describe its interior. Read the join on the trunk.
+                        let cell = (row < *start && rap.is_member() && !rap.is_mutref()
+                            && !history.iter().any(|(_, event)| matches!(event,
+                                Event::Branch { split_point, merge_point, .. } if *split_point <= row && row < *merge_point)))
+                            .then(|| reference_interval_cell(rap, vd, row, history)).flatten();
+                        let moved_at_join = shared_field_move_join(rap, row, history).is_some()
+                            || cell.as_ref().is_some_and(|c| c.init == Init::Maybe && shared_field_parent_move(rap, c));
+                        if !unavailable && (row == *start || moved_at_join) {
+                            if let Some(ys) = apexes.segment_ys(segment, row, None).filter(|(y1, y2)| y1 < y2) {
+                                append_reference_bracket(output, registry, brackets, vd, history, rap, &columns[hash],
+                                    (segment, row), ys, bracket_state);
+                            }
+                            unavailable = true;
+                        } else if unavailable && cell.is_some_and(|c| c.init == Init::Own) {
+                            segment = row;
+                            unavailable = false;
+                        }
                     }
                 }
                 State::FullPrivilege { .. } | State::PartialPrivilege { .. } if open.is_none() => {
