@@ -38,13 +38,23 @@ pub struct Names<'tcx> {
 pub(crate) fn variant_pattern_move<'tcx>(
     tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings: &BodyBindings, source: Local, dest: Local,
 ) -> Option<super::ProjectedPlace> {
+    let place = binding_move(body, bindings, source, dest, None)?;
+    Names::new(tcx, body).payload(tcx, body, place)
+}
+
+pub(super) fn binding_move<'tcx>(
+    body: &Body<'tcx>, bindings: &BodyBindings, source: Local, dest: Local,
+    at_binding: Option<&std::collections::BTreeSet<rustc_span::Span>>,
+) -> Option<Place<'tcx>> {
     if !bindings.locals.contains_key(&dest) {
         return None;
     }
     let mut definitions = body.basic_blocks.iter().filter(|bb| !bb.is_cleanup)
         .flat_map(|bb| &bb.statements).filter_map(|stmt| {
             let StatementKind::Assign(assign) = &stmt.kind else { return None };
-            (assign.0.as_local() == Some(dest)).then_some(&assign.1)
+            (assign.0.as_local() == Some(dest)
+                && at_binding.is_none_or(|spans| spans.contains(&stmt.source_info.span.with_parent(None))))
+                .then_some(&assign.1)
         });
     let Rvalue::Use(rustc_middle::mir::Operand::Move(place)) = *definitions.next()? else { return None };
     if place.local != source || !definitions.all(|value|
@@ -52,7 +62,7 @@ pub(crate) fn variant_pattern_move<'tcx>(
     {
         return None;
     }
-    Names::new(tcx, body).payload(tcx, body, place)
+    Some(place)
 }
 
 impl std::ops::Deref for Names<'_> {
@@ -144,8 +154,18 @@ impl<'tcx> Names<'tcx> {
         None
     }
 
-    /// The place as the source would write it, if it starts at a user
-    /// variable.
+    /// Name the outermost Box dereferenced along this projection. An
+    /// operand deeper than that Box's contents only moves part of it.
+    pub(super) fn enclosing_box(
+        &self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, skip: usize,
+    ) -> Option<(String, bool)> {
+        let (base, _) = place.iter_projections().skip(skip)
+            .find(|(base, step)| *step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box())?;
+        let partial = base.projection.len() + 1 < place.projection.len();
+        Some((self.name(tcx, body, base.to_place(tcx))?, partial))
+    }
+
+    /// The place as the source would write it, if it starts at a user variable.
     pub fn name(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<String> {
         let (root, skip, _) = self.root(place)?;
         let mut ty = place_ty_prefix(tcx, body, place, skip);

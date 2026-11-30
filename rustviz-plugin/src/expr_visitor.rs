@@ -1475,17 +1475,60 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// edge to drop. Describe this on the move dot while keeping the
   /// continuing path's partially moved state.
   pub(crate) fn note_try_box_drop(&mut self, try_expr: &Expr<'_>, source: &ResourceTy, id: usize) {
-    let Some(rap) = source.extract_rap() else { return };
-    let Some((body, local)) = self.body_facts.zip(rap.owner_local()) else { return };
-    if !body.columns.iter().any(|column| column.local == local && column.name == *rap.name() && column.is_box) {
-      return;
+    let Some((block, span)) = try_residual_target(try_expr) else { return };
+    let in_block = block.is_some();
+    if let Some((read, _)) = self.body_facts.and_then(|b| b.value_flow.try_input(try_expr.span)) {
+      self.note_box_move(read, source, id);
+      if in_block && self.row_layout.box_moves.contains_key(&id) {
+        self.row_layout.box_try_block_exits.insert(id);
+      }
     }
-    let span = try_expr.span.source_callsite();
+    if let Some(parts) = source.extract_rap().and_then(|rap| self.try_box_remainder(span, rap)) {
+      self.row_layout.try_box_drops.insert(id, crate::event_order::TryBoxCleanup { parts, moved_place: None, in_block });
+    }
+  }
+
+  pub(crate) fn try_box_remainder(&self, span: rustc_span::Span, rap: &ResourceAccessPoint)
+    -> Option<crate::facts::schema::BoxRemainder>
+  {
+    let (body, local) = self.body_facts.zip(rap.owner_local())?;
     let mut drops = body.residual_drops.iter().filter(|drop| drop.staged.is_none() && drop.local == local
-      && drop.site.lo() == span.lo() && drop.site.hi() == span.hi()
-      && drop.path.as_ref() == Some(rap.name()));
-    if drops.next().is_some_and(|drop| drop.how == "drops_rest") && drops.all(|drop| drop.how == "drops_rest") {
-      self.row_layout.try_box_drops.insert(id);
+      && drop.site == span && drop.path.as_ref() == Some(rap.name()));
+    let mut parts = drops.next()?.box_remainder.clone()?;
+    for drop in drops {
+      let other = drop.box_remainder.as_ref()?;
+      if parts == *other { continue; }
+      if parts.boxes != other.boxes { parts.boxes = 0; }
+      parts.conditional_fields.extend(parts.fields.iter().filter(|field| !other.fields.contains(field)).cloned());
+      parts.conditional_fields.extend(other.fields.iter().filter(|field| !parts.fields.contains(field)).cloned());
+      parts.conditional_fields.extend(other.conditional_fields.iter().cloned());
+      parts.fields.retain(|field| other.fields.contains(field));
+      parts.conditional_fields.sort();
+      parts.conditional_fields.dedup();
+      parts.other_parts |= other.other_parts;
+    }
+    Some(parts)
+  }
+
+  fn note_box_move(&mut self, read: &Read, from: &ResourceTy, id: usize) {
+    let OperandEffect::Move(source) = &read.effect else { return };
+    let Some(box_move) = &source.boxed_move else { return };
+    let Some(rap) = from.extract_rap() else { return };
+    if !read.exact || rap.owner_local() != Some(source.local) { return; }
+    // The legacy deref event draws even a nested move on the root column.
+    if source.label == from.name() || matches!(from, ResourceTy::Deref(_)) && source.column == *rap.name() {
+      self.row_layout.box_moves.insert(id, box_move.clone());
+    }
+  }
+
+  pub(crate) fn note_box_pattern_move(&mut self, from: &ResourceTy, to: &ResourceAccessPoint,
+    pat: &Pat<'tcx>, id: usize) {
+    let Some(source) = from.extract_rap().and_then(ResourceAccessPoint::owner_local) else { return };
+    let Some(dest) = self.raps.pattern_local(to.name(), pat) else { return };
+    if let Some(box_move) = crate::facts::value_flow::boxed_pattern_move(
+      self.tcx, self.mir_body, &self.raps.bindings, source, dest, pat,
+    ) {
+      self.row_layout.box_moves.insert(id, box_move);
     }
   }
 
@@ -2251,6 +2294,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     if let Some(expr) = self.emitting_expr {
       self.event_spans.entry(event.get_id()).or_insert(expr.span);
+      if let ExternalEvent::Move { from, id, via_try: None, .. } = &event {
+        if let Some(read) = self.body_facts.and_then(|body| body.value_flow.read(expr.span))
+          .filter(|read| self.transfer_sites.get(id).is_none_or(|site|
+            (site.at, site.operand) == (read.site.at, read.site.operand)))
+        {
+          self.note_box_move(&read, from, *id);
+        }
+      }
     }
     if self.defer_old_ends {
       self.late_old_ends.push((line_num, event));
@@ -2699,7 +2750,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
             let title = self.try_result_titles.get(id).cloned().unwrap_or_else(|| {
               crate::svg_generator::hover_messages::event_dot_move_into_try(
                 &from.name(), None, kind, from.extract_rap().is_some_and(|r| r.holds_value()),
-                matches!(from, ResourceTy::Deref(..) | ResourceTy::DerefField(..) | ResourceTy::Index(..)))
+                matches!(from, ResourceTy::Deref(..) | ResourceTy::DerefField(..) | ResourceTy::Index(..)),
+                self.row_layout.box_try_block_exits.contains(id))
             });
             self.row_layout.aggregate_titles.insert(*id, title);
           }
@@ -6025,6 +6077,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   }
 
   fn add_read_transfer(&mut self, read: &Read, event: Evt, to: ResourceTy, from: ResourceTy) {
+    if matches!(event, Evt::Move) {
+      self.note_box_move(read, &from, *self.unique_id);
+    }
     if read.exact {
       self.add_transfer(read.site, event, to, from);
     } else {
@@ -6166,7 +6221,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     // Reuse its display effect only when every executable occurrence
     // agrees. The arm's events are still drawn on their own leg.
     writes.filter(|other| (other.runs && !other.skipped) == (write.runs && !write.skipped))
-      .all(|other| other.dest == write.dest && other.direct == write.direct
+      .all(|other| other.dest == write.dest && other.direct == write.direct && other.box_place == write.box_place
         && other.staged_move == write.staged_move && other.self_assignment == write.self_assignment
         && other.replacing == write.replacing
         && other.checked_index == write.checked_index
@@ -6186,9 +6241,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     let point = self.assignment_occurrence(write);
     for (_, event) in self.preprocessed_events.get(first..).unwrap_or_default() {
-      if matches!(event, ExternalEvent::Move { to, .. } | ExternalEvent::Copy { to, .. }
-        | ExternalEvent::Bind { to, .. } if to.extract_rap().is_some_and(|r| destinations.contains(r.hash()))) {
-        self.row_layout.assignment_stores.insert(event.get_id(), point);
+      if let ExternalEvent::Move { to, .. } | ExternalEvent::Copy { to, .. } | ExternalEvent::Bind { to, .. } = event {
+        if destinations.contains(to.hash()) {
+          self.row_layout.assignment_stores.insert(event.get_id(), point);
+          if let Some(place) = write.box_place.as_ref().filter(|_| to.hash() == lhs.hash()) {
+            self.row_layout.box_write_places.insert(event.get_id(), place.clone());
+          }
+        }
       }
       if write.checked_index && matches!(event,
         ExternalEvent::Move { to, .. } | ExternalEvent::Copy { to, .. } | ExternalEvent::Bind { to, .. }
@@ -6901,9 +6960,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
           let Some(from) = self.transfer_source(src, arg) else { return };
           let line = read.site.row;
           let moving = matches!(read.effect, OperandEffect::Move(_));
-          // A field without a drawn column still moves in the table.
-          // An enclosing column cannot represent that move.
-          if moving && matches!(from, ResourceTy::Index(..)) {
+          // A dereferenced Box payload can use the enclosing column.
+          // Other uncolumned fields still move in the table.
+          if moving && matches!(from, ResourceTy::Index(..)) && !(src.deref && src.boxed_move.is_some()) {
             return;
           }
           if moving && src.needs_drop && value_flow.is_some_and(|flow| flow.drops_argument(&read, slots))
@@ -10164,6 +10223,9 @@ pub fn register_iflet_let_bindings(
         }
         let evt_kind = evt.clone();
         let id = *self.unique_id;
+        if matches!(evt_kind, Evt::Move) {
+            self.note_box_pattern_move(&from, &binding_rap, let_expr.pat, id);
+        }
         if in_chain && matches!(evt_kind, Evt::Move) {
             if let (ResourceTy::Value(source), Some(dest)) = (&from, binding_rap.owner_local()) {
                 if let Some(payload) = source.owner_local().and_then(|local| crate::facts::variant_pattern_move(
@@ -15991,6 +16053,17 @@ pub fn literal_ref_parts<'tcx>(e: &'tcx Expr<'tcx>, typeck: &rustc_middle::ty::T
     }
   }
   out
+}
+
+/// The compiler's residual conversion and its target. A block exit
+/// carries the target block's HIR ID and a function return has none.
+pub(crate) fn try_residual_target(expr: &Expr<'_>) -> Option<(Option<rustc_hir::HirId>, rustc_span::Span)> {
+    let ExprKind::Match(_, arms, rustc_hir::MatchSource::TryDesugar(_)) = expr.kind else { return None };
+    arms.iter().find_map(|arm| match arm.body.kind {
+        ExprKind::Break(dest, Some(call)) => Some((Some(dest.target_id.ok()?), call.span.with_parent(None))),
+        ExprKind::Ret(Some(call)) => Some((None, call.span.with_parent(None))),
+        _ => None,
+    })
 }
 
 /// `e?`'s operand `e`: `e?` is a `MatchSource::TryDesugar` match on

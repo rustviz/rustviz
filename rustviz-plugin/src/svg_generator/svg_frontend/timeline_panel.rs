@@ -2865,6 +2865,11 @@ fn render_dot(
                     title.push_str(" On some paths Rust tracks this with a runtime drop flag.");
                 }
                 if dropped {
+                    if let Some(end) = scope.filter(|end| end.remaining_boxes > 1) {
+                        if !title.ends_with('.') { title.push('.'); }
+                        title.push_str(" Here, ");
+                        title.push_str(&hover_messages::nested_box_drops(rap.name(), end.remaining_boxes));
+                    }
                     dots.add_event(*hash, timeline_data.x_val, event_y, timeline_data, title, true, None,
                         rv_attrs::event_name(event), *line_number);
                     // A drop: `return`s in a loop body may drop it
@@ -3073,6 +3078,11 @@ fn render_dot(
                         hover_messages::event_dot_extended_temporary_drop_made(&name, when, made_at, *flag)
                     } else if let (Event::OwnerDropIfTryReturns { flag, .. }, Some(made_at)) = (event, branch_temp_maybe_made(visualization_data, hash, history, i)) {
                         hover_messages::event_dot_temp_drop_if_try_returns_made(&name, made_at, *flag)
+                    } else if let Some(parts) = match event {
+                        Event::OwnerDropIfTryReturns { id, .. } => visualization_data.row_layout.try_box_drops.get(id),
+                        _ => None,
+                    } {
+                        hover_messages::event_dot_box_remainder_drop_if_try_returns(&name, parts, false)
                     } else if let Some(split) = try_variant_drop {
                         let boxed = matches!(visualization_data.timelines[hash].resource_access_point, ResourceAccessPoint::Struct(Struct { is_box: true, .. }));
                         let scope_end = hover_messages::event_dot_partial_scope_drop(&name, split, false, boxed);
@@ -3322,7 +3332,10 @@ fn render_dot(
                         let may_be_none = matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                             && option_ref_copy(visualization_data, hash, &name, Some(*line_number)).is_some()
                             && borrow_result_may_be_none(&visualization_data.external_events, event.get_id());
-                        data.title = event.print_message_with_option_type(&mut name, may_be_none);
+                        let id = event.get_id();
+                        let layout = &visualization_data.row_layout;
+                        data.title = event.print_message_with_box_places(&mut name, may_be_none,
+                            layout.box_moves.get(&id), layout.box_write_places.get(&id), layout.box_try_block_exits.contains(&id));
                     }
                     if let (Event::Acquire { .. }, Some((slot, target))) =
                         (event, visualization_data.row_layout.retained_references.get(&event.get_id())) {
@@ -3332,17 +3345,20 @@ fn render_dot(
                     // receiver: it happened only if that `break` ended
                     // the loop (#561).
                     match event {
-                        Event::Move { to, is, break_alt: Some(alt), .. } => {
+                        Event::Move { to, is, break_alt: Some(alt), id, .. } => {
+                            let boxed = visualization_data.row_layout.box_moves.get(id);
                             let what = match is.extract_rap() {
                                 Some(r) if r.is_ref() => "reference",
                                 Some(r) if r.holds_value() => "value",
                                 _ => "resource",
                             };
+                            let what = boxed.map_or(what, hover_messages::boxed_move_noun);
+                            let place = boxed.map_or(&name, |moved| &moved.place);
                             data.title = if matches!(to, ResourceTy::Caller) {
                                 // The loop is what the function returns (#1171).
-                                hover_messages::event_dot_break_alt_move_to_caller(&name, alt, what)
+                                hover_messages::event_dot_break_alt_move_to_caller(place, alt, what)
                             } else {
-                                hover_messages::event_dot_break_alt_move(&name, &to.name(), alt, what)
+                                hover_messages::event_dot_break_alt_move(place, &to.name(), alt, what)
                             };
                         }
                         Event::Duplicate { break_alt: Some(alt), .. } => {
@@ -3766,10 +3782,18 @@ fn render_dot(
         if let Some(title) = borrower_title {
             data.title = title;
         }
-        if let Event::Move { via_try: Some(_), id, .. } = event {
-            if layout.try_box_drops.contains(id) {
-                data.title.push(' ');
-                data.title.push_str(&hover_messages::event_dot_box_remainder_drop_if_try_returns(rap.name()));
+        if let Event::Move { via_try, break_alt, id, .. } = event {
+            if !data.title.is_empty() && break_alt.as_ref().and_then(hover_messages::skipped_break_alt).is_none() {
+                if via_try.is_some() {
+                    if let Some(parts) = layout.try_box_drops.get(id) {
+                        data.title.push(' ');
+                        data.title.push_str(&hover_messages::event_dot_box_remainder_drop_if_try_returns(
+                            rap.name(), parts, true));
+                    }
+                }
+                if let Some(owner) = layout.box_moves.get(id).and_then(|moved| moved.partial_owner.as_deref()) {
+                    hover_messages::box_partial_move(&mut data.title, owner, break_alt.as_ref());
+                }
             }
         }
         // A dot describing both sides of a transfer uses the same path
@@ -7901,7 +7925,8 @@ fn render_generic_arrow(
             }
         }
         _ => hover_messages::arrow_full_title(external_event, from, to, option_ref,
-            visualization_data.row_layout.result_lend_titles.get(&external_event.get_id())),
+            layout.result_lend_titles.get(&id), layout.box_moves.get(&id),
+            layout.box_write_places.get(&id).map(String::as_str), layout.box_try_block_exits.contains(&id)),
     };
 
     let movement_prefix = hover_messages::BORROW_END_MOVEMENT;
@@ -7966,6 +7991,13 @@ fn render_generic_arrow(
     }
     if layout.checked_index_stores.contains(&id) {
         title = hover_messages::indexed_assignment_arrow(external_event, from, to, &title);
+    }
+    if let ExternalEvent::Move { break_alt, .. } = external_event {
+        if let Some(owner) = layout.box_moves.get(&id).and_then(|moved| moved.partial_owner.as_deref())
+            .filter(|_| break_alt.as_ref().and_then(hover_messages::skipped_break_alt).is_none())
+        {
+            hover_messages::box_partial_move(&mut title, owner, break_alt.as_ref());
+        }
     }
     if visualization_data.approx_notes.iter().any(|n| matches!(n, ApproxNote::UnreachedTransfer { id, .. } if *id == external_event.get_id())) {
         title = format!("{} {}", hover_messages::UNREACHED_TRANSFER, title);
@@ -8569,11 +8601,24 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
                 Box::new(move |name: &String| hover_messages::event_dot_ref_moved(name, true, points_to_value, true)),
             _ => { let v = rap.holds_value(); Box::new(move |name: &String| hover_messages::event_dot_move_to_caller(name, v)) }
         };
+        let box_move = visualization_data.row_layout.box_moves.get(id);
         let title = match external_event {
             ExternalEvent::Move { carried_with: Some((parent, _)), .. } =>
                 hover_messages::event_dot_copy_field_returned(rap.name(), parent),
-            ExternalEvent::Move { via_try: Some(kind), .. } =>
-                hover_messages::event_dot_move_into_try(rap.name(), Some("the caller"), *kind, rap.holds_value(), false),
+            ExternalEvent::Move { via_try: Some(kind), .. } => {
+                let place = box_move.map_or(rap.name().as_str(), |moved| moved.place.as_str());
+                let value = box_move.map_or_else(|| rap.holds_value(), |moved| !moved.needs_drop);
+                hover_messages::event_dot_move_into_try(place, Some("the caller"), *kind, value, box_move.is_some(),
+                    visualization_data.row_layout.box_try_block_exits.contains(id))
+            }
+            ExternalEvent::Move { .. } if box_move.is_some() => {
+                let moved = box_move.unwrap();
+                if moved.is_mut_ref {
+                    hover_messages::event_dot_boxed_reference_move(&moved.place, true)
+                } else {
+                    hover_messages::event_dot_move_to_caller(&moved.place, !moved.needs_drop)
+                }
+            }
             // `&self.s` returned: a reborrow through `self` (#784).
             ExternalEvent::Copy { from: ResourceTy::DerefField(r, place, _, _), .. } if place.starts_with('&') =>
                 hover_messages::event_dot_reborrow_to_caller(r.name(), place),
@@ -8596,7 +8641,7 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
             // not b (#1191).
             ExternalEvent::Move { from: ResourceTy::Deref(r), .. } | ExternalEvent::Copy { from: ResourceTy::Deref(r), .. } =>
                 message(&format!("*{}", r.name())),
-            _ => message(&rap.name().to_string()),
+            _ => message(rap.name()),
         };
 
         let alt = match external_event {
@@ -8608,6 +8653,9 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         } else {
             let mut title = visualization_data.row_layout.aggregate_titles.get(id).cloned().unwrap_or(title);
             if let Some(alt) = alt { title.push_str(&hover_messages::break_alt_if_suffix(alt)); }
+            if let Some(owner) = box_move.and_then(|moved| moved.partial_owner.as_deref()) {
+                hover_messages::box_partial_move(&mut title, owner, alt);
+            }
             title
         };
         let rv = Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))

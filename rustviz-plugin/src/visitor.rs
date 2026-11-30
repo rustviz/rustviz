@@ -2724,12 +2724,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     // rustc lowers the residual arm to either a return or a break to the
     // exact enclosing try block. The operand move above happens in both cases.
-    let ExprKind::Match(_, arms, _) = try_expr.kind else { return };
-    let Some((block, span)) = arms.iter().find_map(|arm| match arm.body.kind {
-      ExprKind::Break(dest, Some(call)) => Some((dest.target_id.ok(), call.span.with_parent(None))),
-      ExprKind::Ret(Some(call)) => Some((None, call.span.with_parent(None))),
-      _ => None,
-    }) else { return };
+    let Some((block, span)) = try_residual_target(try_expr) else { return };
     if self.body_facts.is_some_and(|facts| facts.skipped_residuals.contains(&span)) {
       return;
     }
@@ -2750,6 +2745,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         .map(|rd| *rd.rap.hash()).collect();
       self.fn_tries.push((line, vars));
     }
+    let boxed_operand = self.body_facts.and_then(|facts| facts.value_flow.try_input(try_expr.span))
+      .and_then(|(read, _)| match &read.effect {
+        crate::facts::value_flow::OperandEffect::Move(source) if read.exact && source.boxed_move.is_some() =>
+          Some((source, block.is_some())),
+        _ => None,
+      });
     let end = self.in_scope.len();
     let mut tuples = self.live_tuples[tuples_from..].to_vec();
     let tuple_dup = self.preprocessed_events.iter().any(|(l, e)| *l == line
@@ -2780,9 +2781,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           && drop.path.as_ref() == Some(rap.name()) && matches!(drop.staged, Some((crate::facts::ResidualStaging::Operand, _))))
       });
       if staged_operand {
-        self.note_try_drop(line, rap.clone(), span, true);
+        self.note_try_drop(line, rap.clone(), span, true, boxed_operand);
       }
-      self.note_try_drop(line, rap, span, false);
+      self.note_try_drop(line, rap, span, false, boxed_operand);
     }
     while let Some(t) = tuples.pop() {
       self.drop_tuple_if_try_returns(&t, line);
@@ -2798,14 +2799,14 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         if facts.residual_drops.iter().any(|current| current.staged.is_none() && current.site == span
           && current.local == drop.local && current.path == drop.path && current.how != "nothing_to_drop")
         {
-          self.note_try_drop(line, ro.clone(), span, false);
+          self.note_try_drop(line, ro.clone(), span, false, boxed_operand);
         }
-        self.note_try_drop(line, ro, span, true);
+        self.note_try_drop(line, ro, span, true, boxed_operand);
       }
     }
   }
 
-  fn note_try_drop(&mut self, line: usize, ro: ResourceAccessPoint, span: Span, staged: bool) {
+  fn note_try_drop(&mut self, line: usize, ro: ResourceAccessPoint, span: Span, staged: bool, boxed_operand: Option<(&crate::facts::value_flow::Source, bool)>) {
     if self.preprocessed_events.iter().any(|(_, event)| matches!(event,
       ExternalEvent::OwnerDropIfTryReturns { ro: existing, span: site, staged: was_staged, .. }
       if *existing == ro && *site == span && *was_staged == staged))
@@ -2814,6 +2815,13 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let id = *self.unique_id;
     *self.unique_id += 1;
+    if let Some((source, in_block)) = boxed_operand.filter(|(source, _)| !staged && ro.owner_local() == Some(source.local)) {
+      if let Some(parts) = self.try_box_remainder(span, &ro) {
+        let moved_place = source.boxed_move.as_ref()
+          .filter(|moved| moved.partial_owner.as_ref() == Some(ro.name())).map(|moved| moved.place.clone());
+        self.row_layout.try_box_drops.insert(id, crate::event_order::TryBoxCleanup { parts, moved_place, in_block });
+      }
+    }
     self.add_external_event(line, ExternalEvent::OwnerDropIfTryReturns { ro, span, staged, id });
   }
 
@@ -9090,6 +9098,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let is_partial = partial.unwrap_or(!(parent_ty == typeck_res.node_type(p.hir_id)));
         let id = *self.unique_id;
         *self.unique_id += 1;
+        if matches!(e, Evt::Move) {
+          self.note_box_pattern_move(from, to_ro, arm_pat, id);
+        }
         let mut ext_ev = self.ext_ev_of_evt(e.clone(), ResourceTy::Value(to_ro.clone()), from.clone(), id, is_partial);
         self.arm_part_borrow(guard_expr, arm_pat, to_ro, from, &mut ext_ev);
         let mut pat_line = self.pattern_loans.get(to_ro.hash()).map_or(pat_line, |l| l.line);
@@ -9191,6 +9202,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         }
         let id = *self.unique_id;
         *self.unique_id += 1;
+        if matches!(e, Evt::Move) {
+          self.note_box_pattern_move(from, to_ro, arm_pat, id);
+        }
         let mut ext_ev = self.ext_ev_of_evt(e.clone(), ResourceTy::Value(to_ro.clone()), from.clone(), id, partial.unwrap_or(false));
         self.arm_part_borrow(guard_expr, arm_pat, to_ro, from, &mut ext_ev);
         let scrutinee = match self.literal_elems(guard_expr) {

@@ -165,8 +165,56 @@ pub fn event_dot_box_drop_if_try_returns(my_name: &str) -> String {
     format!("If the `?` here returns early, whatever {} still holds (if anything) is dropped here.", styled_name_html(my_name))
 }
 
-pub fn event_dot_box_remainder_drop_if_try_returns(my_name: &str) -> String {
-    format!("If the `?` here returns early, the Box in {} is dropped, freeing its heap allocation if it has one.", styled_name_html(my_name))
+pub(crate) fn event_dot_box_remainder_drop_if_try_returns(
+    my_name: &str, cleanup: &crate::event_order::TryBoxCleanup, on_move_dot: bool,
+) -> String {
+    let parts = &cleanup.parts;
+    let name = styled_name_html(my_name);
+    let boxes = match parts.boxes {
+        0 => format!("the remaining Boxes in {name}"),
+        1 => format!("the Box in {name}"),
+        count => format!("the {count} nested Boxes in {name}"),
+    };
+    let lead = format!("If the `?` here {}", try_exit(cleanup.in_block));
+    let mut notes = Vec::new();
+    if !parts.fields.is_empty() { notes.push(names_and(&parts.fields)); }
+    if !parts.conditional_fields.is_empty() {
+        notes.push(format!("{} (if still initialized)", names_and(&parts.conditional_fields)));
+    }
+    if parts.other_parts { notes.push("any other initialized fields that need dropping".to_owned()); }
+    let mut text = if notes.is_empty() && parts.boxes == 1 {
+        format!("{lead}, {boxes} is dropped, freeing its heap allocation if it has one.")
+    } else if notes.is_empty() && parts.boxes > 1 {
+        format!("{lead}, {}", nested_box_drops(my_name, parts.boxes))
+    } else {
+        notes.push(boxes);
+        let verb = if parts.boxes == 1 { "The Box frees" } else { "Each Box frees" };
+        format!("{lead}, Rust drops {}. {verb} its heap allocation if it has one.", notes.join(" and "))
+    };
+    if !on_move_dot {
+        if let Some(place) = &cleanup.moved_place {
+            text.insert_str(0, &format!("The `?` has already moved out {}. ", styled_name_html(place)));
+        }
+        text.push_str(&format!(" If the `?` succeeds, what remains of {name} stays live."));
+    }
+    text
+}
+
+pub fn nested_box_drops(my_name: &str, boxes: usize) -> String {
+    format!("the {boxes} nested Boxes in {} are dropped. Each frees its heap allocation if it has one.", styled_name_html(my_name))
+}
+
+pub fn box_partial_move(title: &mut String, owner: &str, alt: Option<&crate::svg_generator::data::BreakAlt>) {
+    if !title.ends_with('.') { title.push('.'); }
+    title.push_str(&format!(" Partial move out of {}", styled_name_html(owner)));
+    if let Some(alt) = alt {
+        title.push_str(&break_alt_if_suffix(alt));
+    }
+    title.push('.');
+}
+
+pub fn try_exit(in_block: bool) -> &'static str {
+    if in_block { "exits the `try` block early" } else { "returns early" }
 }
 
 // A struct whose fields were partly moved out goes out of scope. Rust
@@ -1246,7 +1294,7 @@ pub fn arrow_rc_call(fn_name: &String, to_name: &String, call: RcCall) -> String
 // expression `r?` itself); on failure the function returns early and
 // the error (converted with `From`) or the `None` goes to the caller.
 // `value`: what `r` holds needs no drop (#484).
-pub fn event_dot_move_into_try(my_name: &str, target: Option<&str>, kind: TryMove, value: bool, projected: bool) -> String {
+pub fn event_dot_move_into_try(my_name: &str, target: Option<&str>, kind: TryMove, value: bool, projected: bool, in_block: bool) -> String {
     let name = styled_name_html(my_name);
     let gets = match target {
         Some(t) => format!("{} gets the value inside it", styled_name_html(t)),
@@ -1254,15 +1302,16 @@ pub fn event_dot_move_into_try(my_name: &str, target: Option<&str>, kind: TryMov
         None => format!("`{my_name}?` gives the value inside it"),
     };
     let what = if value { "value" } else { "resource" };
+    let exit = try_exit(in_block);
     match kind {
         TryMove::Result => format!(
-            "{name}'s {what} is moved into the `?`. If {name} is `Ok`, {gets}. Otherwise the `?` returns early."
+            "{name}'s {what} is moved into the `?`. If {name} is `Ok`, {gets}. Otherwise the `?` {exit}."
         ),
         TryMove::Option => format!(
-            "{name}'s {what} is moved into the `?`. If {name} is `Some`, {gets}. Otherwise the `?` returns early."
+            "{name}'s {what} is moved into the `?`. If {name} is `Some`, {gets}. Otherwise the `?` {exit}."
         ),
         TryMove::Other => format!(
-            "{name}'s {what} is moved into the `?`. The `?` either produces an output value or returns early."
+            "{name}'s {what} is moved into the `?`. The `?` either produces an output value or {exit}."
         ),
     }
 }
@@ -1672,6 +1721,16 @@ pub fn event_dot_copy_to(my_name: &String) -> String {
 //     |
 // o<--*   the star event
 // |
+pub(crate) fn boxed_move_noun(moved: &crate::facts::value_flow::BoxMove) -> &'static str {
+    if moved.is_mut_ref { "reference" } else { held(!moved.needs_drop) }
+}
+
+pub fn event_dot_boxed_reference_move(place: &str, to_caller: bool) -> String {
+    let place = styled_name_html(place);
+    let target = if to_caller { " to the caller" } else { "" };
+    format!("The mutable reference in {place} is moved{target}. The data it points to stays with its owner.")
+}
+
 pub fn event_dot_move_to(my_name: &String, holds_value: bool) -> String {
     format!("{0}'s {1} is moved", styled_name_html(my_name), held(holds_value))
 }
@@ -7583,17 +7642,26 @@ pub(crate) fn continuing_loans(
 /// where it comes from and goes to, then the special cases (a returned
 /// call result, an `Rc` call, a borrow ending, a `break` alternative, a
 /// borrow a call result keeps).
-pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &ResourceTy, option_ref: bool, borrow_intro: Option<&String>) -> String {
+pub(crate) fn arrow_full_title(
+    external_event: &ExternalEvent, from: &ResourceTy, to: &ResourceTy, option_ref: bool, borrow_intro: Option<&String>,
+    boxed: Option<&crate::facts::value_flow::BoxMove>, box_write: Option<&str>, in_try_block: bool,
+) -> String {
     if let ExternalEvent::Move { carried_with: Some((parent, dest)), .. } = external_event {
         if !matches!(to, ResourceTy::Caller | ResourceTy::Anonymous) {
             return field_carried_with(&from.name(), &to.name(), parent, dest);
         }
     }
     let mut title = arrow_title(external_event);
+    if boxed.is_some_and(|moved| moved.partial_owner.is_some()) && title == "Partial move" {
+        title = "Move".to_owned();
+    }
     // complete title
-    let styled_from_string = styled_name_html(&from.name());
+    let styled_from_string = match boxed {
+        Some(moved) => moved.pattern.as_ref().map_or_else(|| styled_name_html(&moved.place), projected_place_html),
+        None => styled_name_html(&from.name()),
+    };
     title = format!("{} from {}", title, styled_from_string);
-    let styled_to_string = styled_name_html(&to.name());
+    let styled_to_string = box_write.map_or_else(|| styled_name_html(&to.name()), styled_name_html);
     // A by-value capture of a closure literal passed to a call
     // goes into the closure, which is then passed to the callee.
     let into_closure = matches!(external_event,
@@ -7690,10 +7758,11 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     if let ExternalEvent::Move { via_try: Some(kind), .. } = external_event {
         let from = &styled_from_string;
         let to = &styled_to_string;
+        let exit = try_exit(in_try_block);
         title = match kind {
-            TryMove::Option => format!("The `?` consumes the `Option` in {from}. If {from} is `Some`, its payload moves to {to}{break_suffix}. If {from} is `None`, the `?` returns early."),
-            TryMove::Result => format!("The `?` consumes the `Result` in {from}. If {from} is `Ok`, {to} gets the value inside it{break_suffix}. If {from} is `Err`, the `?` returns early."),
-            TryMove::Other => format!("The `?` consumes {from}. If it produces an output value, {to} receives that value{break_suffix}. Otherwise the `?` returns early."),
+            TryMove::Option => format!("The `?` consumes the `Option` in {from}. If {from} is `Some`, its payload moves to {to}{break_suffix}. If {from} is `None`, the `?` {exit}."),
+            TryMove::Result => format!("The `?` consumes the `Result` in {from}. If {from} is `Ok`, {to} gets the value inside it{break_suffix}. If {from} is `Err`, the `?` {exit}."),
+            TryMove::Other => format!("The `?` consumes {from}. If it produces an output value, {to} receives that value{break_suffix}. Otherwise the `?` {exit}."),
         };
     } else {
         title.push_str(&break_suffix);
@@ -7736,7 +7805,7 @@ pub fn arrow_field_lenders_title(external_event: &ExternalEvent, from: &Resource
         let which = if previous { "The earlier reference" } else { "The reference" };
         format!("{which} in {field} no longer keeps {places} borrowed. The borrow checker can still restrict {all} through other references")
     } else {
-        let title = arrow_full_title(external_event, from, to, option_ref, None);
+        let title = arrow_full_title(external_event, from, to, option_ref, None, None, None, false);
         let field = styled_name_html(&to.name());
         let title = title.replacen(&format!(" from {}", styled_name_html(&from.name())), &format!(" from {}", or_list(lenders)), 1);
         // A call's result says why already (`arrow_borrow_via_call_suffix`).

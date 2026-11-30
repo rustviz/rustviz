@@ -2897,8 +2897,12 @@ pub struct RowLayout {
     pub(crate) iterator_item_stops: BTreeSet<usize>,
     pub(crate) shadowed_borrow_lenders: BTreeMap<usize, String>,
     pub(crate) returned_call_titles: BTreeMap<usize, String>,
+    /// Wording from the MIR operands and stores drawn on Box columns.
+    pub(crate) box_moves: BTreeMap<usize, crate::facts::value_flow::BoxMove>,
+    pub(crate) box_write_places: BTreeMap<usize, String>,
+    pub(crate) box_try_block_exits: BTreeSet<usize>,
     /// Projected moves into `?` whose residual edge drops the remaining Box.
-    pub(crate) try_box_drops: BTreeSet<usize>,
+    pub(crate) try_box_drops: BTreeMap<usize, TryBoxCleanup>,
     pub(crate) call_store_notes: BTreeMap<usize, String>,
     pub(crate) reference_arguments: BTreeMap<usize, crate::facts::call_wording::ReferenceArgument>,
     pub(crate) mem_transfers: BTreeMap<usize, String>,
@@ -3028,6 +3032,13 @@ pub struct RowLayout {
     same_dot: BTreeMap<usize, Vec<usize>>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct TryBoxCleanup {
+    pub parts: crate::facts::schema::BoxRemainder,
+    pub moved_place: Option<String>,
+    pub in_block: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AssignmentOccurrence {
     pub body: rustc_hir::def_id::DefId,
@@ -3136,6 +3147,9 @@ impl RowLayout {
         self.iterator_item_stops.append(&mut other.iterator_item_stops);
         self.shadowed_borrow_lenders.append(&mut other.shadowed_borrow_lenders);
         self.returned_call_titles.append(&mut other.returned_call_titles);
+        self.box_moves.append(&mut other.box_moves);
+        self.box_write_places.append(&mut other.box_write_places);
+        self.box_try_block_exits.append(&mut other.box_try_block_exits);
         self.try_box_drops.append(&mut other.try_box_drops);
         self.call_store_notes.append(&mut other.call_store_notes);
         self.reference_arguments.append(&mut other.reference_arguments);

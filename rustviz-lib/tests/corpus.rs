@@ -9571,8 +9571,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "box_field_move",
         must_contain: &[
-            "b.name's resource is moved",
-            "Move from b.name to take",
+            "b.name's resource is moved. Partial move out of b.",
+            "Move from b.name to take. Partial move out of b.",
             "b goes out of scope. b.name was moved out earlier, so only b.tag is dropped. The Box's heap allocation, if it has one, is freed.",
         ],
         must_not_contain: &[
@@ -9582,7 +9582,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "box_field_move_all",
         must_contain: &[
-            "b.name's resource is moved",
+            "b.name's resource is moved. Partial move out of b.",
             "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
         ],
         must_not_contain: &[
@@ -9594,7 +9594,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "box_field_move_branch",
         must_contain: &[
-            "b.name's resource is moved",
+            "b.name's resource is moved. Partial move out of b.",
             "b goes out of scope. b.name may have been moved out above, so it's dropped here only if b.name still holds it (Rust tracks this with a runtime drop flag). b.tag is dropped. The Box's heap allocation, if it has one, is freed.",
         ],
         must_not_contain: &[
@@ -9604,7 +9604,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "box_field_move_param",
         must_contain: &[
-            "b.name's resource is moved",
+            "b.name's resource is moved. Partial move out of b.",
             "b goes out of scope. b.name was moved out earlier, so no field is dropped. The Box's heap allocation, if it has one, is freed.",
         ],
         must_not_contain: &[
@@ -23544,7 +23544,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p.name goes out of scope. Its resource is dropped here on every iteration that doesn't end the loop.",
             "q.name's resource is moved to r.0 by the break that ends the loop",
             "v.name's resource is moved to the caller by the break that ends the loop, which the function returns",
-            "b.name's resource is moved to r by the break that ends the loop",
+            "b.name's resource is moved to r by the break that ends the loop. Partial move out of b.",
             "b goes out of scope. Its resource is dropped here on every iteration that doesn't end the loop.",
         ],
         must_not_contain: &[
@@ -29195,19 +29195,23 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // they remain until scope exit, after the payload has moved.
         must_contain: &[
             "*moved's resource is moved into the `?`. If *moved is `Ok`, text gets the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in moved is dropped, freeing its heap allocation if it has one.",
-            "**nested's resource is moved into the `?`. If **nested is `Ok`, text gets the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in nested is dropped, freeing its heap allocation if it has one.",
-            "**maybe_nested's resource is moved into the `?`. If **maybe_nested is `Ok`, `(**maybe_nested)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in maybe_nested is dropped, freeing its heap allocation if it has one.",
+            "**nested's resource is moved into the `?`. If **nested is `Ok`, text gets the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the 2 nested Boxes in nested are dropped. Each frees its heap allocation if it has one. Partial move out of nested.",
+            "**maybe_nested's resource is moved into the `?`. If **maybe_nested is `Ok`, `(**maybe_nested)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the 2 nested Boxes in maybe_nested are dropped. Each frees its heap allocation if it has one. Partial move out of maybe_nested.",
+            "The `?` consumes the `Result` in **nested. If **nested is `Ok`, text gets the value inside it. If **nested is `Err`, the `?` returns early. Partial move out of nested.",
+            "nested goes out of scope. Any remaining initialized fields that need dropping are dropped. Here, the 2 nested Boxes in nested are dropped. Each frees its heap allocation if it has one.",
             "moved's contents were moved out, so moved can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when moved is dropped",
             "nested is partially moved: **nested was moved out, so nested can't be used as a whole",
             "maybe_nested may be partially moved: **maybe_nested may have been moved out, so maybe_nested can't be used as a whole",
             // The normal exit tests the flag for the nested Box payload.
-            "maybe_nested goes out of scope. Any remaining initialized fields that need dropping are dropped. Rust tracks this with a runtime drop flag.",
+            "maybe_nested goes out of scope. Any remaining initialized fields that need dropping are dropped. Rust tracks this with a runtime drop flag. Here, the 2 nested Boxes in maybe_nested are dropped. Each frees its heap allocation if it has one.",
             "moved goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
             "text acquires ownership of the resource the `?` takes out of *moved's `Ok`",
         ],
         must_not_contain: &[
             "If moved is `Ok`",
             "If the `?` here returns early, the Box in p is dropped",
+            "If the `?` here returns early, the Box in nested is dropped",
+            "Partial move out of nested_copy",
             "`**maybe_nested?` gives the value inside it",
         ],
     },
@@ -29370,6 +29374,51 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "by_mut's mutable borrow ends",
             "inner's mutable borrow ends",
             "outer's mutable borrow ends",
+        ],
+    },
+    TooltipExpect {
+        name: "box_partial_moves_2014",
+        // ElaborateDrops moves only the projected payload or field.
+        // Each retained Box gets its own drop, after any kept field.
+        must_contain: &[
+            "Move from *single to one",
+            "Move from **double to two. Partial move out of double.",
+            "Move from ***triple to three. Partial move out of triple.",
+            "Move from fields.taken to field. Partial move out of fields.",
+            "Move from *arm_single to one",
+            "Move from **arm_double to two. Partial move out of arm_double.",
+            "Move from ***arm_triple to three. Partial move out of arm_triple.",
+            "Move from arm_fields.taken to field. Partial move out of arm_fields.",
+            "The `?` consumes the `Option` in *try_one. If *try_one is `Some`, its payload moves to one. If *try_one is `None`, the `?` returns early.",
+            "The `?` consumes the `Result` in **try_two. If **try_two is `Ok`, two gets the value inside it. If **try_two is `Err`, the `?` returns early. Partial move out of try_two.",
+            "The `?` consumes the `Option` in ***try_three. If ***try_three is `Some`, its payload moves to three. If ***try_three is `None`, the `?` returns early. Partial move out of try_three.",
+            "The `?` consumes the `Result` in try_fields.taken. If try_fields.taken is `Ok`, field gets the value inside it. If try_fields.taken is `Err`, the `?` returns early. Partial move out of try_fields.",
+            "single goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them; only its heap allocation is freed.",
+            "double goes out of scope. Any remaining initialized fields that need dropping are dropped. Here, the 2 nested Boxes in double are dropped. Each frees its heap allocation if it has one.",
+            "triple goes out of scope. Any remaining initialized fields that need dropping are dropped. Here, the 3 nested Boxes in triple are dropped. Each frees its heap allocation if it has one.",
+            "fields goes out of scope. fields.taken was moved out earlier, so only fields.kept is dropped. The Box's heap allocation, if it has one, is freed.",
+            "arm_fields goes out of scope. arm_fields.taken was moved out earlier, so only arm_fields.kept is dropped. The Box's heap allocation, if it has one, is freed.",
+            "The `?` has already moved out try_fields.taken. If the `?` here returns early, Rust drops try_fields.kept and the Box in try_fields. The Box frees its heap allocation if it has one. If the `?` succeeds, what remains of try_fields stays live.",
+            "try_fields goes out of scope. try_fields.taken was moved out earlier, so only try_fields.kept is dropped. The Box's heap allocation, if it has one, is freed.",
+            "***try_three's resource is moved into the `?`. If ***try_three is `Some`, three gets the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the 3 nested Boxes in try_three are dropped. Each frees its heap allocation if it has one. Partial move out of try_three.",
+            "try_three goes out of scope. Any remaining initialized fields that need dropping are dropped. Here, the 3 nested Boxes in try_three are dropped. Each frees its heap allocation if it has one.",
+            "**returned's resource is moved to the caller. Partial move out of returned.",
+            "**returned_try's resource is moved into the `?`. If **returned_try is `Some`, the caller gets the value inside it. Otherwise the `?` returns early. Partial move out of returned_try.",
+        ],
+        must_not_contain: &[
+            "Move from *double to two",
+            "Move from *triple to three",
+            "Move from *arm_double to two",
+            "Move from *arm_triple to three",
+            "If the `?` here returns early, the Box in try_two is dropped",
+            "If the `?` here returns early, the Box in try_three is dropped",
+            "Partial move out of single",
+            "Partial move out of arm_single",
+            "Partial move out of try_one",
+            "=returned's resource is moved to the caller",
+            "**returned's value is moved to the caller",
+            "nothing happens to try_fields here",
+            "If returned_try is `Some`",
         ],
     },
 ];
@@ -53616,4 +53665,68 @@ fn issue_2012_try_arrow_describes_both_outcomes() {
     check_review_tip(&svg, "input@L34:dot:move",
         &["moved into the `?`", "If input is `Some`, result gets the value inside it.",
             "Otherwise the `?` returns early."], &[]);
+}
+
+#[test]
+fn box_move_review_2014_names_the_mir_operands_and_residual_drops() {
+    let svg = run_with_local_backend("box_move_review_2014").timeline_panel_string();
+    // MIR drops and then writes the same String place in the assignment.
+    // A Move of &mut String transfers the reference used by the next call.
+    // The pattern bindings read the downcast payload, and each call moves
+    // the String through both derefs. ElaborateDrops retains the Boxes.
+    let checks: &[(&str, &str, &str, &[&str])] = &[
+        ("source>destination@", ":arrow:move", "Move from **source to **destination. Partial move out of source.",
+            &[" to *destination."]),
+        ("destination@", ":dot:acquire", "The old value at **destination is dropped and the replacement is stored there",
+            &["old value at *destination"]),
+        ("boxed_ref@", ":dot:move", "The mutable reference in **boxed_ref is moved. The data it points to stays with its owner.",
+            &["boxed_ref's resource is moved"]),
+        ("single_try>caller@", ":arrow:move", "If *single_try is `Some`, the caller gets the value inside it.",
+            &["If single_try is `Some`", "Partial move out of single_try"]),
+        ("if_box>if_payload@", ":arrow:move", "Move from the value inside **if_box to if_payload. Partial move out of if_box.",
+            &["from *if_box to"]),
+        ("if_box@", ":dot:move", "The pattern moves the value inside **if_box. Partial move out of if_box.",
+            &["*if_box's resource is moved"]),
+        ("match_box>match_payload@", ":arrow:move", "Move from the value inside **match_box to match_payload. Partial move out of match_box.",
+            &["from *match_box to"]),
+        ("match_box@", ":dot:move", "The pattern moves the value inside **match_box. Partial move out of match_box.",
+            &["*match_box's resource is moved"]),
+        ("taken_box>take@", ":arrow:move", "Move from **taken_box to take. Partial move out of taken_box.", &[]),
+        ("taken_box@", ":dot:move", "**taken_box's resource is moved. Partial move out of taken_box.", &[]),
+        ("dropped_box>drop@", ":arrow:move", "Move from **dropped_box to drop. Partial move out of dropped_box.", &[]),
+        ("dropped_box@", ":dot:move", "**dropped_box's resource is moved into drop, which drops it. Partial move out of dropped_box.", &[]),
+        // The residual paths call drop glue for the sibling and recursively
+        // deallocate the enclosing Boxes. The success paths still own them.
+        ("nested@", ":dot:move", "If the `?` here returns early, Rust drops nested.kept and the 2 nested Boxes in nested.",
+            &["returns early, the 2 nested Boxes"]),
+        ("tuple@", ":dot:move", "If the `?` here returns early, Rust drops tuple.1 and the 3 nested Boxes in tuple.",
+            &["returns early, the Box in tuple"]),
+        // The labeled break moves the String only on its own edge. The
+        // try-block conversion initializes result, then is_some still runs.
+        ("exit_box@", ":dot:move", "which moves **exit_box's resource to output",
+            &["moves *exit_box's resource", "Partial move out of exit_box."]),
+        ("exit_box@", ":dot:move", "Partial move out of exit_box, if the block ended with break 'result **exit_box.",
+            &[]),
+        ("block_box@", ":dot:move", "Otherwise the `?` exits the `try` block early.",
+            &["returns early", "in block_box are dropped"]),
+    ];
+    let mut failures = Vec::new();
+    let check = |svg: &str, (prefix, event, wanted, forbidden): (&str, &str, &str, &[&str]), failures: &mut Vec<String>| {
+        let tips: Vec<_> = rv_elements(svg, prefix).into_iter().filter(|(id, ..)| id.contains(event))
+            .map(|(_, tip, ..)| tip).collect();
+        if !tips.iter().any(|tip| tip.contains(wanted)) || tips.iter().any(|tip| forbidden.iter().any(|bad| tip.contains(bad))) {
+            failures.push(format!("{prefix} {event}: expected {wanted:?}, forbade {forbidden:?}, got {tips:?}"));
+        }
+    };
+    for &expected in checks {
+        check(&svg, expected, &mut failures);
+    }
+    let svg = run_with_local_backend("box_partial_moves_2014").timeline_panel_string();
+    let returned = "**returned's resource is moved to the caller. Partial move out of returned.";
+    for (prefix, event) in [("returned@", ":dot:move"), ("returned>caller@", ":arrow:move")] {
+        check(&svg, (prefix, event, returned, &["**returned's value is moved to the caller"]), &mut failures);
+    }
+    check(&svg, ("try_fields@", ":dot:owner_drop_if_try_returns",
+        "If the `?` succeeds, what remains of try_fields stays live.", &["nothing happens to try_fields here"]), &mut failures);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

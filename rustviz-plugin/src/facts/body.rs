@@ -5013,7 +5013,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // also frees its own allocation, after its contents (deeper parts sort
     // first). A field with no move path of its own holds a value exactly
     // where its parent (as a whole) does.
-    let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Vec<(Vec<usize>, std::cmp::Reverse<usize>, String, &'static str)> {
+    let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Vec<(Vec<usize>, std::cmp::Reverse<usize>, String, &'static str, bool)> {
         let key = |p: &Place<'tcx>| -> Vec<usize> {
             p.projection.iter().filter_map(|e| match e {
                 ProjectionElem::Field(f, _) => Some(f.index()),
@@ -5048,7 +5048,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         if inner {
                             k.push(usize::MAX);
                         }
-                        out.push((k, std::cmp::Reverse(cp.projection.len()), n, drop_how(&cst)));
+                        let how = drop_how(&cst);
+                        out.push((k, std::cmp::Reverse(cp.projection.len()), n, how,
+                            cp.ty(&body.local_decls, tcx).ty.is_box() && how == "drops_rest"));
                     }
                 }
             }
@@ -5066,7 +5068,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && fp.projection[..mplace.projection.len()] == mplace.projection[..];
                 if direct && ty_info(fp.ty(&body.local_decls, tcx).ty).1 {
                     if let Some(h) = parent_how {
-                        out.push((key(fp), std::cmp::Reverse(fp.projection.len()), n.clone(), h));
+                        out.push((key(fp), std::cmp::Reverse(fp.projection.len()), n.clone(), h, false));
                     }
                 }
             }
@@ -5250,6 +5252,22 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let ty = tcx.erase_and_anonymize_regions(ty);
         tcx.layout_of(typing_env.as_query_input(ty)).is_ok_and(|layout| layout.size.bytes() != 0)
     });
+    // A moved-out payload does not take the enclosing Box allocations.
+    // Count the initialized Boxes on the drop edge, from the outside in.
+    // If their number varies across paths, omit the count.
+    let remaining_boxes = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, root: MovePathIndex| {
+        let mut place = rt_md.move_paths[root].place;
+        let mut count = 0;
+        while place.ty(body, tcx).ty.is_box() {
+            let LookupResult::Exact(path) = rt_md.rev_lookup.find(place.as_ref()) else { return 0 };
+            let state = rt.state(at, after, path);
+            if !state.may_init { break; }
+            if state.may_uninit { return 0; }
+            count += 1;
+            place = tcx.mk_place_deref(place);
+        }
+        count
+    };
     let guarded_places = |loc| tested_flags.get_or_init(|| tested_drop_flags(tcx, body)).get(&loc);
     let tests_flag = |loc: Location, place: Place<'tcx>| {
         guarded_places(loc).is_some_and(|guarded| {
@@ -5488,7 +5506,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 }
             }
-            for (_, _, name, how) in fields {
+            for (_, _, name, how, _) in fields {
                 if how == "drops" && columns.iter().chain(&synth).any(|(_, p, n)| p.local == place.local && *n == name) {
                     if !split.dropped.contains(&name) {
                         split.dropped.push(name);
@@ -5711,6 +5729,28 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     };
     let try_span = |at| residual_site(at).map(|(_, site)| site.source_callsite());
     let residual_runs = |call: Location| executes_at(call.block) && !skipped_closure_returns.contains_key(&call.block);
+    let box_remainder = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after, root: MovePathIndex, how| {
+        let place = rt_md.move_paths[root].place;
+        if how != "drops_rest" || !place.ty(body, tcx).ty.is_box() { return None; }
+        let mut parts = BoxRemainder { boxes: 1, ..BoxRemainder::default() };
+        for (_, _, name, how, box_allocation) in field_drops(rt, at, after, root) {
+            if box_allocation {
+                parts.boxes += 1;
+            } else {
+                match how {
+                    "drops" => parts.fields.push(name),
+                    "drops_if_init" => parts.conditional_fields.push(name),
+                    "drops_rest" => parts.other_parts = true,
+                    _ => {}
+                }
+            }
+        }
+        parts.other_parts |= private_scope_fields.iter().any(|(_, field, _)| {
+            field.local == place.local && field.projection.starts_with(place.projection)
+                && ty_info(field.ty(body, tcx).ty).1
+        });
+        Some(parts)
+    };
     let mut residual_drops = Vec::new();
     let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, (conversion, site), at, after,
         flagged: &dyn Fn(Place<'tcx>) -> bool| {
@@ -5724,6 +5764,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         residual_drops.push(ResidualDrop {
             local: place.local, site, conversion, path: cx.is_user(place).then(|| cx.name(place)).flatten(),
             how, only_assigned: only_assigned(root), flag: flagged(place), staged: None,
+            box_remainder: box_remainder(rt, &at, after, root, how),
         });
         if !cx.is_user(place) {
             // Some arguments already own the moved operand when a later
@@ -5734,7 +5775,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let ty = tcx.erase_and_anonymize_regions(source.ty(&body.local_decls, tcx).ty);
                     residual_drops.push(ResidualDrop {
                         local: source.local, site, conversion, path: cx.name(source), how, only_assigned: false, flag: false,
-                        staged: Some((staging, staged_drop_kind(tcx, ty, typing_env))),
+                        staged: Some((staging, staged_drop_kind(tcx, ty, typing_env))), box_remainder: None,
                     });
                 }
             }
@@ -5761,7 +5802,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 LookupResult::Parent(None) => continue,
             };
-            residual_drops.push(ResidualDrop { local: place.local, site, conversion, path: Some(path.clone()), how: field_how, only_assigned, flag: flagged(*field), staged: None });
+            let box_remainder = match rt_md.rev_lookup.find(field.as_ref()) {
+                LookupResult::Exact(path) => box_remainder(rt, &at, after, path, field_how),
+                _ => None,
+            };
+            residual_drops.push(ResidualDrop { local: place.local, site, conversion, path: Some(path.clone()),
+                how: field_how, only_assigned, flag: flagged(*field), staged: None, box_remainder });
         }
     };
     let scope_site = |at| try_span(at).unwrap_or_else(|| cx.r.exit_span(at));
@@ -5944,6 +5990,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 box_contents_need_drop: place.ty(&body.local_decls, tcx).ty.boxed_ty().map(|ty| ty_info(ty).1),
                 box_has_allocation: box_has_allocation(place.ty(&body.local_decls, tcx).ty),
                 payload_moved: exact && state.may_init && state.payload_moved, payload_maybe: exact && state.may_init && state.payload_maybe,
+                remaining_boxes: 0,
             };
             if needs_drop && !storage {
                 end.effect = if exact {
@@ -5956,6 +6003,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 };
                 let ty = place.ty(&body.local_decls, tcx).ty;
+                if exact && end.effect == ScopeDrop::Remaining {
+                    end.remaining_boxes = remaining_boxes(rt, sites, after, path);
+                }
                 if exact && state.may_init && !state.may_uninit {
                     if matches!(ty.kind(), TyKind::Array(..)) && drop_how(&state) == "drops_rest" {
                         end.array = scope_array(tcx, rt, sites, after, path, name, &rt_moved_entry);
@@ -6230,6 +6280,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 writes.entry(span).or_default().push(AssignmentWrite {
                     at: loc, row: cx.rows.event_row.get(&loc).copied().unwrap_or_else(|| cx.row_of(loc)),
                     checked_index: super::indexed::checked_store(tcx, body, loc, resolved),
+                    box_place: cx.names.root(resolved).and_then(|(_, skip, _)|
+                        cx.names.enclosing_box(tcx, body, resolved, skip))
+                        .and_then(|(_, partial)| partial.then(|| cx.name(resolved)).flatten()),
                     previous_option,
                     runs: executes_at(loc.block),
                     skipped: skipped_closure_returns.contains_key(&loc.block),
@@ -6688,7 +6741,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 continue;
                             }
                             let parts = field_drops(&mut rt, &edge, true, mpi);
-                            let mut items: Vec<(String, &'static str)> = parts.into_iter().map(|(_, _, n, h)| (n, h)).collect();
+                            let mut items: Vec<(String, &'static str)> = parts.into_iter().map(|(_, _, n, h, _)| (n, h)).collect();
                             if is_box {
                                 items.push((path.clone(), how_there));
                             } else {
@@ -6717,7 +6770,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     // Only early exits reach this drop: each has its own above.
                     if !cx.rows.exit_only.contains(&loc) {
                         let whole = (path, how, also_on_exits);
-                        let mut items: Vec<(String, &'static str, Vec<usize>)> = parts.into_iter().map(|(_, _, n, h)| (n, h, Vec::new())).collect();
+                        let mut items: Vec<(String, &'static str, Vec<usize>)> = parts.into_iter().map(|(_, _, n, h, _)| (n, h, Vec::new())).collect();
                         // A runtime path can hold the complete aggregate even
                         // when drop elaboration emitted a guarded field drop.
                         for (part, name) in flagged_parts {
