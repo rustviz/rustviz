@@ -13,7 +13,6 @@ use std::fmt::{Formatter, Result, Display};
 use std::hash::{Hash, Hasher};
 use crate::facts::JoinAssignment;
 use crate::facts::SyntheticCell;
-use crate::facts::schema::SegmentPoint;
 use crate::facts::table::{Cell, Init};
 use crate::svg_generator::{
   svg_frontend::timeline_panel::TimelineColumnData,
@@ -4811,26 +4810,6 @@ impl VisualizationData {
         }
     }
 
-    /// A mark that was linked to a compiler effect has priority over a
-    /// source-row snapshot. The row identifies its drawn position only.
-    pub(crate) fn mark_point(&self, event: &Event) -> Option<SegmentPoint> {
-        use rustc_middle::mir::Location;
-        let id = event.get_id();
-        let exact = match event {
-            Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. }
-            | Event::MutableBorrow { .. } => self.row_layout.direct_receipts.get(&id).copied(),
-            Event::Move { .. } => self.row_layout.direct_moves.get(&id).map(|&(_, point)| point),
-            Event::StaticReacquire { .. } | Event::MutableReacquire { .. } =>
-                self.row_layout.call_borrow_returns.get(&id).copied()
-                    .or_else(|| self.row_layout.direct_loan_boundaries.get(&id).map(|boundary| boundary.point)),
-            Event::StaticLend { .. } | Event::MutableLend { .. } => self.row_layout.direct_loan_boundaries.get(&id)
-                .map(|boundary| boundary.point),
-            Event::InitRefParam { .. } => Some(SegmentPoint::Before(Location::START)),
-            _ => None,
-        };
-        exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
-    }
-
     /// The arms carrying a whole owner to this particular loop target.
     /// The result is shared by the join dot and the outgoing span.
     pub(crate) fn owner_break_join_arms(
@@ -4887,7 +4866,7 @@ impl VisualizationData {
 }
 
 pub(crate) fn display_cell(cell: &Cell) -> State {
-    let state = display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable));
+    let state = display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable), cell.reference_live());
     if cell.manually_taken.is_some() && cell.init.has_value() {
         State::ManuallyTaken { wrapper: Box::new(state) }
     } else {
@@ -4896,16 +4875,18 @@ pub(crate) fn display_cell(cell: &Cell) -> State {
 }
 
 pub(crate) fn display_synthetic_cell(cell: &SyntheticCell) -> State {
-    display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable))
+    display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable),
+        cell.reference_type.map(|_| !cell.holds.is_empty()))
 }
 
-fn display_access(init: Init, lent: &[crate::facts::schema::Lent], allows_write: bool) -> State {
+fn display_access(init: Init, lent: &[crate::facts::schema::Lent], allows_write: bool, reference_live: Option<bool>) -> State {
     let full = State::FullPrivilege { s: LineState::Full };
     match init {
         Init::Unassigned | Init::Maybe => State::FullPrivilege { s: LineState::Uninit },
         Init::Moved => State::ResourceMoved {
             move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false,
         },
+        _ if reference_live == Some(false) => State::OutOfScope,
         _ if lent.iter().any(|loan| matches!(loan.kind, "mut" | "unique")) => State::RevokedPrivilege {
             to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous, prev_state: Box::new(full),
         },

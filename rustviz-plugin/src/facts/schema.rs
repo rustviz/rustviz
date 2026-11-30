@@ -239,9 +239,6 @@ pub struct BodyFacts {
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
     pub(crate) scope_ends: ScopeEnds,
-    /// Executable StorageLive instructions whose marks can start a trunk.
-    #[serde(skip)]
-    pub(crate) trunk_storage_entries: BTreeMap<Local, Vec<(usize, Location)>>,
     #[serde(skip)]
     pub(crate) value_flow: super::value_flow::ValueFlow,
     /// Complete sources of a joined reference operand, keyed by its MIR call
@@ -263,14 +260,12 @@ pub struct BodyFacts {
     /// the selection or ordering of display marks.
     #[serde(skip)]
     pub(crate) row_plan_points: BTreeMap<SegmentPoint, State>,
-    #[serde(skip)]
-    pub(crate) row_plan_paths: BTreeMap<SegmentPoint, Vec<super::SourceArm>>,
     /// Inputs to early exits, before any cleanup (or move into a result).
     #[serde(skip)]
     pub(crate) row_plan_exits: Vec<(usize, Vec<super::SourceArm>, SegmentPoint)>,
-    /// Executable effects on a single display leg.
+    /// Compiler samples in evaluation order, with their source row and leg.
     #[serde(skip)]
-    pub(crate) row_plan_effects: Vec<RowPlanEffect>,
+    pub(crate) row_plan_samples: Vec<(usize, Vec<super::SourceArm>, SegmentPoint)>,
     /// Additional boundaries for marks with individually identified MIR
     /// effects. The source-row layout need not split at these points.
     #[serde(skip)]
@@ -956,22 +951,6 @@ pub(crate) enum SegmentPoint {
     Edge { from: Location, to: Location },
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct RowPlanEffect {
-    pub row: usize,
-    pub leg: Vec<super::SourceArm>,
-    pub point: SegmentPoint,
-    pub kind: RowPlanEffectKind,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum RowPlanEffectKind {
-    LoanStart(usize),
-    LoanEnd(usize),
-    Drop(TransientPlace),
-    StorageDead(rustc_middle::mir::Local),
-}
-
 pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, TempRemainder>>;
 
 /// The borrow-checker's state of a compiler place with a synthetic column.
@@ -1308,6 +1287,9 @@ pub struct State {
     /// loan in `h`, and a copy made before it (`let old = h.r`) gets `b`'s
     /// too, as rustc counts them.
     pub holds: BTreeMap<String, Vec<usize>>,
+    /// Reference projections use the origins of their own MIR place.
+    #[serde(skip)]
+    pub(crate) field_holds: BTreeMap<String, BTreeSet<usize>>,
     /// Active MIR types for Option reference holders and primitives that
     /// share their display columns.
     #[serde(skip)]
@@ -1384,6 +1366,11 @@ pub struct Row {
     pub(crate) arm_paths: Vec<Vec<super::SourceArm>>,
     #[serde(skip)]
     pub(crate) before_arm_paths: Vec<Vec<super::SourceArm>>,
+    /// The sides of a shared source row, grouped by the selected MIR leg.
+    #[serde(skip)]
+    pub(crate) leg_entries: Vec<(Vec<super::SourceArm>, State)>,
+    #[serde(skip)]
+    pub(crate) leg_exits: Vec<(Vec<super::SourceArm>, State)>,
     /// Forward CFG edges grouped by their destination row and arm path.
     #[serde(skip)]
     pub(crate) arm_continuations: BTreeMap<usize, Vec<(Vec<super::SourceArm>, State)>>,
@@ -1633,6 +1620,13 @@ impl ScopeEnds {
     pub(super) fn inputs(&self) -> impl Iterator<Item = SegmentPoint> + '_ {
         self.places.values().flat_map(|paths| paths.values().flatten())
             .filter_map(ScopeEnd::input)
+    }
+
+    pub(super) fn normal_inputs(&self) -> impl Iterator<Item = (Local, &str, usize, SegmentPoint)> + '_ {
+        self.places.iter().flat_map(|(&local, paths)| paths.iter().flat_map(move |(name, ends)| {
+            ends.iter().filter_map(move |end| Some((local, name.as_str(), end.row,
+                SegmentPoint::Before(end.normal_occurrence?))))
+        }))
     }
 
     pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {

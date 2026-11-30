@@ -57,6 +57,7 @@ struct Seg {
     cell: String,
     leg: String,
     imaginary: bool,
+    claims_reference: bool,
     state: String,
     a: (f64, f64),
     b: (f64, f64),
@@ -258,6 +259,8 @@ pub struct Geo {
     headers: Vec<String>,
     cells: BTreeMap<String, (String, String, String, String)>,
     plan_stops: Vec<(String, String, Pt, String)>,
+    dead_reference_rows: Vec<(String, String, f64)>,
+    brackets: Vec<(String, String, (f64, f64))>,
     gaps: Vec<BoundaryGap>,
     /// The `<svg>`'s width and height.
     size: (f64, f64),
@@ -273,6 +276,7 @@ pub struct BoundaryGap {
     pub kind: String,
     pub reason: String,
     hash: String,
+    x: f64,
     ends: (f64, f64),
 }
 
@@ -351,13 +355,16 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
             g.plan_stops.push((attr("data-hash"), attr("data-rv-leg"),
                 (num(n, "data-rv-x"), num(n, "data-rv-y")), stop.to_owned()));
         }
+        if n.attribute("data-rv-dead-reference").is_some() {
+            g.dead_reference_rows.push((attr("data-hash"), attr("data-rv-leg"), num(n, "data-rv-dead-reference")));
+        }
         if let Some(kind) = n.attribute("data-rv-missing-boundary") {
             let between = attr("data-rv-between");
             let (from, to) = between.split_once("..").unwrap_or_default();
             let y = |s: &str| s.split_once(':').and_then(|(_, y)| y.parse().ok()).unwrap_or(f64::NAN);
             let ends = (y(from), y(to));
             g.gaps.push(BoundaryGap { column: attr("data-rv-column"), leg: attr("data-rv-leg"),
-                hash: attr("data-hash"), between, kind: kind.to_owned(), reason: attr("data-rv-reason"), ends });
+                hash: attr("data-hash"), x: num(n, "data-rv-x"), between, kind: kind.to_owned(), reason: attr("data-rv-reason"), ends });
         }
     }
     // A conditional arm's segment: its parts, by element id.
@@ -368,6 +375,9 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
         let base = id.split('/').next().unwrap_or("").to_owned();
         let hash = n.attribute("data-hash")
             .or_else(|| n.descendants().find_map(|c| c.attribute("data-hash"))).unwrap_or("").to_owned();
+        let claims_reference = n.attribute("data-tooltip-text").is_some_and(|text|
+            ["holds a reference", "holds a mutable reference", "holds an immutable reference", "holds a shared reference"]
+                .iter().any(|claim| text.contains(claim)));
         for c in n.descendants() {
             for (k, axis) in [("x", 'x'), ("cx", 'x'), ("x1", 'x'), ("x2", 'x'), ("y", 'y'), ("cy", 'y'), ("y1", 'y'), ("y2", 'y')] {
                 if let Some(v) = c.attribute(k).and_then(|v| v.parse::<f64>().ok()) {
@@ -396,7 +406,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 };
                 g.segs.push(Seg {
                     id, var: a("data-rv-var"), hash, main: true, arm_rows: None, cell: a("data-rv-cell"),
-                    leg: String::new(), imaginary: false,
+                    leg: String::new(), imaginary: false, claims_reference,
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }
@@ -407,10 +417,17 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     id: base, var: a("data-rv-var"), hash, main: false, cell: a("data-rv-cell"),
                     leg: a("data-rv-leg"),
                     imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
+                    claims_reference,
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
                 e.2.insert(part.to_owned(), ends(n));
+            }
+            "bracket" if claims_reference => {
+                if let Some((start, end)) = n.attribute("data-rv-reference-span").and_then(|span| span.split_once(':')) {
+                    let (start, end) = (start.parse().unwrap(), end.parse().unwrap());
+                    g.brackets.push((id, hash, (start, end)));
+                }
             }
             "stop_bar" if n.attribute("data-rv-part").is_none() => {
                 let ((x1, y1), (x2, y2)) = ends(n);
@@ -567,7 +584,9 @@ impl Geo {
 pub struct TrunkChecks {
     pub strokes: usize,
     pub proven: usize,
-    pub connectivity: Vec<(String, bool)>,
+    pub connectivity: Vec<String>,
+    pub dot_gaps: Vec<String>,
+    pub dead_reference_claims: Vec<String>,
     pub past_stop: Vec<String>,
     pub provenance: Vec<String>,
 }
@@ -587,6 +606,28 @@ impl Geo {
 
     fn check_row_plan(&self, column: Option<&str>, trunk: bool) -> TrunkChecks {
         let mut result = TrunkChecks::default();
+        let dead_in_span = |hash: &str, leg: &str, start: f64, end: f64| {
+            self.dead_reference_rows.iter().find(|(col, path, y)|
+                col == hash && path == leg && start - TOL <= *y && *y < end - TOL)
+        };
+        if trunk {
+            for (id, hash, (start, end)) in &self.brackets {
+                if let Some((_, _, y)) = dead_in_span(hash, "", *start, *end) {
+                    result.dead_reference_claims.push(format!("{id} claims a reference at {y}"));
+                }
+            }
+        }
+        for gap in self.gaps.iter().filter(|gap| gap.leg.is_empty() == trunk && column.is_none_or(|var| gap.column == var)) {
+            let (start, end) = gap.ends;
+            let marked = |y: f64| self.dots.iter().any(|dot| dot.hash == gap.hash && (dot.y - y).abs() <= TOL
+                && ((dot.x - gap.x).abs() <= TOL || gap.x.is_nan() || !trunk && is_fork_or_join(dot)));
+            let painted = self.segs.iter().any(|stroke| stroke.main == trunk && stroke.hash == gap.hash
+                && stroke.leg == gap.leg && stroke.a.1.min(stroke.b.1) < end - TOL
+                && start + TOL < stroke.a.1.max(stroke.b.1));
+            if end > start + TOL && marked(start) && marked(end) && !painted {
+                result.dot_gaps.push(format!("{} {} {}", gap.column, gap.leg, gap.between));
+            }
+        }
         for s in self.segs.iter().filter(|s| s.main == trunk && !s.imaginary && column.is_none_or(|var| s.var == var)) {
             result.strokes += 1;
             if self.cells.get(&s.cell).is_some_and(|(hash, leg, state, init)| {
@@ -602,15 +643,18 @@ impl Geo {
                 result.provenance.push(format!("{} has no matching cell ({})", s.id, s.cell));
             }
             let same_column = |hash: &str| hash == s.hash;
+            if s.claims_reference {
+                if let Some((_, _, y)) = dead_in_span(&s.hash, &s.leg, s.a.1.min(s.b.1), s.a.1.max(s.b.1)) {
+                    result.dead_reference_claims.push(format!("{} claims a reference at {y}", s.id));
+                }
+            }
             for end in [s.a, s.b] {
                 let meets = self.dots.iter().any(|dot| same_column(&dot.hash) && near(end, (dot.x, dot.y)))
                     || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
                     || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
                         && (near(end, other.a) || near(end, other.b)));
                 if !meets {
-                    let recorded = self.gaps.iter().any(|gap| gap.leg == s.leg && same_column(&gap.hash)
-                        && ((gap.ends.0 - end.1).abs() <= TOL || (gap.ends.1 - end.1).abs() <= TOL));
-                    result.connectivity.push((format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1), recorded));
+                    result.connectivity.push(format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1));
                 }
             }
             if !s.state.ends_with("_uninit") && s.state != "resource_moved" {

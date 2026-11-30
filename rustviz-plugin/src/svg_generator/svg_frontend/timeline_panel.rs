@@ -10144,7 +10144,6 @@ fn render_branches(
     dots: &DotLayer,
     bars: &mut ColumnMarks,
     diagnostics: &mut String,
-    endpoints: &mut Vec<(String, (f64, f64), Boundary)>,
 ) {
     let parent_x = timeline_data.x_val as f64;
     for (k, (_, ev)) in history.iter().enumerate() {
@@ -10227,7 +10226,7 @@ fn render_branches(
                     bottom: bottom.clamp(leg_end_y, merge_y.max(leg_end_y)), merge_y, own_y,
                 };
                 segs = planned_arm(rap, visualization_data, ev, branch, (*id, i), arm_plan,
-                    geometry, &ty.string_of_branch(i), &leg, diagnostics, endpoints);
+                    geometry, &ty.string_of_branch(i), &leg, diagnostics);
                 if let Some(end) = arm_plan.arm_end.filter(|end| end.kind == BoundaryKind::Return) {
                     let y = boundary_y(end) as f64;
                     if segs.last().is_some_and(|seg| seg.p2 == (branch_x, y)) {
@@ -10342,7 +10341,7 @@ fn render_branches(
 
             if let Some(arm_plan) = plan.arms.get(&(*id, i)) {
                 render_branches(hash, rap, &branch.e_data, output, visualization_data,
-                    &branch.t_data, &path, arm_plan, dots, bars, diagnostics, endpoints);
+                    &branch.t_data, &path, arm_plan, dots, bars, diagnostics);
             }
         }
     }
@@ -10376,7 +10375,7 @@ impl ArmGeometry {
 fn planned_arm(
     rap: &ResourceAccessPoint, vd: &VisualizationData, event: &Event, arm: &BranchData,
     (id, index): (usize, usize), plan: &RowPlan, geometry: ArmGeometry, label: &str, leg: &str,
-    diagnostics: &mut String, endpoints: &mut Vec<(String, (f64, f64), Boundary)>,
+    diagnostics: &mut String,
 ) -> Vec<BranchSeg> {
     use std::fmt::Write;
     let hash = *rap.hash();
@@ -10481,8 +10480,6 @@ fn planned_arm(
                 provenance: format!(" data-rv-cell=\"{cell_id}\" data-rv-leg=\"{leg}\""),
             });
         }
-        endpoints.extend([(leg.to_owned(), geometry.point(y1, joins), from),
-            (leg.to_owned(), geometry.point(y2, joins), to)]);
     }
     segs
 }
@@ -10885,12 +10882,11 @@ fn render_trunk(
     registry: &Handlebars,
     bars: &mut ColumnMarks,
     diagnostics: &mut String,
-) -> Vec<(Boundary, Boundary)> {
+) {
     use std::fmt::Write;
 
     let hash = *rap.hash();
     plan.diagnostics(hash, column.x_val, rap.name(), "", diagnostics);
-    let mut painted = Vec::new();
     let binding_unreachable = unreachable_binding(vd, rap);
     let function = vd.fn_source_lines.get(&hash).copied();
     for interval in &plan.intervals {
@@ -10933,7 +10929,6 @@ fn render_trunk(
             rv: format!("{rv} data-rv-cell=\"{id}\""),
         };
         if append_line(&state, &mut data, rap, column, output, registry) {
-            painted.push((interval.from, interval.to));
             bars.cols.push(((data.x1, y1 as f64), (data.x2, y2 as f64)));
             let state = rv_attrs::state_name(&state);
             let init = cell.init();
@@ -10941,7 +10936,6 @@ fn render_trunk(
                 "<metadata data-rv-cell-id=\"{id}\" data-hash=\"{hash}\" data-rv-cell-state=\"{state}\" data-rv-cell-init=\"{init:?}\"/>");
         }
     }
-    painted
 }
 
 /// Render a snapshot and read related places at that same boundary.
@@ -12448,40 +12442,8 @@ fn render_timelines(
         let timeline = &vd.timelines[&hash];
         let rap = &timeline.resource_access_point;
         let column = &columns[&hash];
-        let (legs, arm_strokes, stops) = (bars.legs.len(), bars.branch_cols.len(), bars.bars.len());
-        let mut arm_endpoints = Vec::new();
-        render_branches(&hash, rap, &timeline.history, output, vd, column, &[], plan, dots, bars,
-            diagnostics, &mut arm_endpoints);
-        let painted = render_trunk(rap, &timeline.history, plan, output, vd, column, registry, bars, diagnostics);
-        let mut degrees = BTreeMap::new();
-        for (from, to) in painted {
-            for boundary in [from, to] {
-                degrees.entry(boundary_y(boundary))
-                    .and_modify(|(_, count)| *count += 1)
-                    .or_insert((boundary, 1));
-            }
-        }
-        for (leg, point, boundary) in arm_endpoints {
-            let (x, y) = point;
-            if !dots.at.contains_key(&(hash, x as i64, y as i64))
-                && !bars.bars[stops..].contains(&point)
-                && bars.legs[legs..].iter().chain(&bars.branch_cols[arm_strokes..])
-                    .filter(|&&(a, b)| a == point || b == point).count() == 1
-                && (x != column.x_val as f64 || !degrees.contains_key(&(y as i64)))
-            {
-                plan.missing_mark(hash, rap.name(), &leg, boundary, diagnostics);
-            }
-        }
-        for (y, (boundary, count)) in degrees {
-            let point = (column.x_val as f64, y as f64);
-            if count == 1 && !dots.at.contains_key(&(hash, column.x_val, y))
-                && !bars.bars[stops..].contains(&point)
-                && !bars.legs[legs..].iter().chain(&bars.branch_cols[arm_strokes..])
-                    .any(|&(a, b)| a == point || b == point)
-            {
-                plan.missing_mark(hash, rap.name(), "", boundary, diagnostics);
-            }
-        }
+        render_branches(&hash, rap, &timeline.history, output, vd, column, &[], plan, dots, bars, diagnostics);
+        render_trunk(rap, &timeline.history, plan, output, vd, column, registry, bars, diagnostics);
     }
 }
 
@@ -12559,7 +12521,8 @@ fn append_reference_bracket(
         dx,
         dy,
         title,
-        rv: Rv::new(rv_attrs::BRACKET).state(state).var(&column.name).rows(start, end).attrs(),
+        rv: format!("{} data-rv-reference-span=\"{y1}:{y2}\"",
+            Rv::new(rv_attrs::BRACKET).state(state).var(&column.name).rows(start, end).attrs()),
     };
     brackets.push(((x as f64, y1 as f64), ((x + dx) as f64, (y1 + dy) as f64)));
     brackets.push((((x + dx) as f64, (y2 - dy) as f64), (x as f64, y2 as f64)));

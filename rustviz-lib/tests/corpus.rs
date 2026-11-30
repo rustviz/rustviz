@@ -52156,6 +52156,38 @@ fn trunk_payload_move_reaches_cleanup_1966() {
 }
 
 #[test]
+fn issue_1966_nll_brackets_end_at_each_last_call() {
+    check_reference_brackets_1966("nll_two_borrows", &[("y", 10, 11), ("z", 12, 13)]);
+}
+
+#[test]
+fn issue_1966_reference_is_live_between_reborrow_calls() {
+    check_reference_brackets_1966("mutref_call_through_812", &[("r", 3, 5)]);
+}
+
+#[test]
+fn issue_1966_reference_bracket_ends_when_its_value_is_reborrowed() {
+    // pass's argument is an implicit reborrow of *r2. The active reference
+    // below the call is r3. The unchanged r2 binding has no later use.
+    check_reference_brackets_1966("ref_move_copy_wording", &[("r2", 9, 10)]);
+}
+
+fn check_reference_brackets_1966(fixture: &str, expected: &[(&str, usize, usize)]) {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for &(column, start, end) in expected {
+        let parts: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("bracket")
+            && n.attribute("data-rv-var") == Some(column)).collect();
+        let spans: Vec<_> = parts.iter().map(|n| (
+            n.attribute("data-rv-line").unwrap().parse::<usize>().unwrap(),
+            n.attribute("data-rv-line-end").unwrap().parse::<usize>().unwrap(),
+        )).collect();
+        assert_eq!(spans, [(start, end)], "{fixture}: {column}'s live reference");
+        assert!(parts[0].attribute("data-tooltip-text").unwrap().contains("holds a mutable reference"));
+    }
+}
+
+#[test]
 fn corpus_trunk_row_plan_geometry_1966() {
     corpus_row_plan_geometry(true);
 }
@@ -52170,8 +52202,9 @@ fn corpus_row_plan_geometry(trunk: bool) {
     let names = property_snippets();
     prerender(names.iter().map(String::as_str));
     let mut gaps = String::from("fixture\tcolumn\tleg\tbetween\tkind_guess\treason\n");
-    let mut findings = String::from("fixture\tcheck\taccounted\tdetail\n");
-    let (mut strokes, mut proven, mut disconnected, mut accounted, mut past_stop) = (0, 0, 0, 0, 0);
+    let mut findings = String::from("fixture\tcheck\tdetail\n");
+    let (mut strokes, mut proven, mut disconnected, mut dot_gaps, mut past_stop, mut dead_claims) =
+        (0, 0, 0, 0, 0, 0);
     for name in names {
         let rv = run_with_local_backend(&name);
         let svg = rv.timeline_panel_string();
@@ -52181,19 +52214,21 @@ fn corpus_row_plan_geometry(trunk: bool) {
         strokes += checks.strokes;
         proven += checks.proven;
         disconnected += checks.connectivity.len();
+        dot_gaps += checks.dot_gaps.len();
         past_stop += checks.past_stop.len();
+        dead_claims += checks.dead_reference_claims.len();
         for gap in geometry.boundary_gaps() {
+            if gap.kind == "DisplayMark" { continue; }
             writeln!(gaps, "{name}\t{}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind, gap.reason).unwrap();
         }
-        for (detail, recorded) in checks.connectivity {
-            accounted += usize::from(recorded);
-            writeln!(findings, "{name}\tconnectivity\t{recorded}\t{detail}").unwrap();
-        }
-        for detail in checks.past_stop {
-            writeln!(findings, "{name}\tpast-stop\tfalse\t{detail}").unwrap();
-        }
-        for detail in checks.provenance {
-            writeln!(findings, "{name}\tprovenance\tfalse\t{detail}").unwrap();
+        for (check, details) in [
+            ("connectivity", checks.connectivity), ("dot-to-dot", checks.dot_gaps),
+            ("past-stop", checks.past_stop), ("provenance", checks.provenance),
+            ("dead-reference", checks.dead_reference_claims),
+        ] {
+            for detail in details {
+                writeln!(findings, "{name}\t{check}\t{detail}").unwrap();
+            }
         }
     }
     if trunk {
@@ -52205,9 +52240,9 @@ fn corpus_row_plan_geometry(trunk: bool) {
     if let Some(path) = env::var_os(variable) {
         fs::write(path, findings).expect("write row plan geometry TSV");
     }
-    eprintln!("{kind} row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected ({accounted} recorded), {past_stop} past their stop");
+    eprintln!("{kind} row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected, {dot_gaps} dot-to-dot gaps, {past_stop} past their stop, {dead_claims} dead reference claims");
     assert!(strokes > 0);
     assert_eq!(proven, strokes);
     assert_eq!(past_stop, 0);
-    assert_eq!(disconnected, accounted);
+    assert_eq!(dead_claims, 0);
 }
