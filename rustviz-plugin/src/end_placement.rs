@@ -12,9 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod cases;
 mod exit;
-mod marks;
 mod normal;
-pub(crate) use marks::reference_slot;
+mod releases;
+pub(crate) use releases::{reference_slot, ReleasePlan};
 
 type Events = Vec<(usize, ExternalEvent)>;
 type LineMap = BTreeMap<usize, Vec<ExternalEvent>>;
@@ -1750,7 +1750,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// Loans taken into pattern bindings are also ended on the outgoing
   /// edge that skips the binding. The holder on that edge may be the
   /// scrutinee itself or a call result without a column.
-  pub(crate) fn place_scrutinee_ends(&mut self) {
+  pub(crate) fn place_scrutinee_ends(&mut self, normal_releases: &BTreeSet<usize>) {
     if self.arm_bindings.is_empty() { return; }
     let Some(facts) = self.body_facts else { return };
     let switches = self.branch_switches();
@@ -1765,7 +1765,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       else {
         continue;
       };
-      for loan in &facts.loans {
+      for loan in facts.loans.iter().filter(|loan| !normal_releases.contains(&loan.loan)) {
         // The declaration identifies a pattern binding even when sibling
         // patterns use the same spelling. Keep its local and its arm.
         let bindings: Vec<_> = patterns.iter().copied().filter(|&(_, local)| {
@@ -1938,7 +1938,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// On a let-else's failed edge, the pattern's bindings haven't received
   /// a value. End the scrutinee loan there, or at its holder's last use
   /// within the else block, before the failed path drops the lender.
-  pub(crate) fn place_let_else_ends(&mut self) {
+  pub(crate) fn place_let_else_ends(&mut self, normal_releases: &BTreeSet<usize>) {
     let Some(facts) = self.body_facts else { return };
     if self.let_else_branches.is_empty() {
       return;
@@ -1957,7 +1957,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let vars: BTreeSet<_> = bindings.iter().filter_map(|(_, l)| facts.bindings.locals.get(l)).collect();
       let Some(els) = branches[0].source else { continue };
       path.push((id, 0));
-      for loan in &facts.loans {
+      for loan in facts.loans.iter().filter(|loan| !normal_releases.contains(&loan.loan)) {
         if loan.source != "borrow" || !loan.holders.iter().any(|h| vars.contains(h)) {
           continue;
         }

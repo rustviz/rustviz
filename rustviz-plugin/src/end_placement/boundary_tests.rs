@@ -13,7 +13,7 @@ struct CheckBoundaries {
   exit_only: Option<usize>,
 }
 
-fn visit_fixture<'tcx>(
+pub(super) fn visit_fixture<'tcx>(
   tcx: rustc_middle::ty::TyCtxt<'tcx>, path: &str, body: &str,
   prepare: impl FnOnce(&mut crate::facts::BodyFacts),
   verify: impl FnOnce(&mut ExprVisitor<'_, 'tcx>, &crate::facts::BodyFacts),
@@ -95,7 +95,7 @@ impl CheckBoundaries {
   }
 }
 
-fn compile_fixture(path: &str, callbacks: &mut (impl rustc_driver::Callbacks + Send)) {
+pub(super) fn compile_fixture(path: &str, callbacks: &mut (impl rustc_driver::Callbacks + Send)) {
   let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
   assert!(sysroot.status.success());
   let sysroot = std::str::from_utf8(&sysroot.stdout).unwrap().trim();
