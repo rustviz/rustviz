@@ -1342,16 +1342,20 @@ fn render_branch_dots(
         // it, it isn't drawn, and its text goes on the column's
         // next dot (`DotLayer::carry`, #702).
         let arm_plan = |arm| plan?.arms.get(&(event.get_id(), arm));
-        let touches = |plan: Option<&RowPlan>, y, incoming| plan.is_some_and(|plan| {
+        let touches = |plan: Option<&RowPlan>, y, incoming, stages_store| plan.is_some_and(|plan| {
             plan.intervals.iter().any(|interval| {
                 let boundary = if incoming { interval.to } else { interval.from };
-                boundary_y(boundary) == y && seg_drawn(rap, &plan.cell(interval.cell).state())
+                let cell = plan.cell(interval.cell);
+                boundary_y(boundary) == y && (seg_drawn(rap, &interval.state(cell))
+                    || stages_store && cell.init() == crate::facts::table::Init::Moved)
             })
         });
+        let arm_touches = |arm: usize, y, incoming| touches(arm_plan(arm), y, incoming,
+            arm_stages_moved_destination(event, rap, &branch_history[arm]));
         let (fork_row, rise) = fork_anchor(history, index);
         let split_y = boundary_y(Boundary::at(BoundaryKind::Fork, fork_row, -rise));
-        let split_has_line = touches(plan, split_y, true)
-            || (0..branch_history.len()).any(|arm| touches(arm_plan(arm), split_y, false));
+        let split_has_line = touches(plan, split_y, true, false)
+            || (0..branch_history.len()).any(|arm| arm_touches(arm, split_y, false));
         // A conditional on a column whose value was already moved
         // away (a nested `if` in an arm after `match (x, y)` moved
         // x into the temporary tuple): x isn't live in it, and no
@@ -1600,8 +1604,8 @@ fn render_branch_dots(
         // where that line ends (another arm moved s, #1297) and where
         // the column goes on after the join, dotted: the legs end at the
         // join dot, not in mid-line (#1371).
-        let reaches_join = |arm: usize| !branch_history[arm].diverges && touches(arm_plan(arm), cy, true);
-        let join_has_line = (0..branch_history.len()).any(reaches_join) || touches(plan, cy, false);
+        let reaches_join = |arm: usize| !branch_history[arm].diverges && arm_touches(arm, cy, true);
+        let join_has_line = (0..branch_history.len()).any(reaches_join) || touches(plan, cy, false, false);
         // `None`: no join dot at all (the all-moved case below).
         let imaginary_join = imaginary_arm.and_then(|arm| {
             use crate::facts::{table::Init, ImaginaryChange};
@@ -10390,6 +10394,11 @@ impl ArmGeometry {
 
 /// Split a proved interval only at geometric corners and at the edges of
 /// the arm's own display rows. Every piece still carries the same cell.
+fn arm_stages_moved_destination(event: &Event, rap: &ResourceAccessPoint, arm: &BranchData) -> bool {
+    !rap.is_ref() && !arm.diverges && matches!(event, Event::Branch { join: Some(join), .. }
+        if join.change.result_store.is_some())
+}
+
 fn planned_arm(
     rap: &ResourceAccessPoint, vd: &VisualizationData, event: &Event, arm: &BranchData,
     (id, index): (usize, usize), plan: &RowPlan, geometry: ArmGeometry, label: &str, leg: &str,
@@ -10398,6 +10407,7 @@ fn planned_arm(
     use std::fmt::Write;
     let hash = *rap.hash();
     let joins = !arm.diverges;
+    let stages_store = arm_stages_moved_destination(event, rap, arm);
     let mut segs = Vec::new();
     for interval in &plan.intervals {
         let from = interval.from;
@@ -10405,7 +10415,15 @@ fn planned_arm(
         let (y1, y2) = (boundary_y(from) as f64, boundary_y(to) as f64);
         if y1 < geometry.split_y || (joins && y2 > geometry.merge_y) { continue; }
         let cell = plan.cell(interval.cell);
-        let Some((state, title)) = planned_segment(rap, vd, interval, cell, true) else { continue };
+        let segment = if stages_store && cell.init() == Init::Moved {
+            // The arm produces the replacement value, and the common
+            // continuation installs it. Before that store the old slot
+            // is still unavailable on this arm.
+            Some((State::FullPrivilege { s: LineState::Uninit }, hover_messages::state_moved_out(rap.name(), rap.holds_value())))
+        } else {
+            planned_segment(rap, vd, interval, cell, true)
+        };
+        let Some((state, title)) = segment else { continue };
         if title.is_empty() || !seg_drawn(rap, &state) { continue; }
         let token = RowPlan::cell_key(hash, interval.cell);
         let cell_id = format!("{token}:{id}:{index}");
@@ -10622,7 +10640,7 @@ fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, r
 fn state_is_dashed(state: &State) -> bool {
     matches!(
         state,
-        State::FullPrivilege { s: LineState::Gray | LineState::Uninit }
+        State::FullPrivilege { s: LineState::Gray | LineState::Uninit | LineState::ReferenceEnded }
         | State::PartialPrivilege { s: LineState::Gray }
     )
 }
@@ -10934,7 +10952,11 @@ fn planned_segment(
         && interval.to.kind == BoundaryKind::Transition
         && rv_attrs::line_of(row, &vd.row_lines).is_some_and(|source|
             rv_attrs::line_of(interval.to.row, &vd.row_lines) == Some(source));
-    let state = cell.state();
+    let state = interval.state(cell);
+    if matches!(state, State::FullPrivilege { s: LineState::ReferenceEnded }) {
+        let title = state.print_message_with_name(rap.name());
+        return Some((state, title));
+    }
     match cell.fact() {
         Ok(cell) if rap.is_ref() && cell.init == Init::Maybe =>
             Some((state, hover_messages::state_maybe_init(rap.name(), cell))),

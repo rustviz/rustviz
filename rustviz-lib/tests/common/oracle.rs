@@ -1185,6 +1185,10 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                 let k = if st.ends_with("_gray") {
                     gray = true;
                     continue;
+                } else if st == "reference_ended" {
+                    // Probing a reference use would extend the loan.
+                    skip = Some("a reference's dashed line (borrow ended on a path)");
+                    continue;
                 } else if st.ends_with("_uninit") {
                     if d.refs.contains(hash) || s.tip.contains("borrow has ended") {
                         // A reference's dashed line after its borrow

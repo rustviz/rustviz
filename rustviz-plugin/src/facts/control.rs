@@ -292,6 +292,7 @@ pub(super) fn conditional_joins<'hir>(
             }
             ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => {
                 let brace = expr.span.with_lo(expr.span.hi() - rustc_span::BytePos(1));
+                let enclosing = enclosing_arms(tcx, expr.hir_id, false);
                 let bound_locals: Vec<BTreeSet<_>> = arms.iter().map(|arm| {
                     let mut locals = BTreeSet::new();
                     arm.pat.each_binding_or_first(&mut |_, id, _, _| {
@@ -306,6 +307,7 @@ pub(super) fn conditional_joins<'hir>(
                     if arms.iter().any(|arm| arm.span.contains(destination.source_callsite())) { return false; }
                     let mut picked = BTreeSet::new();
                     let mut empty = 0;
+                    let mut shared = false;
                     let completes_match = preds.iter().all(|&p| {
                         let data = &body[p];
                         let term = data.terminator();
@@ -320,6 +322,13 @@ pub(super) fn conditional_joins<'hir>(
                         }
                         if !matches!(term.kind, TerminatorKind::Goto { target: to } if to == target) {
                             return false;
+                        }
+                        // SimplifyCfg can send the match arms and an
+                        // enclosing conditional's other arm to one block.
+                        // The latter's completion Goto skips this match.
+                        if enclosing.iter().any(|arm| tcx.hir_span(arm.branch) == term.source_info.span) {
+                            shared = true;
+                            return true;
                         }
                         if data.statements.is_empty() && term.source_info.span == brace {
                             empty += 1;
@@ -374,8 +383,8 @@ pub(super) fn conditional_joins<'hir>(
                         };
                         direct.or_else(traced).is_some_and(|i| picked.insert(i))
                     });
-                    completes_match && (empty > 0 || picked.len() == arms.len() || destination == brace
-                        || picked.len() > 1)
+                    completes_match && (picked.len() > 1
+                        || !shared && (empty > 0 || picked.len() == arms.len() || destination == brace))
                 });
                 candidates.next().filter(|_| candidates.next().is_none())
             }

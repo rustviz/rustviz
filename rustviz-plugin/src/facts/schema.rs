@@ -225,6 +225,9 @@ pub struct BodyBindings {
 
 #[derive(Serialize)]
 pub struct BodyFacts {
+    /// The MIR result can carry a non-static lifetime back to the caller.
+    #[serde(skip)]
+    pub(crate) borrowed_result: bool,
     /// Explicit stores at their compiler source spans. Each replacement is
     /// joined to its store by the normal MIR successor, before row layout.
     #[serde(skip)]
@@ -669,6 +672,8 @@ pub struct LoopEdge {
     pub from: Location,
     #[serde(serialize_with = "location")]
     pub to: Location,
+    #[serde(skip)]
+    pub(crate) landing_row: Option<usize>,
     pub kind: LoopEdgeKind,
     pub runs: bool,
     #[serde(skip)]

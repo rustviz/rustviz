@@ -3241,6 +3241,8 @@ pub enum LineState {
     // `let s = if … { … }` binding before its branch produces a value
     // (#234). Converts back to OutOfScope.
     Uninit,
+    // The reference slot is initialized but carries no live borrow.
+    ReferenceEnded,
 }
 
 // A State is a description of a ResourceAccessPoint IMMEDIATELY AFTER a specific line.
@@ -3416,6 +3418,9 @@ impl State {
             State::FullPrivilege { s: LineState::Uninit } => {
                 hover_messages::state_uninitialized(my_name)
             }
+            State::FullPrivilege { s: LineState::ReferenceEnded } => {
+                hover_messages::state_ref_without_live_borrow(my_name)
+            }
             State::FullPrivilege {..}=> {
                 hover_messages::state_full_privilege(my_name)
             }
@@ -3476,7 +3481,7 @@ impl Eq for State {}
 /// it the owner (#234).
 pub fn branch_state_converter(s: &State) -> State {
     match s {
-        State::FullPrivilege { s: LineState::Uninit } => s.clone(),
+        State::FullPrivilege { s: LineState::Uninit | LineState::ReferenceEnded } => s.clone(),
         State::FullPrivilege { .. } => State::FullPrivilege { s: LineState::Gray },
         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
         State::OutOfScope => State::FullPrivilege { s: LineState::Uninit },

@@ -5,7 +5,7 @@ use super::timeline_panel::{event_anchor, fork_anchor, get_y_axis_pos, join_anch
 use crate::facts::SourceArm;
 use crate::facts::schema::SegmentPoint;
 use crate::facts::table::{Cell, DrawKey, Init, ObservedCell, RowCell, RowPlanColumn, RowTransition};
-use crate::svg_generator::data::{BranchData, Event, ResourceAccessPoint, ResourceTy, Timeline, VisualizationData, LINE_SPACE};
+use crate::svg_generator::data::{BranchData, Event, LineState, ResourceAccessPoint, ResourceTy, State, Timeline, VisualizationData, LINE_SPACE};
 use rustc_middle::mir::Location;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -64,6 +64,17 @@ pub(crate) struct Interval<'a> {
     pub to: Boundary,
     pub cell: CellId,
     pub input: DrawCell<'a>,
+    reference_ended: bool,
+}
+
+impl Interval<'_> {
+    pub(crate) fn state(&self, cell: &DrawCell<'_>) -> State {
+        if self.reference_ended {
+            State::FullPrivilege { s: LineState::ReferenceEnded }
+        } else {
+            cell.state()
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -379,17 +390,18 @@ fn plan_leg<'a>(
     let mut conflicting_marks = BTreeSet::new();
     let mut receipt_points = BTreeSet::new();
     let mut return_points = BTreeSet::new();
-    let edges: BTreeMap<_, _> = function.into_iter()
+    let mut edges: BTreeMap<_, _> = function.into_iter()
         .flat_map(|function| table.row_plan_continuations(function, place, leg))
         .map(|(from, to, cell)| ((from, to), DrawCell(cell))).collect();
     let mut assignment_approaches = BTreeMap::new();
+    let mut break_landings = BTreeMap::new();
     let mut reference_end_marks = BTreeSet::new();
     let mut reference_scope_marks = Vec::new();
     let mut fork_ranges = Vec::new();
     let mut scope_marks = Vec::new();
     let mut mark_counts = BTreeMap::<_, usize>::new();
     for (index, (_, event)) in history.iter().enumerate() {
-        let Event::Branch { branch_history, join, .. } = event else {
+        let Event::Branch { branch_history, join, id: branch_id, .. } = event else {
             let anchor = event_anchor(history, index, Continuation);
             marks.insert(anchor.row, anchor);
             *mark_counts.entry(boundary_y(anchor)).or_default() += 1;
@@ -482,6 +494,20 @@ fn plan_leg<'a>(
         let entry = test_input.or(entry);
         let checked_only = join.as_ref().is_some_and(|join| join.checked_only);
         let join = Boundary { checked_only, ..join_anchor(vd, hash, history, event) };
+        let joined = joined.or_else(|| {
+            let (all_carry, carrying) = vd.owner_break_join_arms(rap, *branch_id, branch_history)?;
+            if !all_carry { return None; }
+            let target = *vd.row_layout.branch_loop_targets.get(branch_id)?;
+            let jumps = carrying.into_iter().filter_map(|index| branch_history[index].break_jump.map(|(jump, _)| jump));
+            let (sample, landing) = table.row_plan_owner_break_join(function?, target, place, jumps)?;
+            let source = rv_attrs::line_of(join.row, &vd.row_lines)?;
+            let sample = DrawCell(sample);
+            if source < landing {
+                edges.entry((source, landing)).or_insert(sample);
+                break_landings.insert(landing, sample);
+            }
+            Some(sample)
+        });
         fork_ranges.push((boundary_y(fork), boundary_y(join)));
         let mut endpoint = Endpoint::new(fork, entry, None);
         if test_input.is_some() {
@@ -564,7 +590,8 @@ fn plan_leg<'a>(
         let rows: Vec<_> = table.row_cells(function, place, leg)
             .filter_map(|(source, entry, input, output)| {
                 let row = *display_rows.get(&source)?;
-                (input.is_some() || output.is_some() || terminal.is_some_and(|(line, _)| line == source)
+                (input.is_some() || output.is_some() || break_landings.contains_key(&source)
+                    || terminal.is_some_and(|(line, _)| line == source)
                     || transitions.get(&source).is_some_and(|changes|
                         changes.iter().any(|change| transition_marks.contains_key(&change.point))))
                     .then_some((source, row, entry, input, output))
@@ -572,7 +599,7 @@ fn plan_leg<'a>(
         for (index, &(source, row, entry, input, output)) in rows.iter().enumerate() {
             if terminal.is_some_and(|(row, _)| source > row) { continue; }
             let mut boundary = marks.get(&row).copied().unwrap_or_else(|| Boundary::at(Continuation, row, 0));
-            let mut input = input.map(DrawCell);
+            let mut input = input.map(DrawCell).or_else(|| break_landings.get(&source).copied());
             let output = output.map(DrawCell);
             let anchored = transitions.get(&source)
                 .filter(|_| terminal.is_none_or(|(row, _)| row != source))
@@ -650,7 +677,7 @@ fn plan_leg<'a>(
             let changed = transitions.get(&source).is_some_and(|effects| effects.iter().any(|effect| effect.changed));
             let mut endpoint = Endpoint::row(boundary, input, output, changed);
             endpoint.source = Some(source);
-            endpoint.between_rows = !marks.contains_key(&row);
+            endpoint.between_rows = !changed && !marks.contains_key(&row);
             result.record_endpoint(&endpoint);
             if endpoint.boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
                 result.declarations.push(endpoint.boundary);
@@ -668,7 +695,11 @@ fn plan_leg<'a>(
         }
     }
     endpoints.sort_by_key(|endpoint| boundary_y(endpoint.boundary));
-    result.sweep(endpoints, leg, &fork_ranges, &edges);
+    let sole_reference_slot = |cell: &DrawCell<'_>| -> bool {
+        !leg.is_empty() && rap.is_ref() && function.is_some_and(|function|
+            cell.fact().is_ok_and(|cell| table.sole_reference_slot(function, cell)))
+    };
+    result.sweep(endpoints, leg, sole_reference_slot, &fork_ranges, &edges);
     result.declarations.retain(|declaration| result.intervals.iter()
         .any(|interval| boundary_y(interval.from) == boundary_y(*declaration)));
     result
@@ -693,7 +724,8 @@ impl<'a> RowPlan<'a> {
         }
     }
 
-    fn sweep(&mut self, mut endpoints: Vec<Endpoint<'a>>, leg: &Leg, forks: &[(i64, i64)],
+    fn sweep(&mut self, mut endpoints: Vec<Endpoint<'a>>, leg: &Leg,
+        sole_reference_slot: impl Fn(&DrawCell<'_>) -> bool, forks: &[(i64, i64)],
         edges: &BTreeMap<(usize, usize), DrawCell<'a>>,
     ) {
         // A selected forward edge can skip a display row that has a
@@ -716,17 +748,29 @@ impl<'a> RowPlan<'a> {
             }
             let padding = &mut endpoints[first + 1..last];
             if padding.iter().all(|sample| sample.between_rows
-                && sample.boundary.kind == BoundaryKind::Continuation
+                && (sample.boundary.kind == BoundaryKind::Continuation
+                    || sample.boundary.kind == BoundaryKind::Receipt && sample.input.is_none())
                 && sample.input.iter().chain(&sample.output).all(|seen| seen.same_access(&cell)))
             {
                 for sample in padding {
                     sample.input.get_or_insert(cell);
                     sample.output.get_or_insert(cell);
+                    sample.boundary.kind = BoundaryKind::Continuation;
                 }
             }
         }
+        let mut former_holder = None;
         for pair in endpoints.windows(2) {
             let [left, right] = pair else { unreachable!() };
+            for seen in left.input.iter().chain(&left.output) {
+                if let Ok(cell) = seen.fact() {
+                    if cell.init != Init::Own {
+                        former_holder = None;
+                    } else if !cell.holds.is_empty() {
+                        former_holder = cell.local.filter(|_| sole_reference_slot(seen));
+                    }
+                }
+            }
             let (start, end) = (boundary_y(left.boundary), boundary_y(right.boundary));
             if left.disconnects || start >= end || forks.iter().any(|&(fork, join)| start < join && fork < end) {
                 continue;
@@ -744,10 +788,14 @@ impl<'a> RowPlan<'a> {
             });
             match (left.output.as_ref().or(edge), edge.or(right.input.as_ref())) {
                 (Some(out), Some(input)) if out.same_access(input) => {
+                    let reference_ended = out.reference_live() == Some(false)
+                        && out.fact().is_ok_and(|cell| cell.init == Init::Own && cell.local.is_some()
+                            && cell.local == former_holder);
                     if let Some(previous) = self.intervals.last_mut().filter(|previous| {
                         (leg.is_empty() || left.between_rows) && left.boundary.kind == BoundaryKind::Continuation
                             && boundary_y(previous.to) == start
                             && !previous.from.checked_only
+                            && previous.reference_ended == reference_ended
                             && self.cells[previous.cell.0].same_interval(out)
                     }) {
                         previous.to = right.boundary;
@@ -756,7 +804,7 @@ impl<'a> RowPlan<'a> {
                         let cell = CellId(self.cells.len());
                         self.cells.push(*out);
                         self.intervals.push(Interval {
-                            from: left.boundary, to: right.boundary, cell, input: *input,
+                            from: left.boundary, to: right.boundary, cell, input: *input, reference_ended,
                         });
                     }
                 }

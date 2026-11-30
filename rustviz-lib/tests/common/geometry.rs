@@ -634,7 +634,7 @@ impl Geo {
                 *hash == s.hash && *leg == s.leg && *state == s.state && match init.as_str() {
                     "Unassigned" | "Maybe" => s.state == "full_privilege_uninit",
                     "Own" | "Partly" => !s.state.ends_with("_uninit") && s.state != "resource_moved",
-                    "Moved" => s.state == "resource_moved",
+                    "Moved" => matches!(s.state.as_str(), "resource_moved" | "full_privilege_uninit"),
                     _ => false,
                 }
             }) {

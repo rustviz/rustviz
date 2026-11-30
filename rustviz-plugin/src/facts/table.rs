@@ -430,6 +430,7 @@ impl RowCells {
 
 #[derive(Debug)]
 struct BodyTable {
+    borrowed_result: bool,
     closure_captures: BTreeMap<String, usize>,
     first_line: usize,
     last_line: usize,
@@ -500,6 +501,7 @@ struct LoopCells {
 #[derive(Debug)]
 struct LoopBreakCells {
     jump: rustc_hir::HirId,
+    landing_row: Option<usize>,
     before_shared_storage_ends: Option<(BTreeSet<Local>, Cells)>,
 }
 
@@ -914,6 +916,18 @@ impl StateTable {
             .select(column)
     }
 
+    /// Each known loan has this one direct local carrier and no other
+    /// carrier through a reborrow or call. A slot's liveness alone does
+    /// not decide the end of a forwarded loan.
+    pub(crate) fn sole_reference_slot(&self, function: FunctionStart, cell: &Cell) -> bool {
+        let Some(body) = self.bodies.get(&function.body) else { return false };
+        // A returned value can carry a loan after its last local use.
+        if body.borrowed_result { return false; }
+        cell.local.is_some_and(|local| !cell.holds.is_empty() && cell.holds.iter().all(|&id|
+            body.loans.get(&id).is_some_and(|loan|
+                loan.holders.len() == 1 && loan.direct_locals.len() == 1 && loan.direct_locals.contains(&local))))
+    }
+
     pub(crate) fn row_plan_arm(&self, function: FunctionStart, column: RowPlanColumn<'_>,
         arm: SourceArm, joining: bool, implicit: bool,
     ) -> Option<ObservedCell<'_>> {
@@ -1111,19 +1125,37 @@ impl StateTable {
         column: &crate::svg_generator::data::ResourceAccessPoint,
     ) -> Option<bool> {
         let local = column.scope_local()?;
-        let edges = &self.bodies.get(&function.body)?.loops.get(&target)?.breaks;
-        agreed(edges.iter().filter(|edge| edge.jump == jump).map(|edge| {
+        agreed(self.owner_break_cells(function, target, jump, column.name(), local)
+            .map(|sample| sample.map(|(cell, _)| cell.init == Init::Own)))?
+    }
+
+    fn owner_break_cells<'a, 'b>(
+        &'a self, function: FunctionStart, target: rustc_hir::HirId, jump: rustc_hir::HirId,
+        name: &'b str, local: Local,
+    ) -> impl Iterator<Item = Option<(&'a Cell, Option<usize>)>> + 'b
+    where 'a: 'b {
+        self.bodies.get(&function.body).and_then(|body| body.loops.get(&target))
+            .into_iter().flat_map(|table| &table.breaks).filter(move |edge| edge.jump == jump).map(move |edge| {
             let (storage_ends, cells) = edge.before_shared_storage_ends.as_ref()?;
-            let cell = cells.get(column.name())?;
+            let cell = cells.get(name)?;
             if cell.local != Some(local) || cell.borrowck_maybe || storage_ends.contains(&local) {
                 return None;
             }
-            match cell.init {
-                Init::Moved => Some(false),
-                Init::Own if cell.is_unrestricted_owner() => Some(true),
-                _ => None,
-            }
-        }))?
+            (cell.init == Init::Moved || cell.is_unrestricted_owner()).then_some((cell, edge.landing_row))
+        })
+    }
+
+    pub(crate) fn row_plan_owner_break_join(
+        &self, function: FunctionStart, target: rustc_hir::HirId,
+        column: RowPlanColumn<'_>, jumps: impl Iterator<Item = rustc_hir::HirId>,
+    ) -> Option<(ObservedCell<'_>, usize)> {
+        let local = column.local?;
+        // The dots agree on availability. A stroke also describes the
+        // incoming value and the loans it carries, so compare those cells.
+        let mut incoming = jumps.flat_map(|jump| self.owner_break_cells(function, target, jump, column.name, local));
+        let (first, landing) = incoming.next()??;
+        (first.is_unrestricted_owner() && incoming.all(|sample| sample == Some((first, landing))))
+            .then_some((ObservedCell { cell: Ok(first), snapshot: RowSnapshot::Places(None, None) }, landing?))
     }
 
     /// The reference slot carried on the loop's actual exhaustion edges.
@@ -1691,6 +1723,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         let breaks = state.edges.iter().filter(|edge| edge.kind == LoopEdgeKind::Break).filter_map(|edge| {
             Some(LoopBreakCells {
                 jump: edge.jump?,
+                landing_row: edge.landing_row,
                 before_shared_storage_ends: edge.shared_storage_ends.as_ref().filter(|_| edge.runs)
                     .map(|ends| (ends.clone(), cells_of(&edge.state))),
             })
@@ -1761,7 +1794,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             executable: join.incoming.iter().filter(|edge| edge.runs).map(|edge| edge.synthetic.clone()).collect(),
         }))
     }).collect();
-    BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
+    BodyTable { borrowed_result: b.borrowed_result,
+        iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
         row_plan_points, row_plan_samples: b.row_plan_samples.clone(), scope_inputs, synthetic_scope_inputs,
         row_plan_exits: b.row_plan_exits.clone(),
         #[cfg(test)]
@@ -1823,6 +1857,7 @@ mod tests {
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
+            borrowed_result: false,
             writes: BTreeMap::new(),
             scope_ends: Default::default(),
             call_relationships: Default::default(),

@@ -292,6 +292,7 @@ pub fn state_name(s: &State) -> String {
         Some(LineState::ConditionalRemainder) => "conditional_remainder".to_owned(),
         Some(LineState::Gray) => format!("{}_gray", name),
         Some(LineState::Uninit) => format!("{}_uninit", name),
+        Some(LineState::ReferenceEnded) => "reference_ended".to_owned(),
         Some(LineState::Full) | None => name.to_owned(),
     }
 }

@@ -6019,6 +6019,10 @@ pub fn state_ref_borrow_ended(my_name: &String) -> String {
     format!("{0}'s borrow has ended on this path", styled_name_html(my_name))
 }
 
+pub fn state_ref_without_live_borrow(name: &String) -> String {
+    format!("{}. Its reference slot is still initialized.", state_ref_borrow_ended(name))
+}
+
 // Merge dot for a variable that was moved only in branches of type `!`
 // (`if n > 0 { return s; }`, #318): those never get here, so on every
 // path that does it still holds what it held before. `leavers`: how

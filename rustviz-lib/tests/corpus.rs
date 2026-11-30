@@ -11336,7 +11336,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "a reference from x is returned to the caller; the data it points to is not copied",
             "a reference from y is returned to the caller; the data it points to is not copied",
-            "y isn't moved in any of the branches above",
+            "None of the branches above assigned y. It still holds its shared reference",
         ],
         must_not_contain: &[
             "y's immutable borrow ends",
@@ -28808,15 +28808,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "one_line_diamond_1306_1308_1309",
-        // #1919 review: a join with no compiler snapshot (a one-line chain
-        // of calls) kept only "may have been moved out"; the scope-end drop
-        // the value still gets on the paths that didn't move it was lost.
-        // g and h are each consumed by one arm and untouched by the others.
+        // rustc's folded continuation has an input that moves g, one
+        // that moves h, and one that bypasses the inner match. Each
+        // remaining argument is dropped at scope end.
         must_contain: &[
-            "g may have been moved out, so it can't be used here. If g still holds its resource when execution reaches the end of its scope, it is dropped there",
-            "h may have been moved out, so it can't be used here. If h still holds its resource when execution reaches the end of its scope, it is dropped there",
+            "g was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of g's scope with the resource still held, it is dropped there.",
+            "h was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of h's scope with the resource still held, it is dropped there.",
         ],
-        must_not_contain: &[],
+        must_not_contain: &["g was moved in every branch", "h was moved in every branch"],
     },
     TooltipExpect {
         name: "borrow_wording_review_1909",
@@ -32286,13 +32285,13 @@ fn branch_columns_start_and_stop_at_their_marks() {
         // closure, a `&mut`, an `if let`, after a nested `if`), not a row
         // below it in mid-air.
         ("ref_borrow_end_in_arm_1292", &[
-            "c@L14-16:branch_line:full_privilege_uninit/",
-            "r@L39-41:branch_line:full_privilege_uninit/",
-            "r@L52-54:branch_line:full_privilege_uninit/",
-            "r@L79-81:branch_line:full_privilege_uninit/",
-            "r@L91-93:branch_line:full_privilege_uninit/",
-            "r@L103-104:branch_line:full_privilege_uninit/",
-            "r@L106-108:branch_line:full_privilege_uninit/",
+            "c@L14-16:branch_line:reference_ended/",
+            "r@L39-41:branch_line:reference_ended/",
+            "r@L52-54:branch_line:reference_ended/",
+            "r@L79-81:branch_line:reference_ended/",
+            "r@L91-93:branch_line:reference_ended/",
+            "r@L103-104:branch_line:reference_ended/",
+            "r@L106-108:branch_line:reference_ended/",
         ]),
         // #1295: an arm of type `!` on one row ends the columns it doesn't
         // end itself in a stop bar, like a longer one. (Not one with a dot
@@ -32322,6 +32321,11 @@ fn branch_columns_start_and_stop_at_their_marks() {
                 timeline.contains(&format!("data-rv-id=\"{}", id)),
                 "{}: no element {}", name, id
             );
+            if id.contains(":reference_ended") {
+                check_review_tip(&timeline, id,
+                    &["borrow has ended on this path", "reference slot is still initialized"],
+                    &["has no value yet", "can read", "can write"]);
+            }
         }
     }
 }
@@ -51171,11 +51175,21 @@ fn p4_owner_arm_move_draws_the_moved_owner_as_unavailable() {
     // drop(x) consumes x. On the else path, a read before the
     // assignment finishes is E0382. The original read after it compiles.
     let svg = run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string();
-    let id = "x@L26:branch_line:full_privilege_uninit/line";
-    check_review_tip(&svg, id, &["x's resource was moved out, so it can't be used here"], &["owner of the resource"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let stroke = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(id)).unwrap();
+    let join = dot_xy(&doc, "x@L26:dot:branch_join").unwrap();
+    let stroke = rv_elements(&svg, "x@L26:branch_line:full_privilege_uninit")
+        .into_iter().find(|(_, _, (left, right), (_, bottom))| {
+            // The else leg enters from the right. The then leg may have
+            // installed a value at its inner assignment.
+            *left == join.0 && *right > join.0 && *bottom == join.1
+        }).expect("the moved-from slot reaches the store on the else leg");
+    assert_review_title(&stroke.1, &["x's resource was moved out, so it can't be used here"],
+        &["owner of the resource", "may have been moved"]);
+    let stroke = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(stroke.0.as_str())).unwrap();
     assert_eq!(stroke.attribute("style"), Some("stroke-dasharray: 4 4;"));
+    let geometry = common::geometry::parse(&doc);
+    assert!(common::geometry::check(&geometry).iter().all(|(check, finding)|
+        *check != "fork-without-dot" || !finding.starts_with("x ")));
 }
 
 #[test]
@@ -51625,11 +51639,11 @@ fn issue_1966_irrefutable_candidate_reaches_the_join() {
     // Both branches copy a shared input directly to the return place.
     // The checked-only branch's restored leg still leaves second alone.
     let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
-    // The join and scope-end dot may share the closing row after the
-    // match instead of the row that copies the reference.
+    // The join can share the closing mark of this match. The caller's
+    // loan can survive through the reference being returned.
     check_review_tip(&svg, "second@L55:dot:branch_join",
         &["None of the branches above assigned second", "It still holds its shared reference"],
-        &["second is assigned a new reference"]);
+        &["second is assigned a new reference", "second's borrow has ended"]);
 }
 
 #[test]

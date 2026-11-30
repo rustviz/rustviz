@@ -8395,7 +8395,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut edge = |from, to, kind, jump| {
             let runs = running(from, to);
             let state = state_at(&[from], true, !runs, (!runs).then_some(&[]), None, None);
-            LoopEdge { from, to, kind, runs, jump, state, shared_storage_ends: None }
+            LoopEdge { from, to, landing_row: None, kind, runs, jump, state, shared_storage_ends: None }
         };
         let head_entry = at.block.start_location();
         let mut edges = Vec::new();
@@ -8406,6 +8406,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let mut edge = edge(exit.from, exit.to, kind, Some(exit.jump));
             if kind == LoopEdgeKind::Break {
                 edge.shared_storage_ends.clone_from(&exit.shared_storage_ends);
+                edge.landing_row = cx.rows.row.get(&exit.continuation).copied();
             }
             edge
         }));
@@ -9409,6 +9410,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
     }
     BodyFacts {
+        borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes,
         scope_ends,
         call_relationships,
