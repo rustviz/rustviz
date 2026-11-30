@@ -2216,17 +2216,38 @@ impl<'tcx> Order<'_, 'tcx> {
                 pred != edge.at.block && !dom.dominates(next.block, pred)
                     && crate::facts::real_successor_blocks(self.body, pred).contains(&next.block)
             }) { continue; }
+            // The placement pass may already have put the parent at the
+            // arm header. Keep that exact release with its reborrow when
+            // both end on the incoming edge, so the reborrow's arrow
+            // still lands on the parent's live column.
+            let parent = self.references.ends.get(&id).and_then(|ends| {
+                let [child] = ends.as_slice() else { return None; };
+                let parent = self.facts.definite_reborrow_sources.get(&child.loan)?;
+                let mut matches = events[..i].iter().enumerate().filter(|(_, (parent_row, prior))| {
+                    let parent_id = prior.get_id();
+                    parent_row < row && gives_back_to(event, prior)
+                        && self.ends.get(&parent_id).is_some_and(|loans| loans.as_slice() == [*parent])
+                        && layout.arm_end_occurrences.get(&parent_id) == Some(&edge)
+                        && self.references.ends.get(&parent_id).is_some_and(|ends|
+                            matches!(ends.as_slice(), [end] if end.loan == *parent && is_entry(end)
+                                && end.fact.occurrence == edge))
+                        && !map.get(parent_row).is_some_and(|arrows| arrows.iter().any(|arrow| arrow.get_id() == parent_id))
+                });
+                matches.next().filter(|_| matches.next().is_none()).map(|(j, _)| j)
+            });
             let reaches = |at| next.dominates(at, dom);
             let mut before = i;
+            let mut fork = None;
             for j in (0..i).rev() {
                 let (prior_row, prior) = &events[j];
                 if prior_row != row { break; }
-                if let E::Branch { id: fork, join_id: Some(source), .. } = prior {
+                if let E::Branch { id, join_id: Some(source), .. } = prior {
                     let tests = self.facts.tests_of(*source);
                     if tests.is_empty() || !tests.into_iter().all(reaches) { break; }
-                    layout.end_before_fork.insert(id, *fork);
+                    fork = Some(*id);
                     before = j;
-                } else if related(event, prior) && self.facts.rows.iter().find(|r| r.line == *row)
+                } else if (related(event, prior) || parent.is_some_and(|p| related(&events[p].1, prior)))
+                    && self.facts.rows.iter().find(|r| r.line == *row)
                     .and_then(|r| self.use_point(prior, r).or_else(|| self.point(prior, r, false)))
                     .is_some_and(|(rank, statement_index, ..)| {
                         reaches(Location { block: blocks.reverse_postorder()[rank], statement_index })
@@ -2243,7 +2264,24 @@ impl<'tcx> Order<'_, 'tcx> {
             if before < i {
                 layout.arm_entry_releases.insert(id);
             }
-            events[before..=i].rotate_right(1);
+            if let Some(fork) = fork {
+                layout.end_before_fork.insert(id, fork);
+            }
+            if let Some(parent) = parent.filter(|&p| before < i && events[p + 1..before].iter()
+                .all(|(_, prior)| !related(&events[p].1, prior) && !related(event, prior))) {
+                let parent_id = events[parent].1.get_id();
+                if let Some(fork) = fork {
+                    layout.end_before_fork.insert(parent_id, fork);
+                }
+                layout.arm_entry_releases.insert(parent_id);
+                layout.end_order.insert((id, parent_id));
+                let row = *row;
+                events[parent..before].rotate_left(1);
+                events[before - 1].0 = row;
+                events[before - 1..=i].rotate_right(1);
+            } else {
+                events[before..=i].rotate_right(1);
+            }
         }
         for (line, e) in events.iter() {
             if let E::GoOutOfScope { ro, early: None, .. } = e {

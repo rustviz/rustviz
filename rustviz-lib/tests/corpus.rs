@@ -53487,6 +53487,17 @@ fn issue_2009_or_pattern_failure_releases_before_the_next_test() {
     let release = tip.find("no longer mutably borrowed").expect(tip);
     let call = tip.find("passed to len by shared reference").expect(tip);
     assert!(release < call, "{tip}");
+    // Rustc releases both loans on the edge that bypasses the copy.
+    // The return from r must meet m's end while its column is still live.
+    for (prefix, event, count) in [("r>m@L", "static_die", 1), ("m>b@L", "mutable_die", 2)] {
+        let arrows = rv_elements(&svg, prefix);
+        let ends: Vec<_> = arrows.iter().map(|(id, ..)| id).filter(|id| id.contains(&format!(":arrow:{event}"))).collect();
+        assert_eq!(ends.len(), count, "{ends:?}");
+        assert_eq!(ends.iter().filter(|id| id.starts_with(&format!("{prefix}11:arrow:{event}"))).count(), 1, "{ends:?}");
+    }
+    check_review_tip(&svg, "m@L11:dot:static_reacquire+mutable_die",
+        &["r's shared borrow of what m points to ends", "Ending the borrow doesn't move the resource", "m's mutable borrow ends"], &[]);
+    assert_eq!(rv_elements(&svg, "r2>m@L8:arrow:static_die").len(), 1);
     // Rustc accepts a mutable use of b as the first statement in the
     // wildcard arm, even though the other arm can still use r.
     check_review_tip(&svg, "b@L10-11:branch_line:",
