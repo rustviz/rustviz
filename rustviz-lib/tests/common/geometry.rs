@@ -406,7 +406,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 };
                 g.segs.push(Seg {
                     id, var: a("data-rv-var"), hash, main: true, arm_rows: None, cell: a("data-rv-cell"),
-                    leg: String::new(), imaginary: false, claims_reference,
+                    leg: a("data-rv-leg"), imaginary: false, claims_reference,
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }

@@ -30189,11 +30189,11 @@ fn loop_exhaustion_end_has_a_live_column_1864() {
     let name = "exit_loop_body_all_exit";
     let rv = run_with_local_backend(name);
     let (code, tl) = (rv.code_panel_string(), rv.timeline_panel_string());
-    let end = "xs's immutable borrow ends";
-    let dots = rv_elements(&tl, "xs@").into_iter().filter(|d| d.0.contains(":dot:") && d.1.contains(end)).collect::<Vec<_>>();
-    assert_eq!(dots.len(), 2, "{dots:?}");
+    let dots = rv_elements(&tl, "xs@").into_iter().filter(|d| d.0.contains(":dot:")
+        && d.1.contains("The iterator's shared borrow of what xs points to ends on this path")).collect::<Vec<_>>();
+    assert_eq!(dots.len(), 1, "{dots:?}");
     assert_eq!(dots[0].3.0, code_row_y(&code, "break;"));
-    assert!(dots[1].0.starts_with("xs@L15:"), "the separate end on iterator exhaustion: {dots:?}");
+    assert_iterator_exhaustion_connector(&tl, 14, 15);
     let resumed = rv_elements(&tl, "xs@L14:dot:branch_join");
     assert!(resumed.iter().any(|d| d.1.contains("next() returned None, so the loop exits instead of starting another iteration")),
         "missing exhaustion path: {resumed:?}");
@@ -30213,7 +30213,14 @@ fn sibling_arm_use_keeps_iterator_exhaustion_end_1864() {
 
 #[test]
 fn two_breaks_keep_iterator_exhaustion_end_1864() {
-    assert_loop_exhaustion_path(41, 42, &[36, 38]);
+    assert_loop_exhaustion_path(41, 42, &[]);
+    let tl = run_with_local_backend("loop_exhaustion_paths_1864").timeline_panel_string();
+    // On Some, MIR reads *x before switching on the comparison. The
+    // reference is already done on both break legs.
+    check_review_tip(&tl, "xs@L35:dot:", &["borrow of this slice element through x ends"], &[]);
+    for row in [36, 38] {
+        assert!(rv_elements(&tl, &format!("xs@L{row}:dot:")).iter().all(|d| !d.1.contains("borrow ends")));
+    }
 }
 
 fn assert_loop_exhaustion_path(body_end: usize, close: usize, break_ends: &[usize]) {
@@ -30223,12 +30230,35 @@ fn assert_loop_exhaustion_path(body_end: usize, close: usize, break_ends: &[usiz
     assert!(!resumed.is_empty(), "missing restart before loop close L{close}");
     assert_eq!(resumed.len(), 1);
     assert!(resumed[0].1.contains("next() returned None"));
-    for line in break_ends.iter().copied().chain([close]) {
+    for &line in break_ends {
         let dots = rv_elements(&tl, &format!("xs@L{line}:dot:"));
-        assert!(dots.iter().any(|d| d.1.contains("xs's immutable borrow ends")), "missing end at L{line}: {dots:?}");
+        assert!(dots.iter().any(|d| d.1.contains("The iterator's shared borrow of what xs points to ends on this path")),
+            "missing iterator release at L{line}: {dots:?}");
+        assert!(dots.iter().all(|d| !d.1.contains("xs's immutable borrow ends")), "{dots:?}");
     }
+    assert_iterator_exhaustion_connector(&tl, body_end, close);
     let violations = common::invariants::check(&common::invariants::parse(&tl), &read_corpus(name));
-    assert!(violations.iter().all(|(inv, _)| *inv != "event-on-dead-column"), "{violations:?}");
+    for row in break_ends.iter().copied().chain([close]) {
+        let mark = format!("xs@L{row}:dot:");
+        assert!(violations.iter().all(|(inv, detail)| *inv != "event-on-dead-column" || !detail.starts_with(&mark)),
+            "the iterator release must meet its column at L{row}: {violations:?}");
+    }
+}
+
+fn assert_iterator_exhaustion_connector(tl: &str, body_end: usize, close: usize) {
+    // The MIR passes a copy of xs to IntoIterator. The None successor
+    // exits with the iterator's loan, long after that last read of xs.
+    let start = format!("xs@L{body_end}:dot:branch_join");
+    let end = format!("xs@L{close}:dot:");
+    let [(_, _, (x, _), (start_y, _))] = rv_elements(tl, &start).try_into().unwrap_or_else(|dots: Vec<_>|
+        panic!("expected one exhaustion marker, got {dots:?}"));
+    let end = rv_elements(tl, &end).into_iter().find(|d| d.1.contains("its shared borrow ends"))
+        .expect("the iterator releases the shared borrow at the close");
+    assert!(!end.1.contains("xs's immutable borrow ends"));
+    let pieces = rv_elements(tl, &format!("xs@L{body_end}-{close}:line:partial_privilege"));
+    assert!(pieces.iter().any(|p| p.2.0 <= x && x <= p.2.1 && p.3 == (start_y, end.3.0)
+        && p.1.contains("iterator carries the borrow") && !p.1.contains("xs holds")), "{pieces:?}");
+    assert!(rv_elements(tl, "xs@").iter().all(|e| !e.0.contains(":bracket:") || e.3.1 <= start_y || e.3.0 >= end.3.0));
 }
 
 /// #1866's review, after design Q1 (P1-6B): `let maybe = if choose {
@@ -46226,12 +46256,26 @@ fn copied_last_holder_gives_back_1884() {
     for (row, last, unused) in [(8, "r", "q"), (11, "q", "r")] {
         assert_eq!(rv_elements(&svg, &format!("{last}>s@L{row}:arrow:static_die")).len(), 1);
         assert!(rv_elements(&svg, &format!("{unused}>s@L{row}:arrow:static_die")).is_empty());
-        assert!(rv_elements(&svg, &format!("{unused}@L7:dot:")).iter().any(|d| d.1.contains("immutable borrow ends")));
+        check_review_tip(&svg, &format!("{unused}@L7:dot:"),
+            &["stops using its shared reference", &format!("{last} still keeps the borrow live")],
+            &["no longer restricts access"]);
         // The MIR copies r into q, and either arm may write s after
         // its call. The later scope mark can explain both borrow ends.
         check_review_tip(&svg, &format!("{unused}@L14:dot:branch_join+ref_go_out_of_scope"),
             &["borrow ended in each branch", &format!("{unused} goes out of scope")],
             &["still borrows", "can read and write"]);
+    }
+}
+
+#[test]
+fn copied_reference_return_names_the_reaching_holder_1884() {
+    // MIR copies r into q. On each arm rustc permits s.clear() after
+    // see returns, and rejects moving it above see (E0502).
+    let svg = run_with_local_backend("edition2024/normal_fork_ends_1884").timeline_panel_string();
+    for (row, last) in [(8, "r"), (11, "q")] {
+        check_review_tip(&svg, &format!("{last}>s@L{row}:arrow:static_die"),
+            &[&format!("{last}'s shared borrow of"), "This borrow no longer restricts access", "Ending the borrow doesn't move"],
+            &["If ", "may have referred"]);
     }
 }
 
@@ -46934,18 +46978,14 @@ fn panic_and_iterator_exhaustion_have_separate_ends_1884() {
     assert!(row_facts(body, 5).iter().any(|e|
         e["ev"] == "BorrowEnd" && e["loan"] == *loan && e["holder"] == "x" && e["to_line"] == 0));
     let svg = rv.timeline_panel_string();
-    let ends: Vec<_> = rv_elements(&svg, "xs@").into_iter()
-        .filter(|e| e.0.contains(":dot:") && e.1.contains("xs's immutable borrow ends"))
-        .map(|e| e.0).collect();
-    assert_eq!(ends.len(), 2, "{ends:?}");
-    assert!(ends.iter().any(|id| id.starts_with("xs@L5:")), "{ends:?}");
-    assert!(ends.iter().any(|id| id.starts_with("xs@L9:")), "{ends:?}");
     // The continue successor goes to next() and panic goes to cleanup.
     // Only next() returning None reaches the normal loop exit.
-    assert!(rv_elements(&svg, "xs@L8:dot:branch_join").is_empty());
-    check_review_tip(&svg, "xs@L9:dot:static_die+static_reacquire",
+    check_review_tip(&svg, "xs@L5:dot:", &["The borrow of this slice element through x ends here"],
+        &["When the iterator runs out of items"]);
+    assert_iterator_exhaustion_connector(&svg, 8, 9);
+    check_review_tip(&svg, "xs@L9:dot:",
         &["When the iterator runs out of items", "the borrow checker no longer restricts access to what xs points to through this iterator"],
-        &["panics", "unwinds"]);
+        &["panics", "unwinds", "xs's immutable borrow ends"]);
 }
 
 /// panic_display receives &x. The formatting read precedes the end of x's

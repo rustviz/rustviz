@@ -494,7 +494,7 @@ struct ArmBoundaryCells {
 #[derive(Debug)]
 struct LoopCells {
     breaks: Vec<LoopBreakCells>,
-    exhaustion: Vec<Cells>,
+    exhaustion_releases: Vec<super::IteratorRelease>,
 }
 
 #[derive(Debug)]
@@ -1126,18 +1126,12 @@ impl StateTable {
         }))?
     }
 
-    /// The reference slot carried on the loop's actual exhaustion edges.
-    /// This is separate from the breaks that leave its body.
-    pub(crate) fn exhaustion_reference(
+    /// Loans the hidden iterator releases on this loop's `None` edge.
+    pub(crate) fn iterator_releases(
         &self, function: FunctionStart, target: rustc_hir::HirId,
-        rap: &crate::svg_generator::data::ResourceAccessPoint,
-    ) -> Option<&Cell> {
-        let local = rap.ref_local()?;
-        let edges = &self.bodies.get(&function.body)?.loops.get(&target)?.exhaustion;
-        agreed(edges.iter().map(|cells| {
-            cells.get(rap.name()).filter(|c| c.local == Some(local)
-                && c.init == Init::Own && c.reference_type.is_some())
-        }))?
+    ) -> &[super::IteratorRelease] {
+        self.bodies.get(&function.body).and_then(|body| body.loops.get(&target))
+            .map(|cells| cells.exhaustion_releases.as_slice()).unwrap_or_default()
     }
 
     /// State where this specific arm starts, for a segment above its first MIR row.
@@ -1695,9 +1689,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                     .map(|ends| (ends.clone(), cells_of(&edge.state))),
             })
         }).collect();
-        let exhaustion = state.edges.iter().filter(|edge| edge.runs && edge.kind == LoopEdgeKind::Exhaustion)
-            .map(|edge| cells_of(&edge.state)).collect();
-        (target, LoopCells { breaks, exhaustion })
+        (target, LoopCells { breaks, exhaustion_releases: state.exhaustion_releases.clone() })
     }).collect();
     let iterator_restrictions = b.iterators.iter().flat_map(|it|
         it.opaque_item_loans.iter().filter(|_| !it.identity).chain(it.bindings.iter().filter(|_| it.moves_references)

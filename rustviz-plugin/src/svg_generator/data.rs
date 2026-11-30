@@ -2153,10 +2153,12 @@ pub struct ChainUse {
     pub definite: bool,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct IteratorExhaustion {
     pub target: rustc_hir::HirId,
     pub closing_row: usize,
+    pub loan: usize,
+    pub edge: crate::facts::Occurrence,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -2731,7 +2733,7 @@ pub enum ExternalEvent {
       /// Holds ending on the MIR edge that skips an if without an else.
       skipped_holds: BTreeMap<u64, SkippedHold>,
       /// Columns with a separate borrow end reached on iterator exhaustion.
-      on_exhaustion: BTreeSet<u64>,
+      on_exhaustion: BTreeMap<u64, (usize, IteratorExhaustion)>,
       branches: Vec<ExtBranchData>, 
       branch_type: BranchType,
       split_point: usize,
@@ -3031,7 +3033,7 @@ pub enum Event {
       // A one-line conditional whose arms got rows of their own
       // (`VisualizationData::fork_above`): it forks a row above its line.
       fork_above: bool,
-      on_exhaustion: bool,
+      on_exhaustion: Option<(usize, IteratorExhaustion)>,
       skipped_hold: bool,
       id: usize
     },
@@ -4839,11 +4841,8 @@ impl VisualizationData {
 
     #[cfg(test)]
     pub(crate) fn display_loop_exit_state(
-        &self, rap: &ResourceAccessPoint, id: usize, arms: &[BranchData], on_exhaustion: bool,
+        &self, rap: &ResourceAccessPoint, id: usize, arms: &[BranchData],
     ) -> State {
-        if on_exhaustion {
-            return self.exhaustion_state(rap, id).unwrap_or(State::OutOfScope);
-        }
         let Some((all_carry, _)) = self.owner_break_join_arms(rap, id, arms) else {
             return State::OutOfScope;
         };
@@ -4855,13 +4854,6 @@ impl VisualizationData {
             State::ResourceMoved { move_at_line: 0, move_to: ResourceTy::Anonymous, dropped_by_hand: false }
         }
     }
-
-    pub(crate) fn exhaustion_state(&self, rap: &ResourceAccessPoint, id: usize) -> Option<State> {
-        let function = *self.fn_source_lines.get(rap.hash())?;
-        let target = *self.row_layout.branch_loop_targets.get(&id)?;
-        self.state_table.exhaustion_reference(function, target, rap).map(display_cell)
-    }
-
 
 }
 
@@ -5282,7 +5274,7 @@ impl Visualizable for VisualizationData {
                                         maybe_init: maybe_init.contains(rap),
                                         loop_assigned: loop_assigned.contains(rap),
                                         maybe_held: maybe_held.contains(rap),
-                                        on_exhaustion: on_exhaustion.contains(rap.hash()),
+                                        on_exhaustion: on_exhaustion.get(rap.hash()).copied(),
                                         skipped_hold: skipped_holds.contains_key(rap.hash()),
                                         fork_above: self.fork_above.contains(id),
                                         id: *id}));
@@ -5555,7 +5547,7 @@ impl Visualizable for VisualizationData {
                                         maybe_init: maybe_init.contains(var),
                                         loop_assigned: loop_assigned.contains(var),
                                         maybe_held: maybe_held.contains(var),
-                                        on_exhaustion: on_exhaustion.contains(var.hash()),
+                                        on_exhaustion: on_exhaustion.get(var.hash()).copied(),
                                         skipped_hold: skipped_holds.contains_key(var.hash()),
                                         fork_above: self.fork_above.contains(&id),
                                         id: id}, line_number);

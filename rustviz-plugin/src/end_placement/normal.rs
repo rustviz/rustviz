@@ -188,10 +188,8 @@ impl ExprVisitor<'_, '_> {
       if to.extract_rap().is_some_and(|l| l.is_fn()) {
         continue;
       }
-      if matches!(template, ExternalEvent::RefDie { .. }) {
-        continue;
-      }
       let &[loan] = self.end_loans[&template.get_id()].as_slice() else { continue };
+      let own_template = matches!(template, ExternalEvent::RefDie { .. });
       let belongs = |place: &EndPlace| {
         let local = Local::from_usize(place.local);
         self.raps.place(local, &place.name).is_some_and(|r| &r.rap == holder)
@@ -376,6 +374,11 @@ impl ExprVisitor<'_, '_> {
       let covers_releases = || events()
         .filter(|e| e.drop_route == crate::facts::DropRoute::Normal && matches!(e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
         .all(|e| sites.values().any(|end| end.occurrence == e.occurrence));
+      // Each reference copied before a decision can stop on the bypass
+      // successor while a sibling slot takes the same loan to its call.
+      // The copy and the selected end both have to agree on the slot.
+      let copied_fork = self.copied_fork_ends(facts, &switches, &slots, &sites, loan, holder, to);
+      if own_template && !copied_fork { continue; }
       // A nested fork can end an incoming caller slot after a direct
       // reborrow for a call. No separate holder for that reborrow has
       // to be drawn to locate the caller's end.
@@ -405,7 +408,7 @@ impl ExprVisitor<'_, '_> {
           forced && events().any(|event| event.place_local == issued && matches!(event.fact, Fact::Move { .. })
             && next.dominates(event.location, dom))
         }) && covers_releases();
-      if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork && !before_move {
+      if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork && !before_move && !copied_fork {
         continue;
       }
       if let Some(sibling_calls) = sibling_calls {
@@ -473,6 +476,10 @@ impl ExprVisitor<'_, '_> {
             id: original,
             num_curr_borrowers: 1,
           }
+        } else if own_template {
+          ExternalEvent::StaticDie { slot: template.end_slot().unwrap(), from: from.clone(),
+            to: to.clone(), id: original, static_lender: None, still_borrowed_by: Vec::new(),
+            of_ref_var: false, exhaustion: Vec::new() }
         } else {
           template.clone()
         };
@@ -502,13 +509,13 @@ impl ExprVisitor<'_, '_> {
             self.row_layout.holder_handoff_titles.insert(e.get_id(), format!("The mutable reference moves into {} and the loan continues there", styled_name_html(&dest.name)));
           }
         }
-        if all_read || qualified.values().any(|cases| cases.calls.contains(&edge.location)) {
+        if all_read || copied_fork && !only_holder || qualified.values().any(|cases| cases.calls.contains(&edge.location)) {
           if let Some(info) = facts.loans.iter().find(|info| info.loan == loan) {
             if let Some(kind) = super::cases::borrow_kind(info.kind) {
               let h = styled_name_html(holder.name());
               let title = self.fork_lender(info).map_or_else(
                 || format!("{h}'s {kind} borrow ends"),
-                |l| super::cases::call_title(&h, &l, kind, edge.exact_end_places.iter().any(&belongs)),
+                |l| super::cases::call_title(&h, &l, kind, copied_fork || edge.exact_end_places.iter().any(&belongs)),
               );
               self.row_layout.fork_arrow_titles.insert(e.get_id(), title);
             }
@@ -543,6 +550,17 @@ impl ExprVisitor<'_, '_> {
           }
         }
         self.row_layout.record_arm_point(e.get_id(), edge);
+        if copied_fork {
+          if let Some(boundary) = self.reference_effects.ends(loan).find(|end| std::ptr::eq(end.fact, edge)) {
+            split_boundaries.insert(e.get_id(), vec![boundary]);
+          }
+          if let (true, [peer]) = (only_holder, edge.continuing_places.as_slice()) {
+            let name = styled_name_html(holder.name());
+            let peer = styled_name_html(&peer.name);
+            self.row_layout.holder_handoff_titles.insert(e.get_id(), format!(
+              "{name} stops using its shared reference. {peer} still keeps the borrow live."));
+          }
+        }
         if field_fork {
           if let Some(boundary) = field_releases.and_then(|ends| ends.iter().find(|end|
             end.fact.occurrence == edge.occurrence && end.fact.drop_route == edge.drop_route)) {
@@ -609,5 +627,56 @@ impl ExprVisitor<'_, '_> {
       insert(self.preprocessed_events, self.event_line_map, &s.path, s.before, (s.row, e), stack);
     }
     empty_payloads
+  }
+
+  fn copied_fork_ends(
+    &self, facts: &crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>,
+    templates: &[(usize, ExternalEvent, Path)], sites: &BTreeMap<(Site, bool), &Ev>, loan: usize,
+    holder: &crate::svg_generator::data::ResourceAccessPoint, lender: &ResourceTy,
+  ) -> bool {
+    let Some(local) = holder.ref_local().filter(|_| !holder.is_member() && !holder.is_mutref()) else { return false };
+    let mut bypass = sites.iter().filter(|((_, own), _)| *own);
+    let mut release = sites.iter().filter(|((_, own), _)| !*own);
+    let (Some(((skipped, _), hold)), Some(((used, _), end))) = (bypass.next(), release.next()) else { return false };
+    let ([(branch, a)], [(other, b)]) = (skipped.path.as_slice(), used.path.as_slice()) else { return false };
+    let ([slot], [peer]) = (hold.end_places.as_slice(), hold.continuing_places.as_slice()) else { return false };
+    let body = &self.bwf.body;
+    if bypass.next().is_some() || release.next().is_some() || branch != other || a == b
+      || slot.local != local.index() || !slot.projection.is_empty() || !peer.projection.is_empty()
+      || end.end_places.as_slice() != [slot.clone()] || !end.wording_end_places.contains(slot)
+      || !call_return(body, end)
+    {
+      return false;
+    }
+    let mut peer_releases = self.reference_effects.ends(loan).filter(|boundary| boundary.release
+      && boundary.fact.drop_route == DropRoute::Normal && boundary.fact.occurrence != end.occurrence);
+    let Some(peer_end) = peer_releases.next() else { return false };
+    if peer_releases.next().is_some() || peer_end.fact.end_places.as_slice() != [peer.clone()]
+      || !peer_end.fact.wording_end_places.contains(peer) || !call_return(body, peer_end.fact)
+    {
+      return false;
+    }
+    let Fact::BorrowEnd { to_line, .. } = peer_end.fact.fact else { return false };
+    let (peer_site, _) = self.normal_fork_site(facts, switches, peer_end.row, peer_end.fact, to_line);
+    let peer_local = Local::from_usize(peer.local);
+    if peer_site.path != skipped.path || !templates.iter().any(|(_, template, path)| {
+      let (from, to) = endpoints(template);
+      self.end_loans[&template.get_id()] == [loan] && peer_site.path.starts_with(path)
+        && to == lender && from.extract_rap().is_some_and(|r| r.ref_local() == Some(peer_local) && !r.is_mutref())
+    }) {
+      return false;
+    }
+    [*hold, *end, peer_end.fact].into_iter().any(|edge| edge.transfer_paths.iter().any(|path| {
+      path.windows(2).any(|steps| {
+        let [source, target] = steps else { return false };
+        if !((&source.place == slot && &target.place == peer) || (&source.place == peer && &target.place == slot)) {
+          return false;
+        }
+        let Some((block, index)) = target.assigned_at else { return false };
+        body[rustc_middle::mir::BasicBlock::from_usize(block)].statements.get(index).is_some_and(|stmt|
+          matches!(&stmt.kind, StatementKind::Assign(pair) if pair.0.as_local().is_some_and(|dest| dest.index() == target.place.local)
+            && matches!(&pair.1, Rvalue::Use(Operand::Copy(from)) if from.as_local().is_some_and(|src| src.index() == source.place.local))))
+      })
+    }))
   }
 }

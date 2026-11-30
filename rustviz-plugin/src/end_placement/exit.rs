@@ -4,7 +4,7 @@ use crate::expr_visitor::{borrow_end_of as ends, exhaustion_at, touches, ExprVis
 use crate::facts::{BodyFacts, EndPlace, Ev, Fact, HolderStep};
 use crate::svg_generator::data::{BranchType, ExternalEvent, ResourceAccessPoint, ResourceTy};
 use rustc_middle::mir::TerminatorKind;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 struct EndEdge<'a> {
   fact: &'a Ev,
@@ -12,11 +12,8 @@ struct EndEdge<'a> {
   site: Site,
   own: bool,
   entry: bool,
-  from_fork: bool,
   diverges: bool,
 }
-
-type Template = (usize, ExternalEvent, Path);
 
 impl ExprVisitor<'_, '_> {
   pub(crate) fn place_exit_ends(&mut self, empty_payloads: &BTreeSet<(usize, crate::facts::SwitchEdge)>) {
@@ -26,7 +23,7 @@ impl ExprVisitor<'_, '_> {
     if slots.is_empty() || facts.switches.is_empty() {
       return;
     }
-    let edges = self.exit_edges(facts, &slots);
+    let edges = self.exit_edges(facts);
     let mut remove = BTreeSet::new();
     let mut insertions = Vec::new();
     let mut reserved = BTreeSet::new();
@@ -73,7 +70,7 @@ impl ExprVisitor<'_, '_> {
         // loan through the old holder. Both are alternatives to the
         // template after the join. Require every whole-loan boundary to
         // belong to this fork, including the end on the continuing edge.
-        let whole: Vec<_> = loan_edges.iter().filter(|e| !e.own && !e.from_fork).collect();
+        let whole: Vec<_> = loan_edges.iter().filter(|e| !e.own).collect();
         let split = whole.iter().find(|e| !e.diverges && e.entry && e.site.path.starts_with(orig)
           && e.site.path.len() == orig.len() + 1).map(|e| e.site.path[orig.len()].0)
           .filter(|id| !own_slot && !exhaustion && whole.iter().any(|e| e.diverges)
@@ -91,12 +88,6 @@ impl ExprVisitor<'_, '_> {
             ..
           } = *edge;
           if (!diverges && (split.is_none() || !edge.entry || own)) || !site.path.starts_with(orig) || site.path == *orig {
-            continue;
-          }
-          // A loan already returned at the condition keeps its
-          // ordinary end. Only the separate exhaustion template
-          // needs copies of a whole-loan end on these exit legs.
-          if edge.from_fork && !own && !exhaustion {
             continue;
           }
           let giver =
@@ -277,6 +268,17 @@ impl ExprVisitor<'_, '_> {
         if edge.fact.continuing_iterator.is_some() {
           self.row_layout.iterator_item_stops.insert(newid);
         }
+        if !own && matches!(to, ResourceTy::Caller)
+          && matches!(edge.fact.end_places.as_slice(), [slot] if slot.projection.is_empty()
+            && facts.iterators.iter().any(|it| it.storage.index() == slot.local))
+        {
+          use crate::svg_generator::hover_messages::{loan_kind_word, styled_name_html};
+          if let Some(kind) = facts.loans.iter().find(|loan| loan.loan == edge.loan).and_then(loan_kind_word) {
+            let name = styled_name_html(r.name());
+            self.row_layout.holder_handoff_titles.insert(newid,
+              format!("The iterator's {kind} borrow of what {name} points to ends on this path."));
+          }
+        }
         if site.before.is_none() {
           let list = events_at(self.preprocessed_events, &site.path).unwrap();
           let after_use = list
@@ -306,16 +308,8 @@ impl ExprVisitor<'_, '_> {
   }
   /// Locate each compiler boundary once. Keep normal-path edges too:
   /// their transfers identify the holder that reaches an earlier exit.
-  fn exit_edges<'a>(&self, facts: &'a BodyFacts, slots: &[Template]) -> BTreeMap<usize, Vec<EndEdge<'a>>> {
+  fn exit_edges<'a>(&self, facts: &'a BodyFacts) -> BTreeMap<usize, Vec<EndEdge<'a>>> {
     let switches = self.branch_switches();
-    let mut exhaustion_loops = HashSet::new();
-    for (row, event, _) in slots {
-      if let Some(ids) = self.end_loans.get(&event.get_id()) {
-        for (target, _) in exhaustion_at(event, *row) {
-          exhaustion_loops.extend(ids.iter().map(|&id| (id, target)));
-        }
-      }
-    }
     let mut edges = BTreeMap::<usize, Vec<_>>::new();
     for (row, ev) in facts
       .rows
@@ -362,55 +356,12 @@ impl ExprVisitor<'_, '_> {
       {
         continue;
       }
-      // An item can expire while evaluating the condition, before
-      // its switch. If every leg leaves this iteration, the drawn
-      // loop has a separate exit on each leg and one for exhaustion.
-      let group: &mut Vec<_> = edges.entry(loan).or_default();
-      let fork = site.before.filter(|id| {
-        let target = self.exit_scopes.get(id).and_then(|s| s.loop_id);
-        target.is_some_and(|target| exhaustion_loops.contains(&(loan, target)))
-          && switches
-            .get(id)
-            .is_some_and(|sw| sw.iter().any(|at| at.block == ev.location.block))
-      });
-      if let Some((
-        _,
-        ExternalEvent::Branch {
-          id,
-          branches,
-          branch_type,
-          ..
-        },
-      )) = fork.and_then(|id| branch_at(self.preprocessed_events, id, &mut Vec::new()))
-      {
-        if branches.iter().all(|arm| arm.diverges) {
-          for a in 0..branches.len() {
-            let mut path = site.path.clone();
-            path.push((*id, a));
-            let leg = Site {
-              path,
-              before: None,
-              row: branch_type.get_start_end(a).0,
-            };
-            group.push(EndEdge {
-              fact: ev,
-              loan,
-              site: leg,
-              own,
-              entry: true,
-              from_fork: true,
-              diverges: true,
-            });
-          }
-        }
-      }
-      group.push(EndEdge {
+      edges.entry(loan).or_insert_with(Vec::new).push(EndEdge {
         fact: ev,
         loan,
         site,
         own,
         entry,
-        from_fork: false,
         diverges,
       });
     }

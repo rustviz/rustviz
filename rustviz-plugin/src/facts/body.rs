@@ -5644,8 +5644,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let runtime_sites = |at| runtime_locations(at).collect::<Vec<_>>();
     let (mut temps, promoted_operands) = temporaries::collect(&cx, &mut rt, runtime_sites,
         &bwf.promoted.raw, conditional_creation, temp_holders, for_iter);
-    let synthetic_places = temporaries::synthetic_places(&cx, &temps, bwf.borrow_set.location_map()
+    let mut synthetic_places = temporaries::synthetic_places(&cx, &temps, bwf.borrow_set.location_map()
         .values().map(|borrow| borrow.borrowed_place()));
+    for &iterator in &iterators {
+        let place = Place::from(iterator);
+        synthetic_places.insert(TransientPlace::new(tcx, place), place);
+    }
     let synthetic_locals: BTreeSet<_> = synthetic_places.keys().map(|place| place.local).collect();
     let mut synthetic_cleanup = SyntheticCleanup::new();
     folded.retain(|at, exits| {
@@ -8372,6 +8376,57 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             add(term.source_info.span);
         }
     }
+    // The desugared `None` edge can release the iterator's loan before
+    // the loop cleanup edge. Keep each of those inputs and outputs.
+    let mut exhaustion_releases = rustc_data_structures::fx::FxIndexMap::<_, Vec<_>>::default();
+    for end in out_rows.iter().flat_map(|row| &row.facts) {
+        let Fact::BorrowEnd { loan, .. } = end.fact else { continue };
+        if end.drop_route != DropRoute::Normal { continue; }
+        let Some(to) = end.occurrence.successor else { continue };
+        let from = end.occurrence.at;
+        if !executed_successors(from).contains(&to) { continue; }
+        let Some(target) = super::iterator_exhaustion(tcx, body, to) else { continue };
+        let mut decision = from;
+        let mut seen = BTreeSet::new();
+        // The None candidate can have its own false-edge block between
+        // the switch and the desugared break. Follow its real input.
+        while decision.statement_index == 0 && seen.insert(decision)
+            && body[decision.block].statements.is_empty()
+            && matches!(body[decision.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::FalseEdge { .. })
+        {
+            let predecessors = super::rows::real_predecessors(body, decision.block);
+            let Some(&parent) = predecessors.first().filter(|_| predecessors.len() == 1) else { break };
+            decision = body.terminator_loc(parent);
+        }
+        let result = source_slots.discriminant_input(decision).and_then(|(_, place)| place.as_local());
+        let mut candidates = for_loops.iter().filter(|it| iterators.contains(&it.storage) && ldom(it.next, from)
+            && (result == Some(it.result) || end.end_places.iter().any(|slot|
+                slot.local == it.storage.index() && slot.projection.is_empty())));
+        let Some(iterator) = candidates.next().filter(|_| candidates.next().is_none()) else { continue };
+        let storage = TransientPlace::new(tcx, Place::from(iterator.storage));
+        let mut input = state_at(&[from], false, false, None, None, Some(SegmentPoint::Before(from)));
+        let mut output = state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to }));
+        let Some((mut before, after)) = input.synthetic.remove(&storage).zip(output.synthetic.remove(&storage)) else { continue };
+        let mut input_at = from;
+        if iterator.slice_iter && before.init == super::table::Init::Own
+            && !before.holds.contains(&loan) && end.end_places.is_empty() {
+            // If both body legs break, taking the receiver for `next`
+            // can be the iterator storage's last use. The result can
+            // carry that loan to the discriminant instead.
+            let mut receipts = bwf.borrow_set.location_map().iter().filter_map(|(&at, borrow)| {
+                (at.block == iterator.next.block && at.statement_index < iterator.next.statement_index
+                    && borrow.borrowed_place().as_local() == Some(iterator.storage)).then_some(at)
+            });
+            let Some(receipt) = receipts.next().filter(|_| receipts.next().is_none()) else { continue };
+            input_at = receipt;
+            let Some(cell) = state_at(&[input_at], false, false, None, None, Some(SegmentPoint::Before(input_at)))
+                .synthetic.remove(&storage) else { continue };
+            before = cell;
+        }
+        if before.holds.contains(&loan) && !after.holds.contains(&loan) {
+            exhaustion_releases.entry(target).or_default().push(IteratorRelease { storage, loan, edge: end.occurrence, input_at, before, after });
+        }
+    }
     let mut loops = rustc_data_structures::fx::FxIndexMap::default();
     let boundaries = super::control::loop_boundaries(tcx, body, &checked);
     let mut borrowed_slots = None;
@@ -8587,6 +8642,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         loops.insert(id, LoopState {
             at, row: cx.r.line_lo(tcx.hir_span(id)), entry, head, next_iteration, continuation, edges,
+            exhaustion_releases: exhaustion_releases.shift_remove(&id).unwrap_or_default(),
             constant_pruned_backedge, changes,
         });
     }

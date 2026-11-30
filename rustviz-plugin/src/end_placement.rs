@@ -89,7 +89,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// from their separate borrowck boundaries.
   pub(super) fn place_iterator_boundaries(
     &mut self, iter: &crate::facts::IteratorStorage, item: &ResourceAccessPoint,
-    lender: &ResourceTy, loans: &[usize], exhaustion: &BTreeMap<Location, crate::svg_generator::data::IteratorExhaustion>,
+    lender: &ResourceTy, loans: &[usize], exhaustion: &BTreeMap<(usize, crate::facts::Occurrence), crate::svg_generator::data::IteratorExhaustion>,
   ) -> Option<BTreeSet<crate::facts::Occurrence>> {
     use crate::facts::repoints::occurrence_precedes;
     use crate::facts::DropRoute;
@@ -112,7 +112,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       p.local == iter.storage.index() && p.projection.is_empty());
     let loop_release = |end: Boundary<'_>| {
       if !end.release || !iterator_holder(end) { return None; }
-      let edge = exhaustion.get(&end.fact.occurrence.successor?)?;
+      let edge = exhaustion.get(&end.key())?;
       dominates(body, iter.next, end.fact.occurrence.at).then_some(edge)
     };
     let boundaries: Vec<_> = self.reference_effects.ends(loan)
@@ -216,7 +216,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let from = if from_item { ResourceTy::Value(item.clone()) } else { ResourceTy::Anonymous };
       let to = to.clone();
       let exhaustion = if exhausted && to.is_ref() {
-        ends.iter().filter_map(|end| exhaustion.get(&end.fact.occurrence.successor?).cloned()).collect()
+        ends.iter().filter_map(|end| exhaustion.get(&end.key()).copied()).collect()
       } else {
         Vec::new()
       };
