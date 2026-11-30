@@ -14331,6 +14331,7 @@ pub fn print_out_of_scope(&mut self){
     // both arms of a nested test. Otherwise it adds another at the join.
     self.place_let_else_ends();
     self.place_exit_ends(&empty_payloads);
+    self.place_condition_holder_stops();
     self.attribute_projected_pattern_ends();
     self.describe_reference_payload_ends();
     self.describe_joined_argument_ends();

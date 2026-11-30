@@ -1243,6 +1243,7 @@ pub fn mutate_branch_lines(
     // split by `split_same_line_borrow_ends`: its later events go on
     // the row of the moved borrow ends, not the line's last row.
     let mut same_line_shift: Option<(usize, usize)> = None;
+    let mut let_else_joins = BTreeMap::<usize, usize>::new();
     // Rows inserted below each (pre-shift) source line for stacked
     // arrows; see the ClosureCall case below.
     let mut extras_at_line: HashMap<usize, usize> = HashMap::new();
@@ -1259,13 +1260,26 @@ pub fn mutate_branch_lines(
             Some((src, extra)) if src == line_num && !matches!(e, ExternalEvent::Branch { .. }) => extra,
             _ => extra_lines,
         };
-        let new_line_num = *l + extra_lines_here;
+        let matched = row_layout.let_else_success_forks.get(&e.get_id());
+        let join = matched.and_then(|fork| let_else_joins.get(fork)).copied();
+        if let Some(join) = join {
+            let padding = join.saturating_sub(*l + extra_lines);
+            if padding > 0 {
+                *l_map.entry(*l + extra_lines).or_default() += padding;
+                extra_lines += padding;
+            }
+        }
+        let new_line_num = join.unwrap_or(*l + extra_lines_here);
         if skippable_ev.contains(&e.get_id()) {
             i = i + 1;
             continue;
         }
-        match same_line_shift {
-            Some((src, shift)) if src == line_num && !matches!(e, ExternalEvent::Branch { .. }) => *l += shift,
+        match (join, same_line_shift) {
+            (Some(join), _) => {
+                *l = join;
+                same_line_shift = Some((line_num, join - line_num));
+            }
+            (_, Some((src, shift))) if src == line_num && !matches!(e, ExternalEvent::Branch { .. }) => *l += shift,
             _ => *l += extra_lines_here, // update starting line of event
         }
         // Earlier events already have their displayed rows, including
@@ -1332,6 +1346,9 @@ pub fn mutate_branch_lines(
                 *l_map.entry(merge_row).or_default() += late_rows;
                 extra_lines += late_rows;
                 *merge_point += extra_lines + usize::from(gaps.join_past_inner);
+                // A collapsed fork's apex sits below its final row.
+                // Put a transfer after that apex on both columns.
+                let_else_joins.insert(*id, *merge_point + usize::from(branch_is_collapsed(*split_point, *merge_point)));
                 if gaps.fork_above && !branch_is_collapsed(*split_point, *merge_point) {
                     fork_above.insert(*id);
                 }
@@ -1348,7 +1365,12 @@ pub fn mutate_branch_lines(
                     let res = old_line_map.get(&line_num)
                         .filter(|ev| ev.iter().any(|x| x.get_id() == id))
                         .map(|ev| ev.iter().filter(|e| !nested_drawn.contains(&e.get_id())
-                            || src_line.contains_key(&e.get_id())).cloned().collect::<Vec<_>>());
+                            || src_line.contains_key(&e.get_id()))
+                            // A successful binding happens after its let-else
+                            // fork, even when the preceding arrows share its
+                            // source line. Reserve those rows separately.
+                            .filter(|e| row_layout.let_else_success_forks.get(&e.get_id()) == matched)
+                            .cloned().collect::<Vec<_>>());
                     let side_by_side = res.as_ref().and_then(|ev| {
                         let on_pattern_line = line_num == pattern_lines.0 || line_num == pattern_lines.1;
                         on_pattern_line.then(|| side_by_side_bindings(ev, b_data)).flatten()
@@ -1944,6 +1966,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
     // Same as in `mutate_branch_lines`: (source line, visual row) for
     // the rest of a line whose borrow ends were moved down a row.
     let mut same_line_row: Option<(usize, usize)> = None;
+    let mut let_else_joins = BTreeMap::<usize, usize>::new();
     let mut first_lines: HashMap<u64, usize> = HashMap::new();
     first_event_lines(&visualization_data.preprocess_external_events, &mut first_lines);
     // The source line a conditional over several lines splits on, and the
@@ -1971,7 +1994,17 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
             i += 1;
             continue;
         }
-        let stage_group = staged_lines.get(line_num).copied();
+        let matched = layout.let_else_success_forks.get(&event.get_id());
+        let success_row = matched.and_then(|fork| let_else_joins.get(fork)).copied();
+        if let Some(join) = success_row {
+            let padding = join.saturating_sub(*line_num + extra_lines);
+            if padding > 0 {
+                *line_insertion_map.entry(*line_num + extra_lines).or_default() += padding;
+                extra_lines += padding;
+            }
+            same_line_row = Some((*line_num, join));
+        }
+        let stage_group = matched.is_none().then(|| staged_lines.get(line_num).copied()).flatten();
         if !event.is_arrow_ev() && stages.get(&event.get_id()).is_some_and(|&(group, _)| Some(group) == stage_group) {
             // The argument's call mark is placed with the returns below.
             i += 1;
@@ -2025,6 +2058,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                 *line_insertion_map.entry(merge_row).or_default() += late_rows;
                 extra_lines += late_rows;
                 *merge_point += extra_lines + usize::from(gaps.join_past_inner);
+                let_else_joins.insert(*id, *merge_point + usize::from(branch_is_collapsed(*split_point, *merge_point)));
                 if gaps.fork_above && !branch_is_collapsed(*split_point, *merge_point) {
                     visualization_data.fork_above.insert(*id);
                 }
@@ -2164,13 +2198,13 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
             // The arms have already reserved rows for their arrows.
             // Plan the parent stack from the arrows it actually draws.
             let res = line_ev.map(|evs| evs.iter()
-                .filter(|e| !arm_drawn.contains(&e.get_id()))
+                .filter(|e| !arm_drawn.contains(&e.get_id()) && layout.let_else_success_forks.get(&e.get_id()) == matched)
                 .cloned().collect::<Vec<_>>());
             let ordered = res.as_deref().and_then(|ev| {
                 if let Some(group) = stage_group {
                     let mut groups = BTreeMap::<_, Vec<_>>::new();
                     for (_, event) in visualization_data.preprocess_external_events.iter()
-                        .filter(|(row, _)| *row == line_num) {
+                        .filter(|(row, e)| *row == line_num && !layout.let_else_success_forks.contains_key(&e.get_id())) {
                         if let Some((_, stage)) = stages.get(&event.get_id()).filter(|&&(g, _)| g == group) {
                             groups.entry(stage).or_default().push(event.clone());
                         }
@@ -2236,7 +2270,9 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                     let back_row = final_line_num + front.len();
                     let rest_of_line: Vec<ExternalEvent> = visualization_data.preprocess_external_events[i + 1..]
                         .iter()
-                        .filter(|(l, e)| *l == line_num && !ev.iter().any(|g| g.get_id() == e.get_id()))
+                        .filter(|(l, e)| *l == line_num && !ev.iter().any(|g| g.get_id() == e.get_id())
+                            && (!layout.let_else_success_forks.contains_key(&e.get_id())
+                                || layout.let_else_success_forks.get(&e.get_id()) == matched))
                         .map(|(_, e)| e.clone())
                         .collect();
                     // A variable bound on this line and copied or moved out

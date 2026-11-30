@@ -1672,6 +1672,8 @@ fn render_branch_dots(
             mixed.may_hold_value && !is_branch_temp_col(rap)));
         // The irrefutable-pattern join already explains which arm ran.
         let runtime_assigned = join.map(|j| &j.cell).filter(|c| c.always_assigned && !branch_history.iter().any(|b| b.imaginary.is_some()));
+        let stopped_before = rap.is_ref() && history.iter().position(|(_, e)| std::ptr::eq(e, event))
+            .and_then(|k| condition_holder_stop(history[..k].iter(), layout)) == Some(true);
         let title = if let Some(cell) = join.filter(|j| !j.change.staged_result && !j.checked_only)
             .map(|j| &j.cell)
             .filter(|c| shared_field_parent_move(rap, c))
@@ -1772,7 +1774,12 @@ fn render_branch_dots(
             }
             Some(title)
         } else if ended_before() {
-            Some(hover_messages::event_dot_branch_merge_borrow_ended_before(&is.real_name()))
+            Some(if stopped_before {
+                let name = styled_name_html(rap.name());
+                format!("{name} stops using its earlier reference before the branches above. The borrow remains live at that point. Any new reference assigned to {name} in a branch has no further use by the end of that branch")
+            } else {
+                hover_messages::event_dot_branch_merge_borrow_ended_before(&is.real_name())
+            })
         } else if item_stopped_before && join.is_some_and(|j| j.shared_ref_unchanged.is_some()) {
             let moved = hover_messages::event_dot_branch_merge_unchanged(rap.name());
             let reference = hover_messages::event_dot_unchanged_shared_reference(rap.name());
@@ -2011,6 +2018,21 @@ fn render_branch_dots(
             })();
             Some(branch_join_message(branch_history, ty, is, imaginary_arm, join, partial))
         };
+        let condition_stop_in_arm = |arm: &BranchData| contains_condition_holder_stop(&arm.e_data, layout);
+        let title = title.map(|mut title| {
+            if rap.is_ref() && !staged && !mixed_moved && !all_moved
+                && join.is_none_or(|j| !j.change.moved && !j.change.test_moved)
+                && (stopped_before || branch_history.iter().any(condition_stop_in_arm))
+            {
+                let unchanged = hover_messages::event_dot_branch_merge_unchanged(rap.name());
+                if !title.contains(&unchanged) {
+                    if !title.ends_with('.') { title.push('.'); }
+                    title.push(' ');
+                    title.push_str(&unchanged);
+                }
+            }
+            title
+        });
         // Unless the column's next event is a later conditional, which
         // draws no split dot either (none of its lines reach it): the
         // text would go on the first dot of each of its arms, and on its
@@ -4027,6 +4049,27 @@ fn ends_borrow(history: &[(usize, Event)]) -> bool {
         Event::StaticDie { .. } | Event::MutableDie { .. } | Event::OrAltBorrow { end: true, .. } => true,
         Event::Branch { branch_history, .. } => branch_history.iter().all(|b| ends_borrow(&b.e_data)),
         _ => false,
+    })
+}
+
+/// For this column, the last holder stop or installation on the current leg.
+fn condition_holder_stop<'a>(
+    history: impl DoubleEndedIterator<Item = &'a (usize, Event)>,
+    layout: &crate::event_order::RowLayout,
+) -> Option<bool> {
+    history.rev().find_map(|(_, event)| match event {
+        _ if layout.condition_holder_stops.contains(&event.get_id()) => Some(true),
+        Event::StaticBorrow { .. } | Event::MutableBorrow { .. } | Event::Copy { .. } | Event::Acquire { .. } =>
+            Some(false),
+        _ => None,
+    })
+}
+
+fn contains_condition_holder_stop(history: &[(usize, Event)], layout: &crate::event_order::RowLayout) -> bool {
+    history.iter().any(|(_, event)| match event {
+        Event::Branch { branch_history, .. } =>
+            branch_history.iter().any(|arm| contains_condition_holder_stop(&arm.e_data, layout)),
+        _ => layout.condition_holder_stops.contains(&event.get_id()),
     })
 }
 
@@ -9456,7 +9499,7 @@ fn untangle(
     } else {
         drawn
     };
-    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Heads);
+    let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Arrows);
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
     space_transfer_triangles(visualization_data, resource_owners_layout, dots, registry, drawn);
 }
@@ -9809,7 +9852,7 @@ fn gutter_route_hits<'a>(drawing: &'a [Drawn], dots: &'a DotLayer) -> impl Itera
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RouteRepair { Legs, Dots, Crossings, Heads, Gutter }
+enum RouteRepair { Legs, Dots, Crossings, Arrows, Gutter }
 
 fn repair_arrow_routes(
     visualization_data: &VisualizationData,
@@ -9835,9 +9878,9 @@ fn repair_arrow_routes(
     if repair == RouteRepair::Crossings {
         keys.extend(drawn.iter().filter(|a| crosses_branches_off_row(a, dots)).map(|a| a.key));
     }
-    if repair == RouteRepair::Heads {
+    if repair == RouteRepair::Arrows {
         keys.extend(arrow_mark_hits(&drawn, &dots.lanes.ends).into_iter()
-            .filter(|&(_, _, kind)| kind == ArrowMarkHit::Head)
+            .filter(|&(_, _, kind)| matches!(kind, ArrowMarkHit::Head | ArrowMarkHit::SharedShaft))
             .flat_map(|(i, j, _)| [drawn[i].key, drawn[j].key]));
     }
     if repair == RouteRepair::Gutter {
@@ -9864,15 +9907,13 @@ fn repair_arrow_routes(
     let hi_x = dots.positions.iter().map(|&(x, _)| x as f64)
         .chain(drawn.iter().flat_map(|d| d.pieces.iter().flat_map(|&(p, q)| [p.0, q.0])))
         .fold(f64::NEG_INFINITY, f64::max);
-    // A head repair may move a transfer's track. Its column crossings
-    // then move with it. Preserve hops placed to clear dots and deliberately
-    // routed branch crossings.
-    let hop_dots = dots.positions.clone();
+    // Preserve deliberately routed branch crossings. When a track
+    // clears a dot on its new route, it no longer needs the old hop.
     let branch_hops = dots.lanes.branch_hops.clone();
-    let crossings: BTreeSet<_> = if repair == RouteRepair::Heads {
+    let crossings: BTreeSet<_> = if repair == RouteRepair::Arrows {
         drawn.iter().flat_map(|a| a.arcs.iter().filter_map(|arc| {
             let center = (arc.center.0 as i64, arc.center.1 as i64);
-            (hop_dots.contains(&center) || branch_hops.contains(&a.key)).then_some((a.key, center))
+            branch_hops.contains(&a.key).then_some((a.key, center))
         })).collect()
     } else {
         BTreeSet::new()
@@ -9884,7 +9925,7 @@ fn repair_arrow_routes(
             && d.iter().all(|a| !runs_past_ends(a, ends) || loops.contains(&a.key))
     };
     let obstructions = |d: &[Drawn], dots: &DotLayer|
-        route_obstructions(d, dots, clearance, repair == RouteRepair::Gutter);
+        route_obstructions(d, dots, clearance, matches!(repair, RouteRepair::Arrows | RouteRepair::Gutter));
     let redraw = |dots: &mut DotLayer, settings: LaneSettings| {
         dots.lanes.set(settings);
         let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
@@ -9915,10 +9956,27 @@ fn repair_arrow_routes(
         let obstructed = |hit: &RouteHit| {
             matches!(hit, RouteHit::Leg(k, _) | RouteHit::Column(k, _) | RouteHit::Gutter(k) if *k == key)
                 || (repair == RouteRepair::Dots && matches!(hit, RouteHit::Dot(k, _) if *k == key))
-                || (repair == RouteRepair::Heads
-                    && matches!(hit, RouteHit::Arrow((a, _), (b, _), ArrowMarkHit::Head) if *a == key || *b == key))
+                || (repair == RouteRepair::Arrows
+                    && matches!(hit, RouteHit::Arrow((a, _), (b, _), ArrowMarkHit::Head | ArrowMarkHit::SharedShaft)
+                        if *a == key || *b == key))
         };
         let blocked = hits.iter().any(obstructed);
+        let shared: BTreeSet<_> = if repair == RouteRepair::Arrows {
+            hits.iter().filter_map(|hit| match hit {
+                RouteHit::Arrow((a, _), (b, _), ArrowMarkHit::SharedShaft) if *a == key || *b == key =>
+                    Some(((*a).min(*b), (*a).max(*b))),
+                _ => None,
+            }).collect()
+        } else {
+            BTreeSet::new()
+        };
+        // Separating two overlapping shafts may leave an ordinary
+        // crossing between them. Preserve every other clearance.
+        let safe = |before: &BTreeSet<RouteHit>, after: &BTreeSet<RouteHit>| {
+            after.difference(before).all(|hit| {
+                matches!(hit, RouteHit::Crossing(a, b, 0) if shared.contains(&(*a, *b)))
+            })
+        };
         let crossing = repair == RouteRepair::Crossings;
         if repair != RouteRepair::Dots && !crossing && !blocked {
             continue;
@@ -9957,6 +10015,21 @@ fn repair_arrow_routes(
                     }
                 }
             }
+            if let Some(&(_, (_, y), _)) = dots.lanes.ends.get(&key).filter(|_| !shared.is_empty()) {
+                // The half-row tracks can all be occupied. A long shaft
+                // only needs enough room to get past the other stroke.
+                let track = drawn.iter().filter(|a| a.key == key && a.logo.is_none())
+                    .flat_map(|a| &a.pieces).filter(|(p, q)| p.1 == q.1)
+                    .max_by(|(a, b), (c, d)| dist(*a, *b).total_cmp(&dist(*c, *d)))
+                    .map_or(y, |(p, _)| p.1.round() as i64);
+                for y in [track - 5, track + 5, track - 6, track + 6, y - 9, y + 9, y - 21, y + 21] {
+                    if (ys.0..=ys.1).contains(&y) {
+                        let mut s = now.clone();
+                        s.lane_y.insert(key, y);
+                        routes.push(s);
+                    }
+                }
+            }
             for s in dots.lanes.alternatives(key, &drawn, ys, false, false).into_iter().filter(|s| !s.far.contains(&key)) {
                 routes.push(s.clone());
                 routes.extend(s.with_local_turns(key));
@@ -9978,7 +10051,7 @@ fn repair_arrow_routes(
                 || !improves_route(&d, dots) {
                 continue;
             }
-            if candidate.is_subset(&hits) && arcs_are_safe(dots) {
+            if safe(&hits, &candidate) && arcs_are_safe(dots) {
                 hits = candidate;
                 drawn = d;
                 accepted = true;
@@ -10024,7 +10097,7 @@ fn repair_arrow_routes(
                 }
                 remaining -= 1;
                 let (d, candidate) = redraw(dots, s);
-                if !candidate.iter().any(obstructed) && candidate.is_subset(&hits)
+                if !candidate.iter().any(obstructed) && safe(&hits, &candidate)
                     && allowed(&d, &dots.lanes.ends, &loops) && improves_route(&d, dots) && arcs_are_safe(dots) {
                     hits = candidate;
                     drawn = d;
@@ -10524,12 +10597,16 @@ fn render_branches(
     maybe_init: bool,
     nested: bool,
     parent_path: &[crate::facts::SourceArm],
+    holder_stopped_on_entry: bool,
     dots: &DotLayer,
     bars: &mut ColumnMarks,
 ) {
     if rap.is_fn() { return; }
     for (k, (_, ev)) in history.iter().enumerate() {
         let Event::Branch { branch_history, split_point, merge_point, ty, fork_above, id, join, .. } = ev else { continue };
+        let layout = &visualization_data.row_layout;
+        let holder_stopped_at_fork = rap.is_ref()
+            && condition_holder_stop(history[..k].iter(), layout).unwrap_or(holder_stopped_on_entry);
         // Maybe-initialized as the conditional starts (#244): where an
         // arm hasn't assigned s yet, s may or may not hold a value.
         let entry_init = init_after(maybe_init.then_some(InitJoin::Maybe { moved: false }), &history[..k]);
@@ -11332,6 +11409,15 @@ fn render_branches(
                     seg.title = ended_path_title();
                 }
             }
+            if rap.is_ref() {
+                let ended = hover_messages::state_ref_borrow_ended(rap.name());
+                for seg in segs.iter_mut().filter(|seg| seg.title == ended) {
+                    let through_start = branch.e_data.iter().filter(|(row, _)| *row <= seg.rows.0);
+                    if condition_holder_stop(through_start, layout).unwrap_or(holder_stopped_at_fork) {
+                        seg.title = format!("{} has no further use of this reference on this path", styled_name_html(rap.name()));
+                    }
+                }
+            }
             // A let chain's scrutinee temporary that a later part of the
             // chain makes (`if k && let Ok(s) = make()`, #1386) isn't one a
             // branch borrows (#1397): it exists only if the parts before
@@ -11515,7 +11601,7 @@ fn render_branches(
 
             render_branches(
                 hash, rap, &branch.e_data,
-                output, visualization_data, &branch.t_data, entry_maybe_init, true, &path, dots, bars,
+                output, visualization_data, &branch.t_data, entry_maybe_init, true, &path, holder_stopped_at_fork, dots, bars,
             );
         }
     }
@@ -11808,10 +11894,19 @@ fn leg_table_pieces(
         let point = interior.then(|| segment_interval_point(visualization_data, row, history)).flatten()
             .or(aggregate);
         let before_arm_marks = !history.iter().any(|(at, _)| *at <= row);
+        let incoming_release = before_arm_marks.then(|| {
+            let layout = &visualization_data.row_layout;
+            history.iter().find_map(|(_, event)| {
+                let id = event.get_id();
+                layout.arm_entry_releases.contains(&id).then(|| layout.segment_points.get(&id).copied()).flatten()
+            })
+        }).flatten();
         let cell_for = |column: &str| {
             let entry = || table.arm_boundary_cell(function, column, source?, false).cloned();
             let primary = if from_arm {
                 table.one_line_arm_cell(function, column, src?, source?, arm.1)
+            } else if let Some(point) = incoming_release {
+                table.segment_point_cell(function, column, point).cloned().or_else(entry)
             } else if interior || aggregate.is_some() {
                 if before_arm_marks && aggregate.is_none() {
                     // The next end mark can name the incoming switch
@@ -12309,7 +12404,7 @@ fn render_timeline(
     // ranges (clean_states leaves an OOS placeholder over the
     // branch's split..merge span, so those rows naturally render
     // as nothing).
-    render_branches(hash, rap, history, output, visualization_data, timeline_data, false, false, &[], dots, bars);
+    render_branches(hash, rap, history, output, visualization_data, timeline_data, false, false, &[], false, dots, bars);
 
     let apexes = CollapsedApexes::of(history);
     let owner = !rap.is_ref() && !rap.is_closure();

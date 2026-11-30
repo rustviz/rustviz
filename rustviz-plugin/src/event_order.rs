@@ -2141,7 +2141,148 @@ impl<'tcx> Order<'_, 'tcx> {
         stores.next().is_some() && stores.next().is_none()
     }
 
-    fn order_list(&self, events: &mut [(usize, E)], map: &mut BTreeMap<usize, Vec<E>>, layout: &mut RowLayout, dead: bool, top_level: bool) {
+    fn order_list(&self, events: &mut [(usize, E)], map: &mut BTreeMap<usize, Vec<E>>, layout: &mut RowLayout,
+        dead: bool, top_level: bool, arm_source: Option<crate::facts::SourceArm>,
+    ) {
+        let mut let_else_forks = BTreeMap::new();
+        for (_, event) in events.iter() {
+            let id = event.get_id();
+            if let E::Branch { join_id: Some(source), split_point, merge_point, .. } = event {
+                // A separate failure block already leaves a row for
+                // the success effects at its join.
+                if split_point == merge_point && self.let_else_branches.contains(&id) {
+                    let_else_forks.insert(self.tcx.hir_span(*source), id);
+                }
+            }
+            let Some(&fork) = layout.let_else_success_events.get(&id).and_then(|span| let_else_forks.get(span))
+                else { continue; };
+            let payload = match event {
+                E::Move { from: ResourceTy::Value(from), to: ResourceTy::Value(to), .. } =>
+                    from.owner_local().zip(to.owner_local()).and_then(|(source, target)|
+                        crate::facts::variant_pattern_move(self.tcx, self.body, &self.facts.bindings, source, target)
+                            .map(|payload| (from, to, payload))),
+                _ => None,
+            };
+            // A top-level payload move from the scrutinee column can
+            // otherwise put its destination on the failure row. Field
+            // transfers already have their own partial-move layout.
+            if top_level && !payload.as_ref().is_some_and(|(from, _, _)| !from.is_member()) {
+                continue;
+            }
+            layout.let_else_success_forks.insert(id, fork);
+            if let Some((from, to, payload)) = payload {
+                use crate::svg_generator::hover_messages::{projected_place_html, state_unnamed_part, styled_name_html};
+                let payload = projected_place_html(&payload);
+                let noun = if to.drops_nothing() { "the value" } else { "the resource" };
+                let target = styled_name_html(to.name());
+                let partial = state_unnamed_part(from.name(), false);
+                layout.aggregate_titles.entry(id).or_insert_with(|| {
+                    format!("The pattern moves {payload} into {target}. {target} acquires ownership of {noun}. {partial}.")
+                });
+            }
+        }
+        // An arm-entry release can be displayed on the same source row
+        // as the first use of the lender and a nested fork. Use the
+        // selected successor, so releases on a different arm stay put.
+        for i in 1..events.len() {
+            let (row, event) = &events[i];
+            let Some(arm_source) = arm_source else { break; };
+            if !end(event) { continue; }
+            let id = event.get_id();
+            let enters = |edge: &crate::facts::Occurrence| self.facts.entered(edge.at, edge.successor) == Some(arm_source);
+            let is_entry = |boundary: &crate::facts::repoints::Boundary<'_>| boundary.release
+                && boundary.fact.drop_route == DropRoute::Normal && enters(&boundary.fact.occurrence);
+            let recorded = layout.arm_end_occurrences.get(&id).copied();
+            let boundary = match self.references.ends.get(&id).map(Vec::as_slice) {
+                Some([boundary]) if is_entry(boundary)
+                    && recorded.is_none_or(|edge| edge == boundary.fact.occurrence) => Some(boundary.fact),
+                Some(_) => continue,
+                None if recorded.is_some() => None,
+                None if matches!(event, E::RefDie { .. }) => continue,
+                None => {
+                    let Some([loan]) = self.ends.get(&id).map(Vec::as_slice) else { continue; };
+                    let mut entries = self.reference_facts.ends(*loan).filter(is_entry);
+                    entries.next().filter(|_| entries.next().is_none()).map(|boundary| boundary.fact)
+                }
+            };
+            let Some(edge) = recorded.or_else(|| boundary.map(|fact| fact.occurrence)).filter(enters)
+                else { continue; };
+            let Some(next) = edge.successor else { continue; };
+            let blocks = &self.body.basic_blocks;
+            let dom = blocks.dominators();
+            // A false edge from another pattern keeps borrow checking
+            // conservative. It cannot execute the wildcard's first use.
+            if blocks.predecessors()[next.block].iter().any(|&pred| {
+                pred != edge.at.block && !dom.dominates(next.block, pred)
+                    && crate::facts::real_successor_blocks(self.body, pred).contains(&next.block)
+            }) { continue; }
+            // The placement pass may already have put the parent at the
+            // arm header. Keep that exact release with its reborrow when
+            // both end on the incoming edge, so the reborrow's arrow
+            // still lands on the parent's live column.
+            let parent = self.references.ends.get(&id).and_then(|ends| {
+                let [child] = ends.as_slice() else { return None; };
+                let parent = self.facts.definite_reborrow_sources.get(&child.loan)?;
+                let mut matches = events[..i].iter().enumerate().filter(|(_, (parent_row, prior))| {
+                    let parent_id = prior.get_id();
+                    parent_row < row && gives_back_to(event, prior)
+                        && self.ends.get(&parent_id).is_some_and(|loans| loans.as_slice() == [*parent])
+                        && layout.arm_end_occurrences.get(&parent_id) == Some(&edge)
+                        && self.references.ends.get(&parent_id).is_some_and(|ends|
+                            matches!(ends.as_slice(), [end] if end.loan == *parent && is_entry(end)
+                                && end.fact.occurrence == edge))
+                        && !map.get(parent_row).is_some_and(|arrows| arrows.iter().any(|arrow| arrow.get_id() == parent_id))
+                });
+                matches.next().filter(|_| matches.next().is_none()).map(|(j, _)| j)
+            });
+            let reaches = |at| next.dominates(at, dom);
+            let mut before = i;
+            let mut fork = None;
+            for j in (0..i).rev() {
+                let (prior_row, prior) = &events[j];
+                if prior_row != row { break; }
+                if let E::Branch { id, join_id: Some(source), .. } = prior {
+                    let tests = self.facts.tests_of(*source);
+                    if tests.is_empty() || !tests.into_iter().all(reaches) { break; }
+                    fork = Some(*id);
+                    before = j;
+                } else if (related(event, prior) || parent.is_some_and(|p| related(&events[p].1, prior)))
+                    && self.facts.rows.iter().find(|r| r.line == *row)
+                    .and_then(|r| self.use_point(prior, r).or_else(|| self.point(prior, r, false)))
+                    .is_some_and(|(rank, statement_index, ..)| {
+                        reaches(Location { block: blocks.reverse_postorder()[rank], statement_index })
+                    })
+                {
+                    before = j;
+                }
+            }
+            if before < i && !layout.arm_end_occurrences.contains_key(&id) {
+                if let Some(fact) = boundary {
+                    layout.record_arm_point(id, fact);
+                }
+            }
+            if before < i {
+                layout.arm_entry_releases.insert(id);
+            }
+            if let Some(fork) = fork {
+                layout.end_before_fork.insert(id, fork);
+            }
+            if let Some(parent) = parent.filter(|&p| before < i && events[p + 1..before].iter()
+                .all(|(_, prior)| !related(&events[p].1, prior) && !related(event, prior))) {
+                let parent_id = events[parent].1.get_id();
+                if let Some(fork) = fork {
+                    layout.end_before_fork.insert(parent_id, fork);
+                }
+                layout.arm_entry_releases.insert(parent_id);
+                layout.end_order.insert((id, parent_id));
+                let row = *row;
+                events[parent..before].rotate_left(1);
+                events[before - 1].0 = row;
+                events[before - 1..=i].rotate_right(1);
+            } else {
+                events[before..=i].rotate_right(1);
+            }
+        }
         for (line, e) in events.iter() {
             if let E::GoOutOfScope { ro, early: None, .. } = e {
                 if let Some(local) = ro.ref_local() {
@@ -2200,7 +2341,7 @@ impl<'tcx> Order<'_, 'tcx> {
                     });
                     if unreachable { layout.unreachable_arms.insert((*id, index)); }
                     self.describe_shared_call_result(&arm.e_data, layout);
-                    self.order_list(&mut arm.e_data, &mut arm.line_map, layout, unreachable, false);
+                    self.order_list(&mut arm.e_data, &mut arm.line_map, layout, unreachable, false, arm.source);
                 }
             }
             if let Some(lender) = self.shadowed_borrow_lender(ev) {
@@ -2598,7 +2739,7 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
         &mut visitor.row_layout,
     );
     order.across_arms(visitor.preprocessed_events, &mut Vec::new(), &mut visitor.row_layout);
-    order.order_list(visitor.preprocessed_events, visitor.event_line_map, &mut visitor.row_layout, false, true);
+    order.order_list(visitor.preprocessed_events, visitor.event_line_map, &mut visitor.row_layout, false, true, None);
     member_borrow_branches(visitor.preprocessed_events, &visitor.row_layout);
 }
 
@@ -2730,6 +2871,8 @@ pub struct RowLayout {
     /// Initialization and same-statement releases, keyed by event so inserted
     /// drawing rows and later statements sharing a source line stay distinct.
     pub(crate) let_else_success_events: BTreeMap<usize, Span>,
+    /// Transfers into a let-else binding drawn at their own fork's join.
+    pub(crate) let_else_success_forks: BTreeMap<usize, usize>,
     pub(crate) try_success_borrows: BTreeSet<usize>,
     /// The MIR store each arrival and replacement dot depicts.
     pub(crate) assignment_stores: BTreeMap<usize, AssignmentOccurrence>,
@@ -2805,6 +2948,10 @@ pub struct RowLayout {
     pub(crate) fork_write_notes: BTreeSet<usize>,
     /// An end that precedes all tests of this drawn fork.
     pub(crate) end_before_fork: BTreeMap<usize, usize>,
+    /// Releases displayed within an arm that already occurred on its incoming edge.
+    pub(crate) arm_entry_releases: BTreeSet<usize>,
+    /// Proven shared-reference holder stops around a decision.
+    pub(crate) condition_holder_stops: BTreeSet<usize>,
     /// A condition call releases its loan before the remaining tests.
     /// Give this release room above the fork, even at the top level.
     pub(crate) pre_chain_releases: BTreeSet<usize>,
@@ -2917,6 +3064,8 @@ impl RowLayout {
         self.fork_write_notes.append(&mut other.fork_write_notes);
         self.holder_end_mutability.append(&mut other.holder_end_mutability);
         self.end_before_fork.append(&mut other.end_before_fork);
+        self.arm_entry_releases.append(&mut other.arm_entry_releases);
+        self.condition_holder_stops.append(&mut other.condition_holder_stops);
         self.pre_chain_releases.append(&mut other.pre_chain_releases);
         self.segment_points.append(&mut other.segment_points);
         self.member_borrows.append(&mut other.member_borrows);
@@ -2974,6 +3123,7 @@ impl RowLayout {
         self.unreachable_events.append(&mut other.unreachable_events);
         self.let_else_bindings.append(&mut other.let_else_bindings);
         self.let_else_success_events.append(&mut other.let_else_success_events);
+        self.let_else_success_forks.append(&mut other.let_else_success_forks);
         self.try_success_borrows.append(&mut other.try_success_borrows);
         self.aggregate_titles.append(&mut other.aggregate_titles);
         self.aggregate_transfer_continuations.append(&mut other.aggregate_transfer_continuations);

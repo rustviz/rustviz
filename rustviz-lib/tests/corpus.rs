@@ -53402,3 +53402,137 @@ fn match_scrutinee_keeps_the_loan_after_the_reference_slot_stops_1884() {
         assert!(common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name)).is_empty());
     }
 }
+
+fn check_2009_drawing(name: &str, checks: &[&str]) -> String {
+    let name = format!("edition2024/rv3_2009_{name}");
+    let svg = run_with_local_backend(&name).timeline_panel_string();
+    let defects = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(&name));
+    assert!(!defects.iter().any(|(check, _)| checks.contains(check)), "{name}: {defects:?}");
+    svg
+}
+
+#[test]
+fn issue_2009_independent_arm_returns_have_distinct_routes() {
+    // The arm that bypasses r2's last use can also create and end a
+    // separate loan of s2. Keep both arrows legible.
+    check_2009_drawing("arm_return_arrow_overlap", &["arrows-overlap", "heads-or-logos-overlap"]);
+    let svg = check_2009_drawing("arm_return_head_overlap", &["arrows-overlap", "heads-or-logos-overlap"]);
+    check_review_tip(&svg, "r3>s2@L19:arrow:static_die",
+        &["shared borrow of s2 ends", "Ending the borrow doesn't move the resource"], &[]);
+    assert!(!rv_elements(&svg, "r2>s@L19:arrow:static_die").is_empty());
+}
+
+#[test]
+fn issue_2009_moved_reborrow_releases_the_original_reference() {
+    // m2 moves into m4 on the taken path. Its shared reborrow ends
+    // there, and m can be used after either path.
+    let svg = check_2009_drawing("moved_reborrow", &["invalid-state", "event-on-dead-column"]);
+    check_review_tip(&svg, "m@L5:dot:mutable_reacquire",
+        &["the resource m points to is no longer borrowed through m"], &[]);
+    check_2009_drawing("moved_reborrow_call", &["invalid-state", "event-on-dead-column"]);
+}
+
+#[test]
+fn issue_2009_holder_stop_precedes_the_else_if() {
+    // The condition is the last use of the old reference in r3.
+    // Only the final arm assigns a new reference into that slot.
+    let svg = check_2009_drawing("else_if_holder_end", &["event-on-dead-column", "fork-without-dot"]);
+    check_review_tip(&svg, "r3@L7:dot:",
+        &["r3 stops using its shared reference", "remains live"], &["r3's immutable borrow ends"]);
+}
+
+#[test]
+fn issue_2009_holder_stop_preserves_the_other_copy() {
+    // Moving b before the nested r2 test is rejected because r2 still
+    // uses the shared loan.
+    for fixture in ["else_if_holder_end", "else_if_holder_join"] {
+        let svg = check_2009_drawing(fixture, &["event-on-dead-column", "fork-without-dot"]);
+        check_review_tip(&svg, "r3@L8:branch_line:full_privilege_uninit",
+            &["r3 has no further use of this reference on this path"], &["r3's borrow has ended"]);
+    }
+}
+
+#[test]
+fn issue_2009_holder_join_explains_that_the_reference_was_not_moved() {
+    // The last arm copies r2 over r3. Rustc accepts reading r3 after the join.
+    for (fixture, join) in [("else_if_holder_end", 10), ("else_if_holder_join", 11)] {
+        let svg = check_2009_drawing(fixture, &["event-on-dead-column", "fork-without-dot"]);
+        check_review_tip(&svg, &format!("r3@L{join}:dot:branch_join"),
+            &["r3 isn't moved in any of the branches above"], &[]);
+    }
+}
+
+#[test]
+fn issue_2009_taken_arm_keeps_its_own_holder_stop() {
+    // The taken arm copies r3 into r. Only the bypass stops the old
+    // reference as the nested else-if starts.
+    let svg = check_2009_drawing("else_if_bypass_stop", &["event-on-dead-column", "fork-without-dot"]);
+    for line in [24, 27] {
+        check_review_tip(&svg, &format!("r3@L{line}:dot:"),
+            &["r3 stops using its shared reference", "remains live"], &["r3's immutable borrow ends"]);
+    }
+    check_review_tip(&svg, "r3@L34:dot:branch_join",
+        &["r3 stops using its earlier reference before the branches above",
+          "The borrow remains live at that point",
+          "r3 isn't moved in any of the branches above"], &["r3's borrow ended before"]);
+}
+
+#[test]
+fn issue_2009_or_pattern_failure_releases_before_the_next_test() {
+    // The wildcard can read b immediately. The other arm needs r's
+    // loan until the copy, so retain that arm's separate release.
+    let svg = check_2009_drawing("or_match_nested_if", &["invalid-state", "event-on-dead-column"]);
+    let dots = rv_elements(&svg, "b@L11:dot:mutable_reacquire");
+    let [(_, tip, ..)] = dots.as_slice() else { panic!("expected the wildcard entry's release: {dots:?}") };
+    let release = tip.find("no longer mutably borrowed").expect(tip);
+    let call = tip.find("passed to len by shared reference").expect(tip);
+    assert!(release < call, "{tip}");
+    // Rustc releases both loans on the edge that bypasses the copy.
+    // The return from r must meet m's end while its column is still live.
+    for (prefix, event, count) in [("r>m@L", "static_die", 1), ("m>b@L", "mutable_die", 2)] {
+        let arrows = rv_elements(&svg, prefix);
+        let ends: Vec<_> = arrows.iter().map(|(id, ..)| id).filter(|id| id.contains(&format!(":arrow:{event}"))).collect();
+        assert_eq!(ends.len(), count, "{ends:?}");
+        assert_eq!(ends.iter().filter(|id| id.starts_with(&format!("{prefix}11:arrow:{event}"))).count(), 1, "{ends:?}");
+    }
+    check_review_tip(&svg, "m@L11:dot:static_reacquire+mutable_die",
+        &["r's shared borrow of what m points to ends", "Ending the borrow doesn't move the resource", "m's mutable borrow ends"], &[]);
+    assert_eq!(rv_elements(&svg, "r2>m@L8:arrow:static_die").len(), 1);
+    // Rustc accepts a mutable use of b as the first statement in the
+    // wildcard arm, even though the other arm can still use r.
+    check_review_tip(&svg, "b@L10-11:branch_line:",
+        &["b is the owner of the resource"], &["mutably borrowed"]);
+}
+
+#[test]
+fn issue_2009_let_else_binding_follows_the_chain_borrow() {
+    // x2 is used by the last condition operand. x3 takes the payload
+    // only on the later let-else's successful path.
+    let svg = check_2009_drawing("chain_let_else_move", &["line-after-column-ends"]);
+    let dots = rv_elements(&svg, "o@L4:dot:");
+    let (_, release, _, (_, release_y)) = dots.iter().find(|(_, tip, ..)| tip.contains("no longer immutably borrowed"))
+        .expect("the last condition operand releases the loan");
+    let (_, moved, _, (move_y, _)) = dots.iter().find(|(_, tip, ..)| tip.contains("The pattern moves the value inside o into x3"))
+        .expect("the successful pattern moves the payload to x3");
+    assert!(release_y < move_y, "{release} must appear above {moved}");
+    assert!(moved.contains("Part of o was moved out, so o can't be used as a whole"), "{moved}");
+    assert!(!moved.contains("o's resource is moved"), "{moved}");
+    let bind = drawn_clauses(&svg, "x3", "4");
+    let (_, bind_y, _) = bind.iter().find(|(_, _, tip)| tip.contains("x3 acquires ownership"))
+        .expect("successful acquisition of x3");
+    let join = dots.iter().find(|(id, ..)| id.starts_with("o@L4:dot:branch_join+move"))
+        .expect("let-else success join");
+    assert_eq!(f64::from(*bind_y), (join.3).0, "both endpoints belong at the let-else join");
+}
+
+#[test]
+fn issue_2009_top_level_let_else_move_lands_at_the_success_join() {
+    let svg = run_with_local_backend("known_bugs/1594_let_else_one_line_binds_at_join").timeline_panel_string();
+    // In by_move, MIR initializes x with a Move of the Some payload.
+    // The failure edge reaches return without initializing x.
+    let bind = rv_elements(&svg, "x@L17:dot:acquire");
+    let join = rv_elements(&svg, "o@L17:dot:branch_join+move");
+    let [(_, _, _, (bind_y, _))] = bind.as_slice() else { panic!("{bind:?}") };
+    let [(_, _, _, (join_y, _))] = join.as_slice() else { panic!("{join:?}") };
+    assert_eq!(bind_y, join_y, "both endpoints belong at the let-else join");
+}
