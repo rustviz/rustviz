@@ -20,8 +20,11 @@ pub(super) struct HolderPath<'a, 'tcx> {
 
 /// The displayed slots on the way to the operand, newest first. Each MIR
 /// assignment has at most one source for the projected field being traced.
-pub(super) struct Trace {
+pub(super) struct Trace<'tcx> {
     pub steps: Vec<HolderStep>,
+    /// The first drawn slot and the point at which its value reaches
+    /// the release. A call may have moved that value through a temporary.
+    pub head: Option<(Location, Place<'tcx>)>,
     /// The reaching value comes from the loan's actual borrow instruction
     /// through copies, moves or a reborrow of the same referent.
     pub exact: bool,
@@ -92,11 +95,12 @@ impl<'tcx> HolderPath<'_, 'tcx> {
         issued: Option<Location>,
         named: &impl Fn(Place<'tcx>) -> Option<EndPlace>,
         carries: &impl Fn(Place<'tcx>, Location) -> bool,
-    ) -> Trace {
+    ) -> Trace<'tcx> {
         let mut direct = true;
         let mut retains_issue = true;
         let mut issued_here = false;
         let mut path = Vec::new();
+        let mut head = None;
         let mut cursor = (point, place);
         let mut seen = HashSet::new();
         while seen.insert(cursor) {
@@ -175,6 +179,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
                 }
             };
             if let Some(place) = name {
+                head.get_or_insert((before, slot));
                 let assigned_at = definition.map(|at| (at.block.index(), at.statement_index));
                 let step = HolderStep { place, assigned_at };
                 if path.last() != Some(&step) {
@@ -184,7 +189,7 @@ impl<'tcx> HolderPath<'_, 'tcx> {
             let Some(source) = source else { break };
             cursor = source;
         }
-        Trace { steps: path, exact: direct && issued_here, retains_issue: retains_issue && issued_here }
+        Trace { steps: path, head, exact: direct && issued_here, retains_issue: retains_issue && issued_here }
     }
 
     /// The value tested by an enum switch. Its payload can still carry a

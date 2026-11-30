@@ -6,7 +6,7 @@ use super::body::decl_place_ty;
 use super::holder_path::HolderPath;
 use super::places::place_under;
 use super::repoints::IncomingStores;
-use super::schema::Occurrence;
+use super::schema::{EndPlace, HolderEndProof, Occurrence};
 use rustc_abi::FieldIdx;
 use rustc_middle::mir::{AggregateKind, Body, Location, Place, ProjectionElem, Rvalue, StatementKind};
 use rustc_middle::ty::{Ty, TyCtxt, TyKind};
@@ -185,6 +185,26 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
 
     pub fn reaching(&self, sites: &[Occurrence], place: Place<'tcx>) -> Origins<'tcx> {
         self.resolve(sites.iter().map(|&site| (site.at, place, Some(site), Path::Value)).collect())
+    }
+
+    pub(super) fn end_proofs(&self, input: Location, slot: Place<'tcx>, name: &str, loan: usize,
+        proofs: &mut BTreeSet<HolderEndProof>) {
+        let tcx = self.stores.tcx;
+        let Some(slot) = self.stores.slot_before(input, slot) else { return };
+        if !decl_place_ty(tcx, self.stores.body, slot).is_ref() { return; }
+        let definitions = self.stores.definitions(input, slot);
+        let place = EndPlace::new(tcx, slot, name.to_owned());
+        if definitions.argument && self.issue(None, slot) == Some(loan) {
+            proofs.insert(HolderEndProof { slot: place.clone(), input, definition: None, retains: false });
+        }
+        for definition in definitions.sites {
+            let origin = self.reaching(&[definition], slot);
+            let holds = origin.definite_loan() == Some(loan);
+            let retains = origin.retained.contains_key(&loan);
+            if holds || retains {
+                proofs.insert(HolderEndProof { slot: place.clone(), input, definition: Some(definition), retains: !holds });
+            }
+        }
     }
 
     fn resolve(&self, mut work: Vec<(Location, Place<'tcx>, Option<Occurrence>, Path)>) -> Origins<'tcx> {

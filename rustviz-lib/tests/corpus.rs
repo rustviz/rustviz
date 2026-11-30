@@ -46207,9 +46207,16 @@ fn conditional_reborrow_reaches_outer_slot_1884() {
     // be mutated before the read of the old r2 in the else arm.
     let entry = body["switches"].as_array().unwrap().iter().find(|s| s["arm"] == 0 &&
         row_facts(body, 30).iter().any(|e| e["loan"] == *a && e["occurrence"]["at"] == s["switch"])).unwrap();
-    for loan in [a,b] {
-        assert!(row_facts(body, 30).iter().any(|e| e["ev"] == "BorrowEnd" && e["loan"] == *loan &&
-            e["occurrence"]["at"] == entry["switch"] && e["occurrence"]["successor"][0] == entry["successor"]));
+    // Both borrow ends use the same switch edge. The actual r2 values
+    // come from different stores, including the reborrow through _7.
+    for (loan, store) in [(a, [5, 2]), (b, [7, 0])] {
+        let end = row_facts(body, 30).into_iter().find(|e| e["ev"] == "BorrowEnd" && e["loan"] == *loan &&
+            e["occurrence"]["at"] == entry["switch"] && e["occurrence"]["successor"][0] == entry["successor"])
+            .expect("the old value is released on the overwrite leg");
+        let slots = end["holder_proofs"].as_array().expect("the released reference has reaching definitions");
+        let definitions: Vec<_> = slots.iter().filter(|p| p["slot"]["name"] == "r2")
+            .map(|p| &p["definition"]["at"]).collect();
+        assert_eq!(definitions, [&serde_json::json!(store)], "{end}");
     }
     assert_alternative_end(&svg, "r2", 30, 31);
 }
@@ -46429,9 +46436,16 @@ fn conditional_break_does_not_release_fallthrough_1884() {
     let rv = run_with_local_backend("labeled_block_move_in_arm_1531");
     let b = fact_body(rv.facts().unwrap(), "local");
     let loan = &fact_loan(b, 4, "s")["loan"];
-    for row in [7, 8, 11] {
+    for (row, at, successor) in [(7, [2, 3], [3, 0]), (8, [4, 6], [5, 0]), (11, [6, 3], [7, 0])] {
         let e = row_facts(b, row).into_iter().find(|e| e["ev"] == "BorrowEnd" && e["loan"] == *loan).unwrap();
         assert_eq!(e["end_places"][0]["name"], "m");
+        assert_eq!(e["occurrence"]["at"], serde_json::json!(at));
+        assert_eq!(e["occurrence"]["successor"], serde_json::json!(successor));
+        // m is defined once, before the outer branch. Both calls move it
+        // through their own operand temporary, so m is already empty there.
+        let slots = e["holder_proofs"].as_array().expect("each sibling release has a holder definition");
+        assert!(slots.iter().any(|p| p["slot"] == e["end_places"][0]
+            && p["definition"]["at"] == serde_json::json!([1, 2])), "{e}");
     }
     let svg = rv.timeline_panel_string();
     assert!(svg.contains("s@L8:dot:mutable_reacquire"));
@@ -52011,8 +52025,9 @@ fn issue_1966_copy_value_reaches_its_storage_end() {
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     assert_review_title(title, &["y goes out of scope"], &["is dropped"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    // Formatting passes a shared reference to y. On the normal return
-    // y remains initialized until StorageDead on the loop backedge.
+    // MIR copies the item into y once. Both the printing path (bb15)
+    // and the bypass (bb16) enter bb17 before StorageDead of y, with y
+    // initialized. Draw the continuation through to that scope mark.
     assert!(common::geometry::parse(&doc).main_segments("y", "full_privilege")
         .any(|(_, end)| common::geometry::near(end, (*x, *y))));
 }

@@ -91,6 +91,32 @@ fn issue_1962_call_join_follows_the_return_edge() {
 }
 
 #[test]
+fn issue_1966_shared_storage_end_keeps_both_inputs() {
+    with_fixture_body("for_copy_elems_1372", "main", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let body = &bwf.body;
+        let local = facts.bindings.columns["y"][0];
+        let mut incoming = BTreeMap::new();
+        for input in facts.cleanup_inputs.iter().filter(|input| input.place.local == local) {
+            let at = input.effect.at;
+            assert!(matches!(body[at.block].statements[at.statement_index].kind,
+                rustc_middle::mir::StatementKind::StorageDead(slot) if slot == local));
+            assert_eq!(input.effect.successor, Some(at.successor_within_block()));
+            let SegmentPoint::Edge { from, to } = input.incoming else { panic!("expected a join edge") };
+            assert_eq!(to.block, at.block);
+            assert!(input.runs);
+            assert_eq!(input.state.locals.get("y"), Some(&Some(local)));
+            assert_eq!(input.state.state.get("y"), Some(&"own"));
+            incoming.insert(from.block, to.block);
+        }
+        // Both the printing and the bypass arms leave the copied item
+        // initialized at the common loop-iteration storage boundary.
+        assert_eq!(incoming.iter().map(|(from, to)| (from.index(), to.index())).collect::<Vec<_>>(),
+            [(15, 17), (16, 17)]);
+    });
+}
+
+#[test]
 fn issue_1966_irrefutable_if_let_keeps_its_selected_join_input() {
     with_fixture_body("dead_else_1873", "deferred", |_, facts| {
         let (branch, join) = facts.joins.iter().next().unwrap();
@@ -213,7 +239,7 @@ fn check_straight_owner_end(fixture: &str, name: &str, column: &'static str,
         // Each counterexample satisfies the old initialization guard.
         assert!(end.has_value);
         assert!(!end.payload_moved && !end.payload_maybe);
-        assert_eq!(end.normal_occurrence.is_some(), ordinary);
+        assert_eq!(end.normal_effect().is_some(), ordinary);
         assert_eq!(end.definitely_initialized, initialized);
         assert_eq!(end.is_exact_initialized_normal(), ordinary && initialized);
     });
@@ -288,7 +314,8 @@ fn straight_display_reference_end_names_the_definition() {
         let boundary = v.row_layout.direct_reference_ends.get(end).expect("the release identifies its generation");
         assert_eq!(boundary.slot.local, local);
         assert!(boundary.slot.projection.is_empty());
-        let at = boundary.definition.at;
+        assert_eq!(boundary.definitions.len(), 1);
+        let at = boundary.definitions.first().unwrap().at;
         assert_eq!(v.row_layout.direct_receipts[receipt], SegmentPoint::After(at));
         assert!(matches!(&v.mir_body[at.block].statements[at.statement_index].kind,
             rustc_middle::mir::StatementKind::Assign(write)

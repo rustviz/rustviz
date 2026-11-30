@@ -1728,7 +1728,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -4246,6 +4246,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut transfers = BTreeSet::new();
         let mut exact = BTreeSet::new();
         let mut retained = BTreeSet::new();
+        let mut proofs = BTreeSet::new();
         if let Some(t) = table {
             let issued = if bi.index() < base {
                 bwf.borrow_set.location_map().get_index(bi.index()).map(|(at, _)| *at)
@@ -4269,8 +4270,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     .then_some(EndPlace::new(tcx, p, name))
             };
             let carries = |p, at| held_by_place(p, t.start_index(at)).contains(&bi.index());
-            let mut record = |trace: super::holder_path::Trace| {
+            let mut record = |trace: super::holder_path::Trace<'tcx>| {
                 let mut path = trace.steps;
+                if let Some(((input, slot), head)) = trace.head.zip(path.first()) {
+                    direct.end_proofs(input, slot, &head.place.name, bi.index(), &mut proofs);
+                }
                 if let Some(last) = path.first().filter(|_| trace.exact) { exact.insert(last.place.clone()); }
                 if let Some(last) = path.first().filter(|_| trace.retains_issue) { retained.insert(last.place.clone()); }
                 if let Some(last) = path.first() { places.insert(last.place.clone()); }
@@ -4312,7 +4316,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
-        (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot, exact.into_iter().collect(), retained)
+        (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot,
+            exact.into_iter().collect(), retained, proofs.into_iter().collect::<Vec<_>>())
     };
     // Direct holders and projected origins are now known. Resolve each
     // edge at its MIR location, including call argument temporaries.
@@ -4350,13 +4355,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut reassign_drop_holders = BTreeMap::<_, BTreeSet<_>>::new();
     let mut reassign_drop_loans = BTreeMap::<_, BTreeSet<_>>::new();
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
-    let mut moved_call_field_ends = BTreeMap::<_, BTreeMap<_, BTreeSet<_>>>::new();
     let mut moved_call_fields = BTreeMap::new();
     let has_projected_reference = reference_slots.iter().any(|(slot, ..)| !slot.projection.is_empty());
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
-        let (mut places, paths, caller_slot, exact, retained) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
+        let (mut places, paths, caller_slot, exact, retained, mut proofs) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
         if places.is_empty() && unused.contains(loan) {
             if let Some(param) = untracked[*loan - base].param {
                 places.push(EndPlace::new(tcx, Place::from(param), cx.names.locals[&param].clone()));
@@ -4399,8 +4403,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if incoming.unknown || incoming.argument || incoming.uninitialized { continue; }
                 let Some(&store) = incoming.sites.first().filter(|_| incoming.sites.len() == 1) else { continue };
                 if direct.reaching(&[store], field).definite_loan() != Some(*loan) { continue; }
-                moved_call_field_ends.entry(release).or_default()
-                    .entry(TransientPlace::new(tcx, field)).or_default().insert((*loan, store));
+                let Some(name) = cx.name(field) else { continue };
+                proofs.push(HolderEndProof {
+                    slot: EndPlace::new(tcx, field, name), input: at_move, definition: Some(store), retains: false,
+                });
             }
         }
         let at = ev.location;
@@ -4526,6 +4532,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         ev.end_places = places;
+        proofs.sort();
+        proofs.dedup();
+        ev.holder_proofs = proofs;
         ev.transfer_paths = paths;
     }
     // ---- per-holder ends ---------------------------------------------------------
@@ -4627,8 +4636,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let to_col = cx.rows.col.get(&s).copied().unwrap_or(0);
                         let mut f = cx.ev(loc, Fact::HoldEnd { loan: l.loan, holder: h.clone(), to_line, to_col });
                         f.1.occurrence.successor = Some(s);
-                        let (_, paths, ..) = end_provenance(&mut flow, loc, bi, l, Some(hp));
+                        let (_, paths, _, _, _, proofs) = end_provenance(&mut flow, loc, bi, l, Some(hp));
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
+                        f.1.holder_proofs = proofs;
                         if executable.contains(&s) && decl_place_ty(tcx, body, hp).is_ref()
                             && held_by_place(hp, t.start_index(s)).is_empty()
                         {
@@ -5719,18 +5729,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             };
             let state = rt.state(sites, after, path);
             if rt.unwind_from.is_some() && !state.may_init { continue; }
+            let input = match sites {
+                [_] if site.is_none() && rt.unwind_from.is_none() => {
+                    let effect = Occurrence { at: loc, exit: None, successor: cx.r.real_succs(loc).into_iter().next() };
+                    let incoming = stores.preds.get(&loc).and_then(|preds| {
+                        let &[from] = preds.as_slice() else { return None };
+                        (from.block == loc.block).then_some(SegmentPoint::Edge { from, to: loc })
+                    });
+                    ScopeInput::Normal { effect, incoming }
+                }
+                [input] if site.is_some() && rt.unwind_from.is_none() => {
+                    let input = original_location(*input);
+                    ScopeInput::Exit(if after { SegmentPoint::After(input) } else { SegmentPoint::Before(input) })
+                }
+                _ => ScopeInput::Unlocated,
+            };
             let mut end = ScopeEnd {
-                normal_occurrence: match sites {
-                    [_] if site.is_none() && rt.unwind_from.is_none() => Some(loc),
-                    _ => None,
-                },
-                exit_input: match sites {
-                    [input] if site.is_some() && rt.unwind_from.is_none() => {
-                        let input = original_location(*input);
-                        Some(if after { SegmentPoint::After(input) } else { SegmentPoint::Before(input) })
-                    }
-                    _ => None,
-                },
+                inputs: BTreeSet::from([input]),
                 definitely_initialized: state.word() == "own",
                 optional_unwind: rt.unwind_from.is_some_and(|at| matches!(&body[at.block].terminator().kind,
                     TerminatorKind::Call { target, func, .. } if func.const_fn_def().is_none()
@@ -9208,6 +9223,38 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         SegmentPoint::After(at) => (cx.rows.order(at), 1, at),
         SegmentPoint::Edge { from, to } => (cx.rows.order(from), 2, to),
     });
+    // Keep the checked histories of a shared cleanup even when the
+    // executable drop view has already discarded an imaginary edge.
+    let mut cleanup_inputs = Vec::new();
+    for &at in cx.rows.row.keys() {
+        let data = &body[at.block];
+        let place = match data.statements.get(at.statement_index) {
+            Some(stmt) => match stmt.kind {
+                StatementKind::StorageDead(local) => Place::from(local),
+                _ => continue,
+            },
+            None => match data.terminator().kind {
+                TerminatorKind::Drop { place, .. } => place,
+                _ => continue,
+            },
+        };
+        if !(cx.names.locals.contains_key(&place.local) || synthetic_locals.contains(&place.local))
+            || !checked.contains(&at.block) || data.is_cleanup {
+            continue;
+        }
+        let successor = cx.r.real_succs(at).into_iter().next();
+        let effect = Occurrence { at, exit: None, successor };
+        let place_key = TransientPlace::new(tcx, place);
+        let edges = temporaries::shared_cleanup_edges(body, place, at, |from, _| checked.contains(&from));
+        for (from, to) in edges {
+            let Some(&row) = cx.rows.row.get(&to) else { continue };
+            let incoming = SegmentPoint::Edge { from, to };
+            let leg = arm_paths(&[to]).pop().unwrap();
+            let runs = executed_successors(from).contains(&to);
+            let state = state_at(&[from], true, !runs, None, None, Some(incoming));
+            cleanup_inputs.push(CleanupInput { place: place_key.clone(), effect, incoming, leg, row, runs, state });
+        }
+    }
     // NLL may have already released the old value at a later reassignment.
     // Find the stores that actually reach the write, stopping on each path
     // at its first definition. Record the loans at that definition, when
@@ -9476,11 +9523,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         usable_after_release,
         segment_points,
         synthetic_cleanup,
+        cleanup_inputs,
         row_plan_points: boundary_points,
         row_plan_exits,
         row_plan_samples,
         window_only_points,
-        moved_call_field_ends,
         projected_columns: {
             let mut fields = BTreeMap::<_, BTreeSet<_>>::new();
             for (_, slot, name) in columns.iter().chain(&synth) {

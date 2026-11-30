@@ -441,6 +441,7 @@ struct BodyTable {
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
     row_plan_points: BTreeMap<SegmentPoint, (Cells, SyntheticCells)>,
     row_plan_samples: Vec<(usize, Vec<SourceArm>, SegmentPoint)>,
+    shared_cleanup: BTreeMap<Location, Vec<CleanupObservation>>,
     scope_inputs: BTreeMap<usize, BTreeMap<String, Vec<(Local, SegmentPoint)>>>,
     synthetic_scope_inputs: BTreeMap<usize, Vec<(TransientPlace, SegmentPoint)>>,
     row_plan_exits: Vec<(usize, Vec<SourceArm>, SegmentPoint)>,
@@ -477,6 +478,15 @@ impl BodyTable {
             (arm.runs_at_runtime && arm.has_exit).then(|| cells.get(column))
         })))?
     }
+}
+
+#[derive(Debug)]
+struct CleanupObservation {
+    place: TransientPlace,
+    row: usize,
+    leg: Vec<SourceArm>,
+    named: Cells,
+    synthetic: SyntheticCells,
 }
 
 #[derive(Debug)]
@@ -726,6 +736,29 @@ impl StateTable {
         let named = body.segment_points.get(&point).or_else(|| fallback.map(|(cells, _)| cells));
         let synthetic = body.synthetic_points.get(&point).or_else(|| fallback.map(|(_, cells)| cells));
         RowSnapshot::Places(named, synthetic).select(column)
+    }
+
+    /// All checked inputs on this leg must carry the cleanup place with
+    /// the same state. The display row is the shared suffix's entry.
+    pub(crate) fn row_plan_shared_cleanup(
+        &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm], at: Location,
+    ) -> Option<(usize, ObservedCell<'_>)> {
+        let body = self.bodies.get(&function.body)?;
+        let inputs = body.shared_cleanup.get(&at)?.iter().filter(|input| {
+            leg.iter().all(|arm| input.leg.contains(arm)) && column.accepts(input.place.local)
+                && column.synthetic.is_none_or(|place| place.local == input.place.local
+                    && place.projection.starts_with(&input.place.projection))
+        });
+        let row = inputs.clone().next()?.row;
+        let agreed = agree_cells(inputs.map(|input| {
+            if input.row != row { return None; }
+            let cell = RowSnapshot::Places(Some(&input.named), Some(&input.synthetic)).select(column)?;
+            match cell.cell {
+                Ok(named) if named.local != Some(input.place.local) => None,
+                _ => Some(cell),
+            }
+        }))?;
+        Some((row, agreed))
     }
 
     /// Intra-row changes in MIR evaluation order. Entry and exit cells
@@ -1738,6 +1771,13 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }
     let row_plan_points = b.row_plan_points.iter().map(|(&point, state)|
         (point, (cells_of(state), state.synthetic.clone()))).collect();
+    let mut shared_cleanup = BTreeMap::<_, Vec<_>>::new();
+    for input in &b.cleanup_inputs {
+        shared_cleanup.entry(input.effect.at).or_default().push(CleanupObservation {
+            place: input.place.clone(), row: input.row, leg: input.leg.clone(),
+            named: cells_of(&input.state), synthetic: input.state.synthetic.clone(),
+        });
+    }
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
     let synthetic_points = b.segment_points.iter().filter(|(_, state)| !state.synthetic.is_empty())
         .map(|(&point, state)| (point, state.synthetic.clone())).collect();
@@ -1788,7 +1828,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }).collect();
     BodyTable { borrowed_result: b.borrowed_result,
         iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
-        row_plan_points, row_plan_samples: b.row_plan_samples.clone(), scope_inputs, synthetic_scope_inputs,
+        row_plan_points, row_plan_samples: b.row_plan_samples.clone(), shared_cleanup, scope_inputs, synthetic_scope_inputs,
         row_plan_exits: b.row_plan_exits.clone(),
         #[cfg(test)]
         synthetic_cleanup,
@@ -1839,7 +1879,7 @@ mod tests {
     }
 
     fn row(line: usize, cols: &[(&str, &'static str)], lent: &[(&str, usize, &'static str)], facts: Vec<(Option<usize>, Fact)>) -> Row {
-        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
+        let facts = facts.into_iter().map(|(arm, fact)| Ev { location: rustc_middle::mir::Location::START, display_location: rustc_middle::mir::Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::super::Occurrence::at(rustc_middle::mir::Location::START), end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: 1, arm, fact, order: (0, 0, 0) }).collect();
         Row { line, after: state(cols, lent), facts, ..Default::default() }
     }
 
@@ -1862,9 +1902,9 @@ mod tests {
             row_plan_exits: Default::default(),
             row_plan_samples: Default::default(),
             synthetic_cleanup: Default::default(),
+            cleanup_inputs: Default::default(),
             window_only_points: Default::default(),
             projected_columns: Default::default(),
-            moved_call_field_ends: Default::default(),
             residual_drops: Vec::new(),
             skipped_residuals: BTreeSet::new(),
             short_call_borrows: Default::default(),

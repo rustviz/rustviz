@@ -277,14 +277,13 @@ pub struct BodyFacts {
     /// place and the compiler edge that enters its common cleanup.
     #[serde(skip)]
     pub(crate) synthetic_cleanup: SyntheticCleanup,
+    /// Checked input states to shared cleanup, one per incoming edge.
+    #[serde(skip)]
+    pub(crate) cleanup_inputs: Vec<CleanupInput>,
     /// Compiler places behind projected columns, keyed by their
     /// parent local and display column.
     #[serde(skip)]
     pub(crate) projected_columns: BTreeMap<(Local, String), BTreeSet<TransientPlace>>,
-    /// Reference fields moved into a call with their aggregate. Each normal
-    /// release and field identifies the loan and its reaching store.
-    #[serde(skip)]
-    pub(crate) moved_call_field_ends: BTreeMap<Occurrence, BTreeMap<TransientPlace, BTreeSet<(usize, Occurrence)>>>,
     /// Named holders still carrying each loan when their destructor runs.
     #[serde(skip)]
     pub drop_holders: BTreeMap<usize, BTreeSet<String>>,
@@ -990,6 +989,18 @@ pub(crate) enum SegmentPoint {
 
 pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, TempRemainder>>;
 
+#[derive(Clone)]
+pub(crate) struct CleanupInput {
+    pub place: TransientPlace,
+    pub effect: Occurrence,
+    pub incoming: SegmentPoint,
+    /// Display leg at the common target of these inputs.
+    pub leg: Vec<super::SourceArm>,
+    pub row: usize,
+    pub runs: bool,
+    pub state: State,
+}
+
 /// The borrow-checker's state of a compiler place with a synthetic column.
 /// Drop remainders are kept separately because only executable paths drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1545,10 +1556,7 @@ pub(crate) struct ScopeArray {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ScopeEnd {
-    /// A single executable MIR occurrence on the ordinary continuation.
-    pub normal_occurrence: Option<Location>,
-    /// The input specific to a single executable early exit.
-    pub exit_input: Option<SegmentPoint>,
+    pub inputs: BTreeSet<ScopeInput>,
     pub definitely_initialized: bool,
     /// This edge is an alternative to the normal return of a call.
     pub optional_unwind: bool,
@@ -1577,10 +1585,17 @@ pub(crate) struct ScopeEnd {
     pub unassigned: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ScopeInput {
+    Normal { effect: Occurrence, incoming: Option<SegmentPoint> },
+    Exit(SegmentPoint),
+    Unlocated,
+}
+
 impl ScopeEnd {
     #[cfg(test)]
     pub(crate) fn is_exact_initialized_normal(&self) -> bool {
-        self.has_initialized_input() && self.normal_occurrence.is_some()
+        self.has_initialized_input() && self.normal_effect().is_some()
     }
 
     fn has_initialized_input(&self) -> bool {
@@ -1597,17 +1612,27 @@ impl ScopeEnd {
     /// The selected occurrence can have a partial, moved or uninitialized
     /// input. The row planner draws that state up to the cleanup mark.
     pub(crate) fn input(&self) -> Option<SegmentPoint> {
-        self.normal_occurrence.map(SegmentPoint::Before).or(self.exit_input)
+        match self.single_input()? {
+            ScopeInput::Normal { effect, .. } => Some(SegmentPoint::Before(effect.at)),
+            ScopeInput::Exit(point) => Some(point),
+            ScopeInput::Unlocated => None,
+        }
+    }
+
+    pub(crate) fn single_input(&self) -> Option<ScopeInput> {
+        self.inputs.first().copied().filter(|_| self.inputs.len() == 1)
+    }
+
+    pub(crate) fn normal_effect(&self) -> Option<Occurrence> {
+        let ScopeInput::Normal { effect, .. } = self.single_input()? else { return None };
+        Some(effect)
     }
 
     /// A collapsed column can summarize several incoming edges of one
     /// destructor. Keep only the properties shared by those occurrences.
     pub(crate) fn across(ends: &[&Self]) -> Option<Self> {
         let mut end = (*ends.iter().min_by_key(|e| (e.span, e.boundary, e.row))?).clone();
-        if ends.len() != 1 {
-            end.normal_occurrence = None;
-            end.exit_input = None;
-        }
+        end.inputs.extend(ends.iter().flat_map(|end| end.inputs.iter().copied()));
         end.definitely_initialized = ends.iter().all(|e| e.definitely_initialized);
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
@@ -1676,7 +1701,7 @@ impl ScopeEnds {
     pub(super) fn normal_inputs(&self) -> impl Iterator<Item = (Local, &str, usize, SegmentPoint)> + '_ {
         self.places.iter().flat_map(|(&local, paths)| paths.iter().flat_map(move |(name, ends)| {
             ends.iter().filter_map(move |end| Some((local, name.as_str(), end.row,
-                SegmentPoint::Before(end.normal_occurrence?))))
+                SegmentPoint::Before(end.normal_effect()?.at))))
         }))
     }
 
@@ -1830,6 +1855,19 @@ pub struct HolderStep {
     pub assigned_at: Option<(usize, usize)>,
 }
 
+/// An actual value read along the path to a holder or loan end. If the
+/// read uses an argument's incoming value, it has no defining store.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HolderEndProof {
+    pub slot: EndPlace,
+    #[serde(serialize_with = "location")]
+    pub input: Location,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<Occurrence>,
+    /// An inserted reborrow can retain the issuing loan through a new slot.
+    pub retains: bool,
+}
+
 /// A fact with its position on the row.
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct Ev {
@@ -1851,6 +1889,8 @@ pub struct Ev {
     pub display_location: rustc_middle::mir::Location,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub end_places: Vec<EndPlace>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holder_proofs: Vec<HolderEndProof>,
     /// Ending reference values traced to the issuing borrow without crossing
     /// an opaque call or an ambiguous reaching definition.
     #[serde(skip)]
@@ -1926,7 +1966,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
-            end_places: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
+            end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },
         };

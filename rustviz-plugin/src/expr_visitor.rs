@@ -9687,7 +9687,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
                 summary.span = *facts.scope_ends.boundaries.get(&local)?;
                 summary.boundary = self.tcx.sess.source_map().lookup_char_pos(summary.span.source_callsite().hi()).line;
                 summary.site = None;
-                summary.normal_occurrence = None;
+                summary.inputs.clear();
                 summary.effect = crate::facts::ScopeDrop::ExitStorage;
                 Some(summary)
             })
@@ -9706,7 +9706,7 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
             self.row_layout.unreachable_scope_ends.insert(id, true);
         } else if let Some(mut end) = end {
             if self.dead_ends.contains_key(&layout_end) {
-                end.normal_occurrence = None;
+                end.inputs.retain(|input| matches!(input, crate::facts::ScopeInput::Exit(_)));
             } else {
                 line = end.boundary;
             }

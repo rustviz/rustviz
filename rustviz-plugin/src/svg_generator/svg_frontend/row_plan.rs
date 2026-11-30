@@ -430,36 +430,42 @@ fn plan_leg<'a>(
                 reference_end_marks.insert(boundary_y(anchor));
             }
             if matches!(event, Event::RefGoOutOfScope { .. }) {
-                if let Some(to) = layout.scope_ends.get(&id).and_then(|end| end.normal_occurrence) {
-                    if let Some(previous) = to.statement_index.checked_sub(1) {
-                        let from = Location { statement_index: previous, ..to };
-                        reference_scope_marks.push((anchor, SegmentPoint::Edge { from, to }, from));
-                    }
+                if let Some(crate::facts::ScopeInput::Normal { incoming: Some(point @ SegmentPoint::Edge { from, .. }), .. }) =
+                    layout.scope_ends.get(&id).and_then(|end| end.single_input())
+                {
+                    reference_scope_marks.push((anchor, point, from));
                 }
             }
             if matches!(event, Event::OwnerGoOutOfScope { .. }) {
-                if let Some(cell) = layout.scope_ends.get(&id).filter(|end| end.exit_input.is_some())
+                if let Some(cell) = layout.scope_ends.get(&id).filter(|end| matches!(end.single_input(), Some(crate::facts::ScopeInput::Exit(_))))
                     .and_then(|end| end.display_input())
                     .and_then(at).filter(|cell| cell.init().has_value())
                 {
                     scope_marks.push(Endpoint::new(Boundary { kind: StorageDead, ..anchor }, Some(cell), None));
                 }
             }
+            if let Some((from, to, cell)) = (|| {
+                let at_scope = layout.scope_ends.get(&id)?.normal_effect()?.at;
+                let to = rv_attrs::line_of(anchor.row, &vd.row_lines)?;
+                let (from, agreed) = table.row_plan_shared_cleanup(function?, place, leg, at_scope)?;
+                let cell = DrawCell(agreed);
+                let input = at(SegmentPoint::Before(at_scope))?;
+                (from < to && cell.same_access(&input) && cell.init().has_value())
+                    .then_some((from, to, cell))
+            })() {
+                edges.entry((from, to)).or_insert(cell);
+            }
             let reference_end = layout.direct_reference_ends.get(&id).filter(|end|
                 matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. })
                     && place.accepts(end.slot.local)
-                    && end.definition.at != end.end.at)
+                    && end.definitions.iter().all(|definition| definition.at != end.end.at))
                 .and_then(|end| Some(SegmentPoint::Edge { from: end.end.at, to: end.end.successor? }));
-            let receipt = layout.direct_receipts.get(&id).copied();
-            let point = reference_end.or_else(|| layout.segment_points.get(&id).copied())
-                .or_else(|| layout.direct_moves.get(&id).map(|(_, point)| *point))
-                .or(receipt)
-                .or_else(|| layout.scope_ends.get(&id)?.normal_occurrence.map(SegmentPoint::After));
-            if let Some(point) = point {
+            let point = reference_end.map(|point| (point, false)).or_else(|| layout.mark_points.get(&id).copied());
+            if let Some((point, receipt)) = point {
                 if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
                     return_points.insert(point);
                 }
-                if receipt == Some(point) && matches!(event, Event::Acquire { .. } | Event::Copy { .. }
+                if receipt && matches!(event, Event::Acquire { .. } | Event::Copy { .. }
                     | Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                 {
                     receipt_points.insert(point);

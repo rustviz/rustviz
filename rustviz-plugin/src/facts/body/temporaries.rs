@@ -75,8 +75,8 @@ pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 't
 /// Locate the nearest merge feeding this drop through a suffix that cannot
 /// change the dropped place or issue a loan. Cross earlier destructors of
 /// other locals on their normal edges only.
-fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Location,
-    executes: &BTreeSet<BasicBlock>,
+pub(super) fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Location,
+    reaches: impl Fn(BasicBlock, BasicBlock) -> bool,
 ) -> Vec<(Location, Location)> {
     let mut at = drop;
     let mut seen = BTreeSet::new();
@@ -97,7 +97,7 @@ fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Location,
             break;
         }
         let mut incoming = body.basic_blocks.predecessors()[at.block].iter().copied()
-            .filter(|p| executes.contains(p) && real_successor_blocks(body, *p).contains(&at.block));
+            .filter(|p| reaches(*p, at.block));
         let Some(first) = incoming.next() else { break };
         if let Some(second) = incoming.next() {
             return [first, second].into_iter().chain(incoming)
@@ -121,7 +121,8 @@ pub(super) fn shared_cleanup<'a, 'tcx>(tcx: TyCtxt<'tcx>, rt: &mut Flow<'_, '_, 
 ) -> Vec<(TransientPlace, BTreeMap<SegmentPoint, TempRemainder>)> {
     let mut inputs = BTreeMap::<_, Vec<_>>::new();
     for &drop in drops {
-        let edges = shared_cleanup_edges(rt.body, dropped, drop, executes);
+        let edges = shared_cleanup_edges(rt.body, dropped, drop,
+            |from, to| executes.contains(&from) && real_successor_blocks(rt.body, from).contains(&to));
         if edges.is_empty() { return Vec::new(); }
         for (from, to) in edges {
             let point = SegmentPoint::Edge { from: original(from), to: original(to) };
