@@ -471,7 +471,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   // on another expansion or in another body has its own effects.
   pub pattern_loans: BTreeMap<u64, &'a crate::facts::LoanInfo>,
   pub body_facts: Option<&'a crate::facts::BodyFacts>,
-  effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
+  pub(crate) effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
   pub bwf: &'a BodyWithBorrowckFacts<'tcx>,
 
   // Data structure used to represent active loans
@@ -877,6 +877,8 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// `note_sharers_across_calls` didn't see r share b before the write:
   /// a read of b in between said b was no longer borrowed (#1492).
   pub repointed_loans: Vec<(String, Vec<String>, usize, usize)>,
+  pub(crate) repoint_releases: BTreeSet<usize>,
+  pub(crate) projected_drop_releases: BTreeMap<(usize, crate::facts::Occurrence), crate::event_order::DroppedFieldLoan>,
   /// Separates ends emitted during the HIR walk from the subsequent P2-1b slots.
   pub first_synthesized_end: usize,
   pub(crate) reference_effects: crate::facts::repoints::ReferenceEffects<'a, 'tcx>,
@@ -1345,6 +1347,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       retired_sharers: Vec::new(),
       arm_value_binds: HashSet::new(),
       repointed_loans: Vec::new(),
+      repoint_releases: BTreeSet::new(),
+      projected_drop_releases: BTreeMap::new(),
       first_synthesized_end: 0,
       reference_effects: crate::facts::repoints::ReferenceEffects::new(tcx, mir_body, body_facts),
       drawn_references: Default::default(),
@@ -8349,55 +8353,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         if now.contains(&l) {
           continue;
         }
+        if self.plan_projected_drop_releases(lhs.span, &holder, &l) { continue; }
         let id = *self.unique_id;
-        if let Some(loan) = self.overwritten_drop_loan(lhs, &holder, &l, is_mut) {
-          self.end_loans.insert(id, vec![loan]);
-        }
         self.add_ev(end, if is_mut { Evt::MDie } else { Evt::SDie }, l, holder.clone(), false);
         self.field_overwrite_ends.extend(id..*self.unique_id);
       }
     }
-  }
-
-  /// Identify the old loan by the assignment's destructor. On the
-  /// other path the same slot moved into drop before the assignment.
-  fn overwritten_drop_loan(&self, lhs: &Expr<'_>, holder: &ResourceTy, lender: &ResourceTy, is_mut: bool) -> Option<usize> {
-    use crate::facts::{DropRoute, Fact};
-    let (ResourceTy::Value(field), ResourceTy::Value(lender)) = (holder, lender) else { return None };
-    let facts = self.body_facts?;
-    let mut drops = self.effects.get(&lhs.span.with_parent(None))?.iter().filter_map(|&(_, ev)| {
-      if !matches!(ev.fact, Fact::Drop { at_reassign: true, .. }) { return None; }
-      let local = ev.place_local?;
-      let ids = facts.reassign_drop_loans.get(&ev.location)?;
-      self.raps.place(local, field.name()).filter(|r| r.rap == *field)?;
-      Some((ev.location, local, ids))
-    });
-    let (drop, local, ids) = drops.next()?;
-    if drops.any(|(other, ..)| other != drop) { return None; }
-    let is_field = |p: &crate::facts::EndPlace| p.local == local.index() && p.name == *field.name();
-    let mut loans = facts.loans.iter().filter(|l| ids.contains(&l.loan)
-      && l.lender == *lender.name()
-      && l.lender_local.is_some_and(|local| self.raps.place(local, lender.name()).is_some_and(|r| r.rap == *lender))
-      && l.kind == if is_mut { "mut" } else { "shared" }
-      && facts.rows.iter().flat_map(|row| &row.facts).any(|ev| ev.location == drop
-          && matches!(ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan)
-          && ev.end_places.iter().any(is_field)));
-    let loan = loans.next()?.loan;
-    if loans.next().is_some() { return None; }
-    let mut overwrite = false;
-    let mut explicit = false;
-    for ev in facts.rows.iter().flat_map(|row| &row.facts) {
-      if !matches!(ev.fact, Fact::BorrowEnd { loan: id, .. } if id == loan) { continue; }
-      if ev.drop_route == DropRoute::Unwind { return None; }
-      if ev.location == drop && ev.end_places.iter().any(is_field) {
-        overwrite = true;
-      } else if facts.explicit_drop_ends.get(&(ev.location, loan)).is_some_and(|fields| fields.iter().any(is_field)) {
-        explicit = true;
-      } else {
-        return None;
-      }
-    }
-    (overwrite && explicit).then_some(loan)
   }
 
   /// After `let h = init;` was drawn: a holder whose initializer

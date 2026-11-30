@@ -96,3 +96,11 @@ fn shared_restriction_without_a_runtime_referent(choose: bool) {
         held.push('!');
     }
 }
+
+fn ordinary_store_after_join(value: String, flag: bool, n: u32) -> u32 {
+    if flag {
+        drop(value);
+    }
+    let result = n.wrapping_add(1);
+    result
+}

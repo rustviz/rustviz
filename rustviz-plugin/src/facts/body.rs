@@ -25,7 +25,7 @@ use rustc_mir_dataflow::impls::{
     MaybeUninitializedPlaces,
 };
 use rustc_mir_dataflow::move_paths::{LookupResult, MoveData, MovePathIndex};
-use rustc_mir_dataflow::{Analysis, ResultsCursor};
+use rustc_mir_dataflow::{Analysis, JoinSemiLattice, ResultsCursor};
 use rustc_span::Span;
 use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1872,6 +1872,95 @@ struct Flow<'a, 'mir, 'tcx> {
     ever: ResultsCursor<'mir, 'tcx, EverInitializedPlaces<'a, 'tcx>>,
 }
 
+#[derive(Clone, Copy)]
+struct LegInput<'a> {
+    from: Location,
+    blocks: &'a [BasicBlock],
+}
+
+impl LegInput<'_> {
+    fn reaches(self, at: Location) -> bool {
+        self.blocks.last() == Some(&at.block)
+    }
+
+    fn exists_in(self, body: &Body<'_>) -> bool {
+        let predecessors = std::iter::once(self.from.block).chain(self.blocks.iter().copied());
+        predecessors.zip(self.blocks).all(|(pred, &to)| body.basic_blocks.predecessors()[to].contains(&pred))
+    }
+
+    fn state<'tcx, A: Analysis<'tcx>>(
+        self, cursor: &mut ResultsCursor<'_, 'tcx, A>, at: Location, after: bool,
+    ) -> A::Domain {
+        let body = cursor.body();
+        debug_assert!(self.reaches(at));
+        cursor.seek_after_primary_effect(self.from);
+        let analysis = cursor.analysis();
+        let mut state = cursor.get().clone();
+        let predecessors = std::iter::once(self.from.block).chain(self.blocks.iter().copied());
+        for (pred, &block) in predecessors.zip(self.blocks) {
+            Self::apply_edge(analysis, body, &mut state, pred, block);
+            let last = block == at.block;
+            Self::apply_block(analysis, body, &mut state,
+                if last { at } else { body.terminator_loc(block) }, !last || after);
+        }
+        state
+    }
+
+    fn apply_edge<'tcx, A: Analysis<'tcx>>(
+        analysis: &A, body: &Body<'tcx>, state: &mut A::Domain, from: BasicBlock, to: BasicBlock,
+    ) {
+        match body[from].terminator().edges() {
+            rustc_middle::mir::TerminatorEdges::AssignOnReturn { return_, place, .. } if return_.contains(&to) => {
+                analysis.apply_call_return_effect(state, from, place);
+            }
+            rustc_middle::mir::TerminatorEdges::SwitchInt { targets, discr } => {
+                use rustc_middle::mir::SwitchTargetValue;
+                if let Some(mut data) = analysis.get_switch_int_data(from, discr) {
+                    let values = targets.iter().filter_map(|(value, target)|
+                        (target == to).then_some(SwitchTargetValue::Normal(value)))
+                        .chain((targets.otherwise() == to).then_some(SwitchTargetValue::Otherwise));
+                    let mut joined = analysis.bottom_value(body);
+                    for value in values {
+                        let mut edge = state.clone();
+                        analysis.apply_switch_int_edge_effect(&mut data, &mut edge, value, targets);
+                        joined.join(&edge);
+                    }
+                    *state = joined;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn apply_block<'tcx, A: Analysis<'tcx>>(
+        analysis: &A, body: &Body<'tcx>, state: &mut A::Domain, at: Location, after: bool,
+    ) {
+        let block = &body[at.block];
+        for (index, statement) in block.statements.iter().take(at.statement_index + usize::from(after)).enumerate() {
+            let location = Location { statement_index: index, ..at };
+            analysis.apply_early_statement_effect(state, statement, location);
+            analysis.apply_primary_statement_effect(state, statement, location);
+        }
+        if at.statement_index == block.statements.len() {
+            let term = block.terminator();
+            analysis.apply_early_terminator_effect(state, term, at);
+            if after { analysis.apply_primary_terminator_effect(state, term, at); }
+        } else if !after {
+            analysis.apply_early_statement_effect(state, &block.statements[at.statement_index], at);
+        }
+    }
+}
+
+fn point_state<'a, 'tcx, A: Analysis<'tcx>>(
+    cursor: &'a mut ResultsCursor<'_, 'tcx, A>, at: Location, after: bool, incoming: Option<LegInput<'_>>,
+) -> std::borrow::Cow<'a, A::Domain> {
+    if let Some(edge) = incoming.filter(|edge| edge.reaches(at)) {
+        return std::borrow::Cow::Owned(edge.state(cursor, at, after));
+    }
+    if after { cursor.seek_after_primary_effect(at); } else { cursor.seek_before_primary_effect(at); }
+    std::borrow::Cow::Borrowed(cursor.get())
+}
+
 /// Raw init state of one move path over a set of locations.
 struct InitState {
     may_init: bool,
@@ -1999,6 +2088,29 @@ fn may_after(
     after: bool,
 ) -> BTreeSet<MovePathIndex> {
     let mut set = entry.get(&loc.block).cloned().unwrap_or_default();
+    for statement_index in 0..loc.statement_index + usize::from(after) {
+        transfer(&mut set, Location { statement_index, ..loc });
+    }
+    set
+}
+
+fn may_after_on_leg(
+    body: &Body<'_>,
+    entry: &BTreeMap<BasicBlock, BTreeSet<MovePathIndex>>,
+    transfer: &dyn Fn(&mut BTreeSet<MovePathIndex>, Location),
+    loc: Location,
+    after: bool,
+    incoming: Option<LegInput<'_>>,
+) -> BTreeSet<MovePathIndex> {
+    let Some(edge) = incoming.filter(|edge| edge.reaches(loc)) else {
+        return may_after(entry, transfer, loc, after);
+    };
+    let mut set = may_after(entry, transfer, edge.from, true);
+    for &block in &edge.blocks[..edge.blocks.len() - 1] {
+        for statement_index in 0..=body.terminator_loc(block).statement_index {
+            transfer(&mut set, Location { block, statement_index });
+        }
+    }
     for i in 0..loc.statement_index + usize::from(after) {
         transfer(&mut set, Location { block: loc.block, statement_index: i });
     }
@@ -2101,6 +2213,10 @@ fn ancestors(md: &MoveData<'_>, mpi: MovePathIndex) -> Vec<MovePathIndex> {
 
 impl Flow<'_, '_, '_> {
     fn state(&mut self, locs: &[Location], after: bool, mpi: MovePathIndex) -> InitState {
+        self.state_on_leg(locs, after, mpi, None)
+    }
+
+    fn state_on_leg(&mut self, locs: &[Location], after: bool, mpi: MovePathIndex, incoming: Option<LegInput<'_>>) -> InitState {
         let anc = ancestors(self.md, mpi);
         let desc = descendants(self.md, mpi);
         let mut s = InitState {
@@ -2116,15 +2232,9 @@ impl Flow<'_, '_, '_> {
         let mut sub_init: BTreeSet<MovePathIndex> = BTreeSet::new();
         let mut sub_uninit: BTreeSet<MovePathIndex> = BTreeSet::new();
         for &l in locs {
-            if after {
-                self.init.seek_after_primary_effect(l);
-                self.uninit.seek_after_primary_effect(l);
-                self.ever.seek_after_primary_effect(l);
-            } else {
-                self.init.seek_before_primary_effect(l);
-                self.uninit.seek_before_primary_effect(l);
-                self.ever.seek_before_primary_effect(l);
-            }
+            let init = point_state(&mut self.init, l, after, incoming);
+            let uninit = point_state(&mut self.uninit, l, after, incoming);
+            let ever = point_state(&mut self.ever, l, after, incoming);
             // A call's destination is initialized on its return edge, which
             // "after the call" in the cursor doesn't include.
             let returned: Option<MovePathIndex> = match &self.body.basic_blocks[l.block].terminator().kind {
@@ -2140,22 +2250,22 @@ impl Flow<'_, '_, '_> {
             if set_by_call(mpi) {
                 s.may_init = true;
             } else {
-                s.may_init |= self.init.get().contains(mpi);
-                s.may_uninit |= self.uninit.get().contains(mpi);
+                s.may_init |= init.contains(mpi);
+                s.may_uninit |= uninit.contains(mpi);
             }
             for d in desc.iter().skip(1) {
                 if set_by_call(*d) {
                     sub_init.insert(*d);
                     continue;
                 }
-                if self.uninit.get().contains(*d) {
+                if uninit.contains(*d) {
                     sub_uninit.insert(*d);
                 }
-                if self.init.get().contains(*d) {
+                if init.contains(*d) {
                     sub_init.insert(*d);
                 }
             }
-            for i in self.ever.get().iter() {
+            for i in ever.iter() {
                 let p = self.md.inits[i].path;
                 if anc.contains(&p) || desc.contains(&p) {
                     s.ever_init = true;
@@ -6888,7 +6998,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             (!places.is_empty()).then_some((id, places))
         }).collect();
     let mut state_at = |exits: &[Location], after: bool, imaginary: bool, runtime: Option<&[Location]>,
-                        adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
+                        adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>,
+                        incoming: Option<LegInput<'_>>| -> State {
         let edge_to = match point {
             Some(SegmentPoint::Edge { to, .. }) => Some(to),
             _ => None,
@@ -6897,8 +7008,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut active = BTreeMap::new();
         let mut declared = |local| *active.entry(local).or_insert_with(|| {
             exits.iter().any(|e| {
-                if after { storage.seek_after_primary_effect(*e); } else { storage.seek_before_primary_effect(*e); }
-                storage.get().contains(local)
+                point_state(&mut storage, *e, after, incoming).contains(local)
             })
         });
         let mut column_locals = BTreeMap::new();
@@ -6927,20 +7037,23 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             default_runtime = exits.iter().copied().flat_map(runtime_locations).collect::<Vec<_>>();
             &default_runtime
         };
+        let runtime_incoming = incoming.filter(|edge| {
+            rt_exits.iter().all(|&at| edge.reaches(at)) && edge.exists_in(&rt_body)
+        });
         let moved_here = |mpi, include_parts| {
             let paths = if include_parts { descendants(&move_data, mpi) } else { vec![mpi] };
             exits.iter().any(|e| {
-                let set = may_after(&moved_entry, &|st, l| moved_transfer(&move_data, body, st, l), *e, after);
+                let set = may_after_on_leg(body, &moved_entry, &|st, l| moved_transfer(&move_data, body, st, l), *e, after, incoming);
                 paths.iter().any(|m| set.contains(m))
             })
         };
         for (mpi, place, name) in &columns {
-            let s = flow.state(exits, after, *mpi);
+            let s = flow.state_on_leg(exits, after, *mpi, incoming);
             let rt_mpi = match rt_md.rev_lookup.find(place.as_ref()) {
                 LookupResult::Exact(rm) if !rt_exits.is_empty() => Some(rm),
                 _ => None,
             };
-            let rt_here = rt_mpi.map(|rm| rt.state(rt_exits, after, rm));
+            let rt_here = rt_mpi.map(|rm| rt.state_on_leg(rt_exits, after, rm, runtime_incoming));
             // Moved out (or, for `unassigned`, never given a value) on some
             // path that runs, by the runtime CFG's own move / assignment
             // dataflows.
@@ -6949,9 +7062,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let desc = descendants(&rt_md, rm);
                     rt_exits.iter().any(|e| {
                         let set = if unassigned {
-                            may_after(entry, &|st, l| unassigned_transfer(&rt_md, &rt_body, st, l), *e, after)
+                            may_after_on_leg(&rt_body, entry, &|st, l| unassigned_transfer(&rt_md, &rt_body, st, l), *e, after, runtime_incoming)
                         } else {
-                            may_after(entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), *e, after)
+                            may_after_on_leg(&rt_body, entry, &|st, l| moved_transfer(&rt_md, &rt_body, st, l), *e, after, runtime_incoming)
                         };
                         if unassigned { set.contains(&rm) } else { desc.iter().any(|m| set.contains(m)) }
                     })
@@ -6969,7 +7082,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // the `if`): maybe (moved).
             let never_assigned_somewhere = || {
                 exits.iter().any(|e| {
-                    may_after(&unassigned_entry, &|st, l| unassigned_transfer(&move_data, body, st, l), *e, after).contains(mpi)
+                    may_after_on_leg(body, &unassigned_entry, &|st, l| unassigned_transfer(&move_data, body, st, l), *e, after, incoming).contains(mpi)
                 })
             };
             let w = match s.word() {
@@ -6985,7 +7098,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // A variable not assigned yet (and its fields): no column yet.
             let mut root_unassigned = || {
                 columns.iter().any(|(m, rp, _)| {
-                    rp.local == place.local && rp.projection.len() < place.projection.len() && flow.state(exits, after, *m).word() == "unassigned"
+                    rp.local == place.local && rp.projection.len() < place.projection.len() && flow.state_on_leg(exits, after, *m, incoming).word() == "unassigned"
                 })
             };
             // A variable is a column from its declaration (`let r;`: storage
@@ -7010,7 +7123,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             st.state.insert(name.clone(), w);
             if w == "moved" && place.ty(body, tcx).ty.is_ref() {
                 if let Some(parent) = ancestors(&move_data, *mpi).into_iter().skip(1)
-                    .find(|&parent| flow.state(exits, after, parent).word() == "moved")
+                    .find(|&parent| flow.state_on_leg(exits, after, parent, incoming).word() == "moved")
                     .and_then(column_name)
                 {
                     st.reference_moved_with.insert(name.clone(), parent);
@@ -7078,7 +7191,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // parts are gone is what runs.
                 let mut surely_gone = |m: MovePathIndex| match rt_md.rev_lookup.find(move_data.move_paths[m].place.as_ref()) {
                     LookupResult::Exact(rm) if !rt_exits.is_empty() => {
-                        let r = rt.state(rt_exits, after, rm);
+                        let r = rt.state_on_leg(rt_exits, after, rm, runtime_incoming);
                         r.may_uninit && !r.may_init
                     }
                     _ => false,
@@ -7295,7 +7408,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let mut carrying = iterator_paths.iter().filter(|&&(local, path)| {
                     let holds_at = |&(at, after): &(Location, bool)| {
                         let point = if after { t.mid_index(at) } else { t.start_index(at) };
-                        held_by(local, point).contains(&l.loan) && flow.state(&[at], after, path).word() == "own"
+                        held_by(local, point).contains(&l.loan) && flow.state_on_leg(&[at], after, path, incoming).word() == "own"
                     };
                     // An exit from the loop can end a shared loan on one
                     // edge while the iterator keeps it on the continuing edge.
@@ -7791,7 +7904,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // A guard or a short circuit can lower to more than one test. Only
         // use a test every other test of this conditional passes through.
         let first = tests.iter().copied().find(|&test| tests.iter().all(|&other| ldom(test, other)))?;
-        Some((branch, state_at(&[first], false, false, None, None, None)))
+        Some((branch, state_at(&[first], false, false, None, None, None, None)))
     }).collect();
     let mut arm_boundaries = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, ArmBoundaries>>::default();
     let mut legs = super::legs::LegMap::default();
@@ -7867,11 +7980,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     Location { block: entry.block, statement_index }
                 }).collect();
                 boundaries.entry_row = first_effects.iter().map(|&at| cx.row_of(at)).min();
-                boundaries.entry = Some(state_at(&entries, false, false, None, None, None));
+                boundaries.entry = Some(state_at(&entries, false, false, None, None, None, None));
                 if let Some(row) = boundaries.entry_row.filter(|&row| first_effects.iter().all(|&at|
                     cx.rows.row.get(&at) == Some(&row) && executes_at(at.block)))
                 {
-                    boundaries.row_entry = Some((row, state_at(&first_effects, false, false, None, None, None)));
+                    boundaries.row_entry = Some((row, state_at(&first_effects, false, false, None, None, None, None)));
                 }
             } else {
                 // A bypass can enter a block shared with the body that
@@ -7884,7 +7997,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if let Some(edge) = edges.next().filter(|_| edges.next().is_none()) {
                     let to = edge.successor.start_location();
                     let point = SegmentPoint::Edge { from: edge.switch, to };
-                    boundaries.entry = Some(state_at(&[edge.switch], true, false, None, None, Some(point)));
+                    boundaries.entry = Some(state_at(&[edge.switch], true, false, None, None, Some(point), None));
                 }
             }
         }
@@ -7974,7 +8087,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         let entry: Vec<_> = entry.into_iter().collect();
-        let mut entry_state = state_at(&entry, false, true, None, None, None);
+        let mut entry_state = state_at(&entry, false, true, None, None, None, None);
         // Storage can be live during a let initializer even though the
         // binding's lexical scope starts after it.
         let scopes: Vec<_> = entry.iter().flat_map(|&loc| {
@@ -8071,13 +8184,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let after = cx.rows.exits.range(cx.r.line_lo(arm)..=cx.r.line_hi(arm)).filter_map(|(&row, exits)| {
             let exits: Vec<_> = exits.iter().copied()
                 .filter(|loc| arm_locations.contains(loc) && contains(arm, *loc)).collect();
-            (!exits.is_empty()).then(|| (row, state_at(&exits, true, true, None, None, None)))
+            (!exits.is_empty()).then(|| (row, state_at(&exits, true, true, None, None, None, None)))
         }).collect();
         imaginary_edges.push(ImaginaryEdge {
             id: ImaginaryEdgeId(arm),
             entry: entry_state,
             after,
-            join: if rejoin.is_empty() { State::default() } else { state_at(&rejoin.into_iter().collect::<Vec<_>>(), false, false, None, None, None) },
+            join: if rejoin.is_empty() { State::default() } else { state_at(&rejoin.into_iter().collect::<Vec<_>>(), false, false, None, None, None, None) },
             changes,
             scrutinee_moves,
             initializer_bindings,
@@ -8227,11 +8340,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for line in lines.into_iter().filter(|l| *l >= first_line && *l <= last_line) {
         let mut row = Row { line, partial_drops: scope_partials.remove(&line).unwrap_or_default(), ..Default::default() };
         if let Some(exits) = cx.rows.exits.get(&line) {
-            row.after = state_at(exits, true, false, None, None, None);
+            row.after = state_at(exits, true, false, None, None, None, None);
             row.arm_paths = arm_paths(exits);
             row.leg_exits = leg_groups(exits, &row.arm_paths).into_iter()
                 .filter(|(path, _)| path.is_empty() && row.arm_paths.iter().any(|other| !other.is_empty()))
-                .map(|(path, points)| (path, state_at(&points, true, false, None, None, None))).collect();
+                .map(|(path, points)| (path, state_at(&points, true, false, None, None, None, None))).collect();
             if let [exit] = exits.as_slice() {
                 if let [next] = cx.r.real_succs(*exit).as_slice() {
                     let next_line = cx.row_of(*next);
@@ -8256,16 +8369,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         row.runtime_entry = entries.get(&line).map(|locs| locs.iter().any(|l| executes_at(l.block)));
         if let Some(points) = completed.get(&line) {
-            row.after = state_at(points, true, false, None, None, None);
+            row.after = state_at(points, true, false, None, None, None, None);
             row.completed_let = true;
         }
         if let Some(locs) = entries.get(&line) {
             let locs: Vec<_> = locs.iter().copied().collect();
-            row.before = Some(state_at(&locs, false, false, None, None, None));
+            row.before = Some(state_at(&locs, false, false, None, None, None, None));
             row.before_arm_paths = arm_paths(&locs);
             row.leg_entries = leg_groups(&locs, &row.before_arm_paths).into_iter()
                 .filter(|(path, _)| path.is_empty() && row.before_arm_paths.iter().any(|other| !other.is_empty()))
-                .map(|(path, points)| (path, state_at(&points, false, false, None, None, None))).collect();
+                .map(|(path, points)| (path, state_at(&points, false, false, None, None, None, None))).collect();
         }
         for (positions, sides, after) in [
             (&mut arm_row_entries, &mut row.leg_entries, false),
@@ -8274,7 +8387,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let positions: Vec<_> = positions.remove(&line).into_iter().flatten().collect();
             let position_paths: Vec<_> = positions.iter().map(|pos| paths[pos].clone()).collect();
             sides.extend(leg_groups(&positions, &position_paths).into_iter().map(|(path, points)| {
-                (path, state_at(&points, after, false, None, None, None))
+                (path, state_at(&points, after, false, None, None, None, None))
             }));
         }
         if let Some(edges) = forward_edges.remove(&line) {
@@ -8284,7 +8397,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let mut paths = arm_paths(&[from, to]).into_iter();
                 let (source, target) = (paths.next().unwrap(), paths.next().unwrap());
                 let point = SegmentPoint::Edge { from, to };
-                let state = state_at(&[from], true, false, None, None, Some(point));
+                let state = state_at(&[from], true, false, None, None, Some(point), None);
                 row.arm_continuations.entry(next).or_default().push(RowContinuation { from: source, to: target, state });
             }
         }
@@ -8296,7 +8409,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 {
                     continue;
                 }
-                let scoped = state_at(&points, false, false, None, None, None);
+                let scoped = state_at(&points, false, false, None, None, None, None);
                 if scoped.locals.get(&column) == Some(&Some(local)) {
                     row.before_scope_end.insert(column, scoped);
                 }
@@ -8316,8 +8429,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     has_exit: s.exits.iter().any(|exit| runs.contains(&exit.block)),
                     edge: s.edge,
                     continuing: (nested.contains(&i) && s.continuing.iter().any(|exit| runs.contains(&exit.block)))
-                        .then(|| state_at(&s.continuing, true, false, None, None, None)),
-                    after: state_at(&s.exits, true, false, None, None, None),
+                        .then(|| state_at(&s.continuing, true, false, None, None, None, None)),
+                    after: state_at(&s.exits, true, false, None, None, None, None),
                 });
             }
         }
@@ -8426,8 +8539,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 slot.local == it.storage.index() && slot.projection.is_empty())));
         let Some(iterator) = candidates.next().filter(|_| candidates.next().is_none()) else { continue };
         let storage = TransientPlace::new(tcx, Place::from(iterator.storage));
-        let mut input = state_at(&[from], false, false, None, None, Some(SegmentPoint::Before(from)));
-        let mut output = state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to }));
+        let mut input = state_at(&[from], false, false, None, None, Some(SegmentPoint::Before(from)), None);
+        let mut output = state_at(&[from], true, false, None, None, Some(SegmentPoint::Edge { from, to }), None);
         let Some((mut before, after)) = input.synthetic.remove(&storage).zip(output.synthetic.remove(&storage)) else { continue };
         let mut input_at = from;
         if iterator.slice_iter && before.init == super::table::Init::Own
@@ -8441,7 +8554,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             });
             let Some(receipt) = receipts.next().filter(|_| receipts.next().is_none()) else { continue };
             input_at = receipt;
-            let Some(cell) = state_at(&[input_at], false, false, None, None, Some(SegmentPoint::Before(input_at)))
+            let Some(cell) = state_at(&[input_at], false, false, None, None, Some(SegmentPoint::Before(input_at)), None)
                 .synthetic.remove(&storage) else { continue };
             before = cell;
         }
@@ -8483,7 +8596,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .filter(|&join| exits.iter().all(|exit| exit.continuation == join));
         let mut edge = |from, to, kind, jump| {
             let runs = running(from, to);
-            let state = state_at(&[from], true, !runs, (!runs).then_some(&[]), None, None);
+            let state = state_at(&[from], true, !runs, (!runs).then_some(&[]), None, None, None);
             LoopEdge { from, to, landing_row: None, kind, runs, jump, state, shared_storage_ends: None }
         };
         let head_entry = at.block.start_location();
@@ -8500,13 +8613,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             edge
         }));
         edges.dedup_by_key(|e| (e.from, e.to, e.jump));
-        let head = state_at(&[at], false, false, None, None, None);
+        let head = state_at(&[at], false, false, None, None, None, None);
         let entry = if at.statement_index > 0 || at == Location::START {
             // SimplifyCfg can absorb pre-loop effects into the head block.
             // The head is the FalseUnwind, after these effects.
             head.clone()
         } else {
-            state_at(&entries, true, false, None, None, None)
+            state_at(&entries, true, false, None, None, None, None)
         };
         let executable_backedges: Vec<_> = edges.iter().filter(|e| e.runs && e.kind == LoopEdgeKind::Backedge)
             .map(|e| e.from).collect();
@@ -8516,7 +8629,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             e.kind == LoopEdgeKind::Backedge && !e.runs && runs.contains(&e.from.block)
                 && real_successor_blocks(&drop_body, e.from.block).contains(&e.to.block));
         let next_iteration = (!executable_backedges.is_empty())
-            .then(|| state_at(&executable_backedges, true, false, None, None, None));
+            .then(|| state_at(&executable_backedges, true, false, None, None, None, None));
         let runtime_exits: Vec<_> = exits.iter().filter(|e| running(e.from, e.to)).map(|e| e.from).collect();
         let continuation = (!runtime_exits.is_empty()).then(|| {
             let first = &exits[0];
@@ -8526,14 +8639,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     || body.basic_blocks.predecessors()[first.continuation.block].iter()
                         .all(|bb| adjacent.contains_key(&body.terminator_loc(*bb))));
             if exact {
-                state_at(&[first.continuation], false, false, None, None, None)
+                state_at(&[first.continuation], false, false, None, None, None, None)
             } else {
                 // The shared continuation can also be reached from
                 // outside the loop. Read only the edges after their cleanup.
                 let last: Vec<_> = adjacent.keys().copied().collect();
                 let runtime_last: Vec<_> = exits.iter().filter(|e| running(e.from, e.to))
                     .map(|e| e.last).collect::<BTreeSet<_>>().into_iter().flat_map(runtime_locations).collect();
-                state_at(&last, true, false, Some(&runtime_last), Some(&adjacent), None)
+                state_at(&last, true, false, Some(&runtime_last), Some(&adjacent), None, None)
             }
         });
 
@@ -8753,7 +8866,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 }
             }
-            let mut completed = state_at(&exits, false, false, None, None, None);
+            let mut completed = state_at(&exits, false, false, None, None, None, None);
             completed.state.retain(|name, _| completed.locals.get(name) == Some(&Some(local)));
             if let Some(row) = out_rows.iter_mut().find(|r| r.line == line).filter(|_| !completed.state.is_empty()) {
                 row.completed_bindings.push(completed);
@@ -8805,15 +8918,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let row = *cx.rows.row.get(&entries[0])?;
                 entries.iter().all(|entry| cx.rows.row.get(entry) == Some(&row)).then_some(row)
             }).flatten();
-            bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
+            bounds.join = Some(state_at(&entries, true, false, None, None, Some(point), None));
             bounds.join_references_only = drop_holders_at_reassign.is_empty()
                 && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
         }
         let unshared = preds.len() == block_pred_count;
         let mut state = if unshared {
-            state_at(&[at], false, false, checked_only.then_some(&[][..]), None, None)
+            state_at(&[at], false, false, checked_only.then_some(&[][..]), None, None, None)
         } else {
-            state_at(&preds, true, false, Some(&runtime_incoming), None, None)
+            state_at(&preds, true, false, Some(&runtime_incoming), None, None, None)
         };
         // A nested join can exist only on a skipped edge. Its enclosing
         // continuation can still run. Follow MIR jumps across bookkeeping
@@ -8825,7 +8938,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             while seen.insert(next) {
                 let runtime: Vec<_> = runtime_locations(next).collect();
                 if !runtime.is_empty() {
-                    empty_at_runtime = state_at(&[at], false, false, Some(&runtime), None, None).runtime_empty
+                    empty_at_runtime = state_at(&[at], false, false, Some(&runtime), None, None, None).runtime_empty
                         .into_iter().filter_map(|(local, name)|
                             (state.locals.get(&name) == Some(&Some(local))).then_some(name))
                         .collect();
@@ -8881,7 +8994,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let entries: Vec<_> = region.iter().filter(|(loc, previous)| {
             in_region(**loc) && (previous.is_empty() || previous.iter().any(|&prev| !in_region(prev)))
         }).map(|(&loc, _)| loc).collect();
-        let entry = state_at(&entries, false, false, None, None, None);
+        let entry = state_at(&entries, false, false, None, None, None, None);
         let effect_on_every_path = |effects: &BTreeSet<Location>| {
             if effects.is_empty() { return false; }
             let mut work = incoming.clone();
@@ -8915,7 +9028,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 (state.state.clone(), state.synthetic.clone())
             } else {
                 let edge = state_at(&[from], true, !edge_runs(from), Some(&runtime), None,
-                    (!synthetic_places.is_empty()).then_some(SegmentPoint::Edge { from, to: at }));
+                    (!synthetic_places.is_empty()).then_some(SegmentPoint::Edge { from, to: at }), None);
                 (edge.state, edge.synthetic)
             };
             match body[from.block].terminator().kind {
@@ -9232,6 +9345,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             arms.iter().map(|&arm| super::legs::on_arm(path.clone(), arm)).collect()
         })
     };
+    let mut shared_targets = BTreeMap::<BasicBlock, Vec<Incoming>>::new();
     for (block, data) in body.basic_blocks.iter_enumerated() {
         if data.is_cleanup || !executes_at(block) { continue; }
         let to = block.start_location();
@@ -9239,11 +9353,35 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let from = body.terminator_loc(pred);
             let edge = SegmentPoint::Edge { from, to };
             executed_successors(from).contains(&to).then(|| incoming_legs(edge, from))
-                .into_iter().flatten().map(move |leg| Incoming { edge, leg })
-        }).collect();
-        legs.shared_target(body, block, histories);
+                .into_iter().flatten().map(move |leg| Incoming { edge, leg, blocks: vec![block] })
+        }).collect::<Vec<_>>();
+        if histories.first().is_some_and(|first| histories.iter().any(|other|
+            !super::table::same_arm_path(&first.leg, &other.leg)))
+        {
+            shared_targets.insert(block, histories);
+        }
     }
-    row_plan_points.extend(legs.incoming.values().flat_map(|target| target.histories.iter().map(|history| history.edge)));
+    // Keep the original incoming histories through the linear continuation
+    // of a join, including the normal exits of calls in that continuation.
+    let mut pending: Vec<_> = shared_targets.keys().copied().collect();
+    while let Some(block) = pending.pop() {
+        let from = body.terminator_loc(block);
+        let successors = executed_successors(from);
+        let Some(to) = successors.first().filter(|_| successors.len() == 1) else { continue };
+        let target = to.block;
+        if body.basic_blocks.predecessors()[target].as_slice() != [block]
+            || shared_targets.contains_key(&target)
+        {
+            continue;
+        }
+        let mut histories = shared_targets[&block].clone();
+        for history in &mut histories {
+            history.blocks.push(target);
+        }
+        shared_targets.insert(target, histories);
+        pending.push(target);
+    }
+    row_plan_points.extend(shared_targets.values().flatten().map(|history| history.edge));
     for point in points.iter().copied().chain(row_plan_points.difference(&points).copied()) {
         let call_result = |at: Location| {
             (at == body.terminator_loc(at.block)).then(|| body[at.block].terminator())
@@ -9261,7 +9399,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         };
         let boundary = if after { point } else { SegmentPoint::Before(at) };
         let cells = if points.contains(&point) { &mut segment_points } else { &mut boundary_points };
-        cells.insert(point, state_at(&[at], after, false, None, None, Some(boundary)));
+        cells.insert(point, state_at(&[at], after, false, None, None, Some(boundary), None));
+        if let Some(histories) = shared_targets.get(&at.block) {
+            let observations = histories.iter().map(|history| {
+                let SegmentPoint::Edge { from, .. } = history.edge else { unreachable!() };
+                let incoming = LegInput { from, blocks: &history.blocks };
+                (history.leg.clone(), state_at(&[at], after, false, None, None, Some(boundary), Some(incoming)))
+            }).collect();
+            legs.observations.insert(point, observations);
+        }
         let from = match point {
             SegmentPoint::Before(at) | SegmentPoint::After(at) => at,
             SegmentPoint::Edge { from, .. } => from,
@@ -9344,7 +9490,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let incoming = SegmentPoint::Edge { from, to };
             let leg = path_at(to);
             let runs = executed_successors(from).contains(&to);
-            let state = state_at(&[from], true, !runs, None, None, Some(incoming));
+            let state = state_at(&[from], true, !runs, None, None, Some(incoming), None);
             for history in incoming_legs(incoming, from) {
                 legs.cleanup.entry(at).or_default().push(Cleanup {
                     place: place_key.clone(), effect, incoming, leg: leg.clone(), history, row, runs, cells: state.clone(),
@@ -10119,6 +10265,20 @@ mod owner_segment_tests {
                 assert_eq!(moved_arm.parts["pair"].moved, ["pair.a"]);
                 assert_eq!(arm_join[&1].join.as_ref().unwrap().state["pair.a"], "own");
                 assert!(moved.joins.values().any(|join| join.state.state.get("pair.a") == Some(&"maybe")));
+
+                // The call computes an unrelated value after the two paths
+                // join. Its successful return only initializes its destination.
+                let shared = body("ordinary_store_after_join");
+                let (call, observations) = shared.legs.observations.iter().find_map(|(point, observations)| {
+                    let SegmentPoint::After(call) = point else { return None };
+                    let mir = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(
+                        tcx, shared.def_id.expect_local()).body;
+                    if *call != mir.terminator_loc(call.block) { return None; }
+                    let TerminatorKind::Call { ref func, .. } = mir[call.block].terminator().kind else { return None };
+                    (tcx.item_name(func.const_fn_def()?.0).as_str() == "wrapping_add").then_some((point, observations))
+                }).expect("keep the incoming legs through the ordinary call");
+                let values: BTreeSet<_> = observations.iter().map(|(_, state)| state.state["value"]).collect();
+                assert_eq!(values, BTreeSet::from(["moved", "own"]), "{call:?}");
                 rustc_driver::Compilation::Stop
             }
         }

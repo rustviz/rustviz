@@ -82,7 +82,7 @@ pub(crate) struct LegMap<C> {
     branches: FxIndexMap<HirId, Branch>,
     pub samples: Vec<Sample>,
     pub terminals: Vec<(usize, Vec<SourceArm>, SegmentPoint)>,
-    pub(super) incoming: BTreeMap<BasicBlock, SharedTarget>,
+    pub(super) observations: BTreeMap<SegmentPoint, Vec<(Vec<SourceArm>, C)>>,
     pub cleanup: BTreeMap<Location, Vec<Cleanup<C>>>,
     pub(super) cleanup_releases: BTreeMap<(Local, SegmentPoint), SegmentPoint>,
 }
@@ -91,7 +91,7 @@ impl<C> Default for LegMap<C> {
     fn default() -> Self {
         Self {
             branches: Default::default(), samples: Vec::new(), terminals: Vec::new(),
-            incoming: BTreeMap::new(), cleanup: BTreeMap::new(), cleanup_releases: BTreeMap::new(),
+            observations: BTreeMap::new(), cleanup: BTreeMap::new(), cleanup_releases: BTreeMap::new(),
         }
     }
 }
@@ -108,50 +108,24 @@ pub(crate) struct Cleanup<C> {
     pub cells: C,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct SharedTarget {
-    pub histories: Vec<Incoming>,
-    pub prefix: Vec<Prefix>,
-}
-
 /// A block can be reached from several drawn legs. Preserve each incoming
 /// edge observation even though borrowck also has a merged block state.
 #[derive(Clone, Debug)]
 pub(super) struct Incoming {
     pub edge: SegmentPoint,
     pub leg: Vec<SourceArm>,
+    pub blocks: Vec<BasicBlock>,
 }
 
-/// The prefix can carry an incoming cell only through instructions that
-/// cannot change its place. Loan states must be checked separately.
+/// A cleanup can share an earlier release dot if the reference was
+/// untouched between the two. This does not transfer column state.
 pub(super) fn preserves_place(kind: &StatementKind<'_>, local: Local) -> bool {
-    Prefix::of(kind).preserves(local)
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Prefix {
-    Preserves,
-    Touches(Local),
-    Unknown,
-}
-
-impl Prefix {
-    fn of(kind: &StatementKind<'_>) -> Self {
-        match kind {
-            StatementKind::Nop | StatementKind::FakeRead(_) => Self::Preserves,
-            StatementKind::StorageDead(slot) | StatementKind::StorageLive(slot) => Self::Touches(*slot),
-            StatementKind::Assign(assign) if matches!(&assign.1, Rvalue::Use(Operand::Constant(_))) =>
-                assign.0.as_local().map_or(Self::Unknown, Self::Touches),
-            _ => Self::Unknown,
-        }
-    }
-
-    pub(super) fn preserves(self, local: Local) -> bool {
-        match self {
-            Self::Preserves => true,
-            Self::Touches(slot) => slot != local,
-            Self::Unknown => false,
-        }
+    match kind {
+        StatementKind::Nop | StatementKind::FakeRead(_) => true,
+        StatementKind::StorageDead(slot) | StatementKind::StorageLive(slot) => *slot != local,
+        StatementKind::Assign(assign) if matches!(&assign.1, Rvalue::Use(Operand::Constant(_))) =>
+            assign.0.as_local().is_some_and(|slot| slot != local),
+        _ => false,
     }
 }
 
@@ -262,7 +236,10 @@ impl<C> LegMap<C> {
     pub(super) fn map_cells<T>(&self, convert: impl Fn(&C) -> T) -> LegMap<T> {
         LegMap {
             branches: self.branches.clone(), samples: self.samples.clone(), terminals: self.terminals.clone(),
-            incoming: self.incoming.clone(), cleanup_releases: self.cleanup_releases.clone(),
+            observations: self.observations.iter().map(|(&point, inputs)| {
+                (point, inputs.iter().map(|(leg, cells)| (leg.clone(), convert(cells))).collect())
+            }).collect(),
+            cleanup_releases: self.cleanup_releases.clone(),
             cleanup: self.cleanup.iter().map(|(&at, inputs)| {
                 (at, inputs.iter().map(|input| Cleanup {
                     place: input.place.clone(), effect: input.effect, incoming: input.incoming,
@@ -270,15 +247,6 @@ impl<C> LegMap<C> {
                     runs: input.runs, cells: convert(&input.cells),
                 }).collect())
             }).collect(),
-        }
-    }
-
-    pub(super) fn shared_target(&mut self, body: &Body<'_>, block: BasicBlock, histories: Vec<Incoming>) {
-        if let Some(first) = histories.first().filter(|first| histories.iter().any(|next|
-            !super::table::same_arm_path(&first.leg, &next.leg))) {
-            debug_assert!(matches!(first.edge, SegmentPoint::Edge { to, .. } if to.block == block));
-            let prefix = body[block].statements.iter().map(|stmt| Prefix::of(&stmt.kind)).collect();
-            self.incoming.insert(block, SharedTarget { histories, prefix });
         }
     }
 

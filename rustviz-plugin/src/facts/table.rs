@@ -507,32 +507,17 @@ impl BodyTable {
     }
 
     fn point_on_leg(&self, point: SegmentPoint, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<ObservedCell<'_>> {
-        let cell = self.point(point, column);
-        let (at, after) = match point {
-            SegmentPoint::Before(at) => (at, false),
-            SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => (at, true),
-        };
-        let selected = (|| {
-            let shared = self.legs.incoming.get(&at.block)?;
-            if leg.is_empty() { return None; }
-            let histories = shared.histories.iter().filter(|history| same_arm_path(&history.leg, leg));
-            let input = agree_cells(histories.map(|history| self.point(history.edge, column)))?;
-            let local = match input.cell { Ok(named) => named.local?, Err(_) => column.synthetic?.local };
-            let end = at.statement_index + usize::from(after);
-            if !shared.prefix.get(..end)?.iter().all(|effect| effect.preserves(local)) { return None; }
-            // The prefix preserves initialization, but NLL can end a
-            // restriction anywhere in it. Keep the edge cell only if its
-            // borrow facts still agree with the compiler's point sample.
-            let current = cell?;
-            let same_borrows = match (input.cell, current.cell) {
-                (Ok(a), Ok(b)) => a.local == b.local && a.holds == b.holds && a.lent == b.lent
-                    && a.option_holds == b.option_holds && a.reference_live() == b.reference_live(),
-                (Err(a), Err(b)) => a.holds == b.holds && a.lent == b.lent,
-                _ => false,
-            };
-            same_borrows.then_some(input)
-        })();
-        selected.or(cell)
+        if !leg.is_empty() {
+            if let Some(inputs) = self.legs.observations.get(&point) {
+                let mut samples = inputs.iter().filter(|(path, _)| same_arm_path(path, leg))
+                    .map(|(_, (named, synthetic))| RowSnapshot::Places(Some(named), Some(synthetic)).select(column))
+                    .peekable();
+                if samples.peek().is_some() {
+                    return agree_cells(samples);
+                }
+            }
+        }
+        self.point(point, column)
     }
 
     fn row_cleanup(&self, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<ObservedCell<'_>> {

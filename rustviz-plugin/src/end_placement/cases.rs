@@ -40,19 +40,8 @@ pub(super) fn borrow_kind(kind: &str) -> Option<&'static str> {
   }
 }
 
-pub(super) fn call_title(holder: &str, lender: &str, kind: &str, exact: bool) -> String {
-  let mut text = if exact {
-    format!("{holder}'s {kind} borrow of {lender} ends")
-  } else {
-    format!("{holder} may have referred to {lender}. The {kind} borrow of {lender} ends")
-  };
-  text.push_str(&format!(". This borrow no longer restricts access to {lender}"));
-  if exact {
-    // The teaching clause the ordinary end title carries: a reference
-    // ending is not the lender being moved.
-    text.push_str(". Ending the borrow doesn't move the value");
-  }
-  text
+pub(super) fn call_title(holder: &str, lender: &str, kind: &str, noun: &str) -> String {
+  format!("{holder}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {noun}")
 }
 
 pub(super) fn release_title(holder: Option<&str>, lender: &str, kind: &str) -> String {

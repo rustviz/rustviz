@@ -412,11 +412,21 @@ fn sibling_release_marks_follow_their_own_call_returns() {
                 if occurrence.successor == Some(to.start_location())));
             let holder = ends.iter().find_map(|event| match event {
                 ExternalEvent::RefDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(m) =>
+                    v.row_layout.direct_reference_ends.get(id).filter(|end| end.end == *occurrence),
+                _ => None,
+            }).expect("the holder has a separate mark on the call's return edge");
+            assert_eq!(holder.definitions.iter().map(|definition| definition.at).collect::<Vec<_>>(), [store]);
+            let transfer = ends.iter().filter_map(|event| match event {
+                ExternalEvent::RefDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(m) =>
                     v.row_layout.direct_reference_ends.get(id),
                 _ => None,
-            }).expect("the holder has a separate mark");
-            assert_eq!(holder.end, *occurrence);
-            assert_eq!(holder.definitions.iter().map(|definition| definition.at).collect::<Vec<_>>(), [store]);
+            }).any(|end| end.end.successor == Some(occurrence.at)
+                && end.end.at.block == occurrence.at.block
+                && matches!(&body[end.end.at.block].statements[end.end.at.statement_index].kind,
+                    rustc_middle::mir::StatementKind::Assign(assign)
+                        if matches!(assign.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(place))
+                            if place.as_local() == Some(m))));
+            assert!(transfer, "moving m into the call is a separate holder stop");
         }
     });
 }

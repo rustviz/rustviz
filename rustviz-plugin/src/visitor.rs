@@ -6872,6 +6872,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // a = &c (where c is &&i32)
         ResourceTy::Value(_) => {
           let ref_data = self.borrow_map.get(lhs_rap.name()).unwrap().clone();
+          let occurrence_releases = lhs_rap.ref_local().is_some_and(|local|
+            self.plan_repoint_releases(lhs_expr.span, expr.span, local));
           // `r = r;`, or `a = b;` with `b` a copy of a's reference (`let
           // b = a;`): r gets the reference it held back, with the same
           // loan, so the write ends none of it (#1497, #1517). It used to
@@ -6997,7 +6999,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
           }
           let ends_lo = *self.unique_id;
-          if self.ref_handed_off(lhs_rap.name()) || keeps_old_loan {
+          if occurrence_releases || self.ref_handed_off(lhs_rap.name()) || keeps_old_loan {
           }
           else if (borrowers.len() > 1 && !only_loan) || taken_over { // there is another active reference at this point, the resource cannot be returned
             // The shared loan lives on in another arm (`r = &t;` in one
@@ -7122,7 +7124,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // Use the defining stores of the value this assignment replaces.
           // Its old copy can already be dead here, even though a different
           // holder keeps the loan alive in a sibling arm.
-          if write_span.is_some() {
+          if !occurrence_releases && write_span.is_some() {
             let store = self.reference_effects.assignment(lhs_expr.span, expr.span);
             let issued = || ref_data.borrow_span.and_then(|span| self.loan_at_span(span));
             if let Some(store) = store.filter(|s| s.incoming.is_none()) {

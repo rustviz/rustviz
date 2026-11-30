@@ -5250,7 +5250,8 @@ impl Visualizable for VisualizationData {
                             // nested arm (a copy ending while another
                             // reference holds the loan, Q7): on its column
                             // here, as in a top-level arm.
-                            append_arm_ref_die(self, e, *l, rap, !matches!(branch_type, BranchType::Loop(..)),
+                            let on_leg = self.row_layout.has_arm_point(e.get_id()) || !matches!(branch_type, BranchType::Loop(..));
+                            append_arm_ref_die(self, e, *l, rap, on_leg,
                                 skipped_holds.get(rap.hash()), &mut new_b_history);
                         }
                         new_branches.push(BranchData { source: b.source, source_span: b.source_span, imaginary: b.imaginary, t_data: TimelineColumnData { // produce some dummy timeline data for now
@@ -5524,7 +5525,9 @@ impl Visualizable for VisualizationData {
                             // A compiler edge can end this copy at the
                             // decision, before the first arm instruction.
                             let on_arm = self.row_layout.has_arm_point(ev.get_id()) || lo <= *l && *l <= hi;
-                            append_arm_ref_die(self, ev, *l, var, on_arm && !matches!(branch_type, BranchType::Loop(..)),
+                            let on_leg = self.row_layout.has_arm_point(ev.get_id())
+                                || on_arm && !matches!(branch_type, BranchType::Loop(..));
+                            append_arm_ref_die(self, ev, *l, var, on_leg,
                                 skipped_holds.get(var.hash()), &mut b_history);
                         }
 

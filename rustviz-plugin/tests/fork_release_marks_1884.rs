@@ -65,3 +65,41 @@ fn shared_copy(flag: bool) {
     }
     read(copy);
 }
+
+fn shared_copies(flag: bool) {
+    let mut x = String::new();
+    let r = &x;
+    let first = r;
+    let second = r;
+    if flag {
+        read(r);
+    } else {
+        read(first);
+    }
+    read(first);
+    read(second);
+    x.push('!');
+}
+
+fn straight_repoint() {
+    let mut x = String::new();
+    let mut y = String::new();
+    let mut r = &mut x;
+    write(r);
+    r = &mut y;
+    write(r);
+    x.push('!');
+}
+
+fn loop_body_repoint(mut required: bool) {
+    while required {
+        let mut x = String::new();
+        let mut y = String::new();
+        let mut r = &mut x;
+        write(r);
+        r = &mut y;
+        write(r);
+        x.push('!');
+        required = false;
+    }
+}
