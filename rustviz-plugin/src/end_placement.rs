@@ -1745,6 +1745,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut put = Vec::new();
     let mut remove = BTreeSet::new();
     let mut represented = self.drawn_ends(&switches);
+    let mut templates = Vec::new();
+    templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut templates);
+    let mut empty_holders = BTreeMap::<_, (ResourceAccessPoint, Vec<Boundary<'a>>)>::new();
     for (&id, patterns) in &self.arm_bindings {
       if self.let_else_branches.contains(&id) { continue; }
       let mut parent = Vec::new();
@@ -1758,9 +1761,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let bindings: Vec<_> = patterns.iter().copied().filter(|&(_, local)| {
           facts.binding_loans.get(&local).is_some_and(|inits| inits.values().any(|loans| loans.contains(&loan.loan)))
         }).collect();
-        if loan.source != "borrow" || !bindings.iter().any(|(arm, _)| represented.arm_loans.contains(&(id, *arm, loan.loan))) {
+        if loan.source != "borrow" || bindings.is_empty() {
           continue;
         }
+        let taken_is_drawn = bindings.iter().any(|(arm, _)| represented.arm_loans.contains(&(id, *arm, loan.loan)));
         let binding = |local| bindings.iter().any(|&(_, p)| p == local);
         // A loan first issued directly to a pattern binding cannot be
         // outstanding on the path that skipped the binding.
@@ -1779,10 +1783,33 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           })
           .collect();
         for (row, e, h, next) in &ends {
+          let fieldless_operand = self.release_owners.get(loan.loan) == Owner::Pattern
+            && e.fieldless_operand.is_some() && e.drop_route == crate::facts::DropRoute::Normal
+            && facts.usable_after_release.contains(&(loan.loan, e.occurrence))
+            && facts.rows.iter().flat_map(|row| &row.facts).any(|other| {
+              matches!(other.fact, Fact::BorrowEnd { loan: alternate, .. }
+                if alternate != loan.loan && self.release_owners.get(alternate) == Owner::Pattern)
+                && other.drop_route == crate::facts::DropRoute::Normal
+                && other.occurrence == e.occurrence && other.fieldless_operand == e.fieldless_operand
+            });
+          let fieldless_entry = fieldless_operand.then(|| {
+            let to = e.occurrence.successor?;
+            let mut entries = facts.legs.samples.iter().filter_map(|sample| {
+              if sample.output != (crate::facts::SegmentPoint::Edge { from: e.occurrence.at, to }) { return None; }
+              let crate::facts::legs::Boundary::ArmEntry(source) = sample.boundary else { return None; };
+              let arm = branches.iter().position(|arm| arm.source == Some(source))?;
+              Some((arm, sample.row))
+            });
+            let first = entries.next()?;
+            entries.all(|other| other == first).then_some(first)
+          }).flatten();
+          let fieldless = fieldless_entry.is_some();
+          if !taken_is_drawn && !fieldless { continue; }
           let mut site = Site { path: Vec::new(), before: None, row: *row };
           self.locate(self.preprocessed_events, &switches, e.location, e, *next, &mut site);
-          let entry = switches.get(&id).is_some_and(|ss| ss.contains(&e.location));
-          let index = site.path.iter().find(|(b, _)| *b == id).map(|(_, a)| *a);
+          let entry = fieldless || switches.get(&id).is_some_and(|ss| ss.contains(&e.location));
+          let index = fieldless_entry.map(|(arm, _)| arm)
+            .or_else(|| site.path.iter().find(|(b, _)| *b == id).map(|(_, a)| *a));
           let Some(a) = index else { continue };
           if a >= branches.len() || bindings.iter().any(|(i, _)| *i == a) {
             continue;
@@ -1793,7 +1820,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           }
           // A conditional constructor may never have issued this loan
           // on the failed pattern path (Some(&mut b) versus None).
-          if !dominates(body, issue.location, e.location) {
+          if !fieldless && !dominates(body, issue.location, e.location) {
             continue;
           }
           // The outer holder can also give this loan back on an edge
@@ -1829,7 +1856,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // end. Only draw an arrow from a named slot that carried this loan.
           let named = e.end_places.iter().filter(|p| &p.name == *h).map(|p| rustc_middle::mir::Local::from_usize(p.local));
           let mut named = named.filter(|&l| !binding(l));
-          let from = if handed_on || !loan.holders.contains(h) {
+          let from = if fieldless || handed_on || !loan.holders.contains(h) {
             ResourceTy::Anonymous
           } else if let Some(local) = named.next().filter(|&l| named.next().is_none() && initialized(l)) {
             let Some(r) = self.raps.place(local, h) else { continue };
@@ -1866,9 +1893,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           };
           let mut arm_path = parent.clone();
           arm_path.push((id, a));
-          if entry && (site.path == arm_path || !site.path.starts_with(&arm_path)) {
+          if fieldless || entry && (site.path == arm_path || !site.path.starts_with(&arm_path)) {
             site.path = arm_path;
-            site.row = branch_type.get_start_end(a).0;
+            site.row = fieldless_entry.map_or_else(|| branch_type.get_start_end(a).0, |(_, row)| row);
             site.before = arm.e_data.first().map(|(_, e)| e.get_id());
           }
           // The failure note marks the failed test on a chain's skipped
@@ -1881,9 +1908,29 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
           }
           represented.edges.insert((loan.loan, e.occurrence));
-          self.drawn_references.ends.insert(id_ev, vec![crate::facts::repoints::Boundary {
-            loan: loan.loan, fact: e, release: true, row: *row,
-          }]);
+          let boundary = Boundary { loan: loan.loan, fact: e, release: true, row: *row };
+          if fieldless {
+            self.row_layout.record_arm_point(id_ev, e);
+            let operand = e.fieldless_operand.as_ref().unwrap();
+            let local = rustc_middle::mir::Local::from_usize(operand.local);
+            if let Some(holder) = facts.bindings.locals.get(&local).and_then(|name| self.raps.place(local, name))
+              .map(|data| &data.rap).filter(|rap| rap.holds_borrow() && operand.projection.is_empty())
+            {
+              for (_, template, origin) in &templates {
+                let event = template.get_id();
+                if (origin == &parent || origin == &site.path) && endpoints(template).0.extract_rap() == Some(holder)
+                  && self.end_loans[&event].contains(&loan.loan)
+                  && self.end_loans[&event].iter().all(|&id| self.reference_effects.ends(id).any(|end|
+                    end.release && end.fact.occurrence == e.occurrence && end.fact.fieldless_operand.as_ref() == Some(operand)))
+                {
+                  remove.insert(event);
+                }
+              }
+              empty_holders.entry((site.clone(), e.occurrence, local))
+                .or_insert_with(|| (holder.clone(), Vec::new())).1.push(boundary);
+            }
+          }
+          self.drawn_references.ends.insert(id_ev, vec![boundary]);
           self.end_loans.insert(id_ev, vec![loan.loan]);
           put.push((site.path, site.before, (site.row, event)));
           if from.extract_rap().is_some() {
@@ -1903,6 +1950,17 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     remove_from(self.preprocessed_events, self.event_line_map, &remove);
     for (p, b, e) in put {
       insert(self.preprocessed_events, self.event_line_map, &p, b, e, false);
+    }
+    for ((site, _, _), (holder, ends)) in empty_holders {
+      let id = *self.unique_id;
+      *self.unique_id += 1;
+      let holder_name = crate::svg_generator::hover_messages::styled_name_html(holder.name());
+      self.row_layout.holder_handoff_titles.insert(id,
+        format!("{holder_name} contains no reference payload on this branch."));
+      let event = ExternalEvent::RefDie {
+        id, slot: id, from: ResourceTy::Value(holder), to: ResourceTy::Anonymous, num_curr_borrowers: 0,
+      };
+      self.insert_release(site, event, ends, false);
     }
   }
 
@@ -2204,8 +2262,14 @@ fn replace_end(events: &mut Events, map: &mut LineMap, end: &ExternalEvent) {
       for arm in branches { replace_end(&mut arm.e_data, &mut arm.line_map, end); }
     }
   }
-  for e in map.values_mut().flatten().filter(|e| e.get_id() == end.get_id()) {
-    *e = end.clone();
+  for arrows in map.values_mut() {
+    if end.is_var_arrow_ev() {
+      for e in arrows.iter_mut().filter(|e| e.get_id() == end.get_id()) {
+        *e = end.clone();
+      }
+    } else {
+      arrows.retain(|e| e.get_id() != end.get_id());
+    }
   }
 }
 

@@ -1,9 +1,10 @@
 //! Emit reference marks from the compiler effects already bound to a return.
-use super::{branch_at, endpoints, events_at, identify_end, insert, remove_except_reserved, templates_in, Site};
+use super::{branch_at, dominates, endpoints, events_at, identify_end, insert, remove_except_reserved, remove_from, replace_end, templates_in, Site};
 use crate::expr_visitor::ExprVisitor;
-use crate::facts::{repoints::Boundary, BodyFacts, DropRoute, Fact, Occurrence, TransientPlace};
+use crate::facts::{repoints::{occurrence_precedes, Boundary}, BodyFacts, DropRoute, Fact, Occurrence, TransientPlace};
 use crate::svg_generator::data::{BranchType, ExternalEvent, ResourceAccessPoint, ResourceTy};
-use rustc_middle::mir::{Location, TerminatorKind};
+use crate::svg_generator::hover_messages::{conditional_loan_end, loan_kind_word, styled_name_html};
+use rustc_middle::mir::{Location, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 enum ReleaseSite {
@@ -28,6 +29,156 @@ struct HolderMark<'a> {
 }
 
 impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
+  /// A receiver reborrow can end several reaching parent loans at its
+  /// return, including loans delivered through a staged store or a pattern.
+  pub(crate) fn place_call_ancestor_ends(&mut self) {
+    let Some(facts) = self.body_facts else { return };
+    let body = self.mir_body;
+    let switches = self.branch_switches();
+    let mut templates = Vec::new();
+    templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut templates);
+    let mut placed = BTreeSet::new();
+    let mut removed = BTreeSet::new();
+    for child in facts.loans.iter().filter(|loan| loan.implicit && loan.made_through.len() > 1) {
+      let Some(issue) = child.issue else { continue };
+      let Some(holder) = child.lender_local else { continue };
+      let Some(StatementKind::Assign(borrow)) = body[issue.block].statements.get(issue.statement_index).map(|stmt| &stmt.kind)
+        else { continue };
+      if !matches!(borrow.1, Rvalue::Ref(_, _, place) if place.local == holder
+        && place.projection.as_slice() == [ProjectionElem::Deref]) { continue; }
+      let Some(rap) = facts.bindings.locals.get(&holder).and_then(|name| self.raps.place(holder, name))
+        .map(|data| data.rap.clone()).filter(ResourceAccessPoint::is_mutref) else { continue };
+      let child_ends: Vec<_> = self.reference_effects.ends(child.loan).filter(|end| end.release).collect();
+      for child_end in child_ends {
+        let occurrence = child_end.fact.occurrence;
+        if child_end.fact.drop_route != DropRoute::Normal || occurrence.at != body.terminator_loc(occurrence.at.block)
+          || !matches!(&body[occurrence.at.block].terminator().kind, TerminatorKind::Call { args, target: Some(target), .. }
+            if occurrence.successor == Some(target.start_location())
+              && args.iter().any(|arg| arg.node.place() == Some(borrow.0)))
+        {
+          continue;
+        }
+        for &parent in &child.made_through {
+          if !matches!(self.release_owners.get(parent), super::Owner::Legacy | super::Owner::Pattern) { continue; }
+          let staged = self.reference_effects.stores.values().any(|store| {
+            store.destination.as_local() == Some(holder) && store.installed.contains(&parent)
+              && store.installed.iter().all(|id| child.made_through.contains(id))
+              && occurrence_precedes(body, store.fact.occurrence, issue)
+          });
+          let pattern_source = (self.release_owners.get(parent) == super::Owner::Pattern
+            && !body.local_decls[holder].mutability.is_mut()).then(|| {
+            let mut assignments = body.basic_blocks.iter_enumerated().flat_map(|(block, data)|
+              data.statements.iter().enumerate().filter_map(move |(statement_index, stmt)| {
+                let StatementKind::Assign(binding) = &stmt.kind else { return None };
+                (binding.0.as_local() == Some(holder)).then_some((Location { block, statement_index }, &binding.1))
+              }));
+            let (definition, value) = assignments.next().filter(|_| assignments.next().is_none())?;
+            let Rvalue::Use(Operand::Move(source)) = value else { return None };
+            (dominates(body, definition, issue)
+              && source.projection.iter().any(|projection| matches!(projection, ProjectionElem::Downcast(..))))
+              .then_some(source.local)
+          }).flatten();
+          if !staged && pattern_source.is_none() { continue; }
+          let Some(end) = self.reference_effects.ends(parent).find(|end|
+            end.release && end.fact.drop_route == DropRoute::Normal && end.fact.occurrence == occurrence) else { continue };
+          if pattern_source.is_none() && !end.fact.end_places.is_empty() { continue; }
+          let usable = facts.usable_after_release.contains(&end.key());
+          if !usable && pattern_source.is_none() { continue; }
+          let Some(info) = facts.loans.iter().find(|loan| loan.loan == parent && loan.kind == "mut") else { continue };
+          let Some(to @ ResourceTy::Value(_)) = self.release_lender(facts, info) else { continue };
+          let Some(lender) = to.extract_rap().filter(|rap| !rap.is_ref()
+            && self.release_endpoint_in_scope(facts, end, rap)) else { continue };
+          let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { unreachable!() };
+          let site = self.normal_fork_site(facts, &switches, end.row, end.fact, to_line).0;
+          if pattern_source.is_some() && site.path.is_empty() { continue; }
+          let mut existing = false;
+          let mut reattributed = false;
+          for (row, event, path) in &templates {
+            let event_id = event.get_id();
+            let (from, lender) = endpoints(event);
+            if lender != &to || !self.end_loans[&event_id].contains(&parent) { continue; }
+            let aggregate = pattern_source.is_some_and(|source|
+              from.extract_rap().and_then(ResourceAccessPoint::scope_local) == Some(source));
+            if aggregate && *row == end.row && site.path.starts_with(path)
+              && self.end_loans[&event_id] == [parent]
+              && self.reference_effects.ends(parent).filter(|other|
+                other.release && other.fact.drop_route == DropRoute::Normal && other.row == *row)
+                .all(|other| other.fact.occurrence == occurrence)
+            {
+              removed.insert(event_id);
+              reattributed = true;
+            } else if site.matches(self.preprocessed_events, path, *row, event_id) {
+              existing = true;
+            }
+          }
+          if existing || !usable && !reattributed || !placed.insert(end.key()) { continue; }
+          let id = *self.unique_id;
+          *self.unique_id += 1;
+          let title = conditional_loan_end(rap.name(), &styled_name_html(lender.name()), "mutable");
+          let event = ExternalEvent::MutableDie {
+            id, slot: id, from: ResourceTy::Anonymous, to, of_ref_var: false,
+            static_lender: None, still_borrowed_by: Vec::new(), exhaustion: Vec::new(),
+          };
+          if usable {
+            self.row_layout.fork_arrow_titles.insert(id, title);
+          } else {
+            self.row_layout.joined_end_titles.insert(id, (title, None));
+          }
+          self.insert_release(site, event, vec![end], false);
+        }
+      }
+    }
+    remove_from(self.preprocessed_events, self.event_line_map, &removed);
+  }
+
+  /// Returning a reborrow of a previous reference value cannot restore
+  /// access through the replacement reference in that same slot.
+  pub(crate) fn describe_replaced_reborrow_ends(&mut self) {
+    let Some(facts) = self.body_facts else { return };
+    let switches = self.branch_switches();
+    let mut templates = Vec::new();
+    templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut templates);
+    for (row, event, path) in templates {
+      let id = event.get_id();
+      let (ResourceTy::Value(holder), ResourceTy::Deref(lender)) = endpoints(&event) else { continue };
+      let (Some(slot), Some(local)) = (reference_slot(facts, holder), lender.ref_local()) else { continue };
+      let [loan] = self.end_loans[&id].as_slice() else { continue };
+      let Some(info) = facts.loans.iter().find(|info| info.loan == *loan && info.lender_local == Some(local)) else { continue };
+      let (Some(issue), [parent], Some(kind)) = (info.issue, info.made_through.as_slice(), loan_kind_word(info)) else { continue };
+      let mut boundaries = self.reference_effects.ends(*loan).filter(|end| {
+        let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return false };
+        end.fact.drop_route == DropRoute::Normal
+          && end.fact.holder_proofs.iter().any(|proof| !proof.retains
+            && proof.slot.local == slot.local.index() && proof.slot.projection == slot.projection)
+          && self.normal_fork_site(facts, &switches, end.row, end.fact, to_line).0
+            .matches(self.preprocessed_events, &path, row, id)
+      });
+      let Some(end) = boundaries.next().filter(|end| boundaries.all(|other| other.key() == end.key())) else { continue };
+      let occurrence = end.fact.occurrence;
+      if !self.reference_effects.stores.values().any(|store| {
+        let at = store.fact.occurrence.at;
+        store.destination.as_local() == Some(local) && store.incoming == Some(&[*parent])
+          && !store.installed.is_empty() && !store.installed.contains(parent)
+          && issue != at && dominates(self.mir_body, issue, at)
+          && (at == occurrence.at || occurrence_precedes(self.mir_body, store.fact.occurrence, occurrence.at))
+      }) {
+        continue;
+      }
+      let source = styled_name_html(holder.name());
+      let through = styled_name_html(lender.name());
+      let title = format!("{source}'s {kind} borrow through the previous reference in {through} ends here. Ending the borrow doesn't move the borrowed value.");
+      let event = ExternalEvent::RefDie {
+        id, slot: event.end_slot().unwrap(), from: ResourceTy::Value(holder.clone()),
+        to: ResourceTy::Anonymous, num_curr_borrowers: 0,
+      };
+      self.row_layout.holder_handoff_titles.insert(id, title);
+      self.row_layout.record_arm_point(id, end.fact);
+      self.row_layout.record_reference_mark(id, slot, occurrence, end.fact.holder_proofs.iter());
+      self.drawn_references.ends.insert(id, vec![end]);
+      replace_end(self.preprocessed_events, self.event_line_map, &event);
+    }
+  }
+
   /// Retire a return template when its bound effects identify each of
   /// its drawn releases. The template supplies the columns and the arrow
   /// reservation. The occurrence supplies the leg, row and transition.

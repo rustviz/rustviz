@@ -14092,6 +14092,8 @@ pub fn print_out_of_scope(&mut self){
     // release producer owns that boundary as soon as the binding is known.
     self.remove_migrated_ends();
     self.emit_normal_releases(releases);
+    self.place_call_ancestor_ends();
+    self.describe_replaced_reborrow_ends();
     self.describe_reference_payload_ends();
     self.describe_joined_argument_ends();
     mark_exhaustion_paths(self.preprocessed_events, &self.exit_scopes, facts);

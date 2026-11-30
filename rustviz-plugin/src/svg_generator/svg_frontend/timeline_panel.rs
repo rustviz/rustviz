@@ -1701,18 +1701,12 @@ fn render_branch_dots(
             Some(title)
         } else if borrow_ended_in_every_arm {
             let mut title = hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name());
-            if join.is_some_and(|j| j.shared_ref_unchanged == Some(SharedReferenceJoin::LoanEnded))
-                && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
-                    visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())
-                    || matches!(e, Event::StaticLend { to, id, .. } if to.extract_rap().is_some_and(ResourceAccessPoint::is_fn)
-                        && visualization_data.row_layout.segment_points.contains_key(id))))
-            {
+            if join.is_some_and(|j| j.shared_ref_unchanged == Some(SharedReferenceJoin::LoanEnded)) {
                 title.push_str(". ");
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
                 title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
-            }
-            if join.is_some_and(|j| j.shared_ref_unchanged.is_some())
+            } else if join.is_some_and(|j| j.shared_ref_unchanged.is_some())
                 && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
                     visualization_data.row_layout.holder_handoff_titles.contains_key(&e.get_id())))
             {

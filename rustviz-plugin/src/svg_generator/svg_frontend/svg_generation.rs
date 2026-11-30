@@ -1534,6 +1534,7 @@ pub fn mutate_branch_lines(
     // first.)
     row_layout.align_field_handoffs(&mut b_data.e_data);
     row_layout.align_store_events(&mut b_data.e_data, &stacked_stores);
+    row_layout.align_cleanup_linked_returns(&mut b_data.e_data);
     sort_line_ends_by_row(&mut b_data.e_data, &src_line);
     note_still_borrowed_on_later_rows(&mut b_data.e_data, &src_line);
     extra_lines - old_extra_lines
@@ -2054,6 +2055,10 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                 // in `r[0] = x;` / `*r = s;`.
                 let ref_param_ends = matches!(event, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })
                     && matches!(to, ResourceTy::Caller);
+                // Fact-backed returns can intentionally share the row
+                // with a stacked effect, such as the last call before
+                // cleanup. They still contribute their endpoint marks.
+                let bound_release = visualization_data.row_layout.unstacked_call_returns.contains(&id);
                 // A borrow stored in a place with no column (`v[0] = &u`,
                 // `rh.r = &t`, #282) and its end are drawn on the
                 // lender's column only, with no arrow, so they never
@@ -2084,6 +2089,7 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                     || lend_to_unmodelled
                     || kept_by_returned_closure
                     || ref_param_ends
+                    || bound_release
                     || place_borrow
                     || loop_iterator_end {
                     // The end of the caller's loan held by a column whose

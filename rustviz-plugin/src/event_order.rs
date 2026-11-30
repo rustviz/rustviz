@@ -2786,6 +2786,8 @@ pub struct RowLayout {
     pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
     /// The holder's dot supplies the arrow's tail on its column.
     pub(crate) reacquire_holders: BTreeMap<usize, (u64, usize)>,
+    pub(crate) cleanup_linked_returns: BTreeSet<usize>,
+    pub(crate) unstacked_call_returns: BTreeSet<usize>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
     pub(crate) reference_result_stages: BTreeMap<usize, (usize, usize)>,
@@ -2854,6 +2856,8 @@ impl RowLayout {
         self.direct_moves.append(&mut other.direct_moves);
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
         self.reacquire_holders.append(&mut other.reacquire_holders);
+        self.cleanup_linked_returns.append(&mut other.cleanup_linked_returns);
+        self.unstacked_call_returns.append(&mut other.unstacked_call_returns);
         self.column_locals.append(&mut other.column_locals);
         self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
@@ -3077,6 +3081,23 @@ impl RowLayout {
                 if let Some(anchor) = rows.next().filter(|a| rows.all(|r| r == *a)) {
                     *row = *anchor;
                 }
+            }
+        }
+    }
+
+    pub(crate) fn align_cleanup_linked_returns(&self, events: &mut [(usize, E)]) {
+        let mut rows = BTreeMap::<_, BTreeSet<_>>::new();
+        for (row, event) in events.iter() {
+            let id = event.get_id();
+            if self.cleanup_linked_returns.contains(&id) {
+                if let Some(&(_, holder)) = self.reacquire_holders.get(&id) {
+                    rows.entry(holder).or_default().insert(*row);
+                }
+            }
+        }
+        for (row, event) in events {
+            if let Some(anchors) = rows.get(&event.get_id()).filter(|rows| rows.len() == 1) {
+                *row = *anchors.first().unwrap();
             }
         }
     }

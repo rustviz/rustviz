@@ -33468,10 +33468,17 @@ fn coerced_and_pattern_borrows_end_at_last_use() {
         ("s3's immutable borrow ends", "println!(\"{}\", s3);", "s3 = &gx3;"),
         ("h4.r's immutable borrow ends", "println!(\"{}\", h4.r);", "let h4 = Holder { r: &gx4 };"),
         ("o5's immutable borrow ends", "println!(\"{:?}\", o5);", "let o5: Option<&String> = Some(&gx5);"),
-        ("s6's immutable borrow ends", "println!(\"{}\", s6);", "let s6: &String = if b { &gx6 } else { &gy6 };"),
         ("v7's immutable borrow ends", "println!(\"{:?}\", v7);", "v7.push(&gx7);"),
         ("s8's immutable borrow ends", "println!(\"{} {}\", s8, gx8);", "let s8: &String = &gx8;"),
     ]);
+    // Both reaching definitions of s6 end at one formatting call. Its
+    // return arrows can use the continuation row of that same source line.
+    let svg = run_with_local_backend("coerced_reborrow_end_1369").timeline_panel_string();
+    let ends = rv_elements(&svg, "s6@L52:dot:").into_iter()
+        .filter(|(id, _, ..)| id.contains("static_die")).collect::<Vec<_>>();
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(ends[0].1.contains("s6's immutable borrow ends"), "{ends:?}");
+    assert!(rv_elements(&svg, "s6@L51:dot:").iter().all(|(id, ..)| !id.contains("static_die")));
     check("pattern_ref_into_call_lenders_1368", &[
         ("a1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
         ("b1's resource is no longer immutably borrowed", "println!(\"{}\", s1);", "if let Some(s1) = pick2(&a1, &b1) {"),
@@ -38527,12 +38534,14 @@ fn successive_call_result_brackets_straddle_the_intervening_argument() {
 #[test]
 fn old_loan_end_does_not_restore_access_to_the_new_reference() {
     let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
-    let (_, title, _, _) = rv_elements(&svg, "r@L6:dot").into_iter().find(|(id, ..)| id.contains("mutable_die")).unwrap();
-    // new reborrows y through r. Writing through r before the print is
-    // rejected by rustc because new is later used.
-    assert!(!title.contains("it can read and write the borrowed value"), "{title}");
-    assert!(title.contains("r's mutable borrow ends"), "{title}");
-    assert!(title.contains("the value r points to is mutably borrowed by new through r"), "{title}");
+    check_review_tip(&svg, "old@L6:dot:", &["old's shared borrow through the previous reference in r ends here",
+        "Ending the borrow doesn't move the borrowed value"], &[]);
+    // Writing through r or writing x immediately after the print is E0506.
+    // The old shared reborrow ends on this row, and rustc keeps x
+    // restricted until the new reference's last use.
+    assert!(rv_elements(&svg, "old>r@L6:arrow:static_die").is_empty());
+    assert!(rv_elements(&svg, "x@L6:dot:mutable_reacquire").is_empty());
+    assert!(!rv_elements(&svg, "x@L7:dot:mutable_reacquire").is_empty());
     assert!(tooltip_of_id(&svg, "r@L6-7:line:revoked_privilege")
         .is_some_and(|t| t.contains("mutably borrowed by new through r")));
     assert!(!svg.contains("data-rv-fact-boundary="));
@@ -39409,7 +39418,9 @@ fn reassigned_reference_ends_its_old_borrow_first() {
             "{}: `{}` has a dot \"{} • {}\", but the old borrow ended earlier", name, write, end, start);
         let starts: Vec<f64> = dots_listing_tooltip(&timeline, start).into_iter().map(|d| d.1).collect();
         assert!(starts.contains(&write_y), "{}: no dot on `{}` lists {:?}: {:?}", name, write, start, starts);
-        let ends: Vec<f64> = dots_listing_tooltip(&timeline, end).into_iter().map(|d| d.1).collect();
+        let ends: Vec<f64> = dots_where(&timeline, |lines| lines.iter().any(|title|
+            title == end || title.strip_prefix(end).is_some_and(|tail| tail.starts_with(". "))))
+            .into_iter().map(|d| d.1).collect();
         assert!(!ends.contains(&write_y), "{}: the dot on `{}` lists {:?}", name, write, end);
         assert!(ends.iter().any(|&y| used_y <= y && y < write_y),
             "{}: no {:?} from `{}` (y={}) to above `{}` (y={}): {:?}", name, end, used, used_y, write, write_y, ends);
@@ -39448,8 +39459,10 @@ fn old_loan_ends_on_the_path_that_reaches_the_write() {
         ("borrow_end_two_lenders", "r's immutable borrow ends", "r immutably borrows a value"),
     ] {
         let timeline = run_with_local_backend(name).timeline_panel_string();
-        let combined = dots_where(&timeline, |l| l.iter().any(|t| t == end) && l.iter().any(|t| t == start));
-        let rows_end: Vec<f64> = dots_listing_tooltip(&timeline, end).into_iter().map(|d| d.1).collect();
+        let ends_old_borrow = |title: &str| title == end
+            || title.strip_prefix(end).is_some_and(|tail| tail.starts_with(". "));
+        let combined = dots_where(&timeline, |l| l.iter().any(|t| ends_old_borrow(t)) && l.iter().any(|t| t == start));
+        let rows_end = dots_where(&timeline, |lines| lines.iter().any(|title| ends_old_borrow(title)));
         let rows_start: Vec<f64> = dots_listing_tooltip(&timeline, start).into_iter().map(|d| d.1).collect();
         assert!(combined.is_empty(), "{}: a dot lists both {:?} and {:?}: {:?}", name, end, start, combined);
         assert!(!rows_end.is_empty() && !rows_start.is_empty(), "{}: no dot with {:?} / {:?}", name, end, start);
@@ -41369,52 +41382,37 @@ fn adapter_loops_over_a_mut_ref_keep_it_borrowed_and_draw_writes() {
 /// * the else branch / each later arm: r points to s or to t, so both
 ///   are borrowed from where it starts to r's last use there;
 /// * r read after the conditional: both stay borrowed to that read.
+fn check_chain_release(svg: &str, holder: &str, lender: &str, line: usize) {
+    let arrow = format!("{holder}>{lender}@L{line}:arrow:static_die");
+    check_review_tip(svg, &arrow, &[
+        &format!("If {holder} holds a shared borrow affecting {lender}"),
+        &format!("no longer restricts access to {lender}"),
+    ], &[&format!("{holder}'s shared borrow of {lender} ends")]);
+    let dot = format!("{lender}@L{line}:dot:");
+    assert_eq!(rv_elements(svg, &dot).iter().filter(|(id, ..)| id.contains("static_reacquire")).count(), 1, "{dot}");
+}
+
 #[test]
 fn chain_reference_borrows_end_on_each_path() {
-    let on = |dots: &[(f64, f64)], row: f64| dots.iter().filter(|d| (d.1 - row).abs() < 1.0).count();
-    let s_end = "r's borrow ends here, so s's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)";
-    let t_end = "r's borrow ends here, so t's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned &s to r)";
-
-    let rv = run_with_local_backend("edition2024/chain_assigns_ref_603");
-    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let cond = code_row_y(&code, "if let Some(_n) = y && { r = &s; r.len() > 3 } {");
-    let body = code_row_y(&code, "println!(\"long {}\", r);");
-    let els = code_row_y(&code, "println!(\"short {}\", r);");
-    let t_back = dots_listing_tooltip(&timeline, "t's resource is no longer immutably borrowed");
-    let s_back = dots_listing_tooltip(&timeline, "s's resource is no longer immutably borrowed");
-    assert_eq!((t_back.len(), on(&t_back, cond)), (1, 1), "t's loan on the body's path ends at the write: {t_back:?} (row {cond})");
-    assert_eq!((s_back.len(), on(&s_back, body)), (1, 1), "s's loan on the body's path ends at its println!: {s_back:?} (row {body})");
-    for end in [s_end, t_end] {
-        let dots = dots_listing_tooltip(&timeline, end);
-        assert_eq!((dots.len(), on(&dots, els)), (1, 1), "{end}: {dots:?}, not on the else branch's println! row ({els})");
-    }
-
-    let rv = run_with_local_backend("edition2024/chain_assigns_ref_after_603");
-    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let cond = code_row_y(&code, "if let Some(_n) = y && { r = &s; r.len() > 3 } {");
-    let read = code_row_y(&code, "println!(\"{}\", r);");
-    let t_back = dots_listing_tooltip(&timeline, "t's resource is no longer immutably borrowed");
-    assert_eq!((t_back.len(), on(&t_back, cond)), (1, 1), "t's loan on the body's path ends at the write: {t_back:?} (row {cond})");
-    let s_back = dots_listing_tooltip(&timeline, "s's resource is no longer immutably borrowed");
-    assert_eq!((s_back.len(), on(&s_back, read)), (1, 1), "s stays borrowed to the read after the if: {s_back:?} (row {read})");
-    let dots = dots_listing_tooltip(&timeline, t_end);
-    assert_eq!((dots.len(), on(&dots, read)), (1, 1), "t stays borrowed to the read after the if: {dots:?} (row {read})");
-
-    let rv = run_with_local_backend("match_guard_assigns_ref_603");
-    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let guard = code_row_y(&code, "Some(_) if { r = &s; r.len() > 3 } => {");
-    let body = code_row_y(&code, "println!(\"long {}\", r);");
-    let later = [code_row_y(&code, "println!(\"short {}\", r);"), code_row_y(&code, "println!(\"none {}\", r);")];
-    let t_back = dots_listing_tooltip(&timeline, "t's resource is no longer immutably borrowed");
-    let s_back = dots_listing_tooltip(&timeline, "s's resource is no longer immutably borrowed");
-    assert_eq!((t_back.len(), on(&t_back, guard)), (1, 1), "t's loan in the guarded arm ends at the write: {t_back:?} (row {guard})");
-    assert_eq!((s_back.len(), on(&s_back, body)), (1, 1), "s's loan in the guarded arm ends at its println!: {s_back:?} (row {body})");
-    for who in ["s", "t"] {
-        let end = format!("r's borrow ends here, so {who}'s resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the guard on line 7 had assigned &s to r)");
-        let dots = dots_listing_tooltip(&timeline, &end);
-        assert_eq!(dots.len(), 2, "{end}: {dots:?}");
-        for row in later {
-            assert_eq!(on(&dots, row), 1, "{end}: {dots:?}, none on the later arm's println! row ({row})");
+    // The first test can bypass the store. A failed later test can
+    // reach the same read with the replacement installed.
+    for (snippet, write, body, joined) in [
+        ("edition2024/chain_assigns_ref_603", 6, Some(7), &[9][..]),
+        ("edition2024/chain_assigns_ref_after_603", 6, None, &[11][..]),
+        ("match_guard_assigns_ref_603", 7, Some(8), &[11, 14][..]),
+    ] {
+        let svg = run_with_local_backend(snippet).timeline_panel_string();
+        check_review_tip(&svg, &format!("r>t@L{write}:arrow:static_die"),
+            &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
+        assert_eq!(rv_elements(&svg, &format!("t@L{write}:dot:static_reacquire")).len(), 1);
+        if let Some(body) = body {
+            assert_eq!(rv_elements(&svg, &format!("s@L{body}:dot:static_reacquire")).len(), 1);
+            assert!(rv_elements(&svg, &format!("t@L{body}:dot:static_reacquire")).is_empty());
+        }
+        for &read in joined {
+            for lender in ["s", "t"] {
+                check_chain_release(&svg, "r", lender, read);
+            }
         }
     }
 }
@@ -41617,41 +41615,22 @@ fn chain_writes_are_drawn_on_each_column_x_may_point_into() {
 /// before the row, accepted after it).
 #[test]
 fn chain_call_reference_borrows_end_on_each_path() {
-    let on = |dots: &[(f64, f64)], row: f64| dots.iter().filter(|d| (d.1 - row).abs() < 1.0).count();
-    let rv = run_with_local_backend("edition2024/chain_assigns_call_ref_1068");
-    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let cond = code_row_y(&code, "if let Some(_n) = y && { r = first(&v); r.len() > 3 } {");
-    let body = code_row_y(&code, "println!(\"long {}\", r);");
-    let els = code_row_y(&code, "println!(\"short {}\", r);");
-    // The path into the body: t's loan ends at the write, v's at the
-    // body's println!.
-    let t_back = dots_listing_tooltip(&timeline, "t's resource is no longer immutably borrowed");
-    let v_back = dots_listing_tooltip(&timeline, "v's resource is no longer immutably borrowed");
-    assert_eq!((t_back.len(), on(&t_back, cond)), (1, 1), "t's loan on the body's path ends at the write: {t_back:?} (row {cond})");
-    assert_eq!((v_back.len(), on(&v_back, body)), (1, 1), "v's loan on the body's path ends at its println!: {v_back:?} (row {body})");
-    // The else branch: both to its println!.
-    for who in ["v", "t"] {
-        let end = format!("r's borrow ends here, so {who}'s resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned first(&v) to r)");
-        let dots = dots_listing_tooltip(&timeline, &end);
-        assert_eq!((dots.len(), on(&dots, els)), (1, 1), "{end}: {dots:?}, not on the else branch's println! row ({els})");
+    let svg = run_with_local_backend("edition2024/chain_assigns_call_ref_1068").timeline_panel_string();
+    check_review_tip(&svg, "r>t@L10:arrow:static_die",
+        &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
+    assert_eq!(rv_elements(&svg, "v@L11:dot:static_reacquire").len(), 1);
+    assert!(rv_elements(&svg, "t@L11:dot:static_reacquire").is_empty());
+    for lender in ["t", "v"] {
+        check_chain_release(&svg, "r", lender, 13);
     }
 
-    // A new reference tied to two arguments, read after the `if`: both
-    // lenders, and the old one, stay borrowed to that read.
-    let rv = run_with_local_backend("edition2024/chain_assigns_ref_lenders_1068");
-    let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let cond = code_row_y(&code, "if let Some(_n) = y && { q = longest(&c, &d); q.len() > 3 } {");
-    let read = code_row_y(&code, "println!(\"{}\", q);");
-    let t_back = dots_listing_tooltip(&timeline, "t's resource is no longer immutably borrowed");
-    assert_eq!((t_back.len(), on(&t_back, cond)), (1, 1), "t's loan on the body's path ends at the write: {t_back:?} (row {cond})");
-    for who in ["c", "d"] {
-        let dots = dots_listing_tooltip(&timeline, &format!("{who}'s resource is no longer immutably borrowed"));
-        assert_eq!((dots.len(), on(&dots, read)), (1, 1), "{who} stays borrowed to the read after the if: {dots:?} (row {read})");
+    // The retained value borrows t. If the call supplied the replacement,
+    // its result is tied to both c and d until the read after the join.
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_lenders_1068").timeline_panel_string();
+    assert_eq!(rv_elements(&svg, "t@L24:dot:static_reacquire").len(), 1);
+    for lender in ["t", "c", "d"] {
+        check_chain_release(&svg, "q", lender, 29);
     }
-    // (Its row has a second line for the read's return arrows.)
-    let end = "q's borrow ends here, so t's resource is no longer immutably borrowed (the borrow checker counted it as borrowed whether or not the condition had assigned longest(&c, &d) to q)";
-    let dots = dots_listing_tooltip(&timeline, end);
-    assert!(dots.len() == 1 && dots[0].1 > read - 1.0 && dots[0].1 < read + 31.0, "t stays borrowed to the read after the if: {dots:?} (row {read})");
 }
 
 /// #1069: a `let r;` reference given a loan in each arm of an `if` /
@@ -43382,7 +43361,7 @@ fn a_reference_declared_in_a_one_line_arm_ends_its_borrow_there() {
     let tl = rv.timeline_panel_string();
     // These arms copy the shared reference, and rustc accepts using the
     // original after the conditional. Its slot is initialized only above it.
-    check_review_tip(&tl, "ra@L13:dot:branch_join", &[
+    check_review_tip(&tl, "ra@L15:dot:branch_join+ref_go_out_of_scope", &[
         "ra isn't moved in any of the branches above",
         "None of the branches above assigned ra", "still holds its shared reference",
     ], &["still has no value", "The conditional above ends here", "ra is assigned a new reference"]);
@@ -43399,18 +43378,26 @@ fn a_reference_declared_in_a_one_line_arm_ends_its_borrow_there() {
         ("q", "immutable", "q is initialized with a copy of re", "re isn't moved in any of the branches above"),
         ("p", "mutable", "A mutable reference through p is passed to push (as self). push may read or write through it (mutable reborrow — p can't be used until push returns)", "m isn't moved in any of the branches above"),
     ] {
-        let end = format!("{}'s {} borrow ends", r, kind);
-        let ends = dots_listing_tooltip(&tl, &end);
+        let end = if r == "w" {
+            "w stops using its shared reference".to_owned()
+        } else {
+            format!("{}'s {} borrow ends", r, kind)
+        };
+        let ends = dots_where(&tl, |lines| lines.iter().any(|line| line.starts_with(&end)));
         assert_eq!(ends.len(), 1, "{}: one end, got {:?}", end, ends);
         let uses = dots_listing_tooltip(&tl, first);
         assert_eq!(uses.len(), 1, "{:?}: {:?}", first, uses);
-        assert_eq!(ends[0], uses[0], "{:?} on the dot of {:?} in the arm", end, first);
-        let joins = dots_listing_tooltip(&tl, join);
+        assert_eq!(ends[0].0, uses[0].0, "{end:?} and {first:?} on the same column");
+        assert!(uses[0].1 <= ends[0].1, "{end:?} before {first:?}");
+        let joins = dots_where(&tl, |lines| lines.iter().any(|line| line.contains(join)));
         assert!(joins.iter().any(|j| j.1 > ends[0].1), "{:?} above the join {:?}: {:?}", end, join, joins);
         // Listed before the reference's scope end when that shares the dot.
         let scope_end = format!("{} goes out of scope", r);
+        let scopes = dots_listing_tooltip(&tl, &scope_end);
+        assert!(scopes.iter().any(|s| s.0 == ends[0].0 && s.1 >= ends[0].1),
+            "{end:?} appears after {scope_end:?}");
         let late = dots_where(&tl, |lines| matches!(
-            (lines.iter().position(|l| *l == end), lines.iter().position(|l| *l == scope_end)),
+            (lines.iter().position(|l| l.starts_with(&end)), lines.iter().position(|l| *l == scope_end)),
             (Some(e), Some(s)) if e > s));
         assert_eq!(late, Vec::<(f64, f64)>::new(), "{:?} listed after {:?}", end, scope_end);
     }
@@ -43422,7 +43409,7 @@ fn a_reference_declared_in_a_one_line_arm_ends_its_borrow_there() {
         let still = format!("{}'s resource is no longer borrowed by {}, but is still immutably borrowed by {}", lender, r, outer);
         assert_eq!(dots_listing_tooltip(&tl, &still), Vec::<(f64, f64)>::new(), "{:?}", still);
         let free = dots_listing_tooltip(&tl, &format!("{}'s resource is no longer immutably borrowed", lender));
-        let end = dots_listing_tooltip(&tl, &format!("{}'s immutable borrow ends", r));
+        let end = dots_where(&tl, |lines| lines.iter().any(|line| line.starts_with(&format!("{r}'s immutable borrow ends"))));
         assert!(free.iter().any(|f| f.1 == end[0].1), "{} free on {}'s end's row: {:?} {:?}", lender, r, free, end);
     }
 }
@@ -44298,10 +44285,9 @@ fn branch_ref_borrow_ends() {
 #[test]
 fn holder_local_ref_borrow_ends() {
     for (snippet, present, absent) in [
-        // y1 / y2 end on the `if let`'s other path (its `}` line, 19 / 31),
-        // where s1 and s2 are free again; main drew them lent to y1 up to
-        // the `println!`. y3's ends in the `None` arm (46), after the move
-        // into x in the `Some` arm (45; main drew both on the `match` line).
+        // On the skipped legs, the compiler no longer restricts s1 and
+        // s2, and the aggregates have no payload. Only the Some leg
+        // moves the reference into x.
         // y5 holds them until the `while let` loop is over (87), not just
         // x's first use (86).
         ("cond_holder_local_ref_1475",
@@ -44310,7 +44296,8 @@ fn holder_local_ref_borrow_ends() {
            "y3@L45:dot:move", "y3@L46:dot:mutable_die",
            "y5@L87:dot:mutable_die", "s1@L87:dot:mutable_reacquire"][..],
          &["s1@L19-20:line:revoked_privilege", "s2@L19-20:line:revoked_privilege",
-           "y3@L44:dot:branch+mutable_die", "s1@L86:dot:mutable_reacquire"][..]),
+           "y1@L18:dot:mutable_die", "y2@L30:dot:mutable_die",
+           "y3@L44:dot:branch+mutable_die", "y3@L45:dot:mutable_die", "s1@L86:dot:mutable_reacquire"][..]),
         // v's old loan of b ends at its last use (12); the first branch's
         // value borrows a (15); r has nothing after its scope end.
         ("assign_branch_vec_holder_1477",
@@ -44323,6 +44310,13 @@ fn holder_local_ref_borrow_ends() {
         }
         for id in absent {
             assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
+        }
+        if snippet == "cond_holder_local_ref_1475" {
+            for (holder, row) in [("y1", 19), ("y2", 31), ("y3", 46)] {
+                check_review_tip(&tl, &format!("{holder}@L{row}:dot:mutable_die"),
+                    &[&format!("{holder} contains no reference payload on this branch")],
+                    &[&format!("{holder}'s mutable borrow ends")]);
+            }
         }
     }
 }
@@ -44370,6 +44364,7 @@ fn branch_local_ref_ends_with_scope() {
            "q@L59:dot:mutable_lend\"", "y@L85:dot:mutable_die", "t.0@L104:dot:mutable_die"][..],
          &["r@L18:dot:mutable_lend+mutable_die", "r@L21:dot:mutable_lend+mutable_die", "r2@L42:dot:mutable_lend+mutable_die",
            "q@L59:dot:mutable_lend+mutable_die",
+           "y@L84:dot:mutable_die",
            "v@L22:dot:branch_join+mutable_die", "r@L23:", "r2@L44:", "r2@L45:", "r2@L46:", "q@L63:",
            "r@L83:", "r@L84:", "r@L85:", "r@L104:", "r@L128:", "r@L129:", "r@L130:",
            "v2@L146:dot:branch_join+mutable_die", "r@L147:"][..]),

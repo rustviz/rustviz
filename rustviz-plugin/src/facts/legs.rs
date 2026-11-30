@@ -141,21 +141,28 @@ pub(super) fn preserves_place(kind: &StatementKind<'_>, local: Local) -> bool {
 /// covers both sides of an assignment and a call's normal return.
 /// Borrow liveness comes from the fact snapshots at the boundaries.
 #[derive(Clone, Debug, Default)]
-struct SlotEffects(BTreeMap<Location, BTreeSet<Local>>);
+struct SlotEffects {
+    changes: BTreeMap<Location, BTreeSet<Local>>,
+    accesses: BTreeMap<Location, BTreeSet<Local>>,
+}
 
 impl<'tcx> Visitor<'tcx> for SlotEffects {
     fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, at: Location) {
+        if context.is_use() {
+            self.accesses.entry(at).or_default().insert(place.local);
+        }
         if matches!(context, PlaceContext::MutatingUse(_)
             | PlaceContext::NonMutatingUse(NonMutatingUseContext::Move))
         {
-            self.0.entry(at).or_default().insert(place.local);
+            self.changes.entry(at).or_default().insert(place.local);
         }
         self.super_place(place, context, at);
     }
 
     fn visit_statement(&mut self, stmt: &rustc_middle::mir::Statement<'tcx>, at: Location) {
         if let StatementKind::StorageLive(local) | StatementKind::StorageDead(local) = stmt.kind {
-            self.0.entry(at).or_default().insert(local);
+            self.changes.entry(at).or_default().insert(local);
+            self.accesses.entry(at).or_default().insert(local);
         }
         self.super_statement(stmt, at);
     }
@@ -186,7 +193,7 @@ impl LegFlow {
     fn last_effect(&self, at: Location, after: bool, local: Local) -> Option<Location> {
         let entry = at.block.start_location();
         let end = Location { statement_index: at.statement_index + usize::from(after), ..at };
-        self.effects.0.range(entry..end).rev()
+        self.effects.changes.range(entry..end).rev()
             .find_map(|(&at, slots)| slots.contains(&local).then_some(at))
     }
 
@@ -214,6 +221,11 @@ pub(super) fn on_arm(mut leg: Vec<SourceArm>, selected: SourceArm) -> Vec<Source
 }
 
 impl<C> LegMap<C> {
+    pub(crate) fn executes_edge(&self, from: Location, to: Location) -> bool {
+        to.statement_index == 0 && self.flow.predecessors.get(&to.block)
+            .is_some_and(|predecessors| predecessors.contains(&from))
+    }
+
     /// The only normal executable target of a folded switch.
     pub(crate) fn only_target(&self, from: Location) -> Option<Location> {
         let mut targets = self.flow.predecessors.iter()
@@ -265,12 +277,18 @@ impl<C> LegMap<C> {
                     self.cleanup_releases.insert((local, input), edge);
                     break;
                 }
-                let data = &body[from.block];
-                let transparent = data.statements.get(from.statement_index).map_or_else(
-                    || matches!(data.terminator().kind, TerminatorKind::Goto { .. }),
-                    |stmt| preserves_place(&stmt.kind, local),
-                );
-                if !transparent { break; }
+                if self.flow.effects.accesses.get(&from).is_some_and(|slots| slots.contains(&local)) {
+                    break;
+                }
+                // A tuple result can be assembled and its staging
+                // temporaries cleaned up between the call and this slot's
+                // cleanup. The backward walk already proved a single
+                // normal route and stops at any use of the slot.
+                if from == body.terminator_loc(from.block)
+                    && !matches!(body[from.block].terminator().kind, TerminatorKind::Goto { .. } | TerminatorKind::Drop { .. })
+                {
+                    break;
+                }
                 at = from;
             }
         }

@@ -1,5 +1,5 @@
 //! Compile normal-fork release facts into drawing marks.
-use super::{branch_at, events_at, insert, Boundary, Events, Path, ReleaseClass, Site};
+use super::{branch_at, endpoints, events_at, insert, reference_slot, templates_in, Boundary, Events, Path, ReleaseClass, Site};
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::{BodyFacts, DropRoute, EndPlace, Fact, LoanInfo, Occurrence, SegmentPoint, SwitchEdge, TransientPlace};
 use crate::svg_generator::data::{ExternalEvent, ResourceAccessPoint, ResourceTy};
@@ -209,10 +209,23 @@ impl<'a> ExprVisitor<'a, '_> {
           entry = matches!(sample.boundary, crate::facts::legs::Boundary::ArmEntry(_));
           site = Site { path: path.clone(), before: None, row: if *folded { sample.row } else { end.row } };
         }
-        if !entry && mapped.is_none() && occurrence.at == self.mir_body.terminator_loc(occurrence.at.block)
+        if occurrence.at == self.mir_body.terminator_loc(occurrence.at.block)
           && matches!(self.mir_body[occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. })
         {
-          // The switch has no corresponding drawn successor.
+          let Some(to) = occurrence.successor else { continue };
+          if !entry && mapped.is_none() && facts.legs.only_target(occurrence.at) != Some(to) {
+            // A switch with another executable successor needs a drawn leg.
+            continue;
+          }
+        }
+        if site.path.is_empty() && occurrence.at == self.mir_body.terminator_loc(occurrence.at.block)
+          && matches!(self.mir_body[occurrence.at.block].terminator().kind, TerminatorKind::FalseEdge { .. })
+          && self.mir_body.basic_blocks.predecessors()[occurrence.at.block].iter().any(|&before| {
+            facts.entered(self.mir_body.terminator_loc(before), Some(occurrence.at.block.start_location())).is_some()
+          })
+        {
+          // The real edge inherits its incoming arm's choice. Without a
+          // displayed leg, an end here would look unconditional.
           continue;
         }
         if entry && !folded && !self.release_owners.projected_drops.contains_key(&end.key()) {
@@ -266,7 +279,7 @@ impl<'a> ExprVisitor<'a, '_> {
     true
   }
 
-  fn release_endpoint_in_scope(&self, facts: &BodyFacts, end: Boundary<'_>, rap: &ResourceAccessPoint) -> bool {
+  pub(super) fn release_endpoint_in_scope(&self, facts: &BodyFacts, end: Boundary<'_>, rap: &ResourceAccessPoint) -> bool {
     let Some(local) = rap.scope_local() else { return true };
     let point = crate::facts::SegmentPoint::Before(end.fact.occurrence.at);
     facts.segment_points.get(&point).or_else(|| facts.row_plan_points.get(&point))
@@ -380,7 +393,7 @@ impl<'a> ExprVisitor<'a, '_> {
     Some(&self.raps.place(slot.local, column)?.rap)
   }
 
-  fn release_lender(&self, facts: &BodyFacts, loan: &LoanInfo) -> Option<ResourceTy> {
+  pub(super) fn release_lender(&self, facts: &BodyFacts, loan: &LoanInfo) -> Option<ResourceTy> {
     if loan.source == "caller" {
       return Some(ResourceTy::Caller);
     }
@@ -478,6 +491,95 @@ impl<'a> ExprVisitor<'a, '_> {
       }
     }
 
+    // The other producers can already have a return from the same slot.
+    // Keep their lender events and attach them to the common holder mark.
+    let switches = self.branch_switches();
+    let mut templates = Vec::new();
+    templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut templates);
+    let mut shared = BTreeMap::<HolderKey, Vec<(usize, Vec<Boundary<'a>>)>>::new();
+    for (row, event, path) in &templates {
+      let id = event.get_id();
+      if self.row_layout.reacquire_holders.contains_key(&id)
+        || !matches!(&event, ExternalEvent::StaticDie { still_borrowed_by, exhaustion, .. }
+          | ExternalEvent::MutableDie { still_borrowed_by, exhaustion, .. }
+          if still_borrowed_by.is_empty() && exhaustion.is_empty())
+      {
+        continue;
+      }
+      let (ResourceTy::Value(holder), to) = endpoints(event) else { continue };
+      let Some(slot) = reference_slot(facts, holder) else { continue };
+      let Some(destination) = to.extract_rap() else { continue };
+      let mut proved = Vec::new();
+      for &loan in &self.end_loans[&id] {
+        let Some(info) = facts.loans.iter().find(|info| info.loan == loan) else { break };
+        if self.release_owners.releases(loan) || self.release_lender(facts, info).as_ref() != Some(to) {
+          break;
+        }
+        let mut boundaries = self.reference_effects.ends(loan).filter(|end| {
+          let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return false };
+          let occurrence = end.fact.occurrence;
+          end.fact.drop_route == DropRoute::Normal && normal_call_return(self.mir_body, occurrence)
+            && self.row_layout.arm_end_occurrences.get(&id).is_none_or(|bound| *bound == occurrence)
+            && (end.fact.holder_proofs.iter().any(|proof|
+              !proof.retains && proof.definition.is_some() && transient_place(&proof.slot) == slot)
+              || holder.is_ref() && end.fact.end_places.iter().any(|place| transient_place(place) == slot))
+            && self.normal_fork_site(facts, &switches, end.row, end.fact, to_line).0
+              .matches(self.preprocessed_events, path, *row, id)
+        });
+        let Some(end) = boundaries.next().filter(|end| boundaries.all(|other| other.key() == end.key())) else { break };
+        proved.push(end);
+      }
+      let Some(first) = proved.first() else { continue };
+      let key = (slot, first.fact.occurrence);
+      if proved.len() != self.end_loans[&id].len()
+        || proved.iter().any(|end| end.fact.occurrence != key.1)
+      {
+        continue;
+      }
+      let Some((site, rap, ends)) = holders.get_mut(&key) else { continue };
+      if site.path != *path || site.row != *row || holder != rap || holder == destination { continue; }
+      ends.extend(proved.iter().map(|end| (end.loan, *end)));
+      shared.entry(key).or_default().push((id, proved));
+    }
+
+    // A call result can install a reaching loan even when the earlier
+    // producer had no release template for the joined read.
+    for ((slot, occurrence), (site, rap, ends)) in &mut holders {
+      if !normal_call_return(self.mir_body, *occurrence) { continue; }
+      for store in self.reference_effects.stores.values() {
+        if TransientPlace::new(self.tcx, store.destination) != *slot
+          || !store.prior.is_some_and(|prior| ends.values().any(|end| end.fact.holder_proofs.iter().any(|proof|
+            transient_place(&proof.slot) == *slot && proof.definition == Some(prior))))
+        {
+          continue;
+        }
+        for &loan in store.installed {
+          if ends.contains_key(&loan) || self.release_owners.get(loan) != super::Owner::Legacy { continue; }
+          let Some(end) = self.reference_effects.ends(loan).find(|end| {
+            let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return false };
+            end.fact.drop_route == DropRoute::Normal && end.fact.occurrence == *occurrence
+              && end.fact.end_places.iter().any(|place| transient_place(place) == *slot)
+              && self.normal_fork_site(facts, &switches, end.row, end.fact, to_line).0.path == site.path
+          }) else { continue };
+          let Some(info) = facts.loans.iter().find(|info| info.loan == loan && info.kind == "shared") else { continue };
+          let lender = self.release_lender(facts, info).filter(|to| to.extract_rap().is_some_and(|to|
+            to != rap && !to.is_ref() && self.column_on_release_leg(site, to)
+              && self.release_endpoint_in_scope(facts, end, to)));
+          let Some(lender) = lender else { continue };
+          if templates.iter().any(|(row, event, path)| self.end_loans[&event.get_id()].contains(&loan)
+            && endpoints(event).1 == &lender && site.matches(self.preprocessed_events, path, *row, event.get_id()))
+          {
+            continue;
+          }
+          lenders.entry(end.key()).or_insert_with(|| Release {
+            end, site: site.clone(), rule: ReleaseRule::InArm, lender: Some(lender),
+            holders: BTreeMap::from([(slot.clone(), (HolderEvidence::Ending, rap.clone()))]),
+          });
+          ends.insert(loan, end);
+        }
+      }
+    }
+
     let mut marks = HolderMarks::new();
     for ((slot, occurrence), (site, rap, ends)) in holders {
       let rule = if ends.len() > 1 { ReleaseRule::Alternatives }
@@ -494,6 +596,11 @@ impl<'a> ExprVisitor<'a, '_> {
       };
       self.row_layout.record_reference_mark(id, slot.clone(), occurrence,
         ends.iter().flat_map(|end| &end.fact.holder_proofs));
+      for (release, boundaries) in shared.remove(&(slot.clone(), occurrence)).into_iter().flatten() {
+        self.row_layout.reacquire_holders.insert(release, (*rap.hash(), id));
+        self.row_layout.record_arm_point(release, boundaries[0].fact);
+        self.drawn_references.ends.insert(release, boundaries);
+      }
       marks.insert((slot, occurrence), (id, rap, rule));
       self.insert_release(site, event, ends, false);
     }
@@ -574,6 +681,9 @@ impl<'a> ExprVisitor<'a, '_> {
       });
       let before_cleanup = call_return && holders.keys().any(|slot| slot.projection.is_empty()
         && facts.legs.followed_by_reference_cleanup(slot.local, occurrence_point(end.fact.occurrence)));
+      if before_cleanup && !site.path.is_empty() {
+        self.row_layout.cleanup_linked_returns.insert(id);
+      }
       let before_repoint = call_return && self.reference_effects.stores.values().any(|store|
           store.row == site.row
             && store.incoming.is_some_and(|ids| ids.contains(&end.loan))
@@ -592,9 +702,12 @@ impl<'a> ExprVisitor<'a, '_> {
       // holder mark on the call row. The trunk can stack the arrows.
       let shared_call_mark = call_return && !site.path.is_empty() && named.is_some_and(|((_, _, rule), _)|
         *rule == ReleaseRule::Alternatives);
-      self.insert_release(site, event, vec![end],
-        rule != ReleaseRule::ArmEntry && !after_write && !on_copy && !before_cleanup && !before_repoint
-          && !shared_call_mark);
+      let stack = rule != ReleaseRule::ArmEntry && !after_write && !on_copy && !before_cleanup
+        && !before_repoint && !shared_call_mark;
+      if call_return && !stack && named.is_some_and(|((_, _, rule), _)| *rule == ReleaseRule::Alternatives) {
+        self.row_layout.unstacked_call_returns.insert(id);
+      }
+      self.insert_release(site, event, vec![end], stack);
     }
   }
 
@@ -720,7 +833,7 @@ impl<'a> ExprVisitor<'a, '_> {
     }
   }
 
-  fn insert_release(&mut self, site: Site, event: ExternalEvent, ends: Vec<Boundary<'a>>, stack: bool) {
+  pub(super) fn insert_release(&mut self, site: Site, event: ExternalEvent, ends: Vec<Boundary<'a>>, stack: bool) {
     if self.event_touches_skipped(&event) { return; }
     let id = event.get_id();
     self.row_layout.record_arm_point(id, ends[0].fact);
@@ -801,6 +914,9 @@ impl ExprVisitor<'_, '_> {
       let (holders, lenders) = marks.get(&(loan, fact.occurrence)).copied().unwrap_or_default();
       let boundary = Boundary { loan, fact, row, release };
       let holder_candidates = self.release_holders(facts, boundary);
+      let checked_only = occurrence.at == self.mir_body.terminator_loc(occurrence.at.block)
+        && matches!(self.mir_body[occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. })
+        && occurrence.successor.is_some_and(|to| !facts.legs.executes_edge(occurrence.at, to));
       let holder_reason = match holders {
         0 if folded_into_call(self.mir_body, facts, boundary, &self.reference_effects.ends(loan).collect::<Vec<_>>()) =>
           "the holder mark is combined with its call return",
@@ -808,6 +924,7 @@ impl ExprVisitor<'_, '_> {
         0 if fact.end_places.iter().any(|place| self.writes_back_holder(boundary, &transient_place(place))) =>
           "the same reference is written back",
         0 if holder_candidates.is_empty() => "no displayed ending MIR place",
+        0 if checked_only => "switch successor is checked only",
         0 if holder_candidates.len() > 1 => "several candidate ending MIR places",
         0 => "a displayed holder lacks an occurrence-bound mark",
         1 => "",
@@ -815,6 +932,7 @@ impl ExprVisitor<'_, '_> {
       };
       let lender_reason = match (release, lenders) {
         (false, 0) | (true, 1) => "",
+        (true, 0) if checked_only => "switch successor is checked only",
         (false, _) => "a HoldEnd must leave the lender unmarked",
         (true, 0) => {
           let lender = facts.loans.iter().find(|info| info.loan == loan)
