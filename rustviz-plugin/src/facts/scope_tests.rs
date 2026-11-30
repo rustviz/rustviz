@@ -420,36 +420,53 @@ fn issue_1966_synthetic_cleanup_keeps_each_incoming_edge() {
     });
 }
 
-fn check_owner_arm_join(name: &str, arm: usize, expected: crate::svg_generator::data::State) {
-    use crate::svg_generator::data::{Event, State};
-    use crate::svg_generator::svg_frontend::timeline_panel::arm_end_state;
+fn check_owner_arm_join(name: &str, arm: usize, expected: crate::facts::table::Init) {
+    use crate::svg_generator::data::Event;
 
     with_fixture_layout("arm_join_boundaries_1966", name, "value", move |vd, hash| {
         let timeline = &vd.timelines[&hash];
-        let mut event = timeline.history.iter().find_map(|(_, event)| {
-            matches!(event, Event::Branch { .. }).then(|| event.clone())
-        }).expect("a fork on the owner's column");
-        let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
-        // The incoming edge must give the connector its own state, even
-        // when the arm has no visible segment.
-        branch_history[arm].exit_state = Some(State::OutOfScope);
-        assert_eq!(arm_end_state(&vd, &timeline.resource_access_point, &event, arm), expected);
+        let event = timeline.history.iter().map(|(_, event)| event)
+            .find(|event| matches!(event, Event::Branch { .. })).expect("a fork on the owner's column");
+        let Event::Branch { branch_history, .. } = event else { unreachable!() };
+        let cell = vd.state_table.executable_arm_join_cell(vd.fn_source_lines[&hash],
+            branch_history[arm].source.unwrap(), &timeline.resource_access_point).unwrap();
+        assert_eq!(cell.init, expected);
+        assert!(cell.lent.is_empty());
     });
 }
 
 #[test]
 fn owner_arm_join_follows_its_guard_cleanup_1966() {
-    use crate::svg_generator::data::{LineState, State};
     // The guard's Drop runs while the String is mutably borrowed. At the
     // join the owner is whole and can be used to append to that String.
-    check_owner_arm_join("owner_after_arm_cleanup", 1, State::FullPrivilege { s: LineState::Full });
+    check_owner_arm_join("owner_after_arm_cleanup", 1, crate::facts::table::Init::Own);
 }
 
 #[test]
 fn owner_arm_join_has_no_value_after_its_move_1966() {
-    use crate::svg_generator::data::State;
     // The argument of drop consumes this String only on the first arm.
-    check_owner_arm_join("owner_moved_before_join", 0, State::OutOfScope);
+    check_owner_arm_join("owner_moved_before_join", 0, crate::facts::table::Init::Moved);
+}
+
+#[test]
+fn arm_with_a_nonreturning_call_has_a_terminal_boundary_1966() {
+    use crate::facts::schema::SegmentPoint;
+    use rustc_middle::mir::UnwindAction;
+
+    with_fixture_body("unwind_paths_1884", "payload", |tcx, facts| {
+        let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(
+            tcx, facts.def_id.expect_local(),
+        ).body;
+        let calls: Vec<_> = body.basic_blocks.iter_enumerated().filter_map(|(block, data)| {
+            matches!(data.terminator().kind, TerminatorKind::Call {
+                target: None, unwind: UnwindAction::Cleanup(_), ..
+            }).then(|| body.terminator_loc(block))
+        }).collect();
+        let [call] = calls.as_slice() else { panic!("expected one call with only an unwind successor") };
+        assert!(facts.row_plan_exits.iter().any(|(_, leg, point)| {
+            !leg.is_empty() && *point == SegmentPoint::Before(*call)
+        }));
+    });
 }
 
 #[test]

@@ -51447,6 +51447,55 @@ fn issue_1966_surviving_arm_reaches_a_folded_join() {
 }
 
 #[test]
+fn issue_1966_nested_join_follows_the_last_arm_statement() {
+    let rv = run_with_local_backend("folded_join_1966");
+    let svg = rv.timeline_panel_string();
+    let code = rv.code_panel_string();
+    let last_statement = code_row_y(&code, "let _r = &first;");
+    let joins = rv_elements(&svg, "value@L10:dot:branch_join");
+    assert_eq!(joins.len(), 2, "{joins:?}");
+    // The selected else still owns value at its final statement. The
+    // condition temporaries go dead on the two normal continuations.
+    for (_, title, _, (y, _)) in joins {
+        assert!(y > last_statement + 15.0, "the join starts on the last arm's statement");
+        assert_review_title(&title, &["moved in at least one branch", "is dropped there"], &[]);
+    }
+}
+
+#[test]
+fn issue_1966_aggregate_loan_reaches_its_release_mark() {
+    let svg = run_with_local_backend("struct_literal_ref_unused_1310").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // Copying the reference into an unused field is its last use.
+    let marks = rv_elements(&svg, "n@L19:dot:static_reacquire");
+    let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert!(drawing.main_segments("n", "full_privilege")
+        .any(|(start, _)| common::geometry::near(start, (*x, *y))));
+
+    // Drop checking keeps the borrow through Held's destructor.
+    let marks = drawn_clauses(&svg, "n3", "36");
+    let &(x, y, _) = marks.iter().find(|(_, _, title)| title.contains("no longer immutably borrowed"))
+        .expect("shared loan returns at the drop");
+    assert!(drawing.main_segments("n3", "partial_privilege")
+        .any(|(_, end)| common::geometry::near(end, (f64::from(x), f64::from(y)))));
+}
+
+#[test]
+fn issue_1966_guard_failure_uses_the_wildcard_exit() {
+    let svg = run_with_local_backend("match_guard_let_chain").timeline_panel_string();
+    let marks = rv_elements(&svg, "s@L11:dot:branch_join");
+    let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+    assert_review_title(title, &["s isn't moved in any of the branches above"], &["may have been moved"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    // A failed guard reaches the wildcard. Its println returns with
+    // s still initialized on that arm's own incoming edge to the join.
+    assert!(common::geometry::parse(&doc).branch_segments("s").any(|(start, end, _)| {
+        start.0 > end.0 && common::geometry::near(end, (*x, *y))
+    }));
+}
+
+#[test]
 fn issue_1966_iterator_reaches_the_join_through_its_arm() {
     let svg = run_with_local_backend("temporary_drop_early_exit").timeline_panel_string();
     let joins = rv_elements(&svg, "(temporary)@L30:dot:branch_join");

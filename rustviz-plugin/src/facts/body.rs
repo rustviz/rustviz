@@ -8575,36 +8575,39 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         // The arms' join connectors precede the merged state. A loan's
         // holder can still be initialized on one incoming edge only.
-        let mut by_arm = BTreeMap::<_, Vec<_>>::new();
-        for &pred in if checked_only { &preds } else { &incoming } {
-            let arms: BTreeSet<_> = if checked_only {
-                // A join can be reached only on the borrow checker's CFG,
-                // for example by skipping a consuming call on a break.
-                // Keep that arm's state from its own incoming edge.
-                switches.iter().filter(|exit| exit.branch == Some(id)
+        let mut by_arm = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
+        for &pred in &preds {
+            let runs = edge_executes(pred);
+            let selected = (at.statement_index == 0).then(|| SwitchEdge {
+                switch: pred, successor: at.block,
+            }).and_then(|edge| super::control::entered(&switches, edge));
+            let arm = selected.filter(|arm| arm.branch == id).or_else(|| {
+                // A checked-only arm may lack a runtime path or a
+                // body scope, as with an impossible implicit else.
+                if runs { return None; }
+                let mut arms = switches.iter().filter(|exit| exit.branch == Some(id)
                     && doms.dominates(exit.edge.successor, pred.block))
-                    .filter_map(|exit| exit.arm).collect()
-            } else {
-                arm_edges.iter().filter_map(|(arm, successor)|
-                    (arm.branch == id && doms.dominates(*successor, pred.block)).then_some(arm.index)).collect()
-            };
-            let arm = arms.first().copied().filter(|_| arms.len() == 1).or_else(|| {
-                // A shared cleanup can be reached by imaginary edges
-                // that defeat dominance on the checked CFG. Follow the
-                // real, unconditional predecessors back to their arm.
+                    .filter_map(|exit| exit.arm).collect::<BTreeSet<_>>();
+                let index = arms.pop_first().filter(|_| arms.is_empty())?;
+                Some(super::SourceArm { branch: id, index })
+            }).or_else(|| {
+                arm_paths(&[pred]).pop()?.into_iter().find(|arm| arm.branch == id)
+            }).or_else(|| {
                 if !edge_runs(pred) || at.statement_index != 0 { return None; }
-                let path = super::control::common_entry(tcx, &switches, body, at.block, &BTreeSet::from([pred.block]))?;
-                (path.branch == id).then_some(path.index)
+                super::control::common_entry(tcx, &switches, body, at.block, &BTreeSet::from([pred.block]))
+                    .filter(|arm| arm.branch == id)
             });
             if let Some(arm) = arm {
-                by_arm.entry(arm).or_default().push(pred);
+                let (real, checked) = by_arm.entry(arm.index).or_default();
+                if runs { real.push(pred); } else { checked.push(pred); }
             }
         }
-        for (arm, entries) in by_arm {
+        for (arm, (real, checked)) in by_arm {
             let bounds = arm_boundaries.entry(id).or_default().entry(arm).or_default();
+            bounds.join_runs = !real.is_empty();
+            let entries = if bounds.join_runs { real } else { checked };
             let point = SegmentPoint::Edge { from: entries[0], to: at };
             bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
-            bounds.join_runs = entries.iter().copied().all(edge_executes);
             bounds.join_references_only = drop_holders_at_reassign.is_empty()
                 && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
         }
@@ -8844,7 +8847,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             s.source_info.span == span.shrink_to_hi() && matches!(&s.kind, StatementKind::Assign(a)
                 if a.0.ty(&body.local_decls, tcx).ty.is_unit()))).peekable();
         let dead_implicit_else = implicit_else.peek().is_some() && implicit_else.all(|&p| !edge_runs(p));
-        joins.insert(id, Join { at, state, incoming: edge_states, checked_only, empty_at_runtime, changes, assignments, unchanged_shared_refs, dead_implicit_else });
+        let source = body.source_info(at).span.source_callsite();
+        let continuation_row = span.contains(source).then(|| {
+            tcx.sess.source_map().lookup_char_pos(source.lo()).line
+        });
+        joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, checked_only, empty_at_runtime, changes, assignments, unchanged_shared_refs, dead_implicit_else });
     }
     // Keep the same compiler coordinates for owners, fields and references.
     let mut points = BTreeSet::from([SegmentPoint::Before(Location::START)]);
@@ -8940,6 +8947,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     row_plan_points.extend(scope_ends.inputs());
     let exit_sites: BTreeSet<_> = cx.rows.exit_site.values().copied()
         .chain(cx.rows.shared_exits.values().flatten().map(|&(_, at)| at))
+        .chain(call_relationships.calls.iter().filter(|call| !call.can_return).map(|call| call.location))
         .collect();
     let row_plan_exits: Vec<_> = exit_sites.into_iter().filter_map(|at| {
         if !executes_at(at.block) { return None; }

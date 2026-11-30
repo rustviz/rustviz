@@ -3,7 +3,7 @@ use crate::facts::table::{FunctionStart, Init, JoinCell};
 use crate::facts::call_wording::ReferenceArgument;
 use crate::facts::SharedReferenceJoin;
 use crate::svg_generator::data::AltRuntime;
-use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, convert_back, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
+use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, place_elem_names, is_param_value_line, FIRST_ROW_Y, EarlyReturns, returned_closure, branch_column_rows, branch_is_collapsed, branch_state_converter, init_join, InitBy, InitJoin, BranchData, BreakAlt, BranchExit, CopyOf, MutRef, StaticRef, BranchType, ChainFailHow, ChainRef, Event, ExternalEvent, LineState, LoopHead, MaybeMovedAt, PlaceWrite, ResourceAccessPoint, ResourceAccessPoint_extract, ResourceTy, State, Struct, StructsInfo, Timeline, Visualizable, VisualizationData, LINE_SPACE, StaticLender, ViaCarrier, leaves_maybe_held};
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::OwnerLine;
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
@@ -1310,32 +1310,6 @@ fn caller_end(event: &Event) -> bool {
     matches!(event, Event::StaticDie { to: ResourceTy::Caller, .. } | Event::MutableDie { to: ResourceTy::Caller, .. })
 }
 
-fn branch_entry_state(vd: &VisualizationData, rap: &ResourceAccessPoint, arm: &BranchData, active: bool) -> Option<State> {
-    let state = arm.entry_state.as_ref()?;
-    let unassigned = || {
-        let function = *vd.fn_source_lines.get(rap.hash())?;
-        let source = arm.source?;
-        let local = rap.scope_local()?;
-        let table = &vd.state_table;
-        let entry = table.branch_entry_cell(function, rap.name(), source.branch)?;
-        let selected = table.arm_boundary_cell(function, rap.name(), source, false)?;
-        [entry, selected].into_iter().all(|cell| cell.local == Some(local) && cell.init == Init::Unassigned)
-            .then_some(())
-    };
-    Some(match state {
-        State::OutOfScope => State::FullPrivilege { s: LineState::Uninit },
-        // Uninit also represents a maybe-initialized value. Preserve
-        // the dashed entry only when both compiler boundaries show the
-        // same slot with no value.
-        State::FullPrivilege { s: LineState::Uninit } if active && unassigned().is_some() => state.clone(),
-        state => convert_back(state),
-    })
-}
-
-fn arm_entry_state(parent: &State, active: bool) -> State {
-    if active { parent.clone() } else { branch_state_converter(parent) }
-}
-
 /// The split dot, the arm lines and the join dot a conditional draws on one
 /// variable's column (an `Event::Branch` in its history).
 fn render_branch_dots(
@@ -1354,6 +1328,7 @@ fn render_branch_dots(
     timeline_data: &TimelineColumnData,
     visualization_data: &VisualizationData,
     dots: &mut DotLayer,
+    plan: Option<&RowPlan>,
 ) {
         let (line_number, event) = &history[index];
         // Top-of-branch dot on the parent column. Tooltip
@@ -1362,23 +1337,21 @@ fn render_branch_dots(
         // column visually at the line where the conditional
         // begins. When the branches share lines it sits on
         // the top corner of their diamond (#117).
-        let collapsed = branch_is_collapsed(*split_point, *merge_point);
         let rap = is.extract_rap().unwrap_or(&visualization_data.timelines[hash].resource_access_point);
         // A dot sits on a line of its column. Where none reaches
         // it, it isn't drawn, and its text goes on the column's
         // next dot (`DotLayer::carry`, #702).
-        // The split: the arms leave it in the state the column has
-        // there (as `render_branches` draws them), dotted while the
-        // column is mutably borrowed (`r = &mut s` live across the
-        // conditional, #722). The legs start at the split dot then too
-        // (#1371): left out, the dotted diamond forked in mid-line and
-        // each arm's first dot said s is live in the conditional.
-        let split_has_line = branch_history.iter().enumerate().any(|(i, arm)| {
-            let active = i == 0 && !arm.e_data.is_empty();
-            branch_entry_state(visualization_data, rap, arm, active).is_some_and(|parent| {
-                seg_drawn(rap, &arm_entry_state(&parent, active))
+        let arm_plan = |arm| plan?.arms.get(&(event.get_id(), arm));
+        let touches = |plan: Option<&RowPlan>, y, incoming| plan.is_some_and(|plan| {
+            plan.intervals.iter().any(|interval| {
+                let boundary = if incoming { interval.to } else { interval.from };
+                boundary_y(boundary) == y && seg_drawn(rap, &plan.cell(interval.cell).state())
             })
         });
+        let (fork_row, rise) = fork_anchor(history, index);
+        let split_y = boundary_y(Boundary::at(BoundaryKind::Fork, fork_row, -rise));
+        let split_has_line = touches(plan, split_y, true)
+            || (0..branch_history.len()).any(|arm| touches(arm_plan(arm), split_y, false));
         // A conditional on a column whose value was already moved
         // away (a nested `if` in an arm after `match (x, y)` moved
         // x into the temporary tuple): x isn't live in it, and no
@@ -1396,8 +1369,6 @@ fn render_branch_dots(
                 join.change.test_move_row,
             _ => None,
         };
-        let (fork_row, rise) = fork_anchor(history, index);
-        let split_y = boundary_y(Boundary::at(BoundaryKind::Fork, fork_row, -rise));
         // Text waiting from before the conditional goes on the
         // split dot, or else on each arm's first dot.
         let initializer = imaginary_arm.and_then(|arm| arm.initializer_bindings.get(rap.name()));
@@ -1485,7 +1456,7 @@ fn render_branch_dots(
             dots.set_carry(*hash, arm_carry.clone());
             render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots,
                 held_at_event, moved_in_enclosing_test || test_move.is_some(),
-                !branch.diverges && (result_in_continuation || stages_result));
+                !branch.diverges && (result_in_continuation || stages_result), arm_plan(arm));
             if branch.diverges && branch_history.iter().all(|b| b.diverges) {
                 // The end dot occupies the stop marker on this column.
                 let stop = ty.get_start_end(arm).1;
@@ -1527,18 +1498,18 @@ fn render_branch_dots(
                     }
                     _ => None,
                 };
-                let cy = get_y_axis_pos(*merge_point) + if collapsed { COLLAPSED_APEX } else { 0 };
+                let anchor = join_anchor(visualization_data, hash, history, event);
                 let m_data = EventDotData {
                     hash: *hash as u64,
                     dot_x: timeline_data.x_val,
-                    dot_y: cy,
+                    dot_y: boundary_y(anchor),
                     title: if exhausted {
                         "The iterator's next() returned None, so the loop exits instead of starting another iteration.".to_owned()
                     } else {
                         carried.unwrap_or_else(|| hover_messages::event_dot_branch_merge_after_break(&is.real_name(), live.len()))
                     },
                 };
-                append_dot(m_data, timeline_data, dots, None, rv_attrs::BRANCH_JOIN, *merge_point);
+                append_dot(m_data, timeline_data, dots, None, rv_attrs::BRANCH_JOIN, anchor.row);
             }
             return;
         }
@@ -1571,7 +1542,8 @@ fn render_branch_dots(
         let init = (!staged).then(|| branch_initialization(event)).flatten();
         let branch_keyword = if matches!(ty, BranchType::Match(..)) { "match" } else { "if" };
         let cx = timeline_data.x_val;
-        let cy = boundary_y(join_anchor(visualization_data, hash, history, *split_point, *merge_point));
+        let anchor = join_anchor(visualization_data, hash, history, event);
+        let cy = boundary_y(anchor);
         // A reference declared before the conditional whose
         // borrow ended in every arm (`end_outer_borrows_in_arms`).
         let borrow_ended_in_every_arm = !mixed_moved && !all_moved
@@ -1632,10 +1604,8 @@ fn render_branch_dots(
         // where that line ends (another arm moved s, #1297) and where
         // the column goes on after the join, dotted: the legs end at the
         // join dot, not in mid-line (#1371).
-        let join_has_line = branch_history.iter().enumerate().any(|(arm, b)| {
-            let end = arm_end_state(visualization_data, rap, event, arm);
-            !b.diverges && seg_drawn(rap, &end)
-        });
+        let reaches_join = |arm: usize| !branch_history[arm].diverges && touches(arm_plan(arm), cy, true);
+        let join_has_line = (0..branch_history.len()).any(reaches_join) || touches(plan, cy, false);
         // `None`: no join dot at all (the all-moved case below).
         let imaginary_join = imaginary_arm.and_then(|arm| {
             use crate::facts::{table::Init, ImaginaryChange};
@@ -1755,7 +1725,7 @@ fn render_branch_dots(
             let reference = hover_messages::event_dot_unchanged_shared_reference(rap.name());
             Some(format!("{moved}&lt;br&gt;{reference}"))
         } else if rap.is_ref() && init.is_some() && !mixed_moved {
-            join_has_line.then(hover_messages::event_dot_branch_merge_conditional_ends)
+            Some(hover_messages::event_dot_branch_merge_conditional_ends())
         } else if !staged && join.is_some_and(|j| j.cell.init == Init::Maybe
             && j.change.entry_maybe && j.change.test_wrote && !j.change.test_moved) {
             Some(hover_messages::event_dot_branch_merge_chain_new_value(
@@ -1928,7 +1898,7 @@ fn render_branch_dots(
             checked_unchanged || matches!(b.exit_state.as_ref(),
                 Some(State::OutOfScope | State::FullPrivilege { s: LineState::Uninit }))
         }) {
-            join_has_line.then(|| {
+            Some({
                 if join.is_some_and(|j| j.shared_ref_unchanged.is_some()) {
                     hover_messages::event_dot_unchanged_shared_reference(rap.name())
                 } else {
@@ -1943,8 +1913,7 @@ fn render_branch_dots(
             // Like a column after a plain move, it just ends with
             // the arms; the scope-end dot says why nothing is
             // dropped there (`all_moved_at_end`).
-            let checked_leg = branch_history.iter().enumerate().any(|(arm, b)| !b.diverges
-                && seg_drawn(rap, &arm_end_state(visualization_data, rap, event, arm))
+            let checked_leg = (0..branch_history.len()).any(|arm| reaches_join(arm)
                 && visualization_data.row_layout.unreachable_arms.contains(&(event.get_id(), arm)));
             join.filter(|j| {
                 let needs_end = if rap.is_member() {
@@ -2006,7 +1975,7 @@ fn render_branch_dots(
                     dot_y: cy,
                     title,
                 };
-                append_dot(m_data, timeline_data, dots, None, rv_attrs::BRANCH_JOIN, *merge_point);
+                append_dot(m_data, timeline_data, dots, None, rv_attrs::BRANCH_JOIN, anchor.row);
             }
             Some(title) if !title.is_empty() => {
                 let mut waiting = dots.take_carry(*hash);
@@ -2568,6 +2537,7 @@ fn render_dot(
     held_before: bool,
     moved_in_test: bool,
     result_in_continuation: bool,
+    plan: Option<&RowPlan>,
 ) {
     // Whether this column already holds a value before the current
     // event: an Acquire / Copy into a Copy-typed column that already
@@ -2667,16 +2637,17 @@ fn render_dot(
                 // before the conditional, and only that iterator's drop
                 // at a `return` is in it (#482): the variable itself
                 // takes no part, so no split or join dot.
-                for branch in branch_history.iter() {
+                for (index, branch) in branch_history.iter().enumerate() {
                     render_dot(hash, &branch.e_data, &branch.t_data, visualization_data, dots, false,
-                        moved_in_test, result_in_continuation && !branch.diverges);
+                        moved_in_test, result_in_continuation && !branch.diverges,
+                        plan.and_then(|plan| plan.arms.get(&(event.get_id(), index))));
                 }
                 continue;
             }
             Event::Branch { is, branch_history, ty, split_point, merge_point, .. } => {
                 render_branch_dots(hash, history, i, is, branch_history, ty,
                     split_point, merge_point, moved_at_event, held_at_event, moved_in_test, result_in_continuation,
-                    timeline_data, visualization_data, dots);
+                    timeline_data, visualization_data, dots, plan);
                 continue;
             }
             _ => {} //do nothing
@@ -3899,108 +3870,6 @@ pub(crate) fn break_join_dot(
         return all_carry.then_some((false, carrying));
     }
     None
-}
-
-/// A whole owner can run through a join connector if its own normal MIR
-/// edges still hold it after cleanup. The release mark starts the
-/// usable segment at the seam between the arm's column and connector.
-fn owner_arm_join_state(
-    vd: &VisualizationData, rap: &ResourceAccessPoint, branch: &BranchData,
-    column_bottom: usize,
-) -> Option<State> {
-    if branch.diverges || !matches!(rap, ResourceAccessPoint::Owner(owner) if !owner.is_closure) {
-        return None;
-    }
-    let function = *vd.fn_source_lines.get(rap.hash())?;
-    let cell = vd.state_table.executable_arm_join_cell(function, branch.source?, rap)?;
-    let ((row, last), earlier) = branch.e_data.split_last()?;
-    if cell.init == Init::Moved && !cell.borrowck_maybe {
-        let Event::Move { id, .. } = last else { return None };
-        let (local, _) = vd.row_layout.direct_moves.get(id)?;
-        return (cell.local == Some(*local)).then_some(State::OutOfScope);
-    }
-    if cell.init != Init::Own || cell.parts.is_some() || cell.may || cell.may_lend
-        || !cell.lent.is_empty() || cell.unnamed_maybe || cell.manually_taken.is_some()
-    {
-        return None;
-    }
-    // A shared dot can also depict a transfer. Its connector needs a
-    // display boundary that accounts for all the effects on that dot.
-    (*row == column_bottom && matches!(last, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
-        && !earlier.iter().any(|(at, _)| at == row))
-        .then_some(State::FullPrivilege { s: LineState::Full })
-}
-
-/// The state an arm reaches its conditional's join in, for drawing. A
-/// normal owner join can read the incoming edge directly. The other
-/// connectors use the arm's last span. A reference whose borrow ended in the arm
-/// (`end_outer_borrows_in_arms`) can reach the join with the dashed
-/// "r's borrow has ended on this path" rest of the arm (#495). Every arm
-/// that gets to the join has that rest, down to the join dot, which says
-/// "r's borrow ended in each branch above". An arm whose borrow ends on its
-/// last row has no rows left after it, and its last state (the borrow
-/// over, nothing held) drew no leg on to the join: the last arm of an
-/// `if` / `else` or `match`, and an `else if use(r)` whose condition is
-/// r's last use (#1370, #1338). Only where the borrow ended on every
-/// path (that join dot is drawn): an arm beside one that moved r has no
-/// join to go on to. Likewise an arm that ends with a conditional of its
-/// own whose every arm ended the borrow (#1326).
-pub(crate) fn arm_end_state(vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event, index: usize) -> State {
-    let Event::Branch { branch_history, ty, split_point, merge_point, join, .. } = event else { unreachable!() };
-    let branch = &branch_history[index];
-    if let Some(state) = owner_arm_join_state(vd, rap, branch, branch_column_rows(*split_point, *merge_point).1)
-    {
-        return state;
-    }
-    let end = branch.exit_state.clone().unwrap_or(State::OutOfScope);
-    if !rap.is_ref() || branch.diverges {
-        return end;
-    }
-    // A local can still contain an expired reference along this leg
-    // while its sibling moved it. Connect the expired leg to the
-    // compiler's maybe-moved join so the join explains the restriction.
-    if matches!(end, State::OutOfScope)
-        && join.as_ref().is_some_and(|join| join.cell.init == Init::Maybe && join.cell.cause == Some("moved"))
-        && branch.e_data.iter().any(|(_, event)| vd.row_layout.reference_stops.contains_key(&event.get_id()))
-        && vd.fn_source_lines.get(rap.hash()).copied().zip(branch.source)
-            .and_then(|(function, arm)| vd.state_table.executable_arm_join_cell(function, arm, rap))
-            .is_some_and(|cell| cell.init == Init::Own)
-    {
-        return State::FullPrivilege { s: LineState::Uninit };
-    }
-    let ended = |s: Option<&State>| matches!(s, Some(State::OutOfScope) | Some(State::FullPrivilege { s: LineState::Uninit }));
-    // The join's test for its "r's borrow ended in each branch above"
-    // dot (`borrow_ended_in_every_arm`).
-    let every_arm_ended = all_paths_present(ty, branch_history.len())
-        && branch_history.iter().all(|b| ends_borrow(&b.e_data) && ended(b.exit_state.as_ref()));
-    // Or its borrow ended before the conditional, and an arm that gave it a
-    // new one ended that (#1524): the join's "r's borrow ended before the
-    // branches above" dot. The arms that do nothing hold no borrow.
-    let every_arm_ended = every_arm_ended || (all_paths_present(ty, branch_history.len())
-        && branch_history.iter().any(|b| !b.diverges && ends_borrow(&b.e_data))
-        && branch_history.iter().filter(|b| !b.diverges).all(|b| ended(b.exit_state.as_ref())
-            && (ends_borrow(&b.e_data) || b.e_data.is_empty())));
-    // An arm beside one that moved r (`if c { take(m); }`, `Some(_) =>
-    // drop(m)`), where every other arm ended its borrow: the join has no
-    // dot (a reference whose borrow ended in only some arms gets none),
-    // so the arm's leg stops at its borrow end instead of running on,
-    // dashed, to nothing (#1416).
-    let reaching = || branch_history.iter().filter(|b| !b.diverges).map(|b| b.exit_state.as_ref());
-    if !every_arm_ended && !matches!(ty, BranchType::Loop(..)) && ended(Some(&end))
-        && reaching().any(|s| matches!(s, Some(State::ResourceMoved { .. })))
-        && reaching().all(|s| ended(s) || matches!(s, Some(State::ResourceMoved { .. }))) {
-        return State::OutOfScope;
-    }
-    if !matches!(end, State::OutOfScope) {
-        return end;
-    }
-    let ended_here = !matches!(ty, BranchType::Loop(..))
-        && every_arm_ended
-        && branch.e_data.iter().any(|(_, e)| matches!(e,
-            Event::StaticDie { .. } | Event::MutableDie { .. } | Event::OrAltBorrow { end: true, .. }));
-    let ended_in_nested = matches!(branch.e_data.last(), Some((_, Event::Branch { branch_history: inner, ty: inner_ty, .. }))
-        if all_paths_present(inner_ty, inner.len()) && inner.iter().all(|b| ends_borrow(&b.e_data)));
-    if ended_here || ended_in_nested { State::FullPrivilege { s: LineState::Uninit } } else { end }
 }
 
 fn branch_moves(event: &Event) -> (bool, bool) {
@@ -5649,7 +5518,8 @@ fn render_dots_string(
             dots.add_event(*hash, column.x_val, boundary_y(boundary), column,
                 hover_messages::state_uninitialized(rap.name()), false, None, "declare", boundary.row);
         }
-        render_dot(hash, &timeline.history, column, visualization_data, &mut dots, false, false, false);
+        render_dot(hash, &timeline.history, column, visualization_data, &mut dots, false, false, false,
+            plans.get(hash));
     }
     dots
 }
@@ -10281,7 +10151,7 @@ fn render_branches(
         let Event::Branch { branch_history, split_point, merge_point, ty, fork_above, id, .. } = ev else { continue };
         let (fork_row, rise) = fork_anchor(history, k);
         let split_y = boundary_y(Boundary::at(BoundaryKind::Fork, fork_row, -rise)) as f64;
-        let merge_y = boundary_y(join_anchor(visualization_data, hash, history, *split_point, *merge_point)) as f64;
+        let merge_y = boundary_y(join_anchor(visualization_data, hash, history, ev)) as f64;
         let (top_row, bottom_row) = branch_column_rows(*split_point, *merge_point);
         for (i, branch) in branch_history.iter().enumerate() {
             let mut path = parent_path.to_vec();
@@ -10298,10 +10168,10 @@ fn render_branches(
             // Turn onto the arm's column by its first mark or nested fork,
             // and leave only after its last mark or nested join.
             for (index, (_, event)) in branch.e_data.iter().enumerate() {
-                if let Event::Branch { split_point, merge_point, .. } = event {
+                if let Event::Branch { .. } = event {
                     let (row, rise) = fork_anchor(&branch.e_data, index);
                     top = top.min((get_y_axis_pos(row) - rise) as f64);
-                    bottom = bottom.max(boundary_y(join_anchor(visualization_data, hash, &branch.e_data, *split_point, *merge_point)) as f64);
+                    bottom = bottom.max(boundary_y(join_anchor(visualization_data, hash, &branch.e_data, event)) as f64);
                 } else {
                     let y = event_dot_y(&branch.e_data, index);
                     if dots.at.contains_key(&(*hash, branch.t_data.x_val, y)) {
@@ -12491,10 +12361,17 @@ fn join_rise(vd: &VisualizationData, hash: &u64, history: &[(usize, Event)], spl
     shared_merge_rises(full).get(&(split, merge)).copied().unwrap_or(0)
 }
 
-pub(crate) fn join_anchor(vd: &VisualizationData, hash: &u64, history: &[(usize, Event)], split: usize, merge: usize) -> Boundary {
-    let offset = if branch_is_collapsed(split, merge) { COLLAPSED_APEX }
-        else { -join_rise(vd, hash, history, split, merge) };
-    Boundary::at(BoundaryKind::Join, merge, offset)
+pub(crate) fn join_anchor(vd: &VisualizationData, hash: &u64, history: &[(usize, Event)], event: &Event) -> Boundary {
+    let Event::Branch { split_point, merge_point, join_row, .. } = *event else { unreachable!() };
+    let rise = join_rise(vd, hash, history, split_point, merge_point);
+    let compiler_row = join_row.and_then(|source| vd.row_lines.iter().position(|row| *row == Some(source)));
+    if let Some(row) = compiler_row.filter(|&row| row > merge_point || row == merge_point && rise > 0) {
+        // Spread shared joins in the latter half of the gap before the
+        // continuation, after the last row on the incoming legs.
+        return Boundary::at(BoundaryKind::Join, row, -rise / 2);
+    }
+    let offset = if branch_is_collapsed(split_point, merge_point) { COLLAPSED_APEX } else { -rise };
+    Boundary::at(BoundaryKind::Join, merge_point, offset)
 }
 
 /// The y of the dot for event `i` of a column's `history`. Usually its
@@ -12509,7 +12386,11 @@ pub(crate) fn join_anchor(vd: &VisualizationData, hash: &u64, history: &[(usize,
 /// the join dot. The same holds for a conditional whose split dot is
 /// raised half a row above its line (`binds_at_split`): an event of
 /// the condition on that line goes on the raised split dot (#509).
-pub(crate) fn event_dot_y(history: &[(usize, Event)], i: usize) -> i64 {
+fn event_dot_y(history: &[(usize, Event)], i: usize) -> i64 {
+    boundary_y(event_anchor(history, i, BoundaryKind::Continuation))
+}
+
+pub(crate) fn event_anchor(history: &[(usize, Event)], i: usize, kind: BoundaryKind) -> Boundary {
     let line = history[i].0;
     let collapsed = |ev: &Event, on: fn(usize, usize) -> usize| matches!(ev,
         Event::Branch { split_point, merge_point, .. }
@@ -12532,7 +12413,7 @@ pub(crate) fn event_dot_y(history: &[(usize, Event)], i: usize) -> i64 {
     } else {
         0
     };
-    boundary_y(Boundary::at(BoundaryKind::Continuation, line, offset))
+    Boundary::at(kind, line, offset)
 }
 
 /// `event_dot_y` of the event `id` on `hash`'s column (or in one of its
@@ -12784,6 +12665,7 @@ mod tests {
     /// A `Branch` event with `n` empty arms, its widths populated.
     fn branch(arms: Vec<BranchData>) -> Vec<(usize, Event)> {
         let mut events = vec![(0, Event::Branch {
+            join_row: None,
             join: None,
             synthetic_maybe_init: false,
             is: ResourceTy::Anonymous,
@@ -12815,10 +12697,12 @@ mod tests {
     #[test]
     fn join_anchor_places_collapsed_and_nested_joins() {
         let vd = VisualizationData::default();
-        let collapsed = join_anchor(&vd, &1, &[], 8, 8);
-        assert_eq!(boundary_y(collapsed), get_y_axis_pos(8) + COLLAPSED_APEX);
-
         let mut inner = branch(vec![arm(Vec::new())]);
+        if let Event::Branch { split_point, merge_point, .. } = &mut inner[0].1 {
+            (*split_point, *merge_point) = (8, 8);
+        }
+        assert_eq!(boundary_y(join_anchor(&vd, &1, &inner, &inner[0].1)),
+            get_y_axis_pos(8) + COLLAPSED_APEX);
         if let Event::Branch { split_point, merge_point, .. } = &mut inner[0].1 {
             (*split_point, *merge_point) = (6, 8);
         }
@@ -12826,7 +12710,8 @@ mod tests {
         if let Event::Branch { split_point, merge_point, .. } = &mut outer[0].1 {
             (*split_point, *merge_point) = (4, 8);
         }
-        let inner = join_anchor(&vd, &1, &outer, 6, 8);
+        let Event::Branch { branch_history, .. } = &outer[0].1 else { unreachable!() };
+        let inner = join_anchor(&vd, &1, &outer, &branch_history[0].e_data[0].1);
         assert_eq!(boundary_y(inner), get_y_axis_pos(8) - LINE_SPACE / 2);
     }
 

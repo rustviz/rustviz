@@ -281,6 +281,7 @@ struct ArmBoundaryCells {
     entry_row: Option<usize>,
     entry: Option<Cells>,
     join: Option<Cells>,
+    #[cfg(test)]
     join_runs: bool,
     synthetic_entry: Option<SyntheticCells>,
     synthetic_join: Option<SyntheticCells>,
@@ -362,6 +363,7 @@ impl DropWording {
 #[derive(Debug)]
 struct BodyJoins {
     joins: FxIndexMap<rustc_hir::HirId, BTreeMap<String, JoinCell>>,
+    continuations: FxIndexMap<rustc_hir::HirId, usize>,
     /// Compiler places for projected columns whose RAP carries no local.
     unique_places: BTreeMap<String, Option<rustc_middle::mir::Local>>,
 }
@@ -803,6 +805,10 @@ impl StateTable {
         (place.cell.local == Some(local)).then_some(place)
     }
 
+    pub(crate) fn join_row(&self, body: DefId, branch: rustc_hir::HirId) -> Option<usize> {
+        self.joins.get(&body)?.continuations.get(&branch).copied()
+    }
+
     pub(crate) fn join_field_cell(&self, function: FunctionStart, join: &JoinCell, column: &str) -> Option<Cell> {
         let field = self.joins.get(&function.body)?.joins.get(&join.branch)?.get(column)?;
         (field.cell.local == join.cell.local).then(|| field.cell.clone())
@@ -822,6 +828,7 @@ impl StateTable {
         cells.as_ref()?.get(column)
     }
 
+    #[cfg(test)]
     pub(crate) fn executable_arm_join_cell(
         &self, function: FunctionStart, arm: SourceArm,
         column: &crate::svg_generator::data::ResourceAccessPoint,
@@ -1428,6 +1435,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             entry_row: bounds.entry_row,
             entry: bounds.entry.as_ref().map(cells_of),
             join: bounds.join.as_ref().map(cells_of),
+            #[cfg(test)]
             join_runs: bounds.join_runs,
             synthetic_entry: bounds.entry.as_ref().map(|state| state.synthetic.clone()),
             synthetic_join: bounds.join.as_ref().map(|state| state.synthetic.clone()),
@@ -1520,7 +1528,8 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
             if *local != Some(column.local) { *local = None; }
         }).or_insert(Some(column.local));
     }
-    BodyJoins { joins, unique_places }
+    let continuations = b.joins.iter().filter_map(|(&id, join)| Some((id, join.continuation_row?))).collect();
+    BodyJoins { joins, continuations, unique_places }
 }
 
 #[cfg(test)]

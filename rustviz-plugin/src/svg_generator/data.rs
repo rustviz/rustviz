@@ -3012,6 +3012,7 @@ pub enum Event {
     // Mirrors the ExternalEvent Branch
     Branch {
       join: Option<std::rc::Rc<crate::facts::table::JoinCell>>,
+      join_row: Option<usize>,
       synthetic_maybe_init: bool,
       is: ResourceTy,
       branch_history: Vec<BranchData>,
@@ -3557,16 +3558,6 @@ pub fn init_join<'a>(maybe_init: bool, ends: impl IntoIterator<Item = &'a State>
         (true, _) => Some(InitJoin::Maybe { moved }),
         (false, true) => Some(InitJoin::AllMoved),
         (false, false) => None,
-    }
-}
-
-pub fn convert_back(s: &State) -> State {
-    match s {
-        State::FullPrivilege { s: LineState::ConditionalRemainder } => s.clone(),
-        State::FullPrivilege { s: LineState::Uninit } => State::OutOfScope,
-        State::FullPrivilege { .. } => State::FullPrivilege { s: LineState::Full },
-        State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Full },
-        _ => s.clone() 
     }
 }
 
@@ -5299,6 +5290,7 @@ impl Visualizable for VisualizationData {
                     b_history.push((line_number,  
                         Event::Branch {
                                         join: join_id.and_then(|id| self.state_table.join_cell(*body, id, rap)).cloned().map(std::rc::Rc::new),
+                                        join_row: join_id.and_then(|id| self.state_table.join_row(*body, id)),
                                         synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(rap.hash()))
                                             .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(*body, join, place)),
                                         is: is.clone(),
@@ -5571,6 +5563,7 @@ impl Visualizable for VisualizationData {
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 
                                         join: join_id.and_then(|id| self.state_table.join_cell(body, id, var)).cloned().map(std::rc::Rc::new),
+                                        join_row: join_id.and_then(|id| self.state_table.join_row(body, id)),
                                         synthetic_maybe_init: join_id.zip(self.row_layout.synthetic_places.get(var.hash()))
                                             .is_some_and(|(join, place)| self.state_table.synthetic_join_maybe_assigned(body, join, place)),
                                         is,

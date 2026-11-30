@@ -1,7 +1,7 @@
 //! Project compiler boundaries onto a column. A stroke needs the same place
 //! state leaving its first boundary and entering its second boundary.
 
-use super::timeline_panel::{event_dot_y, fork_anchor, get_y_axis_pos, join_anchor};
+use super::timeline_panel::{event_anchor, fork_anchor, get_y_axis_pos, join_anchor};
 use crate::facts::SourceArm;
 use crate::facts::schema::{RowPlanEffectKind, SegmentPoint, SyntheticCell, TempValue};
 use crate::facts::table::{Cell, Init, same_arm_path};
@@ -306,11 +306,9 @@ fn plan_leg(
     // All rows here are display coordinates. The event IDs and compiler
     // places select the facts regardless of where the marks were stacked.
     let mut fork_ranges = Vec::new();
-    for (index, (row, event)) in history.iter().enumerate() {
+    for (index, (_, event)) in history.iter().enumerate() {
         use BoundaryKind::*;
         if let Event::Branch {
-            split_point,
-            merge_point,
             branch_history,
             join,
             ..
@@ -342,7 +340,7 @@ fn plan_leg(
             };
             let (fork_row, rise) = fork_anchor(history, index);
             let fork = Boundary::at(Fork, fork_row, -rise);
-            let join = join_anchor(vd, hash, history, *split_point, *merge_point).at_point(store);
+            let join = join_anchor(vd, hash, history, event).at_point(store);
             fork_ranges.push((boundary_y(fork), boundary_y(join)));
             let mut endpoint = Endpoint::new(fork, entry, None);
             endpoint.disconnects = true;
@@ -471,12 +469,7 @@ fn plan_leg(
             Event::LoopExitMove { definite: true, .. } => (Move, point.map(before), point),
             _ => continue,
         };
-        let boundary = Boundary::at(
-            kind,
-            *row,
-            event_dot_y(history, index) - get_y_axis_pos(*row),
-        )
-        .at_point(output.or(input));
+        let boundary = event_anchor(history, index, kind).at_point(output.or(input));
         let at_mark = |point| match on_leg(point).then(|| table.row_plan_point(function?, rap.name(), synthetic, point)).flatten()? {
             Ok(cell) if cell.local.is_some() && shown_local.is_none_or(|local| cell.local == Some(local)) =>
                 Some(DrawCell::Named(Box::new(cell.clone()))),
@@ -524,7 +517,7 @@ fn plan_leg(
             {
                 continue;
             }
-            for (index, (row, event)) in child.history.iter().enumerate() {
+            for (index, (_, event)) in child.history.iter().enumerate() {
                 let kind = match event {
                     Event::Acquire { .. }
                     | Event::Copy { .. }
@@ -545,12 +538,7 @@ fn plan_leg(
                 if input == output {
                     continue;
                 }
-                let boundary = Boundary::at(
-                    kind,
-                    *row,
-                    event_dot_y(&child.history, index) - get_y_axis_pos(*row),
-                )
-                .at_point(Some(point));
+                let boundary = event_anchor(&child.history, index, kind).at_point(Some(point));
                 let y = boundary_y(boundary);
                 if endpoints.iter().any(|endpoint| {
                     endpoint.boundary.point == Some(point) || boundary_y(endpoint.boundary) == y
@@ -931,10 +919,10 @@ impl RowPlan {
                 // Nested arms can still have their own compiler identity.
                 let mut nested = Self::empty(None);
                 for (index, (_, event)) in arm.e_data.iter().enumerate() {
-                    let Event::Branch { split_point, merge_point, .. } = event else { continue };
+                    let Event::Branch { .. } = event else { continue };
                     let (row, rise) = fork_anchor(&arm.e_data, index);
                     let fork = Boundary::at(BoundaryKind::Fork, row, -rise);
-                    let join = join_anchor(vd, column.resource_access_point.hash(), &arm.e_data, *split_point, *merge_point);
+                    let join = join_anchor(vd, column.resource_access_point.hash(), &arm.e_data, event);
                     nested.plan_arms(vd, column, event, leg, fork, join);
                 }
                 self.arms.insert((*id, index), nested);

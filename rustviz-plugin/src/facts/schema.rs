@@ -722,6 +722,8 @@ fn conditional_joins<S: serde::Serializer>(
 pub struct Join {
     #[serde(serialize_with = "location")]
     pub at: Location,
+    #[serde(skip)]
+    pub(crate) continuation_row: Option<usize>,
     #[serde(flatten)]
     pub state: State,
     /// Checked incoming edges, including any edges that cannot execute.

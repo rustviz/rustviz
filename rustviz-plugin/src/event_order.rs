@@ -2457,9 +2457,13 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(at) = self.issues.get(&id).and_then(|&loan| self.loan(loan)?.issue) {
                     layout.plan_loan_starts.insert(id, SegmentPoint::After(at));
                 }
-                if let Some(ends) = self.references.ends.get(&id) {
+                if end(event) {
                     let selected = layout.arm_end_occurrences.get(&id);
-                    let mut releases = ends.iter().filter(|end| end.release
+                    let bound = self.references.ends.get(&id);
+                    let mut releases = bound.into_iter().flatten().copied()
+                        .chain(self.ends.get(&id).into_iter().flatten().filter(|_| bound.is_none())
+                            .flat_map(|&loan| self.reference_facts.ends(loan)))
+                        .filter(|end| end.release
                         && end.fact.drop_route == DropRoute::Normal
                         && selected.is_none_or(|occurrence| *occurrence == end.fact.occurrence));
                     if let Some(first) = releases.next().map(|end| end.fact.occurrence) {
