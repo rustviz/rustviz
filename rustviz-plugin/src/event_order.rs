@@ -2028,6 +2028,31 @@ impl<'tcx> Order<'_, 'tcx> {
         slots.first().filter(|_| slots.len() == 1).cloned()
     }
 
+    fn shared_loan_survives_overwrite(&self, event: &E, point: SegmentPoint) -> Option<String> {
+        let E::StaticDie { from: ResourceTy::Value(field), to: ResourceTy::Value(lender), .. } = event else {
+            return None;
+        };
+        let SegmentPoint::Before(at) = point else { return None };
+        let slot = self.projected_column(field)?;
+        let statement = self.body[at.block].statements.get(at.statement_index)?;
+        let StatementKind::Assign(write) = &statement.kind else { return None };
+        let written = TransientPlace::new(self.tcx, write.0);
+        if written.local != slot.local || !slot.projection.starts_with(&written.projection) {
+            return None;
+        }
+        let local = lender.owner_local()?;
+        let observed = |point| self.facts.segment_points.get(&point).or_else(|| self.facts.row_plan_points.get(&point))
+            .filter(|state| state.locals.get(lender.name()) == Some(&Some(local)))?
+            .lent.get(lender.name());
+        let before = observed(point)?;
+        let after = observed(SegmentPoint::After(at))?;
+        after.iter().any(|loan| loan.kind == "shared" && before.iter().any(|prior| prior.loan == loan.loan)).then(|| {
+            let field = crate::svg_generator::hover_messages::styled_name_html(field.name());
+            let lender = crate::svg_generator::hover_messages::styled_name_html(lender.name());
+            format!("{field} is overwritten here. The borrow checker still counts a shared borrow that restricts access to {lender} after the store.")
+        })
+    }
+
     /// The receiving binding is initialized by moving an enum payload
     /// from the owner depicted on the other side of the same mark.
     fn payload_move(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
@@ -2383,6 +2408,9 @@ impl<'tcx> Order<'_, 'tcx> {
                         .filter(|p| self.facts.segment_points.contains_key(p) && !self.facts.window_only_points.contains(p))
                     {
                         layout.segment_points.insert(event.get_id(), point);
+                        if let Some(title) = self.shared_loan_survives_overwrite(event, point) {
+                            layout.joined_end_titles.insert(event.get_id(), (title, None));
+                        }
                         if let SegmentPoint::Edge { from, .. } = point {
                             if matches!(event, E::StaticDie { .. }) && self.body[from.block].statements.get(from.statement_index)
                                 .is_some_and(|stmt| matches!(&stmt.kind, StatementKind::Assign(assign)

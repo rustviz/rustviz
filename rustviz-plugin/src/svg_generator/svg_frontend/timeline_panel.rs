@@ -7,7 +7,7 @@ use crate::svg_generator::data::{AltEnd, FieldLenders, ApproxNote, NoteEvent, pl
 use crate::svg_generator::hover_messages::{self, styled_name_html};
 use crate::svg_generator::svg_frontend::line_styles::OwnerLine;
 use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
-use super::row_plan::{self, boundary_y, Boundary, BoundaryKind, DrawCell, RowPlan};
+use super::row_plan::{self, boundary_y, Boundary, BoundaryKind, DrawCell, Interval, RowPlan};
 use handlebars::Handlebars;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Serialize;
@@ -10112,9 +10112,8 @@ struct BranchSeg {
     p2: (f64, f64),
     state: State,
     title: String,
-    /// The arm's label when this is a dashed (`Gray`) vertical: its
-    /// `title` names the underlined code, so it's reworded if hovering
-    /// it underlines nothing (see `reword_unlit_inactive`).
+    /// The arm's label on a vertical stretch beside another arm's code.
+    /// Its title is reworded if hovering it underlines nothing.
     inactive_arm: Option<String>,
     /// The solid stretch around a one-row arm's own row (#845); hovering
     /// it underlines that row.
@@ -10406,7 +10405,7 @@ fn planned_arm(
         let (y1, y2) = (boundary_y(from) as f64, boundary_y(to) as f64);
         if y1 < geometry.split_y || (joins && y2 > geometry.merge_y) { continue; }
         let cell = plan.cell(interval.cell);
-        let Some((state, title)) = planned_segment(rap, vd, from.row, cell, true) else { continue };
+        let Some((state, title)) = planned_segment(rap, vd, interval, cell, true) else { continue };
         if title.is_empty() || !seg_drawn(rap, &state) { continue; }
         let token = RowPlan::cell_key(hash, interval.cell);
         let cell_id = format!("{token}:{id}:{index}");
@@ -10440,9 +10439,13 @@ fn planned_arm(
             };
             let gray = matches!(style,
                 State::FullPrivilege { s: LineState::Gray } | State::PartialPrivilege { s: LineState::Gray });
+            // A revoked column keeps its dotted stroke in the padding.
+            // Its loan and the identity of the arm both still apply.
+            let inactive = !split && !join && (gray
+                || passive && matches!(style, State::RevokedPrivilege { .. }));
             let fieldless = join.then(|| interval.input.fact().ok().and_then(|cell|
                 fieldless_join_title(vd, rap, id, index, cell))).flatten();
-            let with_context = gray || fieldless.is_some();
+            let with_context = gray || inactive || fieldless.is_some();
             let title = match fieldless {
                 Some(explanation) if explanation != title => format!("{explanation} {title}"),
                 _ => title.clone(),
@@ -10474,7 +10477,7 @@ fn planned_arm(
                 p1: geometry.point(start, joins), p2: geometry.point(end, joins), state: style,
                 title, rows, own_row: geometry.own_y.is_some_and(|(first, last)| first == last)
                     && !split && !join && !passive,
-                inactive_arm: (gray && !split && !join).then(|| label.to_owned()),
+                inactive_arm: inactive.then(|| label.to_owned()),
                 provenance: format!(" data-rv-cell=\"{cell_id}\" data-rv-leg=\"{leg}\""),
             });
         }
@@ -10534,7 +10537,7 @@ fn imaginary_leg(
                 (state, hover_messages::state_imaginary_ref(rap.name(), kind.mutable, shared, may_lend))
             }
         }
-        Init::Own | Init::Partly => owner_segment_of(rap, vd, row, &full, &cell, true, false,
+        Init::Own | Init::Partly => owner_segment_of(rap, vd, row, &full, &cell, true, false, false,
             &|column| vd.state_table.imaginary_arm(edge)?.entry.get(column))?,
     };
     let note = hover_messages::event_dot_dead_else_note(rap.name());
@@ -10582,7 +10585,7 @@ fn has_partial_move(cell: &crate::facts::table::Cell) -> bool {
 fn seg_underline_y(seg: &BranchSeg, own_y: Option<(f64, f64)>, split_row: f64, row_lines: Option<&[Option<usize>]>) -> Option<(f64, f64)> {
     if (seg.p1.0 - seg.p2.0).abs() > 1e-6 { return None; }
     let (top, bot) = (seg.p1.1.min(seg.p2.1), seg.p1.1.max(seg.p2.1));
-    if state_is_dashed(&seg.state) {
+    if seg.inactive_arm.is_some() || state_is_dashed(&seg.state) {
         // Stay off the arm's own rows (rows are 30px apart; the hover
         // script matches a row within 2px of the range).
         // Nor the conditional's own line (an `if let`'s arms fork from it).
@@ -10894,7 +10897,7 @@ fn render_trunk(
         let y2 = boundary_y(interval.to);
         let cell = plan.cell(interval.cell);
         if cell.init() == Init::Moved && !rap.is_ref() { continue; }
-        let Some((state, title)) = planned_segment(rap, vd, from, cell, false) else { continue };
+        let Some((state, title)) = planned_segment(rap, vd, interval, cell, false) else { continue };
         if title.is_empty() { continue; }
         let title = if let_else_segment(vd, rap, history, from, to) {
             format!("{LET_ELSE_SUCCESS_TOOLTIP}{title}")
@@ -10924,15 +10927,20 @@ fn render_trunk(
 
 /// Render a snapshot and read related places at that same boundary.
 fn planned_segment(
-    rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, cell: &DrawCell<'_>, arm: bool,
+    rap: &ResourceAccessPoint, vd: &VisualizationData, interval: &Interval<'_>, cell: &DrawCell<'_>, arm: bool,
 ) -> Option<(State, String)> {
+    let row = interval.from.row;
+    let stacked = interval.from.kind == BoundaryKind::Transition
+        && interval.to.kind == BoundaryKind::Transition
+        && rv_attrs::line_of(row, &vd.row_lines).is_some_and(|source|
+            rv_attrs::line_of(interval.to.row, &vd.row_lines) == Some(source));
     let state = cell.state();
     match cell.fact() {
         Ok(cell) if rap.is_ref() && cell.init == Init::Maybe =>
             Some((state, hover_messages::state_maybe_init(rap.name(), cell))),
         Ok(cell) if rap.is_ref() => Some(reference_segment(&state, rap, vd, Some(cell))),
         Ok(owner) if !rap.is_closure() => owner_segment_of(rap, vd, row, &state, owner,
-            false, arm, &|name| cell.related(name)),
+            false, arm, stacked, &|name| cell.related(name)),
         _ => {
             let title = timeline_segment_title(&state, rap, vd, Some(row));
             Some((state, title))
@@ -10942,7 +10950,7 @@ fn planned_segment(
 
 fn owner_segment_of<'a>(
     rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, layout: &State,
-    cell: &crate::facts::table::Cell, imaginary: bool, arm: bool,
+    cell: &crate::facts::table::Cell, imaginary: bool, arm: bool, stacked: bool,
     cell_for: &impl Fn(&str) -> Option<&'a crate::facts::table::Cell>,
 ) -> Option<(State, String)> {
     let name = rap.name();
@@ -11011,7 +11019,7 @@ fn owner_segment_of<'a>(
             append_drop_holder(&mut loan_title, name, holder);
         }
     }
-    if !whole_title || !whole || cell.option_ref_copy().is_some()
+    if !whole_title || !whole || cell.option_ref_copy().is_some() || stacked
         || keep_ownership
     {
         // The value's own loans and a borrow of the value can coexist.

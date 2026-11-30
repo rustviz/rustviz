@@ -86,9 +86,13 @@ impl<'a> DrawCell<'a> {
     }
 
     pub(crate) fn reference_live(&self) -> Option<bool> {
+        self.0.reference_live()
+    }
+
+    fn loans(&self) -> &'a [crate::facts::schema::Lent] {
         match self.fact() {
-            Ok(cell) => cell.reference_live(),
-            Err(cell) => cell.reference_type.map(|_| !cell.holds.is_empty()),
+            Ok(cell) => &cell.lent,
+            Err(cell) => &cell.lent,
         }
     }
 
@@ -282,7 +286,7 @@ fn anchored_row<'a>(
     };
     let mut result: Vec<Endpoint<'a>> = Vec::new();
     let mut between = None;
-    for change in transitions.chunk_by(|a, b| occurrence(a.point) == occurrence(b.point)) {
+    for change in transitions.chunk_by(|a, b| !b.after_receipt && occurrence(a.point) == occurrence(b.point)) {
         // Two different outgoing sides of one effect require different
         // observations. Only merge snapshots that agree on this leg.
         let mut anchors = change.iter().filter_map(|effect| {
@@ -330,7 +334,15 @@ fn anchored_row<'a>(
         }
         result.push(Endpoint::row(anchor, before, after, first.changed));
     }
-    if between.is_some() { return None; }
+    if let Some(after) = between {
+        let last = result.last_mut()?;
+        // A row may finish with effects for another column, for example
+        // a borrow of a field after a borrow of the whole struct returns.
+        // Keep the proved interval between the two pictured marks. The
+        // unpictured suffix must reach this leg's row exit.
+        if output.is_none() || !same(after.as_ref(), output) { return None; }
+        *last = Endpoint::row(last.boundary, last.input, after, true);
+    }
     let first = result.first()?;
     let last = result.last()?;
     (input.is_none_or(|input| same(Some(input), first.input.as_ref()))
@@ -366,6 +378,7 @@ fn plan_leg<'a>(
     let mut transition_marks = BTreeMap::new();
     let mut conflicting_marks = BTreeSet::new();
     let mut receipt_points = BTreeSet::new();
+    let mut return_points = BTreeSet::new();
     let edges: BTreeMap<_, _> = function.into_iter()
         .flat_map(|function| table.row_plan_continuations(function, place, leg))
         .map(|(from, to, cell)| ((from, to), DrawCell(cell))).collect();
@@ -420,6 +433,9 @@ fn plan_leg<'a>(
                 .or(receipt)
                 .or_else(|| layout.scope_ends.get(&id)?.normal_occurrence.map(SegmentPoint::After));
             if let Some(point) = point {
+                if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
+                    return_points.insert(point);
+                }
                 if receipt == Some(point) && matches!(event, Event::Acquire { .. } | Event::Copy { .. }
                     | Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
                 {
@@ -497,10 +513,31 @@ fn plan_leg<'a>(
             |point| receipt_points.contains(&point)) {
             transitions.entry(transition.row).or_default().push(transition);
         }
-        let mut structural: BTreeSet<_> = endpoints.iter().map(|endpoint| {
-            result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());
-            boundary_y(endpoint.boundary)
-        }).collect();
+        let structural_count = endpoints.len();
+        for endpoint in endpoints.iter_mut().filter(|end| end.boundary.kind == Join) {
+            let y = boundary_y(endpoint.boundary);
+            let Some(before) = endpoint.output else { continue };
+            let returns = transitions.values().flatten().filter_map(|effect| {
+                let anchor = transition_marks.get(&effect.point)?;
+                (effect.on_leg && return_points.contains(&effect.point) && boundary_y(*anchor) == y
+                    && effect.input.map(DrawCell).is_some_and(|input| input.same_access(&before)))
+                    .then(|| effect.output.map(DrawCell)).flatten()
+            });
+            let mut returns = returns.filter(|after| {
+                // A call's lend and reacquire can share an anchor and
+                // point at its borrow issue. Require a genuine release.
+                after.init() == before.init() && after.loans().len() < before.loans().len()
+                    && after.loans().iter().all(|loan| before.loans().iter()
+                        .any(|prior| (prior.loan, prior.kind) == (loan.loan, loan.kind)))
+            });
+            if let Some(after) = returns.next().filter(|first| returns.all(|cell| first.same_access(&cell))) {
+                // The join's input is also the input to the return on
+                // this dot. Its outgoing stroke sees the completed return.
+                endpoint.output = Some(after);
+            }
+        }
+        let mut structural: BTreeSet<_> = endpoints.iter()
+            .map(|endpoint| boundary_y(endpoint.boundary)).collect();
         let start = endpoints.iter().find(|endpoint| matches!(endpoint.boundary.kind, Entry | ArmEntry | LoopEntry))
             .map_or(i64::MIN, |endpoint| boundary_y(endpoint.boundary));
         let end = arm_end.map_or(i64::MAX, boundary_y);
@@ -547,15 +584,29 @@ fn plan_leg<'a>(
                         visible(anchor) && (rv_attrs::line_of(anchor.row, &vd.row_lines) == Some(source)
                             || (index == 0 || anchor.row > rows[index - 1].1)
                                 && rows.get(index + 1).is_none_or(|next| anchor.row < next.1))
-                    }))
-                .filter(|ends| ends.len() > 1 || boundary_y(ends[0].boundary) != boundary_y(boundary));
+                    }));
             if let Some(anchored) = anchored {
-                for mut endpoint in anchored {
-                    endpoint.source = Some(source);
-                    result.record_endpoint(&endpoint);
-                    endpoints.push(endpoint);
+                let first = &anchored[0];
+                if let Some(arm) = endpoints.first_mut().filter(|arm|
+                    matches!(arm.boundary.kind, ArmEntry | LoopEntry)
+                        && boundary_y(arm.boundary) < boundary_y(first.boundary)
+                        && rv_attrs::line_of(arm.boundary.row, &vd.row_lines) == Some(source)
+                        && first.output.as_ref().zip(arm.output.as_ref())
+                            .is_some_and(|(after, entry)| after.same_access(entry))
+                        && first.input.as_ref().is_some_and(|before| before.init().has_value()))
+                {
+                    // The arm snapshot can be below its first plotted
+                    // effect on this row, such as a borrow in the test.
+                    arm.output = first.input;
                 }
-                continue;
+                if anchored.len() > 1 || boundary_y(first.boundary) != boundary_y(boundary) {
+                    for mut endpoint in anchored {
+                        endpoint.source = Some(source);
+                        result.record_endpoint(&endpoint);
+                        endpoints.push(endpoint);
+                    }
+                    continue;
+                }
             }
             // The selected compiler edge owns an apex. Sample later
             // effects on this same source row only at distinct anchors.
@@ -606,6 +657,9 @@ fn plan_leg<'a>(
             }
             endpoints.push(endpoint);
         }
+        for endpoint in &endpoints[..structural_count] {
+            result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());
+        }
     }
 
     for endpoint in &mut endpoints {
@@ -639,9 +693,38 @@ impl<'a> RowPlan<'a> {
         }
     }
 
-    fn sweep(&mut self, endpoints: Vec<Endpoint<'a>>, leg: &Leg, forks: &[(i64, i64)],
+    fn sweep(&mut self, mut endpoints: Vec<Endpoint<'a>>, leg: &Leg, forks: &[(i64, i64)],
         edges: &BTreeMap<(usize, usize), DrawCell<'a>>,
     ) {
+        // A selected forward edge can skip a display row that has a
+        // snapshot on only one side. Use that edge through the padding
+        // if the two ends and all existing samples agree. A pictured
+        // effect or a structural boundary owns its own observation.
+        let mut by_source = BTreeMap::<_, (usize, usize)>::new();
+        for (i, endpoint) in endpoints.iter().enumerate() {
+            if let Some(source) = endpoint.source {
+                by_source.entry(source).and_modify(|range| range.1 = i).or_insert((i, i));
+            }
+        }
+        for (&(from, to), &cell) in edges {
+            let Some((&(_, first), &(last, _))) = by_source.get(&from).zip(by_source.get(&to)) else { continue; };
+            if first + 1 >= last
+                || !endpoints[first].output.is_some_and(|out| out.same_access(&cell))
+                || !endpoints[last].input.is_some_and(|input| input.same_access(&cell))
+            {
+                continue;
+            }
+            let padding = &mut endpoints[first + 1..last];
+            if padding.iter().all(|sample| sample.between_rows
+                && sample.boundary.kind == BoundaryKind::Continuation
+                && sample.input.iter().chain(&sample.output).all(|seen| seen.same_access(&cell)))
+            {
+                for sample in padding {
+                    sample.input.get_or_insert(cell);
+                    sample.output.get_or_insert(cell);
+                }
+            }
+        }
         for pair in endpoints.windows(2) {
             let [left, right] = pair else { unreachable!() };
             let (start, end) = (boundary_y(left.boundary), boundary_y(right.boundary));

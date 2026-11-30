@@ -205,11 +205,22 @@ impl<'a> ObservedCell<'a> {
     pub(crate) fn related(self, name: &str) -> Option<&'a Cell> {
         self.snapshot.named(name)
     }
+
+    pub(crate) fn reference_live(self) -> Option<bool> {
+        match self.cell {
+            Ok(cell) => cell.reference_live(),
+            Err(cell) => cell.reference_type.map(|_| !cell.holds.is_empty()),
+        }
+    }
 }
 
 pub(crate) struct RowTransition<'a> {
     pub row: usize,
     pub point: SegmentPoint,
+    pub on_leg: bool,
+    /// This release follows a reference installation in the same
+    /// instruction. Its input is the installed value.
+    pub after_receipt: bool,
     pub input: Option<ObservedCell<'a>>,
     pub output: Option<ObservedCell<'a>>,
     pub changed: bool,
@@ -736,7 +747,14 @@ impl StateTable {
                 SegmentPoint::Before(_) => continue,
                 SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => SegmentPoint::Before(at),
             };
-            let (input, output) = (at(before), at(point));
+            let output = at(point);
+            let installed = match point {
+                SegmentPoint::Edge { from, to } if to == from.successor_within_block() && marked(point)
+                    && receipt(SegmentPoint::After(from)) && output.and_then(ObservedCell::reference_live) == Some(false) =>
+                    at(SegmentPoint::After(from)).filter(|cell| cell.reference_live() == Some(true)),
+                _ => None,
+            };
+            let input = installed.or_else(|| at(before));
             // Installing a new reference can keep the same permissions
             // while changing which compiler loans the slot carries.
             // Split an ongoing stroke when the new generation also
@@ -760,7 +778,10 @@ impl StateTable {
             // meet on that boundary even when the fact cell has one state.
             let caller_lend = output.is_some_and(|sample| sample.cell.is_ok_and(|cell| cell.caller_reborrow));
             if changed || caller_lend && marked(point) {
-                rows.entry(row).or_default().push((path, RowTransition { row, point, input, output, changed }));
+                rows.entry(row).or_default().push((path, RowTransition {
+                    row, point, on_leg: same_arm_path(path, leg),
+                    after_receipt: installed.is_some(), input, output, changed,
+                }));
             }
         }
         rows.into_values().flat_map(|changes| {
