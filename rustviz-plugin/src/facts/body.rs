@@ -6747,6 +6747,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         !assigned_locals.contains(arg) && !stores.addressed.iter().any(|place| place.local == *arg)
             && matches!(body.local_decls[*arg].ty.kind(), TyKind::Ref(_, pointee, _) if regions_of(*pointee).is_empty()))
         .collect();
+    let caller_reborrows: Vec<_> = untracked.iter().enumerate().filter_map(|(i, loan)| {
+        let local = loan.param.filter(|local| unchanged_arguments.contains(local))?;
+        let caller = base + i;
+        let children: Vec<_> = loans.iter().filter(|loan| loan.lender_local == Some(local)
+            && loan.made_through.contains(&caller)).map(|loan| loan.loan).collect();
+        (!children.is_empty()).then_some((local, caller, children))
+    }).collect();
     let mut entries: BTreeMap<usize, BTreeSet<Location>> = BTreeMap::new();
     let mut forward_edges = BTreeMap::<_, Vec<_>>::new();
     let start = Location::START;
@@ -7408,6 +7415,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // origin, and a copy made before it, `let old = h.r`, gets `b`'s
         // too; rustc rejects a write to either while they are live.)
         if let Some(t) = table {
+            let caller_reborrow_live = |point, caller, children: &[usize]| {
+                let untracked = untracked_at(point);
+                untracked.contains(&BorrowIndex::from_usize(caller)) && children.iter().any(|&child| {
+                    let id = BorrowIndex::from_usize(child);
+                    if child >= base {
+                        untracked.contains(&id)
+                    } else {
+                        pol.as_ref().is_some_and(|data| data.loans_in_scope_at(point).contains(&id))
+                    }
+                })
+            };
             let known: BTreeSet<usize> = loans.iter().map(|l| l.loan).collect();
             let mut holds: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
             let mut field_holds: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
@@ -7486,6 +7504,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 for (last, frozen, nx) in legs {
                     legs_checked += 1;
+                    // A derived loan can survive in a call argument
+                    // without being live in the parameter's own origin.
+                    // Use the same outgoing points as for its holders.
+                    for (local, caller, children) in &caller_reborrows {
+                        if caller_reborrow_live(last, *caller, children)
+                            && nx.is_none_or(|(next, _)| caller_reborrow_live(next, *caller, children))
+                        {
+                            st.caller_reborrow.insert(*local);
+                        }
+                    }
                     for (o, untracked) in [(pol.as_ref(), false), (spol.as_ref(), true)] {
                         let Some(o) = o else { continue };
                         // (Each run's own loans: the untracked run's

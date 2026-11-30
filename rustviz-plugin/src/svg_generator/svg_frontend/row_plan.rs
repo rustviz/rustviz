@@ -297,11 +297,12 @@ fn anchored_row<'a>(
                 return None;
             }
             if boundary_y(previous.boundary) == y {
-                *previous = Endpoint::row(anchor, previous.input.take(), after, true);
+                *previous = Endpoint::row(anchor, previous.input.take(), after,
+                    first.changed || previous.boundary.kind != BoundaryKind::Continuation);
                 continue;
             }
         }
-        result.push(Endpoint::row(anchor, before, after, true));
+        result.push(Endpoint::row(anchor, before, after, first.changed));
     }
     let first = result.first()?;
     let last = result.last()?;
@@ -339,15 +340,26 @@ fn plan_leg<'a>(
     let mut conflicting_marks = BTreeSet::new();
     let mut edges = BTreeMap::new();
     let mut fork_ranges = Vec::new();
+    let mut scope_marks = Vec::new();
+    let mut mark_counts = BTreeMap::<_, usize>::new();
     for (index, (_, event)) in history.iter().enumerate() {
         let Event::Branch { branch_history, join, .. } = event else {
             let anchor = event_anchor(history, index, Continuation);
             marks.insert(anchor.row, anchor);
+            *mark_counts.entry(boundary_y(anchor)).or_default() += 1;
             if ends_column(event) {
                 ending_marks.insert(boundary_y(anchor));
             }
             let id = event.get_id();
             let layout = &vd.row_layout;
+            if matches!(event, Event::OwnerGoOutOfScope { .. }) {
+                if let Some(cell) = layout.scope_ends.get(&id).filter(|end| end.exit_input.is_some())
+                    .and_then(|end| end.display_input())
+                    .and_then(at).filter(|cell| cell.init().has_value())
+                {
+                    scope_marks.push(Endpoint::new(Boundary { kind: StorageDead, ..anchor }, Some(cell), None));
+                }
+            }
             let reference_end = layout.direct_reference_ends.get(&id).filter(|end|
                 matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. })
                     && place.local.is_none_or(|local| end.slot.local == local)
@@ -404,10 +416,10 @@ fn plan_leg<'a>(
             edges.insert((from, to), DrawCell(cell));
         }
         let mut transitions = BTreeMap::<_, Vec<_>>::new();
-        for transition in table.transitions(function, place, leg) {
+        for transition in table.transitions(function, place, leg, |point| transition_marks.contains_key(&point)) {
             transitions.entry(transition.row).or_default().push(transition);
         }
-        let structural: BTreeSet<_> = endpoints.iter().map(|endpoint| {
+        let mut structural: BTreeSet<_> = endpoints.iter().map(|endpoint| {
             result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());
             boundary_y(endpoint.boundary)
         }).collect();
@@ -416,11 +428,23 @@ fn plan_leg<'a>(
         let end = arm_end.map_or(i64::MAX, boundary_y);
         let terminal = (!leg.is_empty() && arm_end.is_none())
             .then(|| table.arm_terminal(function, place, leg)).flatten();
-        let visible = |boundary| {
+        let in_leg = |boundary| {
             let y = boundary_y(boundary);
-            y >= start && y <= end && !structural.contains(&y)
+            y >= start && y <= end
                 && !fork_ranges.iter().any(|&(fork, join)| fork < y && y < join)
         };
+        for endpoint in scope_marks {
+            // A drop or storage end can have its own display row, even
+            // when its MIR occurrence belongs to a preceding jump. If
+            // effects share the mark, the row must enter it before all
+            // of them, including a borrow return just before the drop.
+            let y = boundary_y(endpoint.boundary);
+            if mark_counts.get(&y) == Some(&1) && in_leg(endpoint.boundary) && structural.insert(y) {
+                result.record_endpoint(&endpoint);
+                endpoints.push(endpoint);
+            }
+        }
+        let visible = |boundary| in_leg(boundary) && !structural.contains(&boundary_y(boundary));
 
         for (source, input, output) in table.row_cells(function, place, leg) {
             if terminal.is_some_and(|(row, _)| source > row) { continue; }
@@ -477,7 +501,8 @@ fn plan_leg<'a>(
                 }
             }
             if input.is_none() && output.is_none() { continue; }
-            let mut endpoint = Endpoint::row(boundary, input, output, transitions.contains_key(&source));
+            let changed = transitions.get(&source).is_some_and(|effects| effects.iter().any(|effect| effect.changed));
+            let mut endpoint = Endpoint::row(boundary, input, output, changed);
             endpoint.source = Some(source);
             endpoint.between_rows = !marks.contains_key(&row);
             result.record_endpoint(&endpoint);

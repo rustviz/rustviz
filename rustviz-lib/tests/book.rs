@@ -645,8 +645,10 @@ const BOOK: &[Snippet] = &[
             "L5 a value inside third is copied",
             "L5 Immutable borrow from v to third₂: third₂ is a reference copied out of third",
             "L5 After the reference is copied out of third, the shared borrow of v continues in third₂",
-            "L7 This segment leads from the None branch to where the branches join. v is the owner of the resource",
-            "L7 This segment leads from the None branch to where the branches join. third owns a value that can hold references (third isn't a reference itself). third holds a copyable value",
+            // The None successor does not copy a reference out of third.
+            // Its connector starts before the join's source row.
+            "This segment leads from the None branch to where the branches join. v is the owner of the resource",
+            "This segment leads from the None branch to where the branches join. third owns a value that can hold references (third isn't a reference itself). third holds a copyable value",
             // One line for the end and the copy's borrow (#1450).
             "L5 v's resource is no longer borrowed by third, but is still immutably borrowed by third₂; v is read-only while the borrow is live",
             "v goes out of scope. Its resource is dropped.",
@@ -2082,8 +2084,11 @@ fn check_book_paths(id: &str, timeline: &str) {
             let (ret, ret_dot) = timeline_dot(&doc, "s", "3", "move");
             let (join, _) = timeline_dot(&doc, "s", "4", "branch_join");
             let (drop, drop_dot) = timeline_dot(&doc, "s", "6", "owner_go_out_of_scope");
-            assert_eq!(
-                tooltip(ret_dot), "s's resource is moved to the caller",
+            let returned = tooltip(ret_dot);
+            assert!(
+                returned.contains("s's resource is moved to the caller")
+                    && returned.contains("so it never reaches the end of the conditional")
+                    && !returned.contains("Its resource is dropped"),
                 "{id}: the return dot describes moving s to the caller without dropping it"
             );
             assert!(

@@ -30521,8 +30521,12 @@ fn hidden_items_keep_the_iterator_and_pattern_move_boundaries() {
     let svg = run_with_local_backend("if_inside_for").timeline_panel_string();
     // The iterator borrows xs on each pass. On the exiting edge the
     // iterator is finished and the array still holds both of its Strings.
-    check_review_tip(&svg, "xs@L9-14:line:", &["iterator holds a shared borrow"], &[]);
-    check_review_tip(&svg, "xs@L14-15:line:", &["xs is the owner of the resource"], &["being shared"]);
+    // MIR keeps the array borrow on both branches of the loop body.
+    // The inserted boundary at their split does not release the loan.
+    for id in ["xs@L9-11:line:", "xs@L11-14:line:"] {
+        check_review_tip(&svg, id, &["iterator holds a shared borrow"], &["no longer immutably borrowed"]);
+    }
+    check_review_tip(&svg, "xs@L14-17:line:", &["xs is the owner of the resource"], &["being shared"]);
 
     let svg = run_with_local_backend("match_tuple_destructure").timeline_panel_string();
     // Both Strings move into the irrefutable pattern's bindings.
@@ -32570,12 +32574,15 @@ fn straight_member_spans_follow_the_borrowed_mir_place() {
     assert!(rv_elements(&whole, "s.inner.n@L25-27:line:").is_empty());
 
     // p.1 can be read and written before either reference into p.0
-    // has its last use. Those loans introduce no boundary on p.1.
+    // has its last use. MIR borrows disjoint parts of p.0. Both
+    // segments of p.1 meet at the call and have the same state.
     let part = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
-    check_review_tip(&part, "p.1@L26-32:line:full_privilege",
-        &["p.1 holds a copyable value"], &["borrowed", "can't be used"]);
-    assert!(rv_elements(&part, "p.1@L26-28:line:").is_empty());
-    assert!(rv_elements(&part, "p.1@L28-31:line:").is_empty());
+    let before = "p.1@L26-28:line:full_privilege";
+    let after = "p.1@L28-32:line:full_privilege";
+    for id in [before, after] {
+        check_review_tip(&part, id, &["p.1 holds a copyable value"], &["borrowed", "can't be used"]);
+    }
+    assert_eq!(rv_elements(&part, before)[0].3.1, rv_elements(&part, after)[0].3.0);
 }
 
 #[test]
@@ -35901,7 +35908,10 @@ fn progen_1906_review_shared_item_stop() {
             "e has no further use of this reference on this path", "The iterator still keeps the collection borrowed",
         ], &["e's immutable borrow ends", "e's shared borrow ends"]);
     }
-    check_review_tip(&shared, "e@L9:dot:ref_go_out_of_scope", &["e goes out of scope"], &["borrow ends"]);
+    // The Some edge reaches StorageDead(e) after the inner join. The
+    // shared collection loan remains live at the next iterator call.
+    check_review_tip(&shared, "e@L9:dot:branch_join+ref_go_out_of_scope",
+        &["e goes out of scope"], &["borrow ends"]);
     check_review_tip(&shared, "vr@L9:dot:static_reacquire", &[
         "its shared borrow of vr ends. This borrow no longer restricts access to vr",
     ], &[]);
@@ -36203,7 +36213,9 @@ fn issue_1955_handoff_and_release_tooltips() {
     check_review_tip(&copy, "s@L9:dot:",
         &["r2 keeps s shared until println! returns", "s's resource is no longer immutably borrowed"],
         &["still immutably borrowed by r and r2", "still immutably borrowed by r2"]);
-    check_review_tip(&copy, "r@L11:dot:branch_join",
+    // MIR merges the two arms before StorageDead(r), at the function's
+    // closing scope. The same dot can describe the join and scope end.
+    check_review_tip(&copy, "r@L12:dot:branch_join",
         &["r's borrow ended in each branch above", "None of the branches above assigned r. It still holds its shared reference"],
         &[]);
 
@@ -36215,7 +36227,8 @@ fn issue_1955_handoff_and_release_tooltips() {
         &["Ending the borrow doesn't move the resource"], &["Ending the borrow doesn't move the value"]);
     check_review_tip(&reborrow, "h.r@L22:dot:",
         &["h.r's reference is copied", "h.r's immutable borrow ends"], &[]);
-    check_review_tip(&reborrow, "h.r@L23:dot:branch_join", &["h.r's borrow ended in each branch above"], &[]);
+    check_review_tip(&reborrow, "h.r@L24:dot:branch_join", &["h.r's borrow ended in each branch above"],
+        &["still immutably borrowed by h.r"]);
 
     let residual = run_with_local_backend("edition2024/rv3_1955_13").timeline_panel_string();
     check_review_tip(&residual, "v@L15:dot:mutable_lend",
@@ -38357,13 +38370,18 @@ fn reference_bracket_starts_below_the_branch_diamond() {
 
 #[test]
 fn reference_bracket_starts_when_the_call_result_is_initialized() {
-    // The normal return edge from longest writes result. In this fixed
-    // figure y=335 is the argument-call row and y=365 is the next row,
-    // before the first use at y=395.
+    // MIR writes result as longest's call destination on its normal
+    // successor. Argument evaluation can share the receipt's display row.
     let svg = run_with_local_backend("book/c10_06_longest").timeline_panel_string();
-    assert_eq!(bracket_ranges(&svg, "result"), [(365.0, 395.0)]);
-    assert!(rv_elements(&svg, "result@L8").iter().any(|(id, title, _, ys)|
-        id.contains(":line:") && title == "result has no value yet" && *ys == (335.0, 365.0)));
+    let dot = |row, clause: &str| {
+        let marks = drawn_clauses(&svg, "result", row);
+        let (_, y, _) = marks.iter().find(|(_, _, tip)| tip.contains(clause)).unwrap_or_else(|| panic!("{marks:?}"));
+        f64::from(*y)
+    };
+    let receipt = dot("8", "result immutably borrows a value");
+    let end = dot("9", "result's immutable borrow ends");
+    assert_eq!(bracket_ranges(&svg, "result"), [(receipt, end)]);
+    check_review_tip(&svg, "result@L8-9:line:", &["holds an immutable reference"], &["has no value yet"]);
 }
 
 fn bracket_ranges(svg: &str, var: &str) -> Vec<(f64, f64)> {
@@ -46662,7 +46680,9 @@ fn overwritten_drop_holder_can_end_while_another_loan_survives_1921() {
     // Writing b immediately after drop(h) is E0502 because keep is
     // read later, independently of the reference held in h.0.
     assert_drop_holder_releases_1921(&svg, 34, 35, 39, &["h.0"]);
-    for id in ["b@L35-37:branch_line:partial_privilege", "b@L39-40:line:partial_privilege"] {
+    // The replacement store is a boundary inside the continuing loan.
+    for id in ["b@L35-36:branch_line:partial_privilege", "b@L36-37:branch_line:partial_privilege",
+        "b@L39-40:line:partial_privilege"] {
         check_review_tip(&svg, id, &["keep holds a shared borrow"], &["b's resource is no longer immutably borrowed"]);
     }
 }
@@ -47145,7 +47165,7 @@ fn p4_reference_segments_use_the_sibling_entry() {
     let svg = run_with_local_backend("p4_reference_segments").timeline_panel_string();
     // Only the true branch borrows through r. Rustc accepts the write
     // through r on the sibling even though the borrow can reach the join.
-    check_review_tip(&svg, "r@L157-159:branch_line:full_privilege",
+    check_review_tip(&svg, "r@L156-158:branch_line:full_privilege",
         &["can read and write the borrowed value"], &["currently shared", "only shared access"]);
 }
 
@@ -48412,9 +48432,14 @@ fn p4_iterator_storage_excludes_a_consumed_adapter_loan() {
     // Rustc accepts self.a.clear() in this loop. collect copied its
     // integers, while the other zip operand still borrows self.b.
     let rv = run_with_local_backend("rv3_issues/1692_for_collect_two_fields_self");
-    check_review_tip(&rv.timeline_panel_string(), "self@L4-7:line:full_privilege",
-        &["self.b is immutably borrowed by the `for` loop's iterator"],
-        &["self.a and self.b", "self.a is immutably borrowed"]);
+    let svg = rv.timeline_panel_string();
+    // MIR keeps the zip iterator across the body statements. The
+    // strokes can be split at those statements without ending its loan.
+    for id in ["self@L4-5:line:full_privilege", "self@L5-6:line:full_privilege",
+        "self@L6-7:line:full_privilege"] {
+        check_review_tip(&svg, id, &["self.b is immutably borrowed by the `for` loop's iterator"],
+            &["self.a and self.b", "self.a is immutably borrowed"]);
+    }
 }
 
 #[test]
@@ -49970,10 +49995,12 @@ fn shared_iterator_still_holds_loan_on_continuing_segment_1951() {
     // Rustc rejects a mutable borrow on the continuing edge, where MIR
     // passes the same iterator to next again. It permits one on the break
     // edge after y's last use and again after the loop.
-    for id in ["v@L10-11:line:partial_privilege", "v@L11-12:line:partial_privilege"] {
+    for id in ["v@L10-11:line:partial_privilege", "v@L11:branch_line:partial_privilege"] {
         check_review_tip(&svg, id, &[sharing, iterator], &["while y is in use", "is being shared by y"]);
     }
-    check_review_tip(&svg, "v@L12-17:line:full_privilege",
+    check_review_tip(&svg, "v@L11:branch_line:full_privilege",
+        &["v is the owner of the resource"], &[iterator, sharing]);
+    check_review_tip(&svg, "v@L12-13:line:full_privilege",
         &["v is the owner of the resource"], &[iterator, sharing]);
 }
 
@@ -50025,7 +50052,9 @@ fn p4_one_line_arm_below_its_store_holds_a_reference() {
     let svg = run_with_local_backend("p4_reference_segments").timeline_panel_string();
     for row in [52, 59] {
         let legs: Vec<_> = rv_elements(&svg, &format!("dst@L{row}:branch_line:full_privilege"))
-            .into_iter().filter(|(id, ..)| !id.contains("_uninit")).collect();
+            // MIR stores into dst on both predecessors. Check the leg's
+            // hover target, which covers the stroke and its bevels.
+            .into_iter().filter(|(id, ..)| !id.contains("_uninit") && !id.contains('/')).collect();
         assert!(!legs.is_empty(), "no initialized leg pieces at L{row}");
         for (id, tip, ..) in legs {
             assert!(!tip.contains("has no value yet"), "{id}: {tip}");
@@ -50370,7 +50399,10 @@ fn borrow_spelling_review_distinguishes_the_match_guard_borrow() {
 fn dashed_leg_of_an_assigned_variable_is_not_called_empty_yet() {
     let svg = run_with_local_backend("known_bugs/1587_loop_two_conditionals").timeline_panel_string();
     for row in ["s@L12:branch_line", "s@L13-14:branch_line", "s@L15:branch_line"] {
-        check_review_tip(&svg, row, &["can't prove that"], &["no value yet"]);
+        // The range is nonempty, but MIR checks its initial exhaustion
+        // edge. The probe reading s before the second if is E0382.
+        check_review_tip(&svg, row, &["still holds its value at runtime",
+            "considers a move on an unreachable path", "s can't be used here"], &["no value yet"]);
     }
 }
 
@@ -51035,9 +51067,14 @@ fn p4_owner_review_projected_loans_after_join_are_alternatives() {
         let title = tooltip_of_id(&svg, &format!("{place}@L38-39:line:partial_privilege")).unwrap();
         assert_review_title(&title, &[
             &format!("an element of {place} may be immutably borrowed"),
-            "an element of a and an element of b through out",
+            "the borrow checker counts it as borrowed, so you can't change or move",
         ], &[&format!("an element of {place} is immutably borrowed")]);
     }
+    // MIR stores either element's reference in the same tuple slot.
+    // The carrier describes the two borrowck alternatives together.
+    check_review_tip(&svg, "out@L38-39:line:", &[
+        "The borrow checker tracks borrowed data from an element of a and an element of b through out",
+    ], &["both elements are borrowed"]);
 }
 
 #[test]
@@ -51348,11 +51385,14 @@ fn issue_1969_flags_follow_the_exit() {
     check_review_tip(&svg, "o@L24:dot:owner_go_out_of_scope", &["None carries no payload"], &["runtime drop flag"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00277").timeline_panel_string();
     // Both tests read the same unchanged argument. The return still tests
-    // the pair's drop flag, which this path supplies as false.
+    // the pair's drop flag, which this path supplies as false. MIR checks
+    // the branch before running the cleanup, with separate dots.
     for place in ["p", "p.a", "p.b"] {
-        check_review_tip(&svg, &format!("{place}@L19:dot:"),
-            &[&format!("The borrow checker can't prove that {place} holds a value"),
-                "If its value was moved out before this exit, there is nothing to drop here.",
+        check_review_tip(&svg, &format!("{place}@L19:dot:branch"),
+            &[&format!("The borrow checker can't prove that {place} holds a value")],
+            &["Its resource is dropped here"]);
+        check_review_tip(&svg, &format!("{place}@L19:dot:owner_go_out_of_scope"),
+            &["If its value was moved out before this exit, there is nothing to drop here.",
                 "Rust tracks this with a runtime drop flag."],
             &["Its resource is dropped here", "It no longer holds a resource on this path"]);
     }
@@ -51395,8 +51435,11 @@ fn issue_1969_reference_holder_with_drop_glue() {
 fn issue_1969_union_reference_holder_has_no_drop_glue() {
     let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
     // Slots contains arrays of shared references and has no Drop impl.
-    check_review_tip(&svg, "slots@L30-32:line:", &["slots holds a value that borrows from a"],
-        &["slots holds a resource"]);
+    // MIR writes a union field between the two strokes.
+    for id in ["slots@L30-31:line:", "slots@L31-32:line:"] {
+        check_review_tip(&svg, id, &["slots holds a value that borrows from a"],
+            &["slots holds a resource"]);
+    }
 }
 
 #[test]
@@ -51452,8 +51495,11 @@ fn issue_1966_irrefutable_candidate_reaches_the_join() {
     // Both branches copy a shared input directly to the return place.
     // The checked-only branch's restored leg still leaves second alone.
     let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
-    check_review_tip(&svg, "second@L54:dot:branch_join",
-        &["None of the branches above assigned second", "It still holds its shared reference"], &[]);
+    // The join and scope-end dot may share the closing row after the
+    // match instead of the row that copies the reference.
+    check_review_tip(&svg, "second@L55:dot:branch_join",
+        &["None of the branches above assigned second", "It still holds its shared reference"],
+        &["second is assigned a new reference"]);
 }
 
 #[test]
@@ -51816,6 +51862,19 @@ fn issue_1966_owned_value_reaches_its_break_drop() {
     // The initialized String enters its destructor on the break's
     // cleanup path. The loop does not start another iteration.
     assert!(common::geometry::parse(&doc).main_segments("w", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, (f64::from(*x), f64::from(*y)))));
+
+    let svg = run_with_local_backend("exit_borrowed_owner_mut_arm").timeline_panel_string();
+    let marks = drawn_clauses(&svg, "u", "21");
+    let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains("Its resource is dropped"))
+        .expect("the String is dropped on return");
+    // MIR calls len through r before dropping u. The release and the
+    // drop share a mark, so the approach still shows the shared loan.
+    assert_review_title(title, &["Its resource is dropped"], &["nothing to drop"]);
+    assert!(marks.iter().any(|(at_x, at_y, clause)| at_x == x && at_y == y
+        && clause.contains("u's resource is no longer immutably borrowed")));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(common::geometry::parse(&doc).main_segments("u", "partial_privilege")
         .any(|(_, end)| common::geometry::near(end, (f64::from(*x), f64::from(*y)))));
 }
 

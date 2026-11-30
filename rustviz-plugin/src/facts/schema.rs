@@ -1296,6 +1296,10 @@ pub struct State {
     /// loan in `h`, and a copy made before it (`let old = h.r`) gets `b`'s
     /// too, as rustc counts them.
     pub holds: BTreeMap<String, Vec<usize>>,
+    /// Unchanged parameter slots whose caller loan still flows through a
+    /// reborrow, even after the parameter's own origin stops being live.
+    #[serde(skip)]
+    pub(crate) caller_reborrow: BTreeSet<rustc_middle::mir::Local>,
     /// Reference projections use the origins of their own MIR place.
     #[serde(skip)]
     pub(crate) field_holds: BTreeMap<String, BTreeSet<usize>>,

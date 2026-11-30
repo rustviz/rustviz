@@ -110,6 +110,7 @@ pub struct Cell {
     /// later row uses, a moved-out or unassigned variable, or a field
     /// column (only variable columns have them).
     pub holds: Vec<usize>,
+    pub(crate) caller_reborrow: bool,
     pub holder_type: Option<HolderType>,
     pub manually_taken: Option<Extraction>,
     pub option_holds: Vec<usize>,
@@ -142,7 +143,7 @@ impl Cell {
     }
 
     pub(crate) fn reference_live(&self) -> Option<bool> {
-        self.reference_type.map(|_| !self.holds.is_empty())
+        self.reference_type.map(|_| !self.holds.is_empty() || self.caller_reborrow)
     }
 }
 
@@ -210,6 +211,7 @@ pub(crate) struct RowTransition<'a> {
     pub point: SegmentPoint,
     pub input: Option<ObservedCell<'a>>,
     pub output: Option<ObservedCell<'a>>,
+    pub changed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -714,6 +716,7 @@ impl StateTable {
     /// for the row are aggregated separately over its selected leg.
     pub(crate) fn transitions(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
+        marked: impl Fn(SegmentPoint) -> bool,
     ) -> Vec<RowTransition<'_>> {
         let Some(body) = self.bodies.get(&function.body) else { return Vec::new() };
         let at = |point| self.row_plan_cell(function, column, point);
@@ -731,8 +734,13 @@ impl StateTable {
                 SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => SegmentPoint::Before(at),
             };
             let (input, output) = (at(before), at(point));
-            if input.map(|sample| DrawKey::of(sample.cell)) != output.map(|sample| DrawKey::of(sample.cell)) {
-                rows.entry(row).or_default().push((path, RowTransition { row, point, input, output }));
+            let changed = input.map(|sample| DrawKey::of(sample.cell)) != output.map(|sample| DrawKey::of(sample.cell));
+            // A reborrow's displayed lend can leave the caller's access
+            // unchanged. Keep the mark so its approach and continuation
+            // meet on that boundary even when the fact cell has one state.
+            let caller_lend = output.is_some_and(|sample| sample.cell.is_ok_and(|cell| cell.caller_reborrow));
+            if changed || caller_lend && marked(point) {
+                rows.entry(row).or_default().push((path, RowTransition { row, point, input, output, changed }));
             }
         }
         rows.into_values().flat_map(|changes| {
@@ -988,6 +996,7 @@ impl StateTable {
             cell.replaced_references = here.replaced_references;
             cell.maybe_replaced_references = here.maybe_replaced_references;
             cell.reference_carriers = here.reference_carriers;
+            cell.caller_reborrow = here.caller_reborrow;
             cell.may_lend = here.may_lend;
             cell.borrowed_from = here.borrowed_from;
             cell.holder_sources = here.holder_sources;
@@ -1523,6 +1532,8 @@ fn cells_of(st: &State) -> Cells {
                 holds: st.holds.get(col).cloned().or_else(||
                     st.field_holds.get(col).map(|loans| loans.iter().copied().collect())
                 ).unwrap_or_default(),
+                caller_reborrow: st.locals.get(col).copied().flatten()
+                    .is_some_and(|local| st.caller_reborrow.contains(&local)),
                 holder_type: st.holder_types.get(col).copied(),
                 manually_taken: st.manually_taken.get(col).cloned(),
                 option_holds: st.option_holds.get(col).cloned().unwrap_or_default(),

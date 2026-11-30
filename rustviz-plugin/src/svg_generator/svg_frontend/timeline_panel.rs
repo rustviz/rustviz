@@ -10429,19 +10429,19 @@ fn planned_arm(
             };
             let gray = matches!(style,
                 State::FullPrivilege { s: LineState::Gray } | State::PartialPrivilege { s: LineState::Gray });
-            let mut title = if gray {
+            let fieldless = join.then(|| interval.input.fact().ok().and_then(|cell|
+                fieldless_join_title(vd, rap, id, index, cell))).flatten();
+            let with_context = gray || fieldless.is_some();
+            let title = match fieldless {
+                Some(explanation) if explanation != title => format!("{explanation} {title}"),
+                _ => title.clone(),
+            };
+            let title = if with_context {
                 let path = if split { hover_messages::state_arm_split(label) }
                     else if join { hover_messages::state_arm_join(label) }
                     else { hover_messages::state_inactive_arm(label) };
                 format!("{path} {title}")
-            } else { title.clone() };
-            if join {
-                if let Some(explanation) = interval.input.fact().ok().and_then(|cell|
-                    fieldless_join_title(vd, rap, id, index, cell))
-                {
-                    title = format!("{explanation} {title}");
-                }
-            }
+            } else { title };
             let state_name = rv_attrs::state_name(&style);
             let cell_init = cell.init();
             let cell_id = format!("{cell_id}:{state_name}");
