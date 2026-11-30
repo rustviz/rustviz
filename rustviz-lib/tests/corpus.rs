@@ -52655,3 +52655,17 @@ fn corpus_row_plan_geometry(trunk: bool) {
     assert_eq!(past_stop, 0);
     assert_eq!(dead_claims, 0);
 }
+
+#[test]
+fn fork_release_groups_reaching_reference_definitions_1884() {
+    let rv = run_with_local_backend("fork_release_marks_1884");
+    let timeline = rv.timeline_panel_string();
+    // Either r points to x or it points to y. The MIR call has one normal
+    // return edge and both loans end there, so there is one end of r.
+    let holder = rv_elements(&timeline, "r@L42:dot:");
+    assert_eq!(holder.iter().map(|(_, title, ..)| title.matches("r's mutable borrow ends").count()).sum::<usize>(), 1);
+    assert!(holder.iter().all(|(_, title, ..)| !title.contains("r's mutable borrow of")));
+    for lender in ["x", "y"] {
+        assert_eq!(rv_elements(&timeline, &format!("{lender}@L42:dot:mutable_reacquire")).len(), 1);
+    }
+}

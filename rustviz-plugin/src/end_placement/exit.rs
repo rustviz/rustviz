@@ -46,6 +46,7 @@ impl ExprVisitor<'_, '_> {
       let own_slot = matches!(ev, ExternalEvent::RefDie { .. });
       let mut split_ends = BTreeMap::new();
       for loan in loans {
+        if self.release_owners.releases(*loan) { continue; }
         let Some(loan_edges) = edges.get(loan) else { continue };
         // Column labels can be reused in different scopes. Resolve
         // this original slot to one MIR local for this loan.

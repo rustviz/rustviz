@@ -471,7 +471,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   // on another expansion or in another body has its own effects.
   pub pattern_loans: BTreeMap<u64, &'a crate::facts::LoanInfo>,
   pub body_facts: Option<&'a crate::facts::BodyFacts>,
-  effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
+  pub(crate) effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
   pub bwf: &'a BodyWithBorrowckFacts<'tcx>,
 
   // Data structure used to represent active loans
@@ -878,6 +878,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// `note_sharers_across_calls` didn't see r share b before the write:
   /// a read of b in between said b was no longer borrowed (#1492).
   pub repointed_loans: Vec<(String, Vec<String>, usize, usize)>,
+  pub(crate) release_owners: crate::end_placement::Owners,
   /// Separates ends emitted during the HIR walk from the subsequent P2-1b slots.
   pub first_synthesized_end: usize,
   pub(crate) reference_effects: crate::facts::repoints::ReferenceEffects<'a, 'tcx>,
@@ -1241,6 +1242,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         effects.entry(span).or_default().push((row.line, ev));
       }
     }
+    let reference_effects = crate::facts::repoints::ReferenceEffects::new(tcx, mir_body, body_facts);
+    let release_owners = crate::end_placement::Owners::new(tcx, mir_body, bwf, body_facts, &reference_effects);
     ExprVisitor {
       pattern_loans: BTreeMap::new(),
       body_facts,
@@ -1346,8 +1349,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       retired_sharers: Vec::new(),
       arm_value_binds: HashSet::new(),
       repointed_loans: Vec::new(),
+      release_owners,
       first_synthesized_end: 0,
-      reference_effects: crate::facts::repoints::ReferenceEffects::new(tcx, mir_body, body_facts),
+      reference_effects,
       drawn_references: Default::default(),
       arm_bindings: BTreeMap::new(),
       arm_frames: Vec::new(),
@@ -2150,7 +2154,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// returns Anonymous for `GoOutOfScope` / `OwnerDropAtReassign` /
   /// `InitRefParam` / `RefDie`, so we match them explicitly here
   /// instead of relying on it.
-  fn event_touches_skipped(&self, event: &ExternalEvent) -> bool {
+  pub(crate) fn event_touches_skipped(&self, event: &ExternalEvent) -> bool {
     let touches_ty = |r: &ResourceTy| -> bool {
       match r {
         ResourceTy::Value(rap) | ResourceTy::Deref(rap) | ResourceTy::Index(rap, _, _) | ResourceTy::DerefField(rap, _, _, _) => {
@@ -8350,55 +8354,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         if now.contains(&l) {
           continue;
         }
+        if self.projected_drop_uses_releases(lhs.span, &holder, &l) { continue; }
         let id = *self.unique_id;
-        if let Some(loan) = self.overwritten_drop_loan(lhs, &holder, &l, is_mut) {
-          self.end_loans.insert(id, vec![loan]);
-        }
         self.add_ev(end, if is_mut { Evt::MDie } else { Evt::SDie }, l, holder.clone(), false);
         self.field_overwrite_ends.extend(id..*self.unique_id);
       }
     }
-  }
-
-  /// Identify the old loan by the assignment's destructor. On the
-  /// other path the same slot moved into drop before the assignment.
-  fn overwritten_drop_loan(&self, lhs: &Expr<'_>, holder: &ResourceTy, lender: &ResourceTy, is_mut: bool) -> Option<usize> {
-    use crate::facts::{DropRoute, Fact};
-    let (ResourceTy::Value(field), ResourceTy::Value(lender)) = (holder, lender) else { return None };
-    let facts = self.body_facts?;
-    let mut drops = self.effects.get(&lhs.span.with_parent(None))?.iter().filter_map(|&(_, ev)| {
-      if !matches!(ev.fact, Fact::Drop { at_reassign: true, .. }) { return None; }
-      let local = ev.place_local?;
-      let ids = facts.reassign_drop_loans.get(&ev.location)?;
-      self.raps.place(local, field.name()).filter(|r| r.rap == *field)?;
-      Some((ev.location, local, ids))
-    });
-    let (drop, local, ids) = drops.next()?;
-    if drops.any(|(other, ..)| other != drop) { return None; }
-    let is_field = |p: &crate::facts::EndPlace| p.local == local.index() && p.name == *field.name();
-    let mut loans = facts.loans.iter().filter(|l| ids.contains(&l.loan)
-      && l.lender == *lender.name()
-      && l.lender_local.is_some_and(|local| self.raps.place(local, lender.name()).is_some_and(|r| r.rap == *lender))
-      && l.kind == if is_mut { "mut" } else { "shared" }
-      && facts.rows.iter().flat_map(|row| &row.facts).any(|ev| ev.location == drop
-          && matches!(ev.fact, Fact::BorrowEnd { loan, .. } if loan == l.loan)
-          && ev.end_places.iter().any(is_field)));
-    let loan = loans.next()?.loan;
-    if loans.next().is_some() { return None; }
-    let mut overwrite = false;
-    let mut explicit = false;
-    for ev in facts.rows.iter().flat_map(|row| &row.facts) {
-      if !matches!(ev.fact, Fact::BorrowEnd { loan: id, .. } if id == loan) { continue; }
-      if ev.drop_route == DropRoute::Unwind { return None; }
-      if ev.location == drop && ev.end_places.iter().any(is_field) {
-        overwrite = true;
-      } else if facts.explicit_drop_ends.get(&(ev.location, loan)).is_some_and(|fields| fields.iter().any(is_field)) {
-        explicit = true;
-      } else {
-        return None;
-      }
-    }
-    (overwrite && explicit).then_some(loan)
   }
 
   /// After `let h = init;` was drawn: a holder whose initializer
@@ -13145,8 +13106,10 @@ pub fn print_out_of_scope(&mut self){
       }
     }
     self.first_synthesized_end = *self.unique_id;
+    let releases = self.plan_normal_releases();
     self.emit_ends_from_facts(self.body_facts);
-    self.place_borrow_ends(self.body_facts);
+    self.place_borrow_ends(self.body_facts, releases);
+    self.audit_release_coverage();
   }
 
   /// One end per (reference, lender) the walk left open, where the facts
@@ -13740,6 +13703,10 @@ pub fn print_out_of_scope(&mut self){
       let mut unused_field_rows = BTreeSet::new();
       let mut ends = Vec::new();
       for (lender, end, mut loans) in std::mem::take(&mut decided[i]) {
+        if !loans.is_empty() {
+          loans.retain(|&loan| !self.release_owners.releases(loan));
+          if loans.is_empty() { continue; }
+        }
         let unused: Vec<_> = loans.iter().filter_map(|&loan|
           self.unused_shared_field_copy(&from_ro, loan)).collect();
         if !unused.is_empty() {
@@ -14091,18 +14058,20 @@ pub fn print_out_of_scope(&mut self){
 
   /// The pass pipeline that places the ends into arms and orders them on
   /// their lines (P2-1c / P2-1d replace it).
-  fn place_borrow_ends(&mut self, facts: Option<&BodyFacts>) {
+  fn place_borrow_ends(&mut self, facts: Option<&BodyFacts>, releases: crate::end_placement::ReleasePlan<'a>) {
     for (line, ev) in std::mem::take(&mut self.late_old_ends) {
       self.add_external_event(line, ev);
     }
     for (line, ev) in std::mem::take(&mut self.or_ref_ends) {
       self.add_external_event(line, ev);
     }
+    self.remove_migrated_ends();
     self.place_repointed_ends();
     self.place_arm_local_ends();
     self.place_scrutinee_ends();
     self.place_last_holders();
-    let empty_payloads = self.place_proven_fork_ends();
+    let mut empty_payloads = self.place_proven_fork_ends();
+    empty_payloads.extend(&releases.fieldless);
     self.emit_reference_end_marks();
     self.end_outer_borrows_in_arms();
     self.place_nested_ends();
@@ -14111,6 +14080,10 @@ pub fn print_out_of_scope(&mut self){
     self.place_let_else_ends();
     self.place_exit_ends(&empty_payloads);
     self.attribute_projected_pattern_ends();
+    // Nested placement can bind a walk-time end to its loan. The
+    // release producer owns that boundary as soon as the binding is known.
+    self.remove_migrated_ends();
+    self.emit_normal_releases(releases);
     self.describe_reference_payload_ends();
     self.describe_joined_argument_ends();
     mark_exhaustion_paths(self.preprocessed_events, &self.exit_scopes, facts);
@@ -14409,7 +14382,10 @@ pub fn print_out_of_scope(&mut self){
     let mut i = 0;
     while i < self.preprocessed_events.len() {
       let (line, ev) = &self.preprocessed_events[i];
-      if self.row_layout.iterator_item_stops.contains(&ev.get_id()) {
+      if self.row_layout.iterator_item_stops.contains(&ev.get_id())
+        || self.end_loans.get(&ev.get_id()).is_some_and(|ids|
+          ids.iter().any(|&id| self.release_owners.get(id) != crate::end_placement::Owner::Legacy))
+      {
         i += 1;
         continue;
       }

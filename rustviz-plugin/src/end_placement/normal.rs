@@ -189,6 +189,7 @@ impl ExprVisitor<'_, '_> {
         continue;
       }
       let &[loan] = self.end_loans[&template.get_id()].as_slice() else { continue };
+      if self.release_owners.releases(loan) { continue; }
       let own_template = matches!(template, ExternalEvent::RefDie { .. });
       let belongs = |place: &EndPlace| {
         let local = Local::from_usize(place.local);

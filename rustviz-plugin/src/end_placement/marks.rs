@@ -59,7 +59,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         let definitions: BTreeSet<_> = end.fact.holder_proofs.iter().filter_map(|proof|
           (proof.slot.local == slot.local.index() && proof.slot.projection == slot.projection)
             .then_some(proof.definition?)).collect();
-        if definitions.is_empty() || !end.release || !end.fact.stopped_references.contains(&slot)
+        if self.release_owners.releases(end.loan) || definitions.is_empty() || !end.release || !end.fact.stopped_references.contains(&slot)
           || !facts.loans.iter().any(|loan| loan.loan == end.loan && loan.lender_local == Some(owner))
           || !facts.usable_after_release.contains(&end.key())
         {

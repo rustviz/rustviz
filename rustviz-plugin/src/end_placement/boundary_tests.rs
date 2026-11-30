@@ -13,7 +13,7 @@ struct CheckBoundaries {
   exit_only: Option<usize>,
 }
 
-fn visit_fixture<'tcx>(
+pub(super) fn visit_fixture<'tcx>(
   tcx: rustc_middle::ty::TyCtxt<'tcx>, path: &str, body: &str,
   prepare: impl FnOnce(&mut crate::facts::BodyFacts),
   verify: impl FnOnce(&mut ExprVisitor<'_, 'tcx>, &crate::facts::BodyFacts),
@@ -68,8 +68,15 @@ impl CheckBoundaries {
       let Fact::BorrowEnd { loan, .. } = edge.fact else { unreachable!() };
       assert_eq!(edge.occurrence.at.block.index(), bb);
       assert_eq!(edge.occurrence.successor.unwrap().block.index(), successor);
-      let (_, event, path) = slots.iter().find(|(line, e, _)|
-        *line == row && endpoints(e).0.real_name() == self.holder && endpoints(e).1.real_name() == self.lender).unwrap();
+      let (_, event, path) = slots.iter().find(|(line, event, path)| {
+        let (from, to) = endpoints(event);
+        if *line != row || to.real_name() != self.lender { return false; }
+        from.real_name() == self.holder || (matches!(from, ResourceTy::Anonymous)
+          && visitor.release_owners.releases(loan)
+          && slots.iter().any(|(line, mark, leg)| *line == row && leg == path
+            && matches!(mark, ExternalEvent::RefDie { from, .. } if from.real_name() == self.holder)
+            && visitor.row_layout.arm_end_occurrences.get(&mark.get_id()) == Some(&edge.occurrence)))
+      }).expect("the compiler release reaches the lender on the expected arm and row");
       let event_id = event.get_id();
       let key = (loan, edge.occurrence);
       let ends = visitor.drawn_references.ends.get(&event_id).expect("placed release lost its MIR edge");
@@ -89,13 +96,14 @@ impl CheckBoundaries {
         let remove = BTreeSet::from([event_id]);
         remove_from(visitor.preprocessed_events, visitor.event_line_map, &remove);
         insert(visitor.preprocessed_events, visitor.event_line_map, wrong_path, None, (wrong_row, event.clone()), false);
-        assert!(!visitor.drawn_ends(&switches).edges.contains(&key));
+        assert!(!visitor.drawn_ends(&switches).edges.contains(&key),
+          "release {key:?} still covered after moving event {event_id} from {path:?} row {row} to {wrong_path:?} row {wrong_row}");
       }
     }
   }
 }
 
-fn compile_fixture(path: &str, callbacks: &mut (impl rustc_driver::Callbacks + Send)) {
+pub(super) fn compile_fixture(path: &str, callbacks: &mut (impl rustc_driver::Callbacks + Send)) {
   let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
   assert!(sysroot.status.success());
   let sysroot = std::str::from_utf8(&sysroot.stdout).unwrap().trim();

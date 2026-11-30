@@ -2813,7 +2813,7 @@ pub(crate) struct AssignmentOccurrence {
     pub drop: Option<rustc_middle::mir::Location>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct DroppedFieldLoan {
     pub(crate) field: String,
     pub(crate) holder: String,

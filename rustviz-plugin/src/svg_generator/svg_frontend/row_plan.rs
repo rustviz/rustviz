@@ -654,8 +654,15 @@ fn plan_leg<'a>(
                                 && rows.get(index + 1).is_none_or(|next| anchor.row < next.1
                                     || anchor.row == next.1 && scope_releases.contains(&boundary_y(anchor))))
                     }));
-            if let Some(anchored) = anchored {
-                let first = &anchored[0];
+            if let Some(mut anchored) = anchored {
+                let multiple = anchored.len() > 1;
+                let first = &mut anchored[0];
+                if arm_edge.is_some_and(|edge| return_points.contains(&edge.point)) {
+                    // The diagonal already represents the selected successor.
+                    // A return on that edge changes the lender before the
+                    // arm starts, even when its dot is placed below the fork.
+                    first.input = first.output;
+                }
                 if let Some(arm) = endpoints.first_mut().filter(|arm|
                     matches!(arm.boundary.kind, ArmEntry | LoopEntry)
                         && boundary_y(arm.boundary) < boundary_y(first.boundary)
@@ -668,7 +675,7 @@ fn plan_leg<'a>(
                     // effect on this row, such as a borrow in the test.
                     arm.output = first.input;
                 }
-                if arm_edge.is_some() || anchored.len() > 1 || boundary_y(first.boundary) != boundary_y(boundary) {
+                if arm_edge.is_some() || multiple || boundary_y(first.boundary) != boundary_y(boundary) {
                     for mut endpoint in anchored {
                         endpoint.source = Some(source);
                         result.record_endpoint(&endpoint);
