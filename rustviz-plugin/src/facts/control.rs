@@ -551,6 +551,23 @@ impl super::BodyFacts {
         entered(&self.switches, key)
     }
 
+    /// A bare FalseEdge can be the last instruction on the way into
+    /// a selected match arm. Only the real predecessors and successor
+    /// can establish which arm executes.
+    pub(crate) fn entered_on_false_edge(&self, body: &Body<'_>, end: super::Occurrence) -> Option<SourceArm> {
+        let at = end.at;
+        let data = &body[at.block];
+        if !data.statements.is_empty() || at != body.terminator_loc(at.block) {
+            return None;
+        }
+        let TerminatorKind::FalseEdge { real_target, .. } = data.terminator().kind else { return None };
+        if end.successor != Some(real_target.start_location()) {
+            return None;
+        }
+        let incoming = super::rows::real_predecessors(body, at.block);
+        common_entry(&self.switches, body, at.block, &incoming)
+    }
+
     /// A loan used by a pattern comparison can die on return from the
     /// call, before the guard or either arm body has executed.
     pub(crate) fn compared_pattern(&self, body: &Body<'_>, at: Location, to: Option<Location>) -> Option<SourceArm> {

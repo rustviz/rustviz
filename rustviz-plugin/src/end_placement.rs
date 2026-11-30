@@ -2385,9 +2385,22 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     next: usize,
     site: &mut Site,
   ) -> bool {
+    let entered = self.body_facts.and_then(|facts| facts.entered(end.location, end.occurrence.successor));
+    self.locate_with_entry(events, switches, at, end, next, site, entered)
+  }
+
+  fn locate_with_entry(
+    &self,
+    events: &Events,
+    switches: &BTreeMap<usize, Vec<Location>>,
+    at: Location,
+    end: &Ev,
+    next: usize,
+    site: &mut Site,
+    entered: Option<crate::facts::SourceArm>,
+  ) -> bool {
     let body = &self.bwf.body;
     let Some(facts) = self.body_facts else { return false };
-    let entered = facts.entered(end.location, end.occurrence.successor);
     let path = crate::facts::location_arms(self.tcx, body, facts, at);
     for (_, e) in events {
       let ExternalEvent::Branch { id, branches, branch_type, split_point, merge_point, .. } = e else { continue };
@@ -2418,7 +2431,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       }
       if let Some((i, arm)) = branches.iter().enumerate().find(|(_, arm)| arm.source.is_some_and(|s| path.contains(&s))) {
         site.path.push((*id, i));
-        return self.locate(&arm.e_data, switches, at, end, next, site);
+        return self.locate_with_entry(&arm.e_data, switches, at, end, next, site, entered);
       }
     }
     false

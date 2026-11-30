@@ -159,18 +159,21 @@ fn sibling_boundaries_keep_the_original_slot_and_their_own_mir_edges_1884() {
     check_body(fixture, body, |visitor, _| {
       let mut slots = Vec::new();
       templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
-      let placed: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let mut placed: Vec<_> = slots.iter().filter_map(|(_, event, path)| {
         let (from, to) = endpoints(event);
         if from.real_name() != holder || if lender == "caller" {
           !matches!(to, ResourceTy::Caller)
         } else { to.real_name() != lender } { return None; }
-        let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
-        else { return None };
+        let ends = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default();
+        let [end] = ends else { panic!("{body}: expected exactly one MIR edge per release, got {}", ends.len()); };
         assert!(end.release);
         let [(_, arm)] = path.as_slice() else { panic!("{body}: release must be inside its arm") };
         Some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm))
       }).collect();
-      assert_eq!(placed, occurrences.iter().copied().collect(), "{body}");
+      placed.sort();
+      let mut expected = occurrences.to_vec();
+      expected.sort();
+      assert_eq!(placed, expected, "{body}");
     });
   }
 }
@@ -1655,6 +1658,84 @@ fn a_guarded_closure_capture_releases_on_each_selected_edge_1884() {
       assert_eq!(releases, expected.iter().map(|&(at, to, path)| (at, to, path.to_vec())).collect::<Vec<_>>());
     });
   }
+}
+
+#[test]
+fn a_match_arm_releases_a_capture_on_its_real_mir_edge_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/loan_returned_in_one_arm_1417.rs");
+  check_body(PATH, "closure_called_in_match_arm", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut releases = Vec::new();
+    for (_, event, path) in slots {
+      let (from, to) = endpoints(&event);
+      if from.real_name() != "c" || to.real_name() != "b" || matches!(event, ExternalEvent::RefDie { .. }) {
+        continue;
+      }
+      let id = event.get_id();
+      let [end] = visitor.drawn_references.ends[&id].as_slice() else { panic!("one release per arm") };
+      assert!(end.release);
+      let [(_, arm)] = path.as_slice() else { panic!("release on a match leg") };
+      assert_eq!(visitor.row_layout.arm_end_occurrences.get(&id), Some(&end.fact.occurrence));
+      releases.push((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm));
+    }
+    releases.sort();
+    // The real successor of the false edge skips c(); the imaginary successor
+    // can still reach it. The other arm releases on the return from c().
+    assert_eq!(releases, [(bb(3, 5), bb(9, 0), 1), (bb(4, 0), bb(5, 0), 0)]);
+  });
+}
+
+#[test]
+fn a_slice_binding_stops_at_the_copy_and_the_copy_releases_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/loan_returned_in_one_arm_1417.rs");
+  check_body(PATH, "rest_of_a_slice_pattern", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let mut ends = Vec::new();
+    for (_, event, path) in slots {
+      let (from, to) = endpoints(&event);
+      if !matches!(from.real_name().as_str(), "x" | "_r") || to.real_name() != "v" { continue; }
+      let id = event.get_id();
+      let [end] = visitor.drawn_references.ends[&id].as_slice() else { panic!("one boundary per mark") };
+      assert_eq!(visitor.row_layout.arm_end_occurrences.get(&id), Some(&end.fact.occurrence));
+      assert_eq!(matches!(event, ExternalEvent::RefDie { .. }), !end.release);
+      let (_, arm) = path.last().expect("the inner if has its own releases");
+      ends.push((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), end.release, *arm));
+    }
+    ends.sort();
+    // The outer pattern's failure never binds x. After the nested test,
+    // only the false leg copies x, then releases the loan through _r.
+    assert_eq!(ends, [
+      (bb(12, 2), bb(13, 0), true, 0),
+      (bb(14, 2), bb(14, 3), false, 1),
+      (bb(14, 3), bb(14, 4), true, 1),
+    ]);
+  });
+}
+
+#[test]
+fn a_repointed_reference_releases_its_two_restrictions_at_one_loop_exit_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1968_6607_repointed_copy_hold_end.rs");
+  check_body(PATH, "main", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let marks: Vec<_> = slots.iter().filter(|(_, event, _)| {
+      let (holder, lender) = endpoints(event);
+      holder.real_name() == "r" && lender.real_name() == "b"
+    }).collect();
+    let [(row, event, path)] = marks.as_slice() else { panic!("one mark on the loop's exit") };
+    let id = event.get_id();
+    let [(_, arm)] = path.as_slice() else { panic!("release on the leg containing the loop") };
+    assert_eq!((*row, *arm), (26, 1));
+    let occurrence = visitor.row_layout.arm_end_occurrences[&id];
+    // The rejecting condition edge runs no body instructions. On the other
+    // edge r can feed another iteration, even after r3 stops holding its copy.
+    assert_eq!((occurrence.at, occurrence.successor), (bb(10, 4), Some(bb(17, 0))));
+    let ends = &visitor.drawn_references.ends[&id];
+    assert_eq!(ends.len(), 2);
+    assert!(ends.iter().all(|end| end.release && end.fact.occurrence == occurrence));
+  });
 }
 
 #[test]

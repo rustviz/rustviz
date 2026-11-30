@@ -966,6 +966,18 @@ impl<'tcx> Order<'_, 'tcx> {
         })
     }
 
+    fn release_before_residual(&self, release: &E, drop: &E, layout: &RowLayout) -> bool {
+        let E::OwnerDropIfTryReturns { ro, span, staged: false, .. } = drop else { return false; };
+        let Some(&edge) = layout.arm_end_occurrences.get(&release.get_id()) else { return false; };
+        if !end(release) || endpoints(release).1.extract_rap() != Some(ro) { return false; }
+        let mut drops = self.facts.residual_drops.iter().filter(|fact| Some(fact.local) == ro.owner_local()
+            && fact.site == *span && fact.path.as_deref() == Some(ro.name()) && fact.staged.is_none());
+        drops.next().is_some_and(|first| {
+            crate::facts::repoints::occurrence_precedes(self.body, edge, first.conversion)
+                && drops.all(|fact| fact.conversion == first.conversion)
+        })
+    }
+
     // A variable declared in an arm has a single column. The renderer
     // projects its arm history and enclosing history onto that column.
     // Preserve proven dependencies across those lists if the two effects
@@ -2380,6 +2392,7 @@ impl<'tcx> Order<'_, 'tcx> {
                         }
                     }
                     if exact_order || layout.shared_release_order.contains(&ids) || layout.end_order.contains(&ids)
+                        || self.release_before_residual(a, b, layout)
                         || self.before(a, b, points[i], points[j], row) {
                         dependencies.insert(ids);
                         layout.dependencies.insert(ids);

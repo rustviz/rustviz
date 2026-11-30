@@ -5712,7 +5712,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let try_span = |at| residual_site(at).map(|(_, site)| site.source_callsite());
     let residual_runs = |call: Location| executes_at(call.block) && !skipped_closure_returns.contains_key(&call.block);
     let mut residual_drops = Vec::new();
-    let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, site, at, after,
+    let mut record_residual = |rt: &mut Flow<'_, '_, 'tcx>, place: Place<'tcx>, (conversion, site), at, after,
         flagged: &dyn Fn(Place<'tcx>) -> bool| {
         let LookupResult::Exact(root) = rt_md.rev_lookup.find(place.as_ref()) else { return };
         let at: Vec<_> = runtime_locations(at).collect();
@@ -5722,7 +5722,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let only_assigned = |path| !descendants(&rt_md, path).iter().any(|p| moved.contains(p));
         let how = rest_how(rt, &at, after, root);
         residual_drops.push(ResidualDrop {
-            local: place.local, site, path: cx.is_user(place).then(|| cx.name(place)).flatten(),
+            local: place.local, site, conversion, path: cx.is_user(place).then(|| cx.name(place)).flatten(),
             how, only_assigned: only_assigned(root), flag: flagged(place), staged: None,
         });
         if !cx.is_user(place) {
@@ -5733,7 +5733,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 for (source, staging) in staged_sources(place) {
                     let ty = tcx.erase_and_anonymize_regions(source.ty(&body.local_decls, tcx).ty);
                     residual_drops.push(ResidualDrop {
-                        local: source.local, site, path: cx.name(source), how, only_assigned: false, flag: false,
+                        local: source.local, site, conversion, path: cx.name(source), how, only_assigned: false, flag: false,
                         staged: Some((staging, staged_drop_kind(tcx, ty, typing_env))),
                     });
                 }
@@ -5761,7 +5761,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 LookupResult::Parent(None) => continue,
             };
-            residual_drops.push(ResidualDrop { local: place.local, site, path: Some(path.clone()), how: field_how, only_assigned, flag: flagged(*field), staged: None });
+            residual_drops.push(ResidualDrop { local: place.local, site, conversion, path: Some(path.clone()), how: field_how, only_assigned, flag: flagged(*field), staged: None });
         }
     };
     let scope_site = |at| try_span(at).unwrap_or_else(|| cx.r.exit_span(at));
@@ -6625,11 +6625,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     let flagged = |p: Place<'tcx>| matches!(drop_md.rev_lookup.find(p.as_ref()),
                         LookupResult::Exact(path) | LookupResult::Parent(Some(path))
                         if drop_init.get().contains(path) && drop_uninit.get().contains(path));
-                    if let Some((_, site)) = exit.and_then(residual_site).filter(|(call, _)| residual_runs(*call)) {
+                    if let Some(site) = exit.and_then(residual_site).filter(|(call, _)| residual_runs(*call)) {
                         record_residual(&mut rt, *place, site, loc, false, &flagged);
                     }
                     for (_, at) in shared {
-                        if let Some((_, site)) = residual_site(*at).filter(|(call, _)| residual_runs(*call)) {
+                        if let Some(site) = residual_site(*at).filter(|(call, _)| residual_runs(*call)) {
                             record_residual(&mut rt, *place, site, *at, true, &flagged);
                         }
                     }
