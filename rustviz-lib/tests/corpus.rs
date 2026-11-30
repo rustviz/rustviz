@@ -51600,18 +51600,19 @@ fn issue_1966_reference_reaches_its_combined_end_and_scope_mark() {
 }
 
 #[test]
-fn issue_1966_reference_reaches_cleanup_across_stacked_rows() {
-    // The pattern installs x in each case and StorageDead ends that
-    // binding's own lifetime. The earlier x has distinct storage in the
-    // tuple match. Creating the closure consumes s without consuming x.
+fn issue_1966_unused_reference_stays_dead_through_stacked_cleanup_rows() {
+    // Both arms bind x and leave it unused. Rustc accepts a mutable
+    // borrow of the scrutinee inside each arm. Adding a later read of x
+    // makes that borrow fail with E0502. x's storage still ends in scope.
     for (fixture, row) in [("arm_local_ref_caller_end_1502", 12), ("one_line_move_closure_bindings_1536", 7)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let marks = rv_elements(&svg, &format!("x@L{row}:dot:static_die+ref_go_out_of_scope"));
         let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{fixture}: {marks:?}") };
         assert_review_title(title, &["x's immutable borrow ends", "x goes out of scope"], &["is dropped"]);
         let doc = roxmltree::Document::parse(&svg).unwrap();
-        assert!(common::geometry::parse(&doc).main_segments("x", "partial_privilege")
-            .any(|(_, end)| common::geometry::near(end, (*x, *y))), "{fixture}");
+        assert!(!common::geometry::parse(&doc).main_segments("x", "partial_privilege")
+            .any(|(_, end)| common::geometry::near(end, (*x, *y))),
+            "{fixture}: an unused reference has no live stroke leading to its scope end");
     }
 }
 
@@ -51960,6 +51961,28 @@ fn issue_1966_pattern_payload_move_changes_its_arm_state_at_the_mark() {
         assert_review_title(tip, &["Part of name was moved out", "can't be used as a whole"],
             &["name is the owner of the resource"]);
     }
+}
+
+#[test]
+fn issue_1966_arm_cleanup_reaches_the_normal_join() {
+    // The else edge drops Guard before reaching the common push. The
+    // destructor's mutable loan ends on that edge, so the lender owns
+    // its String again between the return dot and the normal join.
+    let svg = run_with_local_backend("arm_join_boundaries_1966").timeline_panel_string();
+    let release = rv_elements(&svg, "value@L15:dot:mutable_reacquire");
+    let join = rv_elements(&svg, "value@L15:dot:branch_join");
+    let [(_, title, (x, _), (y, _))] = release.as_slice() else { panic!("{release:?}") };
+    let [(_, _, (join_x, _), (join_y, _))] = join.as_slice() else { panic!("{join:?}") };
+    assert_review_title(title, &["is no longer mutably borrowed"], &[]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert!(doc.descendants().any(|node| {
+        let pos = |key| node.attribute(key).and_then(|v| v.parse().ok()).unwrap_or(f64::NAN);
+        node.has_tag_name("line") && node.attribute("data-rv-kind") == Some("branch_line")
+            && node.attribute("data-rv-var") == Some("value")
+            && node.attribute("data-rv-state").is_some_and(|state| state.starts_with("full_privilege"))
+            && common::geometry::near((pos("x1"), pos("y1")), (*x, *y))
+            && common::geometry::near((pos("x2"), pos("y2")), (*join_x, *join_y))
+    }), "the recovered value must reach the join on the guard's normal edge");
 }
 
 #[test]

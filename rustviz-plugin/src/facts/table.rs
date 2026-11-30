@@ -375,6 +375,8 @@ struct BodyTable {
 #[derive(Debug)]
 struct ArmBoundaryCells {
     entry_row: Option<usize>,
+    row_entry: Option<(usize, Cells, SyntheticCells)>,
+    join_from_row: Option<usize>,
     entry: Option<Cells>,
     join: Option<Cells>,
     #[cfg(test)]
@@ -646,18 +648,22 @@ impl StateTable {
         }
     }
 
+    pub(crate) fn row_plan_cell(
+        &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
+    ) -> Option<RowCell<'_>> {
+        match self.row_plan_point(function, column.name, column.synthetic, point)? {
+            Ok(cell) => column.select(Some(cell), None),
+            Err(cell) => column.select(None, Some(cell)),
+        }
+    }
+
     /// Intra-row changes in MIR evaluation order. Entry and exit cells
     /// for the row are aggregated separately over its selected leg.
     pub(crate) fn transitions(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
     ) -> Vec<(SegmentPoint, usize)> {
         let Some(body) = self.bodies.get(&function.body) else { return Vec::new() };
-        let at = |point| {
-            match self.row_plan_point(function, column.name, column.synthetic, point)? {
-                Ok(cell) => column.select(Some(cell), None),
-                Err(cell) => column.select(None, Some(cell)),
-            }
-        };
+        let at = |point| self.row_plan_cell(function, column, point);
         body.row_plan_samples.iter().filter_map(|&(row, ref path, point)| {
             if !same_arm_path(path, leg) { return None; }
             let input = match point {
@@ -668,11 +674,22 @@ impl StateTable {
         }).collect()
     }
 
-    pub(crate) fn arm_terminal(&self, function: FunctionStart, leg: &[SourceArm]) -> Option<(usize, SegmentPoint)> {
+    pub(crate) fn arm_terminal(
+        &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
+    ) -> Option<(usize, Option<SegmentPoint>, Option<RowCell<'_>>)> {
         let mut exits = self.bodies.get(&function.body)?.row_plan_exits.iter()
             .filter(|(_, path, _)| same_arm_path(path, leg));
-        let &(row, _, point) = exits.next().filter(|_| exits.next().is_none())?;
-        Some((row, point))
+        let &(row, _, point) = exits.next()?;
+        let at = |point| self.row_plan_cell(function, column, point);
+        let first = at(point);
+        let mut agreed_point = Some(point);
+        let mut agreed_input = first;
+        for &(other_row, _, other) in exits {
+            if other_row != row { return None; }
+            if other != point { agreed_point = None; }
+            if at(other) != first { agreed_input = None; }
+        }
+        Some((row, agreed_point, agreed_input))
     }
 
     pub(crate) fn arm_continuations(
@@ -706,6 +723,8 @@ impl StateTable {
         &'a self, function: FunctionStart, column: RowPlanColumn<'a>, leg: &'a [SourceArm],
     ) -> impl Iterator<Item = (usize, Option<RowCell<'a>>, Option<RowCell<'a>>)> + 'a {
         self.bodies.get(&function.body).into_iter().flat_map(move |body| {
+            let arm_entry = leg.last().and_then(|arm|
+                body.arm_boundaries.get(&arm.branch)?.get(&arm.index)?.row_entry.as_ref());
             body.rows.iter().map(move |(&line, row)| {
                 let output = row.cell_for_drawing(column, leg, true);
                 let cleanup = || {
@@ -723,7 +742,11 @@ impl StateTable {
                             .ok().filter(|cell| cell.local == Some(local))
                     })).map(Ok)
                 };
-                (line, cleanup().or_else(|| row.cell_for_drawing(column, leg, false)), output)
+                let input = cleanup().or_else(|| row.cell_for_drawing(column, leg, false)).or_else(|| {
+                    let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
+                    column.select(named.get(column.name), column.synthetic.and_then(|place| synthetic.get(place)))
+                });
+                (line, input, output)
             })
         })
     }
@@ -755,6 +778,10 @@ impl StateTable {
         let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
         let cells = if joining { &bounds.synthetic_join } else { &bounds.synthetic_entry };
         cells.as_ref()?.get(place)
+    }
+
+    pub(crate) fn arm_join_from_row(&self, function: FunctionStart, arm: SourceArm) -> Option<usize> {
+        self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?.join_from_row
     }
 
     pub(crate) fn synthetic_join_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -1534,6 +1561,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let arm_boundaries = b.arm_boundaries.iter().map(|(&branch, arms)| {
         (branch, arms.iter().map(|(&index, bounds)| (index, ArmBoundaryCells {
             entry_row: bounds.entry_row,
+            row_entry: bounds.row_entry.as_ref().map(|(row, state)| (*row, cells_of(state), state.synthetic.clone())),
+            join_from_row: bounds.join_from_row,
             entry: bounds.entry.as_ref().map(cells_of),
             join: bounds.join.as_ref().map(cells_of),
             #[cfg(test)]

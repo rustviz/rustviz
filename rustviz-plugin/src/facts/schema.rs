@@ -700,7 +700,13 @@ pub struct ArmBoundaries {
     /// The first source row of any MIR entry used for this snapshot.
     pub entry_row: Option<usize>,
     pub entry: Option<State>,
+    /// The first instruction after the test's storage cleanup, read on
+    /// the executable arm entries that reach this source row.
+    pub(crate) row_entry: Option<(usize, State)>,
     pub join: Option<State>,
+    /// Source row of a normal join when all executable predecessors
+    /// leave this arm on the same row.
+    pub(crate) join_from_row: Option<usize>,
     /// At least one normal incoming edge belongs to this arm, and all
     /// edges contributing to its join snapshot execute on some path.
     pub(crate) join_runs: bool,

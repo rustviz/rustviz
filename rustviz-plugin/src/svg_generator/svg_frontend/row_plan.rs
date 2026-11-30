@@ -40,20 +40,8 @@ pub(crate) struct Boundary {
 
 impl Boundary {
     pub(crate) fn at(kind: BoundaryKind, row: usize, offset: i64) -> Self {
-        Self {
-            kind,
-            row,
-            offset,
-            point: None,
-        }
+        Self { kind, row, offset, point: None }
     }
-
-    fn at_point(mut self, point: Option<SegmentPoint>) -> Self {
-        self.point = point;
-        self
-    }
-
-
 }
 
 pub(crate) fn boundary_y(boundary: Boundary) -> i64 {
@@ -273,11 +261,7 @@ fn plan_leg(
         (cell.local.is_some() && place.local.is_none_or(|local| cell.local == Some(local)))
             .then(|| DrawCell::Named(Box::new(cell.clone())))
     };
-    let at = |point| table.row_plan_point(function?, place.name, place.synthetic, point)
-        .and_then(|cell| match cell {
-            Ok(cell) => named(cell),
-            Err(cell) => Some(DrawCell::Synthetic(cell.clone())),
-        });
+    let at = |point| table.row_plan_cell(function?, place, point).map(DrawCell::from_fact);
 
     let display_rows: BTreeMap<_, _> = vd.row_lines.iter().enumerate()
         .filter_map(|(row, source)| Some(((*source)?, row))).collect();
@@ -314,7 +298,7 @@ fn plan_leg(
         };
         let (fork_row, rise) = fork_anchor(history, index);
         let fork = Boundary::at(Fork, fork_row, -rise);
-        let join = join_anchor(vd, hash, history, event).at_point(store);
+        let join = Boundary { point: store, ..join_anchor(vd, hash, history, event) };
         fork_ranges.push((boundary_y(fork), boundary_y(join)));
         let mut endpoint = Endpoint::new(fork, entry, None);
         endpoint.disconnects = true;
@@ -339,35 +323,45 @@ fn plan_leg(
         }
         let transitions: BTreeMap<_, _> = table.transitions(function, place, leg).into_iter()
             .map(|(point, source)| (source, point)).collect();
-        let structural: BTreeSet<_> = endpoints.iter().map(|endpoint| boundary_y(endpoint.boundary)).collect();
+        let structural: BTreeSet<_> = endpoints.iter().map(|endpoint| {
+            result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());
+            boundary_y(endpoint.boundary)
+        }).collect();
         let start = endpoints.iter().find(|endpoint| matches!(endpoint.boundary.kind, Entry | ArmEntry | LoopEntry))
             .map_or(i64::MIN, |endpoint| boundary_y(endpoint.boundary));
         let end = arm_end.map_or(i64::MAX, boundary_y);
+        let join_from = leg.last().filter(|_| arm_end.is_some())
+            .and_then(|&arm| table.arm_join_from_row(function, arm));
+        let join_input = endpoints.iter().find(|endpoint| matches!(endpoint.boundary.kind, ArmExit | LoopExit))
+            .and_then(|endpoint| endpoint.input.clone());
         let terminal = (!leg.is_empty() && arm_end.is_none())
-            .then(|| table.arm_terminal(function, leg)).flatten();
+            .then(|| table.arm_terminal(function, place, leg)).flatten();
 
         for (source, input, output) in table.row_cells(function, place, leg) {
             let Some(&row) = display_rows.get(&source) else { continue };
             let mut boundary = marks.get(&row).copied().unwrap_or_else(|| Boundary::at(Continuation, row, 0));
             let y = boundary_y(boundary);
-            if y < start || y > end || fork_ranges.iter().any(|&(fork, join)| fork < y && y < join) {
+            // At an apex the selected edge owns the state. A shared
+            // source row can have further effects below the fork or join.
+            if y < start || y > end || structural.contains(&y)
+                || fork_ranges.iter().any(|&(fork, join)| fork < y && y < join)
+            {
                 continue;
             }
 
             let mut input = input.map(DrawCell::from_fact);
             let mut output = output.map(DrawCell::from_fact);
-            if output.as_ref().is_some_and(|cell|
-                matches!(cell.init(), Init::Own | Init::Partly) && cell.reference_live() == Some(false))
-            {
-                result.dead_reference_rows.push(boundary);
+            if join_from == Some(source) {
+                output.clone_from(&join_input);
             }
-            if let Some((terminal_row, point)) = terminal {
+            result.note_reference_exit(boundary, output.as_ref());
+            if let Some((terminal_row, point, before_exit)) = terminal {
                 if source > terminal_row { continue; }
                 if source == terminal_row {
-                    input = input.or_else(|| at(point));
+                    input = input.or_else(|| before_exit.map(DrawCell::from_fact));
                     output = None;
                     boundary.kind = Return;
-                    boundary.point = Some(point);
+                    boundary.point = point;
                     result.arm_end = Some(boundary);
                 }
             }
@@ -393,11 +387,6 @@ fn plan_leg(
             if boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
                 result.declarations.push(boundary);
             }
-            if structural.contains(&y) {
-                // The structural anchors own the incoming/outgoing side at
-                // a seam. A source row can contain code on both sides of it.
-                continue;
-            }
             endpoints.push(Endpoint::new(boundary, input, output));
         }
     }
@@ -410,6 +399,14 @@ fn plan_leg(
 }
 
 impl RowPlan {
+    fn note_reference_exit(&mut self, boundary: Boundary, output: Option<&DrawCell>) {
+        if output.is_some_and(|cell|
+            matches!(cell.init(), Init::Own | Init::Partly) && cell.reference_live() == Some(false))
+        {
+            self.dead_reference_rows.push(boundary);
+        }
+    }
+
     fn sweep(&mut self, endpoints: Vec<Endpoint>, leg: &Leg, forks: &[(i64, i64)],
         edges: &BTreeMap<(usize, usize), DrawCell>,
     ) {

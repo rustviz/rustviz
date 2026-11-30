@@ -7795,14 +7795,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // The switch can enter through StorageDead statements for
                 // the test. The first substantive instruction bounds the
                 // connector where we can still show the arm's entry state.
-                boundaries.entry_row = entries.iter().map(|entry| {
+                let first_effects: Vec<_> = entries.iter().map(|entry| {
                     let block = &body[entry.block];
                     let statement_index = block.statements.iter().position(|st| !matches!(
                         st.kind, StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop
                     )).unwrap_or(block.statements.len());
-                    cx.row_of(Location { block: entry.block, statement_index })
-                }).min();
+                    Location { block: entry.block, statement_index }
+                }).collect();
+                boundaries.entry_row = first_effects.iter().map(|&at| cx.row_of(at)).min();
                 boundaries.entry = Some(state_at(&entries, false, false, None, None, None));
+                if let Some(row) = boundaries.entry_row.filter(|&row| first_effects.iter().all(|&at|
+                    cx.rows.row.get(&at) == Some(&row) && executes_at(at.block)))
+                {
+                    boundaries.row_entry = Some((row, state_at(&first_effects, false, false, None, None, None)));
+                }
             } else {
                 // A bypass can enter a block shared with the body that
                 // executed the other arm. The block's entry cell would
@@ -8121,9 +8127,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 groups.push((path.clone(), vec![at]));
             }
         }
-        if groups.len() < 2 { groups.clear(); }
         groups
     };
+    // RowModel's common snapshot omits exits which jump past the next
+    // displayed row. An arm still needs the side of the row on its own
+    // path, including edges crossing between arms on the same source row.
+    let paths: BTreeMap<_, _> = cx.rows.row.keys().copied()
+        .zip(arm_paths(&cx.rows.row.keys().copied().collect::<Vec<_>>())).collect();
+    let mut arm_row_entries = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut arm_row_exits = BTreeMap::<_, BTreeSet<_>>::new();
+    for (&from, &line) in &cx.rows.row {
+        for to in executed_successors(from) {
+            let Some(&next) = cx.rows.row.get(&to) else { continue };
+            let (source, target) = (&paths[&from], &paths[&to]);
+            let enters = source.len() < target.len() && source.iter().all(|arm| target.contains(arm));
+            let leaves = target.len() < source.len() && target.iter().all(|arm| source.contains(arm));
+            if !target.is_empty() && (line < next || line == next && enters)
+                && !cx.rows.exit_only.contains(&to)
+            {
+                arm_row_entries.entry(next).or_default().insert(to);
+            }
+            if !source.is_empty() && (line < next || line == next && leaves)
+                && !cx.rows.exit_only.contains(&from)
+            {
+                arm_row_exits.entry(line).or_default().insert(from);
+            }
+        }
+    }
     let mut out_rows: Vec<Row> = Vec::new();
     let mut lines: BTreeSet<usize> = cx.rows.row.values().copied().collect();
     lines.extend(evs.keys().copied());
@@ -8135,9 +8165,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if let Some(exits) = cx.rows.exits.get(&line) {
             row.after = state_at(exits, true, false, None, None, None);
             row.arm_paths = arm_paths(exits);
-            row.leg_exits = leg_groups(exits, &row.arm_paths).into_iter().map(|(path, points)| {
-                (path, state_at(&points, true, false, None, None, None))
-            }).collect();
+            row.leg_exits = leg_groups(exits, &row.arm_paths).into_iter()
+                .filter(|(path, _)| path.is_empty() && row.arm_paths.iter().any(|other| !other.is_empty()))
+                .map(|(path, points)| (path, state_at(&points, true, false, None, None, None))).collect();
             if let [exit] = exits.as_slice() {
                 if let [next] = cx.r.real_succs(*exit).as_slice() {
                     let next_line = cx.row_of(*next);
@@ -8169,9 +8199,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let locs: Vec<_> = locs.iter().copied().collect();
             row.before = Some(state_at(&locs, false, false, None, None, None));
             row.before_arm_paths = arm_paths(&locs);
-            row.leg_entries = leg_groups(&locs, &row.before_arm_paths).into_iter().map(|(path, points)| {
-                (path, state_at(&points, false, false, None, None, None))
-            }).collect();
+            row.leg_entries = leg_groups(&locs, &row.before_arm_paths).into_iter()
+                .filter(|(path, _)| path.is_empty() && row.before_arm_paths.iter().any(|other| !other.is_empty()))
+                .map(|(path, points)| (path, state_at(&points, false, false, None, None, None))).collect();
+        }
+        for (positions, sides, after) in [
+            (&mut arm_row_entries, &mut row.leg_entries, false),
+            (&mut arm_row_exits, &mut row.leg_exits, true),
+        ] {
+            let positions: Vec<_> = positions.remove(&line).into_iter().flatten().collect();
+            let position_paths: Vec<_> = positions.iter().map(|pos| paths[pos].clone()).collect();
+            sides.extend(leg_groups(&positions, &position_paths).into_iter().map(|(path, points)| {
+                (path, state_at(&points, after, false, None, None, None))
+            }));
         }
         if let Some(edges) = forward_edges.remove(&line) {
             // A shared row can leave by several edges. A connector into
@@ -8629,6 +8669,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             bounds.join_runs = !real.is_empty();
             let entries = if bounds.join_runs { real } else { checked };
             let point = SegmentPoint::Edge { from: entries[0], to: at };
+            bounds.join_from_row = bounds.join_runs.then(|| {
+                let row = *cx.rows.row.get(&entries[0])?;
+                entries.iter().all(|entry| cx.rows.row.get(entry) == Some(&row)).then_some(row)
+            }).flatten();
             bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
             bounds.join_references_only = drop_holders_at_reassign.is_empty()
                 && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
