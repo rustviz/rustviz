@@ -12,7 +12,7 @@ use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, TempRemainder, TransientPlace};
+use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, RowContinuation, StagedDrop, State, SyntheticCell, SyntheticCells, TempRemainder, TransientPlace};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -188,7 +188,7 @@ struct RowCells {
     arm_paths: Vec<Vec<SourceArm>>,
     before_arm_paths: Vec<Vec<SourceArm>>,
     single_incoming_row: Option<usize>,
-    arm_continuations: BTreeMap<usize, Vec<(Vec<SourceArm>, Cells)>>,
+    arm_continuations: BTreeMap<usize, Vec<RowContinuation<Cells>>>,
     cells: Cells,
     before: Option<Cells>,
     before_scope_end: Cells,
@@ -515,8 +515,8 @@ impl StateTable {
             for (&from_row, boundary) in body.rows.range(floor..=row).rev() {
                 let mut continuations = boundary.arm_continuations.range(following..)
                     .flat_map(|(_, exits)| exits)
-                    .filter(|(candidate, _)| path.iter().all(|arm| candidate.contains(arm)))
-                    .map(|(_, cells)| cells.get(column)).peekable();
+                    .filter(|edge| path.iter().all(|arm| edge.arms.contains(arm)))
+                    .map(|edge| edge.state.get(column)).peekable();
                 if continuations.peek().is_some() {
                     // An initialized place can carry a stroke across
                     // the edge. An unassigned slot alone doesn't mark
@@ -539,6 +539,28 @@ impl StateTable {
             return Some(cell);
         }
         None
+    }
+
+    /// The next compiler row and its incoming state on this exact leg.
+    /// Multiple normal edges may share a display row. Require both their
+    /// destinations and their cells to agree.
+    pub(crate) fn row_continuation(&self, function: FunctionStart, column: &str, row: usize,
+        path: &[SourceArm],
+    ) -> Option<(usize, &Cell)> {
+        use std::ops::Bound::Excluded;
+        let rows = &self.bodies.get(&function.body)?.rows;
+        let same_leg = |arms: &[SourceArm]| arms.len() == path.len() && path.iter().all(|arm| arms.contains(arm));
+        let edges = rows.get(&row)?.arm_continuations.iter().flat_map(|(&next, edges)|
+            edges.iter().filter(|edge| same_leg(&edge.arms)).map(move |edge| (next, edge)));
+        let (next, cell) = agreed(edges.map(|(next, edge)| {
+            let cell = edge.state.get(column)?;
+            edge.linear.then_some((next, cell))
+        }))??;
+        // A layout row projected between the endpoints may carry a
+        // different instruction on this leg. Let its own fact take over.
+        let intervening_fact = rows.range((Excluded(row), Excluded(next))).any(|(_, row)|
+            row.arm_paths.iter().chain(&row.before_arm_paths).any(|arms| same_leg(arms)));
+        (!intervening_fact).then_some((next, cell))
     }
 
     pub fn source_arm_cell(&self, function: FunctionStart, column: &str, row: usize, arm: SourceArm) -> Option<Cell> {
@@ -1332,7 +1354,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     for r in &b.rows {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), continues_to: r.continues_to, arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), single_incoming_row: r.single_incoming_row, cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), runtime_entry: r.runtime_entry, completed_bindings: r.completed_bindings.iter().flat_map(cells_of).collect(), block_end: r.block_end, completed_let: r.completed_let, jumps: r.jumps, ..Default::default() };
         rc.arm_continuations = r.arm_continuations.iter().map(|(&next, exits)| (
-            next, exits.iter().map(|(path, state)| (path.clone(), cells_of(state))).collect(),
+            next, exits.iter().map(|edge| RowContinuation {
+                arms: edge.arms.clone(), state: cells_of(&edge.state), linear: edge.linear,
+            }).collect(),
         )).collect();
         rc.before_scope_end = r.before_scope_end.iter().filter_map(|(column, state)|
             Some((column.clone(), cells_of(state).remove(column)?))).collect();

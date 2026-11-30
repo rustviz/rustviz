@@ -51561,6 +51561,26 @@ fn issue_1966_nested_join_crosses_inserted_arm_rows() {
 }
 
 #[test]
+fn issue_1966_row_propagation_connects_a_guard_to_its_arm() {
+    if env::var("RV3_ROW_PROPAGATION").as_deref() != Ok("1") {
+        return;
+    }
+    let svg = run_with_local_backend("edition2024/chain_multiline_split_1291").timeline_panel_string();
+    // The successful guard finishes reading o's discriminant and copies
+    // its i32 payload into x. The arm still has an unrestricted Option.
+    let padding = rv_elements(&svg, "o@L96-98:branch_line:partial_privilege_gray");
+    let (_, _, (left, right), (_, seam)) = padding.iter().find(|(id, ..)| !id.contains('/')).unwrap();
+    let x = (left + right) / 2.0;
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    assert!(drawing.branch_segments("o").any(|(start, end, _)| {
+        common::geometry::near(start, (x, *seam)) && common::geometry::near(end, (x, end.1)) && end.1 > *seam
+    }), "o's arm stroke must start at the end of the guard padding");
+    check_review_tip(&svg, "o@L98-100:branch_line:full_privilege",
+        &["o holds a copyable value"], &["has no value yet", "moved out", "being shared"]);
+}
+
+#[test]
 fn issue_1966_nested_join_reaches_the_enclosing_diagonal() {
     let svg = run_with_local_backend("rv3_issues/1606_two_bindings_one_arm_dot").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();

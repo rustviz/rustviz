@@ -10811,7 +10811,7 @@ fn render_branches(
                 let pieces = leg_table_pieces(rap, visualization_data, &state, *top, bot, own, *split_point,
                     (i, &arm_sources, *merge_point, last_event), &branch.e_data,
                     maybe_entry.is_some(), visualization_data.row_layout.short_circuit_forks.contains(id),
-                    &path, &aggregate_moves, ends_at_move((branch_x, y2 as f64)));
+                    &path, &aggregate_moves, ends_at_move((branch_x, y2 as f64)), (*id, i));
                 if pieces.is_empty() {
                     push_seg_if_renderable(
                         &mut segs, rap,
@@ -11594,6 +11594,7 @@ fn leg_table_pieces(
     path: &[crate::facts::SourceArm],
     aggregate_moves: &[(usize, usize, crate::facts::schema::SegmentPoint)],
     to_move: bool,
+    leg: (usize, usize),
 ) -> Vec<(usize, usize, State, Option<String>, bool)> {
     let lined = match state {
         State::FullPrivilege { s: LineState::Uninit } => read_dashed,
@@ -11602,7 +11603,12 @@ fn leg_table_pieces(
         State::RevokedPrivilege { .. } => true,
         _ => false,
     };
-    if !lined || rap.is_fn() || rap.is_closure() || top >= bot {
+    let first = (*rap.hash(), Some(leg), top);
+    let last = (*rap.hash(), Some(leg), bot);
+    let carried = |row| visualization_data.propagated_rows.get(&(*rap.hash(), Some(leg), row));
+    if rap.is_fn() || rap.is_closure() || top >= bot
+        || !lined && visualization_data.propagated_rows.range(first..last).next().is_none()
+    {
         return Vec::new();
     }
     if !visualization_data.fn_source_lines.get(rap.hash()).is_some_and(|l| visualization_data.state_table.has_fn(*l)) {
@@ -11618,6 +11624,16 @@ fn leg_table_pieces(
     // (Each piece: whether the table decided it.)
     let mut out: Vec<(usize, usize, State, Option<String>, bool, bool)> = Vec::new();
     for w in bounds.windows(2) {
+        if let Some(cell) = carried(w[0]) {
+            let function = visualization_data.fn_source_lines[rap.hash()];
+            let title = propagated_owner_title(rap, visualization_data, function, w[0], cell);
+            out.push((w[0], w[1], state.clone(), Some(title), true, false));
+            continue;
+        }
+        if !lined {
+            out.push((w[0], w[1], state.clone(), None, false, false));
+            continue;
+        }
         let one_line = leg_one_line_arm_cell(rap, visualization_data, w[0], own, split, arm);
         // A nested join can be the last boundary of a leg. Its MIR
         // continuation still carries the result of all the inner arms.
@@ -12331,7 +12347,10 @@ fn render_timeline(
                     })
                 });
             let mut restart_y = None;
-            let (st, title) = if owner {
+            let (st, title) = if let Some(cell) = visualization_data.propagated_rows.get(&(*hash, None, w[0])) {
+                let function = visualization_data.fn_source_lines[hash];
+                (state.clone(), propagated_owner_title(rap, visualization_data, function, w[0], cell))
+            } else if owner {
                 let row = w[0];
                 let before_field_release = field_releases.iter().any(|&at| row < at && line(row) == line(at));
                 let interior = between_marks || before_field_release || above_own_dot(row);
@@ -12821,6 +12840,16 @@ fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line:
         return hover_messages::state_holder_starts_empty(name, holds_value());
     }
     timeline_segment_title(&State::FullPrivilege { s: LineState::Full }, rap, vd, row)
+}
+
+fn propagated_owner_title(rap: &ResourceAccessPoint, vd: &VisualizationData, function: FunctionStart,
+    row: usize, cell: &crate::facts::table::Cell,
+) -> String {
+    if cell.init == Init::Unassigned {
+        hover_messages::state_uninitialized(rap.name())
+    } else {
+        owner_value_title(rap, vd, function, cell, Some(row))
+    }
 }
 
 fn display_place(vd: &VisualizationData, fn_line: FunctionStart, column: &str, place: &str) -> Option<String> {

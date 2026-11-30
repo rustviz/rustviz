@@ -8143,13 +8143,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if target.iter().any(|arm| path.iter().any(|p| p.branch == arm.branch && p != arm)) {
                     continue;
                 }
+                // A display window must end before the next effect.
+                // A normal linear edge within one leg can supply that
+                // window, including on the trunk (the empty arm path).
+                let linear = path.len() == target.len() && target.iter().all(|arm| path.contains(arm))
+                    && !cx.rows.early_exit.contains_key(&from) && !cx.rows.exit_only.contains(&from)
+                    && (from.statement_index < body[from.block].statements.len()
+                        || matches!(body[from.block].terminator().kind, TerminatorKind::Goto { .. })
+                            && !doms.dominates(to.block, from.block));
                 for arm in target {
                     if !path.contains(&arm) { path.push(arm); }
                 }
-                if path.is_empty() { continue; }
+                if path.is_empty() && !(linear && crate::svg_generator::row_propagation::enabled()) { continue; }
                 let point = SegmentPoint::Edge { from, to };
                 let state = state_at(&[from], true, false, None, None, Some(point));
-                row.arm_continuations.entry(next).or_default().push((path, state));
+                row.arm_continuations.entry(next).or_default().push(RowContinuation { arms: path, state, linear });
             }
         }
         if let Some(before) = &row.before {

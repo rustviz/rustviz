@@ -15,6 +15,7 @@ use crate::facts::JoinAssignment;
 use crate::facts::{SourceArm, SyntheticCell};
 use crate::facts::schema::SegmentPoint;
 use crate::facts::table::{Cell, Init};
+use super::row_propagation::{self, DisplayLeg, PropagatedRows, RowPropagation};
 use crate::svg_generator::{
   svg_frontend::timeline_panel::TimelineColumnData,
   hover_messages,
@@ -4844,6 +4845,10 @@ pub struct VisualizationData {
     /// (`crate::facts::table`). Struct columns' line text is drawn from it.
     pub state_table: crate::facts::table::StateTable,
 
+    /// Cells that fill a gap on a particular display leg. The leg's
+    /// branch id and arm index are absent on the function trunk.
+    pub(crate) propagated_rows: PropagatedRows,
+
     /// The source, by line (1-based line `l` is `source_lines[l - 1]`).
     pub source_lines: Vec<String>,
 }
@@ -4851,6 +4856,7 @@ pub struct VisualizationData {
 impl VisualizationData {
     pub(crate) fn populate_display_spans(&mut self) {
         let mut timelines = std::mem::take(&mut self.timelines);
+        let mut propagated_rows = BTreeMap::new();
         for (hash, timeline) in &mut timelines {
             let rap = &timeline.resource_access_point;
             if rap.is_fn() { continue; }
@@ -4859,9 +4865,10 @@ impl VisualizationData {
                 _ => *row,
             }).max().unwrap_or(1);
             timeline.states = self.straight_display_windows(hash, timeline).unwrap_or_else(||
-                self.display_spans(rap, &mut timeline.history, (1, end), None, &[]).0);
+                self.display_spans(rap, &mut timeline.history, (1, end), None, &[], None, &mut propagated_rows).0);
         }
         self.timelines = timelines;
+        self.propagated_rows = propagated_rows;
     }
 
     /// A mark that was linked to a compiler effect has priority over a
@@ -5040,6 +5047,7 @@ impl VisualizationData {
     fn display_spans(
         &self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)],
         (top, bottom): (usize, usize), arm: Option<(Option<SourceArm>, (usize, usize))>, path: &[SourceArm],
+        leg: DisplayLeg, propagated_rows: &mut PropagatedRows,
     ) -> (Vec<(usize, usize, State)>, bool) {
         let function = self.fn_source_lines.get(rap.hash()).copied();
         let synthetic = self.row_layout.synthetic_places.get(rap.hash());
@@ -5130,7 +5138,8 @@ impl VisualizationData {
                     let mut arm_path = path.to_vec();
                     arm_path.extend(arm.source);
                     let (states, stopped) =
-                        self.display_spans(rap, &mut arm.e_data, column, Some((arm.source, body)), &arm_path);
+                        self.display_spans(rap, &mut arm.e_data, column, Some((arm.source, body)), &arm_path,
+                            Some((*id, index)), propagated_rows);
                     arm.states = states;
                     stopped_in_every_arm &= !continuing || stopped;
                 }
@@ -5224,11 +5233,25 @@ impl VisualizationData {
             self.state_table.segment_cell(function, rap.name(), source_row).as_ref().map(display_cell)
         };
         let stopped_at = |row| reference_boundaries.range(..=row).next_back().is_some_and(|(_, stop)| *stop);
+        let propagate = row_propagation::enabled() && !rap.is_ref() && !rap.is_closure()
+            && !rap.holds_borrow() && synthetic.is_none() && (arm.is_none() || arm.is_some_and(|(source, _)| source.is_some()));
+        let mut propagation = propagate.then(RowPropagation::default);
+        let mut fences = BTreeSet::new();
+        if propagate {
+            fences.extend(marks.keys().copied());
+            for (at, event) in history.iter() {
+                match event {
+                    Event::Branch { split_point, merge_point, .. } => fences.extend([*split_point, *merge_point]),
+                    _ => { fences.insert(*at); }
+                }
+            }
+        }
         let mut spans = Vec::new();
         for row in top..=bottom {
             let previous = spans.last().map(|(_, _, state)| state);
-            let state = if pattern_store.is_some_and(|store| row < store)
-                || stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge) {
+            let blocked = pattern_store.is_some_and(|store| row < store)
+                || stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge);
+            let state = if blocked {
                 State::OutOfScope
             } else {
                 marks.get(&row).cloned().or_else(|| {
@@ -5262,6 +5285,32 @@ impl VisualizationData {
                         _ => state,
                     })
                 }).unwrap_or(State::OutOfScope)
+            };
+            let carried = propagation.as_mut().and_then(|propagation| {
+                if blocked || row == bottom || fences.contains(&row) {
+                    propagation.clear();
+                    return None;
+                }
+                let (function, local) = function.zip(rap.scope_local())?;
+                let cell = propagation.cell(&self.state_table, function, (rap.name(), local), path, &self.row_lines, row)?;
+                // A trunk continuation extends a stroke that is already
+                // visible. A checked empty slot also needs an anchor at
+                // its declaration or an earlier unassigned interval.
+                let visible = previous.is_some_and(|state| !matches!(state, State::OutOfScope | State::ResourceMoved { .. }));
+                let unassigned = matches!(previous, Some(State::FullPrivilege { s: LineState::Uninit }));
+                (matches!(state, State::OutOfScope) && (arm.is_some() || visible)
+                    && (cell.init != Init::Unassigned || unassigned)).then_some(cell)
+            });
+            let state = if let Some(cell) = carried {
+                propagated_rows.insert((*rap.hash(), leg, row), cell.clone());
+                let carried = display_cell(cell);
+                if arm.is_some_and(|(_, (first, last))| !(first..last).contains(&row)) {
+                    branch_state_converter(&carried)
+                } else {
+                    carried
+                }
+            } else {
+                state
             };
             spans.push((row, (row + 1).min(bottom), state));
         }

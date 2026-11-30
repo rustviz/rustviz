@@ -1357,7 +1357,7 @@ pub struct Row {
     pub(crate) single_incoming_row: Option<usize>,
     /// Forward CFG edges grouped by their destination row and arm path.
     #[serde(skip)]
-    pub(crate) arm_continuations: BTreeMap<usize, Vec<(Vec<super::SourceArm>, State)>>,
+    pub(crate) arm_continuations: BTreeMap<usize, Vec<RowContinuation<State>>>,
     /// The columns' states after the row, as the next row of the same
     /// path sees them. A row with no MIR location on a path that goes on
     /// (blank, `} else {`, the `};` of a `let ... else { return }`) is
@@ -1396,6 +1396,14 @@ pub struct Row {
     /// on one line): each arm's own state at its exit. Recorded for the
     /// presentation layer; how to draw them is a design decision.
     pub arms: Vec<Arm>,
+}
+
+#[derive(Debug)]
+pub(crate) struct RowContinuation<T> {
+    pub arms: Vec<super::SourceArm>,
+    pub state: T,
+    /// A normal linear edge whose endpoints lie on the same display leg.
+    pub linear: bool,
 }
 
 /// Coordinates in borrowck MIR, serialized independently of rustc's debug format.

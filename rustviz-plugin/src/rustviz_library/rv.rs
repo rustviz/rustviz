@@ -65,6 +65,7 @@ impl Rustviz {
       fork_above: HashSet::new(),
       exits_at_split: BTreeSet::new(),
       state_table,
+      propagated_rows: BTreeMap::new(),
       source_lines,
     };
     /* ******************************************
