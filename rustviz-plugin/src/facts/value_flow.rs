@@ -190,6 +190,15 @@ impl ValueFlow {
         self.operands.reads.get(&span.with_parent(None)).into_iter().flatten().map(|read| read.site)
     }
 
+    /// Executable moves anchored to this expression, including a `?` input
+    /// that rustc moved into a staging temporary before calling `Try::branch`.
+    pub fn move_locations(&self, span: Span) -> impl Iterator<Item = Location> + '_ {
+        self.operands.reads.get(&span.with_parent(None)).into_iter().flatten()
+            .chain(self.try_input(span).map(|(read, _)| read))
+            .filter(|read| read.exact && matches!(read.effect, OperandEffect::Move(_)))
+            .map(|read| read.site.at)
+    }
+
     pub fn returned_read(&self, span: Span) -> Option<Read> {
         let reads = self.operands.reads.get(&span.with_parent(None))?.iter();
         Operands::common_read(reads.filter(|read| returned_part(&read.destinations).is_some()))
