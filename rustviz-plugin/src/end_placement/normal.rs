@@ -1295,6 +1295,103 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     Some(replacements)
   }
 
+  /// A holder can stop in the condition even when a descendant arm
+  /// later assigns a new reference to its slot.
+  pub(crate) fn place_condition_holder_stops(&mut self) {
+    let Some(facts) = self.body_facts else { return; };
+    let switches = self.branch_switches();
+    let mut slots = Vec::new();
+    templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut slots);
+    let mut removed = BTreeSet::new();
+    let mut stops = BTreeMap::new();
+    for (_, event, origin) in slots {
+      let ExternalEvent::RefDie { from: ResourceTy::Value(holder), id, .. } = &event else { continue; };
+      let Some(local) = holder.ref_local().filter(|_| !holder.is_mutref()) else { continue; };
+      let &[loan] = self.end_loans[id].as_slice() else { continue; };
+      let ends = self.reference_effects.ends(loan).filter_map(|end| {
+        let Fact::HoldEnd { to_line, .. } = end.fact.fact else { return None; };
+        if end.fact.drop_route != DropRoute::Normal
+          || !matches!(end.fact.end_places.as_slice(), [place] if Self::end_slot_matches(facts, place, holder))
+        {
+          return None;
+        }
+        let (site, entry) = self.normal_fork_site(facts, &switches, end.row, end.fact, to_line);
+        Some((site, entry, end))
+      }).collect::<Vec<_>>();
+      let recorded = self.drawn_references.ends.get(id);
+      let mut candidates = ends.iter().filter_map(|(site, entry, end)| {
+        let rest = origin.strip_prefix(site.path.as_slice())?;
+        let &[(fork, _), ..] = rest else { return None; };
+        if end.fact.continuing_places.is_empty() { return None; }
+        if recorded.is_some_and(|known| !matches!(known.as_slice(), [old] if old.key() == end.key())) {
+          return None;
+        }
+        let mut site = site.clone();
+        let sibling = if *entry {
+          // The legacy stop can be in the wrong arm. An incoming edge
+          // accounts only for its own stop. Look for the same reference
+          // generation's separate last use in the sibling.
+          let (&(decision, bypass), parent) = site.path.split_last()?;
+          let mut siblings = ends.iter().filter(|(other, entry, boundary)| {
+            !entry && other.path.strip_prefix(parent).is_some_and(|tail|
+                tail.first().is_some_and(|&(branch, arm)| branch == decision && arm != bypass))
+              && !end.fact.holder_transfers.is_empty()
+              && end.fact.holder_transfers == boundary.fact.holder_transfers
+          });
+          let (other, _, boundary) = siblings.next().filter(|_| siblings.next().is_none())?;
+          site.before = events_at(self.preprocessed_events, &site.path)?
+            .first().map(|(_, event)| event.get_id());
+          Some((other.clone(), *boundary))
+        } else {
+          // The holder's own last use prepares the call that evaluates
+          // this decision. An older generation ending before a repoint
+          // can also dominate the switch, without being this stop.
+          let body = &self.bwf.body;
+          let at = end.fact.occurrence.at;
+          let StatementKind::Assign(assignment) = &body[at.block].statements.get(at.statement_index)?.kind else { return None; };
+          let Rvalue::Ref(_, _, place) = assignment.1 else { return None; };
+          let TerminatorKind::Call { ref args, target: Some(target), .. } = body[at.block].terminator().kind else { return None; };
+          if site.before != Some(fork) || place.local != local
+            || !args.iter().any(|arg| arg.node.place() == Some(assignment.0))
+            || !switches.get(&fork).is_some_and(|tests| tests.contains(&body.terminator_loc(target)))
+          {
+            return None;
+          }
+          None
+        };
+        Some((site, *end, sibling))
+      });
+      let Some((site, end, sibling)) = candidates.next().filter(|_| candidates.next().is_none()) else { continue; };
+      let mut event = event.clone();
+      removed.insert(*id);
+      if let Some((other, boundary)) = sibling {
+        let already_drawn = events_at(self.preprocessed_events, &other.path).is_some_and(|events| {
+          events.iter().any(|(_, event)| self.drawn_references.ends.get(&event.get_id()).is_some_and(|ends|
+            ends.iter().any(|known| !known.release && known.key() == boundary.key()
+              && matches!(known.fact.end_places.as_slice(), [place] if Self::end_slot_matches(facts, place, holder)))))
+        });
+        if !already_drawn {
+          stops.entry((local, loan, boundary.fact.occurrence)).or_insert((other, event.clone(), boundary));
+          identify_end(&mut event, true, vec![loan], self.unique_id, &mut self.end_loans);
+        }
+      }
+      stops.entry((local, loan, end.fact.occurrence)).or_insert((site, event, end));
+    }
+    remove_from(self.preprocessed_events, self.event_line_map, &removed);
+    for (_, (site, event, stop)) in stops {
+      let id = event.get_id();
+      if let ResourceTy::Value(holder) = endpoints(&event).0 {
+        if let Some(loan) = facts.loans.iter().find(|loan| loan.loan == stop.loan) {
+          self.row_layout.holder_handoff_titles.insert(id, self.hold_end_title(holder.name(), loan));
+        }
+      }
+      self.row_layout.record_arm_point(id, stop.fact);
+      self.row_layout.condition_holder_stops.insert(id);
+      self.drawn_references.ends.insert(id, vec![stop]);
+      insert(self.preprocessed_events, self.event_line_map, &site.path, site.before, (site.row, event), false);
+    }
+  }
+
   /// A pattern in an inlined condition can skip the final use of an
   /// incoming reference. Its other successor copies the payload before
   /// making that use. Draw both outcomes of the inline test at the

@@ -1741,3 +1741,40 @@ fn a_generation_passed_through_a_loop_join_releases_on_its_call_edge_1884() {
     assert_eq!(visitor.row_layout.arm_end_occurrences.get(&event.get_id()), Some(&edge.occurrence));
   });
 }
+
+#[test]
+fn issue_2009_arm_entry_cannot_replace_a_recorded_release() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/rv3_2009_or_match_nested_if.rs");
+  for occurrence_only in [false, true] {
+    check_body(PATH, "main", move |visitor, facts| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), Some(&visitor.end_loans), &mut slots);
+      let (row, release, path) = slots.into_iter().find(|(_, event, _)| {
+        matches!(event, ExternalEvent::MutableDie { to: ResourceTy::Deref(owner), .. } if owner.name() == "b")
+          && visitor.row_layout.end_before_fork.contains_key(&event.get_id())
+      }).expect("the wildcard inherits an incoming release of b");
+      let id = release.get_id();
+      let entry = visitor.row_layout.arm_end_occurrences.remove(&id).unwrap();
+      let other = {
+        let mut other_ends = visitor.end_loans[&id].iter().flat_map(|&loan| visitor.reference_effects.ends(loan))
+          .filter(|end| end.release && end.fact.occurrence != entry);
+        other_ends.next().filter(|_| other_ends.next().is_none())
+          .expect("the other arm releases the same loan at its own last use")
+      };
+
+      // Exercise the ordering pass with the other occurrence already
+      // bound to the mark. A matching loan cannot replace that evidence.
+      visitor.row_layout.end_before_fork.remove(&id);
+      visitor.drawn_references.ends.remove(&id);
+      if occurrence_only {
+        visitor.row_layout.record_arm_point(id, other.fact);
+      } else {
+        visitor.drawn_references.ends.insert(id, vec![other]);
+      }
+      remove_from(visitor.preprocessed_events, visitor.event_line_map, &BTreeSet::from([id]));
+      insert(visitor.preprocessed_events, visitor.event_line_map, &path, None, (row, release), false);
+      crate::event_order::order_body(visitor, facts);
+      assert!(!visitor.row_layout.end_before_fork.contains_key(&id), "occurrence only: {occurrence_only}");
+    });
+  }
+}
