@@ -3152,7 +3152,7 @@ pub enum Event {
     LoopExitMove { definite: bool, at: MaybeMovedAt },
     // The owner's resource is dropped here only if the `?` returns
     // early (#430). The owner's state is unchanged.
-    OwnerDropIfTryReturns { local: Option<rustc_middle::mir::Local>, span: rustc_span::Span, flag: bool, staged: bool },
+    OwnerDropIfTryReturns { local: Option<rustc_middle::mir::Local>, span: rustc_span::Span, flag: bool, staged: bool, id: usize },
     // See ExternalEvent::OwnerDropUnlessReturned.
     OwnerDropUnlessReturned { is_break: bool },
     // See ExternalEvent::TupleTempDrop.
@@ -4016,6 +4016,13 @@ impl Event {
     }
 
     pub fn print_message_with_option_type(&self, my_name: &mut String, may_be_none: bool) -> String {
+        self.print_message_with_box_places(my_name, may_be_none, None, None, false)
+    }
+
+    pub(crate) fn print_message_with_box_places(
+        &self, my_name: &mut String, may_be_none: bool,
+        boxed: Option<&crate::facts::value_flow::BoxMove>, box_write: Option<&String>, in_try_block: bool,
+    ) -> String {
         match self {
             // no arrow involved
             Event::ClosureCall { fates, timing, .. } => {
@@ -4339,8 +4346,11 @@ impl Event {
                     ResourceTy::Caller => Some("the caller".to_owned()),
                     _ => None,
                 };
-                hover_messages::event_dot_move_into_try(&is.name(), target.as_deref(), *kind, is_plain(is),
-                    matches!(is, ResourceTy::Deref(..) | ResourceTy::DerefField(..) | ResourceTy::Index(..)))
+                let place = boxed.map_or_else(|| is.name(), |moved| moved.place.clone());
+                hover_messages::event_dot_move_into_try(&place, target.as_deref(), *kind,
+                    boxed.map_or_else(|| is_plain(is), |moved| !moved.needs_drop),
+                    matches!(is, ResourceTy::Deref(..) | ResourceTy::DerefField(..) | ResourceTy::Index(..)),
+                    in_try_block)
             }
             // Moving a `&mut` moves the reference, not its referent; so
             // does moving a struct with a `&T` field (#637).
@@ -4350,15 +4360,25 @@ impl Event {
             Event::Move{ to, is: ResourceTy::Value(ResourceAccessPoint::StaticRef(r)), ..} if !to.is_closure() => {
                 hover_messages::event_dot_ref_moved(my_name, matches!(to, ResourceTy::Caller), r.pointee_value, false)
             }
-            Event::Move{ is: ResourceTy::Index(_, place, write), ..} if place.starts_with('*') => {
+            Event::Move { .. } if boxed.is_some_and(|moved| moved.pattern.is_some()) => {
+                let pattern = boxed.unwrap().pattern.as_ref().unwrap();
+                format!("The pattern moves {}", hover_messages::projected_place_html(pattern))
+            }
+            Event::Move { to, break_out: false, .. } if boxed.is_some_and(|moved| moved.is_mut_ref) =>
+                hover_messages::event_dot_boxed_reference_move(&boxed.unwrap().place, matches!(to, ResourceTy::Caller)),
+            Event::Move{ is: ResourceTy::Index(_, place, write), ..} if boxed.is_none() && place.starts_with('*') => {
                 hover_messages::event_dot_move_through_element(place, !matches!(write, PlaceWrite::AssignDropsOld))
             }
             // `return loop { … break k; }` (#1171): to the caller.
             Event::Move{ to: ResourceTy::Caller, is, break_out: true, ..} => {
-                hover_messages::event_dot_break_out_move_to_caller(&self.deref_name(my_name), is_plain(is))
+                let v = boxed.map_or_else(|| is_plain(is), |moved| !moved.needs_drop);
+                let name = boxed.map_or_else(|| &*self.deref_name(my_name), |moved| &moved.place);
+                hover_messages::event_dot_break_out_move_to_caller(name, v)
             }
             Event::Move{ to, is, break_out: true, ..} => {
-                hover_messages::event_dot_break_out_move(&self.deref_name(my_name), &to.name(), is_plain(is))
+                let v = boxed.map_or_else(|| is_plain(is), |moved| !moved.needs_drop);
+                let name = boxed.map_or_else(|| &*self.deref_name(my_name), |moved| &moved.place);
+                hover_messages::event_dot_break_out_move(name, &to.name(), v)
             }
             // A field or a pattern's binding moved out of an unbound
             // temporary, which keeps the rest (#469).
@@ -4391,29 +4411,31 @@ impl Event {
             Event::Move { carried_with: Some((parent, dest)), to, .. } if !matches!(to, ResourceTy::Anonymous) =>
                 hover_messages::field_carried_with(my_name, &to.name(), parent, dest),
             Event::Move{ to, is, ..} => {
-                let v = is_plain(is);
+                let v = boxed.map_or_else(|| is_plain(is), |moved| !moved.needs_drop);
+                let name = boxed.map_or_else(|| &*self.deref_name(my_name), |moved| &moved.place);
                 match to {
-                    ResourceTy::Caller => hover_messages::event_dot_move_to_caller(&self.deref_name(my_name), v),
-                    ResourceTy::Temporary { tuple: Some(t), .. } => hover_messages::event_dot_move_to_tuple_temporary(&self.deref_name(my_name), t, v),
+                    ResourceTy::Caller => hover_messages::event_dot_move_to_caller(name, v),
+                    ResourceTy::Temporary { tuple: Some(t), .. } => hover_messages::event_dot_move_to_tuple_temporary(name, t, v),
                     // With nothing to drop (`let _ = (p, 5);`, `p: P { a: i32 }`, #1301).
-                    ResourceTy::Temporary { extended: false, tuple: None } if v => hover_messages::event_dot_move_value_to_temporary(&self.deref_name(my_name)),
-                    ResourceTy::Temporary { extended, tuple: None } => hover_messages::event_dot_move_to_temporary(&self.deref_name(my_name), *extended),
+                    ResourceTy::Temporary { extended: false, tuple: None } if v => hover_messages::event_dot_move_value_to_temporary(name),
+                    ResourceTy::Temporary { extended, tuple: None } => hover_messages::event_dot_move_to_temporary(name, *extended),
                     // `vec![s];`: s is moved into the temporary the macro or
                     // literal builds, which nothing takes (#570). (A `let`'s
                     // literal, #439, says where it's dropped on its column.)
                     ResourceTy::Value(ResourceAccessPoint::Owner(Owner { scrutinee: Some((what, when)), unbound_temp: true, let_literal_temp: false, .. })) =>
-                        hover_messages::event_dot_move_to_scrutinee_temporary(&self.deref_name(my_name), what, when),
+                        hover_messages::event_dot_move_to_scrutinee_temporary(name, what, when),
                     ResourceTy::Value(rap) if rap.is_unbound_temporary() && !rap.is_let_literal_temporary() =>
-                        hover_messages::event_dot_move_to_temporary(&self.deref_name(my_name), false),
+                        hover_messages::event_dot_move_to_temporary(name, false),
                     ResourceTy::Value(ResourceAccessPoint::Function(f)) if f.drops_arg.0 =>
-                        hover_messages::event_dot_move_to_drop(&self.deref_name(my_name), &f.name, v,
-                            &is.extract_rap().map_or(String::new(), |r| r.drop_note())),
+                        hover_messages::event_dot_move_to_drop(name, &f.name, v,
+                            &is.extract_rap().filter(|_| boxed.is_none_or(|moved| moved.partial_owner.is_none()))
+                                .map_or(String::new(), |r| r.drop_note())),
                     // `move || r.push('!')` with `r: &mut String` moves the
                     // reference, not what it points to (#1148).
                     _ if to.is_closure() && is.extract_rap().is_some_and(|r| r.is_ref()) =>
-                        hover_messages::event_dot_capture_move_ref_to_closure(&self.deref_name(my_name), &target_name(to)),
-                    _ if to.is_closure() => hover_messages::event_dot_capture_move_to_closure(&self.deref_name(my_name), &target_name(to), v),
-                    _ => hover_messages::event_dot_move_to(&self.deref_name(my_name), v),
+                        hover_messages::event_dot_capture_move_ref_to_closure(name, &target_name(to)),
+                    _ if to.is_closure() => hover_messages::event_dot_capture_move_to_closure(name, &target_name(to), v),
+                    _ => hover_messages::event_dot_move_to(name, v),
                 }
 
             }
@@ -4587,7 +4609,7 @@ impl Event {
                     match write {
                         PlaceWrite::AssignCopy => place_assign_copy_message(&self.deref_name(my_name), from),
                         PlaceWrite::AssignDropsOld | PlaceWrite::AssignDropsOldIfNeeded =>
-                            hover_messages::event_dot_replace_at_place(&self.deref_name(my_name),
+                            hover_messages::event_dot_replace_at_place(box_write.map_or_else(|| &*self.deref_name(my_name), |place| place),
                                 matches!(write, PlaceWrite::AssignDropsOldIfNeeded)),
                         // `*b = v` after b's contents were moved out
                         // (#928), on every path or some only.
@@ -6379,7 +6401,7 @@ impl Visualizable for VisualizationData {
           vec![(line_num, Event::LoopExitMove { definite: *definite, at: at.clone() })]
         },
         ExternalEvent::OwnerDropIfTryReturns { ro, span, staged, id } => {
-          vec![(line_num, Event::OwnerDropIfTryReturns { local: ro.owner_local(), span: *span, flag: self.row_layout.temp_drop_flags.contains(id), staged: *staged })]
+          vec![(line_num, Event::OwnerDropIfTryReturns { local: ro.owner_local(), span: *span, flag: self.row_layout.temp_drop_flags.contains(id), staged: *staged, id: *id })]
         },
         ExternalEvent::OwnerDropUnlessReturned{is_break, ..} => {
           vec![(line_num, Event::OwnerDropUnlessReturned { is_break: *is_break })]
@@ -6909,7 +6931,7 @@ impl Visualizable for VisualizationData {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::LoopExitMove { definite, at }, line_number);
             },
             ExternalEvent::OwnerDropIfTryReturns { ro, span, staged, id } => {
-                let event = Event::OwnerDropIfTryReturns { local: ro.owner_local(), span, flag: self.row_layout.temp_drop_flags.contains(&id), staged };
+                let event = Event::OwnerDropIfTryReturns { local: ro.owner_local(), span, flag: self.row_layout.temp_drop_flags.contains(&id), staged, id };
                 maybe_append_event(self, &ResourceTy::Value(ro), event, line_number);
             },
             ExternalEvent::OwnerDropUnlessReturned{ro, is_break, ..} => {

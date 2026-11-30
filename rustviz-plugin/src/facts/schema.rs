@@ -618,6 +618,7 @@ pub(crate) enum PreviousOption {
 pub(crate) struct AssignmentWrite {
     pub at: rustc_middle::mir::Location,
     pub checked_index: bool,
+    pub box_place: Option<String>,
     pub previous_option: Option<PreviousOption>,
     pub row: usize,
     pub runs: bool,
@@ -1221,6 +1222,15 @@ pub struct Parts {
     pub maybe: Vec<String>,
 }
 
+/// Owned pieces remaining on the residual edge after a projected move.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BoxRemainder {
+    pub boxes: usize,
+    pub fields: Vec<String>,
+    pub conditional_fields: Vec<String>,
+    pub other_parts: bool,
+}
+
 pub struct ResidualDrop {
     pub local: rustc_middle::mir::Local,
     pub site: rustc_span::Span,
@@ -1232,6 +1242,7 @@ pub struct ResidualDrop {
     /// explain why the drop is conditional.
     pub only_assigned: bool,
     pub flag: bool,
+    pub(crate) box_remainder: Option<BoxRemainder>,
     /// A temporary contains a value previously moved from this place.
     pub staged: Option<(ResidualStaging, StagedDrop)>,
 }
@@ -1578,6 +1589,7 @@ pub(crate) struct ScopeEnd {
     pub payload_maybe: bool,
     pub box_contents_need_drop: Option<bool>,
     pub box_has_allocation: bool,
+    pub remaining_boxes: usize,
     pub row: usize,
     pub site: Option<rustc_span::Span>,
     pub effect: ScopeDrop,
@@ -1632,6 +1644,7 @@ impl ScopeEnd {
         end.unassigned = ends.iter().any(|e| e.unassigned);
         end.payload_moved = ends.iter().all(|e| e.payload_moved);
         end.payload_maybe = ends.iter().any(|e| e.payload_maybe || e.payload_moved != end.payload_moved);
+        if !ends.iter().all(|e| e.remaining_boxes == end.remaining_boxes) { end.remaining_boxes = 0; }
         end.has_value = ends.iter().any(|e| e.has_value);
         end.optional_unwind = ends.iter().all(|e| e.optional_unwind);
         if !same_site { end.site = None; }
@@ -1949,6 +1962,7 @@ mod tests {
                 payload_maybe: false,
                 box_contents_need_drop: None,
                 box_has_allocation: false,
+                remaining_boxes: 0,
                 row: 15,
                 site: Some(DUMMY_SP.with_lo(BytePos(60)).with_hi(BytePos(68))),
                 effect: ScopeDrop::Whole,

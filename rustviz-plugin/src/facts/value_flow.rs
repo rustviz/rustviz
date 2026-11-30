@@ -32,7 +32,48 @@ pub(crate) struct Source {
     pub string_data: bool,
     pub string_data_field: bool,
     pub raw_pointer: bool,
+    pub boxed_move: Option<BoxMove>,
     stages: BTreeSet<Local>,
+}
+
+/// An operand drawn on an enclosing Box's column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BoxMove {
+    pub place: String,
+    pub partial_owner: Option<String>,
+    pub needs_drop: bool,
+    pub is_mut_ref: bool,
+    pub pattern: Option<super::ProjectedPlace>,
+}
+
+pub(crate) fn boxed_pattern_move<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings: &super::BodyBindings,
+    source: Local, dest: Local, pattern: &rustc_hir::Pat<'tcx>,
+) -> Option<BoxMove> {
+    // MIR anchors the binding's initial store at the binding itself.
+    // Other stores to the same mutable local do not define the pattern.
+    let mut spans = BTreeSet::new();
+    pattern.each_binding(|_, id, span, _| {
+        if bindings.declarations.get(&id) == Some(&dest) {
+            spans.insert(span.with_parent(None));
+        }
+    });
+    let place = super::places::binding_move(body, bindings, source, dest, Some(&spans))?;
+    if !place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_box()) {
+        return None;
+    }
+    let names = Names::new(tcx, body);
+    let (_, skip, _) = names.root(place)?;
+    let (owner, partial) = names.enclosing_box(tcx, body, place, skip)?;
+    let pattern = names.payload(tcx, body, place)?;
+    let ty = tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty);
+    Some(BoxMove {
+        place: names.name(tcx, body, place)?,
+        partial_owner: partial.then_some(owner),
+        needs_drop: ty.needs_drop(tcx, TypingEnv::post_analysis(tcx, body.source.def_id())),
+        is_mut_ref: ty.ref_mutability() == Some(rustc_hir::Mutability::Mut),
+        pattern: Some(pattern),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -662,6 +703,14 @@ fn collect_blocks<'tcx>(
             return None;
         };
         let projection = &place.projection[skip..];
+        let needs_drop = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, env);
+        let boxed_move = names.enclosing_box(tcx, body, place, skip).map(|(owner, partial)| BoxMove {
+            place: label.clone(),
+            partial_owner: partial.then_some(owner),
+            needs_drop,
+            is_mut_ref: ty.ref_mutability() == Some(rustc_hir::Mutability::Mut),
+            pattern: None,
+        });
         Some(Source {
             local: place.local,
             label,
@@ -687,8 +736,8 @@ fn collect_blocks<'tcx>(
                 }),
             column,
             is_ref: ty.is_ref(),
-            needs_drop: tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, env),
-            stages, guard, static_item, string_data, raw_pointer,
+            needs_drop,
+            stages, guard, static_item, string_data, raw_pointer, boxed_move,
             string_data_field: string_data && matches!(projection.last(), Some(ProjectionElem::Field(..))),
             downcast: projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))),
         })
@@ -733,7 +782,7 @@ fn collect_blocks<'tcx>(
                 needs_drop: false,
                 stages: BTreeSet::new(),
                 guard: false, downcast: false, static_item: false, string_data: false,
-                string_data_field: false, raw_pointer: false,
+                string_data_field: false, raw_pointer: false, boxed_move: None,
                 temporary: Some(*span),
             })
         })?;

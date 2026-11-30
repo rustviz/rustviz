@@ -374,6 +374,11 @@ fn contents_moved(d: &Dot) -> bool {
     // preceding borrow and release clauses.
     let payload = format!("{}'s ", d.var);
     d.tip.starts_with('*') || d.tip.split(" / ").any(|part| {
+        if part.contains(". Partial move out of ") {
+            // The operand can be a field or a pattern payload as well as
+            // the whole contents named by a dereference.
+            return true;
+        }
         let part = part.trim_start_matches("• ");
         part.starts_with('*') && part.trim_start_matches('*').starts_with(&payload)
             && part.contains(" is moved")
