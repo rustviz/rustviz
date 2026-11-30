@@ -507,32 +507,28 @@ impl BodyTable {
     }
 
     fn point_on_leg(&self, point: SegmentPoint, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<ObservedCell<'_>> {
-        let cell = self.point(point, column);
-        let (at, after) = match point {
-            SegmentPoint::Before(at) => (at, false),
-            SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => (at, true),
-        };
+        let cell = self.point(point, column)?;
         let selected = (|| {
-            let shared = self.legs.incoming.get(&at.block)?;
-            if leg.is_empty() { return None; }
-            let histories = shared.histories.iter().filter(|history| same_arm_path(&history.leg, leg));
-            let input = agree_cells(histories.map(|history| self.point(history.edge, column)))?;
-            let local = match input.cell { Ok(named) => named.local?, Err(_) => column.synthetic?.local };
-            let end = at.statement_index + usize::from(after);
-            if !shared.prefix.get(..end)?.iter().all(|effect| effect.preserves(local)) { return None; }
-            // The prefix preserves initialization, but NLL can end a
-            // restriction anywhere in it. Keep the edge cell only if its
-            // borrow facts still agree with the compiler's point sample.
-            let current = cell?;
-            let same_borrows = match (input.cell, current.cell) {
+            let local = match cell.cell { Ok(named) => named.local?, Err(_) => column.synthetic?.local };
+            let incoming = self.legs.incoming_points(point, leg, local)?;
+            let input = agree_cells(incoming.into_iter().map(|edge| self.point(edge, column)))?;
+            // Initialization can be transferred through MIR place effects.
+            // Permissions also depend on NLL at the destination point.
+            let same_borrows = match (input.cell, cell.cell) {
                 (Ok(a), Ok(b)) => a.local == b.local && a.holds == b.holds && a.lent == b.lent
-                    && a.option_holds == b.option_holds && a.reference_live() == b.reference_live(),
-                (Err(a), Err(b)) => a.holds == b.holds && a.lent == b.lent,
+                    && a.option_holds == b.option_holds && a.reference_live() == b.reference_live()
+                    && a.reference_type == b.reference_type && a.reference_moved_with == b.reference_moved_with
+                    && a.may_lend == b.may_lend && a.borrowed_from == b.borrowed_from
+                    && a.reference_carriers == b.reference_carriers && a.holder_sources == b.holder_sources
+                    && a.replaced_references == b.replaced_references
+                    && a.maybe_replaced_references == b.maybe_replaced_references
+                    && a.manually_taken == b.manually_taken,
+                (Err(a), Err(b)) => a.holds == b.holds && a.lent == b.lent && a.may_lend == b.may_lend,
                 _ => false,
             };
-            same_borrows.then_some(input)
+            same_borrows.then_some(ObservedCell { cell: input.cell, snapshot: cell.snapshot })
         })();
-        selected.or(cell)
+        selected.or(Some(cell))
     }
 
     fn row_cleanup(&self, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<ObservedCell<'_>> {
@@ -2248,5 +2244,47 @@ mod tests {
         assert_eq!(t.cell(start(1), "s", 12, 0), None);
         assert_eq!(t.cell(start(1), "t", 3, 0), None);
         assert_eq!(t.cell(start(3), "s", 3, 0), None);
+    }
+
+    #[test]
+    fn incoming_leg_state_survives_a_call_and_later_join() {
+        use rustc_middle::ty::TyCtxt;
+
+        struct Check;
+        impl rustc_driver::Callbacks for Check {
+            fn config(&mut self, config: &mut rustc_interface::Config) {
+                config.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+            }
+
+            fn after_analysis<'tcx>(
+                &mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>,
+            ) -> rustc_driver::Compilation {
+                let facts = crate::facts::collect_crate(tcx, &|_| true);
+                assert!(facts.errors.is_empty(), "{:?}", facts.errors);
+                let body = facts.bodies.iter().find(|body| body.func == "conditional_drop").unwrap();
+                let local = body.bindings.columns["item"][0];
+                let column = RowPlanColumn { name: "item", local: Some(local), locals: None, synthetic: None };
+                let table = body_table(body);
+                let init = |cell: ObservedCell<'_>| cell.cell.unwrap().init;
+                let branch = body.joins.iter().find(|(_, join)| {
+                    join.incoming.iter().any(|edge| edge.state.get("item") == Some(&"moved"))
+                        && join.incoming.iter().any(|edge| edge.state.get("item") == Some(&"own"))
+                }).map(|(&branch, _)| branch).expect("the match on moves");
+                let drop_input = body.scope_ends.normal_inputs().find_map(|(slot, name, _, point)|
+                    (slot == local && name == "item").then_some(point)).expect("conditional drop of item");
+                assert_eq!(init(table.point(drop_input, column).unwrap()), Init::Maybe);
+                for (index, expected) in [(0, Init::Moved), (1, Init::Own)] {
+                    let leg = [SourceArm { branch, index }];
+                    assert_eq!(init(table.point_on_leg(drop_input, column, &leg).unwrap()), expected);
+                }
+                rustc_driver::Compilation::Stop
+            }
+        }
+
+        let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/incoming_leg_through_later_join_1966.rs");
+        let args = ["rustc", fixture, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+            "--edition=2024", "--crate-type=lib", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned);
+        rustc_driver::run_compiler(&args, &mut Check);
     }
 }
