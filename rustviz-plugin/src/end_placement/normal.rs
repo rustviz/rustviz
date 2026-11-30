@@ -620,7 +620,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
   /// An iterator's exhausted path and a sibling call using the original
   /// reference can end the same caller loan. The reference's caller slot
   /// still identifies it when the exhausted iterator has no named holder.
-  fn place_caller_exhaustion_ends(&mut self, facts: &'a crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>) {
+  /// An enclosing fork can skip the loop or let its own exit end the loan.
+  fn place_fork_exhaustion_ends(&mut self, facts: &'a crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>) {
     use crate::facts::LoopEdgeKind;
 
     let mut slots = Vec::new();
@@ -629,26 +630,47 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut removed = BTreeSet::new();
     let mut put = Vec::new();
     for (row, event, path) in slots {
-      let (ExternalEvent::StaticDie { from: ResourceTy::Value(holder), to: ResourceTy::Caller, exhaustion, .. }
-        | ExternalEvent::MutableDie { from: ResourceTy::Value(holder), to: ResourceTy::Caller, exhaustion, .. }) = &event else { continue };
+      let (ExternalEvent::StaticDie { from: ResourceTy::Value(holder), to, exhaustion, still_borrowed_by, .. }
+        | ExternalEvent::MutableDie { from: ResourceTy::Value(holder), to, exhaustion, still_borrowed_by, .. }) = &event else { continue };
       let [exhaustion] = exhaustion.as_slice() else { continue };
       let id = event.get_id();
       let &[loan] = self.end_loans[&id].as_slice() else { continue };
       let Some(loop_state) = facts.loops.get(&exhaustion.target) else { continue };
+      let caller = matches!(to, ResourceTy::Caller);
+      if !caller && !matches!(to, ResourceTy::Value(lender) if !lender.is_ref() && !lender.is_member()
+        && still_borrowed_by.is_empty()
+        && self.bwf.borrow_set.location_map().get_index(loan).is_some_and(|(_, borrow)|
+          borrow.borrowed_place().as_local().is_some_and(|local| Some(local) == lender.owner_local())))
+      {
+        continue;
+      }
       let ends = || self.reference_effects.ends(loan).filter(|end| {
-        end.release && end.fact.drop_route == DropRoute::Normal
-          && end.fact.caller_slot.as_ref().is_some_and(|p| Self::end_slot_matches(facts, p, holder))
+        let matches_slot = if caller {
+          end.fact.caller_slot.as_ref().is_some_and(|p| Self::end_slot_matches(facts, p, holder))
+        } else {
+          matches!(end.fact.end_places.as_slice(), [place] if Self::end_slot_matches(facts, place, holder))
+            && facts.usable_after_release.contains(&end.key())
+        };
+        end.release && end.fact.drop_route == DropRoute::Normal && matches_slot
       });
+      if !caller && (ends().count() != 2 || self.reference_effects.ends(loan).filter(|end| end.release).count() != 2) {
+        continue;
+      }
       let mut exhausted = ends().filter(|end| {
         let Some(successor) = end.fact.occurrence.successor else { return false };
+        // The release can precede the iterator's drop on the None path.
+        // That edge is reachable from the loop head and cannot take it
+        // to another iteration.
+        let on_exhaustion = !caller && normal_reaches(body, loop_state.at, end.fact.location)
+          && !normal_reaches(body, successor, loop_state.at);
         loop_state.edges.iter().any(|edge| edge.kind == LoopEdgeKind::Exhaustion && edge.runs
-          && successor.block == edge.from.block
+          && (on_exhaustion || caller && successor.block == edge.from.block)
           && crate::event_order::edge_dominates_use(&body.basic_blocks, end.fact.occurrence.at, successor, edge.from))
       });
       let Some(exhausted) = exhausted.next().filter(|_| exhausted.next().is_none()) else { continue };
       let closing_row = exhaustion.closing_row;
       let (close, _) = self.normal_fork_site(facts, switches, closing_row, exhausted.fact, closing_row);
-      if close.matches(self.preprocessed_events, &path, row, id) {
+      if caller && close.matches(self.preprocessed_events, &path, row, id) {
         self.row_layout.record_arm_point(id, exhausted.fact);
         self.drawn_references.ends.insert(id, vec![exhausted]);
         continue;
@@ -658,17 +680,18 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         Some((_, ExternalEvent::Branch { branches, .. })) if branches.len() == 2) {
         continue;
       }
-      let mut returns = ends().filter_map(|end| {
+      let mut siblings = ends().filter_map(|end| {
         let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return None };
-        if !call_return(body, end.fact) || end.fact.end_places.as_slice() != end.fact.caller_slot.as_slice() {
+        if caller && (!call_return(body, end.fact) || end.fact.end_places.as_slice() != end.fact.caller_slot.as_slice()) {
           return None;
         }
-        let (site, _) = self.normal_fork_site(facts, switches, end.row, end.fact, to_line);
+        let (site, entry) = self.normal_fork_site(facts, switches, end.row, end.fact, to_line);
+        if !caller && !entry { return None; }
         matches!(site.path.strip_prefix(parent), Some([(id, other_arm)]) if *id == branch && *other_arm != arm)
           .then_some((site, end))
       });
-      let Some((site, returned)) = returns.next().filter(|_| returns.next().is_none()) else { continue };
-      if ends().any(|end| end.key() != returned.key() && !super::dominates(body, loop_state.at, end.fact.location)) {
+      let Some((site, sibling)) = siblings.next().filter(|_| siblings.next().is_none()) else { continue };
+      if ends().any(|end| end.key() != sibling.key() && !super::dominates(body, loop_state.at, end.fact.location)) {
         continue;
       }
       let mut release = event.clone();
@@ -677,8 +700,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         _ => unreachable!(),
       }
       identify_end(&mut release, true, vec![loan], self.unique_id, &mut self.end_loans);
-      self.row_layout.record_arm_point(release.get_id(), returned.fact);
-      self.drawn_references.ends.insert(release.get_id(), vec![returned]);
+      self.row_layout.record_arm_point(release.get_id(), sibling.fact);
+      self.drawn_references.ends.insert(release.get_id(), vec![sibling]);
       self.row_layout.record_arm_point(id, exhausted.fact);
       self.drawn_references.ends.insert(id, vec![exhausted]);
       removed.insert(id);
@@ -1651,7 +1674,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     self.place_forked_copies(facts, &switches);
     self.place_shared_generations(facts, &switches);
     self.place_generation_ends(facts, &switches);
-    self.place_caller_exhaustion_ends(facts, &switches);
+    self.place_fork_exhaustion_ends(facts, &switches);
     self.place_inline_pattern_releases(facts, &switches);
     let mut slots = Vec::new();
     templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut slots);
@@ -2423,17 +2446,40 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
               && state.state.get(&slot.name) == Some(&"own")
           })
       };
-      // Guard calls can already have returns in their match's operand
-      // branches. Select closure captures here only on conditional arms
-      // whose own entry or body accounts for every end.
+      // A guard is drawn on the approach to the candidate arm. Its
+      // calls return before the guard has selected a match body. The
+      // discriminant edge that enters a different arm skips those calls.
+      let guarded_capture_fork = holder.is_closure() && same_slot_fork && covers_releases()
+        && sites.iter().any(|((bypass, _), end)| {
+          let [(fork, skipped)] = bypass.path.as_slice() else { return false };
+          let Some((_, ExternalEvent::Branch { branch_type: BranchType::Match(..), branches, .. })) =
+            branch_at(self.preprocessed_events, *fork, &mut Vec::new()) else { return false };
+          let Some(successor) = end.occurrence.successor else { return false };
+          let Some(skipped_arm) = branches[*skipped].source else { return false };
+          if end.fieldless_operand.is_none() || facts.entered(end.location, Some(successor)) != Some(skipped_arm) {
+            return false;
+          }
+          let mut taken = crate::facts::real_successor_blocks(body, end.location.block).into_iter()
+            .filter(|&block| block != successor.block);
+          let Some(taken) = taken.next().filter(|_| taken.next().is_none()) else { return false };
+          sites.iter().all(|((site, _), returned)| {
+            if site == bypass { return true; }
+            matches!(site.path.first(), Some((id, arm)) if id == fork && arm != skipped)
+              && call_return(body, returned)
+              && crate::event_order::edge_dominates_use(&body.basic_blocks, end.location,
+                taken.start_location(), returned.location)
+              && sites.keys().all(|(other, _)| site == other || site.path.iter().zip(&other.path)
+                .any(|((id, arm), (other_id, other_arm))| id == other_id && arm != other_arm))
+          })
+        });
       let closure_fork = holder.is_closure() && sites.keys().all(|(site, _)| {
         site.path.iter().all(|&(branch, _)| matches!(
           branch_at(self.preprocessed_events, branch, &mut Vec::new()),
           Some((_, ExternalEvent::Branch { branch_type: BranchType::If(..), .. }))
         ))
       });
-      let owner_fork_boundaries = distinct_arm_boundaries && same_slot_fork
-        && (holder.ref_local().is_some() || holder.holds_borrow() || closure_fork)
+      let owner_fork_boundaries = (guarded_capture_fork || distinct_arm_boundaries && same_slot_fork
+        && (holder.ref_local().is_some() || holder.holds_borrow() || closure_fork))
         // Let-else success has a separate boundary after the failure body.
         // Its placement still belongs to the let-else pass.
         && sites.keys().all(|(site, _)| site.path.iter().all(|(branch, _)| !self.let_else_branches.contains(branch)))

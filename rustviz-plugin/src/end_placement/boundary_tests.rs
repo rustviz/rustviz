@@ -1624,6 +1624,65 @@ fn a_closures_capture_releases_on_the_bypass_and_after_the_call_1884() {
 }
 
 #[test]
+fn a_guarded_closure_capture_releases_on_each_selected_edge_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_1954_inline_calls.rs");
+  // The initial discriminant can skip the guard altogether. Otherwise
+  // each guard call keeps the capture through its own normal return,
+  // before the guard result chooses the match body.
+  let cases: &[(&str, &[(Location, Location, &[usize])])] = &[
+    ("mutable_guard", &[(bb(0, 11), bb(1, 0), &[1]), (bb(3, 10), bb(4, 0), &[0])]),
+    ("either_guard", &[(bb(1, 9), bb(2, 0), &[1]), (bb(5, 4), bb(6, 0), &[0, 0]),
+      (bb(7, 4), bb(8, 0), &[0, 1])]),
+  ];
+  for &(body, expected) in cases {
+    check_body(PATH, body, move |visitor, _| {
+      let mut slots = Vec::new();
+      templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+      let mut releases = Vec::new();
+      for (_, event, path) in slots {
+        let (holder, lender) = endpoints(&event);
+        if matches!(event, ExternalEvent::RefDie { .. }) || holder.real_name() != "f" || lender.real_name() != "calls" {
+          continue;
+        }
+        let id = event.get_id();
+        let occurrence = visitor.row_layout.arm_end_occurrences.get(&id).expect("selected capture release edge");
+        let [end] = visitor.drawn_references.ends[&id].as_slice() else { panic!("one release per occurrence") };
+        assert!(end.release);
+        assert_eq!(end.fact.occurrence, *occurrence);
+        releases.push((occurrence.at, occurrence.successor.unwrap(), path.iter().map(|&(_, arm)| arm).collect::<Vec<_>>()));
+      }
+      releases.sort();
+      assert_eq!(releases, expected.iter().map(|&(at, to, path)| (at, to, path.to_vec())).collect::<Vec<_>>());
+    });
+  }
+}
+
+#[test]
+fn a_loan_used_in_a_loop_releases_at_exhaustion_and_on_the_bypass_1884() {
+  const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/downgraded_ref_unused_end_1571.rs");
+  check_body(PATH, "copy_in_loop", |visitor, _| {
+    let mut slots = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
+    let releases: BTreeSet<_> = slots.iter().filter_map(|(row, event, path)| {
+      let (holder, lender) = endpoints(event);
+      if holder.real_name() != "r0" || lender.real_name() != "s" { return None; }
+      let [end] = visitor.drawn_references.ends[&event.get_id()].as_slice() else {
+        panic!("one release per occurrence");
+      };
+      assert!(end.release);
+      assert_eq!(visitor.row_layout.arm_end_occurrences[&event.get_id()], end.fact.occurrence);
+      let [(_, arm)] = path.as_slice() else { panic!("release on the enclosing conditional's arm") };
+      Some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm, *row))
+    }).collect();
+    // The conditional can bypass the loop. In the loop, the None
+    // successor skips the copy in the body and releases before cleanup.
+    assert_eq!(releases, BTreeSet::from([
+      (bb(2, 0), bb(14, 0), 1, 28), (bb(9, 0), bb(11, 0), 0, 27),
+    ]));
+  });
+}
+
+#[test]
 fn releasing_a_field_loan_keeps_the_loan_used_by_formatting_1884() {
   const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/holder_field_last_used_in_arm_1496.rs");
   check_body(PATH, "main", |visitor, _| {
