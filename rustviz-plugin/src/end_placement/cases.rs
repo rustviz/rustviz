@@ -63,12 +63,6 @@ pub(super) fn release_title(holder: Option<&str>, lender: &str, kind: &str) -> S
   format!("{subject} of {lender} ends. This borrow no longer restricts access to {lender}.")
 }
 
-pub(super) struct ForkCases {
-  pub text: String,
-  pub calls: BTreeSet<Location>,
-  pub common_holder: Option<rustc_middle::mir::Local>,
-}
-
 impl ExprVisitor<'_, '_> {
   pub(super) fn edge_release_title(
     &self, facts: &crate::facts::BodyFacts, event: &ExternalEvent, ends: &[Boundary<'_>],
@@ -253,7 +247,7 @@ impl ExprVisitor<'_, '_> {
     None
   }
 
-  pub(super) fn fork_end_cases(&self, arm: SourceArm, loan: usize) -> Option<ForkCases> {
+  pub(super) fn fork_end_cases(&self, arm: SourceArm, loan: usize) -> Option<String> {
     let facts = self.body_facts?;
     let body = &self.bwf.body;
     let mut entries = facts
@@ -278,9 +272,7 @@ impl ExprVisitor<'_, '_> {
       (!sp.from_expansion()).then(|| self.tcx.sess.source_map().span_to_snippet(sp).ok()).flatten()
     };
     let mut cases = Vec::new();
-    let mut holders = BTreeSet::new();
     let mut boundaries = BTreeSet::new();
-    let mut calls = BTreeSet::new();
     for entry in std::iter::once(first).chain(entries) {
       let edge = (entry.switch, entry.successor.start_location());
       let end = match ends.get(&edge) {
@@ -292,7 +284,6 @@ impl ExprVisitor<'_, '_> {
       if !holder.projection.is_empty() || !body.local_decls[local].ty.is_ref() {
         return None;
       }
-      holders.insert(local);
       boundaries.insert((end.occurrence.at, end.occurrence.successor?));
       let name = styled_name_html(&holder.name);
       let test = styled_name_html(&snippet(body.source_info(entry.switch).span)?);
@@ -312,7 +303,6 @@ impl ExprVisitor<'_, '_> {
       let text = if !exact {
         let mut text = format!("When the test of {test} leads here, {name} may have referred to {lender}");
         if let Some(call) = call {
-          calls.insert(end.location);
           if end.lender_writable {
             text.push_str(&format!(
               ". The {kind} borrow of {lender} ended when {} returned. This borrow no longer restricts access to {lender}",
@@ -324,7 +314,6 @@ impl ExprVisitor<'_, '_> {
       } else if edge == (end.occurrence.at, end.occurrence.successor?) {
         format!("When the test of {test} leads here, {name}'s {kind} borrow of {lender} ends")
       } else if let Some(call) = call {
-        calls.insert(end.location);
         format!(
           "When the test of {test} leads here, {name}'s {kind} borrow of {lender} already ended when {} returned",
           styled_name_html(&call)
@@ -334,46 +323,7 @@ impl ExprVisitor<'_, '_> {
       };
       cases.push(text);
     }
-    (boundaries.len() > 1).then(|| ForkCases {
-      text: cases.join(". "),
-      calls,
-      common_holder: (holders.len() == 1).then(|| *holders.first().unwrap()),
-    })
-  }
-
-  /// Match the call's return edge to a single drawing slot. Several loans
-  /// can end in the very same reference when its value came from a call.
-  pub(super) fn name_fork_call_ends(&mut self, calls: &BTreeSet<Location>) {
-    if calls.is_empty() {
-      return;
-    }
-    let Some(facts) = self.body_facts else { return };
-    let mut slots = Vec::new();
-    super::templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut slots);
-    for (_, ev, _) in slots {
-      let (from, to) = super::endpoints(&ev);
-      let (Some(holder), Some(lender)) = (from.extract_rap(), to.extract_rap()) else { continue };
-      let Some(local) = holder.ref_local() else { continue };
-      let [id] = self.end_loans[&ev.get_id()].as_slice() else { continue };
-      let Some(loan) = facts.loans.iter().find(|l| l.loan == *id) else { continue };
-      if !loan.lender_local.and_then(|l| self.raps.place(l, &loan.lender)).is_some_and(|r| &r.rap == lender) {
-        continue;
-      }
-      let mut ends = facts.rows.iter().flat_map(|r| &r.facts).filter(|e| {
-        matches!(e.fact, Fact::BorrowEnd { loan, .. } if loan == *id)
-          && e.end_places.iter().any(|p| p.local == local.index() && p.projection.is_empty())
-      });
-      let Some(edge) = ends.next() else { continue };
-      if ends.next().is_some() || !calls.contains(&edge.location) {
-        continue;
-      }
-      let h = styled_name_html(holder.name());
-      let Some(l) = self.fork_lender(loan) else { continue };
-      let Some(kind) = borrow_kind(loan.kind) else { continue };
-      let exact = edge.exact_end_places.iter().any(|p| p.local == local.index() && p.projection.is_empty());
-      let text = call_title(&h, &l, kind, exact);
-      self.row_layout.fork_arrow_titles.insert(ev.get_id(), text);
-    }
+    (boundaries.len() > 1).then(|| cases.join(". "))
   }
 }
 
