@@ -298,11 +298,29 @@ fn with_display_windows(
 ) {
     with_fixture_layout("straight_display_windows_1966", name, column, move |vd, hash| {
         let timeline = &vd.timelines[&hash];
-        let windows = vd.straight_display_windows(&hash, timeline)
-            .unwrap_or_else(|| panic!("missing MIR-backed display windows for {name}.{column}"));
-        let layout = |(start, end, state): &(usize, usize, crate::svg_generator::data::State)|
-            (*start, *end, std::mem::discriminant(state));
-        assert!(timeline.states.iter().map(layout).eq(windows.iter().map(layout)));
+        use crate::svg_generator::data::{Event, State};
+        use crate::svg_generator::svg_frontend::row_plan;
+        if let Some(arm) = timeline.history.iter().find_map(|(_, event)| {
+            let Event::Branch { branch_history, .. } = event else { return None };
+            branch_history.iter().find(|arm| !arm.e_data.is_empty())
+        }) {
+            check(&arm.states, &arm.e_data);
+            return;
+        }
+        let plan = row_plan::plan(&vd, timeline, &[]);
+        let mut windows = Vec::new();
+        let mut end = 1;
+        for interval in &plan.intervals {
+            let (from, to) = (interval.from.row, interval.to.row);
+            if end < from { windows.push((end, from, State::OutOfScope)); }
+            let state = plan.cell(interval.cell).state();
+            match windows.last_mut() {
+                Some((_, end, previous)) if *end == from && *previous == state => *end = to,
+                _ => windows.push((from, to, state)),
+            }
+            end = to;
+        }
+        windows.push((end, timeline.history.last().map_or(end, |(row, _)| end.max(*row)), State::OutOfScope));
         check(&windows, &timeline.history);
     });
 }

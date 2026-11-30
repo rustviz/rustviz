@@ -87,9 +87,6 @@ pub(crate) struct DirectReferenceEnd {
     pub(crate) local: Local,
     pub(crate) store: Location,
     pub(crate) at: Location,
-    /// Normal storage boundary proved to follow this release, when its
-    /// scope mark was emitted first.
-    pub(crate) before_scope: Option<Location>,
 }
 
 struct TemporaryWindow<'a> {
@@ -2187,8 +2184,9 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A single MIR release or holder end for this particular reference
     /// slot, paired with the definition that supplied that loan.
-    fn direct_reference_end(&self, event: &E, continuing_release: Option<crate::facts::repoints::Boundary<'_>>,
-        scope: Option<Location>) -> Option<DirectReferenceEnd> {
+    fn direct_reference_end(&self, event: &E,
+        continuing_release: Option<crate::facts::repoints::Boundary<'_>>,
+    ) -> Option<DirectReferenceEnd> {
         let (E::StaticDie { from: ResourceTy::Value(rap), .. }
             | E::MutableDie { from: ResourceTy::Value(rap), .. }
             | E::RefDie { from: ResourceTy::Value(rap), .. }) = event else { return None };
@@ -2242,7 +2240,6 @@ impl<'tcx> Order<'_, 'tcx> {
             local: slot.local,
             store: store.at,
             at: end.at,
-            before_scope: scope.filter(|&scope| crate::facts::repoints::occurrence_precedes(self.body, end, scope)),
         })
     }
 
@@ -2467,21 +2464,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(payload_move) = source.and_then(|_| self.arm_payload_move(event, receipt)) {
                     layout.arm_payload_moves.insert(event.get_id(), payload_move);
                 }
-                let preceding_scope = match event {
-                    E::StaticDie { from: ResourceTy::Value(holder), .. }
-                    | E::MutableDie { from: ResourceTy::Value(holder), .. }
-                    | E::RefDie { from: ResourceTy::Value(holder), .. } if holder.is_member() => {
-                        let mut scopes = events[..i].iter().filter_map(|(_, previous)| match previous {
-                            E::GoOutOfScope { ro, id, early: None, exit_site: None, .. } if ro == holder => {
-                                layout.scope_ends.get(id)?.normal_occurrence
-                            }
-                            _ => None,
-                        });
-                        scopes.next().filter(|_| scopes.next().is_none())
-                    }
-                    _ => None,
-                };
-                if let Some(end) = self.direct_reference_end(event, continuing_release, preceding_scope) {
+                if let Some(end) = self.direct_reference_end(event, continuing_release) {
                     layout.direct_reference_ends.insert(event.get_id(), end);
                 }
                 if let Some(call) = self.transient_member_borrow(event) {

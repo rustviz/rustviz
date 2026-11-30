@@ -141,7 +141,7 @@ impl Rv {
 }
 
 /// XML-escapes an attribute value.
-fn escape(s: &str) -> String {
+pub(super) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -422,7 +422,7 @@ pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
                 out.push_str(&format!(" data-rv-line-end=\"{}\"", e));
             }
         }
-        for name in ["part", "drop"] {
+        for name in ["part", "drop", "cell"] {
             if let Some(v) = get(name) {
                 out.push_str(&format!(" data-rv-{}=\"{}\"", name, v));
             }

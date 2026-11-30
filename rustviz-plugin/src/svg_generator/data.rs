@@ -3144,7 +3144,7 @@ pub enum Event {
     // FullPrivilege. `maybe_moved`: see ExternalEvent::OwnerDropAtReassign.
     // `maybe_init`: see ExternalEvent::OwnerDropAtReassign.
     // `payload`, `loop_head`: see ExternalEvent::OwnerDropAtReassign.
-    OwnerDropAtReassign { maybe_moved: bool, by_cond: bool, loop_head: bool, parts: Option<ReassignParts>, maybe_init: Option<InitBy>, payload: bool, contents_gone: bool, flag: bool, skipped: bool },
+    OwnerDropAtReassign { id: usize, maybe_moved: bool, by_cond: bool, loop_head: bool, parts: Option<ReassignParts>, maybe_init: Option<InitBy>, payload: bool, contents_gone: bool, flag: bool, skipped: bool },
     // `ManuallyDrop::drop(&mut md)`: the value inside is dropped by
     // hand. The owner is left in a moved-out-like state.
     ManuallyDropByHand,
@@ -4720,10 +4720,7 @@ pub struct Timeline {
     pub resource_access_point: ResourceAccessPoint, 
 
     // List of events associated with this RAP
-    pub history: Vec<(usize, Event)>, 
-
-    // States derived from the history
-    pub states: Vec<(usize, usize, State)>
+    pub history: Vec<(usize, Event)>,
 }
 
 // a vector of structs information
@@ -4851,22 +4848,17 @@ pub struct VisualizationData {
 impl VisualizationData {
     pub(crate) fn populate_display_spans(&mut self) {
         let mut timelines = std::mem::take(&mut self.timelines);
-        for (hash, timeline) in &mut timelines {
+        for timeline in timelines.values_mut() {
             let rap = &timeline.resource_access_point;
             if rap.is_fn() { continue; }
-            let end = timeline.history.iter().map(|(row, event)| match event {
-                Event::Branch { merge_point, .. } => *merge_point,
-                _ => *row,
-            }).max().unwrap_or(1);
-            timeline.states = self.straight_display_windows(hash, timeline).unwrap_or_else(||
-                self.display_spans(rap, &mut timeline.history, (1, end), None, &[]).0);
+            self.populate_arm_spans(rap, &mut timeline.history, &[]);
         }
         self.timelines = timelines;
     }
 
     /// A mark that was linked to a compiler effect has priority over a
     /// source-row snapshot. The row identifies its drawn position only.
-    fn mark_point(&self, event: &Event) -> Option<SegmentPoint> {
+    pub(crate) fn mark_point(&self, event: &Event) -> Option<SegmentPoint> {
         use rustc_middle::mir::Location;
         let id = event.get_id();
         let exact = match event {
@@ -4882,32 +4874,6 @@ impl VisualizationData {
             _ => None,
         };
         exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
-    }
-
-    /// The last display interval before an exact scope mark. The source
-    /// snapshot can already be past the destructor or storage end.
-    pub(crate) fn scope_mark_input(&self, rap: &ResourceAccessPoint,
-        history: &[(usize, Event)], row: usize,
-    ) -> Option<(usize, SegmentPoint, &Cell)> {
-        if history.iter().any(|(at, _)| *at == row) {
-            return None;
-        }
-        let local = rap.scope_local()?;
-        let end_row = history.iter().filter_map(|(at, _)| (*at > row).then_some(*at)).min()?;
-        if end_row > row + 1 && self.row_lines.get(row + 1..end_row)?.iter().any(Option::is_some) {
-            return None;
-        }
-        let mut ends = history.iter().filter_map(|(at, event)| match event {
-            Event::OwnerGoOutOfScope { ro, id, early: None, .. }
-                if *at == end_row && ro.scope_local() == Some(local) => self.row_layout.scope_ends.get(id),
-            _ => None,
-        });
-        let end = ends.next()?;
-        if ends.next().is_some() { return None; }
-        let point = end.display_input()?;
-        let function = *self.fn_source_lines.get(rap.hash())?;
-        let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
-        (cell.local == Some(local) && cell.init == Init::Own).then_some((end_row, point, cell))
     }
 
     /// Use the matched release's input on the display interval leading
@@ -4951,29 +4917,6 @@ impl VisualizationData {
             .filter(|cell| cell.local == Some(local) && cell.init == Init::Own && cell.reference_type.is_some()
                 && (end == row + 1 || cell.lent.is_empty()));
         release.and_then(initialized).or_else(|| stacked.then(scope).flatten().and_then(initialized))
-    }
-
-    /// A row shared by two arms can lack a snapshot of the incoming
-    /// value. The matched move's operand supplies the input on its leg.
-    pub(crate) fn arm_move_input(&self, rap: &ResourceAccessPoint,
-        history: &[(usize, Event)], row: usize,
-    ) -> Option<&Cell> {
-        if rap.is_ref() || history.iter().any(|(at, event)| match event {
-            Event::Branch { split_point, merge_point, .. } => *split_point <= row + 1 && *merge_point >= row,
-            _ => *at == row,
-        }) {
-            return None;
-        }
-        let mut at_next = history.iter().filter(|(at, _)| *at == row + 1);
-        let (_, Event::Move { id, .. }) = at_next.next()? else { return None; };
-        if at_next.next().is_some() { return None; }
-        let &(local, SegmentPoint::After(at)) = self.row_layout.direct_moves.get(id)? else { return None; };
-        let function = *self.fn_source_lines.get(rap.hash())?;
-        let table = &self.state_table;
-        let output = table.segment_point_cell(function, rap.name(), SegmentPoint::After(at))?;
-        let input = table.segment_point_cell(function, rap.name(), SegmentPoint::Before(at))?;
-        (rap.scope_local() == Some(local) && input.local == Some(local) && output.local == Some(local)
-            && output.init == Init::Moved && !output.borrowck_maybe && input.is_unrestricted_owner()).then_some(input)
     }
 
     /// An arm's display rows can outnumber the source rows that carry
@@ -5035,11 +4978,86 @@ impl VisualizationData {
         (source < *through).then_some((event, point))
     }
 
+    fn populate_arm_spans(&self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)], path: &[SourceArm]) {
+        for (_, event) in history {
+            if let Event::Branch { ty, branch_history, split_point, merge_point, .. } = event {
+                self.populate_branch_arms(rap, ty, branch_history, branch_column_rows(*split_point, *merge_point), path);
+            }
+        }
+    }
+
+    fn populate_branch_arms(&self, rap: &ResourceAccessPoint, ty: &BranchType, branch_history: &mut [BranchData],
+        column: (usize, usize), path: &[SourceArm],
+    ) -> bool {
+        let function = self.fn_source_lines.get(rap.hash()).copied();
+        let synthetic = self.row_layout.synthetic_places.get(rap.hash());
+        let arm_boundary = |source, joining| {
+            let function = function?;
+            if let Some(place) = synthetic {
+                return self.state_table.synthetic_arm_boundary(function, place, source, joining).map(display_synthetic_cell);
+            }
+            self.state_table.arm_boundary_cell(function, rap.name(), source, joining).map(display_cell)
+        };
+        let fork_entry = |source: SourceArm| {
+            let function = function?;
+            if let Some(place) = synthetic {
+                return self.state_table.synthetic_branch_entry(function, place, source).map(display_synthetic_cell);
+            }
+            self.state_table.branch_entry_cell(function, rap.name(), source.branch).map(display_cell)
+        };
+        let mut continues = false;
+        let mut stopped_in_every_arm =
+            crate::svg_generator::svg_frontend::timeline_panel::all_paths_present(ty, branch_history.len());
+        for (index, arm) in branch_history.iter_mut().enumerate() {
+            let continuing = !arm.diverges && arm.imaginary.is_none();
+            continues |= continuing;
+            let entry = arm.source.and_then(|source| arm_boundary(source, false).or_else(|| fork_entry(source)))
+                .unwrap_or(State::OutOfScope);
+            let body = arm_rows(ty.get_start_end(index), column);
+            arm.entry_state = Some(entry);
+            let whole_owner = arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none()
+                && matches!(rap, ResourceAccessPoint::Owner(Owner { is_closure: false, .. }))
+                && function.zip(arm.source).is_some_and(|(function, source)|
+                    self.state_table.unrestricted_owner_through_arm(function, source, rap));
+            if whole_owner {
+                arm.states = empty_arm_spans(&State::FullPrivilege { s: LineState::Full }, body, column);
+                continue;
+            }
+            // An empty arm can have a switch exit without a
+            // separate join instruction, as on a let-else match.
+            // Its agreeing exit facts still anchor the connector.
+            if column.0 == column.1 && arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none() {
+                if let Some(state) = function.zip(arm.source).and_then(|(function, source)| {
+                    if arm_boundary(source, true).is_some() { return None; }
+                    let local = rap.scope_local()?;
+                    self.state_table.implicit_arm_cell(function, rap.name(), source)
+                        .filter(|cell| {
+                            let maybe_moved_owner = cell.init == Init::Maybe
+                                && cell.cause == Some("moved") && cell.reference_type.is_none();
+                            cell.local == Some(local) && (cell.init == Init::Own || maybe_moved_owner)
+                        })
+                        .as_ref().map(display_cell)
+                }) {
+                    stopped_in_every_arm &= !continuing;
+                    arm.states = empty_arm_spans(&state, body, column);
+                    continue;
+                }
+            }
+            let mut arm_path = path.to_vec();
+            arm_path.extend(arm.source);
+            let (states, stopped) =
+                self.display_spans(rap, &mut arm.e_data, column, (arm.source, body), &arm_path);
+            arm.states = states;
+            stopped_in_every_arm &= !continuing || stopped;
+        }
+        rap.is_ref() && continues && stopped_in_every_arm
+    }
+
     /// Plot fact-backed spans and report whether the reference stopped
     /// being used before the end of this path.
     fn display_spans(
         &self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)],
-        (top, bottom): (usize, usize), arm: Option<(Option<SourceArm>, (usize, usize))>, path: &[SourceArm],
+        (top, bottom): (usize, usize), arm: (Option<SourceArm>, (usize, usize)), path: &[SourceArm],
     ) -> (Vec<(usize, usize, State)>, bool) {
         let function = self.fn_source_lines.get(rap.hash()).copied();
         let synthetic = self.row_layout.synthetic_places.get(rap.hash());
@@ -5089,51 +5107,7 @@ impl VisualizationData {
                 if let Some(state) = source.and_then(fork_entry) {
                     marks.insert(split, state);
                 }
-                let mut continues = false;
-                let mut stopped_in_every_arm =
-                    crate::svg_generator::svg_frontend::timeline_panel::all_paths_present(ty, branch_history.len());
-                for (index, arm) in branch_history.iter_mut().enumerate() {
-                    let continuing = !arm.diverges && arm.imaginary.is_none();
-                    continues |= continuing;
-                    let entry = arm.source.and_then(|source| arm_boundary(source, false).or_else(|| fork_entry(source)))
-                        .unwrap_or(State::OutOfScope);
-                    let body = arm_rows(ty.get_start_end(index), column);
-                    arm.entry_state = Some(entry);
-                    let whole_owner = arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none()
-                        && matches!(rap, ResourceAccessPoint::Owner(Owner { is_closure: false, .. }))
-                        && function.zip(arm.source).is_some_and(|(function, source)|
-                            self.state_table.unrestricted_owner_through_arm(function, source, rap));
-                    if whole_owner {
-                        arm.states = empty_arm_spans(&State::FullPrivilege { s: LineState::Full }, body, column);
-                        continue;
-                    }
-                    // An empty arm can have a switch exit without a
-                    // separate join instruction, as on a let-else match.
-                    // Its agreeing exit facts still anchor the connector.
-                    if column.0 == column.1 && arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none() {
-                        if let Some(state) = function.zip(arm.source).and_then(|(function, source)| {
-                            if arm_boundary(source, true).is_some() { return None; }
-                            let local = rap.scope_local()?;
-                            self.state_table.implicit_arm_cell(function, rap.name(), source)
-                                .filter(|cell| {
-                                    let maybe_moved_owner = cell.init == Init::Maybe
-                                        && cell.cause == Some("moved") && cell.reference_type.is_none();
-                                    cell.local == Some(local) && (cell.init == Init::Own || maybe_moved_owner)
-                                })
-                                .as_ref().map(display_cell)
-                        }) {
-                            stopped_in_every_arm &= !continuing;
-                            arm.states = empty_arm_spans(&state, body, column);
-                            continue;
-                        }
-                    }
-                    let mut arm_path = path.to_vec();
-                    arm_path.extend(arm.source);
-                    let (states, stopped) =
-                        self.display_spans(rap, &mut arm.e_data, column, Some((arm.source, body)), &arm_path);
-                    arm.states = states;
-                    stopped_in_every_arm &= !continuing || stopped;
-                }
+                let stopped = self.populate_branch_arms(rap, ty, branch_history, column, path);
                 let joined = if branch_history.iter().all(|arm| arm.diverges) {
                     Some(self.display_loop_exit_state(rap, *id, branch_history, *on_exhaustion))
                 } else if let Some(place) = synthetic {
@@ -5145,7 +5119,7 @@ impl VisualizationData {
                 if let Some(state) = joined {
                     marks.insert(*merge_point, state);
                 }
-                reference_boundaries.insert(*merge_point, rap.is_ref() && continues && stopped_in_every_arm);
+                reference_boundaries.insert(*merge_point, stopped);
                 continue;
             }
             let id = event.get_id();
@@ -5163,8 +5137,8 @@ impl VisualizationData {
             let ref_local = event.boundary_place().filter(|place| place.is_ref())
                 .and_then(ResourceAccessPoint::scope_local);
             let reference_stop = rap.is_ref() && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
-                && (arm.is_none() && holder_end || self.row_layout.reference_stops.get(&id).map(|&(local, _)| local)
-                    .is_some_and(|local| ref_local == Some(local)));
+                && self.row_layout.reference_stops.get(&id).map(|&(local, _)| local)
+                    .is_some_and(|local| ref_local == Some(local));
             let reference_store = rap.is_ref() && (matches!(event, Event::InitRefParam { .. })
                 || matches!(event, Event::Acquire { is: ResourceTy::Value(_), .. }
                     | Event::Copy { is: ResourceTy::Value(_), .. }
@@ -5179,7 +5153,6 @@ impl VisualizationData {
                 marks.insert(*row, State::OutOfScope);
             }
         }
-        let first_mark = history.first().map(|(row, _)| *row);
         // A let-else binding exists only on the successful continuation.
         // Storage opened by rustc while testing the pattern does not put
         // that binding in scope on the failure path.
@@ -5198,30 +5171,19 @@ impl VisualizationData {
             if let Some((event, point)) = self.shifted_projected_point(history, row, source_row) {
                 return at(event, point);
             }
-            if let Some((source, (first, last))) = arm {
-                let arm = source?;
-                if !(first..last).contains(&row) {
-                    return arm_boundary(arm, row >= last).map(|state| branch_state_converter(&state));
-                }
-                if let Some(place) = synthetic {
-                    return self.state_table.synthetic_row_cell(function, place, source_row, Some(arm))
-                        .or_else(|| self.state_table.synthetic_before_arm_code(function, place, arm, source_row))
-                        .map(display_synthetic_cell);
-                }
-                let cell = self.arm_window_cell(function, rap.name(), row, (first, last), history, path)
-                    .or_else(|| self.state_table.before_arm_code(function, rap.name(), arm, source_row).cloned());
-                return cell.as_ref().map(display_cell);
+            let (source, (first, last)) = arm;
+            let arm = source?;
+            if !(first..last).contains(&row) {
+                return arm_boundary(arm, row >= last).map(|state| branch_state_converter(&state));
             }
             if let Some(place) = synthetic {
-                // A compiler slot without a value is not a declaration
-                // to display before the temporary's first mark. Once that
-                // mark is reached, the column can show paths on which the
-                // temporary has no value.
-                return self.state_table.synthetic_row_cell(function, place, source_row, None)
-                    .filter(|cell| cell.init != Init::Unassigned || first_mark.is_some_and(|mark| row >= mark))
+                return self.state_table.synthetic_row_cell(function, place, source_row, Some(arm))
+                    .or_else(|| self.state_table.synthetic_before_arm_code(function, place, arm, source_row))
                     .map(display_synthetic_cell);
             }
-            self.state_table.segment_cell(function, rap.name(), source_row).as_ref().map(display_cell)
+            let cell = self.arm_window_cell(function, rap.name(), row, (first, last), history, path)
+                .or_else(|| self.state_table.before_arm_code(function, rap.name(), arm, source_row).cloned());
+            cell.as_ref().map(display_cell)
         };
         let stopped_at = |row| reference_boundaries.range(..=row).next_back().is_some_and(|(_, stop)| *stop);
         let mut spans = Vec::new();
@@ -5258,7 +5220,7 @@ impl VisualizationData {
                     }
                     let state = display_cell(self.stacked_join_cell(row, history)?);
                     Some(match arm {
-                        Some((_, (first, last))) if !(first..last).contains(&row) => branch_state_converter(&state),
+                        (_, (first, last)) if !(first..last).contains(&row) => branch_state_converter(&state),
                         _ => state,
                     })
                 }).unwrap_or(State::OutOfScope)
@@ -5321,195 +5283,7 @@ impl VisualizationData {
         self.state_table.exhaustion_reference(function, target, rap).map(display_cell)
     }
 
-    /// Display straight windows between marks with matching compiler effects.
-    /// Marks keep their display positions through row collapsing and stacking.
-    pub(crate) fn straight_display_windows(&self, hash: &u64, timeline: &Timeline) -> Option<Vec<(usize, usize, State)>> {
-        use crate::facts::schema::SegmentPoint;
-        use crate::facts::table::Init;
 
-        let rap = &timeline.resource_access_point;
-        if !matches!(rap, ResourceAccessPoint::Owner(Owner { is_closure: false, .. })
-            | ResourceAccessPoint::StaticRef(_) | ResourceAccessPoint::MutRef(_))
-            || rap.is_member() && (!rap.is_ref() || rap.is_mutref())
-        {
-            return None;
-        }
-        // The visitor can emit an unbound temporary's drop with its
-        // creation, before it visits the operand that moves a part out.
-        let mut drops = timeline.history.iter().enumerate().filter_map(|(i, (_, event))| {
-            let Event::TemporaryDrop { id, .. } = event else { return None };
-            self.row_layout.direct_temporary_ends.contains_key(id).then_some(i)
-        });
-        let end = match drops.next() {
-            Some(i) if drops.next().is_none() => i,
-            Some(_) => return None,
-            // A projected reference declared on a branch can have its
-            // release emitted after the branch's scope mark.
-            None if rap.is_member() => timeline.history.iter().rposition(|(_, event)|
-                matches!(event, Event::RefGoOutOfScope { .. }))?,
-            None => timeline.history.len().checked_sub(1)?,
-        };
-        let (scope_row, scope_end) = &timeline.history[end];
-        let scope_id = match scope_end {
-            Event::TemporaryDrop { id, .. } => *id,
-            _ => scope_end.get_id(),
-        };
-        let temporary_end = self.row_layout.direct_temporary_ends.get(&scope_id);
-        let synthetic = self.row_layout.synthetic_places.get(hash);
-        let (local, scope) = if let Some(temporary) = temporary_end {
-            if synthetic?.local != temporary.local { return None; }
-            (temporary.local, None)
-        } else {
-            let local = rap.scope_local()?;
-            match scope_end {
-                Event::OwnerGoOutOfScope { ro, early: None, exit_site: None, .. } if ro.scope_local() == Some(local) => {},
-                Event::RefGoOutOfScope { local: Some(ending), early: None, .. } if *ending == local => {},
-                _ => return None,
-            }
-            (local, Some(self.row_layout.scope_ends.get(&scope_end.get_id())?))
-        };
-        let function = *self.fn_source_lines.get(hash)?;
-        let cell_at = |point| self.state_table.segment_point_cell(function, rap.name(), point)
-            .filter(|cell| cell.local == Some(local));
-        let synthetic_at = |point| self.state_table.synthetic_point_cell(function, synthetic?, point);
-        let ordinary_cell = |point| cell_at(point).filter(|cell|
-            cell.init == Init::Own && cell.parts.is_none() && !cell.may_lend
-                && rap.is_ref() == cell.reference_type.is_some());
-        let access = |mutable| if mutable {
-            State::FullPrivilege { s: LineState::Full }
-        } else {
-            State::PartialPrivilege { s: LineState::Full }
-        };
-        let unrestricted = |point| {
-            if scope.is_none() {
-                let cell = synthetic_at(point)?;
-                return (cell.init == Init::Own && cell.lent.is_empty()).then(|| access(true));
-            }
-            let cell = ordinary_cell(point).filter(|cell| cell.lent.is_empty())?;
-            Some(access(cell.reference_type.is_none_or(|kind| kind.mutable)))
-        };
-
-        let mut spans = Vec::new();
-        let mut from = 1;
-        let mut state = State::OutOfScope;
-        let mut definition = None;
-        let mut receipts = BTreeSet::new();
-        let mut loan = None;
-        let mut released = None;
-        for (i, (row, event)) in timeline.history.iter().enumerate().filter(|(i, _)| *i != end) {
-            let late_release = rap.is_member() && i > end;
-            if from > *row || row > scope_row || self.row_layout.unreachable_events.contains(&event.get_id())
-                || late_release && !matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
-            {
-                return None;
-            }
-            let next = match event {
-                Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. } | Event::MutableBorrow { .. }
-                | Event::InitRefParam { .. } if loan.is_none() => {
-                    let point = if matches!(event, Event::InitRefParam { .. }) {
-                        SegmentPoint::Before(rustc_middle::mir::Location::START)
-                    } else {
-                        *self.row_layout.direct_receipts.get(&event.get_id())?
-                    };
-                    if !receipts.insert(point) { return None; }
-                    definition = Some((point, *row));
-                    unrestricted(point)?
-                }
-                Event::Move { to, id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }
-                    if scope.is_some() && definition.is_some() && loan.is_none() => {
-                    let &(source, point) = self.row_layout.direct_moves.get(id)?;
-                    if source != local || cell_at(point)?.init != Init::Moved { return None; }
-                    definition = None;
-                    State::ResourceMoved { move_at_line: *row, move_to: to.clone(), dropped_by_hand: false }
-                }
-                // This exact projected transfer leaves owned fields in
-                // the temporary until the remaining fields are dropped.
-                Event::Move { id, break_alt: None, break_out: false, via_try: None, loop_head: LoopHead::No, .. }
-                    if scope.is_none() && definition.is_some() && loan.is_none()
-                    && self.row_layout.direct_moves.get(id).is_some_and(|&(source, point)|
-                        source == local && synthetic_at(point).is_some_and(|cell| cell.init == Init::Partly)) => continue,
-                Event::StaticDie { id, .. } | Event::MutableDie { id, .. } if rap.is_ref() && loan.is_none() => {
-                    let (point, start) = definition?;
-                    let boundary = self.row_layout.direct_reference_ends.get(id)?;
-                    if boundary.local != local || point != SegmentPoint::After(boundary.store) || start >= *row
-                        || late_release && (row >= scope_row || boundary.before_scope.is_none()
-                            || boundary.before_scope != scope?.normal_occurrence)
-                    {
-                        return None;
-                    }
-                    definition = None;
-                    State::OutOfScope
-                }
-                // A shared borrow of a shared reference or of its pointee
-                // leaves the reference's read permission in place.
-                Event::StaticLend { .. } | Event::StaticReacquire { .. }
-                    if rap.is_ref() && !rap.is_mutref() && definition.is_some()
-                    && matches!(state, State::PartialPrivilege { s: LineState::Full }) => continue,
-                Event::StaticLend { to, id, .. } | Event::MutableLend { to, id, .. }
-                    if definition.is_some() && loan.is_none() => {
-                    let boundary = self.row_layout.direct_loan_boundaries.get(id)?;
-                    if boundary.local != local { return None; }
-                    let mutable = if scope.is_some() {
-                        let cell = ordinary_cell(boundary.point)?;
-                        let [lent] = cell.lent.as_slice() else { return None };
-                        if lent.loan != boundary.loan || lent.kind != boundary.kind { return None; }
-                        cell.reference_type.is_none_or(|kind| kind.mutable)
-                    } else {
-                        let cell = synthetic_at(boundary.point)?;
-                        let [lent] = cell.lent.as_slice() else { return None };
-                        if cell.init != Init::Own || lent.loan != boundary.loan || lent.kind != boundary.kind {
-                            return None;
-                        }
-                        true
-                    };
-                    loan = Some(boundary.loan);
-                    match (boundary.kind, event) {
-                        ("shared", Event::StaticLend { .. }) => access(false),
-                        ("mut", Event::MutableLend { .. }) => State::RevokedPrivilege {
-                            to: ResourceTy::Anonymous, borrow_to: to.clone(),
-                            prev_state: Box::new(access(mutable)),
-                        },
-                        _ => return None,
-                    }
-                }
-                Event::StaticReacquire { id, .. } | Event::MutableReacquire { id, .. } if definition.is_some() => {
-                    let boundary = self.row_layout.direct_loan_boundaries.get(id)?;
-                    if boundary.local != local || loan.take() != Some(boundary.loan) { return None; }
-                    released = Some(boundary.loan);
-                    unrestricted(boundary.point)?
-                }
-                Event::Duplicate { to, .. } if definition.is_some()
-                    && (!rap.is_ref() || !matches!(to, ResourceTy::Caller)) => continue,
-                Event::OwnerDropAtReassign { skipped: false, .. } if scope.is_some() && !rap.is_ref() && loan.is_none()
-                    && timeline.history.get(i + 1).filter(|_| i + 1 != end).is_some_and(|(at, receipt)| at == row
-                        && self.row_layout.direct_receipts.contains_key(&receipt.get_id())) => continue,
-                _ => return None,
-            };
-            spans.push((from, *row, state));
-            (from, state) = (*row, next);
-        }
-        if loan.is_some() || receipts.is_empty()
-            || temporary_end.is_some_and(|end| synthetic_at(SegmentPoint::Before(end.at))
-                .is_none_or(|cell| !matches!(cell.init, Init::Own | Init::Partly)))
-            || temporary_end.zip(synthetic).is_some_and(|(end, place)| {
-                self.state_table.synthetic_cleanup_inputs(function, place, end.at).is_some_and(|inputs|
-                    inputs.values().any(|leg| !leg.before.init.has_value() || leg.after.init.has_value()
-                        || matches!(leg.remainder.value,
-                            crate::facts::TempValue::Empty | crate::facts::TempValue::Conditional)))
-            })
-            || temporary_end.and_then(|end| end.continuing_loan).is_some_and(|id| released != Some(id))
-            || match state {
-                State::ResourceMoved { .. } => scope.is_none_or(|scope| scope.has_value),
-                State::OutOfScope => false,
-                _ => scope.is_some_and(|scope| !scope.is_exact_initialized_normal()),
-            }
-        {
-            return None;
-        }
-        spans.push((from, *scope_row, state));
-        spans.push((*scope_row, *scope_row, State::OutOfScope));
-        Some(clean_states(&spans))
-    }
 }
 
 pub(crate) fn display_cell(cell: &Cell) -> State {
@@ -5521,7 +5295,7 @@ pub(crate) fn display_cell(cell: &Cell) -> State {
     }
 }
 
-fn display_synthetic_cell(cell: &SyntheticCell) -> State {
+pub(crate) fn display_synthetic_cell(cell: &SyntheticCell) -> State {
     display_access(cell.init, &cell.lent, cell.reference_type.is_none_or(|kind| kind.mutable))
 }
 
@@ -5696,7 +5470,6 @@ impl Visualizable for VisualizationData {
                 let timeline = Timeline {
                     resource_access_point: resource_access_point.clone(),
                     history: Vec::new(),
-                    states: Vec::new()
                 };
                 self.timelines.insert(**hash, timeline);
             },
@@ -5817,8 +5590,8 @@ impl Visualizable for VisualizationData {
             }
           }
         },
-        ExternalEvent::OwnerDropAtReassign{ maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, .. } => {
-          vec![(line_num, Event::OwnerDropAtReassign { maybe_moved: *maybe_moved, by_cond: *by_cond, loop_head: *loop_head, parts: parts.clone(), maybe_init: *maybe_init, payload: *payload, contents_gone: *contents_gone, flag: *flag, skipped: *skipped })]
+        ExternalEvent::OwnerDropAtReassign{ id, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, .. } => {
+          vec![(line_num, Event::OwnerDropAtReassign { id: *id, maybe_moved: *maybe_moved, by_cond: *by_cond, loop_head: *loop_head, parts: parts.clone(), maybe_init: *maybe_init, payload: *payload, contents_gone: *contents_gone, flag: *flag, skipped: *skipped })]
         },
         ExternalEvent::ManuallyDropByHand{..} => {
           vec![(line_num, Event::ManuallyDropByHand)]
@@ -6352,8 +6125,8 @@ impl Visualizable for VisualizationData {
                     }
                 }
             },
-            ExternalEvent::OwnerDropAtReassign{ro, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, ..} => {
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::OwnerDropAtReassign { maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped }, line_number);
+            ExternalEvent::OwnerDropAtReassign{ro, id, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped, ..} => {
+                maybe_append_event(self, &ResourceTy::Value(ro), Event::OwnerDropAtReassign { id, maybe_moved, by_cond, loop_head, parts, maybe_init, payload, contents_gone, flag, skipped }, line_number);
             },
             ExternalEvent::ManuallyDropByHand{ro, ..} => {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::ManuallyDropByHand, line_number);

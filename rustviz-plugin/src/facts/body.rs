@@ -5598,16 +5598,16 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
     let mut live_storage: BTreeSet<_> = body.args_iter().collect();
     let mut declared_storage = BTreeSet::new();
-    let mut storage_starts = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut storage_entries = Vec::new();
     for (bb, data) in body.basic_blocks.iter_enumerated() {
-        for stmt in &data.statements {
+        for (statement_index, stmt) in data.statements.iter().enumerate() {
             if let StatementKind::StorageLive(local) = stmt.kind {
                 if checked.contains(&bb) { declared_storage.insert(local); }
                 if executes_at(bb) {
                     live_storage.insert(local);
                     if scope_ends.boundaries.contains_key(&local) {
-                        storage_starts.entry(local).or_default().insert(
-                            tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.lo()).line);
+                        let line = tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.lo()).line;
+                        storage_entries.push((local, line, Location { block: bb, statement_index }));
                     }
                 }
             }
@@ -8088,7 +8088,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         arms
-    }).collect();
+    }).collect::<Vec<_>>();
+    let mut trunk_storage_entries = BTreeMap::<_, Vec<_>>::new();
+    for (local, line, at) in storage_entries {
+        if arm_paths(&[at]).iter().all(Vec::is_empty) {
+            trunk_storage_entries.entry(local).or_default().push((line, at));
+        }
+    }
     let mut out_rows: Vec<Row> = Vec::new();
     let mut lines: BTreeSet<usize> = cx.rows.row.values().copied().collect();
     lines.extend(evs.keys().copied());
@@ -8146,7 +8152,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 for arm in target {
                     if !path.contains(&arm) { path.push(arm); }
                 }
-                if path.is_empty() { continue; }
+                if path.is_empty() && (cx.r.real_succs(from).as_slice() != [to]
+                    || from.block != to.block && body.basic_blocks.predecessors()[to.block].as_slice() != [from.block])
+                {
+                    continue;
+                }
                 let point = SegmentPoint::Edge { from, to };
                 let state = state_at(&[from], true, false, None, None, Some(point));
                 row.arm_continuations.entry(next).or_default().push((path, state));
@@ -8913,6 +8923,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             .map(|store| SegmentPoint::After(store.occurrence.at)))
         .chain(scope_ends.initialized_inputs())
         .filter(|point| !points.contains(point)).collect();
+    // The row plan reads both sides of a displayed compiler effect.
+    // Keep these points separate from the ones used to order marks.
+    let mut row_plan_points = out_rows.iter().flat_map(|row| &row.facts)
+        .filter(|event| event.drop_route == DropRoute::Normal)
+        .flat_map(|event| {
+            let at = event.occurrence.at;
+            [Some(SegmentPoint::Before(at)), Some(SegmentPoint::After(at)),
+                event.occurrence.successor.map(|to| SegmentPoint::Edge { from: at, to })]
+                .into_iter().flatten()
+        }).collect::<BTreeSet<_>>();
+    row_plan_points.extend(trunk_storage_entries.values().flatten().map(|&(_, at)| SegmentPoint::After(at)));
     let mut synthetic_points = BTreeSet::new();
     for temp in &temps {
         if !synthetic_locals.contains(&temp.local) { continue; }
@@ -8944,7 +8965,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let window_only_points: BTreeSet<_> = window_only_points.into_iter()
         .chain(synthetic_points.into_iter().filter(|point| !points.contains(point))).collect();
     let mut segment_points = BTreeMap::new();
-    for point in points.into_iter().chain(window_only_points.iter().copied()) {
+    points.extend(window_only_points.iter().copied());
+    let mut boundary_points = BTreeMap::new();
+    for point in points.iter().copied().chain(row_plan_points.difference(&points).copied()) {
         let call_result = |at: Location| {
             (at == body.terminator_loc(at.block)).then(|| body[at.block].terminator())
                 .and_then(|term| match term.kind {
@@ -8960,7 +8983,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             SegmentPoint::Edge { from, .. } => (from, true),
         };
         let boundary = if after { point } else { SegmentPoint::Before(at) };
-        segment_points.insert(point, state_at(&[at], after, false, None, None, Some(boundary)));
+        let cells = if points.contains(&point) { &mut segment_points } else { &mut boundary_points };
+        cells.insert(point, state_at(&[at], after, false, None, None, Some(boundary)));
     }
     // NLL may have already released the old value at a later reassignment.
     // Find the stores that actually reach the write, stopping on each path
@@ -9222,7 +9246,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     BodyFacts {
         writes,
         scope_ends,
-        storage_starts,
+        trunk_storage_entries,
         call_relationships,
         value_flow,
         joined_argument_loans,
@@ -9230,6 +9254,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         usable_after_release,
         segment_points,
         synthetic_cleanup,
+        row_plan_points: boundary_points,
         window_only_points,
         moved_call_field_ends,
         projected_columns: {

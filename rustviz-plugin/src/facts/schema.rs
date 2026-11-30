@@ -239,9 +239,9 @@ pub struct BodyFacts {
     /// storage with no drop glue. Each binding keeps its own MIR identity.
     #[serde(skip)]
     pub(crate) scope_ends: ScopeEnds,
-    /// Source rows of executable StorageLive instructions for named MIR locals.
+    /// Executable StorageLive instructions whose marks can start a trunk.
     #[serde(skip)]
-    pub(crate) storage_starts: BTreeMap<Local, BTreeSet<usize>>,
+    pub(crate) trunk_storage_entries: BTreeMap<Local, Vec<(usize, Location)>>,
     #[serde(skip)]
     pub(crate) value_flow: super::value_flow::ValueFlow,
     /// Complete sources of a joined reference operand, keyed by its MIR call
@@ -259,6 +259,10 @@ pub struct BodyFacts {
     pub closure_captures: BTreeMap<String, usize>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
+    /// Additional point cells for the row planner. These do not affect
+    /// the selection or ordering of display marks.
+    #[serde(skip)]
+    pub(crate) row_plan_points: BTreeMap<SegmentPoint, State>,
     /// Additional boundaries for marks with individually identified MIR
     /// effects. The source-row layout need not split at these points.
     #[serde(skip)]

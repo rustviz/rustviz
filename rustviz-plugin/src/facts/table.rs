@@ -189,6 +189,7 @@ struct RowCells {
     before_arm_paths: Vec<Vec<SourceArm>>,
     single_incoming_row: Option<usize>,
     arm_continuations: BTreeMap<usize, Vec<(Vec<SourceArm>, Cells)>>,
+    trunk_continuations: BTreeMap<usize, (Cells, SyntheticCells)>,
     cells: Cells,
     before: Option<Cells>,
     before_scope_end: Cells,
@@ -239,10 +240,11 @@ struct BodyTable {
     last_line: usize,
     function_body_start: Option<(usize, usize)>,
     rows: BTreeMap<usize, RowCells>,
-    storage_starts: BTreeMap<Local, BTreeSet<usize>>,
+    trunk_storage_entries: BTreeMap<Local, Vec<(usize, Location)>>,
     successor_counts: BTreeMap<rustc_middle::mir::Location, usize>,
     segment_points: BTreeMap<SegmentPoint, Cells>,
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
+    row_plan_points: BTreeMap<SegmentPoint, (Cells, SyntheticCells)>,
     synthetic_cleanup: BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
     call_returns: BTreeSet<rustc_middle::mir::Location>,
@@ -439,13 +441,11 @@ impl StateTable {
         self.bodies.get(&function.body).and_then(|b| b.rows.get(&row)).is_some_and(|r| r.completed_let)
     }
 
-    pub(crate) fn starts_storage(&self, function: FunctionStart, local: Local, row: usize) -> bool {
-        self.bodies.get(&function.body).and_then(|body| body.storage_starts.get(&local))
-            .is_some_and(|starts| starts.contains(&row))
+    pub(crate) fn trunk_storage_entries(&self, function: FunctionStart, local: Local) -> &[(usize, Location)] {
+        self.bodies.get(&function.body).and_then(|body| body.trunk_storage_entries.get(&local))
+            .map_or(&[], Vec::as_slice)
     }
 
-    /// A loan boundary on the drawn path. Carry across an empty row only
-    /// along the MIR edge that actually connects the surrounding rows.
     pub fn loan_cell(&self, function: FunctionStart, column: &str, row: usize, floor: usize) -> Option<Cell> {
         let c = self.cell(function, column, row, floor)?;
         let body = self.bodies.get(&function.body)?;
@@ -580,8 +580,59 @@ impl StateTable {
         Some(cell)
     }
 
+    /// Edges whose endpoints both belong to the function trunk. Multiple
+    /// edges across the same display rows must agree for each place.
+    pub(crate) fn trunk_continuations(
+        &self, function: FunctionStart, column: &str, place: Option<&TransientPlace>,
+    ) -> impl Iterator<Item = (usize, usize, Result<&Cell, &SyntheticCell>)> + '_ {
+        let column = column.to_owned();
+        let place = place.cloned();
+        self.bodies.get(&function.body).into_iter().flat_map(move |body| {
+            let column = column.clone();
+            let place = place.clone();
+            body.rows.iter().flat_map(move |(&from, row)| {
+                let column = column.clone();
+                let place = place.clone();
+                row.trunk_continuations.iter().filter_map(move |(&to, (named, synthetic))| {
+                    let cell = if let Some(place) = &place {
+                        Err(synthetic.get(place)?)
+                    } else {
+                        Ok(named.get(&column)?)
+                    };
+                    Some((from, to, cell))
+                })
+            })
+        })
+    }
+
+    /// The combined compiler exits of this source row. A trunk stroke
+    /// through the row cannot make a stronger claim than these exits.
+    pub(crate) fn row_exit(
+        &self, function: FunctionStart, column: &str, place: Option<&TransientPlace>, row: usize,
+    ) -> Option<Result<&Cell, &SyntheticCell>> {
+        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
+        if row.arm_paths.is_empty() { return None; }
+        match place {
+            Some(place) => Some(Err(row.synthetic.get(place)?)),
+            None => Some(Ok(row.cells.get(column)?)),
+        }
+    }
+
     pub(crate) fn segment_point_cell(&self, function: FunctionStart, column: &str, point: SegmentPoint) -> Option<&Cell> {
         self.bodies.get(&function.body)?.segment_points.get(&point)?.get(column)
+    }
+
+    pub(crate) fn row_plan_point(
+        &self, function: FunctionStart, column: &str, place: Option<&TransientPlace>, point: SegmentPoint,
+    ) -> Option<Result<&Cell, &SyntheticCell>> {
+        let b = self.bodies.get(&function.body)?;
+        if let Some(place) = place {
+            let cells = b.synthetic_points.get(&point).or_else(|| b.row_plan_points.get(&point).map(|(_, cells)| cells))?;
+            Some(Err(cells.get(place)?))
+        } else {
+            let cells = b.segment_points.get(&point).or_else(|| b.row_plan_points.get(&point).map(|(cells, _)| cells))?;
+            Some(Ok(cells.get(column)?))
+        }
     }
 
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -1331,9 +1382,22 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let mut rows = BTreeMap::new();
     for r in &b.rows {
         let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), continues_to: r.continues_to, arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), single_incoming_row: r.single_incoming_row, cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), runtime_entry: r.runtime_entry, completed_bindings: r.completed_bindings.iter().flat_map(cells_of).collect(), block_end: r.block_end, completed_let: r.completed_let, jumps: r.jumps, ..Default::default() };
-        rc.arm_continuations = r.arm_continuations.iter().map(|(&next, exits)| (
-            next, exits.iter().map(|(path, state)| (path.clone(), cells_of(state))).collect(),
-        )).collect();
+        for (&next, exits) in &r.arm_continuations {
+            let trunk = || exits.iter().filter(|(path, _)| path.is_empty()).map(|(_, state)| state);
+            if let Some(first) = trunk().next() {
+                let mut named = cells_of(first);
+                let mut synthetic = first.synthetic.clone();
+                for state in trunk().skip(1) {
+                    let cells = cells_of(state);
+                    named.retain(|column, cell| cells.get(column) == Some(cell));
+                    synthetic.retain(|place, cell| state.synthetic.get(place) == Some(cell));
+                }
+                rc.trunk_continuations.insert(next, (named, synthetic));
+            }
+            let arms: Vec<_> = exits.iter().filter(|(path, _)| !path.is_empty())
+                .map(|(path, state)| (path.clone(), cells_of(state))).collect();
+            if !arms.is_empty() { rc.arm_continuations.insert(next, arms); }
+        }
         rc.before_scope_end = r.before_scope_end.iter().filter_map(|(column, state)|
             Some((column.clone(), cells_of(state).remove(column)?))).collect();
         rc.synthetic = r.after.synthetic.clone();
@@ -1429,6 +1493,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         }
     }
     let call_returns = b.call_relationships.calls.iter().filter(|call| call.can_return).map(|call| call.location).collect();
+    let row_plan_points = b.row_plan_points.iter().map(|(&point, state)|
+        (point, (cells_of(state), state.synthetic.clone()))).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
     let synthetic_points = b.segment_points.iter().filter(|(_, state)| !state.synthetic.is_empty())
         .map(|(&point, state)| (point, state.synthetic.clone())).collect();
@@ -1460,10 +1526,11 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         }))
     }).collect();
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
-        synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
+        row_plan_points, synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
-        storage_starts: b.storage_starts.clone(), columns, parents, moved_places,
+        trunk_storage_entries: b.trunk_storage_entries.clone(),
+        columns, parents, moved_places,
         array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone() }
 }
@@ -1516,15 +1583,16 @@ mod tests {
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
         BodyFacts {
-            storage_starts: BTreeMap::new(),
             writes: BTreeMap::new(),
             scope_ends: Default::default(),
+            trunk_storage_entries: Default::default(),
             call_relationships: Default::default(),
             value_flow: Default::default(),
             joined_argument_loans: Default::default(),
             exact_reborrow_parents: Default::default(),
             usable_after_release: Default::default(),
             segment_points: Default::default(),
+            row_plan_points: Default::default(),
             synthetic_cleanup: Default::default(),
             window_only_points: Default::default(),
             projected_columns: Default::default(),

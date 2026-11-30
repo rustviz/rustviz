@@ -54,6 +54,7 @@ struct Seg {
     /// A main column's `line` (not a conditional's arm).
     main: bool,
     arm_rows: Option<String>,
+    cell: String,
     state: String,
     a: (f64, f64),
     b: (f64, f64),
@@ -253,10 +254,23 @@ pub struct Geo {
     /// Stop bars, by column: (hash, centre).
     stops: Vec<(String, (f64, f64))>,
     headers: Vec<String>,
+    cells: BTreeMap<String, (String, String, String)>,
+    trunk_stops: Vec<(String, Pt, String)>,
+    gaps: Vec<BoundaryGap>,
     /// The `<svg>`'s width and height.
     size: (f64, f64),
     /// Every coordinate a hoverable element is drawn at: (id, x or y, value).
     coords: Vec<(String, char, f64)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BoundaryGap {
+    pub column: String,
+    pub leg: String,
+    pub between: String,
+    pub kind: String,
+    hash: String,
+    ends: (f64, f64),
 }
 
 fn num(n: roxmltree::Node, a: &str) -> f64 {
@@ -324,6 +338,23 @@ fn path_parts(d: &str) -> (Vec<(Pt, Pt)>, Vec<Hop>) {
 pub fn parse(doc: &roxmltree::Document) -> Geo {
     let root = doc.root_element();
     let mut g = Geo { size: (num(root, "width"), num(root, "height")), ..Default::default() };
+    for n in doc.descendants().filter(|n| n.has_tag_name("metadata")) {
+        let attr = |key| n.attribute(key).unwrap_or("").to_owned();
+        if let Some(id) = n.attribute("data-rv-cell-id") {
+            g.cells.insert(id.to_owned(), (attr("data-hash"), attr("data-rv-cell-state"), attr("data-rv-cell-init")));
+        }
+        if let Some(stop) = n.attribute("data-rv-stop") {
+            g.trunk_stops.push((attr("data-hash"), (num(n, "data-rv-x"), num(n, "data-rv-y")), stop.to_owned()));
+        }
+        if let Some(kind) = n.attribute("data-rv-missing-boundary") {
+            let between = attr("data-rv-between");
+            let (from, to) = between.split_once("..").unwrap_or_default();
+            let y = |s: &str| s.split_once(':').and_then(|(_, y)| y.parse().ok()).unwrap_or(f64::NAN);
+            let ends = (y(from), y(to));
+            g.gaps.push(BoundaryGap { column: attr("data-rv-column"), leg: attr("data-rv-leg"),
+                hash: attr("data-hash"), between, kind: kind.to_owned(), ends });
+        }
+    }
     // A conditional arm's segment: its parts, by element id.
     let mut arms: BTreeMap<String, (usize, Seg, BTreeMap<String, ((f64, f64), (f64, f64))>)> = BTreeMap::new();
     for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
@@ -359,7 +390,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     _ => continue,
                 };
                 g.segs.push(Seg {
-                    id, var: a("data-rv-var"), hash, main: true, arm_rows: None,
+                    id, var: a("data-rv-var"), hash, main: true, arm_rows: None, cell: a("data-rv-cell"),
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }
@@ -367,7 +398,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 let Some(part @ ("line" | "side1" | "side2")) = n.attribute("data-rv-part") else { continue };
                 let order = arms.len();
                 let e = arms.entry(base.clone()).or_insert_with(|| (order, Seg {
-                    id: base, var: a("data-rv-var"), hash, main: false,
+                    id: base, var: a("data-rv-var"), hash, main: false, cell: String::new(),
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
@@ -521,6 +552,62 @@ impl Geo {
                 .chain(a.hops.iter().flat_map(|hop| [hop.chord.0, hop.chord.1]))
                 .all(|(x, _)| span.contains(&x))
         })
+    }
+}
+
+#[derive(Default)]
+pub struct TrunkChecks {
+    pub strokes: usize,
+    pub proven: usize,
+    pub connectivity: Vec<(String, bool)>,
+    pub past_stop: Vec<String>,
+    pub provenance: Vec<String>,
+}
+
+impl Geo {
+    pub fn boundary_gaps(&self) -> &[BoundaryGap] {
+        &self.gaps
+    }
+
+    pub fn check_trunk(&self, column: Option<&str>) -> TrunkChecks {
+        let mut result = TrunkChecks::default();
+        for s in self.segs.iter().filter(|s| s.main && column.is_none_or(|var| s.var == var)) {
+            result.strokes += 1;
+            if self.cells.get(&s.cell).is_some_and(|(hash, state, init)| {
+                *hash == s.hash && *state == s.state && match init.as_str() {
+                    "Unassigned" | "Maybe" => s.state == "full_privilege_uninit",
+                    "Own" | "Partly" => !s.state.ends_with("_uninit") && s.state != "resource_moved",
+                    "Moved" => s.state == "resource_moved",
+                    _ => false,
+                }
+            }) {
+                result.proven += 1;
+            } else {
+                result.provenance.push(format!("{} has no matching cell ({})", s.id, s.cell));
+            }
+            let same_column = |hash: &str| hash == s.hash;
+            for end in [s.a, s.b] {
+                let meets = self.dots.iter().any(|dot| same_column(&dot.hash) && near(end, (dot.x, dot.y)))
+                    || self.stops.iter().any(|(hash, p)| same_column(hash) && near(end, *p))
+                    || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
+                        && (near(end, other.a) || near(end, other.b)));
+                if !meets {
+                    let recorded = self.gaps.iter().any(|gap| gap.leg.is_empty() && same_column(&gap.hash)
+                        && ((gap.ends.0 - end.1).abs() <= TOL || (gap.ends.1 - end.1).abs() <= TOL));
+                    result.connectivity.push((format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1), recorded));
+                }
+            }
+            if !s.state.ends_with("_uninit") && s.state != "resource_moved" {
+                for (hash, p, kind) in &self.trunk_stops {
+                    if same_column(hash) && (s.a.0 - p.0).abs() <= TOL
+                        && s.a.1.min(s.b.1) + TOL < p.1 && p.1 < s.a.1.max(s.b.1) - TOL
+                    {
+                        result.past_stop.push(format!("{} crosses {kind} at {:.1}", s.id, p.1));
+                    }
+                }
+            }
+        }
+        result
     }
 }
 

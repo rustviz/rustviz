@@ -40038,6 +40038,20 @@ fn no_split_or_join_dot_floats_off_its_column() {
         let timeline = run_with_local_backend(name).timeline_panel_string();
         assert_eq!(unconnected_dots(&timeline, skip), Vec::<String>::new(), "{}: dots no line reaches", name);
     }
+    // Rustc joins the conditional before evaluating the new String. The
+    // old value's conditional drop and the replacement store follow it.
+    // The two marks may share a dot, but the join cannot follow the store.
+    let reassign = run_with_local_backend("reassign_after_nested_maybe_move").timeline_panel_string();
+    let before = dots_where(&reassign, |lines| lines.iter().any(|line| line ==
+        "s was moved in at least one branch above, so it can't be used after the branches until it's assigned again. \
+         If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again. \
+         If a panic unwinds before the assignment, cleanup can drop the resource s still holds."));
+    let after = dots_where(&reassign, |lines| lines.iter().any(|line| line ==
+        "s acquires ownership of a new resource. Its previous resource is dropped here only if \
+         no branch above moved it (Rust tracks this with a runtime drop flag)."));
+    assert!(before.iter().any(|(x, y)| after.iter().any(|(xx, yy)| x == xx && y <= yy)),
+        "the move history reaches the replacement on the same column");
+
     // Each text that lost its dot is on the column's next one, before
     // that dot's own events, as many times as there are such dots.
     const MAYBE_MOVED: &str = "s was moved in at least one branch above, so it can't be used after the branches. \
@@ -40045,15 +40059,6 @@ fn no_split_or_join_dot_floats_off_its_column() {
     const DROP_FLAG: &str = "s goes out of scope. Its resource is dropped here only if no branch above \
         moved it (Rust tracks this with a runtime drop flag).";
     for (name, moved, onto, n) in [
-        (
-            "reassign_after_nested_maybe_move",
-            "s was moved in at least one branch above, so it can't be used after the branches until it's assigned again. \
-             If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again. \
-             If a panic unwinds before the assignment, cleanup can drop the resource s still holds.",
-            "s acquires ownership of a new resource. Its previous resource is dropped here only if \
-             no branch above moved it (Rust tracks this with a runtime drop flag).",
-            1,
-        ),
         ("nested_if_move_join", MAYBE_MOVED, DROP_FLAG, 1),
         ("deep_nested_if", MAYBE_MOVED, DROP_FLAG, 1),
         ("else_if_chain", MAYBE_MOVED, DROP_FLAG, 1),
@@ -52001,4 +52006,69 @@ fn issue_1969_review_projected_generic_argument() {
     check_review_tip(&svg, "r8@L93:dot:",
         &["A shared reference to r8.x is passed by value to push"],
         &["A shared reference through r8.x"]);
+}
+
+#[test]
+fn trunk_row_plan_has_fact_cells_and_stops_at_mir_move_1966() {
+    let svg = run_with_local_backend("trunk_move_row_plan_1966").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let checks = geometry.check_trunk(Some("text"));
+    assert!(checks.past_stop.is_empty(), "{:?}", checks.past_stop);
+    assert!(checks.connectivity.is_empty(), "{:?}", checks.connectivity);
+    let owned: Vec<_> = geometry.main_segments("text", "full_privilege").collect();
+    assert!(!owned.is_empty(), "text owns its String until the move into consume");
+    let mark = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
+        && n.attribute("data-rv-var") == Some("text") && n.attribute("data-rv-event") == Some("move"))
+        .expect("text's whole-place move mark");
+    let coord = |name| mark.attribute(name).unwrap().parse::<f64>().unwrap();
+    let (x, y) = (coord("cx"), coord("cy"));
+    assert!(owned.iter().any(|(_, end)| common::geometry::near(*end, (x, y))));
+    assert!(owned.iter().all(|(start, end)| start.1.max(end.1) <= y));
+    assert_eq!(checks.strokes, checks.proven, "{:?}", checks.provenance);
+}
+
+#[test]
+fn corpus_trunk_row_plan_geometry_1966() {
+    use std::fmt::Write;
+    let names = property_snippets();
+    prerender(names.iter().map(String::as_str));
+    let mut gaps = String::from("fixture\tcolumn\tleg\tbetween\tkind_guess\n");
+    let mut findings = String::from("fixture\tcheck\taccounted\tdetail\n");
+    let (mut strokes, mut proven, mut disconnected, mut accounted, mut past_stop) = (0, 0, 0, 0, 0);
+    for name in names {
+        let rv = run_with_local_backend(&name);
+        let svg = rv.timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let geometry = common::geometry::parse(&doc);
+        let checks = geometry.check_trunk(None);
+        strokes += checks.strokes;
+        proven += checks.proven;
+        disconnected += checks.connectivity.len();
+        past_stop += checks.past_stop.len();
+        for gap in geometry.boundary_gaps() {
+            writeln!(gaps, "{name}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind).unwrap();
+        }
+        for (detail, recorded) in checks.connectivity {
+            accounted += usize::from(recorded);
+            writeln!(findings, "{name}\tconnectivity\t{recorded}\t{detail}").unwrap();
+        }
+        for detail in checks.past_stop {
+            writeln!(findings, "{name}\tpast-stop\tfalse\t{detail}").unwrap();
+        }
+        for detail in checks.provenance {
+            writeln!(findings, "{name}\tprovenance\tfalse\t{detail}").unwrap();
+        }
+    }
+    if let Some(path) = env::var_os("RV3_MISSING_BOUNDARIES") {
+        fs::write(path, gaps).expect("write missing boundaries TSV");
+    }
+    if let Some(path) = env::var_os("RV3_TRUNK_FINDINGS") {
+        fs::write(path, findings).expect("write trunk geometry TSV");
+    }
+    eprintln!("trunk row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected ({accounted} recorded), {past_stop} past their stop");
+    assert!(strokes > 0);
+    assert_eq!(proven, strokes);
+    assert_eq!(past_stop, 0);
+    assert_eq!(disconnected, accounted);
 }
