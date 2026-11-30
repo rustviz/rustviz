@@ -8900,8 +8900,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }).chain(out_rows.iter().flat_map(|row| &row.facts)
             .filter(|event| event.drop_route == DropRoute::Normal
-                && matches!(event.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. })
-                && (!event.end_places.is_empty() || !event.wording_end_places.is_empty()))
+                && match event.fact {
+                    Fact::Move { .. } => event.place_local
+                        .is_some_and(|local| body.local_decls[local].is_user_variable()),
+                    Fact::BorrowEnd { .. } | Fact::HoldEnd { .. } =>
+                        !event.end_places.is_empty() || !event.wording_end_places.is_empty(),
+                    _ => false,
+                })
             .map(|event| SegmentPoint::Before(event.occurrence.at)))
         .chain(loans.iter().flat_map(|loan| &loan.holder_stores)
             .filter(|store| store.complete && !store.place.projection.is_empty())

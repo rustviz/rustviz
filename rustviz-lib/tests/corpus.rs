@@ -51561,6 +51561,50 @@ fn issue_1966_nested_join_crosses_inserted_arm_rows() {
 }
 
 #[test]
+fn issue_1966_nested_join_reaches_the_enclosing_diagonal() {
+    let svg = run_with_local_backend("rv3_issues/1606_two_bindings_one_arm_dot").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // If is_empty is false, the inner continuation still owns s and
+    // rejoins the outer conditional. The true path returns and drops s.
+    let inner = rv_elements(&svg, "s@L5:dot:branch_join");
+    let outer = rv_elements(&svg, "s@L6:dot:branch_join");
+    let [(_, _, (inner_x, _), (inner_y, _))] = inner.as_slice() else { panic!("{inner:?}") };
+    let [(_, _, (outer_x, _), (outer_y, _))] = outer.as_slice() else { panic!("{outer:?}") };
+    assert!(drawing.branch_segments("s").any(|(from, seam, _)| {
+        common::geometry::near(from, (*inner_x, *inner_y))
+            && common::geometry::near((seam.0, *inner_y), (*inner_x, *inner_y))
+            && drawing.branch_segments("s").any(|(start, end, _)| {
+                common::geometry::near(start, seam) && common::geometry::near(end, (*outer_x, *outer_y))
+            })
+    }), "the owner must reach the enclosing join from the inner one");
+    check_review_tip(&svg, "s@L5-6:branch_line:full_privilege",
+        &["s is the owner of the resource"], &["has no value yet", "may have been moved"]);
+}
+
+#[test]
+fn issue_1966_shared_row_arm_meets_its_terminal_move() {
+    let svg = run_with_local_backend("else_on_join_line").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // The checked else edge passes the original String to take by
+    // value. Its ownership line reaches the operand and ends there.
+    let moves = rv_elements(&svg, "s@L11:dot:move");
+    let [(_, title, (x, _), (y, _))] = moves.as_slice() else { panic!("{moves:?}") };
+    assert_review_title(title, &["s's resource is moved"], &[]);
+    let at = (*x, *y);
+    assert!(drawing.branch_segments("s").any(|(from, end, _)| {
+        from.1 < end.1 && common::geometry::near(end, at)
+    }), "ownership must reach the move on the else arm");
+    assert!(!drawing.branch_segments("s").any(|(start, _, _)| common::geometry::near(start, at)),
+        "the else arm must end at its move");
+    let strokes = rv_elements(&svg, "s@L10-11:branch_line:full_privilege");
+    let (_, title, ..) = strokes.iter().find(|(_, _, (left, right), (_, bottom))|
+        *left <= *x && *x <= *right && (*bottom - y).abs() <= 2.0).expect("ownership into the move");
+    assert_review_title(title, &["s is the owner of the resource"], &["has no value yet"]);
+}
+
+#[test]
 fn issue_1966_stacked_reference_receipt_explains_the_value_it_installs() {
     let svg = run_with_local_backend("arm_local_ref_caller_end_1502").timeline_panel_string();
     // Both pattern stores initialize a shared reference before the

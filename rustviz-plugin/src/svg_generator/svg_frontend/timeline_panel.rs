@@ -10869,6 +10869,28 @@ fn render_branches(
                 }
                 if segs.len() > n { ended_title(&mut segs, bot); }
             }
+            // End the arm's existing stroke at its actual move dot.
+            // The row above a shared-row arm can have no cell of its own.
+            if let Some((row, event)) = branch.e_data.last() {
+                let at = (branch_x, get_y_axis_pos(*row) as f64);
+                let before = (branch_x, at.1 - LINE_SPACE as f64);
+                if matches!(event, Event::Move { .. }) && *row > 0
+                    && segs.last().is_some_and(|seg| seg.p2 == before)
+                    && dots.at.get(&(*hash, branch.t_data.x_val, at.1 as i64))
+                        .is_some_and(|&index| dots.dots[index].events.contains(&rv_attrs::MOVE))
+                {
+                    if let Some(cell) = visualization_data.arm_move_input(rap, &branch.e_data, *row - 1) {
+                        let function = visualization_data.fn_source_lines[hash];
+                        let state = display_cell(cell);
+                        let title = owner_value_title(rap, visualization_data, function, cell, Some(*row - 1));
+                        segs.push(BranchSeg {
+                            p1: before, p2: at, state, title, rows: (*row - 1, *row),
+                            inactive_arm: None, own_row: false,
+                        });
+                        if stop_line == Some(*row) { stop_y = Some(at.1); }
+                    }
+                }
+            }
             if let Some(cell) = maybe_entry {
                 let title = hover_messages::state_maybe_init(rap.name(), cell);
                 let unassigned = hover_messages::state_uninitialized(rap.name());
@@ -10914,7 +10936,6 @@ fn render_branches(
                         .map(|seg| seg.p2.1)
                         .filter(|&y| y > leg_top_y && y <= merge_y)
                         .unwrap_or(leg_top_y);
-                    let n = segs.len();
                     // A one-line arm's column read from its own cell down to
                     // the diagonal: the diagonal says the same (the arm's
                     // state on its way to the join).
@@ -10982,6 +11003,7 @@ fn render_branches(
                         })
                     }).flatten();
                     let leaves_inner_join = inner_partial.is_some();
+                    let n = segs.len();
                     match inner_partial.or_else(|| diagonal.filter(|(st, _)| lined(st) && lined(&end_state))).or(nested_join) {
                         Some((st, Some(title))) => segs.push(BranchSeg {
                             p1: (branch_x, leg_top_y), p2: (parent_x, merge_y), state: st, title,
@@ -11025,6 +11047,45 @@ fn render_branches(
                             let full = State::FullPrivilege { s: LineState::Full };
                             seg.title.push(' ');
                             seg.title.push_str(&timeline_segment_title(&full, rap, visualization_data, None));
+                        }
+                    }
+                    // When the arm ends in a nested conditional, its
+                    // join can sit above the start of the outer diagonal.
+                    // Both edges must still carry the same whole owner.
+                    if !rap.is_ref() && !rap.is_closure() && segs.len() > n {
+                        let continuation = || {
+                            let (_, Event::Branch { split_point: s, merge_point: m, join: Some(inner), .. }) =
+                                branch.e_data.last()? else { return None; };
+                            let function = *visualization_data.fn_source_lines.get(hash)?;
+                            let table = &visualization_data.state_table;
+                            let outer = table.executable_arm_join_cell(function, branch.source?, rap)?;
+                            let cell = &inner.cell;
+                            if !cell.is_unrestricted_owner() || !outer.is_unrestricted_owner()
+                                || cell.local != outer.local
+                            {
+                                return None;
+                            }
+                            let y = get_y_axis_pos(*m) + if branch_is_collapsed(*s, *m) {
+                                COLLAPSED_APEX
+                            } else {
+                                -join_rise(visualization_data, hash, &branch.e_data, *s, *m)
+                            };
+                            let point = (branch_x, y as f64);
+                            if point.1 >= leg_top_y
+                                || segs[..n].iter().any(|seg| seg.p2.1 > point.1)
+                                || !dots.at.get(&(*hash, branch.t_data.x_val, y))
+                                    .is_some_and(|&idx| dots.dots[idx].events.contains(&rv_attrs::BRANCH_JOIN))
+                            {
+                                return None;
+                            }
+                            let title = owner_value_title(rap, visualization_data, function, cell, Some(*m));
+                            Some(BranchSeg {
+                                p1: point, p2: (branch_x, leg_top_y), state: display_cell(cell), title,
+                                rows: (*m, column_bot?), inactive_arm: None, own_row: false,
+                            })
+                        };
+                        if let Some(seg) = continuation() {
+                            segs.insert(n, seg);
                         }
                     }
                     if segs.len() > n { ended_title(&mut segs, *merge_point); }

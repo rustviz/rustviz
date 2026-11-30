@@ -4953,6 +4953,29 @@ impl VisualizationData {
         release.and_then(initialized).or_else(|| stacked.then(scope).flatten().and_then(initialized))
     }
 
+    /// A row shared by two arms can lack a snapshot of the incoming
+    /// value. The matched move's operand supplies the input on its leg.
+    pub(crate) fn arm_move_input(&self, rap: &ResourceAccessPoint,
+        history: &[(usize, Event)], row: usize,
+    ) -> Option<&Cell> {
+        if rap.is_ref() || history.iter().any(|(at, event)| match event {
+            Event::Branch { split_point, merge_point, .. } => *split_point <= row + 1 && *merge_point >= row,
+            _ => *at == row,
+        }) {
+            return None;
+        }
+        let mut at_next = history.iter().filter(|(at, _)| *at == row + 1);
+        let (_, Event::Move { id, .. }) = at_next.next()? else { return None; };
+        if at_next.next().is_some() { return None; }
+        let &(local, SegmentPoint::After(at)) = self.row_layout.direct_moves.get(id)? else { return None; };
+        let function = *self.fn_source_lines.get(rap.hash())?;
+        let table = &self.state_table;
+        let output = table.segment_point_cell(function, rap.name(), SegmentPoint::After(at))?;
+        let input = table.segment_point_cell(function, rap.name(), SegmentPoint::Before(at))?;
+        (rap.scope_local() == Some(local) && input.local == Some(local) && output.local == Some(local)
+            && output.init == Init::Moved && !output.borrowck_maybe && input.is_unrestricted_owner()).then_some(input)
+    }
+
     /// An arm's display rows can outnumber the source rows that carry
     /// its facts. On a row with no mark for this place, follow the
     /// compiler continuation to the next numbered row of the same arm.
