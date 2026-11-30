@@ -5892,17 +5892,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     });
     let mut leg_entries = BTreeMap::<Span, BTreeSet<_>>::new();
     let mut leg_bypasses = BTreeMap::<Span, BTreeSet<_>>::new();
-    let arm_span = |owner, index: usize| {
-        Some(match tcx.hir_node(owner) {
-            rustc_hir::Node::Expr(e) => match e.kind {
-                rustc_hir::ExprKind::If(_, yes, no) => if index == 0 { yes.span } else { no?.span },
-                rustc_hir::ExprKind::Match(_, arms, _) => arms.get(index)?.body.span,
-                _ => return None,
-            },
-            rustc_hir::Node::LetStmt(stmt) if index == 0 => stmt.els?.span,
-            _ => return None,
-        })
-    };
+    let arm_span = |branch, index| super::SourceArm { branch, index }.body_span(tcx);
     for s in &switches {
         let (Some(owner), Some(index)) = (s.branch, s.arm) else { continue };
         let Some((_, targets)) = exclusive_edges.iter().find(|(edge, _)| *edge == s.edge) else { continue };
@@ -9306,6 +9296,26 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // another incoming edge.
                 inscope.seek_after_primary_effect(call.location);
                 live.retain(|&id| inscope.get().contains(BorrowIndex::from_usize(id)));
+                if let Some((t, state)) = table.zip(segment_points.get(&SegmentPoint::After(call.location))) {
+                    let next = t.start_index(target.start_location());
+                    for loan in loans.iter().filter(|loan| live.contains(&loan.loan) && loan.kind == "shared"
+                        && !loan.holder_stores.is_empty())
+                    {
+                        for (slot, name) in holder_places.get(&loan.loan).into_iter().flatten() {
+                            // A projected slot's declared type has the
+                            // container's actual origins. The projection's
+                            // operand type has fresh region variables.
+                            let ty = decl_place_ty(tcx, body, *slot);
+                            if state.locals.get(name) == Some(&Some(slot.local)) && state.state.get(name) == Some(&"own")
+                                && ty.is_ref()
+                                && loan.holder_stores.iter().any(|store| store.complete && store.place.matches(tcx, *slot))
+                                && held_in(&regions_of(ty), next).contains(&loan.loan)
+                            {
+                                call.return_direct_holders.entry(loan.loan).or_default().insert(name.clone());
+                            }
+                        }
+                    }
+                }
                 call.return_loans = Some(live);
             }
         }

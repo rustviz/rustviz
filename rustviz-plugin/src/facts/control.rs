@@ -9,6 +9,7 @@ use super::schema::{SwitchEdge, SwitchExit};
 use rustc_hir::{Arm, ExprKind, HirId, Node};
 use rustc_middle::mir::{BasicBlock, Body, Location, Operand, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
+use rustc_span::Span;
 use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,24 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct SourceArm {
     pub branch: HirId,
     pub index: usize,
+}
+
+impl SourceArm {
+    pub(crate) fn body_span(self, tcx: TyCtxt<'_>) -> Option<Span> {
+        match tcx.hir_node(self.branch) {
+            Node::Expr(expr) => match expr.kind {
+                ExprKind::If(_, yes, no) => match self.index {
+                    0 => Some(yes.span),
+                    1 => Some(no?.span),
+                    _ => None,
+                },
+                ExprKind::Match(_, arms, _) => Some(arms.get(self.index)?.body.span),
+                _ => None,
+            },
+            Node::LetStmt(stmt) if self.index == 0 => Some(stmt.els?.span),
+            _ => None,
+        }
+    }
 }
 
 /// The branch bodies enclosing a MIR instruction's compiler source scope.

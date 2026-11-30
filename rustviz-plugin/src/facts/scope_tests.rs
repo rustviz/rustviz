@@ -168,7 +168,7 @@ fn check_straight_owner_end(fixture: &str, name: &str, column: &'static str,
     with_fixture_visitor(fixture, name, move |v| {
         let rap = v.raps.get(column).unwrap().rap.clone();
         let (_, ExternalEvent::GoOutOfScope { id, exit_site, early: None, .. }) =
-            v.scope_event(rap, v.facts.unwrap().last_line, None).unwrap() else { panic!("expected a scope mark") };
+            v.scope_event(rap, v.facts.unwrap().last_line, None, &[]).unwrap() else { panic!("expected a scope mark") };
         let end = &v.row_layout.scope_ends[&id];
         assert_eq!(exit_site.is_some(), explicit);
         assert_eq!(end.effect, effect);

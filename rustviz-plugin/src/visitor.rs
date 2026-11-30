@@ -2583,6 +2583,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     for rap in maybe_dropped {
       let id = *self.unique_id;
       *self.unique_id += 1;
+      self.event_spans.insert(id, site.source_callsite());
       self.add_external_event(line, ExternalEvent::OwnerDropUnlessReturned { ro: rap, is_break: how == "break", id });
     }
   }
@@ -7058,6 +7059,28 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           }
           else if self.ref_handed_off(lhs_rap.name()) || keeps_old_loan {
           }
+          else if let Some((loan, ends)) = (!taken_over && ((borrowers.len() <= 1 || only_loan)
+            || store.is_some_and(|store| store.incoming.is_none())))
+            .then(|| self.field_write_releases(lhs_expr, expr.span, &lhs_rap, &ref_data)).flatten()
+          {
+            // The overwritten field can't return its old reference.
+            // Place this lender-side release on each of the loan's MIR
+            // edges once the visitor has built the enclosing branches.
+            let place = ResourceTy::Index(lhs_rap.clone(), lhs_rap.name().to_owned(), PlaceWrite::Update);
+            let die = if matches!(loan.kind, "mut" | "unique") { Evt::MDie } else { Evt::SDie };
+            let id = *self.unique_id;
+            self.defer_old_ends = true;
+            self.add_ev(ends[0].row, die, to_ro, place, false);
+            self.defer_old_ends = false;
+            self.end_loans.insert(id, vec![loan.loan]);
+            self.drawn_references.ends.insert(id, ends);
+            self.row_layout.lender_only_field_releases.insert(id);
+            let carriers = self.row_layout.field_release_loans.entry((self.mir_body.source.def_id().index, loan.loan)).or_default();
+            if let Some(holder) = lhs_rap.scope_local().and_then(|local| self.raps.bindings.locals.get(&local)) {
+              carriers.insert(holder.clone());
+            }
+            self.row_layout.released_reference_fields.insert(*lhs_rap.hash());
+          }
           else if (borrowers.len() > 1 && !only_loan) || taken_over { // there is another active reference at this point, the resource cannot be returned
             // The shared loan lives on in another arm (`r = &t;` in one
             // arm, a read of r in another, x2 read after the `if`): as
@@ -7101,25 +7124,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 }
               }
             }
-          }
-          else if let Some((loan, ends)) = self.field_write_releases(lhs_expr, expr.span, &lhs_rap, &ref_data) {
-            // The overwritten field can't return its old reference.
-            // Place this lender-side release on each of the loan's MIR
-            // edges once the visitor has built the enclosing branches.
-            let place = ResourceTy::Index(lhs_rap.clone(), lhs_rap.name().to_owned(), PlaceWrite::Update);
-            let die = if matches!(loan.kind, "mut" | "unique") { Evt::MDie } else { Evt::SDie };
-            let id = *self.unique_id;
-            self.defer_old_ends = true;
-            self.add_ev(ends[0].row, die, to_ro, place, false);
-            self.defer_old_ends = false;
-            self.end_loans.insert(id, vec![loan.loan]);
-            self.drawn_references.ends.insert(id, ends);
-            self.row_layout.lender_only_field_releases.insert(id);
-            let carriers = self.row_layout.field_release_loans.entry((self.mir_body.source.def_id().index, loan.loan)).or_default();
-            if let Some(holder) = lhs_rap.scope_local().and_then(|local| self.raps.bindings.locals.get(&local)) {
-              carriers.insert(holder.clone());
-            }
-            self.row_layout.released_reference_fields.insert(*lhs_rap.hash());
           }
           else {
             // `o = &q;` ends the old loan where the borrow checker
@@ -8256,7 +8260,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             }
             let left = self.left_at_exits(leaves_fn || leaves_branch, &if_decl);
             for var in in_decl_order(&if_decl).into_iter().filter(|v| needs_scope_end(v) && !left.contains(v)) {
-                if let Some(event) = self.scope_event(var.clone(), if_end, Some(if_expr.span)) {
+                if let Some(event) = self.scope_event(var.clone(), if_end, Some(if_expr.span), &[]) {
                     self.preprocessed_events.push(event);
                 }
             }
@@ -8346,11 +8350,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let if_left = self.left_at_exits(self.ends_at_exits(if_expr, true), &if_decl);
     let else_left = self.left_at_exits(else_expr.is_some_and(|e| self.ends_at_exits(e, true)), &else_decl);
     for var in in_decl_order(&if_decl).into_iter().filter(|v| needs_scope_end(v) && !if_scoped.contains(v) && !if_left.contains(v)) {
-      if_ev.extend(self.scope_event(var.clone(), if_end, Some(if_expr.span)));
+      if let Some(event) = self.scope_event(var.clone(), if_end, Some(if_expr.span), &if_ev) {
+        if_ev.push(event);
+      }
     }
 
     for var in in_decl_order(&else_decl).into_iter().filter(|v| needs_scope_end(v) && !else_scoped.contains(v) && !else_left.contains(v)) {
-      else_ev.extend(self.scope_event(var.clone(), merge, else_expr.map(|e| e.span)));
+      if let Some(event) = self.scope_event(var.clone(), merge, else_expr.map(|e| e.span), &else_ev) {
+        else_ev.push(event);
+      }
     }
     if_decl.extend(if_inner);
     if_decl.extend(if_scoped);
@@ -8920,7 +8928,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // too, #1004.)
       let arm_left = self.left_at_exits((!inline || leaves_fn || leaves_branch) && self.ends_at_exits(arm.body, true), &arm_decls);
       for r in in_decl_order(&arm_decls).into_iter().filter(|v| needs_scope_end(v) && !arm_scoped.contains(v) && !arm_left.contains(v)) {
-        let Some((end, gos)) = self.scope_event(r.clone(), end, Some(arm.body.span)) else { continue };
+        let Some((end, gos)) = self.scope_event(r.clone(), end, Some(arm.body.span), &branch_e_data) else { continue };
         if inline {
           self.add_external_event(end, gos);
         } else {
@@ -12489,7 +12497,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       if self.body_facts.zip(var.scope_local())
         .is_some_and(|(facts, local)| facts.scope_ends.unreachable.contains_key(&local))
       {
-        if let Some((row, event)) = self.scope_event(var.clone(), merge, Some(els.span)) {
+        if let Some((row, event)) = self.scope_event(var.clone(), merge, Some(els.span), &[]) {
           self.add_external_event(row, event);
         }
       }
@@ -12548,7 +12556,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let left = self.left_at_exits(self.block_ends_at_exits(els, true), &decl);
     for var in in_decl_order(&decl).into_iter().filter(|v| needs_scope_end(v) && !scoped.contains(v) && !left.contains(v)) {
-      else_ev.extend(self.scope_event(var.clone(), merge, Some(els.span)));
+      if let Some(event) = self.scope_event(var.clone(), merge, Some(els.span), &else_ev) {
+        else_ev.push(event);
+      }
     }
     decl_vars.extend(decl);
     let (diverges, exits, break_carries) = self.branch_divergence(BranchBody::LetElse(els), &else_ev, &decl_vars);

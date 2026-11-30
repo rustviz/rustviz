@@ -144,6 +144,10 @@ pub(crate) struct CallRelationship {
     /// Borrowck loans on this call's executable normal return edge.
     #[serde(skip)]
     pub return_loans: Option<BTreeSet<usize>>,
+    /// Direct reference slots whose borrowck origins keep a shared loan
+    /// live on that edge. This describes the restriction tracked by rustc.
+    #[serde(skip)]
+    pub return_direct_holders: BTreeMap<usize, BTreeSet<String>>,
     callee: Option<String>,
     pub return_sources: Option<BTreeSet<ReturnSource>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -386,6 +390,7 @@ pub(super) fn collect<'tcx>(
             kind,
             can_return: target.is_some() && (local.is_none() || return_sources.is_some()),
             return_loans: None,
+            return_direct_holders: BTreeMap::new(),
             callee: callee.map(|id| tcx.def_path_str(id)),
             return_sources: target.and(return_sources),
             return_payloads: if target.is_some() { return_payloads } else { Vec::new() },

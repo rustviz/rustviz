@@ -129,6 +129,99 @@ fn arrow_rows<'e>(events: &'e [(usize, ExternalEvent)], map: &'e super::LineMap,
 }
 
 impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
+  /// A pattern binding can move its exclusive reference into a call.
+  /// The call can release the loan, but the original binding is empty.
+  pub(crate) fn place_pattern_call_returns(&mut self) {
+    let Some(facts) = self.body_facts else { return };
+    let body = &self.bwf.body;
+    let mut slots = Vec::new();
+    templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut slots);
+    for (_, mut event, path) in slots {
+      let id = event.get_id();
+      let ExternalEvent::MutableDie { from: ResourceTy::Value(holder), to, still_borrowed_by, .. } = &event else { continue };
+      let Some(local) = holder.ref_local().filter(|_| !holder.is_member()) else { continue };
+      if !still_borrowed_by.is_empty() { continue; }
+      let Some([loan]) = self.end_loans.get(&id).map(Vec::as_slice) else { continue };
+      let Some(events) = events_at(self.preprocessed_events, &path) else { continue };
+      let selected = self.row_layout.arm_end_occurrences.get(&id);
+      let mut returns = self.reference_effects.ends(*loan).filter_map(|end| {
+        if !end.release || end.fact.drop_route != DropRoute::Normal || !call_return(body, end.fact)
+          || selected.is_some_and(|edge| *edge != end.fact.occurrence)
+        { return None; }
+        let at = end.fact.occurrence.at;
+        let TerminatorKind::Call { args, .. } = &body[at.block].terminator().kind else { return None };
+        // The provenance at the call follows reaching definitions through
+        // earlier arguments' calls. A matching temporary elsewhere in the
+        // body (including on a sibling leg) is insufficient.
+        let mut transfers = end.fact.holder_transfers.iter().filter_map(|[source, dest]| {
+          let store = dest.store?.at;
+          let init = source.store?.at;
+          if source.place.local != local || !source.place.projection.is_empty()
+            || !dominates(body, store, at)
+            || !facts.binding_loans.get(&local)?.get(&init)?.contains(loan)
+            || !args.iter().any(|arg| matches!(arg.node, Operand::Move(p)
+              if dest.place == crate::facts::TransientPlace::new(self.tcx, p)))
+          { return None; }
+          let stmt = body[store.block].statements.get(store.statement_index)?;
+          matches!(&stmt.kind, StatementKind::Assign(pair)
+            if matches!(pair.1, Rvalue::Use(Operand::Move(p)) if p.as_local() == Some(local)))
+            .then_some((init, store))
+        });
+        let (init, transfer) = transfers.next().filter(|_| transfers.next().is_none())?;
+        // A failed pattern has its own release and never initializes this
+        // binding. An ordinary call return can keep its existing mark.
+        if !self.reference_effects.ends(*loan).any(|bypass| {
+          let from = bypass.fact.location;
+          let skipped = bypass.fact.occurrence.successor;
+          bypass.release && bypass.fact.end_places.is_empty()
+            && facts.entered(from, skipped).is_some()
+            && crate::facts::real_successor_blocks(body, from.block).into_iter().any(|block| {
+              let to = block.start_location();
+              Some(to) != skipped && crate::event_order::edge_dominates_use(&body.basic_blocks, from, to, init)
+            })
+        }) { return None; }
+        let mut calls = events.iter().filter_map(|(_, moved)| match moved {
+          ExternalEvent::Move { from: ResourceTy::Value(source), to, .. }
+            if source == holder && to.extract_rap().is_some_and(ResourceAccessPoint::is_fn)
+              && self.transfer_sites.get(&moved.get_id()).is_some_and(|site| site.at == transfer) =>
+            Some(to.clone()),
+          _ => None,
+        });
+        Some((end, calls.next().filter(|_| calls.next().is_none())?, init))
+      });
+      let Some((end, call, init)) = returns.next().filter(|_| returns.next().is_none()) else { continue };
+      let Some(info) = facts.loans.iter().find(|info| info.loan == *loan) else { continue };
+      use crate::svg_generator::hover_messages::{borrow_end_movement, borrow_end_restored};
+      let lender = styled_name_html(&to.name());
+      let binding = styled_name_html(holder.name());
+      let callee = styled_name_html(&call.name());
+      let noun = info.borrowed_noun();
+      let slot = body[init.block].statements.get(init.statement_index).is_some_and(|stmt| {
+        matches!(&stmt.kind, StatementKind::Assign(pair)
+          if matches!(pair.1, Rvalue::Ref(_, _, place) if place.ty(body, self.tcx).ty.is_ref()))
+      });
+      let borrowed = if slot {
+        let place = styled_name_html(&info.lender);
+        let lender_is_slot = self.bwf.borrow_set.location_map().get_index(*loan)
+          .is_some_and(|(_, borrow)| borrow.borrowed_place().ty(body, self.tcx).ty.is_ref());
+        if lender_is_slot { format!("the reference slot {place}") }
+        else { format!("the reference slot inside {place}") }
+      } else {
+        self.fork_lender(info).unwrap_or_else(|| lender.clone())
+      };
+      let movement = borrow_end_movement(noun);
+      let title = format!("When {binding} is passed to {callee}, its mutable reference moves into the call. {binding}'s mutable borrow of {borrowed} ends when that call returns. This borrow no longer restricts access to {lender}. {movement}");
+      let restored = (info.whole.contains(&to.name()) && facts.usable_after_release.contains(&end.key()))
+        .then(|| borrow_end_restored(&lender, true, noun));
+      let ExternalEvent::MutableDie { from, .. } = &mut event else { unreachable!() };
+      *from = call;
+      self.drawn_references.ends.insert(id, vec![end]);
+      self.row_layout.record_arm_point(id, end.fact);
+      self.row_layout.joined_end_titles.insert(id, (title, restored));
+      replace_end(self.preprocessed_events, self.event_line_map, &event);
+    }
+  }
+
   /// A condition call and an edge that skips it can release the same
   /// loan at different points. Find the test on the taken edge in MIR,
   /// even when reaching it passes through another match or loop.
