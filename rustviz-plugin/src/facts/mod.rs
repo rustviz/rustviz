@@ -35,6 +35,7 @@ pub(crate) mod call_wording;
 mod holder_path;
 mod indexed;
 mod iterators;
+pub(crate) mod legs;
 mod places;
 pub(crate) mod repoints;
 mod direct_holders;

@@ -91,13 +91,63 @@ fn issue_1962_call_join_follows_the_return_edge() {
 }
 
 #[test]
+fn issue_1966_switch_release_belongs_to_the_selected_entry() {
+    with_fixture_body("else_if_condition_row_1380", "repro", |tcx, facts| {
+        use super::legs::Boundary;
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let slot = facts.bindings.columns["r"][0];
+        let (from, to, loan) = facts.rows.iter().flat_map(|row| &row.facts).find_map(|event| {
+            let Fact::BorrowEnd { loan, .. } = event.fact else { return None };
+            let Occurrence { at, successor: Some(to), .. } = event.occurrence else { return None };
+            let takes_switch = at == bwf.body.terminator_loc(at.block)
+                && matches!(bwf.body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. });
+            (takes_switch && event.end_places.iter().any(|place| place.local == slot.index()))
+                .then_some((at, to, loan))
+        }).expect("rustc ends r's loan on the successor that skips look(r)");
+        let selected = facts.entered(from, Some(to)).expect("a real switch successor enters the empty arm");
+        let point = SegmentPoint::Edge { from, to };
+        let route = facts.legs.arm(selected).expect("selected arm route");
+        assert!(route.entries.contains(&point));
+        let [sample] = facts.legs.samples.iter().filter(|sample| sample.output == point).collect::<Vec<_>>()[..]
+            else { panic!("the release must have one approach on the selected leg") };
+        assert_eq!(sample.boundary, Boundary::ArmEntry(selected));
+        assert_eq!(sample.input, SegmentPoint::Before(from));
+        assert!(sample.leg.contains(&selected));
+        let state = |point| facts.segment_points.get(&point).or_else(|| facts.row_plan_points.get(&point)).unwrap();
+        assert!(state(sample.input).holds["r"].contains(&loan));
+        assert!(state(sample.output).holds.get("r").is_none_or(|loans| !loans.contains(&loan)));
+    });
+}
+
+#[test]
+fn issue_1966_break_cleanup_keeps_its_call_release() {
+    with_fixture_body("while_let_binding_kinds", "main", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let slot = facts.bindings.columns["a"][0];
+        let points: Vec<_> = facts.scope_ends.for_place(slot, "a").iter()
+            .filter_map(|end| facts.legs.cleanup_releases.get(&(slot, end.input()?))).collect();
+        assert!(!points.is_empty());
+        for &point in points {
+            let SegmentPoint::Edge { from, to } = point else { panic!("expected a call return edge") };
+            assert_eq!(from, bwf.body.terminator_loc(from.block));
+            assert!(matches!(bwf.body[from.block].terminator().kind,
+                TerminatorKind::Call { target: Some(target), .. } if target.start_location() == to));
+            assert!(facts.rows.iter().flat_map(|row| &row.facts).any(|event|
+                event.occurrence.at == from && event.occurrence.successor == Some(to)
+                    && matches!(event.fact, Fact::BorrowEnd { .. })
+                    && event.end_places.iter().any(|place| place.local == slot.index())));
+        }
+    });
+}
+
+#[test]
 fn issue_1966_shared_storage_end_keeps_both_inputs() {
     with_fixture_body("for_copy_elems_1372", "main", |tcx, facts| {
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
         let body = &bwf.body;
         let local = facts.bindings.columns["y"][0];
         let mut incoming = BTreeMap::new();
-        for input in facts.cleanup_inputs.iter().filter(|input| input.place.local == local) {
+        for input in facts.legs.cleanup.values().flatten().filter(|input| input.place.local == local) {
             let at = input.effect.at;
             assert!(matches!(body[at.block].statements[at.statement_index].kind,
                 rustc_middle::mir::StatementKind::StorageDead(slot) if slot == local));
@@ -105,8 +155,8 @@ fn issue_1966_shared_storage_end_keeps_both_inputs() {
             let SegmentPoint::Edge { from, to } = input.incoming else { panic!("expected a join edge") };
             assert_eq!(to.block, at.block);
             assert!(input.runs);
-            assert_eq!(input.state.locals.get("y"), Some(&Some(local)));
-            assert_eq!(input.state.state.get("y"), Some(&"own"));
+            assert_eq!(input.cells.locals.get("y"), Some(&Some(local)));
+            assert_eq!(input.cells.state.get("y"), Some(&"own"));
             incoming.insert(from.block, to.block);
         }
         // Both the printing and the bypass arms leave the copied item
@@ -602,7 +652,7 @@ fn arm_with_a_nonreturning_call_has_a_terminal_boundary_1966() {
             }).then(|| body.terminator_loc(block))
         }).collect();
         let [call] = calls.as_slice() else { panic!("expected one call with only an unwind successor") };
-        assert!(facts.row_plan_exits.iter().any(|(_, leg, point)| {
+        assert!(facts.legs.terminals.iter().any(|(_, leg, point)| {
             !leg.is_empty() && *point == SegmentPoint::Before(*call)
         }));
     });

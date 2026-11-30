@@ -7794,6 +7794,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         Some((branch, state_at(&[first], false, false, None, None, None)))
     }).collect();
     let mut arm_boundaries = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, ArmBoundaries>>::default();
+    let mut legs = super::legs::LegMap::default();
     let fieldless_arms: Vec<_> = evs.values().flatten().filter_map(|e| {
         let place = e.fieldless_operand.as_ref()?;
         if !e.end_places.contains(place) { return None; }
@@ -7803,7 +7804,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let arm = super::SourceArm { branch: exit.branch?, index: exit.arm? };
         let edge = exit.edge;
         executed_successors(edge.switch).contains(&edge.successor.start_location())
-            .then_some((arm, edge.successor))
+            .then_some((arm, edge.switch, edge.successor))
     }).collect();
     // An irrefutable match candidate can commit directly, before any
     // switch. Its FalseEdge's imaginary successor still goes through the
@@ -7815,18 +7816,21 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // A switch can already have entered the same candidate. In
         // that case the real target may also be a loop header with a
         // backedge, which is not another entry into the arm.
-        if arm_edges.iter().any(|&(source, target)| source == arm && doms.dominates(target, block)) {
+        if arm_edges.iter().any(|&(source, _, target)| source == arm && doms.dominates(target, block)) {
             return None;
         }
-        executed_successors(at).contains(&real_target.start_location()).then_some((arm, real_target))
+        executed_successors(at).contains(&real_target.start_location()).then_some((arm, at, real_target))
     }).collect::<Vec<_>>();
     arm_edges.extend(candidate_entries);
     let mut arm_entries = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, BTreeSet<_>>>::default();
-    for &(arm, block) in &arm_edges {
+    for &(arm, from, block) in &arm_edges {
         arm_entries.entry(arm.branch).or_default().entry(arm.index).or_default().insert(block.start_location());
+        legs.branch(arm.branch).arms.entry(arm.index).or_default().entries.push(SegmentPoint::Edge {
+            from, to: block.start_location(),
+        });
     }
     let executing_arms: rustc_data_structures::fx::FxHashSet<_> =
-        arm_edges.iter().map(|(arm, _)| (arm.branch, arm.index)).collect();
+        arm_edges.iter().map(|(arm, _, _)| (arm.branch, arm.index)).collect();
     // An arm skipped at runtime still has borrow-checker boundaries.
     // Keep each arm on its own incoming edges.
     for switch in &switches {
@@ -7836,6 +7840,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             && !executing_arms.contains(&(branch, index))
         {
             arm_entries.entry(branch).or_default().entry(index).or_default().insert(edge.successor.start_location());
+            legs.branch(branch).arms.entry(index).or_default().entries.push(SegmentPoint::Edge {
+                from: edge.switch, to: edge.successor.start_location(),
+            });
         }
     }
     for (branch, arms) in arm_entries {
@@ -8462,6 +8469,18 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for bounds in boundaries {
         let super::control::LoopBoundary { id, head: at, entries, backedges, exits } = bounds;
         if !executes_at(at.block) { continue; }
+        let route = legs.branch(id);
+        route.loop_head = Some(at);
+        let iteration = route.arms.entry(0).or_default();
+        iteration.entries.extend(entries.iter().map(|&from| SegmentPoint::Edge { from, to: at.block.start_location() }));
+        iteration.exits.extend(backedges.iter().map(|&from| SegmentPoint::Edge { from, to: at.block.start_location() }));
+        for exit in &exits {
+            route.arms.entry(usize::from(exit.exhaustion)).or_default().exits.push(SegmentPoint::Edge {
+                from: exit.last, to: exit.continuation,
+            });
+        }
+        route.join = exits.first().map(|exit| exit.continuation)
+            .filter(|&join| exits.iter().all(|exit| exit.continuation == join));
         let mut edge = |from, to, kind, jump| {
             let runs = running(from, to);
             let state = state_at(&[from], true, !runs, (!runs).then_some(&[]), None, None);
@@ -8710,6 +8729,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let runtime_incoming: Vec<_> = incoming.iter().copied().flat_map(runtime_edge).collect();
         let checked_only = runtime_incoming.is_empty();
         if preds.is_empty() { continue; }
+        legs.branch(id).join = Some(at);
         let completed_local = body.basic_blocks[at.block].statements.get(at.statement_index).and_then(|first| {
             let StatementKind::FakeRead(read) = &first.kind else { return None };
             let (rustc_middle::mir::FakeReadCause::ForLet(_), place) = &**read else { return None };
@@ -8777,6 +8797,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let bounds = arm_boundaries.entry(id).or_default().entry(arm).or_default();
             bounds.join_runs = !real.is_empty();
             let entries = if bounds.join_runs { real } else { checked };
+            legs.branch(id).arms.entry(arm).or_default().exits.extend(entries.iter().map(|&from| {
+                SegmentPoint::Edge { from, to: at }
+            }));
             let point = SegmentPoint::Edge { from: entries[0], to: at };
             bounds.join_from_row = bounds.join_runs.then(|| {
                 let row = *cx.rows.row.get(&entries[0])?;
@@ -9121,17 +9144,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     row_plan_points.extend(storage_entries.iter().flat_map(|&at|
         [SegmentPoint::Before(at), SegmentPoint::After(at)]));
     row_plan_points.extend(scope_ends.inputs());
+    legs.record_cleanup_releases(body, &out_rows, &scope_ends,
+        |from, to| executed_successors(from).contains(&to));
     let exit_sites: BTreeSet<_> = cx.rows.exit_site.values().copied()
         .chain(cx.rows.shared_exits.values().flatten().map(|&(_, at)| at))
         .chain(call_relationships.calls.iter().filter(|call| !call.can_return).map(|call| call.location))
         .collect();
-    let row_plan_exits: Vec<_> = exit_sites.into_iter().filter_map(|at| {
+    legs.terminals = exit_sites.into_iter().filter_map(|at| {
         if !executes_at(at.block) { return None; }
         let row = *cx.rows.row.get(&at)?;
         let path = arm_paths(&[at]).pop()?;
         (!path.is_empty()).then_some((row, path, SegmentPoint::Before(at)))
     }).collect();
-    row_plan_points.extend(row_plan_exits.iter().map(|(_, _, point)| *point));
+    row_plan_points.extend(legs.terminals.iter().map(|(_, _, point)| *point));
     row_plan_points.extend(joins.values().flat_map(|join| join.changes.values())
         .filter_map(|change| change.result_store)
         .map(SegmentPoint::After));
@@ -9181,8 +9206,44 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .chain(synthetic_points.into_iter().filter(|point| !points.contains(point))).collect();
     let mut segment_points = BTreeMap::new();
     points.extend(window_only_points.iter().copied());
+    let effect_points: BTreeSet<_> = points.union(&row_plan_points).copied().collect();
     let mut boundary_points = BTreeMap::new();
-    let mut row_plan_samples = Vec::new();
+    use super::legs::{Boundary, Cleanup, Incoming, Sample};
+    let group_edges = |edges: &mut dyn Iterator<Item = (super::SourceArm, SegmentPoint)>| {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for (arm, point) in edges { groups.entry(point).or_default().push(arm); }
+        groups
+    };
+    let entry_edges = group_edges(&mut legs.entries());
+    let exit_edges = group_edges(&mut legs.exits());
+    let mut join_points = BTreeMap::<_, Vec<_>>::new();
+    for (&branch, join) in &joins {
+        join_points.entry(join.at).or_default().push(branch);
+    }
+    for &point in entry_edges.keys().chain(exit_edges.keys()) {
+        if let SegmentPoint::Edge { from, .. } = point {
+            row_plan_points.extend([SegmentPoint::Before(from), point]);
+        }
+    }
+    let path_at = |at| paths.get(&at).cloned().unwrap_or_else(|| arm_paths(&[at]).pop().unwrap());
+    let incoming_legs = |edge, from| {
+        let path = path_at(from);
+        entry_edges.get(&edge).or_else(|| exit_edges.get(&edge)).map_or_else(|| vec![path.clone()], |arms| {
+            arms.iter().map(|&arm| super::legs::on_arm(path.clone(), arm)).collect()
+        })
+    };
+    for (block, data) in body.basic_blocks.iter_enumerated() {
+        if data.is_cleanup || !executes_at(block) { continue; }
+        let to = block.start_location();
+        let histories = body.basic_blocks.predecessors()[block].iter().flat_map(|&pred| {
+            let from = body.terminator_loc(pred);
+            let edge = SegmentPoint::Edge { from, to };
+            executed_successors(from).contains(&to).then(|| incoming_legs(edge, from))
+                .into_iter().flatten().map(move |leg| Incoming { edge, leg })
+        }).collect();
+        legs.shared_target(body, block, histories);
+    }
+    row_plan_points.extend(legs.incoming.values().flat_map(|target| target.histories.iter().map(|history| history.edge)));
     for point in points.iter().copied().chain(row_plan_points.difference(&points).copied()) {
         let call_result = |at: Location| {
             (at == body.terminator_loc(at.block)).then(|| body[at.block].terminator())
@@ -9205,27 +9266,59 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             SegmentPoint::Before(at) | SegmentPoint::After(at) => at,
             SegmentPoint::Edge { from, .. } => from,
         };
-        let path = arm_paths(&[from]).pop().unwrap();
+        let path = path_at(from);
+        let input = SegmentPoint::Before(from);
+        let effect = effect_points.contains(&point) && point != input;
+        if let SegmentPoint::Edge { to, .. } = point {
+            if !executed_successors(from).contains(&to) { continue; }
+            if let Some(entries) = entry_edges.get(&point) {
+                for &arm in entries {
+                    let row = arm_boundaries.get(&arm.branch).and_then(|arms| arms.get(&arm.index))
+                        .and_then(|arm| arm.entry_row).or_else(|| cx.rows.row.get(&to).copied());
+                    if let Some(row) = row {
+                        legs.samples.push(Sample { row, leg: super::legs::on_arm(path.clone(), arm),
+                            boundary: Boundary::ArmEntry(arm), input, output: point, effect });
+                    }
+                }
+                continue;
+            }
+            if let Some(exits) = exit_edges.get(&point) {
+                let target = path_at(to);
+                for &arm in exits {
+                    if let Some(&row) = cx.rows.row.get(&from) {
+                        // The predecessor may be bookkeeping in a folded
+                        // continuation. The edge still belongs to its arm.
+                        let history = if path.contains(&arm) { &path } else { &target };
+                        legs.samples.push(Sample { row, leg: super::legs::on_arm(history.clone(), arm),
+                            boundary: Boundary::ArmExit(arm), input, output: point, effect });
+                    }
+                }
+                if !exits.iter().any(|arm| path.contains(arm)) { continue; }
+            }
+            if !path_at(to).iter().all(|arm| path.contains(arm)) { continue; }
+        }
         let Some(&row) = cx.rows.row.get(&from) else { continue };
-        if executes_at(from.block) && !cx.rows.exit_only.contains(&from)
-            && !matches!(point, SegmentPoint::Edge { to, .. } if
-                !executed_successors(from).contains(&to)
-                || !arm_paths(&[to])[0].iter().all(|arm| path.contains(arm)))
-        {
-            // A normal edge can close the selected arm. Its outgoing
-            // sample still belongs to the effect on that arm, including
-            // a release at the last instruction before the join.
-            row_plan_samples.push((row, path, point));
+        if !executes_at(from.block) || cx.rows.exit_only.contains(&from) { continue; }
+        if !exit_edges.get(&point).is_some_and(|exits| exits.iter().any(|arm| path.contains(arm))) {
+            let data = &body[from.block];
+            let cleanup = match data.statements.get(from.statement_index) {
+                Some(stmt) => matches!(stmt.kind, StatementKind::StorageDead(_)),
+                None => matches!(data.terminator().kind, TerminatorKind::Drop { .. }),
+            };
+            let boundary = if cleanup { Boundary::Cleanup(from) } else {
+                join_points.get(&from).and_then(|branches| branches.first())
+                    .filter(|_| point == input).map_or(Boundary::Row(row), |&branch| Boundary::Join(branch))
+            };
+            legs.samples.push(Sample { row, leg: path, boundary, input, output: point, effect });
         }
     }
-    row_plan_samples.sort_by_key(|&(_, _, point)| match point {
+    legs.samples.sort_by_key(|sample| match sample.output {
         SegmentPoint::Before(at) => (cx.rows.order(at), 0, at),
         SegmentPoint::After(at) => (cx.rows.order(at), 1, at),
         SegmentPoint::Edge { from, to } => (cx.rows.order(from), 2, to),
     });
     // Keep the checked histories of a shared cleanup even when the
     // executable drop view has already discarded an imaginary edge.
-    let mut cleanup_inputs = Vec::new();
     for &at in cx.rows.row.keys() {
         let data = &body[at.block];
         let place = match data.statements.get(at.statement_index) {
@@ -9249,10 +9342,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         for (from, to) in edges {
             let Some(&row) = cx.rows.row.get(&to) else { continue };
             let incoming = SegmentPoint::Edge { from, to };
-            let leg = arm_paths(&[to]).pop().unwrap();
+            let leg = path_at(to);
             let runs = executed_successors(from).contains(&to);
             let state = state_at(&[from], true, !runs, None, None, Some(incoming));
-            cleanup_inputs.push(CleanupInput { place: place_key.clone(), effect, incoming, leg, row, runs, state });
+            for history in incoming_legs(incoming, from) {
+                legs.cleanup.entry(at).or_default().push(Cleanup {
+                    place: place_key.clone(), effect, incoming, leg: leg.clone(), history, row, runs, cells: state.clone(),
+                });
+            }
         }
     }
     // NLL may have already released the old value at a later reassignment.
@@ -9512,6 +9609,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
     }
+    let leg_census = std::env::var_os("RV3_LEG_CENSUS").is_some().then(|| legs.census(
+        body, &out_rows, &loans, |local| cx.names.locals.contains_key(&local) || synthetic_locals.contains(&local),
+        |loan| synthetic_lenders.contains_key(&loan), executes_at,
+    ));
     BodyFacts {
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes,
@@ -9523,10 +9624,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         usable_after_release,
         segment_points,
         synthetic_cleanup,
-        cleanup_inputs,
         row_plan_points: boundary_points,
-        row_plan_exits,
-        row_plan_samples,
+        legs,
+        leg_census,
         window_only_points,
         projected_columns: {
             let mut fields = BTreeMap::<_, BTreeSet<_>>::new();

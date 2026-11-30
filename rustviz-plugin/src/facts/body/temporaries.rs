@@ -83,14 +83,7 @@ pub(super) fn shared_cleanup_edges(body: &Body<'_>, place: Place<'_>, drop: Loca
     while seen.insert(at) {
         if let Some(index) = at.statement_index.checked_sub(1) {
             let stmt = &body[at.block].statements[index];
-            let preserves_place = match &stmt.kind {
-                StatementKind::Nop | StatementKind::FakeRead(_) => true,
-                StatementKind::StorageDead(local) | StatementKind::StorageLive(local) => *local != place.local,
-                StatementKind::Assign(write) => write.0.as_local().is_some_and(|local| local != place.local)
-                    && matches!(write.1, Rvalue::Use(Operand::Constant(_))),
-                _ => false,
-            };
-            if preserves_place {
+            if crate::facts::legs::preserves_place(&stmt.kind, place.local) {
                 at.statement_index = index;
                 continue;
             }

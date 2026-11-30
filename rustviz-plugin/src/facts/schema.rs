@@ -263,12 +263,11 @@ pub struct BodyFacts {
     /// the selection or ordering of display marks.
     #[serde(skip)]
     pub(crate) row_plan_points: BTreeMap<SegmentPoint, State>,
-    /// Inputs to early exits, before any cleanup (or move into a result).
+    /// Compiler samples and the edges of the drawn control-flow legs.
     #[serde(skip)]
-    pub(crate) row_plan_exits: Vec<(usize, Vec<super::SourceArm>, SegmentPoint)>,
-    /// Compiler samples in evaluation order, with their source row and leg.
-    #[serde(skip)]
-    pub(crate) row_plan_samples: Vec<(usize, Vec<super::SourceArm>, SegmentPoint)>,
+    pub(crate) legs: super::legs::LegMap<State>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) leg_census: Option<super::legs::Census>,
     /// Additional boundaries for marks with individually identified MIR
     /// effects. The source-row layout need not split at these points.
     #[serde(skip)]
@@ -277,9 +276,6 @@ pub struct BodyFacts {
     /// place and the compiler edge that enters its common cleanup.
     #[serde(skip)]
     pub(crate) synthetic_cleanup: SyntheticCleanup,
-    /// Checked input states to shared cleanup, one per incoming edge.
-    #[serde(skip)]
-    pub(crate) cleanup_inputs: Vec<CleanupInput>,
     /// Compiler places behind projected columns, keyed by their
     /// parent local and display column.
     #[serde(skip)]
@@ -989,18 +985,6 @@ pub(crate) enum SegmentPoint {
 
 pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, TempRemainder>>;
 
-#[derive(Clone)]
-pub(crate) struct CleanupInput {
-    pub place: TransientPlace,
-    pub effect: Occurrence,
-    pub incoming: SegmentPoint,
-    /// Display leg at the common target of these inputs.
-    pub leg: Vec<super::SourceArm>,
-    pub row: usize,
-    pub runs: bool,
-    pub state: State,
-}
-
 /// The borrow-checker's state of a compiler place with a synthetic column.
 /// Drop remainders are kept separately because only executable paths drop.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1694,8 +1678,12 @@ impl ScopeEnds {
     }
 
     pub(super) fn inputs(&self) -> impl Iterator<Item = SegmentPoint> + '_ {
-        self.places.values().flat_map(|paths| paths.values().flatten())
-            .filter_map(ScopeEnd::input)
+        self.located_inputs().map(|(_, point)| point)
+    }
+
+    pub(super) fn located_inputs(&self) -> impl Iterator<Item = (Local, SegmentPoint)> + '_ {
+        self.places.iter().flat_map(|(&local, paths)| paths.values().flatten()
+            .filter_map(move |end| Some((local, end.input()?))))
     }
 
     pub(super) fn normal_inputs(&self) -> impl Iterator<Item = (Local, &str, usize, SegmentPoint)> + '_ {
