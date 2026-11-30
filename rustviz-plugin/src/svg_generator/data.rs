@@ -5393,7 +5393,7 @@ impl Visualizable for VisualizationData {
             | (_, Event::MutableReacquire { still_borrowed_by, .. }) if !still_borrowed_by.is_empty() =>
                 (*previous_state).clone(),
             (_, Event::StaticReacquire { id, .. })
-                if self.row_layout.field_call_returns.get(id) == Some(&crate::event_order::FieldCallReturn::Restricted) =>
+                if matches!(self.row_layout.field_call_returns.get(id), Some(crate::event_order::FieldCallReturn::Restricted { .. })) =>
                 (*previous_state).clone(),
 
             // A reference's line shows what it can do through itself,

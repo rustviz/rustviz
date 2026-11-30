@@ -3539,10 +3539,14 @@ fn render_dot(
             if callee.is_fn() {
                 use crate::event_order::FieldCallReturn;
                 match layout.field_call_returns.get(id) {
-                    Some(FieldCallReturn::Restricted) => {
+                    Some(FieldCallReturn::Restricted { holders }) => {
                         let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
                         let callee = styled_name_html(callee.name());
                         data.title = format!("{callee}'s shared borrow of {lender} ends. This borrow no longer restricts access to {lender}. Another borrow of {lender} is still live, so access to it is still restricted.");
+                        if !holders.is_empty() {
+                            let holders = holders.iter().map(|name| styled_name_html(name)).collect::<Vec<_>>().join(" and ");
+                            data.title.push_str(&format!(" The borrow checker counts {lender} as still immutably borrowed by {holders}."));
+                        }
                     }
                     Some(FieldCallReturn::Unknown) => data.title.clear(),
                     _ => {}
@@ -11939,7 +11943,7 @@ fn leg_table_pieces(
         let src = rv_attrs::line_of(row, rl);
         let interior = rl.get(row + 1).is_some_and(Option::is_none);
         let aggregate = src.and_then(|src| aggregate_move_point(aggregate_moves, top, row, src));
-        let point = interior.then(|| segment_interval_point(visualization_data, row, history)).flatten()
+        let point = interior.then(|| segment_interval_point(rap, visualization_data, row, history)).flatten()
             .or(aggregate);
         let before_arm_marks = !history.iter().any(|(at, _)| *at <= row);
         let incoming_release = before_arm_marks.then(|| {
@@ -12576,7 +12580,7 @@ fn render_timeline(
                 let before_field_release = field_releases.iter().any(|&at| row < at && line(row) == line(at));
                 let interior = between_marks || before_field_release || above_own_dot(row);
                 let point = (between_marks || before_field_release)
-                    .then(|| segment_interval_point(visualization_data, row, history)).flatten();
+                    .then(|| segment_interval_point(rap, visualization_data, row, history)).flatten();
                 let aggregate = line(row).and_then(|src| aggregate_move_point(&aggregate_moves, *seg_start, row, src));
                 let piece = owner_segment(rap, visualization_data, row, state, interior || aggregate.is_some(), point.or(aggregate), to_block_move, skipped_store)
                     .or_else(|| {
@@ -13561,13 +13565,28 @@ fn segment_interval_cell(
 }
 
 fn segment_interval_point(
-    vd: &VisualizationData, row: usize, history: &[(usize, Event)],
+    rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, history: &[(usize, Event)],
 ) -> Option<crate::facts::schema::SegmentPoint> {
+    use crate::event_order::HolderStorePoint;
     use crate::facts::schema::SegmentPoint;
     let src = rv_attrs::line_of(row, &vd.row_lines)?;
     let points = &vd.row_layout.segment_points;
     let after = history.iter().rev().filter(|(r, _)| *r <= row && rv_attrs::line_of(*r, &vd.row_lines) == Some(src))
-        .find_map(|(_, event)| points.get(&event.get_id())).copied();
+        .find_map(|(r, event)| {
+            let id = event.get_id();
+            if !rap.is_ref() && rap.holds_borrow()
+                && matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
+            {
+                match vd.row_layout.holder_store_points.get(&id) {
+                    Some(HolderStorePoint::Call(point)) => return Some(point),
+                    Some(HolderStorePoint::Acquisition(point)) if history.iter().any(|(at, prior)| {
+                        at == r && matches!(prior, Event::Acquire { .. }) && points.get(&prior.get_id()) == Some(point)
+                    }) => return Some(point),
+                    _ => {}
+                }
+            }
+            points.get(&id)
+        }).copied();
     let before = history.iter().find_map(|(r, event)| {
         if *r <= row || matches!(event, Event::Branch { .. }) || rv_attrs::line_of(*r, &vd.row_lines) != Some(src) {
             return None;

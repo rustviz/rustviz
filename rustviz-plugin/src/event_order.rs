@@ -1499,10 +1499,18 @@ impl<'tcx> Order<'_, 'tcx> {
             .any(|(&(_, id), _)| self.loan(id).is_some_and(restricts)) {
             return;
         }
-        let live = self.shared_call_sites.get(id)
-            .and_then(|&at| self.facts.call_relationships.call(at)?.return_loans.as_ref());
-        let state = match live {
-            Some(loans) if loans.iter().any(|&id| self.loan(id).is_some_and(restricts)) => FieldCallReturn::Restricted,
+        let returned = self.shared_call_sites.get(id).and_then(|&at| {
+            let call = self.facts.call_relationships.call(at)?;
+            Some((call, call.return_loans.as_ref()?))
+        });
+        let state = match returned {
+            Some((call, loans)) if loans.iter().any(|&id| self.loan(id).is_some_and(restricts)) => {
+                let holders = call.return_direct_holders.iter()
+                    .filter(|(loan, _)| self.loan(**loan).and_then(|info| self.borrowed_place(info))
+                        .is_some_and(|place| place.as_local() == Some(local)))
+                    .flat_map(|(_, names)| names.iter().cloned()).collect();
+                FieldCallReturn::Restricted { holders }
+            }
             Some(_) => FieldCallReturn::Released,
             None => FieldCallReturn::Unknown,
         };
@@ -1923,6 +1931,52 @@ impl<'tcx> Order<'_, 'tcx> {
             }
         }
         Some(SegmentPoint::After(at))
+    }
+
+    /// A borrow of an aggregate's input is issued before the loan is
+    /// installed in the holder. Match the store to both the MIR loan and
+    /// the destination place before using its state on the holder column.
+    fn holder_store_point(&self, event: &E, point: SegmentPoint) -> Option<HolderStorePoint> {
+        use crate::facts::EndPlace;
+        let (to, via) = match event {
+            E::StaticBorrow { to, via, .. } | E::MutableBorrow { to, via, .. } => (to, via),
+            _ => return None,
+        };
+        let holder = to.extract_rap().filter(|holder| !holder.is_ref() && holder.holds_borrow())?;
+        let SegmentPoint::After(at) = point else { return None };
+        let loan = self.issues.get(&event.get_id()).and_then(|&id| self.loan(id)).or_else(|| {
+            let mut loans = self.facts.loans.iter().filter(|loan| loan.issue == Some(at));
+            loans.next().filter(|_| loans.next().is_none())
+        })?;
+        let is_holder = |place: &EndPlace| ExprVisitor::end_slot_matches(self.facts, place, holder);
+        let stored_by_call = via.as_ref().is_some_and(|via|
+            via.carrier == crate::svg_generator::data::ViaCarrier::StoredBy);
+        let calls = self.facts.call_relationships.calls.iter().filter_map(|call| {
+            let effects = call.holders.as_ref()?;
+            if stored_by_call {
+                effects.stores.iter().any(|store| store.guaranteed && is_holder(&store.destination)
+                    && store.loans.contains(&loan.loan)).then_some(call.location)
+            } else {
+                let result = effects.result.as_ref()?;
+                (is_holder(&result.destination) && result.slots.iter().any(|slot| slot.loans.contains(&loan.loan)))
+                    .then_some(result.arrival)
+            }
+        });
+        let assignments = loan.holder_stores.iter().filter_map(|store| {
+            if stored_by_call || !store.complete { return None; }
+            let at = store.occurrence.at;
+            let stmt = self.body[at.block].statements.get(at.statement_index)?;
+            let StatementKind::Assign(pair) = &stmt.kind else { return None };
+            let aggregate = holder.owner_local().filter(|_| !holder.is_member()).is_some_and(|local|
+                pair.0.as_local() == Some(local) && local.index() == store.place.local);
+            (is_holder(&store.place) || aggregate).then_some(at)
+        });
+        let mut stores = calls.chain(assignments);
+        let store = stores.next()?;
+        let point = SegmentPoint::After(store);
+        (stores.all(|other| other == store) && self.facts.segment_points.contains_key(&point)).then(|| {
+            if stored_by_call { HolderStorePoint::Call(point) } else { HolderStorePoint::Acquisition(point) }
+        })
     }
 
     fn aggregate_move(&self, event: &E) -> Option<(SegmentPoint, usize)> {
@@ -2414,6 +2468,9 @@ impl<'tcx> Order<'_, 'tcx> {
                         .filter(|p| self.facts.segment_points.contains_key(p))
                     {
                         layout.segment_points.insert(event.get_id(), point);
+                        if let Some(store) = self.holder_store_point(event, point) {
+                            layout.holder_store_points.insert(event.get_id(), store);
+                        }
                         if let SegmentPoint::Edge { from, .. } = point {
                             if matches!(event, E::StaticDie { .. }) && self.body[from.block].statements.get(from.statement_index)
                                 .is_some_and(|stmt| matches!(&stmt.kind, StatementKind::Assign(assign)
@@ -2994,6 +3051,8 @@ pub struct RowLayout {
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
     pub(crate) staged_mutable_references: BTreeSet<usize>,
     pub(crate) segment_points: BTreeMap<usize, SegmentPoint>,
+    /// Where the holder receives the loan, distinct from its issuance.
+    pub(crate) holder_store_points: BTreeMap<usize, HolderStorePoint>,
     /// MIR-backed affected fields for whole-place borrows.
     pub(crate) member_borrows: BTreeMap<usize, MemberBorrow>,
     /// A release on the outgoing edge of a copy from a MIR projection.
@@ -3046,11 +3105,17 @@ pub(crate) struct AssignmentOccurrence {
     pub drop: Option<rustc_middle::mir::Location>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
+pub(crate) enum HolderStorePoint {
+    Acquisition(SegmentPoint),
+    Call(SegmentPoint),
+}
+
+#[derive(Debug)]
 pub(crate) enum FieldCallReturn {
     Unknown,
     Released,
-    Restricted,
+    Restricted { holders: BTreeSet<String> },
 }
 
 #[derive(Debug)]
@@ -3079,6 +3144,7 @@ impl RowLayout {
         self.condition_holder_stops.append(&mut other.condition_holder_stops);
         self.pre_chain_releases.append(&mut other.pre_chain_releases);
         self.segment_points.append(&mut other.segment_points);
+        self.holder_store_points.append(&mut other.holder_store_points);
         self.member_borrows.append(&mut other.member_borrows);
         self.projected_copy_releases.append(&mut other.projected_copy_releases);
         self.field_release_owner.append(&mut other.field_release_owner);

@@ -53730,3 +53730,154 @@ fn box_move_review_2014_names_the_mir_operands_and_residual_drops() {
         "If the `?` succeeds, what remains of try_fields stays live.", &["nothing happens to try_fields here"]), &mut failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn progen_2016_drops_on_the_break_path() {
+    let svg = run_with_local_backend("edition2024/progen_2016_01_break_after_return").timeline_panel_string();
+    // ElaborateDrops drops the Pair on return (the move emptied s2)
+    // and drops s2 itself on the subsequent break path.
+    check_review_tip(&svg, "p@L21:dot:owner_go_out_of_scope",
+        &["p goes out of scope. Its resource is dropped."], &["No resource is dropped"]);
+    check_review_tip(&svg, "s2@L23:dot:owner_go_out_of_scope",
+        &["s2 goes out of scope. Its resource is dropped."], &["No resource is dropped", "only if"]);
+}
+
+#[test]
+fn progen_2016_drops_on_the_failed_pattern_path() {
+    let svg = run_with_local_backend("edition2024/progen_2016_02_let_else_then_move").timeline_panel_string();
+    // The failed pattern leaves Choice::Miss and its String in o.
+    // On the other return, the whole enum moved into take_gen.
+    check_review_tip(&svg, "o@L10:dot:owner_go_out_of_scope",
+        &["Its resource is dropped (including the String it holds, whichever variant it is)."],
+        &["No resource is dropped", "only if", "if any"]);
+    check_review_tip(&svg, "o@L13:dot:owner_go_out_of_scope", &["No resource is dropped"], &["only if"]);
+    assert!(rv_elements(&svg, "o@L14:dot:owner_go_out_of_scope").is_empty());
+}
+
+#[test]
+fn progen_2016_connects_the_borrowing_vec_to_its_drop() {
+    let svg = run_with_local_backend("edition2024/progen_2016_03_inline_borrowing_vec").timeline_panel_string();
+    // The successful arm stores the Vec after calling as_str. Only
+    // this arm drops the Vec. Its elements are references.
+    check_review_tip(&svg, "vr@L10:dot:static_die+owner_go_out_of_scope",
+        &["immutable borrow ends", "Its resource is dropped, but not the data it borrowed"], &[]);
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let dot = doc.descendants().find(|node|
+        node.attribute("data-rv-id") == Some("vr@L10:dot:static_die+owner_go_out_of_scope"))
+        .and_then(|node| node.children().find(|child| child.has_tag_name("circle")))
+        .expect("Vec drop dot");
+    let coord = |axis| dot.attribute(axis).unwrap().parse::<f64>().unwrap();
+    let (x, y) = (coord("cx"), coord("cy"));
+    let lines = rv_elements(&svg, "vr@L10:line:");
+    assert!(lines.iter().any(|(_, tip, (left, right), (start, end))|
+        tip.contains("vr holds a resource") && *left <= x && x <= *right
+            && start < end && (*end - y).abs() < 0.000_001),
+        "the initialized line must reach the Vec drop at ({x}, {y}), got {lines:?}");
+    assert!(lines.iter().all(|(_, tip, ..)| !tip.contains("has no value yet")));
+    let svg = run_with_local_backend("edition2024/progen_2016_siblings").timeline_panel_string();
+    check_review_tip(&svg, "strings@L11:line:", &["strings holds a resource"], &["has no value yet"]);
+}
+
+#[test]
+fn progen_2016_keeps_field_release_edges_below_initialization() {
+    let svg = run_with_local_backend("edition2024/progen_2016_04_nested_field_overwrite").timeline_panel_string();
+    // rustc keeps the first loan across the argument call. Its ends
+    // are the two condition successors and the overwrite; the loan
+    // issued by the replacement has its own end at that store.
+    assert!(rv_elements(&svg, "h.r@L10:dot:static_die").is_empty());
+    for row in [14, 15] {
+        check_review_tip(&svg, &format!("s@L{row}:dot:static_reacquire"),
+            &["The shared borrow of s ends"], &[]);
+    }
+    check_review_tip(&svg, "h.r@L16:dot:static_borrow",
+        &["immutably borrows a resource", "h.r's shared borrow of s ends"], &[]);
+}
+
+#[test]
+fn progen_2016_call_returns_the_moved_pattern_loan() {
+    let svg = run_with_local_backend("edition2024/progen_2016_05_pattern_reference_move").timeline_panel_string();
+    // On the Some edge MIR moves the &mut into an argument before
+    // entering take_gen. On the None edge the binding never exists.
+    assert!(rv_elements(&svg, "x2@L5:dot:mutable_die").is_empty());
+    check_review_tip(&svg, "take_gen>o@L5:arrow:mutable_die",
+        &["x2 is passed to take_gen", "ends when that call returns", "Ending the borrow doesn't move the resource"], &[]);
+    let svg = run_with_local_backend("edition2024/progen_2016_siblings").timeline_panel_string();
+    check_review_tip(&svg, "take_gen>choice@L5:arrow:mutable_die",
+        &["item is passed to take_gen", "ends when that call returns"], &[]);
+    check_review_tip(&svg, "choice@L7:dot:move", &["moved into drop, which drops it"], &[]);
+}
+
+#[test]
+fn progen_2016_review_moves_into_calls_with_nested_arguments() {
+    let svg = run_with_local_backend("edition2024/progen_2016_review_calls").timeline_panel_string();
+    // MIR moves x into the outer argument temporary before calling other().
+    // That same temporary is moved into take on other's return edge.
+    check_review_tip(&svg, "take>choice@L7:arrow:mutable_die",
+        &["x is passed to take", "ends when that call returns"], &[]);
+    assert!(rv_elements(&svg, "x>choice@L7:arrow:mutable_die").is_empty());
+}
+
+#[test]
+fn progen_2016_review_moves_into_calls_on_both_arms() {
+    let svg = run_with_local_backend("edition2024/progen_2016_review_calls").timeline_panel_string();
+    // Each call moves x into its own operand, so each return releases
+    // the loan after emptying x on that arm.
+    for row in [15, 17] {
+        check_review_tip(&svg, &format!("take>choice@L{row}:arrow:mutable_die"),
+            &["x is passed to take", "ends when that call returns"], &[]);
+        assert!(rv_elements(&svg, &format!("x>choice@L{row}:arrow:mutable_die")).is_empty());
+    }
+}
+
+#[test]
+fn progen_2016_review_names_the_reference_slot() {
+    let svg = run_with_local_backend("edition2024/progen_2016_review_calls").timeline_panel_string();
+    // The pattern's MIR borrow is of the reference-valued Some payload.
+    // The assignment through x replaces the shared reference there.
+    for id in ["take>o@L26:arrow:mutable_die", "o@L26:dot:mutable_reacquire"] {
+        check_review_tip(&svg, id, &["x's mutable borrow of the reference slot inside o[_] ends when that call returns"],
+            &["The borrow of o ends"]);
+    }
+}
+
+#[test]
+fn progen_2016_review_teaches_restored_access_to_choice() {
+    let svg = run_with_local_backend("edition2024/progen_2016_siblings").timeline_panel_string();
+    // Rustc accepts moving choice immediately after the Some arm;
+    // its sole mutable loan ends at the call's return.
+    check_review_tip(&svg, "choice@L5:dot:mutable_reacquire",
+        &["choice's resource is no longer mutably borrowed"], &[]);
+}
+
+#[test]
+fn progen_2016_review_keeps_named_shared_borrows_at_call_return() {
+    let svg = run_with_local_backend("edition2024/progen_2016_review_field").timeline_panel_string();
+    // Rustc keeps the separately issued loans in the origins of h.r and
+    // r at both len returns. The testing switches follow the calls.
+    for row in [22, 24] {
+        check_review_tip(&svg, &format!("s@L{row}:dot:static_lend+static_reacquire"),
+            &["len's shared borrow of s ends", "still immutably borrowed by h.r and r"], &[]);
+    }
+}
+
+#[test]
+fn progen_2016_review_drops_on_the_live_exit_of_an_arm() {
+    let svg = run_with_local_backend("edition2024/progen_2016_review_exits").timeline_panel_string();
+    // ElaborateDrops reaches p's destructor at each second break.
+    // The nested exits instead hand the String off to take.
+    for (moved, kept, brace) in [(8, 10, 11), (21, 23, 24)] {
+        check_review_tip(&svg, &format!("p@L{kept}:dot:owner_go_out_of_scope"),
+            &["p goes out of scope. Its resource is dropped."], &["only if"]);
+        for row in [moved, brace] {
+            assert!(rv_elements(&svg, &format!("p@L{row}:dot:owner_go_out_of_scope")).is_empty());
+        }
+    }
+}
+
+#[test]
+fn progen_2016_review_uses_the_holder_store_for_each_loan() {
+    let svg = run_with_local_backend("edition2024/progen_2016_review_holder_store").timeline_panel_string();
+    // Vec construction installs the reference to a. push installs a
+    // reference to s while leaving a's reference in the Vec.
+    check_review_tip(&svg, "refs@L4:line:full_privilege", &["borrows from a and s"], &[]);
+}

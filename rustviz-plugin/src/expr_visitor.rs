@@ -9886,7 +9886,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
 /// drops it. The enclosing visitor supplies the drawing leg, including
 /// a collapsed match arm. Its lexical boundary is only needed for
 /// synthetic columns and the explanations of non-returning control flow.
-pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize, leg: Option<rustc_span::Span>) -> Option<(usize, ExternalEvent)> {
+/// Exits already drawn in an arm still count while its events are buffered.
+pub(crate) fn scope_event(
+    &mut self, ro: ResourceAccessPoint, layout_end: usize, leg: Option<rustc_span::Span>,
+    arm_events: &[(usize, ExternalEvent)],
+) -> Option<(usize, ExternalEvent)> {
     let id = *self.unique_id;
     let mut line = layout_end;
     let mut exit_site = None;
@@ -9916,41 +9920,67 @@ pub(crate) fn scope_event(&mut self, ro: ResourceAccessPoint, layout_end: usize,
         let mut inline_exit = false;
         // An inline exit can represent the end of its enclosing column.
         let end = if candidates.is_empty() {
-            crate::facts::ScopeEnd::across(&ends).or_else(|| {
-                // A fork can already show some of this place's scope
-                // exits. Only the remaining MIR occurrences can end the
-                // enclosing column (e.g. a break after a conditional continue).
-                let mut drawn = BTreeSet::new();
-                let mut pending = vec![self.preprocessed_events.as_slice()];
+            let grouped = crate::facts::ScopeEnd::across(&ends);
+            let separate = grouped.is_none() || ends.first().is_some_and(|first|
+                ends.iter().any(|end| end.effect != first.effect || end.has_value != first.has_value));
+            if !separate {
+                grouped
+            } else {
+                // The enclosing column only represents exits that can
+                // reach it. Fact spans alone can coincide at a shared drop.
+                let mut shown = BTreeSet::new();
+                let mut departing_legs = BTreeSet::new();
+                let mut pending = vec![self.preprocessed_events.as_slice(), arm_events];
                 while let Some(events) = pending.pop() {
                     for (_, event) in events {
                         match event {
-                            ExternalEvent::Branch { branches, .. } =>
-                                pending.extend(branches.iter().map(|arm| arm.e_data.as_slice())),
+                            ExternalEvent::Branch { branches, .. } => {
+                                for arm in branches {
+                                    pending.push(&arm.e_data);
+                                    if arm.diverges && arm.imaginary.is_none() {
+                                        departing_legs.extend(arm.source.and_then(|source| source.body_span(self.tcx)));
+                                    }
+                                }
+                            }
                             ExternalEvent::GoOutOfScope { ro: place, exit_site: Some(site), .. }
-                                if place == &ro => { drawn.insert(*site); }
+                                if place == &ro && place.scope_local() == Some(local) => { shown.insert(*site); }
+                            ExternalEvent::OwnerDropUnlessReturned { ro: place, id, .. }
+                                if place == &ro && place.scope_local() == Some(local) => {
+                                // The return's value expression may take
+                                // this slot on one leg and drop it on another.
+                                shown.extend(self.event_spans.get(id).map(|span| span.source_callsite()));
+                            }
                             _ => {}
                         }
                     }
                 }
                 let remaining: Vec<_> = ends.iter().copied().filter(|end|
-                    end.site.is_none_or(|site| !drawn.contains(&site))).collect();
-                let end = crate::facts::ScopeEnd::at_inline_exit(&remaining);
-                inline_exit = end.is_some();
-                end
-            }).or_else(|| {
-                // All returns diverge before the closing brace. A Copy
-                // column can still label its binding's scope without
-                // claiming that an instruction executes at the brace.
-                let mut summary = (*ends.first()?).clone();
-                if !ends.iter().all(|e| e.effect == crate::facts::ScopeDrop::Storage) { return None; }
-                summary.span = *facts.scope_ends.boundaries.get(&local)?;
-                summary.boundary = self.tcx.sess.source_map().lookup_char_pos(summary.span.source_callsite().hi()).line;
-                summary.site = None;
-                summary.normal_occurrence = None;
-                summary.effect = crate::facts::ScopeDrop::ExitStorage;
-                Some(summary)
-            })
+                    end.site.is_none_or(|site| !shown.contains(&site)
+                        && !(end.moved && !end.has_value && end.legs.iter().any(|leg| departing_legs.contains(leg))))).collect();
+                let continuation = (remaining.len() != ends.len())
+                    .then(|| crate::facts::ScopeEnd::at_inline_exit(&remaining)).flatten()
+                    .filter(|end| grouped.is_none() || {
+                        // A residual already has its own conditional drop
+                        // mark. A checked-only brace can carry a scope note.
+                        !facts.residual_drops.iter().any(|drop|
+                            drop.local == local && Some(drop.site.source_callsite()) == end.site)
+                            && (!end.effect.runs() || !facts.scope_ends.unreached_boundaries.contains(&local))
+                    });
+                inline_exit = continuation.is_some();
+                continuation.or(grouped).or_else(|| {
+                    // All returns diverge before the closing brace. A Copy
+                    // column can still label its binding's scope without
+                    // claiming that an instruction executes at the brace.
+                    let mut summary = (*ends.first()?).clone();
+                    if !ends.iter().all(|e| e.effect == crate::facts::ScopeDrop::Storage) { return None; }
+                    summary.span = *facts.scope_ends.boundaries.get(&local)?;
+                    summary.boundary = self.tcx.sess.source_map().lookup_char_pos(summary.span.source_callsite().hi()).line;
+                    summary.site = None;
+                    summary.normal_occurrence = None;
+                    summary.effect = crate::facts::ScopeDrop::ExitStorage;
+                    Some(summary)
+                })
+            }
         } else {
             crate::facts::ScopeEnd::across(candidates)
         };
@@ -10036,7 +10066,7 @@ fn extended_temp_terminal(&self, temp: &crate::facts::TempInfo, leg: Option<rust
 }
 
 fn add_scope_end(&mut self, ro: ResourceAccessPoint, layout_end: usize) {
-    if let Some((row, event)) = self.scope_event(ro, layout_end, None) {
+    if let Some((row, event)) = self.scope_event(ro, layout_end, None, &[]) {
         self.add_external_event(row, event);
     }
 }
@@ -14510,6 +14540,7 @@ pub fn print_out_of_scope(&mut self){
     // both arms of a nested test. Otherwise it adds another at the join.
     self.place_let_else_ends();
     self.place_exit_ends(&empty_payloads);
+    self.place_pattern_call_returns();
     self.place_condition_holder_stops();
     self.attribute_projected_pattern_ends();
     self.describe_reference_payload_ends();
