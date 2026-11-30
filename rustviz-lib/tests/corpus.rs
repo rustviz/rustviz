@@ -33746,16 +33746,23 @@ fn an_if_let_arm_that_moves_out_on_the_split_row_starts_there() {
     assert!(lines.iter().any(|&(x1, y1, x2, y2)| near(x1, split.0) && near(y1, split.1) && near(x2, moved.0) && near(y2, moved.1)
         || near(x2, split.0) && near(y2, split.1) && near(x1, moved.0) && near(y1, moved.1)),
         "no diagonal from the split dot {:?} to the arm's dot {:?}", split, moved);
-    // Nothing else is drawn on the arm's column from the split: the arm
-    // has no event after the move, so its column has no vertical segment
-    // at all, in particular none of zero height or running back up.
-    let stubs: Vec<_> = lines.iter()
-        .filter(|&&(x1, y1, x2, _)| near(x1, moved.0) && near(x2, moved.0) && y1 >= row - 15.0 && y1 <= row + 30.0)
-        .collect();
-    assert!(stubs.is_empty(), "a column segment is drawn from the split on msg's `if` arm: {:?}", stubs);
-    // And nothing runs backwards or has no height on the whole column.
-    for &(x1, y1, x2, y2) in &lines {
-        if near(x1, moved.0) && near(x2, moved.0) && (x1 - x2).abs() < 1.0 {
+    // The move takes Pair's String field. Its Copy field remains in
+    // msg, and rustc forbids use of msg as a whole after the move.
+    let strokes = rv_elements(&timeline, "msg@");
+    let departing: Vec<_> = strokes.iter().filter(|(id, _, (left, right), (top, bottom))|
+        id.contains(":branch_line:") && *left <= moved.0 && moved.0 <= *right
+            && near(*top, moved.1) && *bottom > moved.1).collect();
+    assert!(!departing.is_empty(), "no stroke for the partially moved value");
+    for (_, tip, ..) in departing {
+        assert_review_title(tip, &["Part of msg was moved out", "can't be used as a whole"],
+            &["msg is the owner of the resource"]);
+    }
+    // Check the centreline. The two sides of a hollow line can need a
+    // short bevel where the diagonal meets the vertical stroke.
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    for ((x1, y1), (x2, y2), _) in geometry.branch_segments("msg") {
+        if near(x1, moved.0) && near(x2, moved.0) {
             assert!(y2 > y1, "a zero-height or backwards segment on the arm's column: ({}, {}) -> ({}, {})", x1, y1, x2, y2);
         }
     }
@@ -34473,8 +34480,14 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
     let join = (f64::from(x), f64::from(y));
     assert!(geometry.branch_segments("v")
         .any(|(_, end, _)| common::geometry::near(end, join)), "the success arm reaches its join");
+    let moves: Vec<_> = drawn_clauses(&svg, "v", "25").into_iter()
+        .filter(|(_, _, tip)| tip.contains("v's resource is moved into drop"))
+        .collect();
+    let [(x, y, _)] = moves.as_slice() else { panic!("expected one move into drop: {moves:?}") };
+    let moved = (f64::from(*x), f64::from(*y));
     assert!(geometry.main_segments("v", "full_privilege")
-        .any(|(start, _)| common::geometry::near(start, join)), "the value leaves the join");
+        .any(|(start, end)| common::geometry::near(start, join) && common::geometry::near(end, moved)),
+        "the value leaves the join and reaches drop(v)");
 
     let svg = run_with_local_backend("known_bugs/1643_join_before_return").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -34482,8 +34495,13 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
     // A borrow of x on the success edge still fails with E0382. The
     // failure edge returns and drops x if it still owns its resource.
     let dots = drawn_clauses(&svg, "x", "22");
-    let (x, y, _) = dots.iter().find(|(_, _, tip)| tip.contains("x isn't moved in any of the branches above"))
+    let (x, y, _) = dots.iter().find(|(_, _, tip)| tip.contains("paths that reach this join moves x"))
         .expect("the maybe-moved owner's join is on the let-else row");
+    let title = dots.iter().filter(|(cx, cy, _)| cx == x && cy == y)
+        .map(|(_, _, tip)| tip.as_str()).collect::<Vec<_>>().join(" ");
+    assert_review_title(&title, &["x may have no value here, as before the branches",
+        "none of the branches that get here assigns it", "None of the paths that reach this join moves x"],
+        &["x is the owner of the resource"]);
     let join = (f64::from(*x), f64::from(*y));
     assert!(geometry.branch_segments("x")
         .any(|(_, end, _)| common::geometry::near(end, join)), "the success arm reaches its join");
@@ -45161,6 +45179,20 @@ fn mir_review_one_store_can_have_two_lenders() {
     assert_drawn_sequence(case, "h.r", "9", &["h.r immutably borrows a resource", "The borrow checker treats a or b as possible lenders to h.r"]);
     let svg = run_with_local_backend(case).timeline_panel_string();
     assert!(drawn_clauses(&svg, "h.r", "11").iter().any(|(_,_,s)|s.contains("The borrow checker treats b or c as possible lenders to h.r")));
+    // The call returns before the second store into h.r. Both
+    // generations have shared access, but the store changes the loans
+    // keeping that access live and belongs at the seam between them.
+    let (x, y, _) = drawn_clauses(&svg, "h.r", "9").into_iter()
+        .find(|(_, _, tip)| tip.contains("a or b as possible lenders to h.r"))
+        .expect("the call result's store");
+    let at = (f64::from(x), f64::from(y));
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let strokes = || geometry.main_segments("h.r", "partial_privilege");
+    assert!(strokes().any(|(_, end)| common::geometry::near(end, at)), "the earlier reference reaches the store");
+    assert!(strokes().any(|(start, _)| common::geometry::near(start, at)), "the replacement starts at its store");
+    assert!(!strokes().any(|(start, end)| start.0 == at.0 && start.1 < at.1 && end.1 > at.1),
+        "one generation's stroke crosses the replacement");
 }
 
 
@@ -45413,10 +45445,21 @@ fn condition_loan_ends_before_either_push_1741() {
     let name = "rv3_issues/1741_cond_last_use_then_repoint_all_paths";
     assert_end_before_repoint_arms(name, "s", "if r.is_empty() {", "s.push('y');");
     let svg = render_cell(name).unwrap().timeline_panel_string();
-    for rows in ["4-5", "5-6"] {
-        let id = format!("s@L{rows}:branch_line:full_privilege");
-        let title = tooltip_of_id(&svg, &format!("{id}\"")).unwrap_or_else(|| panic!("missing {id}"));
-        assert!(title.contains("is the owner of the resource"), "{id}: {title}");
+    let strokes = rv_elements(&svg, "s@");
+    for (row, incoming) in [("4", false), ("6", true)] {
+        // Both pushes occur after the condition's loan ends. Follow
+        // the ownership stroke adjoining each call, even if padding
+        // or the closing brace split it into several SVG segments.
+        let (x, y, _) = drawn_clauses(&svg, "s", row).into_iter()
+            .find(|(_, _, tip)| tip.contains("s is passed to push"))
+            .unwrap_or_else(|| panic!("missing push on line {row}"));
+        let (x, y) = (f64::from(x), f64::from(y));
+        let (_, title, ..) = strokes.iter().find(|(id, _, (left, right), (top, bottom))|
+            id.contains(":branch_line:full_privilege") && *left <= x && x <= *right
+                && if incoming { *top < y && (*bottom - y).abs() < 0.5 }
+                   else { *bottom > y && (*top - y).abs() < 0.5 })
+            .unwrap_or_else(|| panic!("missing ownership stroke at push on line {row}"));
+        assert_review_title(title, &["s is the owner of the resource"], &["read-only", "r holds a shared borrow"]);
     }
 }
 
@@ -48633,9 +48676,14 @@ fn adjacent_forks_return_on_each_reading_leg_1884() {
         assert_eq!(read.3.0, returns[0].3.0);
         assert!(arrows[0].1.contains("This borrow no longer restricts access to what s points to"));
     }
-    let join = rv_elements(&svg, "r@L32:dot:branch_join");
-    assert!(join[0].1.contains("r isn't moved in any of the branches above"));
-    assert!(join[0].1.contains("r's borrow ended in each branch above"));
+    // Both returns end r's live strokes. The join explanation can
+    // share r's next mark, where its slot goes out of scope.
+    let join: Vec<_> = ["32", "33", "34", "35"].into_iter()
+        .flat_map(|row| rv_elements(&svg, &format!("r@L{row}:dot:branch_join"))).collect();
+    let [(_, tip, _, _)] = join.as_slice() else { panic!("expected one join explanation: {join:?}") };
+    assert_review_title(tip, &["r isn't moved in any of the branches above",
+        "r's borrow ended in each branch above", "It still holds its shared reference"],
+        &["r is assigned a new reference"]);
     for row in [33, 34] {
         assert!(rv_elements(&svg, &format!("r>s@L{row}:arrow:static_die")).is_empty());
     }
@@ -50952,23 +51000,31 @@ fn p4_shared_owner_vec_get_is_restricted_only_on_the_some_leg() {
     let svg = run_with_local_backend("book/c8_03_vec_get_match").timeline_panel_string();
     // A shared read before using third compiles. v.push before using it
     // fails with E0502 in Some, and the same write compiles in None.
-    for id in ["v@L4:branch_line:partial_privilege", "v@L5-6:branch_line:partial_privilege"] {
-        let title = rv_elements(&svg, id).into_iter().find(|(actual, ..)| actual == id).unwrap().1;
-        assert_review_title(&title, &[
-            "The borrow checker treats v's resource as shared here, so v is read-only while the borrow is live",
-            "v stays borrowed while third is in use",
-        ], &[]);
-    }
+    let split = rv_elements(&svg, "v@L4:dot:branch");
+    let [(_, _, _, (split_y, _))] = split.as_slice() else { panic!("{split:?}") };
+    let (_, release_y, _) = drawn_clauses(&svg, "v", "5").into_iter()
+        .find(|(_, _, tip)| tip == "v's resource is no longer immutably borrowed")
+        .expect("the shared borrow ends after the Some payload's use");
+    let strokes = rv_elements(&svg, "v@");
+    let shared = strokes.into_iter().filter_map(|(id, title, (left, right), span)| {
+        (id.contains(":branch_line:partial_privilege") && !id.contains('/')
+            && right > left && title.contains("The borrow checker treats v's resource as shared here, so v is read-only while the borrow is live")
+            && title.contains("v stays borrowed while third is in use")).then_some(span)
+    }).collect();
+    assert!(strokes_cover(shared, (*split_y, f64::from(release_y))),
+        "the Some branch stays shared from the split to the release");
     let doc = roxmltree::Document::parse(&svg).unwrap();
-    let none = doc.descendants().find(|node| node.attribute("data-rv-id") == Some("v@L6:branch_line:full_privilege"))
-        .unwrap().ancestors().find(|node| node.attribute("data-arm-rows").is_some()).unwrap();
+    let connector = doc.descendants().find(|node| node.attribute("data-rv-var") == Some("v")
+        && node.attribute("data-rv-kind") == Some("branch_line")
+        && node.attribute("data-tooltip-text").is_some_and(|title|
+            title.contains("to where the branches join.") && title.contains(">None</span>")
+                && title.contains("is the owner of the resource")))
+        .expect("the None branch reaches the join with unrestricted ownership");
+    let none = connector.ancestors().find(|node| node.attribute("data-arm-rows").is_some()).unwrap();
     for node in none.descendants().filter(|node| node.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@"))) {
         let title = node.attribute("data-tooltip-text").unwrap_or_default();
         assert_review_title(title, &[], &["stays borrowed", "is being shared", "as shared here"]);
     }
-    let title = rv_elements(&svg, "v@L6:branch_line:full_privilege").into_iter()
-        .find(|(id, ..)| id == "v@L6:branch_line:full_privilege").unwrap().1;
-    assert_eq!(title, "v is the owner of the resource");
 }
 
 #[test]
@@ -51764,9 +51820,12 @@ fn issue_1966_shared_row_arm_meets_its_terminal_move() {
     }), "ownership must reach the move on the else arm");
     assert!(!drawing.branch_segments("s").any(|(start, _, _)| common::geometry::near(start, at)),
         "the else arm must end at its move");
-    let strokes = rv_elements(&svg, "s@L10-11:branch_line:full_privilege");
-    let (_, title, ..) = strokes.iter().find(|(_, _, (left, right), (_, bottom))|
-        *left <= *x && *x <= *right && (*bottom - y).abs() <= 2.0).expect("ownership into the move");
+    // The previous code rows belong to the if arm. The else approach
+    // can be dashed there, and can span more than one source row.
+    let strokes = rv_elements(&svg, "s@");
+    let (_, title, ..) = strokes.iter().find(|(id, _, (left, right), (top, bottom))|
+        id.contains(":branch_line:") && *left <= *x && *x <= *right
+            && *top < *y && (*bottom - y).abs() <= 2.0).expect("ownership into the move");
     assert_review_title(title, &["s is the owner of the resource"], &["has no value yet"]);
 }
 
@@ -52057,12 +52116,20 @@ fn issue_1966_pattern_payload_move_changes_its_arm_state_at_the_mark() {
     let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
     // The success edge moves the String into n before the arm's first
     // statement. Rustc rejects using the whole Option there (E0382).
-    let segments = rv_elements(&svg, "name@L9-10:branch_line");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
     let moves = rv_elements(&svg, "name@L9:dot:move");
     let [(_, _, (x, _), (y, _))] = moves.as_slice() else { panic!("{moves:?}") };
-    let segments: Vec<_> = segments.iter().filter(|(_, _, (left, right), (top, _))|
-        *left <= *x && *x <= *right && common::geometry::near((*x, *top), (*x, *y))).collect();
-    assert!(!segments.is_empty(), "no segment leaves the payload move");
+    let geometry = common::geometry::parse(&doc);
+    assert!(geometry.branch_segments("name").any(|(start, end, _)|
+        common::geometry::near(start, (*x, *y)) && start.1 < end.1),
+        "no segment leaves the payload move");
+    // The pattern is on the decision row. Its outgoing stroke can be
+    // split before reaching the first statement in the arm.
+    let segments = rv_elements(&svg, "name@");
+    let segments: Vec<_> = segments.iter().filter(|(id, _, (left, right), (top, bottom))|
+        id.contains(":branch_line:") && *left <= *x && *x <= *right && *bottom > *y
+            && common::geometry::near((*x, *top), (*x, *y))).collect();
+    assert!(!segments.is_empty(), "no tooltip on the stroke leaving the payload move");
     for (_, tip, ..) in segments {
         assert_review_title(tip, &["Part of name was moved out", "can't be used as a whole"],
             &["name is the owner of the resource"]);

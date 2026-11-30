@@ -1793,7 +1793,12 @@ fn render_branch_dots(
         } else if join.is_some_and(|j| j.cell.init == Init::Maybe && j.cell.cause == Some("moved")
             && !j.change.moved && !j.change.wrote)
         {
-            Some(hover_messages::event_dot_branch_merge_maybe_init_unchanged(rap.name(), is_branch_temp_col(rap)))
+            let mut title = hover_messages::event_dot_branch_merge_maybe_init_unchanged(rap.name(), is_branch_temp_col(rap));
+            if !is_branch_temp_col(rap) {
+                let name = styled_name_html(rap.name());
+                title.push_str(&format!("&lt;br&gt;None of the paths that reach this join moves {name}."));
+            }
+            Some(title)
         } else if mixed_moved {
             // Mixed: at least one branch moved, at least
             // one didn't (counting the implicit untouched

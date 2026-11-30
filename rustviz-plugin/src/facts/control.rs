@@ -490,9 +490,31 @@ pub(super) fn conditional_joins<'hir>(
     for id in by_let {
         let Node::LetStmt(stmt) = tcx.hir_node(id) else { continue; };
         let mut locals = BTreeSet::new();
+        let mut binds = false;
         stmt.pat.each_binding_or_first(&mut |_, decl, _, _| {
+            binds = true;
             locals.extend(bindings.declarations.get(&decl).copied());
         });
+        if !binds {
+            // With no pattern stores, rustc can send the successful
+            // candidate straight into the continuation. Read its
+            // real successor before the next statement has any effect.
+            let mut continuations = switches.iter().filter_map(|exit| {
+                if exit.branch != Some(id) || exit.arm != Some(1) { return None; }
+                let block = exit.edge.successor;
+                let TerminatorKind::FalseEdge { real_target, .. } = body[block].terminator().kind else {
+                    return None;
+                };
+                let arm = candidate(tcx, body, body.terminator_loc(block))?;
+                (arm == (SourceArm { branch: id, index: 1 }) && checked.contains(&real_target)
+                    && body.basic_blocks.predecessors()[real_target].as_slice() == [block])
+                    .then_some(real_target.start_location())
+            });
+            if let Some(at) = continuations.next().filter(|_| continuations.next().is_none()) {
+                joins.push((id, at));
+            }
+            continue;
+        }
         if locals.is_empty() { continue; }
         let mut writes = BTreeMap::new();
         for (block, data) in body.basic_blocks.iter_enumerated().filter(|(bb, _)| checked.contains(bb)) {

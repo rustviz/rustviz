@@ -716,7 +716,7 @@ impl StateTable {
     /// for the row are aggregated separately over its selected leg.
     pub(crate) fn transitions(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
-        marked: impl Fn(SegmentPoint) -> bool,
+        marked: impl Fn(SegmentPoint) -> bool, receipt: impl Fn(SegmentPoint) -> bool,
     ) -> Vec<RowTransition<'_>> {
         let Some(body) = self.bodies.get(&function.body) else { return Vec::new() };
         let at = |point| self.row_plan_cell(function, column, point);
@@ -734,7 +734,24 @@ impl StateTable {
                 SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => SegmentPoint::Before(at),
             };
             let (input, output) = (at(before), at(point));
-            let changed = input.map(|sample| DrawKey::of(sample.cell)) != output.map(|sample| DrawKey::of(sample.cell));
+            // Installing a new reference can keep the same permissions
+            // while changing which compiler loans the slot carries.
+            // Split an ongoing stroke when the new generation also
+            // reaches this leg's row exit. A receipt and its immediate
+            // release can instead share a boundary.
+            let replaces_reference = receipt(point)
+                && input.zip(output).zip(cells.cell_for_drawing(column, leg, true))
+                    .is_some_and(|((before, after), exit)| match (before.cell, after.cell, exit.cell) {
+                        (Ok(before), Ok(after), Ok(exit)) => before.reference_live() == Some(true)
+                            && after.reference_live() == Some(true) && before.holds != after.holds
+                            && after.holds == exit.holds,
+                        (Err(before), Err(after), Err(exit)) => before.reference_type.is_some()
+                            && !before.holds.is_empty() && !after.holds.is_empty() && before.holds != after.holds
+                            && after.holds == exit.holds,
+                        _ => false,
+                    });
+            let changed = replaces_reference
+                || input.map(|sample| DrawKey::of(sample.cell)) != output.map(|sample| DrawKey::of(sample.cell));
             // A reborrow's displayed lend can leave the caller's access
             // unchanged. Keep the mark so its approach and continuation
             // meet on that boundary even when the fact cell has one state.
