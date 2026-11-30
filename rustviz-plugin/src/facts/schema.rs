@@ -1886,6 +1886,10 @@ pub struct Ev {
     /// Named holders whose reaching value at this release proves this loan.
     #[serde(skip)]
     pub(crate) wording_end_places: Vec<EndPlace>,
+    /// Visible reference slots from which an ending call operand was
+    /// traced. They can carry this loan through a derived reference.
+    #[serde(skip)]
+    pub(crate) operand_end_places: Vec<EndPlace>,
     /// Reference slots on this edge with no live loan in their origins
     /// on the successor, including loans other than the one ending.
     #[serde(skip)]
@@ -1954,7 +1958,7 @@ mod tests {
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
             location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
-            end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
+            end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },
         };

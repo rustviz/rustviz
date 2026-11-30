@@ -470,3 +470,38 @@ pub(crate) fn occurrence_precedes(body: &Body<'_>, occurrence: Occurrence, targe
         && (super::real_successor_blocks(body, occurrence.at.block).iter().all(|&bb| bb == next.block)
             || super::rows::real_predecessors(body, next.block).iter().all(|&bb| bb == occurrence.at.block))
 }
+
+/// A reference store can receive a call's result through staging copies or
+/// a reborrow. Follow the actual operand back to the normal call destination.
+pub(crate) fn receives_call_result(body: &Body<'_>, at: Location, end: Occurrence) -> bool {
+    let call = end.at;
+    if call != body.terminator_loc(call.block) { return false; }
+    let TerminatorKind::Call { destination, target: Some(target), .. } = body[call.block].terminator().kind
+        else { return false };
+    if end.successor != Some(target.start_location()) || at.block != target
+        || !destination.as_local().is_some_and(|local| body.local_decls[local].ty.is_ref())
+    {
+        return false;
+    }
+    let source = |value: &Rvalue<'_>| match value {
+        Rvalue::Use(operand) => operand.place().and_then(|place| place.as_local()),
+        Rvalue::Ref(_, _, place) if place.projection.as_slice() == [ProjectionElem::Deref] => Some(place.local),
+        _ => None,
+    };
+    let statements = &body[at.block].statements;
+    let Some(StatementKind::Assign(write)) = statements.get(at.statement_index).map(|stmt| &stmt.kind)
+        else { return false };
+    let Some(mut input) = source(&write.1) else { return false };
+    for stmt in statements[..at.statement_index].iter().rev() {
+        match &stmt.kind {
+            StatementKind::Assign(stage) if stage.0.local == input => {
+                if stage.0.as_local().is_none() { return false; }
+                let Some(previous) = source(&stage.1) else { return false };
+                input = previous;
+            }
+            StatementKind::StorageLive(local) | StatementKind::StorageDead(local) if *local == input => return false,
+            _ => {}
+        }
+    }
+    destination.as_local() == Some(input)
+}

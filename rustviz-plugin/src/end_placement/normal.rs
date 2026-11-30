@@ -375,6 +375,17 @@ impl ExprVisitor<'_, '_> {
       let covers_releases = || events()
         .filter(|e| e.drop_route == crate::facts::DropRoute::Normal && matches!(e.fact, Fact::BorrowEnd { loan: l, .. } if l == loan))
         .all(|e| sites.values().any(|end| end.occurrence == e.occurrence));
+      // A reference to a scrutinee can be the parent of a payload
+      // reborrow. The parent is released after that child on the
+      // matching leg and at entry on the bypass, e.g.
+      // `let r = &x; match r { Some(s) => read(s), None => () }`.
+      let pattern_fork = self.release_owners.get(loan) == super::Owner::Pattern
+        && holder.ref_local().is_some() && sites.len() > 1 && covers_releases()
+        && sites.iter().all(|((site, hold), edge)| !hold && !site.path.is_empty()
+          && (facts.entered(edge.occurrence.at, edge.occurrence.successor).is_some()
+            || facts.loans.iter().filter(|child| child.made_through.contains(&loan)).any(|child|
+              self.reference_effects.ends(child.loan).any(|end|
+                end.release && end.fact.occurrence == edge.occurrence))));
       // Each reference copied before a decision can stop on the bypass
       // successor while a sibling slot takes the same loan to its call.
       // The copy and the selected end both have to agree on the slot.
@@ -409,7 +420,7 @@ impl ExprVisitor<'_, '_> {
           forced && events().any(|event| event.place_local == issued && matches!(event.fact, Fact::Move { .. })
             && next.dominates(event.location, dom))
         }) && covers_releases();
-      if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork && !before_move && !copied_fork {
+      if !cases_complete && sibling_calls.is_none() && !all_read && !write_fork && !caller_fork && !field_fork && !before_move && !copied_fork && !pattern_fork {
         continue;
       }
       if let Some(sibling_calls) = sibling_calls {
@@ -551,7 +562,7 @@ impl ExprVisitor<'_, '_> {
           }
         }
         self.row_layout.record_arm_point(e.get_id(), edge);
-        if copied_fork {
+        if copied_fork || pattern_fork {
           if let Some(boundary) = self.reference_effects.ends(loan).find(|end| std::ptr::eq(end.fact, edge)) {
             split_boundaries.insert(e.get_id(), vec![boundary]);
           }

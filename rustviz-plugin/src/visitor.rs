@@ -6327,7 +6327,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // Drawn now, before the conditional's fork on this row, as a
       // holder's old loan is (`reassign_holder`): a branch's new borrow of
       // an old lender is a loan of its own.
-      self.draw_struct_field_borrow_ends(lhs_expr, ends, true);
+      self.draw_struct_field_borrow_ends(self.assignment_write(lhs_expr, expr.span), ends, true);
       Vec::new()
     };
     for b in bodies {
@@ -7583,7 +7583,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       if let Some(write) = write {
         self.note_assignment_arrivals(n_events, &lhs_rty, write);
       }
-      self.draw_struct_field_borrow_ends(lhs_expr, struct_field_ends, false);
+      self.draw_struct_field_borrow_ends(write, struct_field_ends, false);
       // `v[1] = v[2]`: match_rhs has nothing to say about some
       // RHS shapes (an index read, a field of a call, …), but the
       // element is still overwritten.

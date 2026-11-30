@@ -842,6 +842,12 @@ impl<'tcx> Order<'_, 'tcx> {
         if matches!(a,E::GoOutOfScope{ro,..} if end(b) && endpoints(b).0.extract_rap()==Some(ro)) {
             return false;
         }
+        if end(a) && self.release_before_install(a, b) {
+            return true;
+        }
+        if end(b) && self.release_before_install(b, a) {
+            return false;
+        }
         let x = self.on_column(a, b, x, row);
         let y = self.on_column(b, a, y, row);
         let (Some(x), Some(y)) = (x, y) else {
@@ -2416,7 +2422,7 @@ impl<'tcx> Order<'_, 'tcx> {
                 for (j, &other) in indices.iter().enumerate().filter(|(j, _)| *j != i) {
                     let b = &events[other].1;
                     let ids = (a.get_id(), b.get_id());
-                    if self.replaces_ended_reference(a, b, row) {
+                    if self.replaces_ended_reference(a, b, row) || end(a) && self.release_before_install(a, b) {
                         layout.projected.insert(ids);
                     }
                     if let Some(owner) = self.destructor_before_release(a, b, points[i], points[j]) {
@@ -3134,6 +3140,7 @@ mod tests {
                 holder_proofs: Vec::new(),
                 exact_end_places: Vec::new(),
                 wording_end_places: Vec::new(),
+                operand_end_places: Vec::new(),
                 stopped_references: BTreeSet::new(),
                 lender_writable: false,
                 continuing_places: Vec::new(),

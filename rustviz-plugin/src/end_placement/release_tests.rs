@@ -134,11 +134,16 @@ fn alternative_definitions_share_one_holder_mark() {
     let (_, holder, _) = holders.next().expect("expected one holder mark");
     assert!(holders.next().is_none());
     let title = &visitor.row_layout.holder_handoff_titles[&holder.get_id()];
-    assert!(!title.contains("borrow of") && !title.contains("If "), "{title}");
+    assert!(!title.contains("borrow of"), "{title}");
     for lender in ["x", "y"] {
-      assert!(ends.iter().any(|(_, e, _)| matches!(
-        e, ExternalEvent::MutableDie { from: ResourceTy::Anonymous, to, .. } if to.name() == lender
-      )));
+      let (_, arrow, _) = ends.iter().find(|(_, e, _)| matches!(
+        e, ExternalEvent::MutableDie { to, .. } if to.name() == lender
+      )).expect("one lender release for each argument history");
+      let (from, _) = endpoints(arrow);
+      assert_eq!(from.name(), "r");
+      let title = &visitor.row_layout.fork_arrow_titles[&arrow.get_id()];
+      let place = styled_name_html(lender);
+      assert!(title.contains(&conditional_loan_end("r", &place, "mutable")), "{title}");
     }
   });
 }

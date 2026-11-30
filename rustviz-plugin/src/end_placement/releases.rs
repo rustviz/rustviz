@@ -3,7 +3,7 @@ use super::{branch_at, events_at, insert, Boundary, Events, Path, ReleaseClass, 
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::{BodyFacts, DropRoute, EndPlace, Fact, LoanInfo, Occurrence, SegmentPoint, SwitchEdge, TransientPlace};
 use crate::svg_generator::data::{ExternalEvent, ResourceAccessPoint, ResourceTy};
-use crate::svg_generator::hover_messages::{loan_kind_word, styled_name_html};
+use crate::svg_generator::hover_messages::{conditional_loan_end, loan_kind_word, styled_name_html};
 use rustc_middle::mir::{Local, Operand, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,24 +11,34 @@ use std::collections::{BTreeMap, BTreeSet};
 enum ReleaseRule {
   /// The switch's selected successor owns its entry release.
   /// `if b { read(r); } else { x.clear(); }`
+  /// A folded `if true { r = &y; }` has one executable successor.
+  /// Its entry sample is on the enclosing drawn leg.
   ArmEntry,
   /// An effect within an arm keeps the row of the MIR occurrence.
   /// `if b { read(r); r = &y; read(r); }`
+  /// A call immediately followed by cleanup of its holder stays on the
+  /// call row, where the release precedes the holder's scope stop.
   InArm,
   /// An arm-issued loan is placed only on its compiler-proven ending edges.
   /// `if b { let r = &mut x; write(r); }`
   ArmLoan,
   /// A transferred loan ends through its proven reaching holder.
   /// `if b { let q = r; drop(q); }` with `r: &mut String`.
+  /// In `let q = r.as_str(); r = &y; read(q);` the final argument is
+  /// traced to `q` even though the original loan was issued into `r`.
   Handoff,
   /// Reaching definitions share one mark on the holder's slot and edge.
   /// `let r = if b { &x } else { &y }; if c { read(r); }`
+  /// A common call return can end both restrictions. Each arrow from
+  /// `r` explains which borrow ends if that definition supplied the value.
   Alternatives,
   /// A borrow of a referent releases the affected reference column.
   /// `let q = &mut *m; if b { write(q); } use_ref(m);`
   Reborrow,
   /// A holder stops while other holders keep the same loan active.
   /// `let r = &x; let copy = r; read(r); read(copy);`
+  /// For `r = r`, copying via a MIR temporary and writing the same
+  /// value back does not stop the holder.
   HoldEnd,
 }
 
@@ -50,6 +60,12 @@ fn occurrence_point(occurrence: Occurrence) -> SegmentPoint {
     |to| SegmentPoint::Edge { from: occurrence.at, to })
 }
 
+fn normal_call_return(body: &rustc_middle::mir::Body<'_>, occurrence: Occurrence) -> bool {
+  occurrence.at == body.terminator_loc(occurrence.at.block)
+    && matches!(body[occurrence.at.block].terminator().kind, TerminatorKind::Call { target: Some(to), .. }
+      if occurrence.successor == Some(to.start_location()))
+}
+
 fn drawn_leg(events: &Events, arms: &[crate::facts::SourceArm]) -> Option<Path> {
   let Some((arm, rest)) = arms.split_first() else { return Some(Vec::new()) };
   for (_, event) in events {
@@ -64,12 +80,16 @@ fn drawn_leg(events: &Events, arms: &[crate::facts::SourceArm]) -> Option<Path> 
   None
 }
 
-fn folded_into_call(facts: &BodyFacts, end: Boundary<'_>, releases: &[Boundary<'_>]) -> bool {
+fn folded_into_call(body: &rustc_middle::mir::Body<'_>, facts: &BodyFacts, end: Boundary<'_>, releases: &[Boundary<'_>]) -> bool {
   !end.release && facts.inline_holder_ends.iter().any(|(_, fact)| std::ptr::eq(fact, end.fact))
     && !end.fact.end_places.is_empty()
     && releases.iter().any(|release| release.release
-      && end.fact.occurrence.successor == Some(release.fact.occurrence.at)
-      && end.fact.end_places.iter().all(|slot| release.fact.end_places.contains(slot)))
+      && end.row == release.row && normal_call_return(body, release.fact.occurrence)
+      && end.fact.end_places.iter().all(|slot| release.fact.end_places.contains(slot)
+        && (end.fact.occurrence.successor == Some(release.fact.occurrence.at)
+          || release.fact.holder_proofs.iter().any(|proof|
+            proof.slot == *slot && proof.input == end.fact.occurrence.at
+              && !proof.retains && end.fact.holder_proofs.contains(proof)))))
 }
 
 type HolderKey = (TransientPlace, Occurrence);
@@ -81,6 +101,7 @@ enum HolderEvidence {
   Reaching,
   Ending,
   Wording,
+  Operand,
   Installed,
 }
 
@@ -88,27 +109,50 @@ impl<'a> ExprVisitor<'a, '_> {
   /// A destructor can release an old field's loan on either an explicit
   /// drop or the replacement drop. The old slot is gone at both edges.
   pub(crate) fn projected_drop_uses_releases(
-    &self, lhs: rustc_span::Span, holder: &ResourceTy, lender: &ResourceTy,
+    &self, drop: rustc_middle::mir::Location, holder: &ResourceTy, lender: &ResourceTy,
   ) -> bool {
     let Some(facts) = self.body_facts else { return false };
     let ResourceTy::Value(field) = holder else { return false };
-    let Some(slot) = super::reference_slot(facts, field).filter(|slot| !slot.projection.is_empty())
-      else { return false };
-    let Some(effects) = self.effects.get(&lhs.with_parent(None)) else { return false };
-    let mut drops = effects.iter().filter_map(|&(_, ev)| {
-      let Fact::Drop { at_reassign: true, .. } = ev.fact else { return None };
-      if ev.place_local != Some(slot.local) { return None; }
-      Some((ev, facts.reassign_drop_loans.get(&ev.location)?))
-    });
-    let Some((drop, loans)) = drops.next()
-      .filter(|(drop, _)| drops.all(|(other, _)| drop.occurrence == other.occurrence))
-      else { return false };
-    loans.iter().any(|&id| {
-      self.release_owners.get(id) == super::Owner::Releases(ReleaseClass::ProjectedDrop)
-        && facts.loans.iter().find(|loan| loan.loan == id).and_then(|loan| self.release_lender(facts, loan)).as_ref() == Some(lender)
-        && self.reference_effects.ends(id).any(|end| self.release_owners.projected_drops.contains_key(&end.key())
-          && end.fact.occurrence == drop.occurrence && end.fact.end_places.iter().any(|place| transient_place(place) == slot))
+    let Some(loans) = facts.reassign_drop_loans.get(&drop) else { return false };
+    let mut matching = loans.iter().copied().filter(|&id| {
+      facts.loans.iter().find(|loan| loan.loan == id).and_then(|loan| self.release_lender(facts, loan)).as_ref() == Some(lender)
+        && self.reference_effects.ends(id).any(|end| end.release && end.fact.occurrence.at == drop
+          && end.fact.end_places.iter().any(|place| !place.projection.is_empty()
+            && self.release_holder(facts, &transient_place(place), place) == Some(field)))
     })
+    .peekable();
+    matching.peek().is_some() && matching.all(|id|
+      self.release_owners.get(id) == super::Owner::Releases(ReleaseClass::ProjectedDrop))
+  }
+
+  /// A walk-time return can carry a child borrow but point to its
+  /// ancestor's lender. The child can stop without giving that lender
+  /// back again. A shared reborrow can outlive a write to the original
+  /// mutable reference slot, so it cannot return access to that slot's
+  /// new referent either.
+  pub(crate) fn ancestor_release_title(
+    &self, loans: &[usize], holder: &ResourceAccessPoint, lender: &ResourceTy,
+  ) -> Option<String> {
+    let facts = self.body_facts?;
+    let [id] = loans else { return None };
+    let child = facts.loans.iter().find(|loan| loan.loan == *id && loan.kind == "shared")?;
+    let local = child.lender_local?;
+    let through = self.raps.place(local, facts.bindings.locals.get(&local)?)?;
+    let [parent] = child.made_through.as_slice() else { return None };
+    let child_ends_at_repoint = self.reference_effects.ends(*id).filter(|end| end.release).any(|end| {
+      self.reference_effects.stores.values().any(|store| store.fact.occurrence.at == end.fact.occurrence.at
+        && store.destination.as_local() == Some(local)
+        && store.incoming.is_some_and(|ids| ids.contains(parent)) && !store.installed.contains(parent))
+    });
+    let parent_returns = child_ends_at_repoint
+        && self.release_owners.get(*parent) == super::Owner::Releases(ReleaseClass::Repoint)
+        && facts.loans.iter().find(|loan| loan.loan == *parent && loan.kind == "mut")
+          .and_then(|loan| self.release_lender(facts, loan)).as_ref() == Some(lender)
+        && self.reference_effects.ends(*parent).any(|parent_end| parent_end.release
+          && self.reference_effects.ends(*id).any(|child_end| child_end.release
+            && child_end.fact.occurrence == parent_end.fact.occurrence));
+    parent_returns.then(|| crate::svg_generator::hover_messages::event_dot_reborrow_kept_mut_loan(
+      holder.name(), through.rap.name(), &lender.name()))
   }
 
   pub(crate) fn repoint_uses_releases(
@@ -137,7 +181,7 @@ impl<'a> ExprVisitor<'a, '_> {
       let lender = self.release_lender(facts, loan);
       let mut releases = Vec::new();
       for &end in &ends {
-        if folded_into_call(facts, end, &ends) { continue; }
+        if folded_into_call(self.mir_body, facts, end, &ends) { continue; }
         let to_line = match end.fact.fact {
           Fact::BorrowEnd { to_line, .. } | Fact::HoldEnd { to_line, .. } => to_line,
           _ => unreachable!("reference effects contain only release boundaries"),
@@ -147,10 +191,23 @@ impl<'a> ExprVisitor<'a, '_> {
         let mapped = edges.get(&occurrence_point(occurrence)).and_then(|samples| {
           let best = samples.iter().max_by_key(|sample| sample.leg.len())?;
           samples.iter().all(|sample| best.leg.starts_with(&sample.leg)).then_some(best)
-        }).and_then(|sample| Some((sample, drawn_leg(self.preprocessed_events, &sample.leg)?)));
-        if let Some((sample, path)) = mapped.as_ref() {
+        }).and_then(|sample| {
+          if let Some(path) = drawn_leg(self.preprocessed_events, &sample.leg) {
+            return Some((sample, path, false));
+          }
+          let (_, enclosing) = sample.leg.split_last()?;
+          let to = occurrence.successor?;
+          if !matches!(sample.boundary, crate::facts::legs::Boundary::ArmEntry(_))
+            || facts.legs.only_target(occurrence.at) != Some(to)
+          {
+            return None;
+          }
+          Some((sample, drawn_leg(self.preprocessed_events, enclosing)?, true))
+        });
+        let folded = mapped.as_ref().is_some_and(|(_, _, folded)| *folded);
+        if let Some((sample, path, folded)) = mapped.as_ref() {
           entry = matches!(sample.boundary, crate::facts::legs::Boundary::ArmEntry(_));
-          site = Site { path: path.clone(), before: None, row: end.row };
+          site = Site { path: path.clone(), before: None, row: if *folded { sample.row } else { end.row } };
         }
         if !entry && mapped.is_none() && occurrence.at == self.mir_body.terminator_loc(occurrence.at.block)
           && matches!(self.mir_body[occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. })
@@ -158,7 +215,7 @@ impl<'a> ExprVisitor<'a, '_> {
           // The switch has no corresponding drawn successor.
           continue;
         }
-        if entry && !self.release_owners.projected_drops.contains_key(&end.key()) {
+        if entry && !folded && !self.release_owners.projected_drops.contains_key(&end.key()) {
           if let Some(&(branch, arm)) = site.path.last() {
             if let Some((_, ExternalEvent::Branch { branch_type, .. })) =
               branch_at(self.preprocessed_events, branch, &mut Vec::new())
@@ -262,13 +319,53 @@ impl<'a> ExprVisitor<'a, '_> {
           else if edge.wording_end_places.contains(place) { HolderEvidence::Wording }
           else { HolderEvidence::Ending })
       }))
+      .chain(edge.operand_end_places.iter().map(|place| (place, HolderEvidence::Operand)))
       .filter(|(place, _)| edge.fieldless_operand.as_ref() != Some(*place))
       .filter_map(|(place, evidence)| {
         let slot = transient_place(place);
+        if self.writes_back_holder(end, &slot) { return None; }
         let rap = self.release_holder(facts, &slot, place)?;
         if rap.is_fn() || rap.is_temporary() || !rap.is_ref() && !rap.holds_borrow() { return None; }
         Some((slot, (evidence, rap.clone())))
       }).collect()
+  }
+
+  fn writes_back_holder(&self, end: Boundary<'_>, slot: &TransientPlace) -> bool {
+    if end.release { return false; }
+    let at = end.fact.occurrence.at;
+    let Some(StatementKind::Assign(stage)) = self.mir_body[at.block].statements.get(at.statement_index)
+      .map(|stmt| &stmt.kind) else { return false };
+    let Rvalue::Use(Operand::Copy(src) | Operand::Move(src)) = stage.1 else { return false };
+    if TransientPlace::new(self.tcx, src) != *slot { return false; }
+    let Some(next) = end.fact.occurrence.successor else { return false };
+    self.mir_body[next.block].statements.get(next.statement_index).is_some_and(|stmt| {
+      matches!(&stmt.kind, StatementKind::Assign(write)
+        if matches!(write.1, Rvalue::Use(Operand::Move(temp) | Operand::Copy(temp)) if temp == stage.0)
+          && TransientPlace::new(self.tcx, write.0) == *slot)
+    })
+  }
+
+  /// At a joined call the argument temporary carries one of several MIR
+  /// reborrows. The parent need not have a live named holder at the call.
+  /// The source of the reborrow still supplies a conditional arrow.
+  fn joined_argument_holder(&self, facts: &BodyFacts, end: Boundary<'_>) -> Option<ResourceAccessPoint> {
+    let occurrence = end.fact.occurrence;
+    if !normal_call_return(self.mir_body, occurrence) { return None; }
+    let mut holders = facts.joined_argument_loans.iter()
+      .filter(|((at, _), _)| *at == occurrence.at)
+      .flat_map(|(_, sources)| sources)
+      .filter_map(|&id| {
+        let child = facts.loans.iter().find(|loan| loan.loan == id && loan.made_through == [end.loan])?;
+        if !self.reference_effects.ends(id).any(|edge| edge.release && edge.fact.occurrence == occurrence) {
+          return None;
+        }
+        let local = child.lender_local?;
+        let name = facts.bindings.locals.get(&local)?;
+        let holder = &self.raps.place(local, name)?.rap;
+        holder.is_ref().then_some(holder)
+      });
+    let holder = holders.next()?;
+    holders.all(|other| other == holder).then(|| holder.clone())
   }
 
   fn release_holder(&self, facts: &BodyFacts, slot: &TransientPlace, place: &EndPlace) -> Option<&ResourceAccessPoint> {
@@ -413,24 +510,28 @@ impl<'a> ExprVisitor<'a, '_> {
         };
         self.fork_end_cases(branches[arm].source?, info.loan)
       }).filter(|_| rule == ReleaseRule::ArmEntry);
-      let mut exact = holders.keys().filter_map(|slot| {
+      let call_return = normal_call_return(self.mir_body, end.fact.occurrence);
+      let mut sources = holders.keys().filter_map(|slot| {
         let mark = marks.get(&(slot.clone(), end.fact.occurrence))?;
         let to_same_column = to.extract_rap().is_some_and(|to| to == &mark.1);
         // A consuming call can end the loan through a hidden operand.
         // A reaching definition at its issuance still identifies the
         // reference moved into that operand.
-        let directly_issued = info.issue.is_some_and(|issue| end.fact.holder_proofs.iter().any(|proof|
+        let directly_issued = end.fact.end_places.is_empty() && info.issue.is_some_and(|issue| end.fact.holder_proofs.iter().any(|proof|
           !proof.retains && proof.definition.is_some_and(|def| def.at == issue)
             && transient_place(&proof.slot) == *slot));
         let names_holder = directly_issued || self.slice_binding_title(end, slot, &mark.1, &to).is_some()
           || end.fact.exact_end_places.iter().chain(&end.fact.wording_end_places).any(|p| transient_place(p) == *slot);
-        (mark.2 != ReleaseRule::Alternatives && !to_same_column && names_holder).then_some(mark)
+        let exact = mark.2 != ReleaseRule::Alternatives && names_holder;
+        (!to_same_column && (exact || call_return)).then_some((mark, exact))
       });
-      let named = exact.next().filter(|_| exact.next().is_none() && histories.is_none());
-      let from = named.map_or(ResourceTy::Anonymous, |(_, rap, _)| ResourceTy::Value(rap.clone()));
-      if let Some(&(mark_id, ref rap, _)) = named {
+      let named = sources.next().filter(|_| sources.next().is_none() && histories.is_none());
+      let joined = self.joined_argument_holder(facts, end).filter(|rap| self.column_on_release_leg(&site, rap));
+      let holder = named.map(|((_, rap, _), exact)| (rap, exact)).or(joined.as_ref().map(|rap| (rap, false)));
+      let from = holder.map_or(ResourceTy::Anonymous, |(rap, _)| ResourceTy::Value(rap.clone()));
+      if let Some((&(mark_id, ref rap, _), exact)) = named {
         self.row_layout.reacquire_holders.insert(id, (*rap.hash(), mark_id));
-        let title = holders.keys().find_map(|slot| self.slice_binding_title(end, slot, rap, &to));
+        let title = exact.then(|| holders.keys().find_map(|slot| self.slice_binding_title(end, slot, rap, &to))).flatten();
         if let Some(title) = title {
           self.row_layout.holder_handoff_titles.insert(mark_id, title.clone());
           self.row_layout.joined_end_titles.insert(id, (title, None));
@@ -440,10 +541,11 @@ impl<'a> ExprVisitor<'a, '_> {
         self.row_layout.fork_end_cases.insert(id, histories.text);
       }
       let lender_rule = if matches!(to, ResourceTy::Deref(_)) { ReleaseRule::Reborrow } else { rule };
-      self.describe_normal_release(id, info, end, &site, &to, named.map(|(_, rap, _)| rap), lender_rule);
+      self.describe_normal_release(id, info, end, &site, &to, holder, lender_rule);
       if let Some(title) = self.release_owners.projected_drops.get(&end.key()) {
         self.row_layout.dropped_field_loans.insert(id, title.clone());
       }
+      let noun = if to.extract_rap().is_some_and(|rap| rap.drops_nothing()) { "value" } else { "resource" };
       let of_ref_var = matches!(&to, ResourceTy::Value(rap) if rap.is_ref());
       let event = if matches!(info.kind, "mut" | "unique") {
         ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
@@ -459,13 +561,46 @@ impl<'a> ExprVisitor<'a, '_> {
         matches!(&st.kind, StatementKind::Assign(assign) if through_holder(assign.0.local)
           && assign.0.projection.first() == Some(&ProjectionElem::Deref))
       });
-      self.insert_release(site, event, vec![end], rule != ReleaseRule::ArmEntry && !after_write);
+      // An unused projected copy ends at the copy itself. Its release
+      // crosses intervening columns on that event row.
+      let on_copy = assignment.is_some_and(|st| match &st.kind {
+        StatementKind::Assign(assign) => projected_copy(assign, &holders, self.tcx),
+        StatementKind::FakeRead(read) => at.statement_index.checked_sub(1).is_some_and(|index| {
+          let previous = &self.mir_body[at.block].statements[index];
+          matches!(&previous.kind, StatementKind::Assign(assign) if assign.0 == read.1
+            && projected_copy(assign, &holders, self.tcx))
+        }),
+        _ => false,
+      });
+      let before_cleanup = call_return && holders.keys().any(|slot| slot.projection.is_empty()
+        && facts.legs.followed_by_reference_cleanup(slot.local, occurrence_point(end.fact.occurrence)));
+      let before_repoint = call_return && self.reference_effects.stores.values().any(|store|
+          store.row == site.row
+            && store.incoming.is_some_and(|ids| ids.contains(&end.loan))
+            && !store.installed.contains(&end.loan)
+            && holders.contains_key(&TransientPlace::new(self.tcx, store.destination))
+            && crate::facts::repoints::receives_call_result(self.mir_body, store.fact.occurrence.at, end.fact.occurrence));
+      if before_repoint {
+        if let Some((&(mark, _, _), true)) = named {
+          if let Some(title) = self.row_layout.holder_handoff_titles.get_mut(&mark) {
+            if !title.ends_with('.') { title.push('.'); }
+            title.push_str(&format!(" Ending the borrow doesn't move the {noun}."));
+          }
+        }
+      }
+      // On a leg, alternative releases at a call leave their common
+      // holder mark on the call row. The trunk can stack the arrows.
+      let shared_call_mark = call_return && !site.path.is_empty() && named.is_some_and(|((_, _, rule), _)|
+        *rule == ReleaseRule::Alternatives);
+      self.insert_release(site, event, vec![end],
+        rule != ReleaseRule::ArmEntry && !after_write && !on_copy && !before_cleanup && !before_repoint
+          && !shared_call_mark);
     }
   }
 
   fn describe_normal_release(
     &mut self, id: usize, loan: &LoanInfo, end: Boundary<'a>, site: &Site, to: &ResourceTy,
-    holder: Option<&ResourceAccessPoint>, rule: ReleaseRule,
+    holder: Option<(&ResourceAccessPoint, bool)>, rule: ReleaseRule,
   ) {
     let Some(kind) = loan_kind_word(loan) else { return };
     let place = if rule == ReleaseRule::Reborrow {
@@ -481,14 +616,34 @@ impl<'a> ExprVisitor<'a, '_> {
       } else {
         "value"
       };
+      let conditional = |rap: &ResourceAccessPoint| {
+        if rap.is_ref() && !rap.is_mutref() && kind == "mutable" {
+          let name = styled_name_html(rap.name());
+          format!("If {name}'s shared reference keeps the earlier mutable borrow of {place} live, that borrow ends here. It no longer restricts access to {place}")
+        } else {
+          conditional_loan_end(rap.name(), &place, kind)
+        }
+      };
       let title = holder.map_or_else(
         || super::cases::release_title(None, &place, kind),
-        |rap| super::cases::exact_call_title(&styled_name_html(rap.name()), &place, kind, noun),
+        |(rap, exact)| if exact {
+          super::cases::exact_call_title(&styled_name_html(rap.name()), &place, kind, noun)
+        } else {
+          format!("{}. Ending the borrow doesn't move the {noun}", conditional(rap))
+        },
       );
       if let Some(&(_, mark)) = self.row_layout.reacquire_holders.get(&id) {
         self.row_layout.holder_handoff_titles.entry(mark).and_modify(|existing| {
-          if !existing.contains("no longer restricts access") && rule != ReleaseRule::Reborrow {
-            *existing = format!("{existing}. {}", super::cases::release_title(None, &place, kind));
+          if rule != ReleaseRule::Reborrow {
+            let clause = holder.filter(|(_, exact)| !exact).map_or_else(
+              || super::cases::release_title(None, &place, kind),
+              |(rap, _)| conditional(rap));
+            if !existing.contains(&clause) && (holder.is_some_and(|(_, exact)| !exact)
+              || !existing.contains("no longer restricts access")) {
+              if !existing.ends_with('.') { existing.push('.'); }
+              existing.push(' ');
+              existing.push_str(&clause);
+            }
           }
         });
       }
@@ -579,6 +734,15 @@ fn transient_place(place: &EndPlace) -> TransientPlace {
   TransientPlace { local: Local::from_usize(place.local), projection: place.projection.clone() }
 }
 
+fn projected_copy<'tcx>(
+  assign: &(rustc_middle::mir::Place<'tcx>, Rvalue<'tcx>),
+  holders: &BTreeMap<TransientPlace, (HolderEvidence, ResourceAccessPoint)>,
+  tcx: rustc_middle::ty::TyCtxt<'tcx>,
+) -> bool {
+  matches!(assign.1, Rvalue::Use(Operand::Copy(src)) if !src.projection.is_empty())
+    && holders.contains_key(&TransientPlace::new(tcx, assign.0))
+}
+
 #[cfg(test)]
 #[path = "release_tests.rs"]
 mod tests;
@@ -638,9 +802,11 @@ impl ExprVisitor<'_, '_> {
       let boundary = Boundary { loan, fact, row, release };
       let holder_candidates = self.release_holders(facts, boundary);
       let holder_reason = match holders {
-        0 if folded_into_call(facts, boundary, &self.reference_effects.ends(loan).collect::<Vec<_>>()) =>
+        0 if folded_into_call(self.mir_body, facts, boundary, &self.reference_effects.ends(loan).collect::<Vec<_>>()) =>
           "the holder mark is combined with its call return",
         0 if self.release_owners.projected_drops.contains_key(&boundary.key()) => "the field was dropped",
+        0 if fact.end_places.iter().any(|place| self.writes_back_holder(boundary, &transient_place(place))) =>
+          "the same reference is written back",
         0 if holder_candidates.is_empty() => "no displayed ending MIR place",
         0 if holder_candidates.len() > 1 => "several candidate ending MIR places",
         0 => "a displayed holder lacks an occurrence-bound mark",

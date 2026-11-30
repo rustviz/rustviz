@@ -1,6 +1,6 @@
 //! Carry compiler occurrences from the emitting visitor to the drawn row.
 use super::{E, Order, RowLayout, end, endpoints, fact_point};
-use crate::facts::repoints::{Boundary, ReferenceEffects, Store, occurrence_precedes, precedes};
+use crate::facts::repoints::{Boundary, ReferenceEffects, Store, occurrence_precedes, precedes, receives_call_result};
 use crate::facts::{EndPlace, Row};
 use crate::svg_generator::data::ResourceAccessPoint;
 use rustc_middle::mir::Body;
@@ -224,6 +224,21 @@ impl<'a, 'tcx> Order<'a, 'tcx> {
             }
         }
         Some((fact_point(first.fact), first.fact.occurrence))
+    }
+
+    /// The result can borrow its new lender while evaluating the call's
+    /// arguments. It is only installed in the slot after the old loan ends.
+    pub(super) fn release_before_install(&self, release: &E, install: &E) -> bool {
+        let Some(store) = self.references.installs.get(&install.get_id()) else { return false };
+        let Some(ends) = self.references.ends.get(&release.get_id()) else { return false };
+        let Some(holder) = endpoints(release).0.extract_rap().and_then(|rap| self.reference_slot(rap)) else {
+            return false;
+        };
+        holder == crate::facts::TransientPlace::new(self.tcx, store.destination)
+            && !ends.is_empty() && ends.iter().all(|end| end.release
+                && store.incoming.is_some_and(|loans| loans.contains(&end.loan))
+                && !store.installed.contains(&end.loan)
+                && receives_call_result(self.body, store.fact.occurrence.at, end.fact.occurrence))
     }
 
     /// A visual row is a request to lay out a set of events. Which write

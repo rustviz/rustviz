@@ -471,7 +471,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   // on another expansion or in another body has its own effects.
   pub pattern_loans: BTreeMap<u64, &'a crate::facts::LoanInfo>,
   pub body_facts: Option<&'a crate::facts::BodyFacts>,
-  pub(crate) effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
+  effects: HashMap<rustc_span::Span, Vec<(usize, &'a crate::facts::Ev)>>,
   pub bwf: &'a BodyWithBorrowckFacts<'tcx>,
 
   // Data structure used to represent active loans
@@ -8343,7 +8343,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// (`hold = make(hold.r)`, `hold = H { r: hold.r }`) stays borrowed by
   /// it: no end is drawn there, only where the new borrow ends.
   /// (`all_new`: every borrow of the new value is a new loan.)
-  pub fn draw_struct_field_borrow_ends(&mut self, lhs: &Expr<'_>, ends: Vec<(usize, Vec<ResourceTy>, ResourceTy, bool)>, all_new: bool) {
+  pub(crate) fn draw_struct_field_borrow_ends(&mut self, write: Option<&crate::facts::AssignmentWrite>, ends: Vec<(usize, Vec<ResourceTy>, ResourceTy, bool)>, all_new: bool) {
     for (end, lenders, holder, is_mut) in ends {
       let now = holder.extract_rap()
         .filter(|_| !all_new)
@@ -8354,7 +8354,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         if now.contains(&l) {
           continue;
         }
-        if self.projected_drop_uses_releases(lhs.span, &holder, &l) { continue; }
+        if write.and_then(|write| write.drop_at).is_some_and(|drop| self.projected_drop_uses_releases(drop, &holder, &l)) {
+          continue;
+        }
         let id = *self.unique_id;
         self.add_ev(end, if is_mut { Evt::MDie } else { Evt::SDie }, l, holder.clone(), false);
         self.field_overwrite_ends.extend(id..*self.unique_id);
@@ -13806,9 +13808,12 @@ pub fn print_out_of_scope(&mut self){
         // #913): its own end there, before the scope end.
         let scope_end = (from_ro.is_ref() && self.raps.get(k).is_some_and(|r| r.extra_scopes.is_empty()))
           .then(|| last_gos_line_from(self.preprocessed_events, &from_ro, rd.assigned_at, slot.rows.1)).flatten();
+        let ancestor_release = matches!(end, End::Arrow(_)).then(||
+          self.ancestor_release_title(&loans, &from_ro, &lender)).flatten();
         let end = match end {
           End::Arrow(l) | End::Own(l) if scope_end.is_some_and(|s| s < l) => End::Own(scope_end.unwrap_or(l)),
           End::Arrow(l) if unlent => End::Own(l),
+          End::Arrow(l) if ancestor_release.is_some() => End::Own(l),
           e => e,
         };
         let end = match end {
@@ -13992,7 +13997,10 @@ pub fn print_out_of_scope(&mut self){
         if !loans.is_empty() {
           for id in first_id..*self.unique_id {
             self.drawn_references.bind_end(id, &loans, rd.borrow_span, *from_ro.hash(), from_ro.ref_local(),
-              matches!(end, End::Arrow(_) | End::LoopExit { .. }), &self.reference_effects);
+              matches!(end, End::Arrow(_) | End::LoopExit { .. }) || ancestor_release.is_some(), &self.reference_effects);
+            if let Some(title) = &ancestor_release {
+              self.row_layout.holder_handoff_titles.insert(id, title.clone());
+            }
             if let [loan] = loans.as_slice() {
               if matches!(end, End::Arrow(_)) {
                 let proven = self.drawn_references.named_release(id, *loan, &from_ro, &self.reference_effects);
