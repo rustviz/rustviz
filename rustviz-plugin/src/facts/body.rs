@@ -8218,16 +8218,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // the next row must only describe the edges on its own leg.
             for (from, to, next) in edges {
                 let mut paths = arm_paths(&[from, to]).into_iter();
-                let (mut path, target) = (paths.next().unwrap(), paths.next().unwrap());
-                if target.iter().any(|arm| path.iter().any(|p| p.branch == arm.branch && p != arm)) {
-                    continue;
-                }
-                for arm in target {
-                    if !path.contains(&arm) { path.push(arm); }
-                }
+                let (source, target) = (paths.next().unwrap(), paths.next().unwrap());
                 let point = SegmentPoint::Edge { from, to };
                 let state = state_at(&[from], true, false, None, None, Some(point));
-                row.arm_continuations.entry(next).or_default().push((path, state));
+                row.arm_continuations.entry(next).or_default().push(RowContinuation { from: source, to: target, state });
             }
         }
         if let Some(before) = &row.before {
@@ -9103,8 +9097,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if executes_at(from.block) && !cx.rows.exit_only.contains(&from)
             && !matches!(point, SegmentPoint::Edge { to, .. } if
                 !executed_successors(from).contains(&to)
-                || !super::table::same_arm_path(&path, &arm_paths(&[to])[0]))
+                || !arm_paths(&[to])[0].iter().all(|arm| path.contains(arm)))
         {
+            // A normal edge can close the selected arm. Its outgoing
+            // sample still belongs to the effect on that arm, including
+            // a release at the last instruction before the join.
             row_plan_samples.push((row, path, point));
         }
     }

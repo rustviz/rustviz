@@ -148,18 +148,68 @@ impl Cell {
 
 pub(crate) type RowCell<'a> = Result<&'a Cell, &'a SyntheticCell>;
 
+/// A complete observation at one drawing boundary. Related places must
+/// be read from this view even if another view also contains the column.
 #[derive(Clone, Copy)]
-pub(crate) enum RowExit {
-    Row(usize),
-    Join(SourceArm),
-    Continuation { from: usize, to: usize },
+enum RowSnapshot<'a> {
+    Places(Option<&'a Cells>, Option<&'a SyntheticCells>),
+    Join(Option<&'a BTreeMap<String, JoinCell>>, Option<&'a SyntheticCells>),
+    Implicit(&'a BodyTable, SourceArm),
+}
+
+impl<'a> RowSnapshot<'a> {
+    fn named(self, name: &str) -> Option<&'a Cell> {
+        match self {
+            Self::Places(cells, _) => cells?.get(name),
+            Self::Join(cells, _) => Some(&cells?.get(name)?.cell),
+            Self::Implicit(body, source) => body.implicit_arm_cell(name, source),
+        }
+    }
+
+    fn select(self, column: RowPlanColumn<'_>) -> Option<ObservedCell<'a>> {
+        let synthetic = match self {
+            Self::Places(_, cells) | Self::Join(_, cells) => cells,
+            Self::Implicit(..) => None,
+        };
+        let cell = column.select(self.named(column.name), synthetic.zip(column.synthetic)
+            .and_then(|(cells, place)| cells.get(place)))?;
+        Some(ObservedCell { cell, snapshot: self })
+    }
+}
+
+fn agree_cells<'a>(mut samples: impl Iterator<Item = Option<ObservedCell<'a>>>) -> Option<ObservedCell<'a>> {
+    let mut first = samples.next()??;
+    for sample in samples {
+        let sample = sample?;
+        if sample.cell != first.cell {
+            return None;
+        }
+        if !matches!((first.snapshot, sample.snapshot),
+            (RowSnapshot::Places(a, _), RowSnapshot::Places(b, _)) if a == b)
+        {
+            first.snapshot = RowSnapshot::Places(None, None);
+        }
+    }
+    Some(first)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ObservedCell<'a> {
+    pub cell: RowCell<'a>,
+    snapshot: RowSnapshot<'a>,
+}
+
+impl<'a> ObservedCell<'a> {
+    pub(crate) fn related(self, name: &str) -> Option<&'a Cell> {
+        self.snapshot.named(name)
+    }
 }
 
 pub(crate) struct RowTransition<'a> {
     pub row: usize,
     pub point: SegmentPoint,
-    pub input: Option<RowCell<'a>>,
-    pub output: Option<RowCell<'a>>,
+    pub input: Option<ObservedCell<'a>>,
+    pub output: Option<ObservedCell<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -212,7 +262,7 @@ impl<'a> DrawKey<'a> {
 /// executable incoming paths did inside the conditional.
 #[derive(Clone, Debug)]
 pub struct JoinCell {
-    branch: rustc_hir::HirId,
+    pub(crate) branch: rustc_hir::HirId,
     pub cell: Cell,
     pub change: JoinChange,
     pub maybe_empty_box: bool,
@@ -225,6 +275,7 @@ pub struct JoinCell {
 
 type Cells = BTreeMap<String, Cell>;
 type LegStates = Vec<(Vec<SourceArm>, (Cells, SyntheticCells))>;
+type EdgeStates = Vec<(Vec<SourceArm>, Vec<SourceArm>, Cells, SyntheticCells)>;
 
 /// Source bounds of a drawn leg for layout, in 1-based character positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,11 +307,11 @@ struct RowCells {
     before_arm_paths: Vec<Vec<SourceArm>>,
     leg_entries: LegStates,
     leg_exits: LegStates,
-    continuations: BTreeMap<usize, LegStates>,
+    continuations: BTreeMap<usize, EdgeStates>,
     cells: Cells,
     before: Option<Cells>,
     synthetic_before: SyntheticCells,
-    before_scope_end: Cells,
+    before_scope_end: BTreeMap<String, Cells>,
     runtime_entry: Option<bool>,
     completed_bindings: Cells,
     block_end: bool,
@@ -283,16 +334,21 @@ pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
 }
 
 impl RowCells {
-    fn continuation(&self, to: usize, column: RowPlanColumn<'_>, leg: &[SourceArm]) -> Option<RowCell<'_>> {
-        let edges = self.continuations.get(&to)?;
-        // An undrawn arm can reach the end of a binding's storage or
-        // skip a loop exit. Its edge must not fill the parent timeline.
-        agreed(edges.iter().filter(|(path, _)| same_arm_path(path, leg))
-            .map(|(_, (named, synthetic))| column.select(named.get(column.name),
-                column.synthetic.and_then(|place| synthetic.get(place)))))?
+    fn sides(&self, after: bool) -> (&[Vec<SourceArm>], &LegStates) {
+        if after { (&self.arm_paths, &self.leg_exits) } else { (&self.before_arm_paths, &self.leg_entries) }
     }
 
-    fn cell_on_leg<'a>(&'a self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<RowCell<'a>> {
+    fn drawing_path<'a>(&'a self, leg: &[SourceArm], after: bool) -> Option<&'a [SourceArm]> {
+        let (paths, split) = self.sides(after);
+        if let Some((path, _)) = split.iter().find(|(path, _)| same_arm_path(path, leg)) {
+            return Some(path);
+        }
+        let first = paths.first()?;
+        (leg.iter().all(|arm| first.contains(arm)) && paths.iter().all(|path| same_arm_path(path, first)))
+            .then_some(first)
+    }
+
+    fn leg_snapshot(&self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<RowSnapshot<'_>> {
         let (paths, split, named, synthetic) = if after {
             (&self.arm_paths, &self.leg_exits, Some(&self.cells), &self.synthetic)
         } else {
@@ -308,28 +364,31 @@ impl RowCells {
             return None;
         };
         let scoped_entry = !after && paths.iter().all(|path| same_arm_path(path, leg));
-        let named = scoped_entry.then(|| self.before_scope_end.get(column.name)).flatten()
-            .or_else(|| named.and_then(|cells| cells.get(column.name)));
-        column.select(named, column.synthetic.and_then(|place| synthetic.get(place)))
+        let scoped = scoped_entry && column.synthetic.is_none();
+        let named = scoped.then(|| self.before_scope_end.get(column.name)).flatten().or(named);
+        Some(RowSnapshot::Places(named, Some(synthetic)))
     }
 
     // A column can leave a compiler branch undivided. Where no drawn
     // child leg replaces it, the combined row is its own observation.
-    fn combined_cell<'a>(&'a self, column: RowPlanColumn<'_>, after: bool) -> Option<RowCell<'a>> {
+    fn combined_snapshot(&self, after: bool) -> RowSnapshot<'_> {
         let (named, synthetic) = if after {
             (Some(&self.cells), &self.synthetic)
         } else {
             (self.before.as_ref(), &self.synthetic_before)
         };
-        column.select(named.and_then(|cells| cells.get(column.name)), column.synthetic.and_then(|place| synthetic.get(place)))
+        RowSnapshot::Places(named, Some(synthetic))
     }
 
-    fn cell_for_drawing<'a>(&'a self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<RowCell<'a>> {
-        self.cell_on_leg(column, leg, after).or_else(|| {
-            let paths = if after { &self.arm_paths } else { &self.before_arm_paths };
+    fn cell_for_drawing(&self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'_>> {
+        self.leg_snapshot(column, leg, after).or_else(|| {
+            if let Some(path) = (!leg.is_empty()).then(|| self.drawing_path(leg, after)).flatten() {
+                return self.leg_snapshot(column, path, after);
+            }
+            let (paths, _) = self.sides(after);
             (!paths.is_empty() && paths.iter().all(|path| leg.iter().all(|arm| path.contains(arm))))
-                .then(|| self.combined_cell(column, after)).flatten()
-        })
+                .then(|| self.combined_snapshot(after))
+        })?.select(column)
     }
 
     /// An instruction in a common target executes on every incoming edge
@@ -392,6 +451,15 @@ struct BodyTable {
     hidden_fields: BTreeSet<String>,
     /// Rows whose code never runs (`BodyFacts::dead_lines`).
     dead_lines: BTreeSet<usize>,
+}
+
+impl BodyTable {
+    fn implicit_arm_cell(&self, column: &str, source: SourceArm) -> Option<&Cell> {
+        agreed(self.rows.values().flat_map(|row| row.indices(source).filter_map(move |i| {
+            let (arm, cells) = &row.arms[i];
+            (arm.runs_at_runtime && arm.has_exit).then(|| cells.get(column))
+        })))?
+    }
 }
 
 #[derive(Debug)]
@@ -632,26 +700,14 @@ impl StateTable {
         self.bodies.get(&function.body)?.segment_points.get(&point)?.get(column)
     }
 
-    pub(crate) fn row_plan_point(
-        &self, function: FunctionStart, column: &str, place: Option<&TransientPlace>, point: SegmentPoint,
-    ) -> Option<Result<&Cell, &SyntheticCell>> {
-        let b = self.bodies.get(&function.body)?;
-        if let Some(place) = place {
-            let cells = b.synthetic_points.get(&point).or_else(|| b.row_plan_points.get(&point).map(|(_, cells)| cells))?;
-            Some(Err(cells.get(place)?))
-        } else {
-            let cells = b.segment_points.get(&point).or_else(|| b.row_plan_points.get(&point).map(|(cells, _)| cells))?;
-            Some(Ok(cells.get(column)?))
-        }
-    }
-
     pub(crate) fn row_plan_cell(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, point: SegmentPoint,
-    ) -> Option<RowCell<'_>> {
-        match self.row_plan_point(function, column.name, column.synthetic, point)? {
-            Ok(cell) => column.select(Some(cell), None),
-            Err(cell) => column.select(None, Some(cell)),
-        }
+    ) -> Option<ObservedCell<'_>> {
+        let body = self.bodies.get(&function.body)?;
+        let fallback = body.row_plan_points.get(&point);
+        let named = body.segment_points.get(&point).or_else(|| fallback.map(|(cells, _)| cells));
+        let synthetic = body.synthetic_points.get(&point).or_else(|| fallback.map(|(_, cells)| cells));
+        RowSnapshot::Places(named, synthetic).select(column)
     }
 
     /// Intra-row changes in MIR evaluation order. Entry and exit cells
@@ -663,20 +719,23 @@ impl StateTable {
         let at = |point| self.row_plan_cell(function, column, point);
         let mut rows = BTreeMap::<_, Vec<_>>::new();
         for &(row, ref path, point) in &body.row_plan_samples {
-            if !leg.iter().all(|arm| path.contains(arm)) { continue; }
+            let Some(cells) = body.rows.get(&row) else { continue };
+            let entry = cells.drawing_path(leg, false);
+            let exit = cells.drawing_path(leg, true);
+            if !leg.is_empty() && !same_arm_path(path, leg) && (!same_arm_path(path, entry.or(exit).unwrap_or(leg))
+                || exit.is_some_and(|other| !same_arm_path(path, other))) {
+                continue;
+            }
             let before = match point {
                 SegmentPoint::Before(_) => continue,
                 SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => SegmentPoint::Before(at),
             };
             let (input, output) = (at(before), at(point));
-            if input.map(DrawKey::of) != output.map(DrawKey::of) {
+            if input.map(|sample| DrawKey::of(sample.cell)) != output.map(|sample| DrawKey::of(sample.cell)) {
                 rows.entry(row).or_default().push((path, RowTransition { row, point, input, output }));
             }
         }
         rows.into_values().flat_map(|changes| {
-            // A binding confined to one compiler arm can have a straight
-            // drawn column. Only take its transitions when they all
-            // come from the same descendant path of this leg.
             let path = changes.iter().find(|(path, _)| same_arm_path(path, leg)).map(|(path, _)| *path)
                 .or_else(|| agreed(changes.iter().map(|(path, _)| *path)));
             changes.into_iter().filter_map(move |(other, change)|
@@ -686,99 +745,96 @@ impl StateTable {
 
     pub(crate) fn arm_terminal(
         &self, function: FunctionStart, column: RowPlanColumn<'_>, leg: &[SourceArm],
-    ) -> Option<(usize, Option<SegmentPoint>, Option<RowCell<'_>>)> {
+    ) -> Option<(usize, Option<ObservedCell<'_>>)> {
         let mut exits = self.bodies.get(&function.body)?.row_plan_exits.iter()
             .filter(|(_, path, _)| same_arm_path(path, leg));
         let &(row, _, point) = exits.next()?;
         let at = |point| self.row_plan_cell(function, column, point);
-        let first = at(point);
-        let mut agreed_point = Some(point);
-        let mut agreed_input = first;
-        for &(other_row, _, other) in exits {
-            if other_row != row { return None; }
-            if other != point { agreed_point = None; }
-            if at(other) != first { agreed_input = None; }
-        }
-        Some((row, agreed_point, agreed_input))
+        if exits.clone().any(|&(other_row, _, _)| other_row != row) { return None; }
+        let input = agree_cells(std::iter::once(point).chain(exits.map(|&(_, _, other)| other)).map(at));
+        Some((row, input))
     }
 
-    pub(crate) fn row_plan_continuations<'a>(
-        &'a self, function: FunctionStart, column: RowPlanColumn<'a>, leg: &'a [SourceArm],
-    ) -> impl Iterator<Item = (usize, usize, RowCell<'a>)> + 'a {
+    pub(crate) fn row_plan_continuations<'a, 'b>(
+        &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
+    ) -> impl Iterator<Item = (usize, usize, ObservedCell<'a>)> + 'b
+    where 'a: 'b {
         self.bodies.get(&function.body).into_iter().flat_map(move |body| {
             body.rows.iter().flat_map(move |(&from, row)| {
-                row.continuations.keys().filter_map(move |&to| {
-                    let cell = row.continuation(to, column, leg)?;
+                row.continuations.iter().filter_map(move |(&to, edges)| {
+                    let next = body.rows.get(&to)?;
+                    let source = row.drawing_path(leg, true).unwrap_or(leg);
+                    let target = next.drawing_path(leg, false).unwrap_or(leg);
+                    let cell = agree_cells(edges.iter().filter(|(from, to, ..)| {
+                        // At a seam, the edge itself can enter or leave
+                        // this leg. Both sides must belong to that edge.
+                        // Descendant edges can fill only a row pair on
+                        // the same unambiguously selected descendant.
+                        let selected = from.iter().chain(to).all(|arm| leg.contains(arm))
+                            && leg.iter().all(|arm| from.contains(arm) || to.contains(arm));
+                        selected || !leg.is_empty() && same_arm_path(source, target)
+                            && same_arm_path(from, source) && same_arm_path(to, target)
+                    })
+                        .map(|(_, _, named, synthetic)| RowSnapshot::Places(Some(named), Some(synthetic)).select(column)))?;
                     Some((from, to, cell))
                 })
             })
         })
     }
 
-    pub(crate) fn row_cells<'a>(
-        &'a self, function: FunctionStart, column: RowPlanColumn<'a>, leg: &'a [SourceArm],
-    ) -> impl Iterator<Item = (usize, Option<RowCell<'a>>, Option<(RowExit, RowCell<'a>)>)> + 'a {
+    pub(crate) fn row_cells<'a, 'b>(
+        &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
+    ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>)> + 'b
+    where 'a: 'b {
         self.bodies.get(&function.body).into_iter().flat_map(move |body| {
             let boundaries = leg.last().and_then(|arm| body.arm_boundaries.get(&arm.branch)?.get(&arm.index));
             let arm_entry = boundaries.and_then(|boundary| boundary.row_entry.as_ref());
             body.rows.iter().map(move |(&line, row)| {
-                let mut output = row.cell_for_drawing(column, leg, true).map(|cell| (RowExit::Row(line), cell)).or_else(|| {
-                    // The join edge can complete a row without a separate exit.
-                    // A recorded exit may precede effects at the join.
+                let join_exit = || {
                     let bounds = boundaries.filter(|bounds| bounds.join_from_row == Some(line))?;
-                    let cell = column.select(bounds.join.as_ref().and_then(|cells| cells.get(column.name)),
-                        bounds.synthetic_join.as_ref().zip(column.synthetic).and_then(|(cells, place)| cells.get(place)))?;
-                    Some((RowExit::Join(*leg.last()?), cell))
-                });
+                    RowSnapshot::Places(bounds.join.as_ref(), bounds.synthetic_join.as_ref()).select(column)
+                };
+                // The selected join can supply a missing row exit. The
+                // row's own exit can still precede a separate cleanup
+                // or exhaustion mark on the way to the join.
+                let mut output = row.cell_for_drawing(column, leg, true).or_else(join_exit);
                 let on_leg = |point| body.row_plan_samples.iter().any(|&(_, ref path, sample)|
                     sample == point && leg.iter().all(|arm| path.contains(arm)));
                 let synthetic_cleanup = column.synthetic.and_then(|place| {
-                    if output.is_some_and(|(_, cell)| cell.is_err_and(|cell| cell.init.has_value())) {
+                    if output.is_some_and(|sample| sample.cell.is_err_and(|cell| cell.init.has_value())) {
                         return None;
                     }
-                    agreed(body.synthetic_scope_inputs.get(&line)?.iter().filter_map(|(root, point)| {
+                    agree_cells(body.synthetic_scope_inputs.get(&line)?.iter().filter_map(|(root, point)| {
                         (root.local == place.local && place.projection.starts_with(&root.projection)
                             && on_leg(*point))
-                            .then(|| self.synthetic_point_cell(function, place, *point))
-                    }))?.filter(|cell| cell.init.has_value())
+                            .then(|| self.row_plan_cell(function, column, *point))
+                    })).filter(|sample| sample.cell.is_err_and(|cell| cell.init.has_value()))
                 });
                 if synthetic_cleanup.is_some() {
                     output = None;
                 }
                 let cleanup = || {
-                    if column.synthetic.is_some() || output.is_some_and(|(_, cell)| cell.is_ok_and(|cell| cell.init.has_value())) {
+                    if column.synthetic.is_some() || output.is_some_and(|sample| sample.cell.is_ok_and(|cell| cell.init.has_value())) {
                         return None;
                     }
                     let inputs = body.scope_inputs.get(&line)?.get(column.name)?;
-                    agreed(inputs.iter().filter_map(|&(local, point)| {
+                    agree_cells(inputs.iter().filter_map(|&(local, point)| {
                         if column.local.is_some_and(|actual| actual != local) || !on_leg(point) {
                             return None;
                         }
-                        self.row_plan_point(function, column.name, None, point)?
-                            .ok().filter(|cell| cell.local == Some(local))
-                    })).map(Ok)
+                        self.row_plan_cell(function, column, point)
+                            .filter(|sample| sample.cell.is_ok_and(|cell| cell.local == Some(local))).map(Some)
+                    }))
                 };
-                let input = synthetic_cleanup.map(Err).or_else(cleanup)
-                    .or_else(|| row.cell_for_drawing(column, leg, false)).or_else(|| {
-                    let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
-                    column.select(named.get(column.name), column.synthetic.and_then(|place| synthetic.get(place)))
-                });
+                let input = synthetic_cleanup.or_else(cleanup)
+                    .or_else(|| row.leg_snapshot(column, leg, false)?.select(column))
+                    .or_else(|| {
+                        let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
+                        RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
+                    }).or_else(|| row.cell_for_drawing(column, leg, false));
                 (line, input, output)
             })
         })
-    }
-
-    pub(crate) fn row_plan_exit(
-        &self, function: FunctionStart, name: &str, leg: &[SourceArm], exit: RowExit,
-    ) -> Option<&Cell> {
-        let column = RowPlanColumn { name, local: None, synthetic: None };
-        match exit {
-            RowExit::Row(line) => self.bodies.get(&function.body)?.rows.get(&line)?
-                .cell_for_drawing(column, leg, true)?.ok(),
-            RowExit::Join(arm) => self.arm_boundary_cell(function, name, arm, true),
-            RowExit::Continuation { from, to } => self.bodies.get(&function.body)?.rows.get(&from)?
-                .continuation(to, column, leg)?.ok(),
-        }
     }
 
     #[cfg(test)]
@@ -787,7 +843,8 @@ impl StateTable {
         place: Option<&TransientPlace>,
     ) -> Option<Result<&Cell, &SyntheticCell>> {
         let row = self.bodies.get(&function.body)?.rows.get(&row)?;
-        row.cell_on_leg(RowPlanColumn { name: column, local: None, synthetic: place }, leg, true)
+        let column = RowPlanColumn { name: column, local: None, synthetic: place };
+        Some(row.leg_snapshot(column, leg, true)?.select(column)?.cell)
     }
 
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -796,24 +853,33 @@ impl StateTable {
         self.bodies.get(&function.body)?.synthetic_points.get(&point)?.get(place)
     }
 
-    pub(crate) fn synthetic_branch_entry(&self, function: FunctionStart, place: &TransientPlace,
+    pub(crate) fn row_plan_fork(&self, function: FunctionStart, column: RowPlanColumn<'_>,
         arm: SourceArm,
-    ) -> Option<&SyntheticCell> {
-        self.bodies.get(&function.body)?.synthetic_branch_entries.get(&arm.branch)?.get(place)
+    ) -> Option<ObservedCell<'_>> {
+        let body = self.bodies.get(&function.body)?;
+        RowSnapshot::Places(body.branch_entries.get(&arm.branch), body.synthetic_branch_entries.get(&arm.branch))
+            .select(column)
     }
 
-    pub(crate) fn synthetic_arm_boundary(&self, function: FunctionStart, place: &TransientPlace,
-        arm: SourceArm, joining: bool,
-    ) -> Option<&SyntheticCell> {
-        let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
-        let cells = if joining { &bounds.synthetic_join } else { &bounds.synthetic_entry };
-        cells.as_ref()?.get(place)
+    pub(crate) fn row_plan_arm(&self, function: FunctionStart, column: RowPlanColumn<'_>,
+        arm: SourceArm, joining: bool, implicit: bool,
+    ) -> Option<ObservedCell<'_>> {
+        let body = self.bodies.get(&function.body)?;
+        let boundary = body.arm_boundaries.get(&arm.branch).and_then(|arms| arms.get(&arm.index))
+            .and_then(|bounds| if joining {
+                RowSnapshot::Places(bounds.join.as_ref(), bounds.synthetic_join.as_ref()).select(column)
+            } else {
+                RowSnapshot::Places(bounds.entry.as_ref(), bounds.synthetic_entry.as_ref()).select(column)
+            });
+        boundary.or_else(|| implicit.then(|| RowSnapshot::Implicit(body, arm).select(column)).flatten())
     }
 
-    pub(crate) fn synthetic_join_cell(&self, function: FunctionStart, place: &TransientPlace,
-        arm: SourceArm,
-    ) -> Option<&SyntheticCell> {
-        self.bodies.get(&function.body)?.synthetic_joins.get(&arm.branch)?.joined.get(place)
+    pub(crate) fn row_plan_join(&self, function: FunctionStart, column: RowPlanColumn<'_>,
+        branch: rustc_hir::HirId,
+    ) -> Option<ObservedCell<'_>> {
+        let named = self.joins.get(&function.body).and_then(|body| body.joins.get(&branch));
+        let synthetic = self.bodies.get(&function.body)?.synthetic_joins.get(&branch).map(|join| &join.joined);
+        RowSnapshot::Join(named, synthetic).select(column)
     }
 
     /// The checked state and runtime remainder for each executable input
@@ -901,7 +967,7 @@ impl StateTable {
         // that skip it (Q3), which come into the next row.
         let jumps = b.rows.get(&row).is_some_and(|rc| rc.jumps);
         let (&next, boundary) = b.rows.range(row + 1..).find(|(_, c)| c.before.is_some())?;
-        let mut cell = boundary.before_scope_end.get(column)
+        let mut cell = boundary.before_scope_end.get(column).and_then(|cells| cells.get(column))
             .or_else(|| boundary.before.as_ref()?.get(column))?.clone();
         let definitely_dropped = boundary.why.get(column).is_some_and(|events| events.iter().any(|(arm, why)|
             arm.is_none() && matches!(why, Why::Dropped { local, how: "drops", early_exit: None, at_reassign: false, .. }
@@ -953,9 +1019,9 @@ impl StateTable {
         self.joins.get(&body)?.continuations.get(&branch).copied()
     }
 
-    pub(crate) fn join_field_cell(&self, function: FunctionStart, join: &JoinCell, column: &str) -> Option<Cell> {
+    pub(crate) fn join_field_cell(&self, function: FunctionStart, join: &JoinCell, column: &str) -> Option<&Cell> {
         let field = self.joins.get(&function.body)?.joins.get(&join.branch)?.get(column)?;
-        (field.cell.local == join.cell.local).then(|| field.cell.clone())
+        (field.cell.local == join.cell.local).then_some(&field.cell)
     }
 
     pub fn incoming_cell(&self, function: FunctionStart, column: &str, row: usize) -> Option<&Cell> {
@@ -1142,15 +1208,6 @@ impl StateTable {
         loan.drop_holder.as_ref()
     }
 
-    /// Whether `column` has no value on some row above `row` while in
-    /// scope (`let x;`): a binding a pattern gives its value when it comes
-    /// into scope (`if let Some(x) = o`) never has.
-    pub fn unassigned_above(&self, function: FunctionStart, column: &str, row: usize, cell: &Cell) -> bool {
-        let Some(b) = self.bodies.get(&function.body) else { return false };
-        let unassigned = |cells: &Cells| cells.get(column).is_some_and(|c| c.local == cell.local && c.init == Init::Unassigned);
-        b.rows.range(..row).any(|(_, rc)| unassigned(&rc.cells) || rc.arms.iter().any(|(_, cells)| unassigned(cells)))
-    }
-
     /// Whether the body moves `column`, a place it is in or a place in it
     /// out on some row (a `Move` fact): a column the table says moved (or
     /// maybe moved) with none is out of its scope there, not moved.
@@ -1241,15 +1298,6 @@ impl StateTable {
 
     /// The exits on an implicit arm have no source body of their own.
     /// All executable edges of the same compiler arm must agree.
-    pub fn implicit_arm_cell(&self, function: FunctionStart, column: &str, source: SourceArm) -> Option<Cell> {
-        let body = self.bodies.get(&function.body)?;
-        let cell = agreed(body.rows.values().flat_map(|row| row.indices(source).filter_map(move |i| {
-            let (arm, cells) = &row.arms[i];
-            (arm.runs_at_runtime && arm.has_exit).then(|| cells.get(column))
-        })))??;
-        Some(cell.clone())
-    }
-
     pub fn continuing_arm_cell(&self, function: FunctionStart, column: &str, row: usize, source: SourceArm) -> Option<Cell> {
         let r = self.bodies.get(&function.body)?.rows.get(&row)?;
         let mut cell = agreed(r.indices(source).map(|i| r.arms[i].0.continuing.as_ref()?.get(column)))??.clone();
@@ -1506,10 +1554,12 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         if let Some(before) = &r.before {
             rc.synthetic_before = before.synthetic.clone();
         }
-        rc.continuations = r.arm_continuations.iter()
-            .map(|(&next, exits)| (next, leg_cells(exits))).collect();
-        rc.before_scope_end = r.before_scope_end.iter().filter_map(|(column, state)|
-            Some((column.clone(), cells_of(state).remove(column)?))).collect();
+        rc.continuations = r.arm_continuations.iter().map(|(&next, edges)| {
+            (next, edges.iter().map(|edge| (edge.from.clone(), edge.to.clone(),
+                cells_of(&edge.state), edge.state.synthetic.clone())).collect())
+        }).collect();
+        rc.before_scope_end = r.before_scope_end.iter()
+            .map(|(column, state)| (column.clone(), cells_of(state))).collect();
         rc.synthetic = r.after.synthetic.clone();
         for a in &r.arms {
             let exit = b.switches.binary_search_by_key(&a.edge, |e| e.edge).ok().map(|i| &b.switches[i]);

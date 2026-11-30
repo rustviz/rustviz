@@ -5039,12 +5039,7 @@ fn timeline_segment_title(
     line: Option<usize>,
 ) -> String {
     if rap.is_ref() {
-        let cell = visualization_data.fn_source_lines.get(rap.hash()).zip(line)
-            .and_then(|(&function, row)| {
-                let src = rv_attrs::line_of(row, &visualization_data.row_lines)?;
-                visualization_data.state_table.segment_cell(function, rap.name(), src)
-            });
-        return reference_segment(state, rap, visualization_data, cell.as_ref()).1;
+        return reference_segment(state, rap, visualization_data, None).1;
     }
     if let State::FullPrivilege { s: LineState::Uninit | LineState::ConditionalRemainder } = state {
         return state.print_message_with_name(rap.name());
@@ -10226,7 +10221,7 @@ fn render_branches(
                     bottom: bottom.clamp(leg_end_y, merge_y.max(leg_end_y)), merge_y, own_y,
                 };
                 segs = planned_arm(rap, visualization_data, ev, branch, (*id, i), arm_plan,
-                    geometry, &ty.string_of_branch(i), &leg, &path, diagnostics);
+                    geometry, &ty.string_of_branch(i), &leg, diagnostics);
                 if let Some(end) = arm_plan.arm_end.filter(|end| end.kind == BoundaryKind::Return) {
                     let y = boundary_y(end) as f64;
                     if segs.last().is_some_and(|seg| seg.p2 == (branch_x, y)) {
@@ -10388,12 +10383,10 @@ impl ArmGeometry {
 fn planned_arm(
     rap: &ResourceAccessPoint, vd: &VisualizationData, event: &Event, arm: &BranchData,
     (id, index): (usize, usize), plan: &RowPlan, geometry: ArmGeometry, label: &str, leg: &str,
-    path: &[crate::facts::SourceArm],
     diagnostics: &mut String,
 ) -> Vec<BranchSeg> {
     use std::fmt::Write;
     let hash = *rap.hash();
-    let function = vd.fn_source_lines.get(&hash).copied();
     let joins = !arm.diverges;
     let mut segs = Vec::new();
     for interval in &plan.intervals {
@@ -10402,19 +10395,7 @@ fn planned_arm(
         let (y1, y2) = (boundary_y(from) as f64, boundary_y(to) as f64);
         if y1 < geometry.split_y || (joins && y2 > geometry.merge_y) { continue; }
         let cell = plan.cell(interval.cell);
-        let layout = cell.state();
-        let (state, title) = match cell {
-            DrawCell::Named(cell) if rap.is_ref() && cell.init == Init::Maybe =>
-                (layout, hover_messages::state_maybe_init(rap.name(), cell)),
-            DrawCell::Named(cell) if rap.is_ref() => reference_segment(&layout, rap, vd, Some(cell)),
-            DrawCell::Named(cell) if !rap.is_closure() => {
-                let facts = |name: &str| interval.related_cell(vd, function?, name, path);
-                let Some(piece) = owner_segment_of(rap, vd, from.row, &layout,
-                    Some((**cell).clone()), None, true, false, &facts) else { continue };
-                piece
-            }
-            _ => (layout.clone(), timeline_segment_title(&layout, rap, vd, Some(from.row))),
-        };
+        let Some((state, title)) = planned_segment(rap, vd, from.row, cell, true) else { continue };
         if title.is_empty() || !seg_drawn(rap, &state) { continue; }
         let token = RowPlan::cell_key(hash, interval.cell);
         let cell_id = format!("{token}:{id}:{index}");
@@ -10455,7 +10436,9 @@ fn planned_arm(
                 format!("{path} {title}")
             } else { title.clone() };
             if join {
-                if let Some(explanation) = fieldless_join_title(vd, rap, event, index, arm) {
+                if let Some(explanation) = interval.input.fact().ok().and_then(|cell|
+                    fieldless_join_title(vd, rap, id, index, cell))
+                {
                     title = format!("{explanation} {title}");
                 }
             }
@@ -10540,8 +10523,8 @@ fn imaginary_leg(
                 (state, hover_messages::state_imaginary_ref(rap.name(), kind.mutable, shared, may_lend))
             }
         }
-        Init::Own | Init::Partly => owner_segment_of(rap, vd, row, &full, Some(cell), Some(edge), false, false,
-            &|column| vd.state_table.imaginary_arm(edge)?.entry.get(column).cloned())?,
+        Init::Own | Init::Partly => owner_segment_of(rap, vd, row, &full, &cell, true, false,
+            &|column| vd.state_table.imaginary_arm(edge)?.entry.get(column))?,
     };
     let note = hover_messages::event_dot_dead_else_note(rap.name());
     Some((state, format!("{note}. At the entry to the borrow checker's imaginary path, {title}")))
@@ -10900,19 +10883,7 @@ fn render_trunk(
         let y2 = boundary_y(interval.to);
         let cell = plan.cell(interval.cell);
         if cell.init() == Init::Moved && !rap.is_ref() { continue; }
-        let layout = cell.state();
-        let (state, title) = match cell {
-            DrawCell::Named(cell) if rap.is_ref() && cell.init == Init::Maybe =>
-                (layout, hover_messages::state_maybe_init(rap.name(), cell)),
-            DrawCell::Named(cell) if rap.is_ref() => reference_segment(&layout, rap, vd, Some(cell)),
-            DrawCell::Named(cell) if !rap.is_closure() => {
-                let Some((state, title)) = owner_segment_of(rap, vd, from, &layout, Some((**cell).clone()),
-                    None, false, false, &|name| interval.related_cell(vd, function?, name, &[]))
-                    else { continue };
-                (state, title)
-            }
-            _ => (layout.clone(), timeline_segment_title(&layout, rap, vd, Some(from))),
-        };
+        let Some((state, title)) = planned_segment(rap, vd, from, cell, false) else { continue };
         if title.is_empty() { continue; }
         let title = if let_else_segment(vd, rap, history, from, to) {
             format!("{LET_ELSE_SUCCESS_TOOLTIP}{title}")
@@ -10941,78 +10912,45 @@ fn render_trunk(
 }
 
 /// Render a snapshot and read related places at that same boundary.
-fn owner_segment_of(
-    rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, layout: &State,
-    cell: Option<crate::facts::table::Cell>, imaginary: Option<crate::facts::ImaginaryEdgeId>, arm: bool, to_move: bool,
-    cell_for: &impl Fn(&str) -> Option<crate::facts::table::Cell>,
+fn planned_segment(
+    rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, cell: &DrawCell<'_>, arm: bool,
 ) -> Option<(State, String)> {
-    use crate::facts::table::Init;
+    let state = cell.state();
+    match cell.fact() {
+        Ok(cell) if rap.is_ref() && cell.init == Init::Maybe =>
+            Some((state, hover_messages::state_maybe_init(rap.name(), cell))),
+        Ok(cell) if rap.is_ref() => Some(reference_segment(&state, rap, vd, Some(cell))),
+        Ok(owner) if !rap.is_closure() => owner_segment_of(rap, vd, row, &state, owner,
+            false, arm, &|name| cell.related(name)),
+        _ => {
+            let title = timeline_segment_title(&state, rap, vd, Some(row));
+            Some((state, title))
+        }
+    }
+}
+
+fn owner_segment_of<'a>(
+    rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, layout: &State,
+    cell: &crate::facts::table::Cell, imaginary: bool, arm: bool,
+    cell_for: &impl Fn(&str) -> Option<&'a crate::facts::table::Cell>,
+) -> Option<(State, String)> {
     let name = rap.name();
     let table = &vd.state_table;
     let fn_line = *vd.fn_source_lines.get(rap.hash())?;
     let src = rv_attrs::line_of(row, &vd.row_lines)?;
-    let legacy = || Some((layout.clone(), timeline_segment_title(layout, rap, vd, Some(row))));
-    // No MIR place for it (a temporary, a static, an async fn's
-    // parameter, a `(parameter)` column) or no state here: 2.x's title.
-    let Some(cell) = cell else {
-        if matches!(layout, State::ResourceMoved { .. }) {
-            return None;
-        }
-        return private_member_segment(rap, vd, fn_line, row, layout, arm, cell_for).or_else(legacy);
-    };
     let full = State::FullPrivilege { s: LineState::Full };
-    if matches!(layout, State::ResourceMoved { .. }) && !(cell.init == Init::Partly && table.is_box(fn_line, name)) {
-        return None;
-    }
-    if imaginary.is_none() && cell.init == Init::Partly
+    if !imaginary && !arm && cell.init == Init::Partly
         && matches!(rap, ResourceAccessPoint::Struct(Struct { is_box: false, .. }))
-        && trunk_ends_at_fields(vd, fn_line, name, row, src)
+        && trunk_ends_at_fields(table, fn_line, name, cell_for)
     {
         return None;
     }
-    // The line holds a value where the cell says it may have none. A cell
-    // that says "maybe moved" where no row moves the place is where its
-    // scope ends
-    // (a `StorageDead` counts as a move in MIR's move data); "maybe
-    // unassigned" for a variable never without a value in its scope is
-    // read where the paths that never bound it join. 2.x's title
-    // stands for these lines: a solid line saying "moved" would contradict
-    // its own drawing. (A place moved or unassigned on every path, `let p
-    // = P {` .. `};` before its `};`, or moved on some paths only, or by
-    // the borrow checker's reckoning only, is the table's correction, Q5.)
-    let held = matches!(layout, State::FullPrivilege { s: LineState::Full } | State::PartialPrivilege { .. } | State::RevokedPrivilege { .. });
-    let artifact = match cell.init {
-        Init::Unassigned | Init::Moved => false,
-        Init::Maybe => match cell.cause {
-            Some("moved") => !table.has_move(fn_line, name, &cell),
-            // (A pattern's binding read where its block ends, joined with
-            // the way past the pattern, on which it never came into scope.)
-            Some("unassigned") => !cell.always_assigned && !table.unassigned_above(fn_line, name, src, &cell),
-            _ => false,
-        },
-        Init::Own | Init::Partly => false,
-    };
-    if imaginary.is_none() && held && artifact {
-        return legacy();
-    }
     match cell.init {
-        Init::Moved => {
-            // A pattern's move can already be in the entry snapshot.
-            // The stroke up to its mark still depicts the input value.
-            if arm && to_move {
-                return legacy();
-            }
-            let state = if arm || cell.borrowck_maybe && !to_move {
-                State::FullPrivilege { s: LineState::Uninit }
-            } else {
-                layout.clone()
-            };
-            return Some((state, hover_messages::state_moved_out(name, rap.is_ref() || rap.holds_value())));
-        }
+        Init::Moved => return None,
         Init::Unassigned => return Some((State::FullPrivilege { s: LineState::Uninit }, hover_messages::state_uninitialized(name))),
         Init::Maybe => {
             let title = if cell.mixed_init.is_some() {
-                hover_messages::state_maybe_init(name, &cell)
+                hover_messages::state_maybe_init(name, cell)
             } else if cell.cause == Some("imaginary") && !rap.holds_value() && !rap.is_ref() {
                 format!("{}. {}", timeline_segment_title(&full, rap, vd, Some(row)), hover_messages::state_maybe(name, cell.cause))
             } else if cell.always_assigned && cell.cause == Some("unassigned") {
@@ -11020,13 +10958,6 @@ fn owner_segment_of(
             } else {
                 hover_messages::state_maybe(name, cell.cause)
             };
-            // May have no value (the borrow checker's view, Q5: `let value;`
-            // assigned only in an irrefutable `if let`'s arm, #1867): it
-            // can't be used, so its line is dashed, as 2.x draws a local
-            // some branches leave unassigned, not solid.
-            if matches!(cell.cause, Some("unassigned" | "moved" | "imaginary")) && held {
-                return Some((State::FullPrivilege { s: LineState::Uninit }, title));
-            }
             return Some((layout.clone(), title));
         }
         Init::Own | Init::Partly => {}
@@ -11036,7 +10967,7 @@ fn owner_segment_of(
         let wrapper = if cell.lent.is_empty() {
             full
         } else {
-            let (state, borrow, ..) = owner_loan_title(rap, vd, fn_line, &cell, layout, row, false, arm);
+            let (state, borrow, ..) = owner_loan_title(rap, vd, fn_line, cell, layout, row, false, arm);
             title.push(' ');
             title.push_str(&borrow);
             state
@@ -11045,35 +10976,27 @@ fn owner_segment_of(
     }
     // A live loan of a part (a field, an element, a capture of one) restricts
     // the whole owner column, worded by the part (P1-3b).
-    let part_loan = imaginary.is_none().then(|| part_loan_state(
-        if matches!(layout, State::ResourceMoved { .. }) { &full } else { layout },
-        rap, vd, fn_line, &cell, cell_for,
-    )).flatten();
+    let part_loan = (!imaginary).then(|| part_loan_state(layout, rap, vd, fn_line, cell, cell_for)).flatten();
     let part_loan_style = match part_loan {
         Some((st, Some(title))) => return Some((st, title)),
         Some((st, None)) => Some(st),
         None => None,
     };
-    let parts = partly_moved_cell_title(rap, table, fn_line, src, &cell, cell_for);
-    // A connector into the mark of a move out of an enum's payload still
-    // depicts the whole value: the part is not moved out until the mark.
-    if arm && to_move && imaginary.is_none() && cell.init == Init::Partly && parts.is_none() {
-        return legacy();
-    }
+    let parts = partly_moved_cell_title(rap, table, fn_line, src, cell, cell_for);
     let whole_title = parts.is_none() && cell.init == Init::Own;
     let mut title = parts.unwrap_or_else(|| {
         if cell.init == Init::Partly {
             hover_messages::state_unnamed_part(name, cell.unnamed_maybe || cell.may)
         } else {
-            owner_value_title(rap, vd, fn_line, &cell, Some(row))
+            owner_value_title(rap, vd, fn_line, cell, Some(row))
         }
     });
     if cell.lent.is_empty() {
         return Some((part_loan_style.unwrap_or(full), title));
     }
-    let (state, mut loan_title, whole, keep_ownership) = owner_loan_title(rap, vd, fn_line, &cell, layout, row, imaginary.is_some(), arm);
-    if imaginary.is_none() {
-        if let Some(holder) = table.shared_drop_holder(fn_line, name, &cell) {
+    let (state, mut loan_title, whole, keep_ownership) = owner_loan_title(rap, vd, fn_line, cell, layout, row, imaginary, arm);
+    if !imaginary {
+        if let Some(holder) = table.shared_drop_holder(fn_line, name, cell) {
             append_drop_holder(&mut loan_title, name, holder);
         }
     }
@@ -11090,23 +11013,6 @@ fn owner_segment_of(
     Some((part_loan_style.unwrap_or(state), title))
 }
 
-/// A displayed private field can lack a cell. Read only loans whose
-/// MIR borrowed place contains the field, at the same drawing boundary.
-fn private_member_segment(
-    rap: &ResourceAccessPoint, vd: &VisualizationData, function: FunctionStart, row: usize,
-    layout: &State, arm: bool, cell_for: &impl Fn(&str) -> Option<crate::facts::table::Cell>,
-) -> Option<(State, String)> {
-    let ResourceAccessPoint::Struct(Struct { is_member: true, owner, local: Some(local), .. }) = rap else { return None };
-    let root = &vd.timelines.get(owner)?.resource_access_point;
-    let mut cell = cell_for(root.name()).filter(|cell| cell.local == Some(*local))?;
-    cell.lent.retain(|loan| vd.state_table.loan(function, loan.loan).is_some_and(|info|
-        info.lender_local == Some(*local) && info.private_fields.contains(rap.name())));
-    if cell.lent.is_empty() { return None; }
-    let (state, borrow, ..) = owner_loan_title(rap, vd, function, &cell, layout, row, false, arm);
-    let value = timeline_segment_title(layout, rap, vd, Some(row));
-    Some((state, if value.is_empty() { borrow } else { format!("{value}. {borrow}") }))
-}
-
 /// Keep the sharing explanation and explain the drop obligation.
 fn append_drop_holder(title: &mut String, name: &str, holder: &crate::facts::schema::DropLoanHolder) {
     let start = if holder.some_paths { ". On some paths, the" } else { ". The" };
@@ -11119,23 +11025,13 @@ fn append_drop_holder(title: &mut String, name: &str, holder: &crate::facts::sch
 
 /// Keep the ordinary owner explanation on the connector from a proven
 /// fieldless edge. The two columns are the lender and its former holder.
-fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
-    arm: usize, branch: &BranchData) -> Option<String> {
-    let Event::Branch { id, join, .. } = event else { return None };
+fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, id: usize,
+    arm: usize, cell: &crate::facts::table::Cell) -> Option<String> {
     if !vd.row_layout.fieldless_lenders.iter().any(|(&(b, a, lender), holder)|
-        b == *id && a == arm && (*rap.hash() == lender || rap.hash() == holder)) { return None; }
+        b == id && a == arm && (*rap.hash() == lender || rap.hash() == holder)) { return None; }
     let function = *vd.fn_source_lines.get(rap.hash())?;
-    let source = branch.source?;
-    let table = &vd.state_table;
-    let cell = table.arm_boundary_cell(function, rap.name(), source, true).cloned()
-        .or_else(|| join.as_ref().map(|j| j.cell.clone()))
-        .or_else(|| {
-            let end = branch.source_span?.end.0;
-            table.source_arm_cell(function, rap.name(), end, source)
-                .or_else(|| table.cell(function, rap.name(), end, end))
-        })?;
     (cell.init == crate::facts::table::Init::Own && cell.parts.is_none() && !cell.unnamed_maybe
-        && !cell.may_lend && cell.lent.is_empty()).then(|| owner_value_title(rap, vd, function, &cell, None))
+        && !cell.may_lend && cell.lent.is_empty()).then(|| owner_value_title(rap, vd, function, cell, None))
 }
 
 /// The ownership clause for a cell with its whole value.
@@ -11486,13 +11382,13 @@ fn owner_loan_title(
 /// reservation restricts like a shared loan until the call activates the
 /// borrow. The title is None where every lent part is named as the owner
 /// itself (an enum's payload): the owner's own loan title says it.
-fn part_loan_state(
+fn part_loan_state<'a>(
     state: &State,
     rap: &ResourceAccessPoint,
     data: &VisualizationData,
     fn_line: FunctionStart,
     cell: &crate::facts::table::Cell,
-    cell_for: &impl Fn(&str) -> Option<crate::facts::table::Cell>,
+    cell_for: &impl Fn(&str) -> Option<&'a crate::facts::table::Cell>,
 ) -> Option<(State, Option<String>)> {
     use crate::facts::table::Init;
     if rap.is_ref() || rap.is_fn() || rap.is_closure() || !matches!(cell.init, Init::Own | Init::Partly) {
@@ -11536,8 +11432,8 @@ fn part_loan_state(
         let exact = holder.is_some_and(|h| {
             loan.runs && loan.direct_holders.iter().any(|d| d == h)
                 && cell.holder_sources.get(h).is_some_and(|src| !src.is_empty() && src.iter().all(|&id| table.loan(fn_line, id).is_some_and(|l| lenders.contains(l.lender.as_str()))))
-                && !(rank(lent.kind) == 2 && data.timelines.values().map(|t| &t.resource_access_point)
-                    .any(|r| r.name() == h && r.is_ref() && !r.is_mutref() && data.fn_source_lines.get(r.hash()).is_some_and(|start| start.body == fn_line.body)))
+                && !(rank(lent.kind) == 2 && cell_for(h).and_then(|cell| cell.reference_type)
+                    .is_some_and(|kind| !kind.mutable))
         });
         let shown = holder.and_then(|h| display_place(data, fn_line, col, h));
         let place = loan.projected.as_ref().map_or_else(
@@ -11622,52 +11518,6 @@ fn part_display_name(vd: &VisualizationData, fn_line: FunctionStart, column: &st
         }
     }
     display_place(vd, fn_line, column, lender).filter(|d| !d.contains(" as ")).unwrap_or_else(|| format!("a part of {column}"))
-}
-
-/// An inserted dot row lies between MIR effects on the same source row.
-/// Read the completed effect there, or the next effect's entry if it is
-/// the first dot on the column. When the boundary lacks a compiler site,
-/// there is no source-row snapshot for that interval.
-fn segment_interval_cell(
-    rap: &ResourceAccessPoint, vd: &VisualizationData, row: usize, history: &[(usize, Event)],
-) -> Option<crate::facts::table::Cell> {
-    use crate::facts::schema::SegmentPoint;
-    let function = *vd.fn_source_lines.get(rap.hash())?;
-    let src = rv_attrs::line_of(row, &vd.row_lines)?;
-    let points = &vd.row_layout.segment_points;
-    let table = &vd.state_table;
-    let after = history.iter().filter_map(|(r, event)| {
-        let (anchor, cell) = match event {
-            Event::Branch { join: Some(join), merge_point, .. } => (*merge_point, &join.cell),
-            Event::Branch { .. } => return None,
-            _ => (*r, table.segment_point_cell(function, rap.name(), *points.get(&event.get_id())?)?),
-        };
-        (anchor <= row && rv_attrs::line_of(anchor, &vd.row_lines) == Some(src)).then_some((anchor, cell))
-    }).max_by_key(|(anchor, _)| *anchor);
-    if let Some((_, cell)) = after { return Some(cell.clone()); }
-    if history.iter().any(|(r, event)| *r <= row && rv_attrs::line_of(*r, &vd.row_lines) == Some(src)
-        && matches!(event, Event::InitRefParam { .. })) {
-        return table.segment_point_cell(function, rap.name(),
-            SegmentPoint::Before(rustc_middle::mir::Location::START)).cloned();
-    }
-    history.iter().find_map(|(r, event)| {
-        let anchor = match event {
-            Event::Branch { split_point, .. } => *split_point,
-            _ => *r,
-        };
-        if anchor <= row || rv_attrs::line_of(anchor, &vd.row_lines) != Some(src) {
-            return None;
-        }
-        if let Event::Branch { branch_history, .. } = event {
-            let source = branch_history.iter().find_map(|branch| branch.source)?;
-            return table.branch_entry_cell(function, rap.name(), source.branch).cloned();
-        }
-        let before = match *points.get(&event.get_id())? {
-            SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } =>
-                SegmentPoint::Before(at),
-        };
-        table.segment_point_cell(function, rap.name(), before).cloned()
-    })
 }
 
 fn reference_break_alt<'a>(
@@ -11978,44 +11828,20 @@ fn reference_segment(
     (if mutable { full } else { partial }, unrestricted)
 }
 
-/// A struct's trunk stops where the remaining fields' drawn legs carry
-/// them to their moves. Use the actual split/merge geometry and require
-/// the MIR state to confirm every field is gone at its respective end.
-fn trunk_ends_at_fields(vd: &VisualizationData, func: FunctionStart, name: &str, row: usize, src: usize) -> bool {
-    use crate::facts::table::Init;
-    let table = &vd.state_table;
-    let fields = table.fields_of(func, name);
-    if fields.is_empty() || !table.fields_complete(func, name) {
-        return false;
-    }
-    fields.iter().all(|f| {
-        let Some(t) = vd.timelines.values().find(|t| {
-            t.resource_access_point.name() == f && vd.fn_source_lines.get(t.resource_access_point.hash()).is_some_and(|start| start.body == func.body)
-        }) else {
-            return false;
-        };
-        let cell = if let Some(join) = t.history.iter().find_map(|(_, event)| match event {
-            Event::Branch { split_point, merge_point, join, .. } if *split_point <= row && row < *merge_point =>
-                Some(join.as_deref()),
-            _ => None,
-        }) {
-            join.map(|join| join.cell.clone())
-        } else if rv_attrs::line_of(row + 1, &vd.row_lines) == Some(src) {
-            segment_interval_cell(&t.resource_access_point, vd, row, &t.history)
-        } else {
-            table.segment_cell(func, f, src)
-        };
-        if cell.is_some_and(|c| c.init == Init::Moved && table.has_move(func, f, &c)) {
-            return true;
-        }
-        trunk_ends_at_fields(vd, func, f, row, src)
-    })
+/// Once every field has been moved, field columns can show their own ends.
+fn trunk_ends_at_fields<'a>(table: &crate::facts::table::StateTable, function: FunctionStart,
+    name: &str, cell_for: &impl Fn(&str) -> Option<&'a crate::facts::table::Cell>,
+) -> bool {
+    let fields = table.fields_of(function, name);
+    !fields.is_empty() && table.fields_complete(function, name) && fields.iter().all(|field|
+        cell_for(field).is_some_and(|cell| cell.init == Init::Moved && table.has_move(function, field, cell))
+            || trunk_ends_at_fields(table, function, field, cell_for))
 }
 
 /// Describe moved fields using their states at this segment's boundary.
-fn partly_moved_cell_title(rap: &ResourceAccessPoint, table: &crate::facts::table::StateTable,
+fn partly_moved_cell_title<'a>(rap: &ResourceAccessPoint, table: &crate::facts::table::StateTable,
     fn_line: FunctionStart, r: usize, cell: &crate::facts::table::Cell,
-    cell_for: &impl Fn(&str) -> Option<crate::facts::table::Cell>) -> Option<String> {
+    cell_for: &impl Fn(&str) -> Option<&'a crate::facts::table::Cell>) -> Option<String> {
     use crate::facts::table::Init;
     let mut parts = cell.parts.as_ref().cloned().unwrap_or_default();
     let imaginary: Vec<_> = parts.maybe.iter().filter(|p| cell_for(p)
@@ -12138,7 +11964,7 @@ fn partly_moved_cell_title(rap: &ResourceAccessPoint, table: &crate::facts::tabl
     // here, lent at most shared.
     let retained: Vec<_> = field_init.iter().filter_map(|(field, init)| {
         let cell = cell_for(field)?;
-        (*init == Init::Own && !has_partial_move(&cell)).then_some((field, cell))
+        (*init == Init::Own && !has_partial_move(cell)).then_some((field, cell))
     }).collect();
     let others_usable = complete && maybe.is_empty() && partly.is_empty() && partly_maybe.is_empty()
         && !retained.is_empty() && fields.iter().all(|field| {

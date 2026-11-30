@@ -36538,6 +36538,19 @@ fn part_loan_titles_keep_names_and_hedges() {
     }
 }
 
+#[test]
+fn issue_1966_joined_part_loan_names_its_live_holder() {
+    let svg = run_with_local_backend("rv3_part_loan_arms").timeline_panel_string();
+    // Each branch installs a different loan in r. Borrowck rejects
+    // borrowing all of p before r.clear() on the common continuation.
+    for (rows, places) in [("5-6", "p.a and p.b"), ("40-42", "p and p.b"), ("54-55", "p.a and p.b")] {
+        check_review_tip(&svg, &format!("p@L{rows}:line:revoked_privilege"),
+            &[&format!("the borrow checker counts {places} as mutably borrowed while r is in use"),
+                "so you can't use p as a whole"],
+            &["p.a is mutably borrowed by r", "p.b is mutably borrowed by r"]);
+    }
+}
+
 /// RustViz 3 P1-2: a struct's line reads what is moved out of it on each
 /// row from the state table (MIR's move paths), where 2.x replayed field
 /// histories and kept the trunk's text through a conditional's arms (in an
@@ -52017,6 +52030,20 @@ fn issue_1966_arm_cleanup_reaches_the_normal_join() {
             && common::geometry::near((pos("x1"), pos("y1")), (*x, *y))
             && common::geometry::near((pos("x2"), pos("y2")), (*join_x, *join_y))
     }), "the recovered value must reach the join on the guard's normal edge");
+}
+
+#[test]
+fn issue_1966_remaining_field_reaches_each_selected_move() {
+    // Both edges retain right after the initial move of left. They can
+    // read right and then move it into drop, but cannot use pair whole.
+    let svg = run_with_local_backend("remaining_field_reaches_its_arm_move_1966").timeline_panel_string();
+    for (from, to) in [(9, 10), (12, 13)] {
+        check_review_tip(&svg, &format!("pair@L{from}-{to}:line:full_privilege"),
+            &["pair.left was moved out", "pair can't be used as a whole", "pair still owns pair.right"],
+            &["pair is the owner of the resource", "pair.right was moved out"]);
+        check_review_tip(&svg, &format!("pair.right@L{to}:dot:move"),
+            &["moved into drop, which drops it"], &[]);
+    }
 }
 
 #[test]

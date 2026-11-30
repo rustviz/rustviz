@@ -3,8 +3,8 @@
 use super::rv_attrs;
 use super::timeline_panel::{event_anchor, fork_anchor, get_y_axis_pos, join_anchor};
 use crate::facts::SourceArm;
-use crate::facts::schema::{SegmentPoint, SyntheticCell};
-use crate::facts::table::{Cell, DrawKey, FunctionStart, Init, RowCell, RowExit, RowPlanColumn, RowTransition};
+use crate::facts::schema::SegmentPoint;
+use crate::facts::table::{Cell, DrawKey, Init, ObservedCell, RowCell, RowPlanColumn, RowTransition};
 use crate::svg_generator::data::{BranchData, Event, ResourceAccessPoint, ResourceTy, Timeline, VisualizationData, LINE_SPACE};
 use rustc_middle::mir::Location;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,13 +36,12 @@ pub(crate) struct Boundary {
     pub kind: BoundaryKind,
     pub row: usize,
     offset: i64,
-    pub point: Option<SegmentPoint>,
     pub checked_only: bool,
 }
 
 impl Boundary {
     pub(crate) fn at(kind: BoundaryKind, row: usize, offset: i64) -> Self {
-        Self { kind, row, offset, point: None, checked_only: false }
+        Self { kind, row, offset, checked_only: false }
     }
 }
 
@@ -60,132 +59,105 @@ fn ends_column(event: &Event) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct CellId(usize);
 
-pub(crate) struct Interval {
+pub(crate) struct Interval<'a> {
     pub from: Boundary,
     pub to: Boundary,
     pub cell: CellId,
-    row_exit: Option<RowExit>,
+    pub input: DrawCell<'a>,
 }
 
-impl Interval {
-    pub(crate) fn related_cell(
-        &self, vd: &VisualizationData, function: FunctionStart, name: &str, leg: &Leg,
-    ) -> Option<Cell> {
-        let table = &vd.state_table;
-        if let Some(exit) = self.row_exit {
-            return table.row_plan_exit(function, name, leg, exit).cloned();
-        }
-        if let Some(point) = self.from.point {
-            return table.row_plan_point(function, name, None, point)?.ok().cloned();
-        }
-        if matches!(self.from.kind, BoundaryKind::ArmEntry | BoundaryKind::LoopEntry) {
-            return table.arm_boundary_cell(function, name, *leg.last()?, false).cloned();
-        }
-        None
+#[derive(Clone, Copy)]
+pub(crate) struct DrawCell<'a>(ObservedCell<'a>);
+
+impl<'a> DrawCell<'a> {
+    pub(crate) fn fact(&self) -> RowCell<'a> {
+        self.0.cell
     }
-}
 
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum DrawCell {
-    Named(Box<Cell>),
-    Synthetic(SyntheticCell),
-}
+    pub(crate) fn related(&self, name: &str) -> Option<&'a Cell> {
+        self.0.related(name)
+    }
 
-impl DrawCell {
     pub(crate) fn init(&self) -> Init {
-        match self {
-            Self::Named(cell) => cell.init,
-            Self::Synthetic(cell) => cell.init,
-        }
-    }
-
-    fn from_fact(cell: RowCell<'_>) -> Self {
-        match cell {
-            Ok(cell) => Self::Named(Box::new(cell.clone())),
-            Err(cell) => Self::Synthetic(cell.clone()),
-        }
-    }
-
-    fn fact(&self) -> RowCell<'_> {
-        match self {
-            Self::Named(cell) => Ok(cell),
-            Self::Synthetic(cell) => Err(cell),
+        match self.fact() {
+            Ok(cell) => cell.init,
+            Err(cell) => cell.init,
         }
     }
 
     pub(crate) fn reference_live(&self) -> Option<bool> {
-        match self {
-            Self::Named(cell) => cell.reference_live(),
-            Self::Synthetic(cell) => cell.reference_type.map(|_| !cell.holds.is_empty()),
+        match self.fact() {
+            Ok(cell) => cell.reference_live(),
+            Err(cell) => cell.reference_type.map(|_| !cell.holds.is_empty()),
         }
     }
 
     fn same_access(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Named(a), Self::Named(b)) if a.local != b.local => false,
+        match (self.fact(), other.fact()) {
+            (Ok(a), Ok(b)) if a.local != b.local => false,
             _ => DrawKey::of(self.fact()) == DrawKey::of(other.fact()),
         }
     }
 
     fn same_interval(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Named(a), Self::Named(b)) => {
+        match (self.fact(), other.fact()) {
+            (Ok(a), Ok(b)) => {
                 // These observations describe the effects at the sample,
                 // not the value or its restrictions between samples.
-                let mut a = (**a).clone();
-                let b = b.as_ref();
+                let mut a = a.clone();
                 a.reassigned = b.reassigned;
                 a.unwind_before_write = b.unwind_before_write;
                 a.moved_in_arm = b.moved_in_arm;
                 a == *b
+                    && a.lent.iter().all(|loan| self.related(&loan.holder).map(|cell| &cell.holds)
+                        == other.related(&loan.holder).map(|cell| &cell.holds))
             }
-            _ => self == other,
+            _ => self.fact() == other.fact(),
         }
     }
 
     pub(crate) fn state(&self) -> crate::svg_generator::data::State {
-        match self {
-            Self::Named(cell) => crate::svg_generator::data::display_cell(cell),
+        match self.fact() {
+            Ok(cell) => crate::svg_generator::data::display_cell(cell),
             // The storage MIR reserves to receive a temporary is not a
             // source-level binding. Its lifeline starts when it has a value.
-            Self::Synthetic(cell) if cell.init == Init::Unassigned => crate::svg_generator::data::State::OutOfScope,
-            Self::Synthetic(cell) => crate::svg_generator::data::display_synthetic_cell(cell),
+            Err(cell) if cell.init == Init::Unassigned => crate::svg_generator::data::State::OutOfScope,
+            Err(cell) => crate::svg_generator::data::display_synthetic_cell(cell),
         }
     }
 }
 
-pub(crate) struct RowPlan {
-    pub intervals: Vec<Interval>,
-    cells: Vec<DrawCell>,
+pub(crate) struct RowPlan<'a> {
+    pub intervals: Vec<Interval<'a>>,
+    cells: Vec<DrawCell<'a>>,
     pub stops: Vec<Boundary>,
     pub declarations: Vec<Boundary>,
     dead_reference_rows: Vec<Boundary>,
     missing: Vec<MissingBoundary>,
-    pub arms: BTreeMap<(usize, usize), RowPlan>,
+    pub arms: BTreeMap<(usize, usize), RowPlan<'a>>,
     pub arm_end: Option<Boundary>,
 }
 
 /// These cells describe the selected successor and its own normal join
 /// edges. The join's common continuation (including any later store of
 /// the branch result) is a separate boundary on the parent leg.
-pub(crate) fn arm_cell(
-    vd: &VisualizationData, rap: &ResourceAccessPoint, arm: &BranchData, joining: bool,
-) -> Option<DrawCell> {
+pub(crate) fn arm_cell<'a>(
+    vd: &'a VisualizationData, rap: &ResourceAccessPoint, arm: &BranchData, joining: bool,
+) -> Option<DrawCell<'a>> {
     if arm.imaginary.is_some() || joining && arm.diverges {
         return None;
     }
-    let table = &vd.state_table;
     let function = *vd.fn_source_lines.get(rap.hash())?;
-    let source = arm.source?;
-    if let Some(place) = vd.row_layout.synthetic_places.get(rap.hash()) {
-        return table.synthetic_arm_boundary(function, place, source, joining)
-            .cloned().map(DrawCell::Synthetic);
+    let place = drawing_column(vd, rap);
+    vd.state_table.row_plan_arm(function, place, arm.source?, joining, joining && arm.e_data.is_empty()).map(DrawCell)
+}
+
+fn drawing_column<'a>(vd: &'a VisualizationData, rap: &'a ResourceAccessPoint) -> RowPlanColumn<'a> {
+    RowPlanColumn {
+        name: rap.name(),
+        local: rap.scope_local(),
+        synthetic: vd.row_layout.synthetic_places.get(rap.hash()),
     }
-    let cell = table.arm_boundary_cell(function, rap.name(), source, joining).cloned()
-        .or_else(|| (joining && arm.e_data.is_empty())
-            .then(|| table.implicit_arm_cell(function, rap.name(), source)).flatten())?;
-    (cell.local.is_some() && rap.scope_local().is_none_or(|local| cell.local == Some(local)))
-        .then(|| DrawCell::Named(Box::new(cell)))
 }
 
 struct MissingBoundary {
@@ -195,7 +167,7 @@ struct MissingBoundary {
     reason: &'static str,
 }
 
-impl RowPlan {
+impl<'a> RowPlan<'a> {
     fn empty(arm_end: Option<Boundary>) -> Self {
         Self {
             intervals: Vec::new(), cells: Vec::new(), stops: Vec::new(),
@@ -204,7 +176,7 @@ impl RowPlan {
         }
     }
 
-    pub(crate) fn cell(&self, id: CellId) -> &DrawCell {
+    pub(crate) fn cell(&self, id: CellId) -> &DrawCell<'a> {
         &self.cells[id.0]
     }
 
@@ -246,28 +218,28 @@ impl RowPlan {
     }
 }
 
-struct Endpoint {
+struct Endpoint<'a> {
     boundary: Boundary,
-    input: Option<DrawCell>,
-    output: Option<DrawCell>,
-    row_exit: Option<RowExit>,
+    input: Option<DrawCell<'a>>,
+    output: Option<DrawCell<'a>>,
     source: Option<usize>,
+    between_rows: bool,
     disconnects: bool,
 }
 
-impl Endpoint {
-    fn new(boundary: Boundary, input: Option<DrawCell>, output: Option<DrawCell>) -> Self {
+impl<'a> Endpoint<'a> {
+    fn new(boundary: Boundary, input: Option<DrawCell<'a>>, output: Option<DrawCell<'a>>) -> Self {
         Self {
             boundary,
             input,
             output,
-            row_exit: None,
             source: None,
+            between_rows: false,
             disconnects: false,
         }
     }
 
-    fn row(mut boundary: Boundary, input: Option<DrawCell>, output: Option<DrawCell>, changed: bool) -> Self {
+    fn row(mut boundary: Boundary, input: Option<DrawCell<'a>>, output: Option<DrawCell<'a>>, changed: bool) -> Self {
         use BoundaryKind::*;
         boundary.kind = match (&input, &output) {
             (Some(before), after) if before.reference_live() == Some(true)
@@ -287,35 +259,37 @@ impl Endpoint {
 /// Attach the row's ordered changes to proved marks when the complete
 /// transition chain agrees with both row snapshots. A call return can
 /// be sampled both after its terminator and on its outgoing edge.
-fn anchored_row(
-    transitions: &[RowTransition<'_>], marks: &BTreeMap<SegmentPoint, Boundary>,
-    input: Option<&DrawCell>, output: Option<&DrawCell>, visible: impl Fn(Boundary) -> bool,
-) -> Option<Vec<Endpoint>> {
-    let inactive = |cell: Option<&DrawCell>| cell.is_none_or(|cell|
+fn anchored_row<'a>(
+    transitions: &[RowTransition<'a>], marks: &BTreeMap<SegmentPoint, Boundary>,
+    input: Option<&DrawCell<'_>>, output: Option<&DrawCell<'_>>, visible: impl Fn(Boundary) -> bool,
+) -> Option<Vec<Endpoint<'a>>> {
+    let inactive = |cell: Option<&DrawCell<'_>>| cell.is_none_or(|cell|
         cell.init() == Init::Unassigned || cell.reference_live() == Some(false));
-    let same = |a: Option<&DrawCell>, b: Option<&DrawCell>| {
+    let same = |a: Option<&DrawCell<'_>>, b: Option<&DrawCell<'_>>| {
         inactive(a) && inactive(b) || a.zip(b).is_some_and(|(a, b)| a.same_access(b))
     };
     let occurrence = |point| match point {
         SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => at,
     };
-    let mut result: Vec<Endpoint> = Vec::new();
+    let mut result: Vec<Endpoint<'a>> = Vec::new();
     for change in transitions.chunk_by(|a, b| occurrence(a.point) == occurrence(b.point)) {
         // Two different outgoing sides of one effect require different
         // observations. Only merge snapshots that agree on this leg.
-        let first = &change[0];
-        let (before, after) = (first.input.map(DrawCell::from_fact), first.output.map(DrawCell::from_fact));
-        if !change.iter().all(|other| other.input == first.input && other.output == first.output) {
-            return None;
-        }
-        let mut anchors = change.iter().filter_map(|effect|
-            marks.get(&effect.point).map(|&mark| Boundary { point: Some(effect.point), ..mark }));
-        let Some(anchor) = anchors.next() else {
-            if inactive(before.as_ref()) && inactive(after.as_ref()) { continue; }
+        let mut anchors = change.iter().filter_map(|effect| {
+            let mark = *marks.get(&effect.point)?;
+            Some((effect, mark))
+        });
+        let Some((first, anchor)) = anchors.next() else {
+            if change.iter().all(|effect| inactive(effect.input.map(DrawCell).as_ref())
+                && inactive(effect.output.map(DrawCell).as_ref())) { continue; }
             return None;
         };
+        let (before, after) = (first.input.map(DrawCell), first.output.map(DrawCell));
         let y = boundary_y(anchor);
-        if !visible(anchor) || !anchors.all(|other| boundary_y(other) == y) {
+        if !visible(anchor) || !anchors.all(|(effect, other)| boundary_y(other) == y
+            && effect.input.map(|sample| sample.cell) == first.input.map(|sample| sample.cell)
+            && effect.output.map(|sample| sample.cell) == first.output.map(|sample| sample.cell))
+        {
             return None;
         }
         if let Some(previous) = result.last_mut() {
@@ -331,21 +305,22 @@ fn anchored_row(
     }
     let first = result.first()?;
     let last = result.last()?;
-    (same(input, first.input.as_ref()) && same(output, last.output.as_ref())).then_some(result)
+    (input.is_none_or(|input| same(Some(input), first.input.as_ref()))
+        && output.is_none_or(|output| same(Some(output), last.output.as_ref()))).then_some(result)
 }
 
-pub(crate) fn plan(vd: &VisualizationData, column: &Timeline) -> RowPlan {
+pub(crate) fn plan<'a>(vd: &'a VisualizationData, column: &Timeline) -> RowPlan<'a> {
     plan_leg(vd, column, &column.history, &[], Vec::new(), None)
 }
 
-fn plan_leg(
-    vd: &VisualizationData,
+fn plan_leg<'a>(
+    vd: &'a VisualizationData,
     column: &Timeline,
     history: &[(usize, Event)],
     leg: &Leg,
-    mut endpoints: Vec<Endpoint>,
+    mut endpoints: Vec<Endpoint<'a>>,
     arm_end: Option<Boundary>,
-) -> RowPlan {
+) -> RowPlan<'a> {
     use BoundaryKind::*;
 
     let mut result = RowPlan::empty(arm_end);
@@ -353,16 +328,8 @@ fn plan_leg(
     let hash = rap.hash();
     let function = vd.fn_source_lines.get(hash).copied();
     let table = &vd.state_table;
-    let place = RowPlanColumn {
-        name: rap.name(),
-        local: rap.scope_local(),
-        synthetic: vd.row_layout.synthetic_places.get(hash),
-    };
-    let named = |cell: &Cell| {
-        (cell.local.is_some() && place.local.is_none_or(|local| cell.local == Some(local)))
-            .then(|| DrawCell::Named(Box::new(cell.clone())))
-    };
-    let at = |point| table.row_plan_cell(function?, place, point).map(DrawCell::from_fact);
+    let place = drawing_column(vd, rap);
+    let at = |point| table.row_plan_cell(function?, place, point).map(DrawCell);
 
     let display_rows: BTreeMap<_, _> = vd.row_lines.iter().enumerate()
         .filter_map(|(row, source)| Some(((*source)?, row))).collect();
@@ -406,25 +373,23 @@ fn plan_leg(
             continue;
         };
         let source = branch_history.iter().find_map(|arm| arm.source);
-        let entry = function.zip(source).and_then(|(function, source)| {
-            if let Some(place) = place.synthetic {
-                return table.synthetic_branch_entry(function, place, source).cloned().map(DrawCell::Synthetic);
-            }
-            named(table.branch_entry_cell(function, rap.name(), source.branch)?)
-        });
+        let entry = function.zip(source).and_then(|(function, source)|
+            table.row_plan_fork(function, place, source)).map(DrawCell);
         let store = join.as_ref().and_then(|join| join.change.result_store).map(SegmentPoint::After);
         let joined = if let Some(store) = store {
             at(store)
-        } else if let Some(place) = place.synthetic {
-            function.zip(source).and_then(|(function, source)| table.synthetic_join_cell(function, place, source))
-                .cloned().map(DrawCell::Synthetic)
         } else {
-            join.as_ref().and_then(|join| named(&join.cell))
+            let branch = if place.synthetic.is_some() {
+                source.map(|arm| arm.branch)
+            } else {
+                join.as_ref().map(|join| join.branch)
+            };
+            function.zip(branch).and_then(|(function, branch)| table.row_plan_join(function, place, branch)).map(DrawCell)
         };
         let (fork_row, rise) = fork_anchor(history, index);
         let fork = Boundary::at(Fork, fork_row, -rise);
         let checked_only = join.as_ref().is_some_and(|join| join.checked_only);
-        let join = Boundary { point: store, checked_only, ..join_anchor(vd, hash, history, event) };
+        let join = Boundary { checked_only, ..join_anchor(vd, hash, history, event) };
         fork_ranges.push((boundary_y(fork), boundary_y(join)));
         let mut endpoint = Endpoint::new(fork, entry, None);
         endpoint.disconnects = true;
@@ -436,7 +401,7 @@ fn plan_leg(
 
     if let Some(function) = function {
         for (from, to, cell) in table.row_plan_continuations(function, place, leg) {
-            edges.insert((from, to), DrawCell::from_fact(cell));
+            edges.insert((from, to), DrawCell(cell));
         }
         let mut transitions = BTreeMap::<_, Vec<_>>::new();
         for transition in table.transitions(function, place, leg) {
@@ -458,14 +423,13 @@ fn plan_leg(
         };
 
         for (source, input, output) in table.row_cells(function, place, leg) {
-            if terminal.is_some_and(|(row, _, _)| source > row) { continue; }
+            if terminal.is_some_and(|(row, _)| source > row) { continue; }
             let Some(&row) = display_rows.get(&source) else { continue };
             let mut boundary = marks.get(&row).copied().unwrap_or_else(|| Boundary::at(Continuation, row, 0));
-            let mut input = input.map(DrawCell::from_fact);
-            let (row_exit, output) = output.map_or((None, None), |(exit, cell)|
-                (Some(exit), Some(DrawCell::from_fact(cell))));
+            let mut input = input.map(DrawCell);
+            let output = output.map(DrawCell);
             let anchored = transitions.get(&source)
-                .filter(|_| terminal.is_none_or(|(row, _, _)| row != source))
+                .filter(|_| terminal.is_none_or(|(row, _)| row != source))
                 .and_then(|changes| anchored_row(changes, &transition_marks,
                     input.as_ref(), output.as_ref(), |anchor| {
                         visible(anchor) && rv_attrs::line_of(anchor.row, &vd.row_lines) == Some(source)
@@ -482,9 +446,9 @@ fn plan_leg(
             // The selected compiler edge owns an apex. Sample later
             // effects on this same source row only at distinct anchors.
             if !visible(boundary) { continue; }
-            if let Some((terminal_row, point, before_exit)) = terminal {
+            if let Some((terminal_row, before_exit)) = terminal {
                 if source == terminal_row {
-                    let before_exit = before_exit.map(DrawCell::from_fact);
+                    let before_exit = before_exit.map(DrawCell);
                     let mark_y = boundary_y(boundary);
                     let below = Boundary { offset: boundary.offset + LINE_SPACE / 2, ..boundary };
                     if marks.contains_key(&row) && !ending_marks.contains(&mark_y) && visible(below)
@@ -494,8 +458,7 @@ fn plan_leg(
                         // The dot is an effect before the control-flow
                         // stop. The terminal input proves the value
                         // displayed in the gap between those two marks.
-                        let mut endpoint = Endpoint::row(boundary, input, before_exit.clone(), true);
-                        endpoint.boundary.point = point;
+                        let mut endpoint = Endpoint::row(boundary, input, before_exit, true);
                         endpoint.source = Some(source);
                         result.record_endpoint(&endpoint);
                         endpoints.push(endpoint);
@@ -505,7 +468,6 @@ fn plan_leg(
                         input = input.or(before_exit);
                     }
                     boundary.kind = Return;
-                    boundary.point = point;
                     result.arm_end = Some(boundary);
                     let mut endpoint = Endpoint::new(boundary, input, None);
                     endpoint.source = Some(source);
@@ -516,8 +478,8 @@ fn plan_leg(
             }
             if input.is_none() && output.is_none() { continue; }
             let mut endpoint = Endpoint::row(boundary, input, output, transitions.contains_key(&source));
-            endpoint.row_exit = row_exit;
             endpoint.source = Some(source);
+            endpoint.between_rows = !marks.contains_key(&row);
             result.record_endpoint(&endpoint);
             if endpoint.boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
                 result.declarations.push(endpoint.boundary);
@@ -538,8 +500,8 @@ fn plan_leg(
     result
 }
 
-impl RowPlan {
-    fn record_endpoint(&mut self, endpoint: &Endpoint) {
+impl<'a> RowPlan<'a> {
+    fn record_endpoint(&mut self, endpoint: &Endpoint<'_>) {
         let boundary = endpoint.boundary;
         self.note_reference_exit(boundary, endpoint.output.as_ref());
         if matches!(boundary.kind, BoundaryKind::Return | BoundaryKind::Move |
@@ -549,7 +511,7 @@ impl RowPlan {
         }
     }
 
-    fn note_reference_exit(&mut self, boundary: Boundary, output: Option<&DrawCell>) {
+    fn note_reference_exit(&mut self, boundary: Boundary, output: Option<&DrawCell<'_>>) {
         if output.is_some_and(|cell|
             matches!(cell.init(), Init::Own | Init::Partly) && cell.reference_live() == Some(false))
         {
@@ -557,8 +519,8 @@ impl RowPlan {
         }
     }
 
-    fn sweep(&mut self, endpoints: Vec<Endpoint>, leg: &Leg, forks: &[(i64, i64)],
-        edges: &BTreeMap<(usize, usize), DrawCell>,
+    fn sweep(&mut self, endpoints: Vec<Endpoint<'a>>, leg: &Leg, forks: &[(i64, i64)],
+        edges: &BTreeMap<(usize, usize), DrawCell<'a>>,
     ) {
         for pair in endpoints.windows(2) {
             let [left, right] = pair else { unreachable!() };
@@ -568,9 +530,9 @@ impl RowPlan {
             }
             let rows = left.source.zip(right.source);
             let edge = rows.and_then(|rows| edges.get(&rows)).filter(|edge| {
-                // The incoming row may combine this edge with other
-                // arrivals. For the stroke up to that row, use the state
-                // of this edge when its own source confirms it.
+                // The checked row can include other arrivals. Never
+                // replace its outgoing state with a less restrictive
+                // observation from an executable edge.
                 !matches!(left.boundary.kind, BoundaryKind::Return | BoundaryKind::StorageDead)
                     && match (&left.output, &right.input) {
                         (Some(cell), _) | (None, Some(cell)) => cell.same_access(edge),
@@ -580,21 +542,19 @@ impl RowPlan {
             match (left.output.as_ref().or(edge), edge.or(right.input.as_ref())) {
                 (Some(out), Some(input)) if out.same_access(input) => {
                     if let Some(previous) = self.intervals.last_mut().filter(|previous| {
-                        left.boundary.kind == BoundaryKind::Continuation
+                        (leg.is_empty() || left.between_rows) && left.boundary.kind == BoundaryKind::Continuation
                             && boundary_y(previous.to) == start
                             && !previous.from.checked_only
                             && self.cells[previous.cell.0].same_interval(out)
                     }) {
                         previous.to = right.boundary;
+                        previous.input = *input;
                     } else {
                         let cell = CellId(self.cells.len());
-                        self.cells.push(out.clone());
-                        let row_exit = if left.output.is_none() {
-                            rows.map(|(from, to)| RowExit::Continuation { from, to })
-                        } else {
-                            left.row_exit
-                        };
-                        self.intervals.push(Interval { from: left.boundary, to: right.boundary, cell, row_exit });
+                        self.cells.push(*out);
+                        self.intervals.push(Interval {
+                            from: left.boundary, to: right.boundary, cell, input: *input,
+                        });
                     }
                 }
                 (None, None) => {}
@@ -627,7 +587,7 @@ impl RowPlan {
     }
 
     fn plan_arms(
-        &mut self, vd: &VisualizationData, column: &Timeline, event: &Event,
+        &mut self, vd: &'a VisualizationData, column: &Timeline, event: &Event,
         leg: &Leg, fork: Boundary, join: Boundary,
     ) {
         use crate::svg_generator::data::BranchType;
