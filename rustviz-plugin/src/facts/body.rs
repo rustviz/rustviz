@@ -8638,30 +8638,35 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // The arms' join connectors precede the merged state. A loan's
         // holder can still be initialized on one incoming edge only.
         let mut by_arm = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
+        let mut input_arms = BTreeMap::new();
         for &pred in &preds {
-            let runs = edge_executes(pred);
-            let selected = (at.statement_index == 0).then(|| SwitchEdge {
-                switch: pred, successor: at.block,
-            }).and_then(|edge| super::control::entered(&switches, edge));
-            let arm = selected.filter(|arm| arm.branch == id).or_else(|| {
+            let mut copies = runtime_edge(pred).peekable();
+            let runs = copies.peek().is_some();
+            let arm = if runs {
+                let mut arms = copies.map(|copy| super::control::join_input_arm(
+                    tcx, body, &rt_body, &executes, &switches, original_location, id, at, copy,
+                ));
+                arms.next().flatten().filter(|&index| arms.all(|other| other == Some(index)))
+            } else {
+                let direct = (at.statement_index == 0).then(|| SwitchEdge { switch: pred, successor: at.block })
+                    .and_then(|edge| super::control::entered(&switches, edge)).filter(|arm| arm.branch == id);
                 // A checked-only arm may lack a runtime path or a
                 // body scope, as with an impossible implicit else.
-                if runs { return None; }
-                let mut arms = switches.iter().filter(|exit| exit.branch == Some(id)
+                let mut arms: BTreeSet<_> = switches.iter().filter(|exit| exit.branch == Some(id)
                     && doms.dominates(exit.edge.successor, pred.block))
-                    .filter_map(|exit| exit.arm).collect::<BTreeSet<_>>();
-                let index = arms.pop_first().filter(|_| arms.is_empty())?;
-                Some(super::SourceArm { branch: id, index })
-            }).or_else(|| {
-                arm_paths(&[pred]).pop()?.into_iter().find(|arm| arm.branch == id)
-            }).or_else(|| {
-                if !edge_runs(pred) || at.statement_index != 0 { return None; }
-                super::control::common_entry(tcx, &switches, body, at.block, &BTreeSet::from([pred.block]))
-                    .filter(|arm| arm.branch == id)
-            });
+                    .filter_map(|exit| exit.arm).collect();
+                direct.map(|arm| arm.index).or_else(|| arms.pop_first().filter(|_| arms.is_empty())).or_else(|| {
+                    arm_paths(&[pred]).pop()?.into_iter().find(|arm| arm.branch == id).map(|arm| arm.index)
+                })
+            };
             if let Some(arm) = arm {
-                let (real, checked) = by_arm.entry(arm.index).or_default();
-                if runs { real.push(pred); } else { checked.push(pred); }
+                let (real, checked) = by_arm.entry(arm).or_default();
+                if runs {
+                    input_arms.insert(pred, arm);
+                    real.push(pred);
+                } else {
+                    checked.push(pred);
+                }
             }
         }
         for (arm, (real, checked)) in by_arm {
@@ -8798,7 +8803,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
                 _ => {}
             }
-            JoinEdge { from, runs: executable, state: edge_state, synthetic }
+            JoinEdge { from, runs: executable, arm: input_arms.get(&from).copied(), state: edge_state, synthetic }
         }).collect();
         for (_, place, name) in columns.iter().chain(&synth) {
             if state.locals.get(name) != Some(&Some(place.local)) { continue; }

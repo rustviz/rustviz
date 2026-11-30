@@ -762,6 +762,9 @@ pub struct JoinEdge {
     #[serde(serialize_with = "location")]
     pub from: Location,
     pub runs: bool,
+    /// Index of the source arm selected on every executable path to this edge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arm: Option<usize>,
     pub state: BTreeMap<String, &'static str>,
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,

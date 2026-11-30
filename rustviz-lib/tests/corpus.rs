@@ -51986,6 +51986,30 @@ fn issue_1966_arm_cleanup_reaches_the_normal_join() {
 }
 
 #[test]
+fn issue_1966_irrefutable_binding_reaches_its_join() {
+    let svg = run_with_local_backend("dead_else_1873").timeline_panel_string();
+    // The real successor of the pattern candidate initializes value
+    // and ends binding's storage before the join. The imaginary edge
+    // still makes a read of value after the join fail with E0381.
+    check_review_tip(&svg, "value@L11:branch_line:full_privilege_gray",
+        &["leads from the if let branch to where the branches join", "value is the owner"],
+        &["hasn't been made yet"]);
+    check_review_tip(&svg, "value@L11:dot:branch_join",
+        &["assigned on every path that runs", "value can't be used here"], &[]);
+}
+
+#[test]
+fn issue_1966_extended_temporary_reaches_the_normal_drop() {
+    let svg = run_with_local_backend("straight_display_windows_1966").timeline_panel_string();
+    // Some lends its field to kept. The Some path returns from see before
+    // it drops the temporary. None returns directly from the else.
+    check_review_tip(&svg, "(temporary_2)@L117-118:line:full_privilege",
+        &["(temporary 2) is the owner of the resource"], &["resource is being shared"]);
+    check_review_tip(&svg, "(temporary_2)@L118:dot:owner_go_out_of_scope",
+        &["kept alive past the end of its statement", "It is dropped here"], &[]);
+}
+
+#[test]
 fn issue_1966_whole_move_ends_the_stroke_on_its_arm() {
     let svg = run_with_local_backend("arm_join_boundaries_1966").timeline_panel_string();
     let moves = rv_elements(&svg, "value@L22:dot:move");

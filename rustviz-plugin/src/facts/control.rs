@@ -133,10 +133,21 @@ pub(super) fn candidate(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> Opti
         // instruction before the continuation following the statement.
         return (stmt.els.is_some() && stmt.pat.span == term.source_info.span).then_some(SourceArm { branch, index: 1 });
     }
-    let Node::Expr(expr) = tcx.hir_node(branch) else { return None };
-    let ExprKind::Match(_, arms, _) = expr.kind else { return None };
-    let (index, arm) = unique_pattern(arms, |arm| arm.pat.span == term.source_info.span)?;
-    arm.guard.is_none().then_some(SourceArm { branch, index })
+    if let Node::Expr(expr) = tcx.hir_node(branch) {
+        if let ExprKind::Match(_, arms, _) = expr.kind {
+            let (index, arm) = unique_pattern(arms, |arm| arm.pat.span == term.source_info.span)?;
+            return arm.guard.is_none().then_some(SourceArm { branch, index });
+        }
+    }
+    // The successful candidate of a single `if let` commits to its
+    // then arm. A candidate in a let-chain can still fail a later test.
+    std::iter::once((branch, tcx.hir_node(branch))).chain(tcx.hir_parent_iter(branch))
+        .find_map(|(branch, node)| {
+            let Node::Expr(expr) = node else { return None };
+            let ExprKind::If(cond, ..) = expr.kind else { return None };
+            let ExprKind::Let(binding) = cond.kind else { return None };
+            (binding.pat.span == term.source_info.span).then_some(SourceArm { branch, index: 0 })
+        })
 }
 
 fn unique_pattern<'hir>(arms: &'hir [Arm<'hir>], matches: impl Fn(&Arm<'hir>) -> bool) -> Option<(usize, &'hir Arm<'hir>)> {
@@ -569,6 +580,45 @@ pub(super) fn common_entry(
 pub(super) fn entered(exits: &[SwitchExit], key: SwitchEdge) -> Option<SourceArm> {
     let e = &exits[exits.binary_search_by_key(&key, |e| e.edge).ok()?];
     Some(SourceArm { branch: e.branch?, index: e.arm? })
+}
+
+/// Walk an executable join input backwards to its selected arm. Cleanup
+/// can be outside the arm's source scope, and multiple paths can share it.
+/// All of the paths reaching this input must agree. Stop at this branch's
+/// continuation so a loop cannot reuse the choice from an older iteration.
+pub(super) fn join_input_arm(
+    tcx: TyCtxt<'_>, body: &Body<'_>, runtime: &Body<'_>, executed: &BTreeSet<BasicBlock>,
+    switches: &[SwitchExit], original: impl Fn(Location) -> Location,
+    branch: HirId, join: Location, from: Location,
+) -> Option<usize> {
+    let mut work = vec![(from, join)];
+    let mut seen = BTreeSet::new();
+    let mut selected = None;
+    while let Some((at, next)) = work.pop() {
+        if !seen.insert((at, next)) { continue; }
+        let loc = original(at);
+        if loc == join { return None; }
+        let choose = |arm: &SourceArm| arm.branch == branch;
+        let on_edge = (at == runtime.terminator_loc(at.block)).then(|| {
+            let to = original(next).block;
+            entered(switches, SwitchEdge { switch: loc, successor: to }).or_else(|| {
+                matches!(body[loc.block].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
+                    if real_target == to).then(|| candidate(tcx, body, loc)).flatten()
+            })
+        }).flatten().filter(choose);
+        let source = body.location_to_hir_id(loc);
+        if let Some(arm) = on_edge.or_else(|| enclosing_arms(tcx, source, false).into_iter().find(choose)) {
+            if selected.replace(arm.index).is_some_and(|previous| previous != arm.index) { return None; }
+        } else if loc.statement_index > 0 {
+            work.push((Location { statement_index: at.statement_index - 1, ..at }, at));
+        } else {
+            let previous = real_predecessors(runtime, at.block);
+            let mut previous = previous.into_iter().filter(|bb| executed.contains(bb)).peekable();
+            if previous.peek().is_none() { return None; }
+            work.extend(previous.map(|bb| (runtime.terminator_loc(bb), at)));
+        }
+    }
+    selected
 }
 
 impl super::BodyFacts {

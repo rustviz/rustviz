@@ -330,10 +330,6 @@ fn plan_leg(
         let start = endpoints.iter().find(|endpoint| matches!(endpoint.boundary.kind, Entry | ArmEntry | LoopEntry))
             .map_or(i64::MIN, |endpoint| boundary_y(endpoint.boundary));
         let end = arm_end.map_or(i64::MAX, boundary_y);
-        let join_from = leg.last().filter(|_| arm_end.is_some())
-            .and_then(|&arm| table.arm_join_from_row(function, arm));
-        let join_input = endpoints.iter().find(|endpoint| matches!(endpoint.boundary.kind, ArmExit | LoopExit))
-            .and_then(|endpoint| endpoint.input.clone());
         let terminal = (!leg.is_empty() && arm_end.is_none())
             .then(|| table.arm_terminal(function, place, leg)).flatten();
 
@@ -351,9 +347,6 @@ fn plan_leg(
 
             let mut input = input.map(DrawCell::from_fact);
             let mut output = output.map(DrawCell::from_fact);
-            if join_from == Some(source) {
-                output.clone_from(&join_input);
-            }
             result.note_reference_exit(boundary, output.as_ref());
             if let Some((terminal_row, point, before_exit)) = terminal {
                 if source > terminal_row { continue; }

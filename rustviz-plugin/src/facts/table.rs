@@ -345,6 +345,7 @@ struct BodyTable {
     row_plan_points: BTreeMap<SegmentPoint, (Cells, SyntheticCells)>,
     row_plan_samples: Vec<(usize, Vec<SourceArm>, SegmentPoint)>,
     scope_inputs: BTreeMap<usize, BTreeMap<String, Vec<(Local, SegmentPoint)>>>,
+    synthetic_scope_inputs: BTreeMap<usize, Vec<(TransientPlace, SegmentPoint)>>,
     row_plan_exits: Vec<(usize, Vec<SourceArm>, SegmentPoint)>,
     #[cfg(test)]
     synthetic_cleanup: BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
@@ -723,26 +724,47 @@ impl StateTable {
         &'a self, function: FunctionStart, column: RowPlanColumn<'a>, leg: &'a [SourceArm],
     ) -> impl Iterator<Item = (usize, Option<RowCell<'a>>, Option<RowCell<'a>>)> + 'a {
         self.bodies.get(&function.body).into_iter().flat_map(move |body| {
-            let arm_entry = leg.last().and_then(|arm|
-                body.arm_boundaries.get(&arm.branch)?.get(&arm.index)?.row_entry.as_ref());
+            let boundaries = leg.last().and_then(|arm| body.arm_boundaries.get(&arm.branch)?.get(&arm.index));
+            let arm_entry = boundaries.and_then(|boundary| boundary.row_entry.as_ref());
             body.rows.iter().map(move |(&line, row)| {
-                let output = row.cell_for_drawing(column, leg, true);
+                let mut output = row.cell_for_drawing(column, leg, true).or_else(|| {
+                    // The selected join edge can complete a row whose exit
+                    // has no separate snapshot. A recorded row exit may be
+                    // before a later effect at the join.
+                    let boundary = boundaries.filter(|boundary| boundary.join_from_row == Some(line))?;
+                    column.select(boundary.join.as_ref().and_then(|cells| cells.get(column.name)),
+                        boundary.synthetic_join.as_ref().zip(column.synthetic).and_then(|(cells, place)| cells.get(place)))
+                });
+                let on_leg = |point| body.row_plan_samples.iter().any(|&(_, ref path, sample)|
+                    sample == point && leg.iter().all(|arm| path.contains(arm)));
+                let synthetic_cleanup = column.synthetic.and_then(|place| {
+                    if output.is_some_and(|cell| cell.is_err_and(|cell| cell.init.has_value())) {
+                        return None;
+                    }
+                    agreed(body.synthetic_scope_inputs.get(&line)?.iter().filter_map(|(root, point)| {
+                        (root.local == place.local && place.projection.starts_with(&root.projection)
+                            && on_leg(*point))
+                            .then(|| self.synthetic_point_cell(function, place, *point))
+                    }))?.filter(|cell| cell.init.has_value())
+                });
+                if synthetic_cleanup.is_some() {
+                    output = None;
+                }
                 let cleanup = || {
                     if column.synthetic.is_some() || output.is_some_and(|cell| cell.is_ok_and(|cell| cell.init.has_value())) {
                         return None;
                     }
                     let inputs = body.scope_inputs.get(&line)?.get(column.name)?;
                     agreed(inputs.iter().filter_map(|&(local, point)| {
-                        if column.local.is_some_and(|actual| actual != local) || !body.row_plan_samples.iter()
-                            .any(|&(_, ref path, sample)| sample == point && leg.iter().all(|arm| path.contains(arm)))
-                        {
+                        if column.local.is_some_and(|actual| actual != local) || !on_leg(point) {
                             return None;
                         }
                         self.row_plan_point(function, column.name, None, point)?
                             .ok().filter(|cell| cell.local == Some(local))
                     })).map(Ok)
                 };
-                let input = cleanup().or_else(|| row.cell_for_drawing(column, leg, false)).or_else(|| {
+                let input = synthetic_cleanup.map(Err).or_else(cleanup)
+                    .or_else(|| row.cell_for_drawing(column, leg, false)).or_else(|| {
                     let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
                     column.select(named.get(column.name), column.synthetic.and_then(|place| synthetic.get(place)))
                 });
@@ -778,10 +800,6 @@ impl StateTable {
         let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
         let cells = if joining { &bounds.synthetic_join } else { &bounds.synthetic_entry };
         cells.as_ref()?.get(place)
-    }
-
-    pub(crate) fn arm_join_from_row(&self, function: FunctionStart, arm: SourceArm) -> Option<usize> {
-        self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?.join_from_row
     }
 
     pub(crate) fn synthetic_join_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -1604,6 +1622,19 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     for (local, column, row, point) in b.scope_ends.normal_inputs() {
         scope_inputs.entry(row).or_default().entry(column.to_owned()).or_default().push((local, point));
     }
+    // A lifetime-extended temporary may reach cleanup on a different
+    // edge from the row's entry. An initializer that can skip creating
+    // this temporary needs separate cells for its cleanup paths.
+    let unconditional: BTreeSet<_> = b.temps.iter().filter(|temp| temp.extended && !temp.conditional)
+        .map(|temp| temp.local).collect();
+    let synthetic_scope_inputs = b.rows.iter().filter_map(|row| {
+        let inputs: Vec<_> = row.facts.iter().filter_map(|event| {
+            let Fact::TempDrop { place, extended: true, early_exit: None, .. } = &event.fact else { return None };
+            (event.drop_route == DropRoute::Normal && unconditional.contains(&place.local))
+                .then(|| (place.clone(), SegmentPoint::Before(event.occurrence.at)))
+        }).collect();
+        (!inputs.is_empty()).then_some((row.line, inputs))
+    }).collect();
     #[cfg(test)]
     let synthetic_cleanup = b.synthetic_cleanup.iter().filter_map(|((drop, place), inputs)| {
         let at = |point| b.segment_points.get(&point)?.synthetic.get(place);
@@ -1633,7 +1664,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         }))
     }).collect();
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
-        row_plan_points, row_plan_samples: b.row_plan_samples.clone(), scope_inputs,
+        row_plan_points, row_plan_samples: b.row_plan_samples.clone(), scope_inputs, synthetic_scope_inputs,
         row_plan_exits: b.row_plan_exits.clone(),
         #[cfg(test)]
         synthetic_cleanup,
