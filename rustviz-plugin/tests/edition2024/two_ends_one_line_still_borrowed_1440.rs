@@ -5,12 +5,12 @@
 // In the block expression, y4.len() returns before x4.len().
 // In the last function, each arm releases the unused loan on entry.
 // The loan used for formatting continues until that call returns.
-// A lender stays read-only until its remaining shared borrow ends.
+// The lender stays borrowed until its remaining shared borrow ends.
 
-fn let_chain() {
+fn let_chain(i: usize) {
     let v1 = vec![String::from("rust")];
     let x1 = &v1[0];
-    if let Some(_y1) = v1.first() && x1.is_empty() {
+    if let Some(_y1) = v1.get(i) && x1.is_empty() {
     }
 }
 
@@ -23,12 +23,12 @@ fn let_chain_in_arm(c: bool) {
     }
 }
 
-fn let_chain_in_else_if(c: bool) {
+fn let_chain_in_else_if(c: bool, i: usize) {
     let v3 = vec![String::from("rust")];
     let x3 = &v3[0];
     if c {
         println!("{}", x3);
-    } else if let Some(_y3) = v3.first() && x3.is_empty() {
+    } else if let Some(_y3) = v3.get(i) && x3.is_empty() {
     }
 }
 
@@ -51,9 +51,11 @@ fn other_arm_end_while_shared(c: bool) {
 }
 
 fn main() {
-    let_chain();
+    let_chain(0);
+    let_chain(1);
     let_chain_in_arm(true);
-    let_chain_in_else_if(false);
+    let_chain_in_else_if(false, 0);
+    let_chain_in_else_if(false, 1);
     block_in_let();
     other_arm_end_while_shared(false);
 }

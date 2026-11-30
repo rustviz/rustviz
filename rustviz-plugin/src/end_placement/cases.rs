@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A boolean temporary sometimes holds a literal (the final expression of
 /// a condition block). Borrowck MIR still contains both switch targets.
-fn feasible(body: &Body<'_>, edge: SwitchEdge) -> bool {
+pub(super) fn feasible(body: &Body<'_>, edge: SwitchEdge) -> bool {
   let block = &body[edge.switch.block];
   let TerminatorKind::SwitchInt { discr, targets } = &block.terminator().kind else { return true };
   let value = match discr {

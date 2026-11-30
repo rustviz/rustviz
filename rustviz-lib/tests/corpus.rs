@@ -21108,7 +21108,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s4.name goes out of scope. No resource is dropped.",
             "s5.name's resource is moved",
             // set_if's implicit else arm, after slot's borrow ended (#1438).
-            "slot's borrow has ended on this path",
+            "slot's borrow has ended on this path. slot holds a mutable reference; it can read and write the borrowed resource",
         ],
         must_not_contain: &[
             "slot has no value yet",
@@ -24852,7 +24852,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // The rest of an arm is "borrow has ended", never "no value yet":
         // r had a value, its borrow is over.
         must_contain: &[
-            "s's borrow has ended on this path",
+            "s's borrow has ended on this path. s holds a mutable reference; it can read and write the borrowed resource",
+            "s's borrow has ended on this path. s holds an immutable reference; it can read the borrowed resource",
             "s's borrow ended in each branch above",
             "r's borrow has ended on this path",
             "r's borrow ended in each branch above",
@@ -25576,14 +25577,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // pattern copies the payload before the call using the indexed
         // reference. On the failure path it skips both operations.
         // #1442: the else arm skips x5's use but uses r5.
+        // The ordering pin also checks v1's release within a combined dot.
         must_contain: &[
-            "When the pattern matches, the shared borrow reaching _y1 ends at the copy. The shared borrow reaching x1 keeps v1 read-only while the borrow is live",
-            "When the pattern matches, the shared borrow reaching _y2 ends at the copy. The shared borrow reaching x2 keeps v2 read-only while the borrow is live",
-            "When the pattern matches, the shared borrow reaching _y3 ends at the copy. The shared borrow reaching x3 keeps v3 read-only while the borrow is live",
-            "The shared borrow reaching y4 ends when its call returns. The shared borrow reaching x4 keeps v4 read-only while the borrow is live",
+            "When the pattern matches, the shared borrow reaching _y2 ends at the copy. The shared borrow reaching x2 keeps v2 borrowed",
+            "When the pattern matches, the shared borrow reaching _y3 ends at the copy. The shared borrow reaching x3 keeps v3 borrowed",
+            "The shared borrow reaching y4 ends when its call returns. The shared borrow reaching x4 keeps v4 borrowed",
             "s5's resource is no longer borrowed by x5, but is still immutably borrowed by r5",
         ],
         must_not_contain: &[
+            "keeps v1 read-only", "keeps v2 read-only", "keeps v3 read-only", "keeps v4 read-only",
             "v1's resource is no longer borrowed by x1, but is still immutably borrowed by _y1",
             "v2's resource is no longer borrowed by x2, but is still immutably borrowed by _y2",
             "v3's resource is no longer borrowed by x3, but is still immutably borrowed by _y3",
@@ -31439,7 +31441,7 @@ fn same_loan_write_ends_nothing_1497() {
 /// The three pattern copies finish before the is_empty call returns.
 /// In the block, y4.len() returns before x4.len() is evaluated.
 #[test]
-fn two_ends_one_line_first_names_other_1440() {
+fn issue_1884_review_pattern_copy_precedes_the_call_return() {
     let rv = run_with_local_backend("edition2024/two_ends_one_line_still_borrowed_1440");
     let timeline = rv.timeline_panel_string();
     let mut failures = Vec::new();
@@ -31449,7 +31451,7 @@ fn two_ends_one_line_first_names_other_1440() {
         ("v3", "x3", "_y3", Some("the pattern fails")),
         ("v4", "x4", "y4", None),
     ] {
-        let continuing = format!("The shared borrow reaching {x} keeps {v} read-only while the borrow is live");
+        let continuing = format!("The shared borrow reaching {x} keeps {v} borrowed");
         let (first, last) = if let Some(skipped) = skipped {
             (format!("When the pattern matches, the shared borrow reaching {y} ends at the copy. {continuing}"),
              format!("The shared borrow of {v} reaching {x} ends when {skipped} or when is_empty() returns. This borrow no longer restricts access to {v}. Ending the borrow doesn't move the resource"))
@@ -31459,7 +31461,8 @@ fn two_ends_one_line_first_names_other_1440() {
         };
         let marks = rv_elements(&timeline, &format!("{v}@"));
         let release = |text: &str| marks.iter().filter(|(id, tip, ..)|
-            id.contains(":dot:static_reacquire") && tip == text).map(|(_, _, _, (y, _))| *y).collect::<Vec<_>>();
+            id.contains(":dot:") && !id.contains('/') && tip.contains(text))
+            .map(|(_, _, _, (y, _))| *y).collect::<Vec<_>>();
         let earlier = release(&first);
         let indexed = release(&last);
         if !matches!((earlier.as_slice(), indexed.as_slice()), ([first], [second]) if first < second) {
@@ -31467,6 +31470,111 @@ fn two_ends_one_line_first_names_other_1440() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn issue_1884_review_same_line_calls_are_ordered_in_each_context() {
+    let svg = run_with_local_backend("edition2024/normal_ends_call_review_1884").timeline_panel_string();
+    for (lender, earlier, later, last) in [
+        ("cell", "earlier", "later", "cell's value is no longer immutably borrowed"),
+        ("vec1", "y1", "x1", "vec1's resource is no longer immutably borrowed"),
+        ("vec2", "y2", "x2", "vec2's resource is no longer immutably borrowed"),
+    ] {
+        let first = format!("The shared borrow reaching {earlier} ends when its call returns. The shared borrow reaching {later} keeps {lender} borrowed");
+        let on_column = |text: &str| rv_elements(&svg, &format!("{lender}@")).into_iter()
+            .filter(|(id, title, ..)| id.contains(":dot:") && title == text)
+            .map(|(_, _, (x, _), (y, _))| (x, y)).collect::<Vec<_>>();
+        let early = on_column(&first);
+        let late = on_column(last);
+        let old = format!("keeps {lender} read-only while the borrow is live");
+        assert!(!timeline_tooltips(&svg).iter().any(|tip| tip.contains(&old)), "{lender}: falsely describes shared borrowing");
+        assert!(matches!((early.as_slice(), late.as_slice()), ([(x, y)], [(a, b)]) if x == a && y < b),
+            "{lender}: the left call releases before the right call: {early:?}, {late:?}");
+    }
+}
+
+#[test]
+fn issue_1884_review_the_enclosing_arm_releases_the_child_before_the_caller() {
+    assert_dot_lines_in_order("edition2024/normal_ends_call_review_1884", &[
+        "r no longer borrows the resource m points to",
+        "m holds a mutable reference; it can read and write the borrowed resource",
+        "m's mutable borrow ends",
+    ]);
+}
+
+#[test]
+fn issue_1884_review_a_field_copy_keeps_the_loan_live() {
+    let svg = run_with_local_backend("edition2024/fork_edge_places_1884").timeline_panel_string();
+    check_review_tip(&svg, "h.r@L13:dot:", &[
+        "h.r has no further use of this reference on this path",
+        "The shared borrow continues through q until its call returns",
+    ], &["h.r's immutable borrow ends"]);
+}
+
+#[test]
+fn issue_1884_review_a_short_circuit_can_skip_the_borrow() {
+    let svg = run_with_local_backend("edition2024/chain_assigns_ref_no_else_603").timeline_panel_string();
+    check_review_tip(&svg, "a@L22:dot:", &[
+        "If a was immutably borrowed during the condition, that borrow has ended",
+        "It no longer restricts access to a",
+        "a may have been immutably borrowed",
+    ], &["a's resource is no longer immutably borrowed"]);
+}
+
+#[test]
+fn issue_1884_review_the_argument_releases_before_the_residual_drop() {
+    let svg = run_with_local_backend("edition2024/progen_1906_2711_45_oracle_usable").timeline_panel_string();
+    let tips = rv_elements(&svg, "p.b@L22:dot:");
+    assert!(tips.iter().any(|(_, tip, ..)| tip.find("p.b's resource is no longer immutably borrowed")
+        .zip(tip.find("If the `?` here returns early, p.b's resource is dropped"))
+        .is_some_and(|(release, drop)| release < drop)), "{tips:?}");
+}
+
+#[test]
+fn issue_1884_review_the_caller_slot_stays_initialized_on_both_legs() {
+    for (fixture, column, row, held) in [
+        ("borrow_wording_review_1909", "pair", 13, "pair holds an immutable reference; it can read the borrowed value"),
+        ("edition2024/normal_fork_ends_1884", "s", 34, "s holds a mutable reference; it can read and write the borrowed resource"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for suffix in ["", "#2"] {
+            check_review_tip(&svg, &format!("{column}@L{row}:branch_line:full_privilege_uninit{suffix}"),
+                &["borrow has ended on this path", held], &[]);
+        }
+    }
+}
+
+#[test]
+fn issue_1884_review_join_explains_a_path_that_moved_the_reference() {
+    let svg = run_with_local_backend("edition2024/rv3_1969_00001").timeline_panel_string();
+    check_review_tip(&svg, "m@L49:dot:branch_join",
+        &["m was moved in at least one branch above, so it can't be used after the branches"], &[]);
+}
+
+#[test]
+fn issue_1884_review_rebound_reference_ends_name_each_referent() {
+    for (fixture, left, right) in [("same_dot_reborrow_1888", 8, 10), ("reference_loan_holders_1862", 10, 13)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for (row, referent) in [(left, "*b"), (right, "*a")] {
+            check_review_tip(&svg, &format!("r@L{row}:dot:"), &[&format!("r's mutable borrow of {referent} ends")],
+                &["r's mutable borrow ends"]);
+        }
+    }
+}
+
+#[test]
+fn issue_1884_review_owners_keep_their_values_on_the_affected_legs() {
+    for (fixture, segment, owned, live) in [
+        ("ref_reassigned_other_ref_dead_1439", "s9@L121:branch_line:partial_privilege", "s9 is the owner of the resource", Some("x9 holds a shared borrow")),
+        ("geometry_1907/rv3_1907_1127_18_arrow_along_leg", "b@L14:branch_line:full_privilege_gray", "b is the owner of the resource", None),
+        ("geometry_1907/rv3_1907_1127_40_arrow_along_leg", "s4@L13:branch_line:full_privilege_gray", "s4 is the owner of the resource", None),
+        ("rv3_issues/1802_letchain_mut_of_ref_local", "a@L5:branch_line:partial_privilege_gray", "a holds a copyable value", None),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let mut must_contain = vec![owned];
+        must_contain.extend(live);
+        check_review_tip(&svg, segment, &must_contain, &[]);
+    }
 }
 
 #[test]
@@ -31497,6 +31605,16 @@ fn a_caller_slot_join_explains_the_ends_and_the_unmoved_reference_1884() {
     // reading s after either call is legal because those calls don't move it.
     check_review_tip(&svg, "s@L34:dot:branch_join",
         &["s's borrow ended in each branch above", "s isn't moved on the paths that reach this join"], &[]);
+    check_review_tip(&svg, "s@L43:dot:branch_join",
+        &["s's borrow ended in each branch above", "s isn't moved on the paths that reach this join"], &[]);
+    for (fixture, column, row) in [
+        ("match_binding_end_in_nested_arm_1513", "m", 50),
+        ("normal_ends_review_1884", "r", 104),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, &format!("{column}@L{row}:dot:branch_join"),
+            &[&format!("{column} isn't moved on the paths that reach this join")], &[]);
+    }
 }
 
 /// #1443: the dead-loan note is on the dot of the write it explains
@@ -46709,7 +46827,10 @@ fn copied_last_holder_gives_back_1884() {
     for (row, last, unused) in [(8, "r", "q"), (11, "q", "r")] {
         assert_eq!(rv_elements(&svg, &format!("{last}>s@L{row}:arrow:static_die")).len(), 1);
         assert!(rv_elements(&svg, &format!("{unused}>s@L{row}:arrow:static_die")).is_empty());
-        assert!(rv_elements(&svg, &format!("{unused}@L7:dot:")).iter().any(|d| d.1.contains("immutable borrow ends")));
+        check_review_tip(&svg, &format!("{unused}@L7:dot:"), &[
+            &format!("{unused} has no further use of this reference on this path"),
+            &format!("The shared borrow continues through {last}"),
+        ], &["immutable borrow ends"]);
         assert!(rv_elements(&svg, &format!("{unused}@L13:dot:branch_join")).iter().any(|d| d.1.contains("borrow ended in each branch")));
     }
 }

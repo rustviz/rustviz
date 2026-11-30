@@ -1224,6 +1224,8 @@ pub struct Parts {
 pub struct ResidualDrop {
     pub local: rustc_middle::mir::Local,
     pub site: rustc_span::Span,
+    /// The MIR conversion call on this question mark's residual path.
+    pub conversion: rustc_middle::mir::Location,
     pub path: Option<String>,
     pub how: &'static str,
     /// The initialized paths come from assignments and no move can

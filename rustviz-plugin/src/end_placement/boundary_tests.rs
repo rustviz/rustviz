@@ -159,18 +159,21 @@ fn sibling_boundaries_keep_the_original_slot_and_their_own_mir_edges_1884() {
     check_body(fixture, body, |visitor, _| {
       let mut slots = Vec::new();
       templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut slots);
-      let placed: BTreeSet<_> = slots.iter().filter_map(|(_, event, path)| {
+      let mut placed: Vec<_> = slots.iter().filter_map(|(_, event, path)| {
         let (from, to) = endpoints(event);
         if from.real_name() != holder || if lender == "caller" {
           !matches!(to, ResourceTy::Caller)
         } else { to.real_name() != lender } { return None; }
-        let [end] = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default()
-        else { return None };
+        let ends = visitor.drawn_references.ends.get(&event.get_id()).map(Vec::as_slice).unwrap_or_default();
+        let [end] = ends else { panic!("{body}: expected exactly one MIR edge per release, got {}", ends.len()); };
         assert!(end.release);
         let [(_, arm)] = path.as_slice() else { panic!("{body}: release must be inside its arm") };
         Some((end.fact.occurrence.at, end.fact.occurrence.successor.unwrap(), *arm))
       }).collect();
-      assert_eq!(placed, occurrences.iter().copied().collect(), "{body}");
+      placed.sort();
+      let mut expected = occurrences.to_vec();
+      expected.sort();
+      assert_eq!(placed, expected, "{body}");
     });
   }
 }
