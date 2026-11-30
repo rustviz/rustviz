@@ -74,16 +74,15 @@ pub(crate) struct MemberBorrow {
     pub(crate) loan: Option<usize>,
 }
 
-#[cfg(test)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct DirectReferenceEnd {
-    pub(crate) local: Local,
-    pub(crate) store: Location,
+    pub(crate) slot: TransientPlace,
+    pub(crate) definition: crate::facts::Occurrence,
+    pub(crate) end: crate::facts::Occurrence,
 }
 
 struct TemporaryWindow<'a> {
     partial_move: Option<&'a TempMove>,
-    #[cfg(test)]
     continuing_loan: Option<usize>,
 }
 
@@ -1852,7 +1851,7 @@ impl<'tcx> Order<'_, 'tcx> {
     fn direct_temporary_storage(&self, local: Local) -> Option<TemporaryWindow<'_>> {
         let temp = self.facts.temporary(local)?;
         let [created] = temp.created_at.as_slice() else { return None };
-        let (drop, partial_move, _continuing_loan) = match temp.moves.as_slice() {
+        let (drop, partial_move, continuing_loan) = match temp.moves.as_slice() {
             [] => {
                 let ends = temp.root_ends.get(&None)?;
                 if ends.keys().any(|end| end.exit.is_some()) || ends.values().any(|v| *v != TempValue::Whole) {
@@ -1891,8 +1890,7 @@ impl<'tcx> Order<'_, 'tcx> {
         }
         Some(TemporaryWindow {
             partial_move,
-            #[cfg(test)]
-            continuing_loan: _continuing_loan,
+            continuing_loan,
         })
     }
 
@@ -1923,7 +1921,6 @@ impl<'tcx> Order<'_, 'tcx> {
     /// A projected temporary may be displayed as a synthetic column. Its
     /// exact borrowed place and the binding installed by the issuing MIR
     /// instruction identify the same release as that column's give-back.
-    #[cfg(test)]
     fn continuing_temporary_release(&self, event: &E) -> Option<crate::facts::repoints::Boundary<'_>> {
         let (E::StaticDie { from: ResourceTy::Value(holder), to: ResourceTy::Value(owner), .. }
             | E::MutableDie { from: ResourceTy::Value(holder), to: ResourceTy::Value(owner), .. }) = event else { return None };
@@ -2065,9 +2062,10 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// A single MIR release or holder end for this particular reference
     /// slot, paired with the definition that supplied that loan.
-    #[cfg(test)]
     fn direct_reference_end(&self, event: &E,
         continuing_release: Option<crate::facts::repoints::Boundary<'_>>,
+        source: Option<crate::facts::SourceArm>,
+        selected: Option<crate::facts::Occurrence>,
     ) -> Option<DirectReferenceEnd> {
         let (E::StaticDie { from: ResourceTy::Value(rap), .. }
             | E::MutableDie { from: ResourceTy::Value(rap), .. }
@@ -2086,7 +2084,12 @@ impl<'tcx> Order<'_, 'tcx> {
             self.ends.get(&id)?.iter().flat_map(|&loan| self.reference_facts.ends(loan))
                 .filter(|end| end.release).collect()
         };
-        let mut generations = ends.into_iter().filter(|end| end.fact.drop_route == DropRoute::Normal)
+        let mut generations = ends.into_iter().filter(|end| {
+            let occurrence = end.fact.occurrence;
+            end.fact.drop_route == DropRoute::Normal && selected.is_none_or(|at| at == occurrence)
+                && (selected.is_some() || source.is_none_or(|arm|
+                    self.facts.release_on_arm(self.tcx, self.body, arm, occurrence)))
+        })
             .filter_map(|end| {
                 let at = end.fact.occurrence;
                 // An end drawn against the original lender can also
@@ -2118,10 +2121,8 @@ impl<'tcx> Order<'_, 'tcx> {
                 Some(direct.into_iter().chain(moved_into_call))
             }).flatten();
         let (store, end) = generations.next()?;
-        generations.all(|other| other == (store, end)).then(|| DirectReferenceEnd {
-            local: slot.local,
-            store: store.at,
-        })
+        generations.all(|other| other == (store, end))
+            .then(|| DirectReferenceEnd { slot, definition: store, end })
     }
 
     /// The input to an end that names a projected reference slot. Require
@@ -2336,8 +2337,8 @@ impl<'tcx> Order<'_, 'tcx> {
                     layout.direct_moves.insert(event.get_id(), boundary);
                 }
                 self.match_projected_display(event, line, receipt, transfer.map(|(_, point)| point), layout);
-                #[cfg(test)]
-                if let Some(end) = self.direct_reference_end(event, self.continuing_temporary_release(event)) {
+                let arm_end = layout.arm_end_occurrences.get(&event.get_id()).copied();
+                if let Some(end) = self.direct_reference_end(event, self.continuing_temporary_release(event), source, arm_end) {
                     layout.direct_reference_ends.insert(event.get_id(), end);
                 }
                 if let Some(call) = self.transient_member_borrow(event) {
@@ -2790,7 +2791,6 @@ pub struct RowLayout {
     pub(crate) lender_only_field_releases: BTreeSet<usize>,
     pub(crate) direct_receipts: BTreeMap<usize, SegmentPoint>,
     pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
-    #[cfg(test)]
     pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
@@ -2857,7 +2857,6 @@ impl RowLayout {
         self.staged_mutable_references.append(&mut other.staged_mutable_references);
         self.direct_receipts.append(&mut other.direct_receipts);
         self.direct_moves.append(&mut other.direct_moves);
-        #[cfg(test)]
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
         self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);

@@ -1,10 +1,11 @@
 //! Project the state table onto each drawn compiler leg.
 
+use super::rv_attrs;
 use super::timeline_panel::{event_anchor, fork_anchor, get_y_axis_pos, join_anchor};
 use crate::facts::SourceArm;
 use crate::facts::schema::{SegmentPoint, SyntheticCell};
-use crate::facts::table::{Cell, DrawKey, Init, RowCell, RowPlanColumn};
-use crate::svg_generator::data::{BranchData, Event, ResourceAccessPoint, ResourceTy, Timeline, VisualizationData};
+use crate::facts::table::{Cell, DrawKey, FunctionStart, Init, RowCell, RowExit, RowPlanColumn, RowTransition};
+use crate::svg_generator::data::{BranchData, Event, ResourceAccessPoint, ResourceTy, Timeline, VisualizationData, LINE_SPACE};
 use rustc_middle::mir::Location;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -36,16 +37,24 @@ pub(crate) struct Boundary {
     pub row: usize,
     offset: i64,
     pub point: Option<SegmentPoint>,
+    pub checked_only: bool,
 }
 
 impl Boundary {
     pub(crate) fn at(kind: BoundaryKind, row: usize, offset: i64) -> Self {
-        Self { kind, row, offset, point: None }
+        Self { kind, row, offset, point: None, checked_only: false }
     }
 }
 
 pub(crate) fn boundary_y(boundary: Boundary) -> i64 {
     get_y_axis_pos(boundary.row) + boundary.offset
+}
+
+fn ends_column(event: &Event) -> bool {
+    matches!(event, Event::Move { .. } | Event::ClosureCall { .. }
+        | Event::OwnerGoOutOfScope { .. } | Event::RefGoOutOfScope { .. }
+        | Event::TemporaryDrop { .. } | Event::LoopIteratorDrop { .. }
+        | Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. })
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +64,25 @@ pub(crate) struct Interval {
     pub from: Boundary,
     pub to: Boundary,
     pub cell: CellId,
+    row_exit: Option<RowExit>,
+}
+
+impl Interval {
+    pub(crate) fn related_cell(
+        &self, vd: &VisualizationData, function: FunctionStart, name: &str, leg: &Leg,
+    ) -> Option<Cell> {
+        let table = &vd.state_table;
+        if let Some(exit) = self.row_exit {
+            return table.row_plan_exit(function, name, leg, exit).cloned();
+        }
+        if let Some(point) = self.from.point {
+            return table.row_plan_point(function, name, None, point)?.ok().cloned();
+        }
+        if matches!(self.from.kind, BoundaryKind::ArmEntry | BoundaryKind::LoopEntry) {
+            return table.arm_boundary_cell(function, name, *leg.last()?, false).cloned();
+        }
+        None
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -118,6 +146,9 @@ impl DrawCell {
     pub(crate) fn state(&self) -> crate::svg_generator::data::State {
         match self {
             Self::Named(cell) => crate::svg_generator::data::display_cell(cell),
+            // The storage MIR reserves to receive a temporary is not a
+            // source-level binding. Its lifeline starts when it has a value.
+            Self::Synthetic(cell) if cell.init == Init::Unassigned => crate::svg_generator::data::State::OutOfScope,
             Self::Synthetic(cell) => crate::svg_generator::data::display_synthetic_cell(cell),
         }
     }
@@ -219,6 +250,8 @@ struct Endpoint {
     boundary: Boundary,
     input: Option<DrawCell>,
     output: Option<DrawCell>,
+    row_exit: Option<RowExit>,
+    source: Option<usize>,
     disconnects: bool,
 }
 
@@ -228,9 +261,77 @@ impl Endpoint {
             boundary,
             input,
             output,
+            row_exit: None,
+            source: None,
             disconnects: false,
         }
     }
+
+    fn row(mut boundary: Boundary, input: Option<DrawCell>, output: Option<DrawCell>, changed: bool) -> Self {
+        use BoundaryKind::*;
+        boundary.kind = match (&input, &output) {
+            (Some(before), after) if before.reference_live() == Some(true)
+                && after.as_ref().is_none_or(|cell| cell.reference_live() != Some(true)) => LoanEnd,
+            (Some(before), Some(after)) if before.init().has_value() && after.init() == Init::Moved => Move,
+            (Some(_), None) if changed => StorageDead,
+            (None, Some(after)) if after.init() == Init::Unassigned => StorageLive,
+            (before, Some(after)) if after.init() == Init::Own
+                && before.as_ref().is_none_or(|cell| !cell.init().has_value()) => Receipt,
+            _ if changed => Transition,
+            _ => Continuation,
+        };
+        Self::new(boundary, input, output)
+    }
+}
+
+/// Attach the row's ordered changes to proved marks when the complete
+/// transition chain agrees with both row snapshots. A call return can
+/// be sampled both after its terminator and on its outgoing edge.
+fn anchored_row(
+    transitions: &[RowTransition<'_>], marks: &BTreeMap<SegmentPoint, Boundary>,
+    input: Option<&DrawCell>, output: Option<&DrawCell>, visible: impl Fn(Boundary) -> bool,
+) -> Option<Vec<Endpoint>> {
+    let inactive = |cell: Option<&DrawCell>| cell.is_none_or(|cell|
+        cell.init() == Init::Unassigned || cell.reference_live() == Some(false));
+    let same = |a: Option<&DrawCell>, b: Option<&DrawCell>| {
+        inactive(a) && inactive(b) || a.zip(b).is_some_and(|(a, b)| a.same_access(b))
+    };
+    let occurrence = |point| match point {
+        SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => at,
+    };
+    let mut result: Vec<Endpoint> = Vec::new();
+    for change in transitions.chunk_by(|a, b| occurrence(a.point) == occurrence(b.point)) {
+        // Two different outgoing sides of one effect require different
+        // observations. Only merge snapshots that agree on this leg.
+        let first = &change[0];
+        let (before, after) = (first.input.map(DrawCell::from_fact), first.output.map(DrawCell::from_fact));
+        if !change.iter().all(|other| other.input == first.input && other.output == first.output) {
+            return None;
+        }
+        let mut anchors = change.iter().filter_map(|effect|
+            marks.get(&effect.point).map(|&mark| Boundary { point: Some(effect.point), ..mark }));
+        let Some(anchor) = anchors.next() else {
+            if inactive(before.as_ref()) && inactive(after.as_ref()) { continue; }
+            return None;
+        };
+        let y = boundary_y(anchor);
+        if !visible(anchor) || !anchors.all(|other| boundary_y(other) == y) {
+            return None;
+        }
+        if let Some(previous) = result.last_mut() {
+            if boundary_y(previous.boundary) > y || !same(previous.output.as_ref(), before.as_ref()) {
+                return None;
+            }
+            if boundary_y(previous.boundary) == y {
+                *previous = Endpoint::row(anchor, previous.input.take(), after, true);
+                continue;
+            }
+        }
+        result.push(Endpoint::row(anchor, before, after, true));
+    }
+    let first = result.first()?;
+    let last = result.last()?;
+    (same(input, first.input.as_ref()) && same(output, last.output.as_ref())).then_some(result)
 }
 
 pub(crate) fn plan(vd: &VisualizationData, column: &Timeline) -> RowPlan {
@@ -266,12 +367,36 @@ fn plan_leg(
     let display_rows: BTreeMap<_, _> = vd.row_lines.iter().enumerate()
         .filter_map(|(row, source)| Some(((*source)?, row))).collect();
     let mut marks = BTreeMap::new();
+    let mut ending_marks = BTreeSet::new();
+    let mut transition_marks = BTreeMap::new();
+    let mut conflicting_marks = BTreeSet::new();
     let mut edges = BTreeMap::new();
     let mut fork_ranges = Vec::new();
     for (index, (_, event)) in history.iter().enumerate() {
         let Event::Branch { branch_history, join, .. } = event else {
             let anchor = event_anchor(history, index, Continuation);
             marks.insert(anchor.row, anchor);
+            if ends_column(event) {
+                ending_marks.insert(boundary_y(anchor));
+            }
+            let id = event.get_id();
+            let layout = &vd.row_layout;
+            let reference_end = layout.direct_reference_ends.get(&id).filter(|end|
+                matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. })
+                    && place.local.is_none_or(|local| end.slot.local == local)
+                    && end.definition.at != end.end.at)
+                .and_then(|end| Some(SegmentPoint::Edge { from: end.end.at, to: end.end.successor? }));
+            let point = reference_end.or_else(|| layout.segment_points.get(&id).copied())
+                .or_else(|| layout.direct_moves.get(&id).map(|(_, point)| *point))
+                .or_else(|| layout.direct_receipts.get(&id).copied())
+                .or_else(|| layout.scope_ends.get(&id)?.normal_occurrence.map(SegmentPoint::After));
+            if let Some(point) = point {
+                if transition_marks.insert(point, anchor)
+                    .is_some_and(|previous| boundary_y(previous) != boundary_y(anchor))
+                {
+                    conflicting_marks.insert(point);
+                }
+            }
             if leg.is_empty() && matches!(event, Event::InitRefParam { .. }
                 | Event::Acquire { from: ResourceTy::Caller, .. }) {
                 if let Some(cell) = at(SegmentPoint::Before(Location::START)) {
@@ -298,7 +423,8 @@ fn plan_leg(
         };
         let (fork_row, rise) = fork_anchor(history, index);
         let fork = Boundary::at(Fork, fork_row, -rise);
-        let join = Boundary { point: store, ..join_anchor(vd, hash, history, event) };
+        let checked_only = join.as_ref().is_some_and(|join| join.checked_only);
+        let join = Boundary { point: store, checked_only, ..join_anchor(vd, hash, history, event) };
         fork_ranges.push((boundary_y(fork), boundary_y(join)));
         let mut endpoint = Endpoint::new(fork, entry, None);
         endpoint.disconnects = true;
@@ -306,23 +432,16 @@ fn plan_leg(
         endpoints.push(Endpoint::new(join, None, joined));
         result.plan_arms(vd, column, event, leg, fork, join);
     }
+    transition_marks.retain(|point, _| !conflicting_marks.contains(point));
 
     if let Some(function) = function {
-        let continuations = if leg.is_empty() {
-            table.trunk_continuations(function, place.name, place.synthetic).collect()
-        } else {
-            table.arm_continuations(function, place.name, place.synthetic, leg)
-        };
-        for (from, to, cell) in continuations {
-            let Some((&from, &to)) = display_rows.get(&from).zip(display_rows.get(&to)) else { continue };
-            let cell = match cell {
-                Ok(cell) => named(cell),
-                Err(cell) => Some(DrawCell::Synthetic(cell.clone())),
-            };
-            if let Some(cell) = cell { edges.insert((from, to), cell); }
+        for (from, to, cell) in table.row_plan_continuations(function, place, leg) {
+            edges.insert((from, to), DrawCell::from_fact(cell));
         }
-        let transitions: BTreeMap<_, _> = table.transitions(function, place, leg).into_iter()
-            .map(|(point, source)| (source, point)).collect();
+        let mut transitions = BTreeMap::<_, Vec<_>>::new();
+        for transition in table.transitions(function, place, leg) {
+            transitions.entry(transition.row).or_default().push(transition);
+        }
         let structural: BTreeSet<_> = endpoints.iter().map(|endpoint| {
             result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());
             boundary_y(endpoint.boundary)
@@ -332,58 +451,86 @@ fn plan_leg(
         let end = arm_end.map_or(i64::MAX, boundary_y);
         let terminal = (!leg.is_empty() && arm_end.is_none())
             .then(|| table.arm_terminal(function, place, leg)).flatten();
+        let visible = |boundary| {
+            let y = boundary_y(boundary);
+            y >= start && y <= end && !structural.contains(&y)
+                && !fork_ranges.iter().any(|&(fork, join)| fork < y && y < join)
+        };
 
         for (source, input, output) in table.row_cells(function, place, leg) {
+            if terminal.is_some_and(|(row, _, _)| source > row) { continue; }
             let Some(&row) = display_rows.get(&source) else { continue };
             let mut boundary = marks.get(&row).copied().unwrap_or_else(|| Boundary::at(Continuation, row, 0));
-            let y = boundary_y(boundary);
-            // At an apex the selected edge owns the state. A shared
-            // source row can have further effects below the fork or join.
-            if y < start || y > end || structural.contains(&y)
-                || fork_ranges.iter().any(|&(fork, join)| fork < y && y < join)
-            {
+            let mut input = input.map(DrawCell::from_fact);
+            let (row_exit, output) = output.map_or((None, None), |(exit, cell)|
+                (Some(exit), Some(DrawCell::from_fact(cell))));
+            let anchored = transitions.get(&source)
+                .filter(|_| terminal.is_none_or(|(row, _, _)| row != source))
+                .and_then(|changes| anchored_row(changes, &transition_marks,
+                    input.as_ref(), output.as_ref(), |anchor| {
+                        visible(anchor) && rv_attrs::line_of(anchor.row, &vd.row_lines) == Some(source)
+                    }))
+                .filter(|ends| ends.len() > 1 || boundary_y(ends[0].boundary) != boundary_y(boundary));
+            if let Some(anchored) = anchored {
+                for mut endpoint in anchored {
+                    endpoint.source = Some(source);
+                    result.record_endpoint(&endpoint);
+                    endpoints.push(endpoint);
+                }
                 continue;
             }
-
-            let mut input = input.map(DrawCell::from_fact);
-            let mut output = output.map(DrawCell::from_fact);
-            result.note_reference_exit(boundary, output.as_ref());
+            // The selected compiler edge owns an apex. Sample later
+            // effects on this same source row only at distinct anchors.
+            if !visible(boundary) { continue; }
             if let Some((terminal_row, point, before_exit)) = terminal {
-                if source > terminal_row { continue; }
                 if source == terminal_row {
-                    input = input.or_else(|| before_exit.map(DrawCell::from_fact));
-                    output = None;
+                    let before_exit = before_exit.map(DrawCell::from_fact);
+                    let mark_y = boundary_y(boundary);
+                    let below = Boundary { offset: boundary.offset + LINE_SPACE / 2, ..boundary };
+                    if marks.contains_key(&row) && !ending_marks.contains(&mark_y) && visible(below)
+                        && before_exit.as_ref().is_some_and(|cell|
+                            cell.init().has_value() && cell.reference_live() != Some(false))
+                    {
+                        // The dot is an effect before the control-flow
+                        // stop. The terminal input proves the value
+                        // displayed in the gap between those two marks.
+                        let mut endpoint = Endpoint::row(boundary, input, before_exit.clone(), true);
+                        endpoint.boundary.point = point;
+                        endpoint.source = Some(source);
+                        result.record_endpoint(&endpoint);
+                        endpoints.push(endpoint);
+                        boundary = below;
+                        input = before_exit;
+                    } else {
+                        input = input.or(before_exit);
+                    }
                     boundary.kind = Return;
                     boundary.point = point;
                     result.arm_end = Some(boundary);
+                    let mut endpoint = Endpoint::new(boundary, input, None);
+                    endpoint.source = Some(source);
+                    result.record_endpoint(&endpoint);
+                    endpoints.push(endpoint);
+                    continue;
                 }
             }
-            let point = transitions.get(&source).copied();
             if input.is_none() && output.is_none() { continue; }
-            if boundary.kind != Return {
-                boundary.kind = match (&input, &output) {
-                    (Some(before), after) if before.reference_live() == Some(true)
-                        && after.as_ref().is_none_or(|cell| cell.reference_live() != Some(true)) => LoanEnd,
-                    (Some(before), Some(after)) if before.init().has_value() && after.init() == Init::Moved => Move,
-                    (Some(_), None) if point.is_some() => StorageDead,
-                    (None, Some(after)) if after.init() == Init::Unassigned => StorageLive,
-                    (before, Some(after)) if after.init() == Init::Own
-                        && before.as_ref().is_none_or(|cell| !cell.init().has_value()) => Receipt,
-                    _ if point.is_some() => Transition,
-                    _ => Continuation,
-                };
-                boundary.point = point;
+            let mut endpoint = Endpoint::row(boundary, input, output, transitions.contains_key(&source));
+            endpoint.row_exit = row_exit;
+            endpoint.source = Some(source);
+            result.record_endpoint(&endpoint);
+            if endpoint.boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
+                result.declarations.push(endpoint.boundary);
             }
-            if matches!(boundary.kind, Return | Move | StorageDead | LoanEnd) {
-                result.stops.push(boundary);
-            }
-            if boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
-                result.declarations.push(boundary);
-            }
-            endpoints.push(Endpoint::new(boundary, input, output));
+            endpoints.push(endpoint);
         }
     }
 
+    for endpoint in &mut endpoints {
+        if endpoint.source.is_none() {
+            endpoint.source = vd.row_lines.get(endpoint.boundary.row).copied().flatten();
+        }
+    }
     endpoints.sort_by_key(|endpoint| boundary_y(endpoint.boundary));
     result.sweep(endpoints, leg, &fork_ranges, &edges);
     result.declarations.retain(|declaration| result.intervals.iter()
@@ -392,6 +539,16 @@ fn plan_leg(
 }
 
 impl RowPlan {
+    fn record_endpoint(&mut self, endpoint: &Endpoint) {
+        let boundary = endpoint.boundary;
+        self.note_reference_exit(boundary, endpoint.output.as_ref());
+        if matches!(boundary.kind, BoundaryKind::Return | BoundaryKind::Move |
+            BoundaryKind::StorageDead | BoundaryKind::LoanEnd)
+        {
+            self.stops.push(boundary);
+        }
+    }
+
     fn note_reference_exit(&mut self, boundary: Boundary, output: Option<&DrawCell>) {
         if output.is_some_and(|cell|
             matches!(cell.init(), Init::Own | Init::Partly) && cell.reference_live() == Some(false))
@@ -409,7 +566,8 @@ impl RowPlan {
             if left.disconnects || start >= end || forks.iter().any(|&(fork, join)| start < join && fork < end) {
                 continue;
             }
-            let edge = edges.get(&(left.boundary.row, right.boundary.row)).filter(|edge| {
+            let rows = left.source.zip(right.source);
+            let edge = rows.and_then(|rows| edges.get(&rows)).filter(|edge| {
                 // The incoming row may combine this edge with other
                 // arrivals. For the stroke up to that row, use the state
                 // of this edge when its own source confirms it.
@@ -424,13 +582,19 @@ impl RowPlan {
                     if let Some(previous) = self.intervals.last_mut().filter(|previous| {
                         left.boundary.kind == BoundaryKind::Continuation
                             && boundary_y(previous.to) == start
+                            && !previous.from.checked_only
                             && self.cells[previous.cell.0].same_interval(out)
                     }) {
                         previous.to = right.boundary;
                     } else {
                         let cell = CellId(self.cells.len());
                         self.cells.push(out.clone());
-                        self.intervals.push(Interval { from: left.boundary, to: right.boundary, cell });
+                        let row_exit = if left.output.is_none() {
+                            rows.map(|(from, to)| RowExit::Continuation { from, to })
+                        } else {
+                            left.row_exit
+                        };
+                        self.intervals.push(Interval { from: left.boundary, to: right.boundary, cell, row_exit });
                     }
                 }
                 (None, None) => {}

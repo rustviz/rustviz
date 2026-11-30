@@ -707,7 +707,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     let mut diagnostics = String::new();
     let mut dots = render_dots_string(visualization_data, &resource_owners_layout, &plans); // dot events
     let mut marks = ColumnMarks::default();
-    render_timelines(&mut output, visualization_data, &resource_owners_layout, &registry, &dots, &mut marks, &plans, &mut diagnostics); // vertical bars
+    render_timelines(&mut output, visualization_data, &resource_owners_layout, &registry, &mut dots, &mut marks, &plans, &mut diagnostics); // vertical bars
     render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry); // headers
     dots.bars = marks.bars;
     dots.legs = marks.legs;
@@ -10141,7 +10141,7 @@ fn render_branches(
     timeline_data: &TimelineColumnData,
     parent_path: &[crate::facts::SourceArm],
     plan: &RowPlan,
-    dots: &DotLayer,
+    dots: &mut DotLayer,
     bars: &mut ColumnMarks,
     diagnostics: &mut String,
 ) {
@@ -10226,7 +10226,7 @@ fn render_branches(
                     bottom: bottom.clamp(leg_end_y, merge_y.max(leg_end_y)), merge_y, own_y,
                 };
                 segs = planned_arm(rap, visualization_data, ev, branch, (*id, i), arm_plan,
-                    geometry, &ty.string_of_branch(i), &leg, diagnostics);
+                    geometry, &ty.string_of_branch(i), &leg, &path, diagnostics);
                 if let Some(end) = arm_plan.arm_end.filter(|end| end.kind == BoundaryKind::Return) {
                     let y = boundary_y(end) as f64;
                     if segs.last().is_some_and(|seg| seg.p2 == (branch_x, y)) {
@@ -10234,16 +10234,29 @@ fn render_branches(
                     }
                 }
             }
-            let stop_at = stop.map(|(_, y)| (branch_x, y));
-            let stop_bar = stop.map_or_else(String::new, |(row, y)| {
-                bars.bars.push((branch_x, y));
+            let stop_bar = if let Some((row, y)) = stop {
                 let title = if branch.imaginary.is_some() {
                     hover_messages::event_dot_dead_else_note(rap.name())
                 } else {
                     hover_messages::branch_never_reaches_merge(branch.exits.contains(&BranchExit::Other))
                 };
-                render_stop_bar(rap, *hash, row, branch_x, y, &title)
-            });
+                if let Some(&index) = dots.at.get(&(*hash, branch.t_data.x_val, y as i64)) {
+                    // An event dot at the stop already marks the end of
+                    // the leg. Keep the control-flow lesson on that dot.
+                    let lines = &mut dots.dots[index].lines;
+                    if !lines.iter().any(|(_, line)| line == &title) {
+                        lines.push((None, title));
+                    }
+                    stop = None;
+                    String::new()
+                } else {
+                    bars.bars.push((branch_x, y));
+                    render_stop_bar(rap, *hash, row, branch_x, y, &title)
+                }
+            } else {
+                String::new()
+            };
+            let stop_at = stop.map(|(_, y)| (branch_x, y));
             // This leg combines several feasible incoming edges. Its
             // approach to the qualified end has the same path dependence.
             if let Some((row, cases)) = branch.e_data.iter()
@@ -10375,6 +10388,7 @@ impl ArmGeometry {
 fn planned_arm(
     rap: &ResourceAccessPoint, vd: &VisualizationData, event: &Event, arm: &BranchData,
     (id, index): (usize, usize), plan: &RowPlan, geometry: ArmGeometry, label: &str, leg: &str,
+    path: &[crate::facts::SourceArm],
     diagnostics: &mut String,
 ) -> Vec<BranchSeg> {
     use std::fmt::Write;
@@ -10394,17 +10408,7 @@ fn planned_arm(
                 (layout, hover_messages::state_maybe_init(rap.name(), cell)),
             DrawCell::Named(cell) if rap.is_ref() => reference_segment(&layout, rap, vd, Some(cell)),
             DrawCell::Named(cell) if !rap.is_closure() => {
-                let facts = |name: &str| {
-                    let table = &vd.state_table;
-                    let function = function?;
-                    if let Some(point) = from.point {
-                        return table.row_plan_point(function, name, None, point)?.ok().cloned();
-                    }
-                    if from.kind == BoundaryKind::ArmEntry {
-                        return table.arm_boundary_cell(function, name, arm.source?, false).cloned();
-                    }
-                    None
-                };
+                let facts = |name: &str| interval.related_cell(vd, function?, name, path);
                 let Some(piece) = owner_segment_of(rap, vd, from.row, &layout,
                     Some((**cell).clone()), None, true, false, &facts) else { continue };
                 piece
@@ -10902,11 +10906,9 @@ fn render_trunk(
                 (layout, hover_messages::state_maybe_init(rap.name(), cell)),
             DrawCell::Named(cell) if rap.is_ref() => reference_segment(&layout, rap, vd, Some(cell)),
             DrawCell::Named(cell) if !rap.is_closure() => {
-                let point = interval.from.point;
                 let Some((state, title)) = owner_segment_of(rap, vd, from, &layout, Some((**cell).clone()),
-                    None, false, false, &|name| {
-                        vd.state_table.row_plan_point(function?, name, None, point?)?.ok().cloned()
-                    }) else { continue };
+                    None, false, false, &|name| interval.related_cell(vd, function?, name, &[]))
+                    else { continue };
                 (state, title)
             }
             _ => (layout.clone(), timeline_segment_title(&layout, rap, vd, Some(from))),
@@ -10915,7 +10917,7 @@ fn render_trunk(
         let title = if let_else_segment(vd, rap, history, from, to) {
             format!("{LET_ELSE_SUCCESS_TOOLTIP}{title}")
         } else { title };
-        let dead = binding_unreachable.or_else(|| {
+        let dead = interval.from.checked_only.then_some(true).or(binding_unreachable).or_else(|| {
             let source = rv_attrs::line_of(from, &vd.row_lines)?;
             vd.state_table.segment_never_runs(function?, source).then_some(true)
         });
@@ -12433,7 +12435,7 @@ fn render_timelines(
     vd: &VisualizationData,
     columns: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
-    dots: &DotLayer,
+    dots: &mut DotLayer,
     bars: &mut ColumnMarks,
     plans: &BTreeMap<u64, RowPlan>,
     diagnostics: &mut String,

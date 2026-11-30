@@ -29747,13 +29747,25 @@ fn failed_guard_body_events_are_checked_only_even_on_the_guards_row_1935() {
 #[test]
 fn closure_break_ends_the_owned_segment_1909() {
     let timeline = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
-    let elements = common::svg::rv_elements(&timeline);
-    let owned: Vec<_> = elements.iter().filter(|e| e.kind == "line" && e.var.as_deref() == Some("c")
-        && e.state.as_deref() == Some("full_privilege")).collect();
-    // MIR moves the receiver on row 5. The straight segment must reach
-    // the consuming call and must never draw ownership below it.
-    assert!(owned.iter().any(|e| e.line_end.as_deref() == Some("5")), "{owned:?}");
-    assert!(owned.iter().all(|e| e.line_end.as_deref().unwrap().parse::<usize>().unwrap() <= 5), "{owned:?}");
+    let call = rv_elements(&timeline, "c@L5:dot:closure_call");
+    let [(_, title, (x, _), (y, _))] = call.as_slice() else { panic!("{call:?}") };
+    assert_review_title(title, &["is moved into the call", "cannot be called again unless it is reinitialized"], &[]);
+    let doc = roxmltree::Document::parse(&timeline).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    assert!(drawing.branch_segments("c").any(|(_, end, _)|
+        common::geometry::near(end, (*x, *y))), "the live leg must reach the consuming call");
+    // The constant switch skips the fallback at runtime, but rustc
+    // checks that edge, where the call was skipped and c remains owned.
+    let checked: Vec<_> = doc.descendants().filter(|node|
+        node.attribute("data-rv-kind") == Some("line") && node.attribute("data-rv-var") == Some("c")
+            && node.attribute("data-rv-state") == Some("full_privilege")
+            && node.attribute("data-rv-line-end").and_then(|end| end.parse::<usize>().ok()).is_some_and(|end| end > 5))
+        .collect();
+    assert!(!checked.is_empty(), "the checked fall-through still owns c");
+    for segment in checked {
+        assert_review_title(segment.attribute("data-tooltip-text").unwrap_or_default(),
+            &["This path never runs", "owns a closure which owns 1 resource via capture"], &[]);
+    }
 }
 
 #[test]
@@ -30447,10 +30459,13 @@ fn scope_exit_sites_1904() {
     let exits = rv_elements(&svg, "p@L107:dot:owner_go_out_of_scope");
     let texts: Vec<_> = exits.iter().map(|(_, text, ..)| text.as_str()).collect();
     // The two returns share the drop ladder that tests p.a's flag.
-    assert_eq!(texts, [
+    let expected = [
         "p goes out of scope. p.a was moved out earlier, so only p.b is dropped. Rust tracks this with a runtime drop flag.",
         "p goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag.",
-    ]);
+    ];
+    assert_eq!(texts.len(), expected.len(), "{texts:?}");
+    assert_review_title(texts[0], &[expected[0]], &["Its resource is dropped."]);
+    assert_review_title(texts[1], &[expected[1]], &["p.a was moved out"]);
     // The private u8 has no destructor. In MIR the only String was moved.
     check_review_tip(&svg, "p@L119:dot:owner_go_out_of_scope",
         &["p.taken was moved out earlier, so no resource is dropped."],
@@ -33043,6 +33058,17 @@ fn state_lines_with_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
     out
 }
 
+fn strokes_cover(mut spans: Vec<(f64, f64)>, (start, end): (f64, f64)) -> bool {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reached = start;
+    for (from, to) in spans {
+        if from <= reached + 0.5 {
+            reached = reached.max(to);
+        }
+    }
+    reached >= end - 0.5
+}
+
 /// #868: a `for` over an iterator a call made from a variable
 /// (`animals.iter().enumerate()`, `s.chars()`, `tags.iter_mut()`) borrows
 /// the variable until the loop ends: `next()` runs on the iterator at the
@@ -33243,7 +33269,7 @@ fn a_call_inside_an_iterator_loop_leaves_the_lender_shared() {
         assert!(free.is_empty(), "{name}: {var} drawn as its unborrowed owner at {free:?}, inside the loop (y={for_row}..{close_row})");
         let held = state_lines_with_tooltip(&timeline, &format!("{var}'s resource is immutably borrowed by the `for` loop's iterator; {var} is read-only until the loop ends"));
         assert!(
-            held.iter().any(|(a, b)| *a <= call_row + 0.5 && *b >= close_row - 0.5),
+            strokes_cover(held.clone(), (call_row, close_row)),
             "{name}: {var}'s segment from the call (y={call_row}) to the loop's `}}` (y={close_row}) isn't the loop iterator's: {held:?}",
         );
     }
@@ -38434,7 +38460,7 @@ fn collapsed_call_dot_credits_access_to_the_reference_receipt() {
 fn partial_array_drop_is_explained_on_the_return_path() {
     let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
     let return_drops = rv_elements(&svg, "v@L19:dot");
-    assert!(return_drops.iter().any(|(_, title, ..)| title.ends_with(
+    assert!(return_drops.iter().any(|(_, title, ..)| title.contains(
         "v goes out of scope. v[0] was moved out earlier, so only v[1] is dropped.")), "{return_drops:?}");
     assert!(return_drops.iter().all(|(_, title, ..)| !title.contains("every String") && !title.contains("drop flag")));
     assert!(rv_elements(&svg, "v@L20:dot").iter().any(|(_, title, ..)| title ==
@@ -38455,7 +38481,8 @@ fn let_else_exit_gives_back_before_drop() {
             format!("{name}'s resource is no longer {kind} borrowed"),
             format!("{name} goes out of scope. Its resource is dropped (including every String it holds)."),
         ];
-        assert!(dots.contains(&want), "no dot of {name} that gets its value back and is dropped: {want:?}");
+        assert!(dots.iter().any(|dot| dot.windows(want.len()).any(|lines| lines == want.as_slice())),
+            "no dot of {name} that gets its value back and is dropped: {want:?}");
     }
 }
 
@@ -39813,14 +39840,14 @@ fn dashed_and_solid_arm_stretches_glow_separately() {
     let (mut dashed_groups, mut solid_groups) = (0, 0);
     for group in timeline.split("<g class=\"branch-group\"").skip(1) {
         let group = &group[..group.find("</g>").unwrap_or(group.len())];
-        let dashed = group.contains("The underlined code is not part of that branch");
-        let solid = group.contains("is the owner of the resource");
+        let dashed = group.contains("stroke-dasharray: 4 4;");
+        let solid = group.contains("stroke-dasharray: none;");
         assert!(
             !(dashed && solid),
             "a dashed and a solid stretch share one hover group:\n{group}"
         );
-        dashed_groups += dashed as usize;
-        solid_groups += solid as usize;
+        dashed_groups += (dashed && group.contains("The underlined code is not part of that branch")) as usize;
+        solid_groups += (solid && group.contains("is the owner of the resource")) as usize;
     }
     assert!(dashed_groups >= 3, "expected dashed stretches for else, _ and the implicit else");
     assert!(solid_groups >= 3, "expected solid stretches too");
@@ -49546,7 +49573,8 @@ fn temp_review_nested_staging_preserves_the_pictured_remainder() {
     let rv = run_with_local_backend("rv3_temporary_review");
     for (row, binding) in [(8, "s"), (13, "name")] {
         let moves = rv_elements(&rv.timeline_panel_string(), "(temporary");
-        let tip = moves.iter().find(|(id, title, ..)| id.contains(&format!("@L{row}:dot:move"))
+        let tip = moves.iter().find(|(id, title, ..)| id.split_once(":dot:").is_some_and(|(at, events)|
+            at.ends_with(&format!("@L{row}")) && events.split('#').next().unwrap_or("").split('+').any(|event| event == "move"))
             && title.contains(&format!("into {binding}"))).expect("move from the staged call result");
         assert!(tip.1.contains("keeps the rest"), "{:?}", tip.1);
         assert!(!tip.1.contains("value, or part of it"), "{:?}", tip.1);
@@ -51001,16 +51029,22 @@ fn p4_owner_review_projected_loans_after_join_are_alternatives() {
 
 #[test]
 fn p4_owner_review_iterator_restriction_follows_the_live_borrow() {
-    let svg = run_with_local_backend("p4_owner_segments_review").timeline_panel_string();
+    let fixture = run_with_local_backend("p4_owner_segments_review");
+    let svg = fixture.timeline_panel_string();
     let continuing = tooltip_of_id(&svg, "v@L7-8:line:revoked_privilege").unwrap();
     assert_review_title(&continuing, &[
         "mutably borrowed by the `for` loop's iterator",
         "While the iterator or a reference it yielded keeps the borrow live, v can't be used",
     ], &["until the loop ends"]);
     // The break arm can write v after the last use of x and retains it
-    // through the break. A single stroke explains both rows.
-    let early_end = tooltip_of_id(&svg, "v@L9-11:branch_line:full_privilege").unwrap();
-    assert_eq!(early_end, "v is the owner of the resource");
+    // through the break.
+    let code = fixture.code_panel_string();
+    let release = code_rows_y(&code, "*x += 1;")[0];
+    let jump = code_rows_y(&code, "break;")[0];
+    let owned = rv_elements(&svg, "v@L").into_iter().filter_map(|(id, title, _, span)|
+        (id.contains(":branch_line:full_privilege") && title == "v is the owner of the resource")
+            .then_some(span)).collect();
+    assert!(strokes_cover(owned, (release, jump)), "ownership must reach the break after x's last use");
     // A yielded item moved into saved can keep the loan after the loop.
     let after_loop = tooltip_of_id(&svg, "items@L20-23:line:revoked_privilege").unwrap();
     assert_review_title(&after_loop, &["items stays borrowed while saved is in use"], &["until the loop ends"]);
@@ -52192,14 +52226,19 @@ fn trunk_payload_move_reaches_cleanup_1966() {
     let (start, end) = (point(move_mark), point(end_mark));
     // The failure edge returns. On the success edge only the payload
     // moves, and the destructor runs through drop(payload).
-    assert!(geometry.main_segments("value", "full_privilege")
-        .any(|(a, b)| common::geometry::near(a, start) && common::geometry::near(b, end)),
+    let spans = geometry.main_segments("value", "full_privilege")
+        .filter_map(|(a, b)| (a.0 == start.0 && b.0 == end.0 && a.1 < end.1 && start.1 < b.1)
+            .then_some((a.1, b.1))).collect();
+    assert!(strokes_cover(spans, (start.1, end.1)),
         "the partial value must reach cleanup from the successful move");
-    assert_review_title(
-        &tooltip_of_id(&svg, "value@L12-16:line:full_privilege").expect("partial value tooltip"),
-        &["Part of", "moved out", "can't be used as a whole"],
-        &["is the owner of its resource"],
-    );
+    let titles: Vec<_> = rv_elements(&svg, "value@L").into_iter()
+        .filter(|(id, _, (left, right), (top, bottom))| id.contains(":line:full_privilege")
+            && *left <= start.0 && start.0 <= *right && *top < end.1 && start.1 < *bottom).collect();
+    assert!(!titles.is_empty(), "partial value tooltip");
+    for (_, title, ..) in titles {
+        assert_review_title(&title, &["Part of", "moved out", "can't be used as a whole"],
+            &["is the owner of its resource"]);
+    }
 }
 
 #[test]

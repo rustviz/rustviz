@@ -286,12 +286,15 @@ fn straight_display_reference_end_names_the_definition() {
             _ => None,
         }).unwrap();
         let boundary = v.row_layout.direct_reference_ends.get(end).expect("the release identifies its generation");
-        assert_eq!(boundary.local, local);
-        let at = boundary.store;
+        assert_eq!(boundary.slot.local, local);
+        assert!(boundary.slot.projection.is_empty());
+        let at = boundary.definition.at;
         assert_eq!(v.row_layout.direct_receipts[receipt], SegmentPoint::After(at));
         assert!(matches!(&v.mir_body[at.block].statements[at.statement_index].kind,
             rustc_middle::mir::StatementKind::Assign(write)
                 if write.0.as_local() == Some(local) && matches!(write.1, rustc_middle::mir::Rvalue::Ref(..))));
+        assert!(v.facts.unwrap().rows.iter().flat_map(|row| &row.facts).any(|fact|
+            matches!(fact.fact, crate::facts::Fact::BorrowEnd { .. }) && fact.occurrence == boundary.end));
     });
 }
 

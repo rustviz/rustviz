@@ -2037,13 +2037,21 @@ fn check_book_paths(id: &str, timeline: &str) {
                 arm(quit_rows).any(|(from, to, _)| near(from, fork) && near(to, quit_end)),
                 "{id}: Quit borrow ends at its leg's entry"
             );
-            assert!(
-                arm(write_rows).any(|(from, entry, _)| {
-                    near(from, fork) && !near(entry, quit_end)
-                        && arm(write_rows).any(|(from, to, _)| near(from, entry) && near(to, write_lend))
-                }),
-                "{id}: Write reaches the reborrow on its own leg"
-            );
+            // On the Write edge, MIR borrows the payload before it
+            // formats it. Padding beside Quit can split the approach
+            // into several pieces with the same live reference state.
+            let mut frontier = vec![fork];
+            let mut reaches_lend = false;
+            while let Some(at) = frontier.pop() {
+                if near(at, write_lend) {
+                    reaches_lend = true;
+                    break;
+                }
+                frontier.extend(arm(write_rows).filter_map(|(from, to, _)|
+                    (near(from, at) && !near(to, quit_end) && to.1 > at.1 && to.1 <= write_lend.1 + 0.5)
+                        .then_some(to)));
+            }
+            assert!(reaches_lend, "{id}: Write reaches the reborrow on its own leg");
             assert!(
                 geo.arrow_connects("self", "s", "10", (write_lend, payload_borrow), |tip| {
                     clean_tooltip(tip) == "Partial immutable borrow from self to s"
