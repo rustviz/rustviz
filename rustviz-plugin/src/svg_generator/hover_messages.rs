@@ -7676,14 +7676,27 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
         }
     }
     if let Some(intro) = borrow_intro { title.clone_from(intro); }
-    if let ExternalEvent::Move { break_alt: Some(alt), .. }
+    let break_suffix = if let ExternalEvent::Move { break_alt: Some(alt), .. }
          | ExternalEvent::Copy { break_alt: Some(alt), .. }
          | ExternalEvent::StaticBorrow { break_alt: Some(alt), .. }
          | ExternalEvent::MutableBorrow { break_alt: Some(alt), .. } = external_event {
         if let Some(skipped) = skipped_break_alt(alt) {
             return skipped;
         }
-        title.push_str(&break_alt_if_suffix(alt));
+        break_alt_if_suffix(alt)
+    } else {
+        String::new()
+    };
+    if let ExternalEvent::Move { via_try: Some(kind), .. } = external_event {
+        let from = &styled_from_string;
+        let to = &styled_to_string;
+        title = match kind {
+            TryMove::Option => format!("The `?` consumes the `Option` in {from}. If {from} is `Some`, its payload moves to {to}{break_suffix}. If {from} is `None`, the `?` returns early."),
+            TryMove::Result => format!("The `?` consumes the `Result` in {from}. If {from} is `Ok`, {to} gets the value inside it{break_suffix}. If {from} is `Err`, the `?` returns early."),
+            TryMove::Other => format!("The `?` consumes {from}. If it produces an output value, {to} receives that value{break_suffix}. Otherwise the `?` returns early."),
+        };
+    } else {
+        title.push_str(&break_suffix);
     }
     if let ExternalEvent::StaticBorrow { via: Some(via), .. }
          | ExternalEvent::MutableBorrow { via: Some(via), .. } = external_event {

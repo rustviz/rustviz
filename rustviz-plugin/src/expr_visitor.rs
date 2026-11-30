@@ -3218,7 +3218,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       self.deferred_arm_binds.entry(body.hir_id).or_insert_with(|| (body, Vec::new())).1.push(ArmBind::Reassign(lhs, evt, old, drop));
       return;
     }
-    if self.defer_arm_binds.is_some_and(|within| self.arm_value_uses_local_in(body, within)) {
+    if self.defer_branch_value(body) {
       self.deferred_arm_binds.entry(body.hir_id).or_insert_with(|| (body, Vec::new())).1.push(ArmBind::Rhs(lhs, evt));
       return;
     }
@@ -3227,6 +3227,61 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     self.match_rhs(lhs.clone(), body, evt);
     self.emit_arm_holder_literal_borrows(&lhs, body);
     self.rhs_arm_ids.insert(body.hir_id, (lo, *self.unique_id));
+  }
+
+  fn defer_branch_value(&self, body: &'tcx Expr<'tcx>) -> bool {
+    self.defer_arm_binds.is_some_and(|within|
+      self.arm_value_uses_local_in(body, within) || self.arm_value_moves_after_join(body))
+  }
+
+  /// Pair a move after the nested arms have reserved their rows when MIR
+  /// puts a move from the arm value on a continuation of their join.
+  fn arm_value_moves_after_join(&self, body: &'tcx Expr<'tcx>) -> bool {
+    let Some((facts, value)) = self.body_facts.zip(branch_value_expr(body)) else { return false };
+    if branch_value_is_conditional(body) {
+      return false;
+    }
+    let mut pending: Vec<_> = facts.joins.iter().filter_map(|(&branch, join)| {
+      (!join.checked_only && self.tcx.hir_parent_id_iter(branch).any(|id| id == body.hir_id))
+        .then_some(join.at)
+    }).collect();
+    if pending.is_empty() {
+      return false;
+    }
+
+    // A move in an operand of the arm's value can have a narrower source
+    // span than the value itself. Use the compiler's moves at those spans.
+    struct Moves<'a> {
+      flow: &'a crate::facts::value_flow::ValueFlow,
+      locations: BTreeSet<rustc_middle::mir::Location>,
+    }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Moves<'_> {
+      fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
+        self.locations.extend(self.flow.move_locations(expr.span));
+        rustc_hir::intravisit::walk_expr(self, expr);
+      }
+    }
+    let mut moves = Moves { flow: &facts.value_flow, locations: BTreeSet::new() };
+    rustc_hir::intravisit::Visitor::visit_expr(&mut moves, value);
+    if moves.locations.is_empty() {
+      return false;
+    }
+
+    // The join need only reach the move on one normal path. A short-circuit
+    // operand can skip the join on another path. Backedges would count a
+    // move in a later iteration and say nothing about this arm evaluation.
+    let mir = self.mir_body;
+    let doms = mir.basic_blocks.dominators();
+    let mut seen = BTreeSet::new();
+    while let Some(at) = pending.pop() {
+      if !seen.insert(at) { continue; }
+      if moves.locations.range(at..).next().is_some_and(|next| next.block == at.block) {
+        return true;
+      }
+      pending.extend(crate::facts::real_successor_blocks(mir, at.block).into_iter()
+        .filter(|&next| !doms.dominates(next, at.block)).map(|next| next.start_location()));
+    }
+    false
   }
 
   /// Whether the value branch body `body` produces (its block's tail,
@@ -3381,7 +3436,70 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
         ArmBind::Assign(block) => self.assign_branch_value(block, body),
       }
     }
+    self.order_deferred_transfers(body, lo);
     self.rhs_arm_ids.insert(body.hir_id, (lo, *self.unique_id));
+  }
+
+  /// A compound tail can move one operand, evaluate a conditional, then
+  /// move another operand. Pairing after the visit makes the later move
+  /// see the nested rows. Put earlier exact transfers before that fork.
+  fn order_deferred_transfers(&mut self, body: &'tcx Expr<'tcx>, first_id: usize) {
+    let Some((facts, value)) = self.body_facts.zip(branch_value_expr(body)) else { return };
+    let tests: BTreeMap<_, _> = self.preprocessed_events.iter().filter_map(|(_, event)| {
+      let ExternalEvent::Branch { id, join_id: Some(branch), .. } = event else { return None };
+      if !self.tcx.hir_parent_id_iter(*branch).any(|parent| parent == value.hir_id) {
+        return None;
+      }
+      let tests = facts.tests_of(*branch);
+      (!tests.is_empty()).then_some((*id, tests))
+    }).collect();
+    if tests.is_empty() { return; }
+    let doms = self.mir_body.basic_blocks.dominators();
+    for i in 0..self.preprocessed_events.len() {
+      let event = &self.preprocessed_events[i].1;
+      let id = event.get_id();
+      // Pairing `?` can reuse the id of the operand move it replaced.
+      if id < first_id && !matches!(event, ExternalEvent::Move { via_try: Some(_), .. }) {
+        continue;
+      }
+      if let ExternalEvent::Bind { from: ResourceTy::Anonymous, to: ResourceTy::Value(to), .. } = event {
+        // A literal can stage an operand before the fork without yet
+        // initializing its destination. Anchor the aggregate's own dot
+        // to the store when it can be identified in MIR.
+        let effects = self.event_spans.get(&id).and_then(|span| self.effects.get(&span.with_parent(None)));
+        if let Some((local, effects)) = to.owner_local().filter(|_| !to.is_member()).zip(effects) {
+          use rustc_middle::mir::{Rvalue, StatementKind};
+          let mut stores = effects.iter().filter(|(_, fact)| {
+            let at = fact.occurrence.at;
+            fact.place_local == Some(local) && matches!(fact.fact, crate::facts::Fact::Init { .. })
+              && self.mir_body[at.block].statements.get(at.statement_index).is_some_and(|s|
+                matches!(&s.kind, StatementKind::Assign(a) if a.0.as_local() == Some(local)
+                  && matches!(a.1, Rvalue::Aggregate(..))))
+          });
+          if let Some((row, _)) = stores.next().filter(|_| stores.next().is_none()) {
+            self.preprocessed_events[i].0 = *row;
+          }
+        }
+        continue;
+      }
+      let site = self.transfer_sites.get(&id).copied().or_else(|| {
+        // Some of the existing binding events carry a source span but
+        // no operand site. Require a unique MIR read of their source.
+        let read = facts.value_flow.read(*self.event_spans.get(&id)?)?;
+        let (source, from) = match (&read.effect, event) {
+          (OperandEffect::Move(source), ExternalEvent::Move { from, .. })
+          | (OperandEffect::Copy(source), ExternalEvent::Copy { from, .. }) => (source, from),
+          _ => return None,
+        };
+        (read.exact && from.extract_rap()?.owner_local() == Some(source.local)).then_some(read.site)
+      });
+      let Some(site) = site else { continue };
+      if let Some(fork) = self.preprocessed_events[..i].iter().position(|(_, event)| {
+        tests.get(&event.get_id()).is_some_and(|tests| tests.iter().all(|&at| site.at.dominates(at, doms)))
+      }) {
+        self.preprocessed_events[fork..=i].rotate_right(1);
+      }
+    }
   }
 
   /// `let r = match o { Some(x) => x, None => "d" };` with `r` a
@@ -3555,8 +3673,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     // (Also a literal whose parts the pattern leaves in a temporary
     // of the branch, #1011: it is declared in the branch, once visited.)
-    if self.defer_arm_binds.is_some_and(|within| self.arm_value_uses_local_in(body, within))
-      || pat_leaves_parts(pat) {
+    if self.defer_branch_value(body) || pat_leaves_parts(pat) {
       self.deferred_arm_binds.entry(body.hir_id).or_insert_with(|| (body, Vec::new())).1.push(ArmBind::Pat(pat));
       return;
     }

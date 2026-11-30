@@ -10889,13 +10889,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // drawn as a copy into `n` (n is an `i32`), with a dot saying the
         // early return drops `r`. A `Copy` `Result<i32, i32>` is copied.
         must_contain: &[
-            "Move from r to n",
+            "The `?` consumes the `Result` in r. If r is `Ok`, n gets the value inside it. If r is `Err`, the `?` returns early.",
             "r's resource is moved into the `?`. If r is `Ok`, n gets the value inside it. Otherwise the `?` returns early.",
             "n is initialized with the value the `?` takes out of r's `Ok`",
             "r goes out of scope. No resource is dropped.",
-            "Move from rs to s",
+            "The `?` consumes the `Result` in rs. If rs is `Ok`, s gets the value inside it. If rs is `Err`, the `?` returns early.",
             "rs's resource is moved into the `?`. If rs is `Ok`, s gets the value inside it. Otherwise the `?` returns early.",
             "s acquires ownership of the resource the `?` takes out of rs's `Ok`",
+            "The `?` consumes the `Option` in o. If o is `Some`, its payload moves to t. If o is `None`, the `?` returns early.",
             "o's resource is moved into the `?`. If o is `Some`, t gets the value inside it. Otherwise the `?` returns early.",
             "t acquires ownership of the resource the `?` takes out of o's `Some`",
             // m gets the i32 inside c's `Ok`, not a copy of c (#1352).
@@ -10907,6 +10908,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "=Copy from c to m",
             "=m is initialized with a copy of c",
+            "=Move from r to n",
+            "=Move from rs to s",
+            "=Move from o to t",
             "Copy from r to n",
             "n is initialized with a copy of r",
             "r's value is copied",
@@ -53535,4 +53539,81 @@ fn issue_2009_top_level_let_else_move_lands_at_the_success_join() {
     let [(_, _, _, (bind_y, _))] = bind.as_slice() else { panic!("{bind:?}") };
     let [(_, _, _, (join_y, _))] = join.as_slice() else { panic!("{join:?}") };
     assert_eq!(bind_y, join_y, "both endpoints belong at the let-else join");
+}
+
+#[test]
+fn issue_2012_moves_follow_the_nested_conditional() {
+    let rv = run_with_local_backend("branch_tail_move_2012");
+    let svg = rv.timeline_panel_string();
+
+    // Check the arrow's event and endpoints even when its ID is suffixed
+    // to distinguish a second arrow. MIR moves each source at its tail.
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let moves = |kind, source| doc.descendants().filter(move |n| n.attribute("data-rv-kind") == Some(kind)
+        && n.attribute("data-rv-var") == Some(source)
+        && n.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "move")));
+    let mut wrong_moves = Vec::new();
+    let mut expected_dots = BTreeMap::<_, Vec<_>>::new();
+    for (source, destination, expected_row) in [
+        ("s2", "s5", "8"),
+        ("text", "result", "23"),
+        ("input", "result", "34"),
+        ("text", "caller", "48"),
+        ("after_and", "and_result", "62"),
+        ("tuple_item", "tuple_result.0", "75"),
+        ("pair.0", "left", "88"),
+        ("pair.1", "right", "88"),
+        ("field_item", "wrapped.item", "103"),
+        ("early", "output.0", "113"),
+        ("late", "output.1", "119"),
+    ] {
+        let arrows: Vec<_> = moves("arrow", source).filter(|n| n.attribute("data-rv-to") == Some(destination))
+            .map(|n| n.attribute("data-rv-line").unwrap()).collect();
+        if arrows != [expected_row] {
+            wrong_moves.push((source, destination, expected_row, arrows));
+        }
+        expected_dots.entry(source).or_default().push(expected_row);
+    }
+    assert!(wrong_moves.is_empty(), "each move belongs at its MIR source row: {wrong_moves:?}");
+    for (source, mut expected) in expected_dots {
+        let mut rows: Vec<_> = moves("dot", source).map(|n| n.attribute("data-rv-line").unwrap()).collect();
+        rows.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(rows, expected, "{source}'s move dots belong at the transfers");
+    }
+
+    // The pattern takes fields only after its arm supplies the tuple.
+    // The mixed tail also constructs the whole tuple after both operands.
+    for (binding, expected) in [("left", [88, 90]), ("right", [88, 90]), ("output", [121, 123])] {
+        let mut rows: Vec<_> = doc.descendants().filter(|node| node.attribute("data-rv-kind") == Some("dot")
+            && node.attribute("data-rv-var") == Some(binding)
+            && node.attribute("data-rv-event").is_some_and(|e| e.split_whitespace().any(|e| e == "acquire")))
+            .map(|node| node.attribute("data-rv-line").unwrap().parse::<usize>().unwrap()).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, expected, "{binding} receives ownership at each arm's tail");
+    }
+
+    // A shared read immediately after the inner conditional compiles in
+    // every case. The source still has its value up to its move.
+    for (source, rows) in [("s2", "4-8"), ("text", "19-23"), ("input", "30-34"), ("text", "44-48")] {
+        check_review_tip(&svg, &format!("{source}@L{rows}:branch_line:full_privilege"),
+            &["is the owner of the resource"], &["moved"]);
+    }
+    check_review_tip(&svg, "text@L49:dot:branch_join",
+        &["still owns its resource here", "returned before reaching this point"], &["can't be used"]);
+}
+
+#[test]
+fn issue_2012_try_arrow_describes_both_outcomes() {
+    let svg = run_with_local_backend("branch_tail_move_2012").timeline_panel_string();
+    // MIR consumes the Option at Try::branch. Only the Continue edge moves
+    // its String into result. The residual edge returns before assigning it.
+    check_review_tip(&svg, "input>result@L34:arrow:move", &[
+        "The `?` consumes the `Option` in input.",
+        "If input is `Some`, its payload moves to result.",
+        "If input is `None`, the `?` returns early.",
+    ], &["Move from input to result"]);
+    check_review_tip(&svg, "input@L34:dot:move",
+        &["moved into the `?`", "If input is `Some`, result gets the value inside it.",
+            "Otherwise the `?` returns early."], &[]);
 }
