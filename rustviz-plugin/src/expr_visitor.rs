@@ -14103,6 +14103,7 @@ pub fn print_out_of_scope(&mut self){
     self.place_scrutinee_ends();
     self.place_last_holders();
     let empty_payloads = self.place_proven_fork_ends();
+    self.emit_reference_end_marks();
     self.end_outer_borrows_in_arms();
     self.place_nested_ends();
     // The exit walk must see the MIR returns inside a let-else, including

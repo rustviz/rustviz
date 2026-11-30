@@ -45073,6 +45073,24 @@ fn mir_review_ends_on_each_taken_arm() {
 }
 
 #[test]
+fn one_line_else_lender_stays_restricted_until_its_release_1966() {
+    let rv = run_with_local_backend("rv3_issues/1572_oneline_if_end_order_b");
+    let svg = rv.timeline_panel_string();
+    // The else call receives a shared reborrow through m2. Rustc rejects
+    // s2.clear() before m2.len() and accepts it after that call returns.
+    let (_, _, (x, _), (y, _)) = rv_elements(&svg, "s2@L4:dot:mutable_reacquire")
+        .into_iter().find(|(id, ..)| id == "s2@L4:dot:mutable_reacquire")
+        .expect("the else release has its own dot");
+    let reaches_release = |id: &str, (lo, hi), (from, to)| {
+        id.ends_with("/line") && lo == x && hi == x && from < to && to == y
+    };
+    assert!(rv_elements(&svg, "s2@L4:branch_line:revoked_privilege").iter()
+        .any(|(id, tip, xs, ys)| reaches_release(id, *xs, *ys) && tip.contains("mutably borrowed by m2")));
+    assert!(!rv_elements(&svg, "s2@L4:branch_line:full_privilege").iter()
+        .any(|(id, _, xs, ys)| reaches_release(id, *xs, *ys)));
+}
+
+#[test]
 fn mir_review_copy_keeps_original_mutable_loan() {
     let case = "rv3_issues/1742_copy_chain_over_four_c";
     assert_drawn_sequence(case, "x", "5", &["x's reference is copied", "shared reference made from a mutable borrow",

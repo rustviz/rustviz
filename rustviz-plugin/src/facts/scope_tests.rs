@@ -4,7 +4,7 @@ use crate::expr_visitor_utils::collect_pat_bindings;
 use crate::svg_generator::data::{ApproxNote, ExternalEvent, ResourceAccessPoint, ResourceTy};
 use rustc_hir::intravisit::Visitor;
 use rustc_interface::interface::Compiler;
-use rustc_middle::mir::TerminatorKind;
+use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
 use std::collections::{BTreeMap, HashSet};
 
 // These occurrences need not have a separate SVG dot. Inspect the same
@@ -322,6 +322,76 @@ fn straight_display_reference_end_names_the_definition() {
                 if write.0.as_local() == Some(local) && matches!(write.1, rustc_middle::mir::Rvalue::Ref(..))));
         assert!(v.facts.unwrap().rows.iter().flat_map(|row| &row.facts).any(|fact|
             matches!(fact.fact, crate::facts::Fact::BorrowEnd { .. }) && fact.occurrence == boundary.end));
+    });
+}
+
+fn release_events(events: &[(usize, ExternalEvent)], row: usize, out: &mut Vec<ExternalEvent>) {
+    for (line, event) in events {
+        match event {
+            ExternalEvent::Branch { branches, .. } => {
+                for arm in branches {
+                    release_events(&arm.e_data, row, out);
+                }
+            }
+            ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. } | ExternalEvent::RefDie { .. }
+                if *line == row => out.push(event.clone()),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn sibling_release_marks_follow_their_own_call_returns() {
+    with_fixture_visitor("labeled_block_move_in_arm_1531", "local", |v| {
+        v.emit_borrow_ends();
+        let m = v.raps["m"].rap.ref_local().unwrap();
+        let s = v.raps["s"].rap.owner_local().unwrap();
+        let body = v.mir_body;
+        let store = Location { block: BasicBlock::from_usize(1), statement_index: 2 };
+        for (row, block) in [(8, 4), (11, 6)] {
+            let mut ends = Vec::new();
+            release_events(v.preprocessed_events, row, &mut ends);
+            let lender = ends.iter().find_map(|event| match event {
+                ExternalEvent::MutableDie { from: ResourceTy::Value(from), to: ResourceTy::Value(to), id, .. }
+                    if from.ref_local() == Some(m) && to.owner_local() == Some(s) => Some(*id),
+                _ => None,
+            }).expect("the lender has a mark on the return row");
+            let occurrence = v.row_layout.arm_end_occurrences.get(&lender).expect("the return has its own MIR edge");
+            assert_eq!(occurrence.at, body.terminator_loc(BasicBlock::from_usize(block)));
+            assert!(matches!(body[occurrence.at.block].terminator().kind, TerminatorKind::Call { target: Some(to), .. }
+                if occurrence.successor == Some(to.start_location())));
+            let holder = ends.iter().find_map(|event| match event {
+                ExternalEvent::RefDie { from: ResourceTy::Value(from), id, .. } if from.ref_local() == Some(m) =>
+                    v.row_layout.direct_reference_ends.get(id),
+                _ => None,
+            }).expect("the holder has a separate mark");
+            assert_eq!(holder.end, *occurrence);
+            assert_eq!(holder.definitions.iter().map(|definition| definition.at).collect::<Vec<_>>(), [store]);
+        }
+    });
+}
+
+#[test]
+fn alternative_reaching_definitions_share_one_holder_mark() {
+    with_fixture_visitor("repoint_ref_cond_call_loan_1557", "in_if", |v| {
+        v.emit_borrow_ends();
+        let local = v.raps["r2"].rap.ref_local().unwrap();
+        let mut events = Vec::new();
+        release_events(v.preprocessed_events, 30, &mut events);
+        let mut holders = events.iter().filter_map(|event| match event {
+            ExternalEvent::RefDie { from: ResourceTy::Value(from), to: ResourceTy::Anonymous, id, .. }
+                if from.ref_local() == Some(local) => v.row_layout.direct_reference_ends.get(id),
+            _ => None,
+        });
+        let holder = holders.next().expect("the selected switch edge ends the old value");
+        assert!(holders.next().is_none());
+        assert_eq!(holder.slot.local, local);
+        assert!(holder.slot.projection.is_empty());
+        let body = v.mir_body;
+        assert_eq!(holder.end.at, body.terminator_loc(BasicBlock::from_usize(9)));
+        assert_eq!(holder.end.successor, Some(BasicBlock::from_usize(10).start_location()));
+        assert_eq!(holder.definitions.iter().map(|definition| (definition.at.block.index(), definition.at.statement_index))
+            .collect::<Vec<_>>(), [(5, 2), (7, 0)]);
     });
 }
 

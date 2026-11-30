@@ -5832,7 +5832,7 @@ fn arm_parent(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeMap<u64, Time
             _ => None,
         })
     }
-    walk(&ro_layout[hash], &vd.timelines.get(hash)?.history, id)?.ok()
+    walk(&ro_layout[hash], &vd.timelines.get(hash)?.history, vd.row_layout.arrow_mark(id, *hash))?.ok()
 }
 
 /// Which side of its dot a call's logo goes on by default, for an event
@@ -5847,7 +5847,7 @@ fn diamond_arm_outer_left(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeM
 }
 
 fn fetch_timeline<'a>(hash: &u64, vd: &'a VisualizationData, ro_layout: & 'a BTreeMap<u64, TimelineColumnData>, id: usize) -> & 'a TimelineColumnData {
-    match traverse_timeline2(&ro_layout[hash], &vd.timelines[hash].history, id) {
+    match traverse_timeline2(&ro_layout[hash], &vd.timelines[hash].history, vd.row_layout.arrow_mark(id, *hash)) {
         Some(t) => t,
         None => panic!("internal state: no layout column for the timeline of event {}", id)
     }
@@ -12338,7 +12338,7 @@ fn column_event_y(vd: &VisualizationData, hash: &u64, id: usize, line: usize) ->
         })
     }
     vd.timelines.get(hash)
-        .and_then(|t| find(&t.history, id))
+        .and_then(|t| find(&t.history, vd.row_layout.arrow_mark(id, *hash)))
         .unwrap_or_else(|| get_y_axis_pos(line))
 }
 

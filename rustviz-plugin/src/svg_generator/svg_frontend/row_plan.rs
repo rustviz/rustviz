@@ -455,13 +455,7 @@ fn plan_leg<'a>(
             })() {
                 edges.entry((from, to)).or_insert(cell);
             }
-            let reference_end = layout.direct_reference_ends.get(&id).filter(|end|
-                matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. })
-                    && place.accepts(end.slot.local)
-                    && end.definitions.iter().all(|definition| definition.at != end.end.at))
-                .and_then(|end| Some(SegmentPoint::Edge { from: end.end.at, to: end.end.successor? }));
-            let point = reference_end.map(|point| (point, false)).or_else(|| layout.mark_points.get(&id).copied());
-            if let Some((point, receipt)) = point {
+            if let Some(&(point, receipt)) = layout.mark_points.get(&id) {
                 if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
                     return_points.insert(point);
                 }

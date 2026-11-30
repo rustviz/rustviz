@@ -81,6 +81,15 @@ pub(crate) struct DirectReferenceEnd {
     pub(crate) end: crate::facts::Occurrence,
 }
 
+impl DirectReferenceEnd {
+    fn transition(&self) -> Option<SegmentPoint> {
+        if self.definitions.iter().any(|definition| definition.at == self.end.at) {
+            return None;
+        }
+        Some(SegmentPoint::Edge { from: self.end.at, to: self.end.successor? })
+    }
+}
+
 struct TemporaryWindow<'a> {
     partial_move: Option<&'a TempMove>,
 }
@@ -1988,10 +1997,7 @@ impl<'tcx> Order<'_, 'tcx> {
     }
 
     fn reference_slot(&self, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
-        if !rap.is_member() {
-            return Some(TransientPlace { local: rap.ref_local()?, projection: Vec::new() });
-        }
-        self.projected_column(rap)
+        crate::end_placement::reference_slot(self.facts, rap)
     }
 
     fn projected_column(&self, rap: &ResourceAccessPoint) -> Option<TransientPlace> {
@@ -2293,8 +2299,12 @@ impl<'tcx> Order<'_, 'tcx> {
                     layout.direct_moves.insert(event.get_id(), boundary);
                 }
                 self.match_projected_display(event, line, receipt, transfer.map(|(_, point)| point), layout);
-                if let Some(end) = self.bind_reference_mark(event, layout, source) {
-                    layout.direct_reference_ends.insert(event.get_id(), end);
+                if !layout.reacquire_holders.contains_key(&event.get_id())
+                    && !layout.direct_reference_ends.contains_key(&event.get_id())
+                {
+                    if let Some(end) = self.bind_reference_mark(event, layout, source) {
+                        layout.direct_reference_ends.insert(event.get_id(), end);
+                    }
                 }
                 if let Some(call) = self.transient_member_borrow(event) {
                     layout.member_borrows.insert(event.get_id(), call);
@@ -2477,7 +2487,10 @@ impl<'tcx> Order<'_, 'tcx> {
         for (_, event) in events.iter() {
             let id = event.get_id();
             let receipt = layout.direct_receipts.get(&id).copied();
-            let point = layout.segment_points.get(&id).copied()
+            let point = layout.direct_reference_ends.get(&id).filter(|end|
+                endpoints(event).0.extract_rap().and_then(|holder| self.reference_slot(holder)).as_ref() == Some(&end.slot))
+                .and_then(DirectReferenceEnd::transition)
+                .or_else(|| layout.segment_points.get(&id).copied())
                 .or_else(|| layout.direct_moves.get(&id).map(|(_, point)| *point)).or(receipt)
                 .or_else(|| layout.scope_ends.get(&id)?.normal_effect().map(|effect| SegmentPoint::After(effect.at)));
             if let Some(point) = point {
@@ -2765,6 +2778,8 @@ pub struct RowLayout {
     pub(crate) direct_receipts: BTreeMap<usize, SegmentPoint>,
     pub(crate) direct_moves: BTreeMap<usize, (Local, SegmentPoint)>,
     pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
+    /// The holder's dot supplies the arrow's tail on its column.
+    pub(crate) reacquire_holders: BTreeMap<usize, (u64, usize)>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
     pub(crate) reference_result_stages: BTreeMap<usize, (usize, usize)>,
@@ -2832,6 +2847,7 @@ impl RowLayout {
         self.direct_receipts.append(&mut other.direct_receipts);
         self.direct_moves.append(&mut other.direct_moves);
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
+        self.reacquire_holders.append(&mut other.reacquire_holders);
         self.column_locals.append(&mut other.column_locals);
         self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
@@ -2938,6 +2954,25 @@ impl RowLayout {
 
     pub(crate) fn has_arm_point(&self, id: usize) -> bool {
         self.arm_points.contains_key(&id)
+    }
+
+    pub(crate) fn arrow_mark(&self, id: usize, column: u64) -> usize {
+        match self.reacquire_holders.get(&id) {
+            Some(&(holder, mark)) if holder == column => mark,
+            _ => id,
+        }
+    }
+
+    pub(crate) fn record_reference_mark<'a>(&mut self, id: usize, slot: TransientPlace,
+        end: crate::facts::Occurrence, proofs: impl Iterator<Item = &'a crate::facts::HolderEndProof>,
+    ) {
+        let definitions: BTreeSet<_> = proofs.filter_map(|proof| {
+            (proof.slot.local == slot.local.index() && proof.slot.projection == slot.projection)
+                .then_some(proof.definition?)
+        }).collect();
+        if !definitions.is_empty() {
+            self.direct_reference_ends.insert(id, DirectReferenceEnd { slot, definitions, end });
+        }
     }
 
     pub(crate) fn name_lender(&self, id: usize) -> bool {

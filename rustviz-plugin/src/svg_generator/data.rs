@@ -5093,7 +5093,7 @@ impl Visualizable for VisualizationData {
           if to_o && !from_ro.is_same_underlying(&to_ro){ 
             vec![(line_num,  Event::StaticReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, still_borrowed_by: still_borrowed_by.clone(), of_ref_var: *of_ref_var})] 
           }
-          else if self.row_layout.lender_only_field_releases.contains(id) { vec![] }
+          else if self.row_layout.reacquire_holders.contains_key(id) || self.row_layout.lender_only_field_releases.contains(id) { vec![] }
           else { vec![(line_num, Event::StaticDie{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, skip_note: None })] }
         },
         ExternalEvent::MutableBorrow{from: from_ro, to: to_ro, id, of_ref_var, ..} => {
@@ -5104,7 +5104,7 @@ impl Visualizable for VisualizationData {
           if to_o && !from_ro.is_same_underlying(&to_ro){ 
             vec![(line_num,  Event::MutableReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: *id, still_borrowed_by: still_borrowed_by.clone(), of_ref_var: *of_ref_var})] 
           }
-          else if self.row_layout.lender_only_field_releases.contains(id) { vec![] }
+          else if self.row_layout.reacquire_holders.contains_key(id) || self.row_layout.lender_only_field_releases.contains(id) { vec![] }
           else { vec![(line_num, Event::MutableDie{to : to_ro.to_owned(), is: from_ro.clone(), id: *id, skip_note: None })] }
         },
         ExternalEvent::RefDie { from: from_ro, to: to_ro, id ,..} => {
@@ -5622,7 +5622,7 @@ impl Visualizable for VisualizationData {
                 if !from_ro.is_same_underlying(&to_ro) {
                   maybe_append_event(self, &to_ro.clone(), Event::StaticReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: id, still_borrowed_by, of_ref_var}, line_number);
                 }
-                if !matches!(from_ro, ResourceTy::Index(..)) {
+                if !matches!(from_ro, ResourceTy::Index(..)) && !self.row_layout.reacquire_holders.contains_key(&id) {
                     maybe_append_event(self, &from_ro.clone(), Event::StaticDie{to : to_ro.to_owned(), is: from_ro, id: id, skip_note: None }, line_number);
                 }
             },
@@ -5638,7 +5638,7 @@ impl Visualizable for VisualizationData {
                 if !from_ro.is_same_underlying(&to_ro) {
                   maybe_append_event(self, &to_ro.clone(), Event::MutableReacquire{from : from_ro.to_owned(), is: to_ro.clone(), id: id, still_borrowed_by, of_ref_var}, line_number);
                 }
-                if !matches!(from_ro, ResourceTy::Index(..)) {
+                if !matches!(from_ro, ResourceTy::Index(..)) && !self.row_layout.reacquire_holders.contains_key(&id) {
                     maybe_append_event(self, &from_ro.clone(), Event::MutableDie{to : to_ro.to_owned(), is: from_ro, id: id, skip_note: None }, line_number);
                 }
             },

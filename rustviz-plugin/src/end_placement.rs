@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod cases;
 mod exit;
+mod marks;
 mod normal;
+pub(crate) use marks::reference_slot;
 
 type Events = Vec<(usize, ExternalEvent)>;
 type LineMap = BTreeMap<usize, Vec<ExternalEvent>>;
