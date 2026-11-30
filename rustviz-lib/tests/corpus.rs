@@ -51890,11 +51890,15 @@ fn issue_1966_closure_reaches_its_storage_end_across_inserted_rows() {
     let marks = rv_elements(&svg, "f@L23:dot:owner_go_out_of_scope");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
     assert_review_title(title, &["f goes out of scope"], &["its resource is dropped"]);
+    let acquisitions = rv_elements(&svg, "f@L23:dot:acquire");
+    let [(_, title, (start_x, _), (start_y, _))] = acquisitions.as_slice() else { panic!("{acquisitions:?}") };
+    assert_review_title(title, &["Closure f captures", "n (copied)"], &["n (moved)"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // The Copy capture initializes the closure once. StorageDead ends
     // that same binding without a destructor for the captured integer.
     assert!(common::geometry::parse(&doc).main_segments("f", "full_privilege")
-        .any(|(_, end)| common::geometry::near(end, (*x, *y))));
+        .any(|(start, end)| common::geometry::near(start, (*start_x, *start_y))
+            && common::geometry::near(end, (*x, *y))));
 }
 
 #[test]

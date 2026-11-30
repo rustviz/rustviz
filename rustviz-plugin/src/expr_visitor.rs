@@ -2083,6 +2083,8 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       _ => {}
     }
     if let Some(owner) = r.scope_local() {
+      let hash = self.raps.columns.get(&key).map_or(*r.hash(), |previous| *previous.rap.hash());
+      self.row_layout.column_locals.entry(hash).or_default().insert(owner);
       if is_global { self.raps.top_level_places.insert((owner, key.clone()), scope); }
       if let Some(previous) = self.raps.columns.get(&key).filter(|rd| rd.rap.is_member()) {
         if let Some(old) = previous.rap.scope_local().filter(|&old| old != owner) {
@@ -13770,10 +13772,12 @@ pub fn print_out_of_scope(&mut self){
         }
       }
       for row in unused_field_rows {
+        use crate::svg_generator::hover_messages::{state_static_ref_full_privilege, styled_name_html};
         let id = *self.unique_id;
-        let holder = crate::svg_generator::hover_messages::styled_name_html(from_ro.name());
+        let holder = styled_name_html(from_ro.name());
+        let reference = state_static_ref_full_privilege(from_ro.name(), from_ro.points_to_copy());
         self.row_layout.aggregate_titles.insert(id, format!(
-          "{holder} has no further use. The enclosing value can keep the shared borrow live."
+          "{reference}. {holder} has no further use. The enclosing value can keep the shared borrow live."
         ));
         self.add_own_end(row, &from_ro, ResourceTy::Anonymous, k, &[]);
       }

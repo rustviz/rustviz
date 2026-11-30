@@ -7374,12 +7374,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 // Only columns that hold a value can be lent.
                 if matches!(st.state.get(c), Some(&"own" | &"partly" | &"maybe")) {
                     st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), ..Default::default() });
-                    if let Some(issue) = l.issue {
-                        for (slot, name, _) in &reference_slots {
-                            if *name == c && st.locals.get(c) == Some(&Some(slot.local))
-                                && matches!(l.reference_targets.get(&(slot.local, c.clone())),
-                                    Some(ReferenceTarget::Referent | ReferenceTarget::NestedReferent | ReferenceTarget::VariantPayload | ReferenceTarget::Part))
-                            {
+                    for (slot, name, kind) in &reference_slots {
+                        if *name != c || st.locals.get(c) != Some(&Some(slot.local)) { continue; }
+                        match l.reference_targets.get(&(slot.local, c.clone())) {
+                            Some(ReferenceTarget::Binding | ReferenceTarget::Ancestor) if kind.mutable => {
+                                st.lent_references.insert(c.clone());
+                            }
+                            Some(ReferenceTarget::Referent | ReferenceTarget::NestedReferent
+                                | ReferenceTarget::VariantPayload | ReferenceTarget::Part) if l.issue.is_some() => {
+                                let issue = l.issue.unwrap();
                                 let source = reborrow_slots.get(&issue).copied().unwrap_or(*slot);
                                 let (original, replaced) = replaced_since(source, issue, exits, after, imaginary, edge_to.map(|to| to.block));
                                 if replaced {
@@ -7390,7 +7393,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                     };
                                     replacements.insert((c.clone(), l.loan));
                                 }
+                                // The loan of the referent can outlive direct
+                                // use of its source. Keep the source's
+                                // restriction only for the same generation.
+                                if kind.mutable && !replaced && direct_slots.get(&(slot.local, name.as_str())) == Some(slot) {
+                                    st.lent_references.insert(c.clone());
+                                }
                             }
+                            _ => {}
                         }
                     }
                 }
@@ -8887,13 +8897,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     replaced
                 };
                 let test_moves: BTreeSet<_> = moves.iter().copied().filter(|&at| in_test(at)).collect();
-                let test_move_row = test_moves.first().filter(|_| test_moves.len() == 1 && effect_on_every_path(&test_moves))
-                    .and_then(|at| cx.rows.row.get(at).copied());
+                let test_move = test_moves.first().filter(|_| test_moves.len() == 1 && effect_on_every_path(&test_moves))
+                    .and_then(|&at| Some((at, *cx.rows.row.get(&at)?)));
                 let test_writes = writes.iter().copied().filter(|&at| in_test(at)).collect::<BTreeSet<_>>();
                 changes.insert(name.clone(), JoinChange {
                     moved, wrote, writes_on_all_paths, entry_maybe, replaces_moved, staged_result, result_store,
                     moves_on_all_paths: effect_on_every_path(&moves),
-                    test_moved: !test_moves.is_empty(), test_move_row,
+                    test_moved: !test_moves.is_empty(), test_move,
                     test_wrote: !test_writes.is_empty(),
                     test_writes_on_all_paths: writes_on_all_paths && effect_on_every_path(&test_writes),
                     writes_away,
@@ -9053,6 +9063,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     row_plan_points.extend(joins.values().flat_map(|join| join.changes.values())
         .filter_map(|change| change.result_store)
         .map(SegmentPoint::After));
+    row_plan_points.extend(joins.values().flat_map(|join| join.assignments.keys()
+        .filter_map(|column| join.assignment_input(column))
+        .map(|(from, to)| SegmentPoint::Edge { from, to })));
     for &at in cx.rows.row.keys() {
         if let Some(StatementKind::StorageDead(local)) =
             body[at.block].statements.get(at.statement_index).map(|stmt| &stmt.kind)

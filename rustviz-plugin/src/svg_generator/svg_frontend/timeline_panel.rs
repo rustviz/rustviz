@@ -1362,13 +1362,9 @@ fn render_branch_dots(
         let imaginary_arm = imaginary_edge.and_then(|edge| visualization_data.state_table.imaginary_arm(edge));
         let imaginary_has_line = imaginary_edge
             .is_some_and(|edge| imaginary_leg(rap, visualization_data, edge, *split_point).is_some());
-        let split_drawn = imaginary_has_line || split_has_line;
-        let test_move = match event {
-            Event::Branch { join: Some(join), .. } if !split_drawn && !join.change.wrote
-                && branch_history.iter().all(|arm| matches!(arm.entry_state, Some(State::ResourceMoved { .. }))) =>
-                join.change.test_move_row,
-            _ => None,
-        };
+        let test_move = (!split_has_line || plan.is_some_and(|plan| plan.test_moves.contains(&event.get_id())))
+            .then(|| scrutinee_move(visualization_data, event, fork_row)).flatten();
+        let split_drawn = test_move.is_none() && (imaginary_has_line || split_has_line);
         // Text waiting from before the conditional goes on the
         // split dot, or else on each arm's first dot.
         let initializer = imaginary_arm.and_then(|arm| arm.initializer_bindings.get(rap.name()));
@@ -1426,7 +1422,7 @@ fn render_branch_dots(
                 title: fork_title()
             };
             append_dot(b_data, timeline_data, dots, None, rv_attrs::event_name(event), *line_number);
-        } else if test_move.is_some_and(|row| Some(row) == visualization_data.row_lines.get(*split_point).copied().flatten()) {
+        } else if test_move.is_some() {
             // The test consumed the place before either arm. The parent
             // stroke ends at the move, while any payload transfers or
             // residual drops on the arms retain their own marks.
@@ -1905,7 +1901,17 @@ fn render_branch_dots(
         }) {
             Some({
                 if join.is_some_and(|j| j.shared_ref_unchanged.is_some()) {
-                    hover_messages::event_dot_unchanged_shared_reference(rap.name())
+                    let reference = hover_messages::event_dot_unchanged_shared_reference(rap.name());
+                    let release_at_join = history[index + 1..].iter().enumerate()
+                        .take_while(|(_, (_, event))| !matches!(event, Event::Branch { .. }))
+                        .any(|(offset, (_, event))| matches!(event, Event::StaticDie { .. })
+                            && event_dot_y(history, index + 1 + offset) == cy);
+                    if release_at_join && join.is_some_and(|j| !j.change.moved) {
+                        let moved = hover_messages::event_dot_branch_merge_unchanged(rap.name());
+                        format!("{moved}&lt;br&gt;{reference}")
+                    } else {
+                        reference
+                    }
                 } else {
                     hover_messages::event_dot_branch_merge_conditional_ends()
                 }
@@ -12094,6 +12100,15 @@ pub(crate) fn fork_anchor(history: &[(usize, Event)], index: usize) -> (usize, i
     } else {
         (*row, 0)
     }
+}
+
+/// The same compiler move owns the parent mark and its incoming stroke.
+pub(crate) fn scrutinee_move(vd: &VisualizationData, event: &Event, row: usize) -> Option<rustc_middle::mir::Location> {
+    let Event::Branch { join: Some(join), branch_history, .. } = event else { return None };
+    let (at, source) = join.change.test_move?;
+    (!join.change.wrote && rv_attrs::line_of(row, &vd.row_lines) == Some(source)
+        && branch_history.iter().all(|arm| matches!(arm.entry_state, Some(State::ResourceMoved { .. }))))
+        .then_some(at)
 }
 
 /// How far above the split line the fork of the conditional that the

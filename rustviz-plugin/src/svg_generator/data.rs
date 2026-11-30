@@ -2665,7 +2665,7 @@ pub enum ExternalEvent {
         id: usize
     },
     /// Incoming MIR edges differ over whether the place was assigned.
-    AssignmentJoin { ro: ResourceAccessPoint, assignment: JoinAssignment, id: usize },
+    AssignmentJoin { ro: ResourceAccessPoint, assignment: JoinAssignment, input: Option<(rustc_middle::mir::Location, rustc_middle::mir::Location)>, id: usize },
     // A `for` loop whose pattern leaves parts of each element unbound
     // (`for (f, _) in v`, `for _ in v`, #1434): at the end of each pass
     // those parts are dropped with the rest of the element. Stated on
@@ -3160,7 +3160,7 @@ pub enum Event {
     TiedParamNote { lifetime: String, inputs: TiedInputs },
     // See ExternalEvent::ReslicedInPlace.
     ReslicedInPlace { lender: String, mutable: bool, part: bool },
-    AssignmentJoin { assignment: JoinAssignment, drops: bool },
+    AssignmentJoin { assignment: JoinAssignment, drops: bool, input: Option<(rustc_middle::mir::Location, rustc_middle::mir::Location)> },
     // See ExternalEvent::DeadElseNote.
     DeadElseNote,
     // See ExternalEvent::PassRestDrop.
@@ -3941,7 +3941,7 @@ impl Event {
                 hover_messages::event_dot_chain_fail_use(my_name, uses, *definite, *path, *is_ref, *pointee_value)
             }
             Event::AssignmentJoin { assignment: JoinAssignment::Always, .. } => hover_messages::state_imaginary_unassigned(my_name),
-            Event::AssignmentJoin { assignment: JoinAssignment::Sometimes, drops } => hover_messages::event_dot_assignment_join(my_name, *drops),
+            Event::AssignmentJoin { assignment: JoinAssignment::Sometimes, drops, .. } => hover_messages::event_dot_assignment_join(my_name, *drops),
             Event::AssignmentJoin { assignment: JoinAssignment::Skipped, .. } => hover_messages::event_dot_skipped_assignment_join(my_name),
             Event::DeadElseNote => {
                 hover_messages::event_dot_dead_else_note(my_name)
@@ -5208,8 +5208,8 @@ impl Visualizable for VisualizationData {
           let rc = if place.is_some() { None } else { ro.rc_drop() };
           vec![(line_num, Event::ChainFailAssign { place: place.clone(), drops_old: *drops_old, rc, path: *path })]
         },
-        ExternalEvent::AssignmentJoin { ro, assignment, .. } => {
-          vec![(line_num, Event::AssignmentJoin { assignment: *assignment, drops: !ro.drops_nothing() })]
+        ExternalEvent::AssignmentJoin { ro, assignment, input, .. } => {
+          vec![(line_num, Event::AssignmentJoin { assignment: *assignment, drops: !ro.drops_nothing(), input: *input })]
         }
         ExternalEvent::DeadElseNote{ .. } => {
           vec![(line_num, Event::DeadElseNote)]
@@ -5761,9 +5761,9 @@ impl Visualizable for VisualizationData {
             ExternalEvent::ReslicedInPlace{ro, lender, mutable, part, ..} => {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::ReslicedInPlace { lender, mutable, part }, line_number);
             },
-            ExternalEvent::AssignmentJoin { ro, assignment, .. } => {
+            ExternalEvent::AssignmentJoin { ro, assignment, input, .. } => {
                 let drops = !ro.drops_nothing();
-                maybe_append_event(self, &ResourceTy::Value(ro), Event::AssignmentJoin { assignment, drops }, line_number);
+                maybe_append_event(self, &ResourceTy::Value(ro), Event::AssignmentJoin { assignment, drops, input }, line_number);
             }
             ExternalEvent::DeadElseNote{ro, ..} => {
                 maybe_append_event(self, &ResourceTy::Value(ro), Event::DeadElseNote, line_number);

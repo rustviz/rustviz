@@ -136,6 +136,7 @@ pub(crate) struct RowPlan<'a> {
     missing: Vec<MissingBoundary>,
     pub arms: BTreeMap<(usize, usize), RowPlan<'a>>,
     pub arm_end: Option<Boundary>,
+    pub test_moves: BTreeSet<usize>,
 }
 
 /// These cells describe the selected successor and its own normal join
@@ -156,6 +157,7 @@ fn drawing_column<'a>(vd: &'a VisualizationData, rap: &'a ResourceAccessPoint) -
     RowPlanColumn {
         name: rap.name(),
         local: rap.scope_local(),
+        locals: vd.row_layout.column_locals.get(rap.hash()),
         synthetic: vd.row_layout.synthetic_places.get(rap.hash()),
     }
 }
@@ -172,7 +174,7 @@ impl<'a> RowPlan<'a> {
         Self {
             intervals: Vec::new(), cells: Vec::new(), stops: Vec::new(),
             declarations: Vec::new(), dead_reference_rows: Vec::new(),
-            missing: Vec::new(), arms: BTreeMap::new(), arm_end,
+            missing: Vec::new(), arms: BTreeMap::new(), arm_end, test_moves: BTreeSet::new(),
         }
     }
 
@@ -263,8 +265,15 @@ fn anchored_row<'a>(
     transitions: &[RowTransition<'a>], marks: &BTreeMap<SegmentPoint, Boundary>,
     input: Option<&DrawCell<'_>>, output: Option<&DrawCell<'_>>, visible: impl Fn(Boundary) -> bool,
 ) -> Option<Vec<Endpoint<'a>>> {
+    // An empty generation between a move and a new installation is
+    // part of the transfer sequence, even when it draws no owner stroke.
+    let replaces_moved_value = transitions.iter().any(|effect| {
+        effect.input.map(DrawCell).is_some_and(|cell| cell.init() == Init::Moved)
+            && effect.output.map(DrawCell).is_some_and(|cell| cell.init().has_value())
+    });
     let inactive = |cell: Option<&DrawCell<'_>>| cell.is_none_or(|cell|
-        cell.init() == Init::Unassigned || cell.reference_live() == Some(false));
+        cell.init() == Init::Unassigned || cell.reference_live() == Some(false)
+            || !replaces_moved_value && cell.init() == Init::Moved && cell.reference_live().is_none());
     let same = |a: Option<&DrawCell<'_>>, b: Option<&DrawCell<'_>>| {
         inactive(a) && inactive(b) || a.zip(b).is_some_and(|(a, b)| a.same_access(b))
     };
@@ -272,6 +281,7 @@ fn anchored_row<'a>(
         SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. } => at,
     };
     let mut result: Vec<Endpoint<'a>> = Vec::new();
+    let mut between = None;
     for change in transitions.chunk_by(|a, b| occurrence(a.point) == occurrence(b.point)) {
         // Two different outgoing sides of one effect require different
         // observations. Only merge snapshots that agree on this leg.
@@ -282,7 +292,19 @@ fn anchored_row<'a>(
         let Some((first, anchor)) = anchors.next() else {
             if change.iter().all(|effect| inactive(effect.input.map(DrawCell).as_ref())
                 && inactive(effect.output.map(DrawCell).as_ref())) { continue; }
-            return None;
+            // Several ordered effects can share one display mark. A
+            // hidden effect between them belongs at that same mark only
+            // when its complete state change connects the two effects.
+            let previous = result.last()?;
+            let (input, output) = (change[0].input.map(DrawCell), change[0].output.map(DrawCell));
+            if !same(between.as_ref().unwrap_or(&previous.output).as_ref(), input.as_ref())
+                || !change.iter().all(|effect| same(input.as_ref(), effect.input.map(DrawCell).as_ref())
+                    && same(output.as_ref(), effect.output.map(DrawCell).as_ref()))
+            {
+                return None;
+            }
+            between = Some(output);
+            continue;
         };
         let (before, after) = (first.input.map(DrawCell), first.output.map(DrawCell));
         let y = boundary_y(anchor);
@@ -293,7 +315,11 @@ fn anchored_row<'a>(
             return None;
         }
         if let Some(previous) = result.last_mut() {
-            if boundary_y(previous.boundary) > y || !same(previous.output.as_ref(), before.as_ref()) {
+            let previous_y = boundary_y(previous.boundary);
+            let pending = between.take();
+            if previous_y > y || pending.is_some() && previous_y != y
+                || !same(pending.as_ref().unwrap_or(&previous.output).as_ref(), before.as_ref())
+            {
                 return None;
             }
             if boundary_y(previous.boundary) == y {
@@ -304,6 +330,7 @@ fn anchored_row<'a>(
         }
         result.push(Endpoint::row(anchor, before, after, first.changed));
     }
+    if between.is_some() { return None; }
     let first = result.first()?;
     let last = result.last()?;
     (input.is_none_or(|input| same(Some(input), first.input.as_ref()))
@@ -339,7 +366,12 @@ fn plan_leg<'a>(
     let mut transition_marks = BTreeMap::new();
     let mut conflicting_marks = BTreeSet::new();
     let mut receipt_points = BTreeSet::new();
-    let mut edges = BTreeMap::new();
+    let edges: BTreeMap<_, _> = function.into_iter()
+        .flat_map(|function| table.row_plan_continuations(function, place, leg))
+        .map(|(from, to, cell)| ((from, to), DrawCell(cell))).collect();
+    let mut assignment_approaches = BTreeMap::new();
+    let mut reference_end_marks = BTreeSet::new();
+    let mut reference_scope_marks = Vec::new();
     let mut fork_ranges = Vec::new();
     let mut scope_marks = Vec::new();
     let mut mark_counts = BTreeMap::<_, usize>::new();
@@ -351,8 +383,24 @@ fn plan_leg<'a>(
             if ends_column(event) {
                 ending_marks.insert(boundary_y(anchor));
             }
+            if let Event::AssignmentJoin { input: Some((from, to)), .. } = *event {
+                if let Some(cell) = at(SegmentPoint::Edge { from, to }).filter(|cell| cell.init() == Init::Own) {
+                    assignment_approaches.insert(boundary_y(anchor), cell);
+                }
+            }
             let id = event.get_id();
             let layout = &vd.row_layout;
+            if matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. }) {
+                reference_end_marks.insert(boundary_y(anchor));
+            }
+            if matches!(event, Event::RefGoOutOfScope { .. }) {
+                if let Some(to) = layout.scope_ends.get(&id).and_then(|end| end.normal_occurrence) {
+                    if let Some(previous) = to.statement_index.checked_sub(1) {
+                        let from = Location { statement_index: previous, ..to };
+                        reference_scope_marks.push((anchor, SegmentPoint::Edge { from, to }, from));
+                    }
+                }
+            }
             if matches!(event, Event::OwnerGoOutOfScope { .. }) {
                 if let Some(cell) = layout.scope_ends.get(&id).filter(|end| end.exit_input.is_some())
                     .and_then(|end| end.display_input())
@@ -363,17 +411,17 @@ fn plan_leg<'a>(
             }
             let reference_end = layout.direct_reference_ends.get(&id).filter(|end|
                 matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. })
-                    && place.local.is_none_or(|local| end.slot.local == local)
+                    && place.accepts(end.slot.local)
                     && end.definition.at != end.end.at)
                 .and_then(|end| Some(SegmentPoint::Edge { from: end.end.at, to: end.end.successor? }));
+            let receipt = layout.direct_receipts.get(&id).copied();
             let point = reference_end.or_else(|| layout.segment_points.get(&id).copied())
                 .or_else(|| layout.direct_moves.get(&id).map(|(_, point)| *point))
-                .or_else(|| layout.direct_receipts.get(&id).copied())
+                .or(receipt)
                 .or_else(|| layout.scope_ends.get(&id)?.normal_occurrence.map(SegmentPoint::After));
             if let Some(point) = point {
-                if matches!(event, Event::Acquire { .. } | Event::Copy { .. }
+                if receipt == Some(point) && matches!(event, Event::Acquire { .. } | Event::Copy { .. }
                     | Event::StaticBorrow { .. } | Event::MutableBorrow { .. })
-                    && layout.direct_receipts.get(&id) == Some(&point)
                 {
                     receipt_points.insert(point);
                 }
@@ -406,22 +454,44 @@ fn plan_leg<'a>(
             function.zip(branch).and_then(|(function, branch)| table.row_plan_join(function, place, branch)).map(DrawCell)
         };
         let (fork_row, rise) = fork_anchor(history, index);
-        let fork = Boundary::at(Fork, fork_row, -rise);
+        let test_input = super::timeline_panel::scrutinee_move(vd, event, fork_row)
+            .and_then(|point| at(SegmentPoint::Before(point)))
+            .filter(|input| {
+                // A forward edge into this row may already carry the
+                // owning approach. Otherwise read the move's exact input.
+                let source = rv_attrs::line_of(fork_row, &vd.row_lines);
+                !edges.iter().any(|(&(_, to), edge)| Some(to) == source && input.same_access(edge))
+            });
+        let fork = Boundary::at(if test_input.is_some() { Move } else { Fork }, fork_row, -rise);
+        let entry = test_input.or(entry);
         let checked_only = join.as_ref().is_some_and(|join| join.checked_only);
         let join = Boundary { checked_only, ..join_anchor(vd, hash, history, event) };
         fork_ranges.push((boundary_y(fork), boundary_y(join)));
         let mut endpoint = Endpoint::new(fork, entry, None);
+        if test_input.is_some() {
+            result.test_moves.insert(event.get_id());
+            result.record_endpoint(&endpoint);
+        }
         endpoint.disconnects = true;
         endpoints.push(endpoint);
         endpoints.push(Endpoint::new(join, None, joined));
         result.plan_arms(vd, column, event, leg, fork, join);
     }
+    // A last use immediately before StorageDead can share the scope dot.
+    // The incoming reference stroke uses the holder's own last-use edge.
+    for (anchor, point, from) in reference_scope_marks {
+        if reference_end_marks.contains(&boundary_y(anchor))
+            && at(SegmentPoint::Before(from)).is_some_and(|cell| cell.reference_live() == Some(true))
+            && at(point).is_some_and(|cell| cell.reference_live() == Some(false))
+            && transition_marks.insert(point, anchor)
+                .is_some_and(|previous| boundary_y(previous) != boundary_y(anchor))
+        {
+            conflicting_marks.insert(point);
+        }
+    }
     transition_marks.retain(|point, _| !conflicting_marks.contains(point));
 
     if let Some(function) = function {
-        for (from, to, cell) in table.row_plan_continuations(function, place, leg) {
-            edges.insert((from, to), DrawCell(cell));
-        }
         let mut transitions = BTreeMap::<_, Vec<_>>::new();
         for transition in table.transitions(function, place, leg, |point| transition_marks.contains_key(&point),
             |point| receipt_points.contains(&point)) {
@@ -455,14 +525,14 @@ fn plan_leg<'a>(
         let visible = |boundary| in_leg(boundary) && !structural.contains(&boundary_y(boundary));
 
         let rows: Vec<_> = table.row_cells(function, place, leg)
-            .filter_map(|(source, input, output)| {
+            .filter_map(|(source, entry, input, output)| {
                 let row = *display_rows.get(&source)?;
                 (input.is_some() || output.is_some() || terminal.is_some_and(|(line, _)| line == source)
                     || transitions.get(&source).is_some_and(|changes|
                         changes.iter().any(|change| transition_marks.contains_key(&change.point))))
-                    .then_some((source, row, input, output))
+                    .then_some((source, row, entry, input, output))
             }).collect();
-        for (index, &(source, row, input, output)) in rows.iter().enumerate() {
+        for (index, &(source, row, entry, input, output)) in rows.iter().enumerate() {
             if terminal.is_some_and(|(row, _)| source > row) { continue; }
             let mut boundary = marks.get(&row).copied().unwrap_or_else(|| Boundary::at(Continuation, row, 0));
             let mut input = input.map(DrawCell);
@@ -470,7 +540,7 @@ fn plan_leg<'a>(
             let anchored = transitions.get(&source)
                 .filter(|_| terminal.is_none_or(|(row, _)| row != source))
                 .and_then(|changes| anchored_row(changes, &transition_marks,
-                    input.as_ref(), output.as_ref(), |anchor| {
+                    entry.map(DrawCell).as_ref(), output.as_ref(), |anchor| {
                         // A proved effect can be stacked on a display row
                         // assigned to another source line. Keep its anchor
                         // inside the adjacent samples on its selected leg.
@@ -521,6 +591,11 @@ fn plan_leg<'a>(
                 }
             }
             if input.is_none() && output.is_none() { continue; }
+            if let Some(&cell) = assignment_approaches.get(&boundary_y(boundary))
+                .filter(|_| mark_counts.get(&boundary_y(boundary)) == Some(&1))
+            {
+                input = Some(cell);
+            }
             let changed = transitions.get(&source).is_some_and(|effects| effects.iter().any(|effect| effect.changed));
             let mut endpoint = Endpoint::row(boundary, input, output, changed);
             endpoint.source = Some(source);

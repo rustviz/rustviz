@@ -770,6 +770,17 @@ pub struct JoinEdge {
     pub(crate) synthetic: SyntheticCells,
 }
 
+impl Join {
+    /// The single executable incoming edge on which this assignment
+    /// leaves the local initialized at a mixed join.
+    pub(crate) fn assignment_input(&self, column: &str) -> Option<(Location, Location)> {
+        if self.assignments.get(column) != Some(&JoinAssignment::Sometimes) { return None; }
+        let mut inputs = self.incoming.iter().filter(|edge| edge.runs && edge.state.get(column) == Some(&"own"));
+        let from = inputs.next()?.from;
+        inputs.next().is_none().then_some((from, self.at))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct JoinChange {
     pub moved: bool,
@@ -785,9 +796,9 @@ pub struct JoinChange {
     pub(crate) result_store: Option<Location>,
     /// The condition or match guard itself moved this place.
     pub test_moved: bool,
-    /// Source row of a single test move crossed by every continuing path.
+    /// A single test move crossed by every continuing path, and its source row.
     #[serde(skip)]
-    pub(crate) test_move_row: Option<usize>,
+    pub(crate) test_move: Option<(Location, usize)>,
     pub test_wrote: bool,
     pub test_writes_on_all_paths: bool,
     pub writes_away: bool,
@@ -1300,6 +1311,9 @@ pub struct State {
     /// reborrow, even after the parameter's own origin stops being live.
     #[serde(skip)]
     pub(crate) caller_reborrow: BTreeSet<rustc_middle::mir::Local>,
+    /// An initialized reference whose slot or current referent is still borrowed.
+    #[serde(skip)]
+    pub(crate) lent_references: BTreeSet<String>,
     /// Reference projections use the origins of their own MIR place.
     #[serde(skip)]
     pub(crate) field_holds: BTreeMap<String, BTreeSet<usize>>,

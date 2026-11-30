@@ -4443,7 +4443,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       if let Some(rd) = self.raps.get(name) {
         let ro = rd.rap.clone();
         self.add_external_event(span_end_line(&expr.span, &self.tcx), ExternalEvent::AssignmentJoin {
-          ro, assignment: *assignment, id: *self.unique_id,
+          ro, assignment: *assignment, input: join.assignment_input(name), id: *self.unique_id,
         });
         *self.unique_id += 1;
       }

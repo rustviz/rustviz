@@ -2670,6 +2670,9 @@ pub(crate) enum StoredLoan {
 /// Coincident effects on one column can include a dot without an arrow.
 #[derive(Default, Debug)]
 pub struct RowLayout {
+    /// MIR locals assigned to a display column, including disjoint bindings
+    /// drawn on the same column.
+    pub(crate) column_locals: BTreeMap<u64, BTreeSet<Local>>,
     /// A presentation column backed by a compiler temporary or ABI place.
     pub(crate) synthetic_places: BTreeMap<u64, TransientPlace>,
     pub(crate) temp_drop_flags: BTreeSet<usize>,
@@ -2858,6 +2861,7 @@ impl RowLayout {
         self.direct_receipts.append(&mut other.direct_receipts);
         self.direct_moves.append(&mut other.direct_moves);
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
+        self.column_locals.append(&mut other.column_locals);
         self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);
         self.reference_results.append(&mut other.reference_results);

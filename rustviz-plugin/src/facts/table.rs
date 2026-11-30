@@ -111,6 +111,7 @@ pub struct Cell {
     /// column (only variable columns have them).
     pub holds: Vec<usize>,
     pub(crate) caller_reborrow: bool,
+    lent_reference: bool,
     pub holder_type: Option<HolderType>,
     pub manually_taken: Option<Extraction>,
     pub option_holds: Vec<usize>,
@@ -143,7 +144,7 @@ impl Cell {
     }
 
     pub(crate) fn reference_live(&self) -> Option<bool> {
-        self.reference_type.map(|_| !self.holds.is_empty() || self.caller_reborrow)
+        self.reference_type.map(|_| !self.holds.is_empty() || self.caller_reborrow || self.lent_reference)
     }
 }
 
@@ -218,15 +219,20 @@ pub(crate) struct RowTransition<'a> {
 pub(crate) struct RowPlanColumn<'a> {
     pub name: &'a str,
     pub local: Option<Local>,
+    pub locals: Option<&'a BTreeSet<Local>>,
     pub synthetic: Option<&'a TransientPlace>,
 }
 
 impl RowPlanColumn<'_> {
+    pub(crate) fn accepts(self, local: Local) -> bool {
+        self.locals.map_or_else(|| self.local.is_none_or(|only| only == local), |locals| locals.contains(&local))
+    }
+
     fn select<'a>(self, named: Option<&'a Cell>, synthetic: Option<&'a SyntheticCell>) -> Option<RowCell<'a>> {
         if self.synthetic.is_some() {
             synthetic.map(Err)
         } else {
-            named.filter(|cell| cell.local.is_some() && self.local.is_none_or(|local| cell.local == Some(local))).map(Ok)
+            named.filter(|cell| cell.local.is_some_and(|local| self.accepts(local))).map(Ok)
         }
     }
 }
@@ -350,7 +356,7 @@ impl RowCells {
             .then_some(first)
     }
 
-    fn leg_snapshot(&self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<RowSnapshot<'_>> {
+    fn leg_snapshot(&self, leg: &[SourceArm], after: bool) -> Option<RowSnapshot<'_>> {
         let (paths, split, named, synthetic) = if after {
             (&self.arm_paths, &self.leg_exits, Some(&self.cells), &self.synthetic)
         } else {
@@ -365,9 +371,6 @@ impl RowCells {
         } else {
             return None;
         };
-        let scoped_entry = !after && paths.iter().all(|path| same_arm_path(path, leg));
-        let scoped = scoped_entry && column.synthetic.is_none();
-        let named = scoped.then(|| self.before_scope_end.get(column.name)).flatten().or(named);
         Some(RowSnapshot::Places(named, Some(synthetic)))
     }
 
@@ -383,9 +386,9 @@ impl RowCells {
     }
 
     fn cell_for_drawing(&self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'_>> {
-        self.leg_snapshot(column, leg, after).or_else(|| {
+        self.leg_snapshot(leg, after).or_else(|| {
             if let Some(path) = (!leg.is_empty()).then(|| self.drawing_path(leg, after)).flatten() {
-                return self.leg_snapshot(column, path, after);
+                return self.leg_snapshot(path, after);
             }
             let (paths, _) = self.sides(after);
             (!paths.is_empty() && paths.iter().all(|path| leg.iter().all(|arm| path.contains(arm))))
@@ -809,7 +812,7 @@ impl StateTable {
 
     pub(crate) fn row_cells<'a, 'b>(
         &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
-    ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>)> + 'b
+    ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>)> + 'b
     where 'a: 'b {
         self.bodies.get(&function.body).into_iter().flat_map(move |body| {
             let boundaries = leg.last().and_then(|arm| body.arm_boundaries.get(&arm.branch)?.get(&arm.index));
@@ -844,20 +847,24 @@ impl StateTable {
                     }
                     let inputs = body.scope_inputs.get(&line)?.get(column.name)?;
                     agree_cells(inputs.iter().filter_map(|&(local, point)| {
-                        if column.local.is_some_and(|actual| actual != local) || !on_leg(point) {
+                        if !column.accepts(local) || !on_leg(point) {
                             return None;
                         }
                         self.row_plan_cell(function, column, point)
                             .filter(|sample| sample.cell.is_ok_and(|cell| cell.local == Some(local))).map(Some)
                     }))
                 };
-                let input = synthetic_cleanup.or_else(cleanup)
-                    .or_else(|| row.leg_snapshot(column, leg, false)?.select(column))
+                let entry = row.leg_snapshot(leg, false).and_then(|snapshot| snapshot.select(column))
                     .or_else(|| {
                         let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
                         RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
                     }).or_else(|| row.cell_for_drawing(column, leg, false));
-                (line, input, output)
+                let scope_entry = (column.synthetic.is_none() &&
+                    row.before_arm_paths.iter().all(|path| same_arm_path(path, leg)))
+                    .then(|| RowSnapshot::Places(row.before_scope_end.get(column.name), None).select(column))
+                    .flatten();
+                let input = synthetic_cleanup.or_else(cleanup).or(scope_entry).or(entry);
+                (line, entry, input, output)
             })
         })
     }
@@ -868,8 +875,8 @@ impl StateTable {
         place: Option<&TransientPlace>,
     ) -> Option<Result<&Cell, &SyntheticCell>> {
         let row = self.bodies.get(&function.body)?.rows.get(&row)?;
-        let column = RowPlanColumn { name: column, local: None, synthetic: place };
-        Some(row.leg_snapshot(column, leg, true)?.select(column)?.cell)
+        let column = RowPlanColumn { name: column, local: None, locals: None, synthetic: place };
+        Some(row.leg_snapshot(leg, true)?.select(column)?.cell)
     }
 
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -1014,6 +1021,7 @@ impl StateTable {
             cell.maybe_replaced_references = here.maybe_replaced_references;
             cell.reference_carriers = here.reference_carriers;
             cell.caller_reborrow = here.caller_reborrow;
+            cell.lent_reference = here.lent_reference;
             cell.may_lend = here.may_lend;
             cell.borrowed_from = here.borrowed_from;
             cell.holder_sources = here.holder_sources;
@@ -1551,6 +1559,7 @@ fn cells_of(st: &State) -> Cells {
                 ).unwrap_or_default(),
                 caller_reborrow: st.locals.get(col).copied().flatten()
                     .is_some_and(|local| st.caller_reborrow.contains(&local)),
+                lent_reference: st.lent_references.contains(col),
                 holder_type: st.holder_types.get(col).copied(),
                 manually_taken: st.manually_taken.get(col).cloned(),
                 option_holds: st.option_holds.get(col).cloned().unwrap_or_default(),
