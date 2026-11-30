@@ -2117,7 +2117,7 @@ impl<'tcx> Order<'_, 'tcx> {
 
     /// The receiving binding is initialized by moving an enum payload
     /// from the owner depicted on the other side of the same mark.
-    fn arm_payload_move(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
+    fn payload_move(&self, event: &E, receipt: Option<SegmentPoint>) -> Option<(Local, SegmentPoint)> {
         let E::Move { from: ResourceTy::Value(owner), .. } = event else { return None };
         let local = owner.scope_local()?;
         let point @ SegmentPoint::After(at) = receipt? else { return None };
@@ -2453,17 +2453,30 @@ impl<'tcx> Order<'_, 'tcx> {
                 if let Some(boundary) = self.direct_loan_boundary(event, receipt, continuing_release) {
                     layout.direct_loan_boundaries.insert(event.get_id(), boundary);
                 }
+                let id = event.get_id();
+                if let Some(at) = self.issues.get(&id).and_then(|&loan| self.loan(loan)?.issue) {
+                    layout.plan_loan_starts.insert(id, SegmentPoint::After(at));
+                }
+                if let Some(ends) = self.references.ends.get(&id) {
+                    let selected = layout.arm_end_occurrences.get(&id);
+                    let mut releases = ends.iter().filter(|end| end.release
+                        && end.fact.drop_route == DropRoute::Normal
+                        && selected.is_none_or(|occurrence| *occurrence == end.fact.occurrence));
+                    if let Some(first) = releases.next().map(|end| end.fact.occurrence) {
+                        if let Some(to) = first.successor.filter(|_| releases.all(|end| end.fact.occurrence == first)) {
+                            layout.plan_loan_ends.insert(id, SegmentPoint::Edge { from: first.at, to });
+                        }
+                    }
+                }
                 if let Some(end) = self.direct_temporary_end(event) {
                     layout.direct_temporary_ends.insert(event.get_id(), end);
                 }
-                let transfer = self.direct_move(event, line, receipt);
+                let transfer = self.direct_move(event, line, receipt)
+                    .or_else(|| self.payload_move(event, receipt));
                 if let Some(boundary) = transfer {
                     layout.direct_moves.insert(event.get_id(), boundary);
                 }
                 self.match_projected_display(event, line, receipt, transfer.map(|(_, point)| point), layout);
-                if let Some(payload_move) = source.and_then(|_| self.arm_payload_move(event, receipt)) {
-                    layout.arm_payload_moves.insert(event.get_id(), payload_move);
-                }
                 if let Some(end) = self.direct_reference_end(event, continuing_release) {
                     layout.direct_reference_ends.insert(event.get_id(), end);
                 }
@@ -2912,7 +2925,6 @@ pub struct RowLayout {
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
     pub(crate) staged_mutable_references: BTreeSet<usize>,
     pub(crate) segment_points: BTreeMap<usize, SegmentPoint>,
-    pub(crate) arm_payload_moves: BTreeMap<usize, (Local, SegmentPoint)>,
     /// Exact field effects whose marks precede the effect's source row.
     pub(crate) shifted_projected_points: BTreeMap<(usize, SegmentPoint), usize>,
     /// MIR-backed affected fields for whole-place borrows.
@@ -2927,6 +2939,8 @@ pub struct RowLayout {
     pub(crate) direct_reference_ends: BTreeMap<usize, DirectReferenceEnd>,
     pub(crate) reference_stops: BTreeMap<usize, (Local, Location)>,
     pub(crate) direct_loan_boundaries: BTreeMap<usize, DirectLoanBoundary>,
+    pub(crate) plan_loan_starts: BTreeMap<usize, SegmentPoint>,
+    pub(crate) plan_loan_ends: BTreeMap<usize, SegmentPoint>,
     pub(crate) direct_temporary_ends: BTreeMap<usize, DirectTemporaryEnd>,
     pub(crate) projected_reference_ends: BTreeMap<usize, (rustc_middle::mir::Local, SegmentPoint)>,
     pub(crate) reference_results: BTreeMap<usize, Location>,
@@ -2983,7 +2997,6 @@ impl RowLayout {
         self.holder_end_mutability.append(&mut other.holder_end_mutability);
         self.end_before_fork.append(&mut other.end_before_fork);
         self.segment_points.append(&mut other.segment_points);
-        self.arm_payload_moves.append(&mut other.arm_payload_moves);
         self.shifted_projected_points.append(&mut other.shifted_projected_points);
         self.member_borrows.append(&mut other.member_borrows);
         self.member_releases.append(&mut other.member_releases);
@@ -2997,6 +3010,8 @@ impl RowLayout {
         self.direct_reference_ends.append(&mut other.direct_reference_ends);
         self.reference_stops.append(&mut other.reference_stops);
         self.direct_loan_boundaries.append(&mut other.direct_loan_boundaries);
+        self.plan_loan_starts.append(&mut other.plan_loan_starts);
+        self.plan_loan_ends.append(&mut other.plan_loan_ends);
         self.direct_temporary_ends.append(&mut other.direct_temporary_ends);
         self.synthetic_places.append(&mut other.synthetic_places);
         self.projected_reference_ends.append(&mut other.projected_reference_ends);

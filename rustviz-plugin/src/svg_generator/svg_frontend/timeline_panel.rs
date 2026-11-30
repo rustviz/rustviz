@@ -10632,7 +10632,7 @@ fn render_branches(
                             })?;
                             let layout = &visualization_data.row_layout;
                             let id = event.get_id();
-                            let &(local, point) = layout.arm_payload_moves.get(&id).or_else(|| layout.direct_moves.get(&id))?;
+                            let &(local, point) = layout.direct_moves.get(&id)?;
                             let cell = visualization_data.state_table.segment_point_cell(function, rap.name(), point)?;
                             (cell.local == Some(local)).then_some((*row, point, cell))
                         }).flatten();

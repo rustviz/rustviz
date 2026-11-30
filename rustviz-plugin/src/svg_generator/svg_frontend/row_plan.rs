@@ -3,7 +3,7 @@
 
 use super::timeline_panel::{event_dot_y, fork_anchor, get_y_axis_pos, join_anchor};
 use crate::facts::SourceArm;
-use crate::facts::schema::{SegmentPoint, SyntheticCell, TempValue};
+use crate::facts::schema::{RowPlanEffectKind, SegmentPoint, SyntheticCell, TempValue};
 use crate::facts::table::{Cell, Init};
 use crate::svg_generator::data::{Event, ResourceTy, Timeline, VisualizationData};
 use rustc_middle::mir::Location;
@@ -93,6 +93,14 @@ impl DrawCell {
         }
     }
 
+    fn bears_restriction(&self, loan: usize) -> bool {
+        let lent = match self {
+            Self::Named(cell) => &cell.lent,
+            Self::Synthetic(cell) => &cell.lent,
+        };
+        lent.iter().any(|lent| lent.loan == loan)
+    }
+
     fn same_access(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Named(a), Self::Named(b)) => {
@@ -110,6 +118,22 @@ impl DrawCell {
             }
             (Self::Synthetic(a), Self::Synthetic(b)) => a == b,
             _ => false,
+        }
+    }
+
+    fn same_interval(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Named(a), Self::Named(b)) => {
+                // These observations describe the effects at the sample,
+                // not the value or its restrictions between samples.
+                let mut a = (**a).clone();
+                let b = b.as_ref();
+                a.reassigned = b.reassigned;
+                a.unwind_before_write = b.unwind_before_write;
+                a.moved_in_arm = b.moved_in_arm;
+                a == *b
+            }
+            _ => self == other,
         }
     }
 
@@ -133,6 +157,7 @@ struct MissingBoundary {
     leg: String,
     between: (Boundary, Boundary),
     kind_guess: BoundaryKind,
+    reason: &'static str,
 }
 
 impl RowPlan {
@@ -150,7 +175,7 @@ impl RowPlan {
         let y = boundary_y(boundary);
         let _ = writeln!(
             out,
-            "<metadata data-rv-missing-boundary=\"DisplayMark\" data-hash=\"{hash}\" data-rv-column=\"{column}\" data-rv-leg=\"\" data-rv-between=\"{row}:{y}..{row}:{y}\"/>"
+            "<metadata data-rv-missing-boundary=\"DisplayMark\" data-hash=\"{hash}\" data-rv-column=\"{column}\" data-rv-leg=\"\" data-rv-between=\"{row}:{y}..{row}:{y}\" data-rv-reason=\"no mark or incident stroke at the endpoint\"/>"
         );
     }
 
@@ -168,11 +193,12 @@ impl RowPlan {
             leg,
             between: (from, to),
             kind_guess,
+            reason,
         } in &self.missing
         {
             let _ = writeln!(
                 out,
-                "<metadata data-rv-missing-boundary=\"{kind_guess:?}\" data-hash=\"{hash}\" data-rv-column=\"{column}\" data-rv-leg=\"{leg}\" data-rv-between=\"{}:{}..{}:{}\"/>",
+                "<metadata data-rv-missing-boundary=\"{kind_guess:?}\" data-hash=\"{hash}\" data-rv-column=\"{column}\" data-rv-leg=\"{leg}\" data-rv-between=\"{}:{}..{}:{}\" data-rv-reason=\"{reason}\"/>",
                 from.row,
                 boundary_y(*from),
                 to.row,
@@ -291,9 +317,17 @@ fn plan_leg(
             endpoints.push(Endpoint::new(join, None, joined));
             continue;
         }
-        let id = event.get_id();
-        let marked_local = event.boundary_place().and_then(|p| p.scope_local());
-        let shown_local = synthetic.map(|p| p.local).or(local);
+        let id = match event {
+            Event::RefDie { id, .. } => *id,
+            _ => event.get_id(),
+        };
+        let marked_local = match event {
+            Event::OwnerGoOutOfScope { ro, .. } => ro.scope_local(),
+            Event::RefGoOutOfScope { local, .. } => *local,
+            Event::RefDie { is, .. } => is.extract_rap().and_then(|rap| rap.scope_local()),
+            _ => event.boundary_place().and_then(|p| p.scope_local()),
+        };
+        let shown_local = synthetic.map(|p| p.local).or(marked_local).or(local);
         let point = vd.mark_point(event);
         let (kind, input, output) = match event {
             Event::InitRefParam { .. }
@@ -308,12 +342,14 @@ fn plan_leg(
             Event::Move { .. } if event.is_box_payload_move() && point.is_none() => continue,
             Event::Move { .. } => (Move, point.map(before), point),
             Event::StaticLend { .. } | Event::MutableLend { .. } => {
+                let point = point.or_else(|| layout.plan_loan_starts.get(&id).copied());
                 (LoanStart, point.map(before), point)
             }
             Event::StaticReacquire { .. } | Event::MutableReacquire { .. } => {
+                let point = layout.plan_loan_ends.get(&id).copied().or(point);
                 (LoanEnd, point.map(before), point)
             }
-            Event::StaticDie { .. } | Event::MutableDie { .. } => {
+            Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. } => {
                 let input = layout
                     .reference_stops
                     .get(&id)
@@ -327,19 +363,26 @@ fn plan_leg(
                             SegmentPoint::Before(end.at)
                         })
                     });
-                (LoanEnd, input.or_else(|| point.map(before)), None)
+                let projected = layout.projected_reference_ends.get(&id)
+                    .filter(|&&(local, _)| Some(local) == shown_local)
+                    .map(|&(_, point)| point);
+                (LoanEnd, input.or(projected).or_else(|| point.map(before)), None)
             }
             Event::OwnerGoOutOfScope { .. } | Event::RefGoOutOfScope { .. } => {
                 let end = layout.scope_ends.get(&id);
                 let terminal = layout.terminal_scope_points.get(&id).copied();
+                let temporary_drop = layout.direct_temporary_ends.get(&id)
+                    .filter(|end| Some(end.local) == shown_local)
+                    .map(|end| SegmentPoint::Before(end.at));
                 let kind = if terminal.is_some() {
                     Return
-                } else if end.is_some_and(|end| end.effect.runs()) {
+                } else if temporary_drop.is_some() || end.is_some_and(|end| matches!(end.effect,
+                    crate::facts::ScopeDrop::Empty) || end.effect.runs()) {
                     Drop
                 } else {
                     StorageDead
                 };
-                (kind, terminal.or_else(|| end?.display_input()), None)
+                (kind, terminal.or_else(|| end?.input()).or(temporary_drop), None)
             }
             Event::TemporaryDrop { id, .. } => {
                 let point = layout.direct_temporary_ends.get(id).and_then(|end| {
@@ -397,10 +440,12 @@ fn plan_leg(
             event_dot_y(history, index) - get_y_axis_pos(*row),
         )
         .at_point(output.or(input));
-        let at_mark = |point| {
-            (marked_local.is_none() || marked_local == shown_local)
-                .then(|| at(point))
-                .flatten()
+        let at_mark = |point| match table.row_plan_point(function?, rap.name(), synthetic, point)? {
+            Ok(cell) if cell.local.is_some() && shown_local.is_none_or(|local| cell.local == Some(local)) =>
+                Some(DrawCell::Named(Box::new(cell.clone()))),
+            Err(cell) if marked_local.is_none() || marked_local == shown_local =>
+                Some(DrawCell::Synthetic(cell.clone())),
+            _ => None,
         };
         let input = input.and_then(at_mark);
         let output = output.and_then(at_mark);
@@ -420,7 +465,7 @@ fn plan_leg(
             })
         });
         if boundary.stops_value()
-            && boundary.point.is_some()
+            && input.as_ref().is_some_and(|cell| cell.init().has_value())
             && output.as_ref().is_none_or(|cell| !cell.init().has_value())
         {
             result.stops.push(boundary);
@@ -481,13 +526,88 @@ fn plan_leg(
         }
     }
 
+    let display_rows: BTreeMap<_, _> = vd.row_lines.iter().enumerate()
+        .filter_map(|(row, source)| Some(((*source)?, row)))
+        .collect();
+    if let Some(function) = function {
+        let mut effects = BTreeMap::<_, Option<Endpoint>>::new();
+        for effect in table.row_plan_effects(function).iter().filter(|effect| effect.leg == leg) {
+            let Some(&row) = display_rows.get(&effect.row) else { continue };
+            let kind = match effect.kind {
+                RowPlanEffectKind::LoanStart(_) => BoundaryKind::LoanStart,
+                RowPlanEffectKind::LoanEnd(_) => BoundaryKind::LoanEnd,
+                RowPlanEffectKind::Drop(ref place) if synthetic.map_or_else(
+                    || place.projection.is_empty() && Some(place.local) == local, |shown|
+                        shown.local == place.local && shown.projection.starts_with(&place.projection)
+                ) => BoundaryKind::Drop,
+                RowPlanEffectKind::StorageDead(ending)
+                    if synthetic.map(|place| place.local).or(local) == Some(ending) =>
+                    BoundaryKind::StorageDead,
+                _ => continue,
+            };
+            let input_point = before(effect.point);
+            let boundary = Boundary::at(kind, row, 0).at_point(Some(effect.point));
+            let y = boundary_y(boundary);
+            // Without a selected mark, an effect can use its own source
+            // row only where there's no layout ordering to resolve.
+            if vd.row_lines.get(row + 1) == Some(&None)
+                || endpoints.iter().any(|endpoint| {
+                    boundary_y(endpoint.boundary) == y
+                        || endpoint.boundary.point.is_some_and(|point|
+                            before(point) == input_point)
+                })
+                || fork_ranges.iter().any(|&(fork, join)| fork <= y && y <= join)
+            {
+                continue;
+            }
+            let mut input = at(input_point);
+            let mut output = at(effect.point);
+            let restricted = |cell: &Option<DrawCell>, loan| {
+                cell.as_ref().is_some_and(|cell| cell.bears_restriction(loan))
+            };
+            if let RowPlanEffectKind::LoanEnd(loan) = effect.kind {
+                // This effect has no selected mark within the row. The
+                // strokes on either side describe the row's entry and exit.
+                if let Some((entry, exit)) = table.trunk_row_cells(function, effect.row, rap.name())
+                    .filter(|_| leg.is_empty() && synthetic.is_none())
+                    .and_then(|(entry, exit)| named(entry).zip(named(exit)))
+                {
+                    if entry.bears_restriction(loan) && !exit.bears_restriction(loan)
+                        && restricted(&input, loan) && !restricted(&output, loan)
+                    {
+                        input = Some(entry);
+                        output = Some(exit);
+                    }
+                }
+            }
+            let stops = input.as_ref().is_some_and(|cell| cell.init().has_value())
+                && output.as_ref().is_none_or(|cell| !cell.init().has_value());
+            let changes = match effect.kind {
+                RowPlanEffectKind::LoanStart(loan) =>
+                    !restricted(&input, loan) && restricted(&output, loan),
+                RowPlanEffectKind::LoanEnd(loan) =>
+                    restricted(&input, loan) && !restricted(&output, loan),
+                _ => stops,
+            };
+            if changes {
+                effects.entry(row)
+                    .and_modify(|slot| {
+                        if slot.as_ref().is_some_and(|existing| existing.boundary.point != boundary.point) {
+                            *slot = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(Endpoint::new(boundary, input, output)));
+            }
+        }
+        for endpoint in effects.into_values().flatten() {
+            if endpoint.boundary.stops_value() {
+                result.stops.push(endpoint.boundary);
+            }
+            endpoints.push(endpoint);
+        }
+    }
+
     if let Some(function) = function.filter(|_| leg.is_empty()) {
-        let display_rows: BTreeMap<_, _> = vd
-            .row_lines
-            .iter()
-            .enumerate()
-            .filter_map(|(row, source)| Some(((*source)?, row)))
-            .collect();
         if let Some(local) = local.filter(|_| !rap.is_member()) {
             for &(source, at_point) in table.trunk_storage_entries(function, local) {
                 let Some(&row) = display_rows.get(&source) else {
@@ -560,14 +680,48 @@ fn plan_leg(
             edge_cell(from, top, false, &cell);
             edge_cell(to, bottom, true, &cell);
         }
-        for (row, (input, output)) in checkpoints {
-            let (input, output) = (input.flatten(), output.flatten());
+        for (row, (mut input, mut output)) in checkpoints {
+            let passage = || {
+                if synthetic.is_some() || vd.row_lines.get(row + 1) == Some(&None) {
+                    return None;
+                }
+                let (entry, exit) = table.trunk_row_cells(function, vd.row_lines[row]?, rap.name())?;
+                named(entry).zip(named(exit)).filter(|(entry, exit)| entry.same_interval(exit))
+            };
+            if let Some((entry, exit)) = passage() {
+                match (&input, &output) {
+                    (None, Some(Some(edge))) if edge.same_interval(&entry) => input = Some(Some(entry)),
+                    (Some(Some(edge)), None) if edge.same_interval(&exit) => output = Some(Some(exit)),
+                    _ => {}
+                }
+            }
             let boundary = Boundary::at(BoundaryKind::Continuation, row, 0);
-            endpoints.push(Endpoint::new(boundary, input, output));
+            endpoints.push(Endpoint::new(boundary, input.flatten(), output.flatten()));
         }
     }
 
     endpoints.sort_by_key(|endpoint| boundary_y(endpoint.boundary));
+    // Continuation samples constrain the interval between effects. A
+    // sample with only one edge must not split a proven interval in two.
+    let marks: Vec<_> = endpoints.iter().enumerate()
+        .filter_map(|(index, endpoint)| (endpoint.boundary.kind != BoundaryKind::Continuation).then_some(index))
+        .collect();
+    let mut redundant = BTreeSet::new();
+    for pair in marks.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        let Some((output, input)) = endpoints[left].output.as_ref().zip(endpoints[right].input.as_ref()) else {
+            continue;
+        };
+        let samples = &endpoints[left + 1..right];
+        if output.same_interval(input) && samples.iter().all(|sample| {
+            sample.input.iter().chain(&sample.output).all(|cell| output.same_interval(cell))
+        }) {
+            redundant.extend(left + 1..right);
+        }
+    }
+    let endpoints = endpoints.into_iter().enumerate()
+        .filter_map(|(index, endpoint)| (!redundant.contains(&index)).then_some(endpoint))
+        .collect();
     result.sweep(endpoints, leg, &fork_ranges);
     if let Some(function) = function.filter(|_| leg.is_empty()) {
         let mut conflicts = Vec::new();
@@ -601,7 +755,7 @@ fn plan_leg(
             !mismatch
         });
         for (from, to) in conflicts {
-            result.record_gap(leg, from, to);
+            result.record_gap(leg, from, to, "intermediate row exit differs from the interval");
         }
     }
 
@@ -628,7 +782,7 @@ impl RowPlan {
                     continue;
                 }
                 match (&last.output, &first.input) {
-                    (Some(out), Some(input)) if out == input => {
+                    (Some(out), Some(input)) if out.same_interval(input) => {
                         if let Some(previous) = self.intervals.last_mut().filter(|previous| {
                             last.boundary.kind == BoundaryKind::Continuation
                                 && boundary_y(previous.to) == boundary_y(last.boundary)
@@ -647,14 +801,22 @@ impl RowPlan {
                     }
                     (None, None)
                         if last.boundary.point.is_none() && first.boundary.point.is_none() => {}
-                    _ => self.record_gap(leg, last.boundary, first.boundary),
+                    (output, input) => {
+                        let reason = match (output.is_some(), input.is_some()) {
+                            (true, true) => "incoming and outgoing cells disagree",
+                            (true, false) => "no incoming cell at the next boundary",
+                            (false, true) => "no outgoing cell at the previous boundary",
+                            (false, false) => "neither adjacent boundary has a cell for this side",
+                        };
+                        self.record_gap(leg, last.boundary, first.boundary, reason);
+                    }
                 }
             }
             previous = group.last();
         }
     }
 
-    fn record_gap(&mut self, leg: &Leg, from: Boundary, to: Boundary) {
+    fn record_gap(&mut self, leg: &Leg, from: Boundary, to: Boundary, reason: &'static str) {
         let kind_guess = if matches!(to.kind, BoundaryKind::Continuation) {
             from.kind
         } else {
@@ -665,6 +827,7 @@ impl RowPlan {
             leg,
             between: (from, to),
             kind_guess,
+            reason,
         });
     }
 
@@ -721,6 +884,7 @@ impl RowPlan {
                                 Boundary::at(exit_kind, *merge_point, 0),
                             ),
                             kind_guess: entry_kind,
+                            reason: "the drawn arm has no selected MIR successor",
                         });
                     }
                     continue;

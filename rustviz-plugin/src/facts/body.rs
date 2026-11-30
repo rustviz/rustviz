@@ -8934,6 +8934,54 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 .into_iter().flatten()
         }).collect::<BTreeSet<_>>();
     row_plan_points.extend(trunk_storage_entries.values().flatten().map(|&(_, at)| SegmentPoint::After(at)));
+    row_plan_points.extend(scope_ends.inputs());
+    let mut row_plan_effects = Vec::new();
+    let mut record_effect = |at: Location, to: Option<Location>, point, kind| {
+        if !executes_at(at.block) || cx.rows.exit_only.contains(&at) {
+            return;
+        }
+        let Some(&row) = cx.rows.row.get(&at) else { return };
+        let leg = arm_paths(&[at]).pop().unwrap();
+        if to.is_some_and(|to| arm_paths(&[to])[0] != leg) {
+            return;
+        }
+        row_plan_points.extend([SegmentPoint::Before(at), point]);
+        row_plan_effects.push(RowPlanEffect { row, leg, point, kind });
+    };
+    for &at in cx.rows.row.keys() {
+        if let Some(StatementKind::StorageDead(local)) =
+            body[at.block].statements.get(at.statement_index).map(|stmt| &stmt.kind)
+        {
+            if cx.names.locals.contains_key(local) || synthetic_locals.contains(local) {
+                record_effect(at, None, SegmentPoint::After(at), RowPlanEffectKind::StorageDead(*local));
+            }
+        }
+    }
+    for event in out_rows.iter().flat_map(|row| &row.facts)
+        .filter(|event| event.drop_route == DropRoute::Normal && event.occurrence.exit.is_none())
+    {
+        let at = event.occurrence.at;
+        match &event.fact {
+            Fact::Borrow { loan, .. } =>
+                record_effect(at, None, SegmentPoint::After(at), RowPlanEffectKind::LoanStart(*loan)),
+            Fact::BorrowEnd { loan, .. } => {
+                if let Some(to) = event.occurrence.successor {
+                    record_effect(at, Some(to), SegmentPoint::Edge { from: at, to }, RowPlanEffectKind::LoanEnd(*loan));
+                }
+            }
+            Fact::Drop { how, .. } if *how != "nothing_to_drop" => {
+                let data = &body[at.block];
+                if at.statement_index == data.statements.len() {
+                    if let TerminatorKind::Drop { place, .. } = data.terminator().kind {
+                        record_effect(at, None, SegmentPoint::After(at), RowPlanEffectKind::Drop(TransientPlace::new(tcx, place)));
+                    }
+                }
+            }
+            Fact::TempDrop { place, .. } =>
+                record_effect(at, None, SegmentPoint::After(at), RowPlanEffectKind::Drop(place.clone())),
+            _ => {}
+        }
+    }
     let mut synthetic_points = BTreeSet::new();
     for temp in &temps {
         if !synthetic_locals.contains(&temp.local) { continue; }
@@ -9255,6 +9303,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         segment_points,
         synthetic_cleanup,
         row_plan_points: boundary_points,
+        row_plan_effects,
         window_only_points,
         moved_call_field_ends,
         projected_columns: {

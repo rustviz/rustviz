@@ -263,6 +263,9 @@ pub struct BodyFacts {
     /// the selection or ordering of display marks.
     #[serde(skip)]
     pub(crate) row_plan_points: BTreeMap<SegmentPoint, State>,
+    /// Executable effects on a single display leg.
+    #[serde(skip)]
+    pub(crate) row_plan_effects: Vec<RowPlanEffect>,
     /// Additional boundaries for marks with individually identified MIR
     /// effects. The source-row layout need not split at these points.
     #[serde(skip)]
@@ -945,6 +948,22 @@ pub(crate) enum SegmentPoint {
     Edge { from: Location, to: Location },
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct RowPlanEffect {
+    pub row: usize,
+    pub leg: Vec<super::SourceArm>,
+    pub point: SegmentPoint,
+    pub kind: RowPlanEffectKind,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum RowPlanEffectKind {
+    LoanStart(usize),
+    LoanEnd(usize),
+    Drop(TransientPlace),
+    StorageDead(rustc_middle::mir::Local),
+}
+
 pub(crate) type SyntheticCleanup = BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, TempRemainder>>;
 
 /// The borrow-checker's state of a compiler place with a synthetic column.
@@ -1527,6 +1546,12 @@ impl ScopeEnd {
 
     pub(crate) fn display_input(&self) -> Option<SegmentPoint> {
         self.has_initialized_input().then_some(())?;
+        self.input()
+    }
+
+    /// The selected occurrence can have a partial, moved or uninitialized
+    /// input. The row planner draws that state up to the cleanup mark.
+    pub(crate) fn input(&self) -> Option<SegmentPoint> {
         self.normal_occurrence.map(SegmentPoint::Before).or(self.exit_input)
     }
 
@@ -1596,6 +1621,11 @@ impl ScopeEnds {
     pub(super) fn initialized_inputs(&self) -> impl Iterator<Item = SegmentPoint> + '_ {
         self.places.values().flat_map(|paths| paths.values().flatten())
             .filter_map(ScopeEnd::display_input)
+    }
+
+    pub(super) fn inputs(&self) -> impl Iterator<Item = SegmentPoint> + '_ {
+        self.places.values().flat_map(|paths| paths.values().flatten())
+            .filter_map(ScopeEnd::input)
     }
 
     pub(crate) fn at_exit(&self, site: rustc_span::Span) -> impl Iterator<Item = (rustc_middle::mir::Local, &str, ScopeEnd)> {

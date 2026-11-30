@@ -12,7 +12,7 @@ use super::{SharedReferenceJoin, SourceArm, SwitchEdge};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Local, Location};
 use rustc_data_structures::fx::FxIndexMap;
-use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, StagedDrop, State, SyntheticCell, SyntheticCells, TempRemainder, TransientPlace};
+use super::schema::{SegmentPoint, ReferenceType, ReferenceTarget, ProjectedPlace, DropRoute, LoanInfo, LoopEdgeKind, BodyFacts, CrateFacts, Extraction, Fact, HolderType, JoinChange, Lent, PartialDrop, Parts, RowPlanEffect, StagedDrop, State, SyntheticCell, SyntheticCells, TempRemainder, TransientPlace};
 pub use super::schema::MixedInit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -245,6 +245,7 @@ struct BodyTable {
     segment_points: BTreeMap<SegmentPoint, Cells>,
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
     row_plan_points: BTreeMap<SegmentPoint, (Cells, SyntheticCells)>,
+    row_plan_effects: Vec<RowPlanEffect>,
     synthetic_cleanup: BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
     call_returns: BTreeSet<rustc_middle::mir::Location>,
@@ -618,6 +619,19 @@ impl StateTable {
         }
     }
 
+    /// A row with only trunk entries and exits can bridge adjacent
+    /// continuation edges when its entry, exit and edge cells agree.
+    pub(crate) fn trunk_row_cells(
+        &self, function: FunctionStart, row: usize, column: &str,
+    ) -> Option<(&Cell, &Cell)> {
+        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
+        if row.before_arm_paths.is_empty() || !row.before_arm_paths.iter().all(Vec::is_empty)
+            || row.arm_paths.is_empty() || !row.arm_paths.iter().all(Vec::is_empty) {
+            return None;
+        }
+        Some((row.before.as_ref()?.get(column)?, row.cells.get(column)?))
+    }
+
     pub(crate) fn segment_point_cell(&self, function: FunctionStart, column: &str, point: SegmentPoint) -> Option<&Cell> {
         self.bodies.get(&function.body)?.segment_points.get(&point)?.get(column)
     }
@@ -633,6 +647,10 @@ impl StateTable {
             let cells = b.segment_points.get(&point).or_else(|| b.row_plan_points.get(&point).map(|(cells, _)| cells))?;
             Some(Ok(cells.get(column)?))
         }
+    }
+
+    pub(crate) fn row_plan_effects(&self, function: FunctionStart) -> &[RowPlanEffect] {
+        self.bodies.get(&function.body).map_or(&[], |body| &body.row_plan_effects)
     }
 
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -1526,7 +1544,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         }))
     }).collect();
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
-        row_plan_points, synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
+        row_plan_points, row_plan_effects: b.row_plan_effects.clone(),
+        synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         trunk_storage_entries: b.trunk_storage_entries.clone(),
@@ -1593,6 +1612,7 @@ mod tests {
             usable_after_release: Default::default(),
             segment_points: Default::default(),
             row_plan_points: Default::default(),
+            row_plan_effects: Default::default(),
             synthetic_cleanup: Default::default(),
             window_only_points: Default::default(),
             projected_columns: Default::default(),

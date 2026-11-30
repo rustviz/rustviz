@@ -269,6 +269,7 @@ pub struct BoundaryGap {
     pub leg: String,
     pub between: String,
     pub kind: String,
+    pub reason: String,
     hash: String,
     ends: (f64, f64),
 }
@@ -352,7 +353,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
             let y = |s: &str| s.split_once(':').and_then(|(_, y)| y.parse().ok()).unwrap_or(f64::NAN);
             let ends = (y(from), y(to));
             g.gaps.push(BoundaryGap { column: attr("data-rv-column"), leg: attr("data-rv-leg"),
-                hash: attr("data-hash"), between, kind: kind.to_owned(), ends });
+                hash: attr("data-hash"), between, kind: kind.to_owned(), reason: attr("data-rv-reason"), ends });
         }
     }
     // A conditional arm's segment: its parts, by element id.

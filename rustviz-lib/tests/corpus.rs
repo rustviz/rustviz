@@ -52029,11 +52029,36 @@ fn trunk_row_plan_has_fact_cells_and_stops_at_mir_move_1966() {
 }
 
 #[test]
+fn trunk_payload_move_reaches_cleanup_1966() {
+    let svg = run_with_local_backend("trunk_cleanup_boundaries_1966").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let move_mark = drawn_clauses(&svg, "value", "12").into_iter()
+        .find(|(_, _, title)| title.contains("moved"))
+        .expect("the Some payload moves out of value");
+    let end_mark = drawn_clauses(&svg, "value", "16").into_iter()
+        .find(|(_, _, title)| title.contains("goes out of scope"))
+        .expect("the continuing path ends value's scope");
+    let point = |(x, y, _)| (f64::from(x), f64::from(y));
+    let (start, end) = (point(move_mark), point(end_mark));
+    // The failure edge returns. On the success edge only the payload
+    // moves, and the destructor runs through drop(payload).
+    assert!(geometry.main_segments("value", "full_privilege")
+        .any(|(a, b)| common::geometry::near(a, start) && common::geometry::near(b, end)),
+        "the partial value must reach cleanup from the successful move");
+    assert_review_title(
+        &tooltip_of_id(&svg, "value@L12-16:line:full_privilege").expect("partial value tooltip"),
+        &["Part of", "moved out", "can't be used as a whole"],
+        &["is the owner of its resource"],
+    );
+}
+
+#[test]
 fn corpus_trunk_row_plan_geometry_1966() {
     use std::fmt::Write;
     let names = property_snippets();
     prerender(names.iter().map(String::as_str));
-    let mut gaps = String::from("fixture\tcolumn\tleg\tbetween\tkind_guess\n");
+    let mut gaps = String::from("fixture\tcolumn\tleg\tbetween\tkind_guess\treason\n");
     let mut findings = String::from("fixture\tcheck\taccounted\tdetail\n");
     let (mut strokes, mut proven, mut disconnected, mut accounted, mut past_stop) = (0, 0, 0, 0, 0);
     for name in names {
@@ -52047,7 +52072,7 @@ fn corpus_trunk_row_plan_geometry_1966() {
         disconnected += checks.connectivity.len();
         past_stop += checks.past_stop.len();
         for gap in geometry.boundary_gaps() {
-            writeln!(gaps, "{name}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind).unwrap();
+            writeln!(gaps, "{name}\t{}\t{}\t{}\t{}\t{}", gap.column, gap.leg, gap.between, gap.kind, gap.reason).unwrap();
         }
         for (detail, recorded) in checks.connectivity {
             accounted += usize::from(recorded);

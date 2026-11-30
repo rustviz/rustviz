@@ -1016,8 +1016,7 @@ const BOOK: &[Snippet] = &[
             "y holds an immutable reference; it can read the borrowed value",
             "string1 is passed to longest by shared reference. longest may read it",
             "string2 is passed to longest by shared reference. longest may read it",
-            // The result is initialized after the argument effects on L9.
-            "L9+ result holds an immutable reference",
+            "result holds an immutable reference",
             "L9 Immutable borrow from string1 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use",
             "L9 Immutable borrow from string2 to result: longest's signature gives the reference it returns the same lifetime as both arguments. The code in longest has return paths from both tied inputs. At the caller, both stay borrowed while result is in use",
             "L10 If result holds a shared borrow affecting string1, that borrow ends here. It no longer restricts access to string1",
@@ -1986,6 +1985,18 @@ fn check_book_paths(id: &str, timeline: &str) {
             }
             assert!(geo.main_segments("s", "full_privilege").any(|(from, _)| near(from, moved)),
                 "{id}: the partial span starts at the payload move");
+        }
+        "c10_07_longest_inner_scope" => {
+            // MIR initializes result on the normal return of longest.
+            // The argument borrows may share the call's display row.
+            let doc = roxmltree::Document::parse(timeline).unwrap();
+            let geo = parse(&doc);
+            let (receipt, _) = timeline_dot(&doc, "result", "9", "static_borrow");
+            let spans: Vec<_> = geo.main_segments("result", "partial_privilege").collect();
+            assert!(spans.iter().any(|(from, _)| near(*from, receipt)),
+                "{id}: the reference span starts at receipt");
+            assert!(spans.iter().all(|(from, _)| from.1 >= receipt.1),
+                "{id}: result has no reference before receipt");
         }
         "c6_11_enum_method" => {
             // MIR switches on the discriminant of *self. Only Write borrows
