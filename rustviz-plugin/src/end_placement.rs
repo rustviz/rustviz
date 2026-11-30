@@ -1870,6 +1870,41 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     &mut self, facts: &'a crate::facts::BodyFacts, switches: &BTreeMap<usize, Vec<Location>>,
     template: &ExternalEvent, line: usize, origin: &Path,
   ) -> Option<Vec<(Site, ExternalEvent)>> {
+    if let ExternalEvent::RefDie { from: ResourceTy::Value(holder), to: to @ ResourceTy::Deref(lender), id, .. } = template {
+      if origin.is_empty() || !holder.is_mutref() { return None; }
+      let [loan] = *self.end_loans.get(id)?.as_slice() else { return None; };
+      let local = holder.ref_local()?;
+      let borrowed = self.bwf.borrow_set.location_map().get_index(loan)?.1.borrowed_place();
+      if lender.ref_local() != Some(borrowed.local) || borrowed.projection.as_slice() != [rustc_middle::mir::ProjectionElem::Deref] {
+        return None;
+      }
+      let mut releases = self.reference_effects.ends(loan).filter_map(|end| {
+        let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return None; };
+        let next = end.fact.occurrence.successor?;
+        if end.fact.drop_route != DropRoute::Normal
+          || !facts.restored_reborrows.contains(&(end.fact.location, next, loan))
+        {
+          return None;
+        }
+        let carried_by_child = facts.reborrow_parents.iter().any(|(&child, &parent)| {
+          parent == loan && self.bwf.borrow_set.location_map().get_index(child).is_some_and(|(_, data)| {
+            let place = data.borrowed_place();
+            place.local == local && place.projection.as_slice() == [rustc_middle::mir::ProjectionElem::Deref]
+          }) && self.reference_effects.ends(child).any(|child_end| child_end.release
+            && child_end.fact.drop_route == DropRoute::Normal && child_end.fact.occurrence == end.fact.occurrence)
+        });
+        let (site, _) = self.normal_fork_site(facts, switches, end.row, end.fact, to_line);
+        (carried_by_child && site.path == *origin).then_some((site, end))
+      });
+      let (site, end) = releases.next().filter(|_| releases.next().is_none())?;
+      let mut release = ExternalEvent::MutableDie { slot: *id, id: *id, from: ResourceTy::Anonymous,
+        to: to.clone(), still_borrowed_by: Vec::new(), static_lender: None, of_ref_var: false, exhaustion: Vec::new() };
+      identify_end(&mut release, true, vec![loan], self.unique_id, &mut self.end_loans);
+      let release_id = release.get_id();
+      self.row_layout.record_arm_point(release_id, end.fact);
+      self.drawn_references.ends.insert(release_id, vec![end]);
+      return Some(vec![(Site { path: origin.clone(), row: line, before: None }, template.clone()), (site, release)]);
+    }
     let ExternalEvent::MutableDie {
       from: ResourceTy::Value(holder), to: ResourceTy::Value(lender), still_borrowed_by, id, slot, ..
     } = template else { return None };
