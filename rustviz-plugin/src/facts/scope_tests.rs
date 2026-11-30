@@ -541,12 +541,44 @@ fn check_owner_after_breaks(name: &str, expected: crate::svg_generator::data::St
     use crate::svg_generator::data::Event;
 
     with_fixture_layout("break_join_boundaries_1966", name, "text", move |vd, hash| {
-        let Event::Branch { id, branch_history, on_exhaustion, .. } = vd.timelines[&hash].history
+        let Event::Branch { id, branch_history, .. } = vd.timelines[&hash].history
             .iter().find_map(|(_, event)| matches!(event, Event::Branch { .. }).then_some(event)).unwrap()
             else { unreachable!() };
         let rap = &vd.timelines[&hash].resource_access_point;
-        assert_eq!(vd.display_loop_exit_state(rap, *id, branch_history, *on_exhaustion), expected);
+        assert_eq!(vd.display_loop_exit_state(rap, *id, branch_history), expected);
     });
+}
+
+#[test]
+fn iterator_exhaustion_preserves_the_hidden_storage_input_1884() {
+    for (fixture, function, last_next) in [
+        ("exit_loop_body_all_exit", "f", false),
+        ("loop_exhaustion_paths_1864", "two_breaks", true),
+    ] {
+        with_fixture_body(fixture, function, move |tcx, facts| {
+            let [iterator] = facts.iterators.as_slice() else { panic!("one lowered iterator") };
+            let mut loops = facts.loops.values();
+            let [release] = loops.next().unwrap().exhaustion_releases.as_slice() else { panic!("one None release") };
+            assert!(loops.next().is_none());
+            let body = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local()).body;
+            let to = release.edge.successor.unwrap();
+            assert!(super::iterator_exhaustion(tcx, body, to).is_some());
+            assert_eq!(release.storage.local, iterator.storage);
+            assert_ne!(release.storage.local, facts.bindings.columns["xs"][0]);
+            if last_next {
+                use rustc_middle::mir::{Rvalue, StatementKind};
+                assert_eq!(release.input_at.block, iterator.next.block);
+                assert!(release.input_at.statement_index < iterator.next.statement_index);
+                let statement = &body[release.input_at.block].statements[release.input_at.statement_index];
+                assert!(matches!(&statement.kind, StatementKind::Assign(write)
+                    if matches!(write.1, Rvalue::Ref(_, _, place) if place.as_local() == Some(iterator.storage))));
+            } else {
+                assert_eq!(release.input_at, release.edge.at);
+            }
+            assert!(release.before.holds.contains(&release.loan));
+            assert!(!release.after.holds.contains(&release.loan));
+        });
+    }
 }
 
 #[test]

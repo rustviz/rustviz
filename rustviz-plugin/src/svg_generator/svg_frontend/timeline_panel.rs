@@ -1480,7 +1480,9 @@ fn render_branch_dots(
         if !branch_history.is_empty() && branch_history.iter().all(|b| b.diverges) {
             // A break can carry a value past the loop (#759). Draw the
             // dot that starts the column below the arms' stop bars (#1296).
-            if let Some((exhausted, live)) = break_join_dot(visualization_data, rap, event) {
+            let exhausted = plan.is_some_and(|plan| plan.exhaustion.contains_key(&event.get_id()));
+            let continued = if exhausted { Some((true, Vec::new())) } else { break_join_dot(visualization_data, rap, event) };
+            if let Some((exhausted, live)) = continued {
                 let carried = match live.as_slice() {
                     [arm] if branch_history.len() == 2 && branch_history[0].break_jump.zip(branch_history[1].break_jump)
                         .is_some_and(|((_, a), (_, b))| a == b) => {
@@ -3639,6 +3641,19 @@ fn render_dot(
             event_kind = rv_attrs::SCRUTINEE_TRANSFER;
             data.title = format!("Before this arm, {}", data.title);
         }
+        if let Some(connector) = plan.and_then(|plan| plan.exhaustion.values().find(|edge| edge.mark == event.get_id())) {
+            let kind = match connector.kind {
+                "mut" => "mutable",
+                "unique" => "unique immutable",
+                _ => "shared",
+            };
+            let note = format!("When the iterator runs out of items, its {kind} borrow ends.");
+            if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
+                data.title = format!("{note} {}", data.title);
+            } else {
+                data.title = note;
+            }
+        }
         data.title = qualify(data.title);
         if event_kind == "static_lend" {
             dots.entry(data.hash, data.dot_x, data.dot_y, *line_number, timeline_data)
@@ -3871,16 +3886,11 @@ fn iterator_item_stop_title(rap: &ResourceAccessPoint, path: &str) -> String {
     title
 }
 
-/// Inputs to the join dot below a fork whose arms all leave. The flag
-/// identifies iterator exhaustion, and the indices identify carrying breaks.
+/// The carrying breaks into the join dot below a fork whose arms all leave.
 pub(crate) fn break_join_dot(
     vd: &VisualizationData, rap: &ResourceAccessPoint, event: &Event,
 ) -> Option<(bool, Vec<usize>)> {
-    let Event::Branch { id, branch_history, on_exhaustion, .. } = event else { return None };
-    if *on_exhaustion {
-        let state = vd.exhaustion_state(rap, *id)?;
-        return seg_drawn(rap, &state).then_some((true, Vec::new()));
-    }
+    let Event::Branch { id, branch_history, .. } = event else { return None };
     if let Some((all_carry, carrying)) = vd.owner_break_join_arms(rap, *id, branch_history) {
         return all_carry.then_some((false, carrying));
     }
@@ -10150,11 +10160,38 @@ fn render_branches(
     timeline_data: &TimelineColumnData,
     parent_path: &[crate::facts::SourceArm],
     plan: &RowPlan,
+    registry: &Handlebars,
     dots: &mut DotLayer,
     bars: &mut ColumnMarks,
     diagnostics: &mut String,
 ) {
     let parent_x = timeline_data.x_val as f64;
+    for (&branch, connector) in &plan.exhaustion {
+        let state = if matches!(connector.kind, "mut" | "unique") {
+            State::RevokedPrivilege { to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous,
+                prev_state: Box::new(State::FullPrivilege { s: LineState::Full }) }
+        } else {
+            State::PartialPrivilege { s: LineState::Full }
+        };
+        let rv = Rv::new(rv_attrs::LINE).state(&state).var(&timeline_data.name)
+            .rows(connector.from.row, connector.to.row).attrs();
+        let id = format!("{hash}:iterator:{branch}");
+        let leg = row_plan::leg_label(parent_path);
+        let (y1, y2) = (boundary_y(connector.from), boundary_y(connector.to));
+        let mut data = VerticalLineData {
+            line_class: String::new(), hash: *hash, x1: parent_x, x2: parent_x, y1, y2,
+            title: "The iterator carries the borrow until it runs out of items.".to_owned(),
+            opacity: 1.0, dasharray: "4 4".to_owned(), rv: format!(" data-rv-leg=\"{leg}\"{rv} data-rv-cell=\"{id}\""),
+        };
+        if append_line(&state, &mut data, rap, timeline_data, output, registry) {
+            bars.cols.push(((parent_x, y1 as f64), (parent_x, y2 as f64)));
+            use std::fmt::Write;
+            let state = rv_attrs::state_name(&state);
+            let _ = writeln!(diagnostics,
+                "<metadata data-rv-cell-id=\"{id}\" data-hash=\"{hash}\" data-rv-cell-state=\"{state}\" data-rv-cell-init=\"Own\" data-rv-leg=\"{leg}\" data-rv-iterator-local=\"{}\" data-rv-iterator-input=\"{}:{}\"/>",
+                connector.storage.index(), connector.input.block.index(), connector.input.statement_index);
+        }
+    }
     for (k, (_, ev)) in history.iter().enumerate() {
         let Event::Branch { branch_history, split_point, merge_point, ty, fork_above, id, .. } = ev else { continue };
         let (fork_row, rise) = fork_anchor(history, k);
@@ -10363,7 +10400,7 @@ fn render_branches(
 
             if let Some(arm_plan) = plan.arms.get(&(*id, i)) {
                 render_branches(hash, rap, &branch.e_data, output, visualization_data,
-                    &branch.t_data, &path, arm_plan, dots, bars, diagnostics);
+                    &branch.t_data, &path, arm_plan, registry, dots, bars, diagnostics);
             }
         }
     }
@@ -12320,7 +12357,7 @@ fn render_timelines(
         let timeline = &vd.timelines[&hash];
         let rap = &timeline.resource_access_point;
         let column = &columns[&hash];
-        render_branches(&hash, rap, &timeline.history, output, vd, column, &[], plan, dots, bars, diagnostics);
+        render_branches(&hash, rap, &timeline.history, output, vd, column, &[], plan, registry, dots, bars, diagnostics);
         render_trunk(rap, &timeline.history, plan, output, vd, column, registry, bars, diagnostics);
     }
 }
@@ -12517,7 +12554,7 @@ mod tests {
             maybe_init: false,
             loop_assigned: false,
             maybe_held: false,
-            fork_above: false, skipped_hold: false, on_exhaustion: false,
+            fork_above: false, skipped_hold: false, on_exhaustion: None,
             id: 0,
         })];
         compute_width(&mut events);

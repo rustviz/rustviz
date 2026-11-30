@@ -6,7 +6,7 @@ use crate::facts::SourceArm;
 use crate::facts::schema::SegmentPoint;
 use crate::facts::table::{Cell, DrawKey, Init, ObservedCell, RowCell, RowPlanColumn, RowTransition};
 use crate::svg_generator::data::{BranchData, Event, LineState, ResourceAccessPoint, ResourceTy, State, Timeline, VisualizationData, LINE_SPACE};
-use rustc_middle::mir::Location;
+use rustc_middle::mir::{Local, Location};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -152,6 +152,16 @@ pub(crate) struct RowPlan<'a> {
     pub arms: BTreeMap<(usize, usize), RowPlan<'a>>,
     pub arm_end: Option<Boundary>,
     pub test_moves: BTreeSet<usize>,
+    pub exhaustion: BTreeMap<usize, ExhaustionConnector>,
+}
+
+pub(crate) struct ExhaustionConnector {
+    pub from: Boundary,
+    pub to: Boundary,
+    pub mark: usize,
+    pub kind: &'static str,
+    pub storage: Local,
+    pub input: Location,
 }
 
 /// These cells describe the selected successor and its own normal join
@@ -190,6 +200,7 @@ impl<'a> RowPlan<'a> {
             intervals: Vec::new(), cells: Vec::new(), stops: Vec::new(),
             declarations: Vec::new(), dead_reference_rows: Vec::new(),
             missing: Vec::new(), arms: BTreeMap::new(), arm_end, test_moves: BTreeSet::new(),
+            exhaustion: BTreeMap::new(),
         }
     }
 
@@ -401,7 +412,7 @@ fn plan_leg<'a>(
     let mut scope_marks = Vec::new();
     let mut mark_counts = BTreeMap::<_, usize>::new();
     for (index, (_, event)) in history.iter().enumerate() {
-        let Event::Branch { branch_history, join, id: branch_id, .. } = event else {
+        let Event::Branch { branch_history, join, id: branch_id, on_exhaustion, .. } = event else {
             let anchor = event_anchor(history, index, Continuation);
             marks.insert(anchor.row, anchor);
             *mark_counts.entry(boundary_y(anchor)).or_default() += 1;
@@ -508,6 +519,24 @@ fn plan_leg<'a>(
             }
             Some(sample)
         });
+        if let Some(connector) = function.zip(*on_exhaustion).and_then(|(function, (mark, edge))| {
+            let target = *vd.row_layout.branch_loop_targets.get(branch_id)?;
+            let local = rap.ref_local()?;
+            let loan = table.loan(function, edge.loan)?;
+            let release = table.iterator_releases(function, target).iter()
+                .find(|release| release.edge == edge.edge && release.loan == edge.loan)?;
+            if loan.source != "caller" || loan.lender_local != Some(local)
+                || !release.before.holds.contains(&release.loan) || release.after.holds.contains(&release.loan) {
+                return None;
+            }
+            let index = history[index + 1..].iter().position(|(_, e)| e.get_id() == mark)? + index + 1;
+            let to = event_anchor(history, index, LoanEnd);
+            (boundary_y(join) < boundary_y(to)).then_some(ExhaustionConnector {
+                from: join, to, mark, kind: loan.kind, storage: release.storage.local, input: release.input_at,
+            })
+        }) {
+            result.exhaustion.insert(*branch_id, connector);
+        }
         fork_ranges.push((boundary_y(fork), boundary_y(join)));
         let mut endpoint = Endpoint::new(fork, entry, None);
         if test_input.is_some() {

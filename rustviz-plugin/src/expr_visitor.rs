@@ -13902,9 +13902,9 @@ pub fn print_out_of_scope(&mut self){
               self.preprocessed_events.last_mut().filter(|(_, event)| event.get_id() == id) {
               // Keep the edge when arm placement copies this end to a
               // different path and assigns the copy a new event ID.
-              for edge in loans.iter().filter_map(|loan| exhaustion_edges.get(&(*loan, k.as_str()))).flatten() {
+              for edge in loans.iter().filter_map(|loan| exhaustion_edges.get(&(*loan, from_ro.ref_local()?))).flatten() {
                 if !exhaustion.contains(edge) {
-                  exhaustion.push(edge.clone());
+                  exhaustion.push(*edge);
                 }
               }
             }
@@ -14112,7 +14112,7 @@ pub fn print_out_of_scope(&mut self){
     self.attribute_projected_pattern_ends();
     self.describe_reference_payload_ends();
     self.describe_joined_argument_ends();
-    mark_exhaustion_paths(self.preprocessed_events, &self.exit_scopes);
+    mark_exhaustion_paths(self.preprocessed_events, &self.exit_scopes, facts);
     self.print_out_of_scope();
     if let Some(facts) = facts {
       crate::event_order::order_body(self, facts);
@@ -15386,20 +15386,36 @@ fn place_skipped_hold(events: &mut [(usize, ExternalEvent)], r: &ResourceAccessP
 fn mark_exhaustion_paths(
   events: &mut [(usize, ExternalEvent)],
   scopes: &HashMap<usize, ExitScope>,
+  facts: Option<&BodyFacts>,
 ) {
-  let mut later = HashMap::<_, BTreeSet<u64>>::new();
+  let Some(facts) = facts else { return };
+  let mut later = HashMap::<_, BTreeMap<u64, _>>::new();
   for (line, event) in events.iter_mut().rev() {
-    for (target, column) in exhaustion_at(event, *line) {
-      later.entry(target).or_default().insert(column);
+    for (column, edge) in exhaustion_marks(event, *line) {
+      if facts.loops.get(&edge.target).is_some_and(|lp| lp.exhaustion_releases.iter().any(|release|
+        release.edge == edge.edge && release.loan == edge.loan)) {
+        let columns = later.entry(edge.target).or_default();
+        let mark = (column.clone(), event.get_id(), *edge);
+        // The named anchor still needs its old holder wording replaced
+        // when the iterator's lender mark shares this dot.
+        if borrow_end_of(event).is_some() {
+          columns.insert(*column.hash(), mark);
+        } else {
+          columns.entry(*column.hash()).or_insert(mark);
+        }
+      }
     }
-    if let ExternalEvent::Branch { branches, id, on_exhaustion, .. } = event {
+    if let ExternalEvent::Branch { branches, id, live_vars, on_exhaustion, .. } = event {
       if !branches.is_empty() && branches.iter().all(|b| b.diverges) {
         if let Some(columns) = scopes.get(id).and_then(|s| s.loop_id).and_then(|l| later.remove(&l)) {
-          *on_exhaustion = columns;
+          for (hash, (column, mark, edge)) in columns {
+            live_vars.insert(column);
+            on_exhaustion.insert(hash, (mark, edge));
+          }
         }
       }
       for arm in branches {
-        mark_exhaustion_paths(&mut arm.e_data, scopes);
+        mark_exhaustion_paths(&mut arm.e_data, scopes, Some(facts));
       }
     }
   }
@@ -15407,13 +15423,21 @@ fn mark_exhaustion_paths(
 
 /// The end's loan has an exhaustion edge to this loop's closing row.
 pub(super) fn exhaustion_at(event: &ExternalEvent, line: usize) -> impl Iterator<Item = (rustc_hir::HirId, u64)> + '_ {
+  exhaustion_marks(event, line).map(|(rap, edge)| (edge.target, *rap.hash()))
+}
+
+fn exhaustion_marks(event: &ExternalEvent, line: usize)
+  -> impl Iterator<Item = (&ResourceAccessPoint, &crate::svg_generator::data::IteratorExhaustion)> + '_ {
   let end = match event {
     ExternalEvent::StaticDie { from: ResourceTy::Value(r), exhaustion, .. }
-    | ExternalEvent::MutableDie { from: ResourceTy::Value(r), exhaustion, .. } => Some((*r.hash(), exhaustion)),
+    | ExternalEvent::MutableDie { from: ResourceTy::Value(r), exhaustion, .. } => Some((r, exhaustion)),
+    ExternalEvent::StaticDie { from: ResourceTy::Anonymous, to, exhaustion, .. }
+    | ExternalEvent::MutableDie { from: ResourceTy::Anonymous, to, exhaustion, .. } =>
+      to.extract_rap().filter(|r| r.is_ref()).map(|r| (r, exhaustion)),
     _ => None,
   };
-  end.into_iter().flat_map(move |(hash, edges)| edges.iter()
-    .filter(move |edge| edge.closing_row == line).map(move |edge| (edge.target, hash)))
+  end.into_iter().flat_map(move |(rap, edges)| edges.iter()
+    .filter(move |edge| edge.closing_row == line).map(move |edge| (rap, edge)))
 }
 
 pub(super) fn borrow_end_of(e: &ExternalEvent) -> Option<(&ResourceAccessPoint, &ResourceTy)> {

@@ -15,18 +15,19 @@
 //! there) ends the loan where the loop ends, on the loop's closing row: the
 //! body's rows still have it lent on the paths that go round again (Q6).
 
-use crate::facts::schema::{BodyFacts, Fact, LoanInfo};
+use crate::facts::schema::{BodyFacts, Fact, LoanInfo, Occurrence};
 use crate::svg_generator::data::IteratorExhaustion;
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_middle::ty::TyCtxt;
-use std::collections::BTreeSet;
+use rustc_middle::mir::Local;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One body's facts, with its loops.
 pub struct BodyEnds<'a> {
   pub facts: &'a BodyFacts,
   /// Each loop as (head row, closing row).
   pub loops: Vec<(usize, usize)>,
-  pub exhaustion: std::collections::BTreeMap<rustc_middle::mir::Location, IteratorExhaustion>,
+  pub exhaustion: BTreeMap<(usize, Occurrence), IteratorExhaustion>,
 }
 
 /// What the facts say about one holder's borrow of some loans.
@@ -80,41 +81,29 @@ impl<'a> BodyEnds<'a> {
     }
     let mut v = Loops { tcx, out: Vec::new() };
     v.visit_expr(hir_body.value);
-    use rustc_utils::BodyExt;
     let exhaustion = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
-      let Fact::BorrowEnd { .. } = ev.fact else { return None };
+      let Fact::BorrowEnd { loan, .. } = ev.fact else { return None };
       let dest = ev.occurrence.successor?;
-      let rustc_hir::Node::Expr(e) = tcx.hir_node(body.location_to_hir_id(dest)) else { return None };
-      if !e.span.is_desugaring(rustc_span::DesugaringKind::ForLoop) { return None; }
-      let rustc_hir::ExprKind::Break(d, None) = e.kind else { return None };
-      let target = d.target_id.ok()?;
+      let target = crate::facts::iterator_exhaustion(tcx, body, dest)?;
       let closing_row = tcx.sess.source_map().lookup_char_pos(tcx.hir_span(target).hi()).line;
-      Some((dest, IteratorExhaustion { target, closing_row }))
+      Some(((loan, ev.occurrence), IteratorExhaustion { target, closing_row, loan, edge: ev.occurrence }))
     }).collect();
     BodyEnds { facts, loops: v.out, exhaustion }
   }
 
-  /// Ends reached when next() yields None. The real MIR successor runs
-  /// the desugaring's break, whose target identifies the loop even when
-  /// loops nest. Exclude an item binding absent on the exhaustion arm
-  /// (the fact's list of possible holders can also name that binding).
-  pub fn exhaustion_edges(&self)
-    -> std::collections::BTreeMap<(usize, &'a str), Vec<IteratorExhaustion>> {
-    let mut out = std::collections::BTreeMap::new();
+  /// Columns that can anchor a release on a `None` edge. The caller
+  /// slot anchors the mark for an unpictured caller's referent. Only
+  /// `end_places` can say which place actually carries the loan.
+  pub fn exhaustion_edges(&self) -> BTreeMap<(usize, Local), Vec<IteratorExhaustion>> {
+    let mut out = BTreeMap::new();
     for row in &self.facts.rows {
       for ev in &row.facts {
-        let Fact::BorrowEnd { loan, holder, .. } = &ev.fact else { continue };
-        let Some(dest) = ev.occurrence.successor else { continue };
-        let Some(edge) = self.exhaustion.get(&dest) else { continue };
-        let arm = ev.arm.and_then(|i| row.arms.get(i));
-        for h in holder.split('|').filter(|h| match arm {
-          Some(arm) => arm.after.state.get(*h) == Some(&"own"),
-          // A wildcard can leave no item arm to distinguish on the row.
-          None => *h == holder && !h.is_empty(),
-        }) {
-          let edges = out.entry((*loan, h)).or_insert_with(Vec::new);
+        let Fact::BorrowEnd { loan, .. } = ev.fact else { continue };
+        let Some(edge) = self.exhaustion.get(&(loan, ev.occurrence)) else { continue };
+        for slot in ev.end_places.iter().chain(&ev.caller_slot).filter(|p| p.projection.is_empty()) {
+          let edges = out.entry((loan, Local::from_usize(slot.local))).or_insert_with(Vec::new);
           if !edges.contains(edge) {
-            edges.push(edge.clone());
+            edges.push(*edge);
           }
         }
       }
@@ -389,7 +378,7 @@ impl<'a> BodyEnds<'a> {
       for e in &r.facts {
         match &e.fact {
           Fact::BorrowEnd { loan, holder, to_line, .. } if loans.contains(loan) => {
-            let (row, exit) = if let Some(edge) = e.occurrence.successor.and_then(|d| self.exhaustion.get(&d)) {
+            let (row, exit) = if let Some(edge) = self.exhaustion.get(&(*loan, e.occurrence)) {
               (edge.closing_row, true)
             } else if self.facts.iterators.iter().any(|it| it.loans.contains(loan)
               && e.end_places.iter().any(|p| p.local == it.storage.index())) {

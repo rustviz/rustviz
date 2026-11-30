@@ -652,9 +652,21 @@ pub struct LoopState {
     pub continuation: Option<State>,
     pub edges: Vec<LoopEdge>,
     #[serde(skip)]
+    pub(crate) exhaustion_releases: Vec<IteratorRelease>,
+    #[serde(skip)]
     pub constant_pruned_backedge: bool,
     #[serde(skip)]
     pub changes: BTreeMap<String, LoopChange>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct IteratorRelease {
+    pub storage: TransientPlace,
+    pub loan: usize,
+    pub edge: Occurrence,
+    pub input_at: Location,
+    pub before: SyntheticCell,
+    pub after: SyntheticCell,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]

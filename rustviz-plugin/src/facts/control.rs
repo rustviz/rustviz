@@ -18,6 +18,13 @@ pub struct SourceArm {
     pub index: usize,
 }
 
+/// The compiler's `None` successor breaks out of this particular `for` loop.
+pub(crate) fn iterator_exhaustion(tcx: TyCtxt<'_>, body: &Body<'_>, successor: Location) -> Option<HirId> {
+    let Node::Expr(expr) = tcx.hir_node(body.location_to_hir_id(successor)) else { return None };
+    let ExprKind::Break(dest, None) = expr.kind else { return None };
+    (expr.span.is_desugaring(rustc_span::DesugaringKind::ForLoop)).then(|| dest.target_id.ok()).flatten()
+}
+
 /// The branch bodies enclosing a MIR instruction's compiler source scope.
 /// A match guard is evaluated before entry into the arm body. A let-else
 /// success can instead be witnessed by the assignment to its pattern.
