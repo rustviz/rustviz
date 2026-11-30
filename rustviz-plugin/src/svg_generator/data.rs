@@ -12,7 +12,7 @@ use std::vec::Vec;
 use std::fmt::{Formatter, Result, Display};
 use std::hash::{Hash, Hasher};
 use crate::facts::JoinAssignment;
-use crate::facts::{SourceArm, SyntheticCell};
+use crate::facts::SyntheticCell;
 use crate::facts::schema::SegmentPoint;
 use crate::facts::table::{Cell, Init};
 use crate::svg_generator::{
@@ -52,34 +52,6 @@ pub fn branch_column_rows(split_point: usize, merge_point: usize) -> (usize, usi
     }
 }
 
-fn empty_arm_spans(
-    state: &State, (begin, end): (usize, usize), (column_top, column_bottom): (usize, usize),
-) -> Vec<(usize, usize, State)> {
-    let passive = branch_state_converter(state);
-    if matches!(state, State::OutOfScope) {
-        return vec![(column_top, column_bottom, passive)];
-    }
-    let mut spans = Vec::new();
-    if column_top < begin {
-        spans.push((column_top, begin, passive.clone()));
-    }
-    if begin < end {
-        spans.push((begin, end, state.clone()));
-    }
-    if end < column_bottom {
-        spans.push((end, column_bottom, passive));
-    }
-    // A zero-height arm still supplies its state to the join.
-    if spans.is_empty() {
-        spans.push((begin, end, state.clone()));
-    }
-    spans
-}
-
-fn arm_rows((begin, end): (usize, usize), (top, bottom): (usize, usize)) -> (usize, usize) {
-    let end = end.clamp(top, bottom);
-    (begin.clamp(top, end), end)
-}
 // Top level Api that the Timeline object supports
 pub trait Visualizable {
     // Appends Events to RAPs that were declared inside of branches
@@ -2892,7 +2864,7 @@ pub struct BranchData {
   pub t_data: TimelineColumnData,
   pub e_data: Vec<(usize, Event)>,
   pub width: usize,
-  pub states: Vec<(usize, usize, State)>,
+  pub exit_state: Option<State>,
   // See ExtBranchData::diverges.
   pub diverges: bool,
   // See ExtBranchData::exits.
@@ -3674,24 +3646,6 @@ pub(crate) fn note_member_borrows(vd: &mut VisualizationData) {
     for (hash, row, path, note) in notes {
         add_note(&mut vd.timelines.get_mut(&hash).unwrap().history, row, &path, note);
     }
-}
-
-// merge redundant states together
-pub fn clean_states(states: &[(usize, usize, State)]) -> Vec<(usize, usize, State)> {
-    let mut cleaned_states: Vec<(usize, usize, State)> = Vec::new();
-    let mut i = 0;
-    while i < states.len() {
-        let mut j = i + 1;
-        let mut ending_range = states[i].1;
-        while j < states.len() && states[j].2 == states[i].2 {
-            ending_range = states[j].1;
-            j += 1;
-        }
-        cleaned_states.push((states[i].0, ending_range, states[i].2.clone()));
-        i = j;
-    }
-
-    cleaned_states
 }
 
 // provide string output for usages like format!("{}", eventA)
@@ -4846,14 +4800,24 @@ pub struct VisualizationData {
 }
 
 impl VisualizationData {
-    pub(crate) fn populate_display_spans(&mut self) {
+    pub(crate) fn populate_arm_boundaries(&mut self) {
         let mut timelines = std::mem::take(&mut self.timelines);
         for timeline in timelines.values_mut() {
-            let rap = &timeline.resource_access_point;
-            if rap.is_fn() { continue; }
-            self.populate_arm_spans(rap, &mut timeline.history, &[]);
+            self.summarize_arms(&timeline.resource_access_point, &mut timeline.history);
         }
         self.timelines = timelines;
+    }
+
+    fn summarize_arms(&self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)]) {
+        use crate::svg_generator::svg_frontend::row_plan::arm_cell;
+        for (_, event) in history {
+            let Event::Branch { branch_history, .. } = event else { continue };
+            for arm in branch_history {
+                arm.entry_state = arm_cell(self, rap, arm, false).map(|cell| cell.state());
+                arm.exit_state = arm_cell(self, rap, arm, true).map(|cell| cell.state());
+                self.summarize_arms(rap, &mut arm.e_data);
+            }
+        }
     }
 
     /// A mark that was linked to a compiler effect has priority over a
@@ -4874,362 +4838,6 @@ impl VisualizationData {
             _ => None,
         };
         exact.or_else(|| self.row_layout.segment_points.get(&id).copied())
-    }
-
-    /// Use the matched release's input on the display interval leading
-    /// into the release. The source row's snapshot can already be past it.
-    pub(crate) fn reference_end_input(&self, rap: &ResourceAccessPoint,
-        history: &[(usize, Event)], row: usize,
-    ) -> Option<&Cell> {
-        if !rap.is_ref() || history.iter().any(|(at, _)| *at == row) {
-            return None;
-        }
-        let end = history.iter().filter_map(|(at, _)| (*at > row).then_some(*at)).min()?;
-        let stacked = self.row_lines.get(row + 1..=end)?.iter().all(Option::is_none);
-        if end != row + 1 && !stacked { return None; }
-        let marks = || history.iter().filter(|(at, _)| *at == end).map(|(_, event)| event);
-        let release_local = |event: &Event| {
-            if !matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. }) { return None; }
-            event.boundary_place()?.ref_local()
-        };
-        let mut locals = marks().filter_map(release_local);
-        let local = locals.next().filter(|first| locals.all(|local| local == *first))?;
-        let mut ends = marks().filter(|event| release_local(event) == Some(local)).filter_map(|event| {
-            let id = event.get_id();
-            self.row_layout.reference_stops.get(&id).map(|&(local, at)| (local, SegmentPoint::Before(at))).or_else(|| {
-                let end = self.row_layout.direct_reference_ends.get(&id)?;
-                let point = if end.store == end.at { SegmentPoint::After(end.at) } else { SegmentPoint::Before(end.at) };
-                Some((end.local, point))
-            })
-        });
-        let release = ends.next().filter(|&first| first.0 == local && ends.all(|other| other == first));
-        let scope = || {
-            let mut scopes = marks().filter_map(|event| {
-                let Event::RefGoOutOfScope { local: Some(ending), early: None, id, .. } = event else { return None; };
-                let end = self.row_layout.scope_ends.get(id)?;
-                (*ending == local && end.is_exact_initialized_normal()).then_some(end.normal_occurrence?)
-            });
-            let at = scopes.next().filter(|_| scopes.next().is_none())?;
-            Some((local, SegmentPoint::Before(at)))
-        };
-        let function = *self.fn_source_lines.get(rap.hash())?;
-        let initialized = |(_, point)| self.state_table.segment_point_cell(function, rap.name(), point)
-            .filter(|cell| cell.local == Some(local) && cell.init == Init::Own && cell.reference_type.is_some()
-                && (end == row + 1 || cell.lent.is_empty()));
-        release.and_then(initialized).or_else(|| stacked.then(scope).flatten().and_then(initialized))
-    }
-
-    /// An arm's display rows can outnumber the source rows that carry
-    /// its facts. On a row with no mark for this place, follow the
-    /// compiler continuation to the next numbered row of the same arm.
-    fn arm_window_cell(&self, function: crate::facts::table::FunctionStart, column: &str, row: usize,
-        (first, last): (usize, usize), history: &[(usize, Event)], path: &[SourceArm],
-    ) -> Option<Cell> {
-        let line = |row| crate::svg_generator::svg_frontend::rv_attrs::line_of(row, &self.row_lines);
-        let source = line(row)?;
-        let floor = line(first)?;
-        let table = &self.state_table;
-        let ordinary = || table.arm_segment_cell(function, column, source, floor, line(row + 1), path);
-        if self.row_lines.get(row + 1) != Some(&None) {
-            return ordinary();
-        }
-        let has_mark = history.iter().any(|(at, event)| match event {
-            Event::Branch { split_point, merge_point, .. } =>
-                line(*split_point) == Some(source) || line(*merge_point) == Some(source),
-            _ => line(*at) == Some(source),
-        });
-        ordinary().or_else(|| {
-            if has_mark { return None; }
-            let following = self.row_lines.get(row + 1..=last)?.iter().find_map(|row| *row)?;
-            let arm = *path.last()?;
-            table.arm_segment_cell(function, column, source, floor, Some(following), path)
-                .filter(|cell| cell.init != Init::Unassigned || table.arm_boundary_cell(function, column, arm, false)
-                    .is_some_and(|entry| entry.local.is_some() && entry.local == cell.local && entry.init == Init::Unassigned))
-        })
-    }
-
-    /// An inserted row after a nested join can still belong to the
-    /// enclosing arm. The join supplies the state until another mark on
-    /// that path or the next numbered row.
-    fn stacked_join_cell<'a>(&self, row: usize, history: &'a [(usize, Event)]) -> Option<&'a Cell> {
-        let line = |row| crate::svg_generator::svg_frontend::rv_attrs::line_of(row, &self.row_lines);
-        let source = line(row)?;
-        let (_, join) = history.iter().filter_map(|(at, event)| {
-            let (anchor, join) = match event {
-                Event::Branch { merge_point, join, .. } if *merge_point < row => (*merge_point, join.as_deref()),
-                Event::Branch { split_point, .. } => (*split_point, None),
-                _ => (*at, None),
-            };
-            (anchor <= row && line(anchor) == Some(source)).then_some((anchor, join))
-        }).max_by_key(|(anchor, _)| *anchor)?;
-        let cell = &join?.cell;
-        matches!(cell.init, Init::Own | Init::Partly).then_some(cell)
-    }
-
-    pub(crate) fn shifted_projected_point<'a>(
-        &self, history: &'a [(usize, Event)], row: usize, source: usize,
-    ) -> Option<(&'a Event, SegmentPoint)> {
-        let (_, event) = history.iter().rev().find(|(at, event)| {
-            let boundary = if let Event::Branch { split_point, .. } = event { *split_point } else { *at };
-            boundary <= row
-        })?;
-        let point = self.mark_point(event)?;
-        let through = self.row_layout.shifted_projected_points.get(&(event.get_id(), point))?;
-        (source < *through).then_some((event, point))
-    }
-
-    fn populate_arm_spans(&self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)], path: &[SourceArm]) {
-        for (_, event) in history {
-            if let Event::Branch { ty, branch_history, split_point, merge_point, .. } = event {
-                self.populate_branch_arms(rap, ty, branch_history, branch_column_rows(*split_point, *merge_point), path);
-            }
-        }
-    }
-
-    fn populate_branch_arms(&self, rap: &ResourceAccessPoint, ty: &BranchType, branch_history: &mut [BranchData],
-        column: (usize, usize), path: &[SourceArm],
-    ) -> bool {
-        let function = self.fn_source_lines.get(rap.hash()).copied();
-        let synthetic = self.row_layout.synthetic_places.get(rap.hash());
-        let arm_boundary = |source, joining| {
-            let function = function?;
-            if let Some(place) = synthetic {
-                return self.state_table.synthetic_arm_boundary(function, place, source, joining).map(display_synthetic_cell);
-            }
-            self.state_table.arm_boundary_cell(function, rap.name(), source, joining).map(display_cell)
-        };
-        let fork_entry = |source: SourceArm| {
-            let function = function?;
-            if let Some(place) = synthetic {
-                return self.state_table.synthetic_branch_entry(function, place, source).map(display_synthetic_cell);
-            }
-            self.state_table.branch_entry_cell(function, rap.name(), source.branch).map(display_cell)
-        };
-        let mut continues = false;
-        let mut stopped_in_every_arm =
-            crate::svg_generator::svg_frontend::timeline_panel::all_paths_present(ty, branch_history.len());
-        for (index, arm) in branch_history.iter_mut().enumerate() {
-            let continuing = !arm.diverges && arm.imaginary.is_none();
-            continues |= continuing;
-            let entry = arm.source.and_then(|source| arm_boundary(source, false).or_else(|| fork_entry(source)))
-                .unwrap_or(State::OutOfScope);
-            let body = arm_rows(ty.get_start_end(index), column);
-            arm.entry_state = Some(entry);
-            let whole_owner = arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none()
-                && matches!(rap, ResourceAccessPoint::Owner(Owner { is_closure: false, .. }))
-                && function.zip(arm.source).is_some_and(|(function, source)|
-                    self.state_table.unrestricted_owner_through_arm(function, source, rap));
-            if whole_owner {
-                arm.states = empty_arm_spans(&State::FullPrivilege { s: LineState::Full }, body, column);
-                continue;
-            }
-            // An empty arm can have a switch exit without a
-            // separate join instruction, as on a let-else match.
-            // Its agreeing exit facts still anchor the connector.
-            if column.0 == column.1 && arm.e_data.is_empty() && !arm.diverges && arm.imaginary.is_none() {
-                if let Some(state) = function.zip(arm.source).and_then(|(function, source)| {
-                    if arm_boundary(source, true).is_some() { return None; }
-                    let local = rap.scope_local()?;
-                    self.state_table.implicit_arm_cell(function, rap.name(), source)
-                        .filter(|cell| {
-                            let maybe_moved_owner = cell.init == Init::Maybe
-                                && cell.cause == Some("moved") && cell.reference_type.is_none();
-                            cell.local == Some(local) && (cell.init == Init::Own || maybe_moved_owner)
-                        })
-                        .as_ref().map(display_cell)
-                }) {
-                    stopped_in_every_arm &= !continuing;
-                    arm.states = empty_arm_spans(&state, body, column);
-                    continue;
-                }
-            }
-            let mut arm_path = path.to_vec();
-            arm_path.extend(arm.source);
-            let (states, stopped) =
-                self.display_spans(rap, &mut arm.e_data, column, (arm.source, body), &arm_path);
-            arm.states = states;
-            stopped_in_every_arm &= !continuing || stopped;
-        }
-        rap.is_ref() && continues && stopped_in_every_arm
-    }
-
-    /// Plot fact-backed spans and report whether the reference stopped
-    /// being used before the end of this path.
-    fn display_spans(
-        &self, rap: &ResourceAccessPoint, history: &mut [(usize, Event)],
-        (top, bottom): (usize, usize), arm: (Option<SourceArm>, (usize, usize)), path: &[SourceArm],
-    ) -> (Vec<(usize, usize, State)>, bool) {
-        let function = self.fn_source_lines.get(rap.hash()).copied();
-        let synthetic = self.row_layout.synthetic_places.get(rap.hash());
-        let line = |row| crate::svg_generator::svg_frontend::rv_attrs::line_of(row, &self.row_lines);
-        let at = |event: &Event, point| {
-            let function = function?;
-            if let Some(place) = synthetic {
-                return self.state_table.synthetic_point_cell(function, place, point).map(display_synthetic_cell);
-            }
-            let cell = self.state_table.segment_point_cell(function, rap.name(), point)?;
-            let local = event.boundary_place().and_then(ResourceAccessPoint::scope_local);
-            local.is_none_or(|local| cell.local == Some(local)).then(|| display_cell(cell))
-        };
-        let arm_boundary = |source, joining| {
-            let function = function?;
-            if let Some(place) = synthetic {
-                return self.state_table.synthetic_arm_boundary(function, place, source, joining).map(display_synthetic_cell);
-            }
-            self.state_table.arm_boundary_cell(function, rap.name(), source, joining).map(display_cell)
-        };
-        let fork_entry = |source: SourceArm| {
-            let function = function?;
-            if let Some(place) = synthetic {
-                return self.state_table.synthetic_branch_entry(function, place, source).map(display_synthetic_cell);
-            }
-            self.state_table.branch_entry_cell(function, rap.name(), source.branch).map(display_cell)
-        };
-        let mut marks = BTreeMap::new();
-        let mut reference_boundaries = BTreeMap::new();
-        let mut forks = Vec::new();
-        let mut collapsed = BTreeSet::new();
-        let split_rows: BTreeMap<_, _> = history.iter().enumerate().filter_map(|(index, (_, event))| {
-            matches!(event, Event::Branch { .. }).then(||
-                (index, crate::svg_generator::svg_frontend::timeline_panel::fork_anchor(history, index).0))
-        }).collect();
-        for (index, (row, event)) in history.iter_mut().enumerate() {
-            if let Event::Branch { ty, split_point, merge_point, branch_history, on_exhaustion, join, id, .. } = event {
-                let column = branch_column_rows(*split_point, *merge_point);
-                let split = split_rows[&index];
-                forks.push((split, *merge_point));
-                if split_point == merge_point {
-                    // Both apexes surround the same row. The arm
-                    // geometry owns the space between them.
-                    collapsed.insert(*split_point);
-                }
-                let source = branch_history.iter().find_map(|arm| arm.source);
-                if let Some(state) = source.and_then(fork_entry) {
-                    marks.insert(split, state);
-                }
-                let stopped = self.populate_branch_arms(rap, ty, branch_history, column, path);
-                let joined = if branch_history.iter().all(|arm| arm.diverges) {
-                    Some(self.display_loop_exit_state(rap, *id, branch_history, *on_exhaustion))
-                } else if let Some(place) = synthetic {
-                    function.zip(source).and_then(|(function, source)|
-                        self.state_table.synthetic_join_cell(function, place, source)).map(display_synthetic_cell)
-                } else {
-                    join.as_ref().map(|join| display_cell(&join.cell))
-                };
-                if let Some(state) = joined {
-                    marks.insert(*merge_point, state);
-                }
-                reference_boundaries.insert(*merge_point, stopped);
-                continue;
-            }
-            let id = event.get_id();
-            if let Some(state) = self.mark_point(event).and_then(|point| at(event, point)) {
-                marks.insert(*row, state);
-            }
-            let scope_end = matches!(event, Event::OwnerGoOutOfScope { early: None, .. }
-                | Event::RefGoOutOfScope { early: None, .. });
-            let temp_end = matches!(event, Event::TemporaryDrop { id, .. }
-                if self.row_layout.direct_temporary_ends.contains_key(id));
-            let holder_end = matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
-                && self.row_layout.direct_reference_ends.get(&id).is_some_and(|end|
-                    event.boundary_place().and_then(ResourceAccessPoint::scope_local)
-                        .or_else(|| synthetic.map(|place| place.local)) == Some(end.local));
-            let ref_local = event.boundary_place().filter(|place| place.is_ref())
-                .and_then(ResourceAccessPoint::scope_local);
-            let reference_stop = rap.is_ref() && matches!(event, Event::StaticDie { .. } | Event::MutableDie { .. })
-                && self.row_layout.reference_stops.get(&id).map(|&(local, _)| local)
-                    .is_some_and(|local| ref_local == Some(local));
-            let reference_store = rap.is_ref() && (matches!(event, Event::InitRefParam { .. })
-                || matches!(event, Event::Acquire { is: ResourceTy::Value(_), .. }
-                    | Event::Copy { is: ResourceTy::Value(_), .. }
-                    | Event::StaticBorrow { is: ResourceTy::Value(_), .. }
-                    | Event::MutableBorrow { is: ResourceTy::Value(_), .. })
-                    && (self.row_layout.direct_receipts.contains_key(&id)
-                        || self.row_layout.reference_results.contains_key(&id)));
-            if reference_stop || reference_store {
-                reference_boundaries.insert(*row, reference_stop);
-            }
-            if scope_end || temp_end || holder_end || reference_stop {
-                marks.insert(*row, State::OutOfScope);
-            }
-        }
-        // A let-else binding exists only on the successful continuation.
-        // Storage opened by rustc while testing the pattern does not put
-        // that binding in scope on the failure path.
-        let pattern_store = self.row_layout.let_else_span(rap).and_then(|span| {
-            history.iter().find_map(|(row, event)| {
-                (matches!(event, Event::Acquire { .. } | Event::Copy { .. } | Event::StaticBorrow { .. }
-                    | Event::MutableBorrow { .. })
-                    && event.boundary_place().is_some_and(|place| place.scope_local() == rap.scope_local())
-                    && self.row_layout.let_else_success_events.get(&event.get_id()) == Some(&span))
-                    .then_some(*row)
-            })
-        });
-        let row_state = |row| {
-            let function = function?;
-            let source_row = line(row)?;
-            if let Some((event, point)) = self.shifted_projected_point(history, row, source_row) {
-                return at(event, point);
-            }
-            let (source, (first, last)) = arm;
-            let arm = source?;
-            if !(first..last).contains(&row) {
-                return arm_boundary(arm, row >= last).map(|state| branch_state_converter(&state));
-            }
-            if let Some(place) = synthetic {
-                return self.state_table.synthetic_row_cell(function, place, source_row, Some(arm))
-                    .or_else(|| self.state_table.synthetic_before_arm_code(function, place, arm, source_row))
-                    .map(display_synthetic_cell);
-            }
-            let cell = self.arm_window_cell(function, rap.name(), row, (first, last), history, path)
-                .or_else(|| self.state_table.before_arm_code(function, rap.name(), arm, source_row).cloned());
-            cell.as_ref().map(display_cell)
-        };
-        let stopped_at = |row| reference_boundaries.range(..=row).next_back().is_some_and(|(_, stop)| *stop);
-        let mut spans = Vec::new();
-        for row in top..=bottom {
-            let previous = spans.last().map(|(_, _, state)| state);
-            let state = if pattern_store.is_some_and(|store| row < store)
-                || stopped_at(row) || forks.iter().any(|&(split, merge)| split <= row && row < merge) {
-                State::OutOfScope
-            } else {
-                marks.get(&row).cloned().or_else(|| {
-                    // The release can extend a live stroke, but it can't
-                    // start a new stroke after the depicted value is gone.
-                    if !rap.is_ref() || !previous.is_some_and(|state| matches!(state,
-                        State::FullPrivilege { s: LineState::Full | LineState::Gray }
-                        | State::PartialPrivilege { .. } | State::RevokedPrivilege { .. }))
-                    {
-                        return None;
-                    }
-                    if self.row_lines.get(row + 1) != Some(&None) && row_state(row).is_some() {
-                        return None;
-                    }
-                    self.reference_end_input(rap, history, row).map(display_cell)
-                }).or_else(|| row_state(row)).or_else(|| {
-                    // The following displayed interval anchors the far
-                    // side of this gap. Reference legs handle their
-                    // borrow-end continuations separately.
-                    let next = row + 1;
-                    if rap.is_ref() || self.row_lines.get(row) != Some(&None) || next >= bottom
-                        || forks.iter().any(|&(split, merge)| split <= next && next < merge)
-                        || !marks.get(&next).cloned().or_else(|| row_state(next)).is_some_and(|state|
-                            !matches!(state, State::OutOfScope | State::ResourceMoved { .. }))
-                    {
-                        return None;
-                    }
-                    let state = display_cell(self.stacked_join_cell(row, history)?);
-                    Some(match arm {
-                        (_, (first, last)) if !(first..last).contains(&row) => branch_state_converter(&state),
-                        _ => state,
-                    })
-                }).unwrap_or(State::OutOfScope)
-            };
-            spans.push((row, (row + 1).min(bottom), state));
-        }
-        let spans = spans.chunk_by(|_, next| !collapsed.contains(&next.0))
-            .flat_map(clean_states).collect();
-        (spans, stopped_at(bottom))
     }
 
     /// The arms carrying a whole owner to this particular loop target.
@@ -5259,6 +4867,7 @@ impl VisualizationData {
         (incoming != 0).then_some((incoming == carrying.len(), carrying))
     }
 
+    #[cfg(test)]
     pub(crate) fn display_loop_exit_state(
         &self, rap: &ResourceAccessPoint, id: usize, arms: &[BranchData], on_exhaustion: bool,
     ) -> State {
@@ -5683,7 +5292,7 @@ impl Visualizable for VisualizationData {
                             is_struct_group: false,
                             is_member: false, 
                             owner: 0
-                          }, e_data: new_b_history, width: 0, states: Vec::new(), diverges: b.diverges, entry_state: None,
+                          }, e_data: new_b_history, width: 0, exit_state: None, diverges: b.diverges, entry_state: None,
                             exits: b.exits.clone(), break_jump: b.break_jump });
                     }
 
@@ -5957,7 +5566,7 @@ impl Visualizable for VisualizationData {
                             is_struct_group: false,
                             is_member: false, 
                             owner: 0
-                        }, e_data: b_history, width: 0, states: Vec::new(), diverges: branch.diverges, entry_state: None,
+                        }, e_data: b_history, width: 0, exit_state: None, diverges: branch.diverges, entry_state: None,
                             exits: branch.exits.clone(), break_jump: branch.break_jump });
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 

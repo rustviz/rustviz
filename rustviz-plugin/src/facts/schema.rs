@@ -263,6 +263,11 @@ pub struct BodyFacts {
     /// the selection or ordering of display marks.
     #[serde(skip)]
     pub(crate) row_plan_points: BTreeMap<SegmentPoint, State>,
+    #[serde(skip)]
+    pub(crate) row_plan_paths: BTreeMap<SegmentPoint, Vec<super::SourceArm>>,
+    /// Inputs to early exits, before any cleanup (or move into a result).
+    #[serde(skip)]
+    pub(crate) row_plan_exits: Vec<(usize, Vec<super::SourceArm>, SegmentPoint)>,
     /// Executable effects on a single display leg.
     #[serde(skip)]
     pub(crate) row_plan_effects: Vec<RowPlanEffect>,
@@ -699,7 +704,6 @@ pub struct LoopChange {
 pub struct ArmBoundaries {
     /// The first source row of any MIR entry used for this snapshot.
     pub entry_row: Option<usize>,
-    pub(crate) own_rows: BTreeSet<usize>,
     pub entry: Option<State>,
     pub join: Option<State>,
     /// At least one normal incoming edge belongs to this arm, and all
@@ -771,6 +775,8 @@ pub struct JoinChange {
     pub replaces_moved: bool,
     /// The join produced a value in a staging place which this destination receives.
     pub staged_result: bool,
+    #[serde(skip)]
+    pub(crate) result_store: Option<Location>,
     /// The condition or match guard itself moved this place.
     pub test_moved: bool,
     /// Source row of a single test move crossed by every continuing path.
@@ -1376,8 +1382,6 @@ pub struct Row {
     pub(crate) arm_paths: Vec<Vec<super::SourceArm>>,
     #[serde(skip)]
     pub(crate) before_arm_paths: Vec<Vec<super::SourceArm>>,
-    #[serde(skip)]
-    pub(crate) single_incoming_row: Option<usize>,
     /// Forward CFG edges grouped by their destination row and arm path.
     #[serde(skip)]
     pub(crate) arm_continuations: BTreeMap<usize, Vec<(Vec<super::SourceArm>, State)>>,
@@ -1534,6 +1538,7 @@ pub(crate) struct ScopeEnd {
 }
 
 impl ScopeEnd {
+    #[cfg(test)]
     pub(crate) fn is_exact_initialized_normal(&self) -> bool {
         self.has_initialized_input() && self.normal_occurrence.is_some()
     }

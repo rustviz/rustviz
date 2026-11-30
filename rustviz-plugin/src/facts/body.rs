@@ -110,7 +110,7 @@ fn conditional_result_stores<'tcx>(
     tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location,
     is_source_place: impl Fn(Place<'tcx>) -> bool,
     produced_at_join: impl Fn(Place<'tcx>) -> bool,
-) -> Vec<Place<'tcx>> {
+) -> Vec<(Place<'tcx>, Location)> {
     let mut bb = at.block;
     let mut seen = BTreeSet::new();
     let mut staged: Vec<Place<'tcx>> = Vec::new();
@@ -119,7 +119,7 @@ fn conditional_result_stores<'tcx>(
     let mut destinations = Vec::new();
     while seen.insert(bb) {
         let start = if bb == at.block { at.statement_index } else { 0 };
-        for st in &body[bb].statements[start..] {
+        for (index, st) in body[bb].statements.iter().enumerate().skip(start) {
             let StatementKind::Assign(a) = &st.kind else {
                 if matches!(st.kind, StatementKind::StorageLive(_) | StatementKind::StorageDead(_)
                     | StatementKind::FakeRead(_) | StatementKind::PlaceMention(_) | StatementKind::Nop) { continue; }
@@ -185,7 +185,8 @@ fn conditional_result_stores<'tcx>(
                 && !place_under(*dest, *place)
                 && !moves.iter().any(|&source| place_under(*place, source) || place_under(source, *place)));
             if is_source_place(*dest) {
-                destinations.extend(writes);
+                let at = Location { block: bb, statement_index: index };
+                destinations.extend(writes.into_iter().map(|place| (place, at)));
             } else {
                 staged.extend(writes);
             }
@@ -6746,7 +6747,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             && matches!(body.local_decls[*arg].ty.kind(), TyKind::Ref(_, pointee, _) if regions_of(*pointee).is_empty()))
         .collect();
     let mut entries: BTreeMap<usize, BTreeSet<Location>> = BTreeMap::new();
-    let mut incoming_rows = BTreeMap::<_, BTreeSet<_>>::new();
     let mut forward_edges = BTreeMap::<_, Vec<_>>::new();
     let start = Location::START;
     entries.entry(cx.row_of(start)).or_default().insert(start);
@@ -6757,7 +6757,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 if next > row && !cx.rows.exit_only.contains(&to) && !cx.rows.early_exit.contains_key(&to)
                     && !cx.rows.shared_exits.get(&to).is_some_and(|sites| drop_route(to, sites) == DropRoute::ExitOnly) {
                     entries.entry(next).or_default().insert(to);
-                    incoming_rows.entry(next).or_default().insert(row);
                     if executed_successors(from).contains(&to) {
                         forward_edges.entry(row).or_default().push((from, to, next));
                     }
@@ -7779,10 +7778,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 super::control::common_entry(tcx, &switches, body, entry.block, &incoming)
                     == Some(super::SourceArm { branch, index: arm })
             }) {
-                boundaries.own_rows = cx.rows.exits.iter().filter_map(|(&row, exits)| {
-                    (!exits.is_empty() && exits.iter().all(|exit| entries.iter()
-                        .any(|entry| doms.dominates(entry.block, exit.block)))).then_some(row)
-                }).collect();
                 let entries: Vec<_> = entries.into_iter().collect();
                 // The switch can enter through StorageDead statements for
                 // the test. The first substantive instruction bounds the
@@ -7795,6 +7790,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     cx.row_of(Location { block: entry.block, statement_index })
                 }).min();
                 boundaries.entry = Some(state_at(&entries, false, false, None, None, None));
+            } else {
+                // A bypass can enter a block shared with the body that
+                // executed the other arm. The block's entry cell would
+                // combine them. Read the selected switch edge itself.
+                let mut edges = switches.iter().filter(|switch| {
+                    switch.branch == Some(branch) && switch.arm == Some(arm)
+                        && entries.contains(&switch.edge.successor.start_location())
+                }).map(|switch| switch.edge);
+                if let Some(edge) = edges.next().filter(|_| edges.next().is_none()) {
+                    let to = edge.successor.start_location();
+                    let point = SegmentPoint::Edge { from: edge.switch, to };
+                    boundaries.entry = Some(state_at(&[edge.switch], true, false, None, None, Some(point)));
+                }
             }
         }
     }
@@ -8137,8 +8145,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let locs: Vec<_> = locs.iter().copied().collect();
             row.before = Some(state_at(&locs, false, false, None, None, None));
             row.before_arm_paths = arm_paths(&locs);
-            row.single_incoming_row = incoming_rows.get(&line)
-                .and_then(|rows| rows.first().copied().filter(|_| rows.len() == 1));
         }
         if let Some(edges) = forward_edges.remove(&line) {
             // A shared row can leave by several edges. A connector into
@@ -8595,16 +8601,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
         for (arm, entries) in by_arm {
-            let bounds = arm_boundaries.entry(id).or_default();
-            let bounds = if checked_only { Some(bounds.entry(arm).or_default()) }
-                else { bounds.get_mut(&arm).filter(|bounds| bounds.entry.is_some()) };
-            if let Some(bounds) = bounds {
-                let point = SegmentPoint::Edge { from: entries[0], to: at };
-                bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
-                bounds.join_runs = entries.iter().copied().all(edge_executes);
-                bounds.join_references_only = drop_holders_at_reassign.is_empty()
-                    && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
-            }
+            let bounds = arm_boundaries.entry(id).or_default().entry(arm).or_default();
+            let point = SegmentPoint::Edge { from: entries[0], to: at };
+            bounds.join = Some(state_at(&entries, true, false, None, None, Some(point)));
+            bounds.join_runs = entries.iter().copied().all(edge_executes);
+            bounds.join_references_only = drop_holders_at_reassign.is_empty()
+                && !fieldless_arms.contains(&super::SourceArm { branch: id, index: arm });
         }
         let unshared = preds.len() == block_pred_count;
         let mut state = if unshared {
@@ -8748,7 +8750,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let moved = !moves.is_empty();
             let wrote = !writes.is_empty();
             let writes_on_all_paths = effect_on_every_path(&writes);
-            let staged_result = staged.iter().any(|&dest| place_under(*place, dest));
+            let result_store = staged.iter().find_map(|&(dest, at)| place_under(*place, dest).then_some(at));
+            let staged_result = result_store.is_some();
             let writes_away = !wrote && state.state.get(name) == Some(&"maybe") && cx.rows.row.keys().any(|&l|
                 inside(l) && runs.contains(&l.block) && !body[l.block].is_cleanup && !region.contains_key(&l)
                     && move_data.init_loc_map[l].iter().any(|i| affects(move_data.inits[*i].path)));
@@ -8792,7 +8795,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     .and_then(|at| cx.rows.row.get(at).copied());
                 let test_writes = writes.iter().copied().filter(|&at| in_test(at)).collect::<BTreeSet<_>>();
                 changes.insert(name.clone(), JoinChange {
-                    moved, wrote, writes_on_all_paths, entry_maybe, replaces_moved, staged_result,
+                    moved, wrote, writes_on_all_paths, entry_maybe, replaces_moved, staged_result, result_store,
                     moves_on_all_paths: effect_on_every_path(&moves),
                     test_moved: !test_moves.is_empty(), test_move_row,
                     test_wrote: !test_writes.is_empty(),
@@ -8935,6 +8938,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }).collect::<BTreeSet<_>>();
     row_plan_points.extend(trunk_storage_entries.values().flatten().map(|&(_, at)| SegmentPoint::After(at)));
     row_plan_points.extend(scope_ends.inputs());
+    let exit_sites: BTreeSet<_> = cx.rows.exit_site.values().copied()
+        .chain(cx.rows.shared_exits.values().flatten().map(|&(_, at)| at))
+        .collect();
+    let row_plan_exits: Vec<_> = exit_sites.into_iter().filter_map(|at| {
+        if !executes_at(at.block) { return None; }
+        let row = *cx.rows.row.get(&at)?;
+        let path = arm_paths(&[at]).pop()?;
+        (!path.is_empty()).then_some((row, path, SegmentPoint::Before(at)))
+    }).collect();
+    row_plan_points.extend(row_plan_exits.iter().map(|(_, _, point)| *point));
+    row_plan_points.extend(joins.values().flat_map(|join| join.changes.values())
+        .filter_map(|change| change.result_store)
+        .map(SegmentPoint::After));
     let mut row_plan_effects = Vec::new();
     let mut record_effect = |at: Location, to: Option<Location>, point, kind| {
         if !executes_at(at.block) || cx.rows.exit_only.contains(&at) {
@@ -9015,6 +9031,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut segment_points = BTreeMap::new();
     points.extend(window_only_points.iter().copied());
     let mut boundary_points = BTreeMap::new();
+    let mut row_plan_paths = BTreeMap::new();
     for point in points.iter().copied().chain(row_plan_points.difference(&points).copied()) {
         let call_result = |at: Location| {
             (at == body.terminator_loc(at.block)).then(|| body[at.block].terminator())
@@ -9033,6 +9050,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let boundary = if after { point } else { SegmentPoint::Before(at) };
         let cells = if points.contains(&point) { &mut segment_points } else { &mut boundary_points };
         cells.insert(point, state_at(&[at], after, false, None, None, Some(boundary)));
+        // The selected edge's target is part of the proof: a release on
+        // a switch successor cannot supply a cell on its sibling.
+        let path_at = match point {
+            SegmentPoint::Edge { to, .. } => to,
+            _ => at,
+        };
+        row_plan_paths.insert(point, arm_paths(&[path_at]).pop().unwrap());
     }
     // NLL may have already released the old value at a later reassignment.
     // Find the stores that actually reach the write, stopping on each path
@@ -9303,6 +9327,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         segment_points,
         synthetic_cleanup,
         row_plan_points: boundary_points,
+        row_plan_paths,
+        row_plan_exits,
         row_plan_effects,
         window_only_points,
         moved_call_field_ends,

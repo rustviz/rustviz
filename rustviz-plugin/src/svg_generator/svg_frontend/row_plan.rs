@@ -4,8 +4,8 @@
 use super::timeline_panel::{event_dot_y, fork_anchor, get_y_axis_pos, join_anchor};
 use crate::facts::SourceArm;
 use crate::facts::schema::{RowPlanEffectKind, SegmentPoint, SyntheticCell, TempValue};
-use crate::facts::table::{Cell, Init};
-use crate::svg_generator::data::{Event, ResourceTy, Timeline, VisualizationData};
+use crate::facts::table::{Cell, Init, same_arm_path};
+use crate::svg_generator::data::{BranchData, Event, ResourceAccessPoint, ResourceTy, Timeline, VisualizationData};
 use rustc_middle::mir::Location;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -151,6 +151,31 @@ pub(crate) struct RowPlan {
     pub stops: Vec<Boundary>,
     pub declarations: Vec<Boundary>,
     missing: Vec<MissingBoundary>,
+    pub arms: BTreeMap<(usize, usize), RowPlan>,
+    pub arm_end: Option<Boundary>,
+}
+
+/// These cells describe the selected successor and its own normal join
+/// edges. The join's common continuation (including any later store of
+/// the branch result) is a separate boundary on the parent leg.
+pub(crate) fn arm_cell(
+    vd: &VisualizationData, rap: &ResourceAccessPoint, arm: &BranchData, joining: bool,
+) -> Option<DrawCell> {
+    if arm.imaginary.is_some() || joining && arm.diverges {
+        return None;
+    }
+    let table = &vd.state_table;
+    let function = *vd.fn_source_lines.get(rap.hash())?;
+    let source = arm.source?;
+    if let Some(place) = vd.row_layout.synthetic_places.get(rap.hash()) {
+        return table.synthetic_arm_boundary(function, place, source, joining)
+            .cloned().map(DrawCell::Synthetic);
+    }
+    let cell = table.arm_boundary_cell(function, rap.name(), source, joining).cloned()
+        .or_else(|| (joining && arm.e_data.is_empty())
+            .then(|| table.implicit_arm_cell(function, rap.name(), source)).flatten())?;
+    (cell.local.is_some() && rap.scope_local().is_none_or(|local| cell.local == Some(local)))
+        .then(|| DrawCell::Named(Box::new(cell)))
 }
 
 struct MissingBoundary {
@@ -161,6 +186,13 @@ struct MissingBoundary {
 }
 
 impl RowPlan {
+    fn empty(arm_end: Option<Boundary>) -> Self {
+        Self {
+            intervals: Vec::new(), cells: Vec::new(), stops: Vec::new(),
+            declarations: Vec::new(), missing: Vec::new(), arms: BTreeMap::new(), arm_end,
+        }
+    }
+
     pub(crate) fn cell(&self, id: CellId) -> &DrawCell {
         &self.cells[id.0]
     }
@@ -169,22 +201,22 @@ impl RowPlan {
         format!("{hash}:{}", id.0)
     }
 
-    pub(crate) fn missing_mark(&self, hash: u64, name: &str, boundary: Boundary, out: &mut String) {
+    pub(crate) fn missing_mark(&self, hash: u64, name: &str, leg: &str, boundary: Boundary, out: &mut String) {
         let column = super::rv_attrs::escape(name);
         let row = boundary.row;
         let y = boundary_y(boundary);
         let _ = writeln!(
             out,
-            "<metadata data-rv-missing-boundary=\"DisplayMark\" data-hash=\"{hash}\" data-rv-column=\"{column}\" data-rv-leg=\"\" data-rv-between=\"{row}:{y}..{row}:{y}\" data-rv-reason=\"no mark or incident stroke at the endpoint\"/>"
+            "<metadata data-rv-missing-boundary=\"DisplayMark\" data-hash=\"{hash}\" data-rv-column=\"{column}\" data-rv-leg=\"{leg}\" data-rv-between=\"{row}:{y}..{row}:{y}\" data-rv-reason=\"no mark or incident stroke at the endpoint\"/>"
         );
     }
 
-    pub(crate) fn diagnostics(&self, hash: u64, x: i64, name: &str, out: &mut String) {
+    pub(crate) fn diagnostics(&self, hash: u64, x: i64, name: &str, leg: &str, out: &mut String) {
         for &boundary in &self.stops {
             let kind = boundary.kind;
             let _ = writeln!(
                 out,
-                "<metadata data-rv-stop=\"{kind:?}\" data-hash=\"{hash}\" data-rv-x=\"{x}\" data-rv-y=\"{}\"/>",
+                "<metadata data-rv-stop=\"{kind:?}\" data-hash=\"{hash}\" data-rv-leg=\"{leg}\" data-rv-x=\"{x}\" data-rv-y=\"{}\"/>",
                 boundary_y(boundary)
             );
         }
@@ -234,10 +266,8 @@ fn before(point: SegmentPoint) -> SegmentPoint {
     }
 }
 
-pub(crate) fn plan(vd: &VisualizationData, column: &Timeline, leg: &Leg) -> RowPlan {
-    let mut result = plan_leg(vd, column, &column.history, leg, Vec::new());
-    result.audit_arms(vd, column, &column.history, leg);
-    result
+pub(crate) fn plan(vd: &VisualizationData, column: &Timeline) -> RowPlan {
+    plan_leg(vd, column, &column.history, &[], Vec::new(), None)
 }
 
 fn plan_leg(
@@ -246,14 +276,9 @@ fn plan_leg(
     history: &[(usize, Event)],
     leg: &Leg,
     mut endpoints: Vec<Endpoint>,
+    arm_end: Option<Boundary>,
 ) -> RowPlan {
-    let mut result = RowPlan {
-        intervals: Vec::new(),
-        cells: Vec::new(),
-        stops: Vec::new(),
-        declarations: Vec::new(),
-        missing: Vec::new(),
-    };
+    let mut result = RowPlan::empty(arm_end);
     let rap = &column.resource_access_point;
     let hash = rap.hash();
     let function = vd.fn_source_lines.get(hash).copied();
@@ -265,8 +290,13 @@ fn plan_leg(
         (cell.local.is_some() && (local.is_none() || cell.local == local))
             .then(|| DrawCell::Named(Box::new(cell.clone())))
     };
+    let on_leg = |point| {
+        leg.is_empty() || function.and_then(|function| table.row_plan_path(function, point))
+            .is_some_and(|path| same_arm_path(path, leg))
+    };
     let at = |point| {
         let function = function?;
+        if !on_leg(point) { return None; }
         match table.row_plan_point(function, rap.name(), synthetic, point)? {
             Ok(cell) => named(cell),
             Err(cell) => Some(DrawCell::Synthetic(cell.clone())),
@@ -296,7 +326,10 @@ fn plan_leg(
                 }
                 named(table.branch_entry_cell(function, rap.name(), source.branch)?)
             });
-            let joined = if let Some(place) = synthetic {
+            let store = join.as_ref().and_then(|join| join.change.result_store).map(SegmentPoint::After);
+            let joined = if let Some(store) = store {
+                at(store)
+            } else if let Some(place) = synthetic {
                 function
                     .zip(source)
                     .and_then(|(function, source)| {
@@ -309,12 +342,13 @@ fn plan_leg(
             };
             let (fork_row, rise) = fork_anchor(history, index);
             let fork = Boundary::at(Fork, fork_row, -rise);
-            let join = join_anchor(vd, hash, history, *split_point, *merge_point);
+            let join = join_anchor(vd, hash, history, *split_point, *merge_point).at_point(store);
             fork_ranges.push((boundary_y(fork), boundary_y(join)));
             let mut endpoint = Endpoint::new(fork, entry, None);
             endpoint.disconnects = true;
             endpoints.push(endpoint);
             endpoints.push(Endpoint::new(join, None, joined));
+            result.plan_arms(vd, column, event, leg, fork, join);
             continue;
         }
         let id = match event {
@@ -328,7 +362,10 @@ fn plan_leg(
             _ => event.boundary_place().and_then(|p| p.scope_local()),
         };
         let shown_local = synthetic.map(|p| p.local).or(marked_local).or(local);
-        let point = vd.mark_point(event);
+        // A mark can lack an exact point or refer to an ambiguous set of
+        // occurrences. It still bounds the drawing. Its unproved sides
+        // leave a gap instead of allowing a stroke through the mark.
+        let point = vd.mark_point(event).filter(|&point| on_leg(point));
         let (kind, input, output) = match event {
             Event::InitRefParam { .. }
             | Event::Acquire {
@@ -342,11 +379,11 @@ fn plan_leg(
             Event::Move { .. } if event.is_box_payload_move() && point.is_none() => continue,
             Event::Move { .. } => (Move, point.map(before), point),
             Event::StaticLend { .. } | Event::MutableLend { .. } => {
-                let point = point.or_else(|| layout.plan_loan_starts.get(&id).copied());
+                let point = point.or_else(|| layout.plan_loan_starts.get(&id).copied().filter(|&p| on_leg(p)));
                 (LoanStart, point.map(before), point)
             }
             Event::StaticReacquire { .. } | Event::MutableReacquire { .. } => {
-                let point = layout.plan_loan_ends.get(&id).copied().or(point);
+                let point = layout.plan_loan_ends.get(&id).copied().filter(|&p| on_leg(p)).or(point);
                 (LoanEnd, point.map(before), point)
             }
             Event::StaticDie { .. } | Event::MutableDie { .. } | Event::RefDie { .. } => {
@@ -440,7 +477,7 @@ fn plan_leg(
             event_dot_y(history, index) - get_y_axis_pos(*row),
         )
         .at_point(output.or(input));
-        let at_mark = |point| match table.row_plan_point(function?, rap.name(), synthetic, point)? {
+        let at_mark = |point| match on_leg(point).then(|| table.row_plan_point(function?, rap.name(), synthetic, point)).flatten()? {
             Ok(cell) if cell.local.is_some() && shown_local.is_none_or(|local| cell.local == Some(local)) =>
                 Some(DrawCell::Named(Box::new(cell.clone()))),
             Err(cell) if marked_local.is_none() || marked_local == shown_local =>
@@ -529,9 +566,26 @@ fn plan_leg(
     let display_rows: BTreeMap<_, _> = vd.row_lines.iter().enumerate()
         .filter_map(|(row, source)| Some(((*source)?, row)))
         .collect();
+    if !leg.is_empty() && arm_end.is_none() {
+        if let Some((source, point)) = function.and_then(|function| table.arm_terminal(function, leg)) {
+            if let Some(&row) = display_rows.get(&source) {
+                let terminal = Boundary::at(BoundaryKind::Return, row, 0).at_point(Some(point));
+                let y = boundary_y(terminal);
+                // If an effect is drawn here (including a scope end or
+                // the move of the result), its mark is the endpoint.
+                if endpoints.iter().all(|anchor| boundary_y(anchor.boundary) < y) {
+                    if let Some(cell) = at(point).filter(|cell| cell.init().has_value()) {
+                        endpoints.push(Endpoint::new(terminal, Some(cell), None));
+                        result.arm_end = Some(terminal);
+                        result.stops.push(terminal);
+                    }
+                }
+            }
+        }
+    }
     if let Some(function) = function {
         let mut effects = BTreeMap::<_, Option<Endpoint>>::new();
-        for effect in table.row_plan_effects(function).iter().filter(|effect| effect.leg == leg) {
+        for effect in table.row_plan_effects(function).iter().filter(|effect| same_arm_path(&effect.leg, leg)) {
             let Some(&row) = display_rows.get(&effect.row) else { continue };
             let kind = match effect.kind {
                 RowPlanEffectKind::LoanStart(_) => BoundaryKind::LoanStart,
@@ -568,8 +622,12 @@ fn plan_leg(
             if let RowPlanEffectKind::LoanEnd(loan) = effect.kind {
                 // This effect has no selected mark within the row. The
                 // strokes on either side describe the row's entry and exit.
-                if let Some((entry, exit)) = table.trunk_row_cells(function, effect.row, rap.name())
-                    .filter(|_| leg.is_empty() && synthetic.is_none())
+                let cells = if leg.is_empty() {
+                    table.trunk_row_cells(function, effect.row, rap.name())
+                } else {
+                    table.arm_row_cells(function, effect.row, rap.name(), leg)
+                };
+                if let Some((entry, exit)) = cells.filter(|_| synthetic.is_none())
                     .and_then(|(entry, exit)| named(entry).zip(named(exit)))
                 {
                     if entry.bears_restriction(loan) && !exit.bears_restriction(loan)
@@ -607,8 +665,8 @@ fn plan_leg(
         }
     }
 
-    if let Some(function) = function.filter(|_| leg.is_empty()) {
-        if let Some(local) = local.filter(|_| !rap.is_member()) {
+    if let Some(function) = function {
+        if let Some(local) = local.filter(|_| leg.is_empty() && !rap.is_member()) {
             for &(source, at_point) in table.trunk_storage_entries(function, local) {
                 let Some(&row) = display_rows.get(&source) else {
                     continue;
@@ -650,7 +708,12 @@ fn plan_leg(
                 _ => {}
             }
         };
-        for (from, to, fact) in table.trunk_continuations(function, rap.name(), synthetic) {
+        let continuations = if leg.is_empty() {
+            table.trunk_continuations(function, rap.name(), synthetic).collect()
+        } else {
+            table.arm_continuations(function, rap.name(), synthetic, leg)
+        };
+        for (from, to, fact) in continuations {
             let cell = match fact {
                 Ok(cell) => {
                     let Some(cell) = named(cell) else { continue };
@@ -685,7 +748,12 @@ fn plan_leg(
                 if synthetic.is_some() || vd.row_lines.get(row + 1) == Some(&None) {
                     return None;
                 }
-                let (entry, exit) = table.trunk_row_cells(function, vd.row_lines[row]?, rap.name())?;
+                let source = vd.row_lines[row]?;
+                let (entry, exit) = if leg.is_empty() {
+                    table.trunk_row_cells(function, source, rap.name())
+                } else {
+                    table.arm_row_cells(function, source, rap.name(), leg)
+                }?;
                 named(entry).zip(named(exit)).filter(|(entry, exit)| entry.same_interval(exit))
             };
             if let Some((entry, exit)) = passage() {
@@ -723,7 +791,7 @@ fn plan_leg(
         .filter_map(|(index, endpoint)| (!redundant.contains(&index)).then_some(endpoint))
         .collect();
     result.sweep(endpoints, leg, &fork_ranges);
-    if let Some(function) = function.filter(|_| leg.is_empty()) {
+    if let Some(function) = function {
         let mut conflicts = Vec::new();
         result.intervals.retain(|interval| {
             let cell = &result.cells[interval.cell.0];
@@ -740,7 +808,12 @@ fn plan_leg(
                 let Some(source) = vd.row_lines.get(row).copied().flatten() else {
                     return false;
                 };
-                let Some(exit) = table.row_exit(function, rap.name(), synthetic, source) else {
+                let exit = if leg.is_empty() {
+                    table.row_exit(function, rap.name(), synthetic, source)
+                } else {
+                    table.arm_row_exit(function, source, rap.name(), leg, synthetic)
+                };
+                let Some(exit) = exit else {
                     return false;
                 };
                 let other = match exit {
@@ -822,7 +895,7 @@ impl RowPlan {
         } else {
             to.kind
         };
-        let leg = self.leg_label(leg);
+        let leg = leg_label(leg);
         self.missing.push(MissingBoundary {
             leg,
             between: (from, to),
@@ -831,104 +904,58 @@ impl RowPlan {
         });
     }
 
-    fn leg_label(&self, leg: &Leg) -> String {
-        leg.iter()
-            .map(|arm| format!("{}:{}", arm.branch.local_id.as_u32(), arm.index))
-            .collect::<Vec<_>>()
-            .join("/")
-    }
-
-    fn audit_arms(
-        &mut self,
-        vd: &VisualizationData,
-        column: &Timeline,
-        history: &[(usize, Event)],
-        leg: &Leg,
+    fn plan_arms(
+        &mut self, vd: &VisualizationData, column: &Timeline, event: &Event,
+        leg: &Leg, fork: Boundary, join: Boundary,
     ) {
         use crate::svg_generator::data::BranchType;
-        let rap = &column.resource_access_point;
-        let function = vd.fn_source_lines.get(rap.hash()).copied();
-        let table = &vd.state_table;
-        let synthetic = vd.row_layout.synthetic_places.get(rap.hash());
-        for (index, (_, event)) in history.iter().enumerate() {
-            let Event::Branch {
-                branch_history,
-                split_point,
-                merge_point,
-                ty,
-                ..
-            } = event
-            else {
+        let Event::Branch { branch_history, ty, id, .. } = event else { unreachable!() };
+        let (entry_kind, exit_kind) = if matches!(ty, BranchType::Loop(..)) {
+            (BoundaryKind::LoopEntry, BoundaryKind::LoopExit)
+        } else {
+            (BoundaryKind::ArmEntry, BoundaryKind::ArmExit)
+        };
+        let entry = Boundary { kind: entry_kind, ..fork };
+        let exit = Boundary { kind: exit_kind, ..join };
+        for (index, arm) in branch_history.iter().enumerate() {
+            if arm.imaginary.is_some() { continue; }
+            let Some(source) = arm.source else {
+                if !arm.e_data.is_empty() {
+                    self.missing.push(MissingBoundary {
+                        leg: format!("{}/unmapped-{id}-{index}", leg_label(leg)),
+                        between: (entry, exit),
+                        kind_guess: entry_kind,
+                        reason: "the drawn arm has no selected MIR successor",
+                    });
+                }
+                // Nested arms can still have their own compiler identity.
+                let mut nested = Self::empty(None);
+                for (index, (_, event)) in arm.e_data.iter().enumerate() {
+                    let Event::Branch { split_point, merge_point, .. } = event else { continue };
+                    let (row, rise) = fork_anchor(&arm.e_data, index);
+                    let fork = Boundary::at(BoundaryKind::Fork, row, -rise);
+                    let join = join_anchor(vd, column.resource_access_point.hash(), &arm.e_data, *split_point, *merge_point);
+                    nested.plan_arms(vd, column, event, leg, fork, join);
+                }
+                self.arms.insert((*id, index), nested);
                 continue;
             };
-            let (row, rise) = fork_anchor(history, index);
-            let loop_leg = matches!(ty, BranchType::Loop(..));
-            let entry_kind = if loop_leg {
-                BoundaryKind::LoopEntry
-            } else {
-                BoundaryKind::ArmEntry
-            };
-            let exit_kind = if loop_leg {
-                BoundaryKind::LoopExit
-            } else {
-                BoundaryKind::ArmExit
-            };
-            for (arm_index, arm) in branch_history.iter().enumerate() {
-                let Some(source) = arm.source else {
-                    if !arm.e_data.is_empty() {
-                        let path = self.leg_label(leg);
-                        self.missing.push(MissingBoundary {
-                            leg: format!("{path}/unmapped-{}-{arm_index}", event.get_id()),
-                            between: (
-                                Boundary::at(entry_kind, row, -rise),
-                                Boundary::at(exit_kind, *merge_point, 0),
-                            ),
-                            kind_guess: entry_kind,
-                            reason: "the drawn arm has no selected MIR successor",
-                        });
-                    }
-                    continue;
-                };
-                let read = |joining| {
-                    let function = function?;
-                    if let Some(place) = synthetic {
-                        return table
-                            .synthetic_arm_boundary(function, place, source, joining)
-                            .cloned()
-                            .map(DrawCell::Synthetic);
-                    }
-                    table
-                        .arm_boundary_cell(function, rap.name(), source, joining)
-                        .filter(|cell| {
-                            cell.local.is_some()
-                                && rap
-                                    .scope_local()
-                                    .is_none_or(|local| cell.local == Some(local))
-                        })
-                        .map(|cell| DrawCell::Named(Box::new(cell.clone())))
-                };
-                let mut path = leg.to_vec();
-                path.push(source);
-                let mut endpoints = vec![Endpoint::new(
-                    Boundary::at(entry_kind, row, -rise),
-                    None,
-                    read(false),
-                )];
-                if !arm.diverges {
-                    let join = join_anchor(vd, rap.hash(), history, *split_point, *merge_point);
-                    endpoints.push(Endpoint::new(
-                        Boundary {
-                            kind: exit_kind,
-                            ..join
-                        },
-                        read(true),
-                        None,
-                    ));
-                }
-                let audit = plan_leg(vd, column, &arm.e_data, &path, endpoints);
-                self.missing.extend(audit.missing);
-                self.audit_arms(vd, column, &arm.e_data, &path);
+            let mut path = leg.to_vec();
+            path.push(source);
+            let mut endpoints = vec![Endpoint::new(entry, None, arm_cell(vd, &column.resource_access_point, arm, false))];
+            let arm_end = (!arm.diverges).then_some(exit);
+            if let Some(exit) = arm_end {
+                endpoints.push(Endpoint::new(exit, arm_cell(vd, &column.resource_access_point, arm, true), None));
             }
+            let planned = plan_leg(vd, column, &arm.e_data, &path, endpoints, arm_end);
+            self.arms.insert((*id, index), planned);
         }
     }
+}
+
+pub(crate) fn leg_label(leg: &Leg) -> String {
+    leg.iter()
+        .map(|arm| format!("{}:{}", arm.branch.local_id.as_u32(), arm.index))
+        .collect::<Vec<_>>()
+        .join("/")
 }

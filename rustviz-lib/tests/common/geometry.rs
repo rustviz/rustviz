@@ -55,6 +55,8 @@ struct Seg {
     main: bool,
     arm_rows: Option<String>,
     cell: String,
+    leg: String,
+    imaginary: bool,
     state: String,
     a: (f64, f64),
     b: (f64, f64),
@@ -254,8 +256,8 @@ pub struct Geo {
     /// Stop bars, by column: (hash, centre).
     stops: Vec<(String, (f64, f64))>,
     headers: Vec<String>,
-    cells: BTreeMap<String, (String, String, String)>,
-    trunk_stops: Vec<(String, Pt, String)>,
+    cells: BTreeMap<String, (String, String, String, String)>,
+    plan_stops: Vec<(String, String, Pt, String)>,
     gaps: Vec<BoundaryGap>,
     /// The `<svg>`'s width and height.
     size: (f64, f64),
@@ -342,10 +344,12 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
     for n in doc.descendants().filter(|n| n.has_tag_name("metadata")) {
         let attr = |key| n.attribute(key).unwrap_or("").to_owned();
         if let Some(id) = n.attribute("data-rv-cell-id") {
-            g.cells.insert(id.to_owned(), (attr("data-hash"), attr("data-rv-cell-state"), attr("data-rv-cell-init")));
+            g.cells.insert(id.to_owned(), (attr("data-hash"), attr("data-rv-leg"),
+                attr("data-rv-cell-state"), attr("data-rv-cell-init")));
         }
         if let Some(stop) = n.attribute("data-rv-stop") {
-            g.trunk_stops.push((attr("data-hash"), (num(n, "data-rv-x"), num(n, "data-rv-y")), stop.to_owned()));
+            g.plan_stops.push((attr("data-hash"), attr("data-rv-leg"),
+                (num(n, "data-rv-x"), num(n, "data-rv-y")), stop.to_owned()));
         }
         if let Some(kind) = n.attribute("data-rv-missing-boundary") {
             let between = attr("data-rv-between");
@@ -392,6 +396,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 };
                 g.segs.push(Seg {
                     id, var: a("data-rv-var"), hash, main: true, arm_rows: None, cell: a("data-rv-cell"),
+                    leg: String::new(), imaginary: false,
                     state: a("data-rv-state"), a: p, b: q,
                 });
             }
@@ -399,7 +404,9 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 let Some(part @ ("line" | "side1" | "side2")) = n.attribute("data-rv-part") else { continue };
                 let order = arms.len();
                 let e = arms.entry(base.clone()).or_insert_with(|| (order, Seg {
-                    id: base, var: a("data-rv-var"), hash, main: false, cell: String::new(),
+                    id: base, var: a("data-rv-var"), hash, main: false, cell: a("data-rv-cell"),
+                    leg: a("data-rv-leg"),
+                    imaginary: n.parent().is_some_and(|g| g.attribute("data-rv-cause") == Some("imaginary")),
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
@@ -571,11 +578,19 @@ impl Geo {
     }
 
     pub fn check_trunk(&self, column: Option<&str>) -> TrunkChecks {
+        self.check_row_plan(column, true)
+    }
+
+    pub fn check_arms(&self, column: Option<&str>) -> TrunkChecks {
+        self.check_row_plan(column, false)
+    }
+
+    fn check_row_plan(&self, column: Option<&str>, trunk: bool) -> TrunkChecks {
         let mut result = TrunkChecks::default();
-        for s in self.segs.iter().filter(|s| s.main && column.is_none_or(|var| s.var == var)) {
+        for s in self.segs.iter().filter(|s| s.main == trunk && !s.imaginary && column.is_none_or(|var| s.var == var)) {
             result.strokes += 1;
-            if self.cells.get(&s.cell).is_some_and(|(hash, state, init)| {
-                *hash == s.hash && *state == s.state && match init.as_str() {
+            if self.cells.get(&s.cell).is_some_and(|(hash, leg, state, init)| {
+                *hash == s.hash && *leg == s.leg && *state == s.state && match init.as_str() {
                     "Unassigned" | "Maybe" => s.state == "full_privilege_uninit",
                     "Own" | "Partly" => !s.state.ends_with("_uninit") && s.state != "resource_moved",
                     "Moved" => s.state == "resource_moved",
@@ -593,14 +608,14 @@ impl Geo {
                     || self.segs.iter().any(|other| !std::ptr::eq(s, other) && same_column(&other.hash)
                         && (near(end, other.a) || near(end, other.b)));
                 if !meets {
-                    let recorded = self.gaps.iter().any(|gap| gap.leg.is_empty() && same_column(&gap.hash)
+                    let recorded = self.gaps.iter().any(|gap| gap.leg == s.leg && same_column(&gap.hash)
                         && ((gap.ends.0 - end.1).abs() <= TOL || (gap.ends.1 - end.1).abs() <= TOL));
                     result.connectivity.push((format!("{} at ({:.1}, {:.1})", s.id, end.0, end.1), recorded));
                 }
             }
             if !s.state.ends_with("_uninit") && s.state != "resource_moved" {
-                for (hash, p, kind) in &self.trunk_stops {
-                    if same_column(hash) && (s.a.0 - p.0).abs() <= TOL
+                for (hash, leg, p, kind) in &self.plan_stops {
+                    if same_column(hash) && *leg == s.leg && (!trunk || (s.a.0 - p.0).abs() <= TOL)
                         && s.a.1.min(s.b.1) + TOL < p.1 && p.1 < s.a.1.max(s.b.1) - TOL
                     {
                         result.past_stop.push(format!("{} crosses {kind} at {:.1}", s.id, p.1));

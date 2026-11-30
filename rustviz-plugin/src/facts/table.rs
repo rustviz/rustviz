@@ -187,8 +187,8 @@ struct RowCells {
     continues_to: Option<usize>,
     arm_paths: Vec<Vec<SourceArm>>,
     before_arm_paths: Vec<Vec<SourceArm>>,
-    single_incoming_row: Option<usize>,
     arm_continuations: BTreeMap<usize, Vec<(Vec<SourceArm>, Cells)>>,
+    synthetic_arm_continuations: BTreeMap<usize, Vec<(Vec<SourceArm>, SyntheticCells)>>,
     trunk_continuations: BTreeMap<usize, (Cells, SyntheticCells)>,
     cells: Cells,
     before: Option<Cells>,
@@ -202,13 +202,16 @@ struct RowCells {
     why: BTreeMap<String, Vec<(Option<usize>, Why)>>,
     arms: Vec<(ArmInfo, Cells)>,
     synthetic: SyntheticCells,
-    synthetic_arms: Vec<SyntheticCells>,
 }
 
 /// Only expose a property of a drawn arm when all its MIR exits agree.
 fn agreed<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
     let first = values.next()?;
     values.all(|value| value == first).then_some(first)
+}
+
+pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
+    a.len() == b.len() && a.iter().all(|arm| b.contains(arm))
 }
 
 impl RowCells {
@@ -246,9 +249,10 @@ struct BodyTable {
     synthetic_points: BTreeMap<SegmentPoint, SyntheticCells>,
     row_plan_points: BTreeMap<SegmentPoint, (Cells, SyntheticCells)>,
     row_plan_effects: Vec<RowPlanEffect>,
+    row_plan_paths: BTreeMap<SegmentPoint, Vec<SourceArm>>,
+    row_plan_exits: Vec<(usize, Vec<SourceArm>, SegmentPoint)>,
     synthetic_cleanup: BTreeMap<(Location, TransientPlace), BTreeMap<SegmentPoint, SyntheticCleanupLeg>>,
     synthetic_joins: FxIndexMap<rustc_hir::HirId, SyntheticJoin>,
-    call_returns: BTreeSet<rustc_middle::mir::Location>,
     branch_entries: FxIndexMap<rustc_hir::HirId, Cells>,
     synthetic_branch_entries: FxIndexMap<rustc_hir::HirId, SyntheticCells>,
     arm_boundaries: FxIndexMap<rustc_hir::HirId, BTreeMap<usize, ArmBoundaryCells>>,
@@ -275,7 +279,6 @@ struct BodyTable {
 #[derive(Debug)]
 struct ArmBoundaryCells {
     entry_row: Option<usize>,
-    own_rows: BTreeSet<usize>,
     entry: Option<Cells>,
     join: Option<Cells>,
     join_runs: bool,
@@ -468,80 +471,6 @@ impl StateTable {
         None
     }
 
-    /// The state carried along the interior of an arm. A row shared by
-    /// alternatives needs an identified arm or a common outgoing state.
-    /// Empty rows only carry a value along a proved continuation.
-    pub(crate) fn arm_segment_cell(&self, function: FunctionStart, column: &str, row: usize,
-        floor: usize, following: Option<usize>, path: &[SourceArm],
-    ) -> Option<Cell> {
-        let arm = *path.last()?;
-        let body = self.bodies.get(&function.body)?;
-        let on_path = |paths: &[Vec<SourceArm>]| {
-            !paths.is_empty() && paths.iter().all(|exit| {
-                exit.contains(&arm) && exit.iter().all(|actual| {
-                    path.iter().all(|expected| expected.branch != actual.branch || expected == actual)
-                })
-            })
-        };
-        let row_cell = self.loan_cell(function, column, row, floor);
-        if let Some(r) = body.rows.get(&row).filter(|r| !r.arms.is_empty()) {
-            if let Some(cell) = self.source_arm_cell(function, column, row, arm) {
-                return Some(cell);
-            }
-            if r.continues_to != following || following.is_none() {
-                if let Some(cell) = agreed((0..r.arms.len()).map(|i| self.cell_in_arm(function, column, row, i)))
-                    .flatten().filter(|_| on_path(&r.arm_paths))
-                {
-                    return Some(cell);
-                }
-            }
-        }
-        if let Some(cell) = row_cell.filter(|cell| {
-            body.rows.get(&cell.from_row).is_some_and(|r| {
-                if r.arms.is_empty() {
-                    on_path(&r.arm_paths) || !r.jumps
-                        && self.arm_owns_row(function, arm, cell.from_row) == Some(true)
-                } else {
-                    on_path(&r.arm_paths) && r.continues_to == following && following.is_some()
-                }
-            })
-        }) {
-            return Some(cell);
-        }
-        // A guard's row can take several paths. The next row's entry
-        // can isolate those paths if they flow here from this boundary
-        // and are all in the requested arm.
-        let following = following?;
-        if floor <= row && following > row {
-            for (&from_row, boundary) in body.rows.range(floor..=row).rev() {
-                let mut continuations = boundary.arm_continuations.range(following..)
-                    .flat_map(|(_, exits)| exits)
-                    .filter(|(candidate, _)| path.iter().all(|arm| candidate.contains(arm)))
-                    .map(|(_, cells)| cells.get(column)).peekable();
-                if continuations.peek().is_some() {
-                    // An initialized place can carry a stroke across
-                    // the edge. An unassigned slot alone doesn't mark
-                    // where its declaration begins on the drawing.
-                    if let Some(cell) = agreed(continuations).flatten().filter(|cell|
-                        cell.local.is_some() && matches!(cell.init, Init::Own | Init::Partly))
-                    {
-                        return Some(Cell { from_row, ..cell.clone() });
-                    }
-                    break;
-                }
-                // Don't cross a row whose effects belong to this arm.
-                if on_path(&boundary.arm_paths) { break; }
-            }
-        }
-        let next = body.rows.get(&following)?;
-        if next.single_incoming_row == Some(row) && on_path(&next.before_arm_paths) {
-            let mut cell = next.before.as_ref()?.get(column)?.clone();
-            cell.from_row = row;
-            return Some(cell);
-        }
-        None
-    }
-
     pub fn source_arm_cell(&self, function: FunctionStart, column: &str, row: usize, arm: SourceArm) -> Option<Cell> {
         let rc = self.bodies.get(&function.body)?.rows.get(&row)?;
         agreed(rc.indices(arm).map(|i| self.cell_in_arm(function, column, row, i)))?
@@ -653,26 +582,73 @@ impl StateTable {
         self.bodies.get(&function.body).map_or(&[], |body| &body.row_plan_effects)
     }
 
+    pub(crate) fn row_plan_path(&self, function: FunctionStart, point: SegmentPoint) -> Option<&[SourceArm]> {
+        Some(self.bodies.get(&function.body)?.row_plan_paths.get(&point)?.as_slice())
+    }
+
+    pub(crate) fn arm_terminal(&self, function: FunctionStart, leg: &[SourceArm]) -> Option<(usize, SegmentPoint)> {
+        let mut exits = self.bodies.get(&function.body)?.row_plan_exits.iter()
+            .filter(|(_, path, _)| same_arm_path(path, leg));
+        let &(row, _, point) = exits.next().filter(|_| exits.next().is_none())?;
+        Some((row, point))
+    }
+
+    pub(crate) fn arm_continuations(
+        &self, function: FunctionStart, column: &str, place: Option<&TransientPlace>, leg: &[SourceArm],
+    ) -> Vec<(usize, usize, Result<&Cell, &SyntheticCell>)> {
+        let Some(body) = self.bodies.get(&function.body) else { return Vec::new() };
+        let mut result = Vec::new();
+        for (&from, row) in &body.rows {
+            if let Some(place) = place {
+                for (&to, edges) in &row.synthetic_arm_continuations {
+                    let cells = edges.iter().filter(|(path, _)| same_arm_path(path, leg))
+                        .map(|(_, cells)| cells.get(place));
+                    if let Some(Some(cell)) = agreed(cells) {
+                        result.push((from, to, Err(cell)));
+                    }
+                }
+            } else {
+                for (&to, edges) in &row.arm_continuations {
+                    let cells = edges.iter().filter(|(path, _)| same_arm_path(path, leg))
+                        .map(|(_, cells)| cells.get(column));
+                    if let Some(Some(cell)) = agreed(cells) {
+                        result.push((from, to, Ok(cell)));
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub(crate) fn arm_row_cells(
+        &self, function: FunctionStart, row: usize, column: &str, leg: &[SourceArm],
+    ) -> Option<(&Cell, &Cell)> {
+        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
+        let only_leg = |paths: &[Vec<SourceArm>]| {
+            !paths.is_empty() && paths.iter().all(|path| same_arm_path(path, leg))
+        };
+        (only_leg(&row.before_arm_paths) && only_leg(&row.arm_paths))
+            .then(|| Some((row.before.as_ref()?.get(column)?, row.cells.get(column)?)))?
+    }
+
+    pub(crate) fn arm_row_exit(
+        &self, function: FunctionStart, row: usize, column: &str, leg: &[SourceArm],
+        place: Option<&TransientPlace>,
+    ) -> Option<Result<&Cell, &SyntheticCell>> {
+        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
+        if row.arm_paths.is_empty() || !row.arm_paths.iter().all(|path| same_arm_path(path, leg)) {
+            return None;
+        }
+        match place {
+            Some(place) => Some(Err(row.synthetic.get(place)?)),
+            None => Some(Ok(row.cells.get(column)?)),
+        }
+    }
+
     pub(crate) fn synthetic_point_cell(&self, function: FunctionStart, place: &TransientPlace,
         point: SegmentPoint,
     ) -> Option<&SyntheticCell> {
         self.bodies.get(&function.body)?.synthetic_points.get(&point)?.get(place)
-    }
-
-    pub(crate) fn synthetic_row_cell(&self, function: FunctionStart, place: &TransientPlace,
-        row: usize, arm: Option<SourceArm>,
-    ) -> Option<&SyntheticCell> {
-        let row = self.bodies.get(&function.body)?.rows.get(&row)?;
-        if let Some(arm) = arm {
-            if row.indices(arm).next().is_some() {
-                return agreed(row.indices(arm).map(|i| row.synthetic_arms[i].get(place)))?;
-            }
-            if !row.arm_paths.is_empty() && row.arm_paths.iter().all(|path| path.contains(&arm)) {
-                return row.synthetic.get(place);
-            }
-            return None;
-        }
-        row.synthetic.get(place)
     }
 
     pub(crate) fn synthetic_branch_entry(&self, function: FunctionStart, place: &TransientPlace,
@@ -687,14 +663,6 @@ impl StateTable {
         let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
         let cells = if joining { &bounds.synthetic_join } else { &bounds.synthetic_entry };
         cells.as_ref()?.get(place)
-    }
-
-    pub(crate) fn synthetic_before_arm_code(&self, function: FunctionStart, place: &TransientPlace,
-        arm: SourceArm, row: usize,
-    ) -> Option<&SyntheticCell> {
-        let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
-        (row < bounds.entry_row?).then_some(())?;
-        bounds.synthetic_entry.as_ref()?.get(place).filter(|cell| cell.init == Init::Own)
     }
 
     pub(crate) fn synthetic_join_cell(&self, function: FunctionStart, place: &TransientPlace,
@@ -863,20 +831,6 @@ impl StateTable {
         (bounds.join_runs && cell.local == Some(column.scope_local()?)).then_some(cell)
     }
 
-    /// A whole owner present at the fork and on both boundaries of this
-    /// particular normal arm. Each snapshot must refer to the same local.
-    pub(crate) fn unrestricted_owner_through_arm(
-        &self, function: FunctionStart, arm: SourceArm,
-        column: &crate::svg_generator::data::ResourceAccessPoint,
-    ) -> bool {
-        let Some(local) = column.scope_local() else { return false };
-        let name = column.name();
-        [self.branch_entry_cell(function, name, arm.branch),
-            self.arm_boundary_cell(function, name, arm, false),
-            self.executable_arm_join_cell(function, arm, column)]
-            .into_iter().all(|cell| cell.is_some_and(|c| c.local == Some(local) && c.is_unrestricted_owner()))
-    }
-
     /// Whole-owner availability on this break's exits to the given
     /// loop. Every MIR copy of the jump must agree about the same
     /// local and preserve it through any shared storage cleanup.
@@ -912,15 +866,6 @@ impl StateTable {
             cells.get(rap.name()).filter(|c| c.local == Some(local)
                 && c.init == Init::Own && c.reference_type.is_some())
         }))?
-    }
-
-    pub(crate) fn returns_from_call(&self, function: FunctionStart, at: rustc_middle::mir::Location) -> bool {
-        self.bodies.get(&function.body).is_some_and(|body| body.call_returns.contains(&at))
-    }
-
-    pub(crate) fn arm_owns_row(&self, function: FunctionStart, arm: SourceArm, row: usize) -> Option<bool> {
-        let bounds = self.bodies.get(&function.body)?.arm_boundaries.get(&arm.branch)?.get(&arm.index)?;
-        bounds.entry.as_ref().map(|_| bounds.own_rows.contains(&row))
     }
 
     /// State where this specific arm starts, for a segment above its first MIR row.
@@ -1399,7 +1344,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let mut moved_places = BTreeMap::<_, BTreeSet<_>>::new();
     let mut rows = BTreeMap::new();
     for r in &b.rows {
-        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), continues_to: r.continues_to, arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), single_incoming_row: r.single_incoming_row, cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), runtime_entry: r.runtime_entry, completed_bindings: r.completed_bindings.iter().flat_map(cells_of).collect(), block_end: r.block_end, completed_let: r.completed_let, jumps: r.jumps, ..Default::default() };
+        let mut rc = RowCells { snapshot: !r.after.state.is_empty() || !r.after.locals.is_empty(), continues_to: r.continues_to, arm_paths: r.arm_paths.clone(), before_arm_paths: r.before_arm_paths.clone(), cells: cells_of(&r.after), before: r.before.as_ref().map(cells_of), runtime_entry: r.runtime_entry, completed_bindings: r.completed_bindings.iter().flat_map(cells_of).collect(), block_end: r.block_end, completed_let: r.completed_let, jumps: r.jumps, ..Default::default() };
         for (&next, exits) in &r.arm_continuations {
             let trunk = || exits.iter().filter(|(path, _)| path.is_empty()).map(|(_, state)| state);
             if let Some(first) = trunk().next() {
@@ -1415,6 +1360,10 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             let arms: Vec<_> = exits.iter().filter(|(path, _)| !path.is_empty())
                 .map(|(path, state)| (path.clone(), cells_of(state))).collect();
             if !arms.is_empty() { rc.arm_continuations.insert(next, arms); }
+            let synthetic: Vec<_> = exits.iter()
+                .filter(|(path, _)| !path.is_empty())
+                .map(|(path, state)| (path.clone(), state.synthetic.clone())).collect();
+            if !synthetic.is_empty() { rc.synthetic_arm_continuations.insert(next, synthetic); }
         }
         rc.before_scope_end = r.before_scope_end.iter().filter_map(|(column, state)|
             Some((column.clone(), cells_of(state).remove(column)?))).collect();
@@ -1426,7 +1375,6 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             let info = ArmInfo { edge: a.edge, branch, source, runs: a.runs, runs_at_runtime: a.runs_at_runtime,
                 parent: a.parent, has_exit: a.has_exit, continuing: a.continuing.as_ref().map(cells_of) };
             rc.arms.push((info, cells_of(&a.after)));
-            rc.synthetic_arms.push(a.after.synthetic.clone());
         }
         for ev in &r.facts {
             let arm = ev.arm;
@@ -1478,7 +1426,6 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let arm_boundaries = b.arm_boundaries.iter().map(|(&branch, arms)| {
         (branch, arms.iter().map(|(&index, bounds)| (index, ArmBoundaryCells {
             entry_row: bounds.entry_row,
-            own_rows: bounds.own_rows.clone(),
             entry: bounds.entry.as_ref().map(cells_of),
             join: bounds.join.as_ref().map(cells_of),
             join_runs: bounds.join_runs,
@@ -1510,7 +1457,6 @@ fn body_table(b: &BodyFacts) -> BodyTable {
             }
         }
     }
-    let call_returns = b.call_relationships.calls.iter().filter(|call| call.can_return).map(|call| call.location).collect();
     let row_plan_points = b.row_plan_points.iter().map(|(&point, state)|
         (point, (cells_of(state), state.synthetic.clone()))).collect();
     let segment_points = b.segment_points.iter().map(|(&point, state)| (point, cells_of(state))).collect();
@@ -1545,7 +1491,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     }).collect();
     BodyTable { iterator_restrictions, collection_handoffs, successor_counts, segment_points, synthetic_points,
         row_plan_points, row_plan_effects: b.row_plan_effects.clone(),
-        synthetic_cleanup, synthetic_joins, call_returns, closure_captures: b.closure_captures.clone(),
+        row_plan_paths: b.row_plan_paths.clone(),
+        row_plan_exits: b.row_plan_exits.clone(),
+        synthetic_cleanup, synthetic_joins, closure_captures: b.closure_captures.clone(),
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         trunk_storage_entries: b.trunk_storage_entries.clone(),
@@ -1612,6 +1560,8 @@ mod tests {
             usable_after_release: Default::default(),
             segment_points: Default::default(),
             row_plan_points: Default::default(),
+            row_plan_paths: Default::default(),
+            row_plan_exits: Default::default(),
             row_plan_effects: Default::default(),
             synthetic_cleanup: Default::default(),
             window_only_points: Default::default(),
@@ -1765,7 +1715,7 @@ mod tests {
     }
 
     #[test]
-    fn arm_fallback_cannot_read_a_sibling_even_when_its_exits_agree() {
+    fn an_arm_row_exit_requires_the_complete_mir_path() {
         use rustc_hir::{HirId, ItemLocalId, OwnerId};
         use rustc_middle::mir::{BasicBlock, Location};
 
@@ -1801,14 +1751,12 @@ mod tests {
             ..Default::default()
         });
         // Both nested exits move s, but neither is on the outer else leg.
-        assert!(table.arm_segment_cell(function, "s", 7, 7, Some(8), &[sibling]).is_none());
-        assert_eq!(table.arm_segment_cell(function, "s", 7, 7, Some(8), &[outer]).unwrap().init, Init::Moved);
-        // The merged row has no common arm and cannot give a definite
-        // state for an individual leg.
-        assert!(table.arm_segment_cell(function, "s", 8, 8, Some(9), &[sibling]).is_none());
-        // Even the right inner identity cannot bypass a conflicting
-        // enclosing arm when carrying a state through ordinary rows.
-        assert!(table.arm_segment_cell(function, "s", 8, 8, Some(9), &[sibling, nested(0)]).is_none());
+        assert!(table.arm_row_exit(function, 7, "s", &[sibling], None).is_none());
+        // The same state on nested siblings still doesn't turn them into
+        // an exit on the parent leg. Its own join supplies that boundary.
+        assert!(table.arm_row_exit(function, 7, "s", &[outer], None).is_none());
+        assert!(table.arm_row_exit(function, 8, "s", &[sibling], None).is_none());
+        assert!(table.arm_row_exit(function, 8, "s", &[sibling, nested(0)], None).is_none());
     }
 
     #[test]

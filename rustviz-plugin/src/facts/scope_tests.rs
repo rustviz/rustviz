@@ -300,14 +300,12 @@ fn with_display_windows(
         let timeline = &vd.timelines[&hash];
         use crate::svg_generator::data::{Event, State};
         use crate::svg_generator::svg_frontend::row_plan;
-        if let Some(arm) = timeline.history.iter().find_map(|(_, event)| {
-            let Event::Branch { branch_history, .. } = event else { return None };
-            branch_history.iter().find(|arm| !arm.e_data.is_empty())
-        }) {
-            check(&arm.states, &arm.e_data);
-            return;
-        }
-        let plan = row_plan::plan(&vd, timeline, &[]);
+        let plan = row_plan::plan(&vd, timeline);
+        let (plan, history) = timeline.history.iter().find_map(|(_, event)| {
+            let Event::Branch { branch_history, id, .. } = event else { return None };
+            let (index, arm) = branch_history.iter().enumerate().find(|(_, arm)| !arm.e_data.is_empty())?;
+            Some((plan.arms.get(&(*id, index))?, arm.e_data.as_slice()))
+        }).unwrap_or((&plan, timeline.history.as_slice()));
         let mut windows = Vec::new();
         let mut end = 1;
         for interval in &plan.intervals {
@@ -321,7 +319,7 @@ fn with_display_windows(
             end = to;
         }
         windows.push((end, timeline.history.last().map_or(end, |(row, _)| end.max(*row)), State::OutOfScope));
-        check(&windows, &timeline.history);
+        check(&windows, history);
     });
 }
 
@@ -434,7 +432,7 @@ fn check_owner_arm_join(name: &str, arm: usize, expected: crate::svg_generator::
         let Event::Branch { branch_history, .. } = &mut event else { unreachable!() };
         // The incoming edge must give the connector its own state, even
         // when the arm has no visible segment.
-        branch_history[arm].states = vec![(0, 0, State::OutOfScope)];
+        branch_history[arm].exit_state = Some(State::OutOfScope);
         assert_eq!(arm_end_state(&vd, &timeline.resource_access_point, &event, arm), expected);
     });
 }
@@ -467,14 +465,16 @@ fn owner_passive_arm_connects_its_own_boundaries_1966() {
             else { unreachable!() };
         assert!(branch_history[1].e_data.is_empty());
         let mut vd = vd;
-        vd.populate_display_spans();
-        let Event::Branch { branch_history, .. } = &vd.timelines[&hash].history[fork].1
+        vd.populate_arm_boundaries();
+        let timeline = &vd.timelines[&hash];
+        let Event::Branch { branch_history, id, .. } = &timeline.history[fork].1
             else { unreachable!() };
         let arm = &branch_history[1];
         let full = State::FullPrivilege { s: LineState::Full };
-        assert_eq!(arm.entry_state, Some(full));
-        assert!(arm.states.iter().any(|(top, bottom, state)| top < bottom
-            && matches!(state, State::FullPrivilege { s: LineState::Full })));
+        assert_eq!(arm.entry_state, Some(full.clone()));
+        let plan = crate::svg_generator::svg_frontend::row_plan::plan(&vd, timeline);
+        let arm_plan = &plan.arms[&(*id, 1)];
+        assert!(arm_plan.intervals.iter().any(|interval| arm_plan.cell(interval.cell).state() == full));
     });
 }
 
@@ -517,7 +517,7 @@ fn check_owner_break_join(name: &str, span_tail: crate::svg_generator::data::Sta
         // Replace the display spans with the opposite availability so
         // only the compiler edges can give the dot the correct state.
         for arm in branch_history {
-            arm.states = vec![(0, 0, span_tail.clone())];
+            arm.exit_state = Some(span_tail.clone());
         }
         assert_eq!(break_join_dot(&vd, &timeline.resource_access_point, &event), expected);
     });

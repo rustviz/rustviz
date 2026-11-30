@@ -2480,7 +2480,7 @@ pub fn render_svg(
         .map(|line| line.and_then(|line| visible_lines.get(line - 1).copied()))
         .collect();
     visualization_data.panel_lines = row_lines;
-    visualization_data.populate_display_spans();
+    visualization_data.populate_arm_boundaries();
     note_member_borrows(visualization_data);
     visualization_data.field_lenders = timeline_panel::field_lender_groups(visualization_data);
     let (timeline_panel_string, max_width, min_height) = timeline_panel::render_timeline_panel(visualization_data);

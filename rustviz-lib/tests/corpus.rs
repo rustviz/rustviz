@@ -18538,22 +18538,27 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // a runtime drop flag. It used to draw both moves unconditionally,
         // and both scope ends said nothing was dropped.
         name: "assign_branch_value_1006",
+        // MIR moves into the branch result before the common destination store.
         must_contain: &[
-            "v acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in v after the branches join.",
             "f was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of f's scope with the resource still held, it is dropped there.",
             "f goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "g goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
-            "w acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in w after the branches join.",
             "p goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "q goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
-            // the branch's own x moves into u (#994)
-            "Move from x to u",
+            // The branch moves its local x into the result (#994).
+            "x is moved into the branch result. The assignment to u takes place after the branches join.",
             "x goes out of scope. No resource is dropped.",
-            "u acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in u after the branches join.",
             "a goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "b goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
         ],
         must_not_contain: &[
+            "v acquired ownership of a resource (in all branches above)",
+            "w acquired ownership of a resource (in all branches above)",
+            "u acquired ownership of a resource (in all branches above)",
+            "Move from x to u",
             "f goes out of scope. No resource is dropped.",
             "g goes out of scope. No resource is dropped.",
             "p goes out of scope. No resource is dropped.",
@@ -22504,18 +22509,26 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // e stayed owners, with drop-flag scope ends nothing could set.
     TooltipExpect {
         name: "let_ctor_conditional_1225",
+        // MIR moves into the branch result before the common destination store.
         must_contain: &[
-            "Move from d to _x",
-            "Move from e to _x",
-            "_x acquired ownership of a resource (in all branches above)",
-            "Move from f to _y",
-            "Move from g to _y",
+            "d is moved into the branch result. The assignment to _x takes place after the branches join.",
+            "e is moved into the branch result. The assignment to _x takes place after the branches join.",
+            "The selected branch produces a result. The assignment stores it in _x after the branches join.",
+            "f is moved into the branch result. The assignment to _y takes place after the branches join.",
+            "g is moved into the branch result. The assignment to _y takes place after the branches join.",
             "d goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
-            "z acquired ownership of a resource (in all branches above)",
-            "w acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in z after the branches join.",
+            "The selected branch produces a result. The assignment stores it in w after the branches join.",
             "j goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
         ],
         must_not_contain: &[
+            "_x acquired ownership of a resource (in all branches above)",
+            "z acquired ownership of a resource (in all branches above)",
+            "w acquired ownership of a resource (in all branches above)",
+            "Move from d to _x",
+            "Move from e to _x",
+            "Move from f to _y",
+            "Move from g to _y",
             "d goes out of scope. Its resource is dropped here only if d still holds it",
             "e goes out of scope. Its resource is dropped here only if e still holds it",
             "h goes out of scope. Its resource is dropped here only if h still holds it",
@@ -22576,6 +22589,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // that branch. Main drew no move of d..k at all, then said each "is
         // dropped here only if d still holds it", with nothing that could
         // have cleared the flag.
+        // MIR moves into the branch result before the common destination store.
         must_contain: &[
             "d was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of d's scope with the resource still held, it is dropped there.",
             "e was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of e's scope with the resource still held, it is dropped there.",
@@ -22585,14 +22599,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "i was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of i's scope with the resource still held, it is dropped there.",
             "j was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of j's scope with the resource still held, it is dropped there.",
             "k was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of k's scope with the resource still held, it is dropped there.",
-            "_t.0 acquired ownership of a resource (in all branches above)",
-            "_w.s acquired ownership of a resource (in all branches above)",
-            "Move from d to _t.0",
-            "Move from g to _w.s",
+            "The selected branch produces a result. The assignment stores it in _t.0 after the branches join.",
+            "The selected branch produces a result. The assignment stores it in _w.s after the branches join.",
+            "d is moved into the branch result. The assignment to _t.0 takes place after the branches join.",
+            "g is moved into the branch result. The assignment to _w.s takes place after the branches join.",
             "Move from h to take",
             "Move from k to push",
         ],
         must_not_contain: &[
+            "_t.0 acquired ownership of a resource (in all branches above)",
+            "_w.s acquired ownership of a resource (in all branches above)",
+            "Move from d to _t.0",
+            "Move from g to _w.s",
             "d goes out of scope. Its resource is dropped here only if d still holds it (Rust tracks this with a runtime drop flag).",
             "e goes out of scope. Its resource is dropped here only if e still holds it (Rust tracks this with a runtime drop flag).",
             "f goes out of scope. Its resource is dropped here only if f still holds it (Rust tracks this with a runtime drop flag).",
@@ -51922,6 +51940,41 @@ fn issue_1966_whole_move_ends_the_stroke_on_its_arm() {
 }
 
 #[test]
+fn nested_arms_keep_the_result_store_in_the_continuation_1966() {
+    let svg = run_with_local_backend("nested_arm_store_1966").timeline_panel_string();
+    // Borrow-checking MIR moves original only on the two inner arms.
+    // Those arms and the outer else fill the result temporary. The
+    // assignment to result happens on the normal edge after they join.
+    for row in [9, 11, 15] {
+        assert!(rv_elements(&svg, &format!("result@L{row}:dot:acquire")).is_empty());
+        check_review_tip(&svg, &format!("result@L{row}:dot:branch_result"),
+            &["assignment to result takes place after the branches join"], &["acquires ownership"]);
+    }
+    check_review_tip(&svg, "original>result@L11:arrow:move",
+        &["original is moved into the branch result", "assignment to result takes place after the branches join"],
+        &["Move from original to result"]);
+    check_review_tip(&svg, "result@L16:dot:branch_join",
+        &["assignment stores it in result after the branches join"], &["in all branches above"]);
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let join = rv_elements(&svg, "result@L16:dot:branch_join");
+    let [(_, _, (x, _), (y, _))] = join.as_slice() else { panic!("{join:?}") };
+    assert!(geometry.main_segments("result", "full_privilege")
+        .any(|(start, _)| common::geometry::near(start, (*x, *y))));
+    for row in [8, 11] {
+        let marks = rv_elements(&svg, &format!("original@L{row}:dot:move"));
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+        let at = (*x, *y);
+        assert!(geometry.branch_segments("original").any(|(_, end, _)| common::geometry::near(end, at)));
+        assert!(!geometry.branch_segments("original").any(|(start, _, _)| common::geometry::near(start, at)));
+    }
+    let checks = geometry.check_arms(Some("original"));
+    assert!(checks.strokes > 0);
+    assert_eq!(checks.proven, checks.strokes, "{:?}", checks.provenance);
+    assert!(checks.past_stop.is_empty(), "{:?}", checks.past_stop);
+}
+
+#[test]
 fn issue_1969_mem_operations_explain_ownership() {
     // Runtime witnesses follow the two values after swap, and the old
     // value and the replacement after replace and take, respectively.
@@ -52055,6 +52108,15 @@ fn trunk_payload_move_reaches_cleanup_1966() {
 
 #[test]
 fn corpus_trunk_row_plan_geometry_1966() {
+    corpus_row_plan_geometry(true);
+}
+
+#[test]
+fn corpus_arm_row_plan_geometry_1966() {
+    corpus_row_plan_geometry(false);
+}
+
+fn corpus_row_plan_geometry(trunk: bool) {
     use std::fmt::Write;
     let names = property_snippets();
     prerender(names.iter().map(String::as_str));
@@ -52066,7 +52128,7 @@ fn corpus_trunk_row_plan_geometry_1966() {
         let svg = rv.timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap_or_else(|e| panic!("{name}: {e}"));
         let geometry = common::geometry::parse(&doc);
-        let checks = geometry.check_trunk(None);
+        let checks = if trunk { geometry.check_trunk(None) } else { geometry.check_arms(None) };
         strokes += checks.strokes;
         proven += checks.proven;
         disconnected += checks.connectivity.len();
@@ -52085,13 +52147,16 @@ fn corpus_trunk_row_plan_geometry_1966() {
             writeln!(findings, "{name}\tprovenance\tfalse\t{detail}").unwrap();
         }
     }
-    if let Some(path) = env::var_os("RV3_MISSING_BOUNDARIES") {
-        fs::write(path, gaps).expect("write missing boundaries TSV");
+    if trunk {
+        if let Some(path) = env::var_os("RV3_MISSING_BOUNDARIES") {
+            fs::write(path, gaps).expect("write missing boundaries TSV");
+        }
     }
-    if let Some(path) = env::var_os("RV3_TRUNK_FINDINGS") {
-        fs::write(path, findings).expect("write trunk geometry TSV");
+    let (kind, variable) = if trunk { ("trunk", "RV3_TRUNK_FINDINGS") } else { ("arm", "RV3_ARM_FINDINGS") };
+    if let Some(path) = env::var_os(variable) {
+        fs::write(path, findings).expect("write row plan geometry TSV");
     }
-    eprintln!("trunk row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected ({accounted} recorded), {past_stop} past their stop");
+    eprintln!("{kind} row plan: {proven}/{strokes} strokes with provenance, {disconnected} disconnected ({accounted} recorded), {past_stop} past their stop");
     assert!(strokes > 0);
     assert_eq!(proven, strokes);
     assert_eq!(past_stop, 0);
