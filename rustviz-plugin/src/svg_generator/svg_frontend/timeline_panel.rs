@@ -1754,11 +1754,20 @@ fn render_branch_dots(
                 && branch_history.iter().all(|b| b.e_data.iter().any(|(_, e)|
                     visualization_data.row_layout.fork_arrow_titles.contains_key(&e.get_id())));
             if unchanged_at_fork || unchanged_after_handoff {
-                title.push_str(". ");
+                title.push_str(if unchanged_after_handoff { "&lt;br&gt;" } else { ". " });
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
             }
+            let caller_slot_kept = join.is_some_and(|j| j.cell.init == Init::Own && !j.change.moved)
+                && branch_history.iter().all(|arm| arm.e_data.iter().any(|(_, end)|
+                    (layout.retained_caller_slots.contains(&end.get_id()) || caller_end(end))
+                        && matches!(end, Event::StaticDie { is, .. } | Event::MutableDie { is, .. }
+                            if is.extract_rap() == Some(rap))));
+            if caller_slot_kept && !unchanged_at_fork && !unchanged_after_handoff {
+                let name = styled_name_html(rap.name());
+                title.push_str(&format!("&lt;br&gt;{name} isn't moved on the paths that reach this join"));
+            }
             if unchanged_after_handoff {
-                title.push_str(". ");
+                title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
@@ -2012,8 +2021,19 @@ fn render_branch_dots(
         let next_is_conditional = !join_has_line && matches!(
             events_after(visualization_data, hash, history, event, *merge_point).first(),
             Some((_, Event::Branch { .. })));
+        // The lines can stop on a move and on the sibling's caller
+        // release. The join still needs to explain why the binding
+        // is unavailable on the paths that reach it.
+        let moved_reference_join = mixed_moved && rap.is_ref()
+            && join.is_some_and(|j| j.change.moved && !j.checked_only)
+            && !std::ptr::eq(history, &visualization_data.timelines[hash].history)
+            && branch_history.iter().any(|b| !b.diverges && b.e_data.iter().any(|(_, e)| matches!(e, Event::Move { .. })))
+            && branch_history.iter().any(|b| !b.diverges && b.e_data.iter().any(|(_, e)| {
+                matches!(e, Event::StaticDie { .. } | Event::MutableDie { .. })
+                    && layout.has_arm_point(e.get_id())
+            }));
         match title {
-            Some(title) if join_has_line || next_is_conditional => {
+            Some(title) if join_has_line || next_is_conditional || moved_reference_join => {
                 let m_data = EventDotData {
                     hash: *hash as u64,
                     dot_x: cx,
@@ -3464,8 +3484,14 @@ fn render_dot(
             }
         }
         if let Event::StaticReacquire { id, still_borrowed_by, .. } = event {
-            if !still_borrowed_by.is_empty() && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some() {
-                let lender = styled_name_html(visualization_data.timelines[hash].resource_access_point.name());
+            let owner = &visualization_data.timelines[hash].resource_access_point;
+            if !still_borrowed_by.is_empty()
+                && layout.shared_release_order.range((*id, 0)..=(*id, usize::MAX)).next().is_some()
+                && !owner.may_have_interior_mut()
+                && !layout.joined_end_titles.contains_key(id)
+                && !data.title.ends_with(" read-only while the borrow is live")
+            {
+                let lender = styled_name_html(owner.name());
                 data.title.push_str(&format!("; {lender} is read-only while the borrow is live"));
             }
         }
@@ -10595,7 +10621,24 @@ fn render_branches(
                 dots.at.get(&(*hash, x as i64, y as i64))
                     .is_some_and(|&i| dots.dots[i].events.contains(&rv_attrs::MOVE))
             };
-            let explain_boundary = |seg: &mut BranchSeg, joining| {
+            let explain_boundary = |seg: &mut BranchSeg, joining: bool| {
+                if !joining && !rap.is_ref() && !rap.is_closure() && state_is_dashed(&seg.state) {
+                    let layout = &visualization_data.row_layout;
+                    let placed_release = |e: &Event| matches!(e, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
+                        && layout.has_arm_point(e.get_id());
+                    let just_released = history.iter().take_while(|(_, e)| !std::ptr::eq(e, ev)).last()
+                        .is_some_and(|(row, e)| row == split_point && placed_release(e));
+                    if just_released || rap.is_copy_owner() && branch.e_data.iter().any(|(_, e)| placed_release(e)) {
+                        if let Some((&function, source)) = visualization_data.fn_source_lines.get(hash).zip(branch.source) {
+                            if let Some(cell) = visualization_data.state_table.arm_boundary_cell(function, rap.name(), source, false)
+                                .filter(|cell| cell.init == Init::Own && !cell.may)
+                            {
+                                seg.title.push(' ');
+                                seg.title.push_str(&owner_value_title(rap, visualization_data, function, cell, None));
+                            }
+                        }
+                    }
+                }
                 let compact_owner_join = joining && !rap.is_ref() && !rap.is_closure()
                     && matches!(seg.state, State::FullPrivilege { s: LineState::Gray })
                     && rv_attrs::line_of(*split_point, &visualization_data.row_lines)
@@ -10822,7 +10865,24 @@ fn render_branches(
                     }
                     title
                 } else {
-                    hover_messages::state_ref_borrow_ended(rap.name())
+                    let mut title = hover_messages::state_ref_borrow_ended(rap.name());
+                    if branch.e_data.iter().any(|(_, event)|
+                        visualization_data.row_layout.retained_caller_slots.contains(&event.get_id()))
+                    {
+                        let cell = branch.source.zip(visualization_data.fn_source_lines.get(hash))
+                            .and_then(|(source, function)| visualization_data.state_table
+                                .arm_boundary_cell(*function, rap.name(), source, true))
+                            .or_else(|| join.as_ref().map(|j| &j.cell))
+                            .filter(|cell| cell.init == Init::Own && !cell.may && !cell.may_lend && cell.lent.is_empty());
+                        if let Some(cell) = cell {
+                            let layout = if rap.is_mutref() { State::FullPrivilege { s: LineState::Full } }
+                                else { State::PartialPrivilege { s: LineState::Full } };
+                            let (_, held) = reference_segment(&layout, rap, visualization_data, Some(cell));
+                            title.push_str(". ");
+                            title.push_str(&held);
+                        }
+                    }
+                    title
                 }
             };
             let ended_title = |segs: &mut Vec<BranchSeg>, to: usize| {
@@ -10898,9 +10958,26 @@ fn render_branches(
                         (branch_x, y2 as f64),
                         state, visualization_data, &arm_label, Leg::Column, *top, bot,
                     );
-                    if *top == own.0 {
-                        if let Some(seg) = segs.get_mut(n) {
+                    if let Some(seg) = segs.get_mut(n) {
+                        if *top == own.0 {
                             explain_boundary(seg, false);
+                        }
+                        // Padding below this arm skips the sibling's code.
+                        // A caller release can leave the incoming reference
+                        // initialized and usable after the arm's reborrow.
+                        if *top >= own.1 && matches!(seg.state, State::FullPrivilege { s: LineState::Gray })
+                            && branch.e_data.iter().any(|(_, event)|
+                                visualization_data.row_layout.caller_reborrow_returns.contains(&event.get_id()))
+                        {
+                            let cell = branch.source.zip(visualization_data.fn_source_lines.get(hash))
+                                .and_then(|(source, function)| visualization_data.state_table
+                                    .arm_boundary_cell(*function, rap.name(), source, true));
+                            if let Some(cell) = cell.filter(|cell| cell.init == Init::Own && !cell.may_lend && cell.lent.is_empty()) {
+                                let full = State::FullPrivilege { s: LineState::Full };
+                                let (_, title) = reference_segment(&full, rap, visualization_data, Some(cell));
+                                seg.title.push_str(" On this path, ");
+                                seg.title.push_str(&title);
+                            }
                         }
                     }
                 }
@@ -11780,7 +11857,18 @@ fn leg_table_pieces(
         let from_table = cell.is_some() || entry_piece.is_some() || inner_partial.is_some() || private_piece.is_some();
         let piece = inner_partial.or(entry_piece).or_else(|| {
             let cell = cell?;
-            owner_segment_of(rap, visualization_data, row, state, Some(cell.clone()), None, true, to_move, &cell_for).or_else(|| {
+            let between_shared_releases = interior && history.iter().any(|(at, event)| *at == row
+                && matches!(event, Event::StaticReacquire { .. })
+                && visualization_data.row_layout.shared_release_order
+                    .range((event.get_id(), 0)..=(event.get_id(), usize::MAX)).next().is_some());
+            let segment = owner_segment_of(rap, visualization_data, row, state, Some(cell.clone()), None, true, to_move, &cell_for);
+            segment.map(|(state, title)| {
+                if between_shared_releases && cell.init == Init::Own && matches!(state, State::PartialPrivilege { s: LineState::Full }) {
+                    let owned = owner_value_title(rap, visualization_data, function, &cell, Some(row));
+                    if !title.starts_with(&owned) { return (state, format!("{owned}. {title}")); }
+                }
+                (state, title)
+            }).or_else(|| {
                 // A struct whose trunk ends where its fields were moved out.
                 let src = src?;
                 (cell.init == Init::Partly && trunk_ends_at_fields(visualization_data, function, rap.name(), row, src)).then_some(())?;
