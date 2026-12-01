@@ -13095,6 +13095,19 @@ pub fn print_out_of_scope(&mut self){
     self.body_facts?.imaginary_edges.iter().find(|edge| edge.id.0 == arm.with_parent(None))
   }
 
+  /// A release on a selected MIR successor needs its own arm even when
+  /// the source walk found no ownership transfer in the body.
+  pub(crate) fn needs_release_fork(&self, branch: rustc_hir::HirId) -> bool {
+    let Some(facts) = self.body_facts else { return false };
+    facts.legs.has_executable_fork(branch) && facts.loans.iter().any(|loan| {
+      self.release_owners.releases(loan.loan) && self.reference_effects.ends(loan.loan).any(|end| {
+        end.fact.drop_route == crate::facts::DropRoute::Normal && end.fact.occurrence.exit.is_none()
+          && facts.legs.release_entry(self.tcx, self.mir_body, facts, end.fact.occurrence)
+            .is_some_and(|arm| arm.branch == branch)
+      })
+    })
+  }
+
   /// The ends of the borrows the walk left open (RustViz 3 P2-1b): each
   /// reference in `borrow_map`, each retired one (#903) and each earlier
   /// arm's loan (#806), at the row the fact layer ends it (see

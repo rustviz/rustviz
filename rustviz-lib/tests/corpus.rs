@@ -20648,7 +20648,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "dead_loan_write_796",
         must_contain: &[
-            "x is assigned a new value. On this path c is given a new reference on line 19 before it is used again, so c's borrow of x is already over here; x stays borrowed only on paths that skip line 19",
+            "x is assigned a new value",
+            "On this path c is given a new reference on line 19 before it is used again, so c's borrow of x is already over here; x stays borrowed only on paths that skip line 19",
             // A bullet of its dot, after "a is assigned a new value".
             "On this path r was given a new reference on line 30, so r's borrow of a is already over here; a stays borrowed only on paths that skip line 30",
             "d is assigned a new value. On this path q is given a new reference on line 45 before it is used again, so q's borrow of d is already over here; d stays borrowed only on paths that skip line 45",
@@ -20663,7 +20664,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's value is no longer immutably borrowed",
         ],
         must_not_contain: &[
-            "=x is assigned a new value",
             "=d is assigned a new value",
             "=s.n is assigned a new value",
             "=v[0] is assigned a new value",
@@ -23230,7 +23230,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "q's shared borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
             "m's mutable borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource",
             "t's shared borrow of h ends. This borrow no longer restricts access to h. Ending the borrow doesn't move the resource",
-            "If u holds a shared borrow affecting k, that borrow ends here. It no longer restricts access to k",
+            "If u holds a shared borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             "d has a separate timeline path for each branch of this conditional",
@@ -23246,7 +23246,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s's resource is mutably borrowed by r; s can't be used while the borrow is live",
             "p.n is assigned a new value",
             "t's resource is mutably borrowed by w; t can't be used while the borrow is live",
-            "x is assigned a new value. On this path z is given a new reference on line 55 before it is used again, so z's borrow of x is already over here; x stays borrowed only on paths that skip line 55",
+            "x is assigned a new value",
+            "On this path z is given a new reference on line 55 before it is used again, so z's borrow of x is already over here; x stays borrowed only on paths that skip line 55",
         ],
         must_not_contain: &[
             "r's borrow of s is already over here",
@@ -25416,7 +25417,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "e's value is being shared by one or more variables. r holds a shared borrow",
             "the value r points to is immutably borrowed by look",
         ],
-        must_not_contain: &["This segment is for the else branch. The underlined code is not part of that branch."],
+        // The outer implicit else correctly skips the inner condition.
+        // The line-specific test distinguishes the two legs.
+        must_not_contain: &[],
     },
     TooltipExpect {
         name: "one_line_join_below_1392",
@@ -40169,7 +40172,6 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
     for (lender, last_use) in [
         ("a", "println!(\"{}\", r);"),
         ("c", "println!(\"in branch: {}\", r);"),
-        ("d", "println!(\"in loop: {}\", r);"),
     ] {
         let want = code_row_y(&code, last_use);
         let dots = dots_listing_tooltip(&tl, &format!("{}'s resource is no longer mutably borrowed", lender));
@@ -40179,6 +40181,14 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
             lender, want, last_use, dots
         );
     }
+    // The false successor never moves k to the loop result. Its loan
+    // ends in that iteration. The break still carries it to r's last use.
+    let branch = rv_elements(&tl, "d@L42:dot:branch");
+    let end = rv_elements(&tl, "d@L42:dot:mutable_reacquire");
+    assert_eq!(end.len(), 1);
+    assert!(end[0].2.0 > branch[0].2.0, "the end belongs on the continuing leg");
+    assert_eq!(rv_elements(&tl, "d@L45:dot:mutable_reacquire")[0].3.0,
+        code_row_y(&code, "println!(\"in loop: {}\", r);"));
 }
 
 /// #586: in `r = loop { … }` the loop runs first; the old value is
@@ -40855,7 +40865,7 @@ fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
         ("w", "let w = &mut y;", "println!(\"{}\", w);"),
         ("q", "let q = &mut z;", "*q = &v;"),
         ("k", "let k = &mut m;", "*k = &mut h;"),
-        ("p", "let p = &mut o;", "*p = &e;"),
+        ("p", "let p = &mut o;", "if e.len() > 0 {"),
         ("el", "let el = &mut refs[0];", "*el = &t1;"),
     ] {
         let label = format!("&gt;{name}&lt;/span&gt; holds a");
@@ -40872,6 +40882,14 @@ fn write_through_mut_ref_to_ref_ends_its_line_at_the_last_use() {
         let want = (code_row_y(&code, borrow), code_row_y(&code, last_use));
         assert_eq!(spans, vec![want], "{}: one line from `{}` to `{}`", name, borrow, last_use);
     }
+    // Only the taken successor writes through p. The other successor
+    // ends its loan at the test and takes the implicit else leg.
+    let fork = rv_elements(&timeline, "p@L56:dot:branch");
+    let write_end = rv_elements(&timeline, "p@L57:dot:mutable_die");
+    let skip_end = rv_elements(&timeline, "p@L58:dot:mutable_die");
+    assert_eq!(write_end[0].3.0, code_row_y(&code, "*p = &e;"));
+    assert!(write_end[0].2.0 < fork[0].2.0 && fork[0].2.0 < skip_end[0].2.0);
+    assert!(rv_elements(&timeline, "p@L59").iter().all(|(id, ..)| !id.contains(":line:")));
 }
 
 /// #973, #974: a borrow a call stored in a holder (`refs.push(&x)`,
@@ -42372,7 +42390,10 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = |src: &str| code_row_y(&code, src);
     let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
-    assert_eq!(ys("a's resource is no longer immutably borrowed"), vec![row(r#"println!("{}", r);"#)]);
+    // The MIR edge into each repoint can end the old loan. The joined
+    // read also ends that loan on the path that retains the old reference.
+    assert_eq!(ys("a's resource is no longer immutably borrowed"),
+        vec![row("if c { r = &b; }"), row(r#"println!("{}", r);"#)]);
     // Rustc permits writing d after the repoint on the taken path. On
     // the other path the original definition reaches the formatting call.
     let releases = rv_elements(&tl, "d@L").into_iter()
@@ -42383,9 +42404,18 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
         &["If q holds a shared borrow affecting d", "no longer restricts access to d", "Ending the borrow doesn't move"],
         &["q's shared borrow of d ends"]);
     assert_eq!(rv_elements(&tl, "q@L26:dot:").iter().filter(|(id, _, ..)| id.contains("static_die")).count(), 1);
-    assert_eq!(ys("f's resource is no longer mutably borrowed"), vec![row("m.push('!');")]);
-    assert_eq!(ys("h's resource is no longer immutably borrowed"), vec![row(r#"println!("{}", t);"#)]);
-    assert_eq!(ys("k's resource is no longer immutably borrowed"), vec![row(r#"println!("{}", u);"#)]);
+    assert_eq!(ys("f's resource is no longer mutably borrowed"),
+        vec![row("if c { m = &mut g; }"), row("m.push('!');")]);
+    // Some enters the real successor of the pattern candidate. None
+    // bypasses the candidate and retains the old reference through the read.
+    assert_eq!(ys("h's resource is no longer immutably borrowed"),
+        vec![row("if let Some(x) = &o { t = x; }"), row(r#"println!("{}", t);"#)]);
+    check_review_tip(&tl, "t@L45:dot:static_die",
+        &["The shared borrow of h ends"], &["If t holds a shared borrow affecting h"]);
+    check_review_tip(&tl, "t@L46:dot:static_die",
+        &["If t holds a shared borrow affecting h"], &["The shared borrow of h ends here"]);
+    assert_eq!(ys("k's resource is no longer immutably borrowed"),
+        vec![row("for s in &v { if s.len() > 5 { u = s; } }"), row(r#"println!("{}", u);"#)]);
 }
 
 /// #1192 (`move_into_deref_one_dot_1192`): `*r = t;` draws one dot on p's
@@ -46587,8 +46617,13 @@ fn conditional_break_does_not_release_fallthrough_1884() {
             && p["definition"]["at"] == serde_json::json!([1, 2])), "{e}");
     }
     let svg = rv.timeline_panel_string();
-    assert!(svg.contains("s@L8:dot:mutable_reacquire"));
-    assert!(!svg.contains("s@L7:dot:mutable_reacquire"));
+    let fork = rv_elements(&svg, "s@L7:dot:branch");
+    let exit_end = rv_elements(&svg, "s@L7:dot:mutable_reacquire");
+    let call_end = rv_elements(&svg, "s@L8:dot:mutable_reacquire");
+    assert_eq!(exit_end.len(), 1);
+    assert_eq!(call_end.len(), 1);
+    assert!(exit_end[0].2.0 < fork[0].2.0, "the early end belongs on the break leg");
+    assert_eq!(call_end[0].2.0, fork[0].2.0, "fallthrough ends the loan at drop(m)");
 }
 
 #[test]
@@ -52812,4 +52847,45 @@ fn folded_switch_releases_the_selected_loan_before_its_replacement_1884() {
         "The shared borrow of c ends",
         "x immutably borrows a value",
     ]);
+}
+
+#[test]
+fn read_only_if_shows_the_release_on_each_leg_1966() {
+    let rv = run_with_local_backend("release_fork_1966");
+    let svg = rv.timeline_panel_string();
+    // In borrowck MIR the false edge can end the borrow at the test.
+    // The true edge keeps it through black_box's normal return.
+    let releases: Vec<_> = rv_elements(&svg, "text@L").into_iter()
+        .filter(|(id, _, ..)| id.contains(":dot:static_reacquire")).collect();
+    assert_eq!(releases.len(), 2, "{releases:?}");
+    assert_ne!(releases[0].2.0, releases[1].2.0, "{releases:?}");
+    assert_eq!(rv_elements(&svg, "text@L4:dot:branch").len(), 1);
+    check_review_tip(&svg, "text@L5:dot:static_reacquire",
+        &["text's resource is no longer immutably borrowed"], &[]);
+    assert!(rv_elements(&svg, "text@L7:dot:").iter().all(|(_, title, ..)|
+        !title.contains("text is read-only while the borrow is live")));
+}
+
+#[test]
+fn fork_keeps_the_explanation_at_the_write_1966() {
+    for (name, row, holder, repoint) in [
+        ("dead_loan_write_796", 18, "c", 19),
+        ("dead_loan_note_sibling_branch_1153", 54, "z", 55),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let note = format!("On this path {holder} is given a new reference on line {repoint} before it is used again, so {holder}'s borrow of x is already over here; x stays borrowed only on paths that skip line {repoint}");
+        check_review_tip(&svg, &format!("x@L{row}:dot:static_reacquire+acquire+dead_loan_note"),
+            &["x's value is no longer immutably borrowed", "x is assigned a new value", &note], &[]);
+    }
+}
+
+#[test]
+fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
+    let svg = run_with_local_backend("else_if_condition_row_1380").timeline_panel_string();
+    // c's false MIR successor skips the entire nested conditional.
+    // On c's true successor the inner else-if test still reads r.
+    let skip = "This segment is for the else branch. The underlined code is not part of that branch.";
+    check_review_tip(&svg, "e@L39-43:branch_line:full_privilege_gray", &[skip], &[]);
+    check_review_tip(&svg, "e@L40:branch_line:partial_privilege",
+        &["r holds a shared borrow"], &[skip]);
 }

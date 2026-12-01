@@ -8032,8 +8032,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // `else` branch. The body's own range is the same one the
     // if-branch filter below uses.
     //
-    // Otherwise (reads, borrows, …: nothing that changes what the
-    // variable holds after the `if`) the body is drawn inline:
+        // When there is no path-specific effect to draw, the body is drawn inline:
     // its events are already in `preprocessed_events` from the
     // body visit above, and a branch would only add columns. Just
     // emit GoOutOfScope events for any branch-local bindings
@@ -8112,7 +8111,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         // A tuple scrutinee's variables are moved whether or not the
         // body runs (#327), so that's a second path as well, unless
         // the pattern always matches (#981).
-        if (scrutinee_moves.is_empty() || always_matches) && !drawn_as_branch && !chain_fail_ev {
+        if (scrutinee_moves.is_empty() || always_matches) && !drawn_as_branch && !chain_fail_ev
+          && !self.needs_release_fork(expr.hir_id)
+        {
             self.preprocessed_events.retain(|(_, e)| !uses_ids.contains(&e.get_id()));
             for evs in self.event_line_map.values_mut() {
               evs.retain(|e| !uses_ids.contains(&e.get_id()));
