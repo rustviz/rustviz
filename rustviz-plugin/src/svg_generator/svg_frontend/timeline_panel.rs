@@ -10167,12 +10167,7 @@ fn render_branches(
 ) {
     let parent_x = timeline_data.x_val as f64;
     for (&branch, connector) in &plan.exhaustion {
-        let state = if matches!(connector.kind, "mut" | "unique") {
-            State::RevokedPrivilege { to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous,
-                prev_state: Box::new(State::FullPrivilege { s: LineState::Full }) }
-        } else {
-            State::PartialPrivilege { s: LineState::Full }
-        };
+        let state = row_plan::iterator_carrier_state(connector.kind);
         let rv = Rv::new(rv_attrs::LINE).state(&state).var(&timeline_data.name)
             .rows(connector.from.row, connector.to.row).attrs();
         let id = format!("{hash}:iterator:{branch}");
@@ -10180,7 +10175,7 @@ fn render_branches(
         let (y1, y2) = (boundary_y(connector.from), boundary_y(connector.to));
         let mut data = VerticalLineData {
             line_class: String::new(), hash: *hash, x1: parent_x, x2: parent_x, y1, y2,
-            title: "The iterator carries the borrow until it runs out of items.".to_owned(),
+            title: row_plan::ITERATOR_CARRIES_BORROW.to_owned(),
             opacity: 1.0, dasharray: "4 4".to_owned(), rv: format!(" data-rv-leg=\"{leg}\"{rv} data-rv-cell=\"{id}\""),
         };
         if append_line(&state, &mut data, rap, timeline_data, output, registry) {
@@ -10474,7 +10469,9 @@ fn planned_arm(
         let (y1, y2) = (boundary_y(from) as f64, boundary_y(to) as f64);
         if y1 < geometry.split_y || (joins && y2 > geometry.merge_y) { continue; }
         let cell = plan.cell(interval.cell);
-        let segment = if stages_store && cell.init() == Init::Moved {
+        let segment = if interval.carrier.is_some() {
+            Some((interval.state(cell), row_plan::ITERATOR_CARRIES_BORROW.to_owned()))
+        } else if stages_store && cell.init() == Init::Moved {
             // The arm produces the replacement value, and the common
             // continuation installs it. Before that store the old slot
             // is still unavailable on this arm.
@@ -10973,7 +10970,11 @@ fn render_trunk(
         let y1 = boundary_y(interval.from);
         let y2 = boundary_y(interval.to);
         let cell = plan.cell(interval.cell);
-        if cell.init() == Init::Moved && !rap.is_ref() { continue; }
+        // A place moved on every path that runs keeps no line, except
+        // from the join where a checked-only path merges a value back:
+        // borrow checking then still sees it as possibly initialized.
+        let checked_merge = interval.from.kind == BoundaryKind::Join && cell.fact().is_ok_and(|cell| cell.borrowck_maybe);
+        if cell.init() == Init::Moved && !rap.is_ref() && !checked_merge { continue; }
         let Some((state, title)) = planned_segment(rap, vd, interval, cell, false) else { continue };
         if title.is_empty() { continue; }
         let title = if let_else_segment(vd, rap, history, from, to) {
@@ -11046,6 +11047,10 @@ fn owner_segment_of<'a>(
         return None;
     }
     match cell.init {
+        // Borrow checking still counts a checked-only path that keeps a
+        // value: a use is E0382 and the scope end tests a drop flag.
+        Init::Moved if cell.borrowck_maybe && !arm =>
+            return Some((State::FullPrivilege { s: LineState::Uninit }, hover_messages::state_moved_out(name, rap.holds_value()))),
         Init::Moved => return None,
         Init::Unassigned => return Some((State::FullPrivilege { s: LineState::Uninit }, hover_messages::state_uninitialized(name))),
         Init::Maybe => {

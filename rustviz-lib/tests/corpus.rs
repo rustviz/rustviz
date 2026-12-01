@@ -11356,13 +11356,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // is checked in `outer_borrow_ends_at_exit`.
     TooltipExpect {
         name: "exit_outer_borrow_return",
+        // #1966 round 57: each holder's end now names the loan it ends
+        // (MIR: on the returning path the last use of r / q / m is the
+        // call before the return, and the lender's drop follows it).
         must_contain: &[
             "t's resource is no longer immutably borrowed",
-            "r's immutable borrow ends",
+            "r's immutable borrow ends. The shared borrow of t ends. This borrow no longer restricts access to t.",
             "u's resource is no longer immutably borrowed",
-            "q's immutable borrow ends",
+            "q's immutable borrow ends. The shared borrow of u ends. This borrow no longer restricts access to u.",
             "v's resource is no longer mutably borrowed",
-            "m's mutable borrow ends",
+            "m's mutable borrow ends. The mutable borrow of v ends. This borrow no longer restricts access to v.",
             "v goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &["=v goes out of scope. No resource is dropped."],
@@ -11382,11 +11385,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "exit_outer_borrow_loop",
+        // #1966 round 57: the holder's end names the loan it ends.
         must_contain: &[
             "t's resource is no longer immutably borrowed",
-            "r's immutable borrow ends",
+            "r's immutable borrow ends. The shared borrow of t ends. This borrow no longer restricts access to t.",
             "u's resource is no longer immutably borrowed",
-            "q's immutable borrow ends",
+            "q's immutable borrow ends. The shared borrow of u ends. This borrow no longer restricts access to u.",
         ],
         must_not_contain: &[],
     },
@@ -47317,9 +47321,15 @@ fn return_and_panic_keep_their_control_flow_lesson_1884() {
         &["This segment leads into the if branch"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let (x, y) = dot_xy(&doc, "t@L38:dot:static_die").unwrap();
-    assert!(!branch_leg_centrelines(&svg).iter().any(|(_, id, [x1, _, x2, y2])|
-        id.starts_with("t@") && id.contains(":branch_line:partial_privilege")
-            && (x1 - x2).abs() > 0.01 && common::geometry::near((*x2, *y2), (x, y))));
+    // #1966 round 57: the return arm is one row, so its entry diagonal
+    // from the fork lands on the return's dot. Nothing leaves that dot
+    // towards the join: the arm never reaches it.
+    let fork = dot_xy(&doc, "t@L37:dot:branch").unwrap();
+    let diagonals: Vec<_> = branch_leg_centrelines(&svg).into_iter().filter(|(_, id, [x1, _, x2, _])|
+        id.starts_with("t@") && id.contains(":branch_line:partial_privilege") && (x1 - x2).abs() > 0.01).collect();
+    assert!(!diagonals.iter().any(|(_, _, [x1, y1, ..])| common::geometry::near((*x1, *y1), (x, y))), "{diagonals:?}");
+    assert!(diagonals.iter().filter(|(_, _, [_, _, x2, y2])| common::geometry::near((*x2, *y2), (x, y)))
+        .all(|(_, _, [x1, y1, ..])| common::geometry::near((*x1, *y1), fork)), "{diagonals:?}");
     assert!(tooltip_of_id(&svg, "t@L38:dot:").unwrap().contains("t's immutable borrow ends"));
     let panic = tooltip_of_id(&svg, "t@L40:dot:").unwrap();
     assert!(panic.contains("t's immutable borrow ends") && panic.contains("This branch stops here") &&
@@ -53130,4 +53140,21 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     check_review_tip(&svg, "e@L39-43:branch_line:full_privilege_gray", &[skip], &[]);
     check_review_tip(&svg, "e@L40:branch_line:partial_privilege",
         &["r holds a shared borrow"], &[skip]);
+}
+
+/// #1966 round 57: an arm that leaves the conditional (`continue`,
+/// `break`, a jump with no recorded exit site) ends each column it does
+/// not end itself with a stop bar on its last row. MIR: the `continue`
+/// edge goes back to the loop head without reaching the join.
+#[test]
+fn diverging_arm_strokes_end_in_a_stop_bar_1966() {
+    for (name, id) in [
+        ("exit_break_continue_drops", "b@L17:stop_bar"),
+        ("one_line_diverging_arm_1295", "s@L20:stop_bar"),
+        ("let_temp_dropped_at_break", "xs@L12:stop_bar"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("{name}: no {id}"));
+        assert!(tip.contains("never reaches the end of the conditional"), "{name}: {tip}");
+    }
 }

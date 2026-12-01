@@ -15206,10 +15206,16 @@ fn mark_exhaustion_paths(
 ) {
   let Some(facts) = facts else { return };
   let mut later = HashMap::<_, BTreeMap<u64, _>>::new();
+  // Columns with their own mark between this point and the exhaustion
+  // release: the iterator's dashed carrier would overlap that mark.
+  let mut touched = HashSet::<u64>::new();
   for (line, event) in events.iter_mut().rev() {
+    let mut exhausts = false;
     for (column, edge) in exhaustion_marks(event, *line) {
       if facts.loops.get(&edge.target).is_some_and(|lp| lp.exhaustion_releases.iter().any(|release|
         release.edge == edge.edge && release.loan == edge.loan)) {
+        exhausts = true;
+        touched.remove(column.hash());
         let columns = later.entry(edge.target).or_default();
         let mark = (column.clone(), event.get_id(), *edge);
         // The named anchor still needs its old holder wording replaced
@@ -15221,11 +15227,31 @@ fn mark_exhaustion_paths(
         }
       }
     }
+    if !exhausts && !matches!(event, ExternalEvent::Branch { .. }) {
+      let (from, to) = crate::svg_generator::data::ResourceAccessPoint_extract(event);
+      touched.extend([from, to].into_iter().filter_map(ResourceTy::extract_rap).map(|rap| *rap.hash()));
+    }
     if let ExternalEvent::Branch { branches, id, live_vars, on_exhaustion, .. } = event {
+      let loop_id = scopes.get(id).and_then(|s| s.loop_id);
       if !branches.is_empty() && branches.iter().all(|b| b.diverges) {
-        if let Some(columns) = scopes.get(id).and_then(|s| s.loop_id).and_then(|l| later.remove(&l)) {
+        if let Some(columns) = loop_id.and_then(|l| later.remove(&l)) {
           for (hash, (column, mark, edge)) in columns {
             live_vars.insert(column);
+            on_exhaustion.insert(hash, (mark, edge));
+          }
+        }
+      } else if branches.iter().any(|b| b.diverges) {
+        // Some arm leaves (its own release or cleanup ends the loan
+        // there) while another reaches the join. The iterator still
+        // holds the loan on that successor, through the backedge, until
+        // the exhaustion release: the column's continuing leg needs the
+        // join that carries it there.
+        if let Some(columns) = loop_id.and_then(|l| later.get_mut(&l)) {
+          let carried: Vec<u64> = columns.iter()
+            .filter(|(hash, (column, ..))| !touched.contains(*hash) && live_vars.contains(column))
+            .map(|(hash, _)| *hash).collect();
+          for hash in carried {
+            let (_, mark, edge) = columns.remove(&hash).expect("listed above");
             on_exhaustion.insert(hash, (mark, edge));
           }
         }
