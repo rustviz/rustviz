@@ -586,12 +586,8 @@ fn render_with(
         // a stretch before the first anchor or after the last is left
         // undrawn and counted as a hole.
         let mut by_leg: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
-        // The intervals observed on the drawn leg itself (not merged in from
-        // an arm this place doesn't fork at).
-        let mut exact: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         for (leg, intervals) in &place.legs {
             let drawn = drawn_leg(leg);
-            if drawn == *leg { exact.entry(drawn.clone()).or_default().extend(intervals.iter().cloned()); }
             by_leg.entry(drawn).or_default().extend(intervals.iter().cloned());
         }
         // From a join on, the leg the branch leaves shows the join cell
@@ -602,11 +598,9 @@ fn render_with(
                 let Some(state) = body.join_states.get(&(rap.name().clone(), branch.clone())) else { continue };
                 let drawn = drawn_leg(leg);
                 let parent = drawn.split('/').filter(|c| !c.starts_with(&format!("{branch}."))).collect::<Vec<_>>().join("/");
-                let parent_key = parent.clone();
                 let target = by_leg.entry(parent).or_default();
                 if !target.iter().any(|iv| iv.from == join) {
                     target.push(Interval { from: join, to: join, state: state.clone() });
-                    exact.entry(parent_key.clone()).or_default().push(Interval { from: join, to: join, state: state.clone() });
                 }
             }
         }
@@ -626,18 +620,7 @@ fn render_with(
                 anchors.extend(fork);
                 anchors.extend(join);
             }
-            // An arm the place isn't divided at (one that leaves: a break,
-            // a return) can't take the value off the line that goes on: a
-            // merged-in state without a value yields to the leg's own.
-            let own = exact.get(&leg).cloned().unwrap_or_default();
-            let state_at = |row: usize| {
-                let latest = intervals.iter().filter(|iv| iv.from <= row).max_by_key(|iv| (iv.from, iv.to));
-                let mine = own.iter().filter(|iv| iv.from <= row).max_by_key(|iv| (iv.from, iv.to));
-                match (latest, mine) {
-                    (Some(m), Some(e)) if !has_value(&m.state) && has_value(&e.state) && !own.iter().any(|iv| iv == m) => Some(e.state.clone()),
-                    (m, _) => m.map(|iv| iv.state.clone()),
-                }
-            };
+            let state_at = |row: usize| intervals.iter().filter(|iv| iv.from <= row).max_by_key(|iv| (iv.from, iv.to)).map(|iv| iv.state.clone());
             let anchors: Vec<usize> = anchors.into_iter().collect();
             for pair in anchors.windows(2) {
                 let (a, b) = (pair[0], pair[1]);
