@@ -732,7 +732,12 @@ fn render_with(
             // A drop is a reassignment's only where a new value arrives on
             // the same row; otherwise drop elaboration put it at the end
             // of the place's scope.
-            let reassigned = place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init));
+            let reassigned = place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init))
+                // or the place still holds a value past the row on this path
+                // or a leg it lies on (`v = (v.1, v.0)`): not its scope's end
+                || place.legs.iter().filter(|(l, _)| { let (c, own) = (canon(l), canon(&b.leg));
+                        c.iter().all(|x| own.contains(x)) || own.iter().all(|x| c.contains(x)) })
+                    .flat_map(|(_, ivs)| ivs).any(|iv| iv.from <= b.row && iv.to > b.row && has_value(&iv.state));
             let joined_own = b.structure == "join" && body.branches.iter().filter(|(_, (_, join))| *join == Some(b.row))
                 .filter_map(|(key, _)| body.join_states.get(&(rap.name().clone(), key.clone())))
                 .any(|p| p.init == "own" && !p.partial);
@@ -776,7 +781,9 @@ fn render_with(
         for (leg, intervals) in &place.legs {
             let drawn = drawn_leg(leg);
             let effect_rows: BTreeSet<usize> = place.boundaries.iter().filter(|b| b.leg == *leg && !b.effects.is_empty()).map(|b| b.row).collect();
-            evidenced.entry(drawn.clone()).or_default().extend(intervals.iter().filter(|iv| effect_rows.contains(&iv.from)).cloned());
+            // (the last point at each such row: the state the effect leaves)
+            evidenced.entry(drawn.clone()).or_default().extend(effect_rows.iter()
+                .filter_map(|row| intervals.iter().filter(|iv| iv.from == *row).last().cloned()));
             let mut intervals = intervals.clone();
             if drawn != *leg {
                 // An undivided arm that leaves (its exit row) says nothing
@@ -949,7 +956,14 @@ fn render_with(
                     let kind = if leg.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     // An arm's stroke is a branch line's `line` part, as the
                     // default draws it (the checks read arms by it).
-                    let rv = if leg.is_empty() { Rv::new(kind) } else { Rv::new(kind).part("line") }
+                    // (Only where the stroke is one `<line>` carrying the
+                    // attributes; a hollow or lent stroke's are on its group.)
+                    let one_line = match rap {
+                        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) =>
+                            matches!(determine_owner_line_styles(rap, &shown_state), OwnerLine::Solid),
+                        _ => matches!((&shown_state, rap.is_mut()), (State::FullPrivilege { .. } | State::ResourceMoved { .. }, true)),
+                    };
+                    let rv = if leg.is_empty() || !one_line { Rv::new(kind) } else { Rv::new(kind).part("line") }
                         .state(&shown_state).var(rap.name()).rows(r1, r2).attrs();
                     let label = leg_arms(&leg).pop().and_then(|(branch, index)| body.arm_labels.get(&branch)?.get(index).cloned());
                     // An arm's slants into and out of its column take a third
@@ -1037,7 +1051,13 @@ fn render_with(
                     if low > top { segments.push((x, top, x, low)); }
                     if q == join { segments.push((x, low, parent_x, y2)); }
                     for (sx, sy, ex, ey) in segments {
-                        let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&gray).var(rap.name()).rows(r1, r2).part("line").attrs();
+                        let one_line = match rap {
+                            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) =>
+                                matches!(determine_owner_line_styles(rap, &gray), OwnerLine::Solid),
+                            _ => matches!((&gray, rap.is_mut()), (State::FullPrivilege { .. }, true)),
+                        };
+                        let rv = if one_line { Rv::new(rv_attrs::BRANCH_LINE).part("line") } else { Rv::new(rv_attrs::BRANCH_LINE) }
+                            .state(&gray).var(rap.name()).rows(r1, r2).attrs();
                         let mut line = VerticalLineData {
                             line_class: String::new(), hash, x1: sx, x2: ex, y1: sy, y2: ey, title: title.clone(), opacity: 1.0,
                             dasharray: "4 4".to_owned(), rv: format!(" data-rv-leg=\"{leg}\"{rv}"),
