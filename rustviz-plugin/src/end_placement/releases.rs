@@ -1,5 +1,6 @@
 //! Compile normal-fork release facts into drawing marks.
 use super::{branch_at, endpoints, events_at, insert, reference_slot, templates_in, Boundary, Events, Path, ReleaseClass, Site};
+use super::owner::{OuterLender, OuterRejection};
 use crate::expr_visitor::ExprVisitor;
 use crate::facts::{BodyFacts, DropRoute, EndPlace, Fact, LoanInfo, Occurrence, SegmentPoint, SwitchEdge, TransientPlace};
 use crate::svg_generator::data::{ExternalEvent, ResourceAccessPoint, ResourceTy};
@@ -103,6 +104,7 @@ enum HolderEvidence {
   Wording,
   Operand,
   Installed,
+  ReborrowParent,
 }
 
 impl<'a> ExprVisitor<'a, '_> {
@@ -164,7 +166,7 @@ impl<'a> ExprVisitor<'a, '_> {
     incoming.iter().filter(|id| !store.installed.contains(id)).all(|&id| self.release_owners.releases(id))
   }
 
-  pub(crate) fn plan_normal_releases(&self) -> ReleasePlan<'a> {
+  pub(crate) fn plan_normal_releases(&mut self) -> ReleasePlan<'a> {
     let mut plan = ReleasePlan {
       fieldless: BTreeSet::new(), releases: Vec::new(),
     };
@@ -176,12 +178,35 @@ impl<'a> ExprVisitor<'a, '_> {
     {
       edges.entry(sample.output).or_default().push(sample);
     }
+    let mut deferred = Vec::new();
     for loan in facts.loans.iter().filter(|loan| self.release_owners.releases(loan.loan)) {
+      let widened = self.release_owners.widened_outer(loan.loan);
       let ends: Vec<_> = self.reference_effects.ends(loan.loan).collect();
-      let lender = self.release_lender(facts, loan);
+      // The caller's loan has a holder stop in this body but no lender column.
+      let lender = self.release_lender(facts, loan).filter(|to| !matches!(to, ResourceTy::Caller));
+      if widened && matches!(&lender, Some(ResourceTy::Deref(rap)) if rap.ref_local().is_some_and(|local|
+        ends.iter().any(|end| end.release && self.replaced_reborrow_parent(loan, end.fact.occurrence, local).is_some())))
+      {
+        deferred.push((loan.loan, OuterRejection::ReplacedLenderGeneration));
+        continue;
+      }
+      // A mutable caller slot and a reborrow held in a projected slot can
+      // end together. Keep them under legacy placement until that holder
+      // can share the occurrence-bound return that restores access.
+      if widened && loan.source == "caller" && loan.kind == "mut" && facts.loans.iter().any(|child|
+        child.lender_local == loan.lender_local && child.made_through.contains(&loan.loan)
+          && !self.release_owners.releases(child.loan)
+          && self.reference_effects.ends(child.loan).any(|end|
+            end.fact.end_places.iter().any(|place| !place.projection.is_empty()))
+          && self.reference_effects.ends(child.loan).any(|child| child.release && ends.iter().any(|parent|
+            parent.release && parent.fact.occurrence == child.fact.occurrence)))
+      {
+        deferred.push((loan.loan, OuterRejection::LegacyProjectedHolder));
+        continue;
+      }
       let mut releases = Vec::new();
       for &end in &ends {
-        if folded_into_call(self.mir_body, facts, end, &ends) { continue; }
+        if folded_into_call(self.mir_body, facts, end, &ends) || self.folded_into_reborrow(facts, end) { continue; }
         let to_line = match end.fact.fact {
           Fact::BorrowEnd { to_line, .. } | Fact::HoldEnd { to_line, .. } => to_line,
           _ => unreachable!("reference effects contain only release boundaries"),
@@ -215,6 +240,13 @@ impl<'a> ExprVisitor<'a, '_> {
           let Some(to) = occurrence.successor else { continue };
           if !entry && mapped.is_none() && facts.legs.only_target(occurrence.at) != Some(to) {
             // A switch with another executable successor needs a drawn leg.
+            if widened && (end.release && lender.is_some() || !self.release_holders(facts, end).is_empty())
+              && facts.legs.executes_edge(occurrence.at, to)
+            {
+              deferred.push((loan.loan, OuterRejection::MissingReleaseLeg));
+              releases.clear();
+              break;
+            }
             continue;
           }
         }
@@ -226,6 +258,11 @@ impl<'a> ExprVisitor<'a, '_> {
         {
           // The real edge inherits its incoming arm's choice. Without a
           // displayed leg, an end here would look unconditional.
+          if widened && (end.release && lender.is_some() || !self.release_holders(facts, end).is_empty()) {
+            deferred.push((loan.loan, OuterRejection::MissingReleaseLeg));
+            releases.clear();
+            break;
+          }
           continue;
         }
         if entry && !folded && !self.release_owners.projected_drops.contains_key(&end.key()) {
@@ -236,6 +273,7 @@ impl<'a> ExprVisitor<'a, '_> {
               site.row = branch_type.get_start_end(arm).0;
             }
           }
+          if widened && !end.release { site.row = end.row; }
           site.before = events_at(self.preprocessed_events, &site.path)
             .and_then(|events| events.first().map(|(_, event)| event.get_id()));
         }
@@ -260,6 +298,7 @@ impl<'a> ExprVisitor<'a, '_> {
       }
       plan.releases.extend(releases);
     }
+    for (loan, reason) in deferred { self.release_owners.defer_outer(loan, reason); }
     plan
   }
 
@@ -324,6 +363,28 @@ impl<'a> ExprVisitor<'a, '_> {
         StatementKind::Assign(assign) => Some(assign.0),
         _ => None,
       });
+    // The operand can carry a derived reborrow of this loan. When both end
+    // on the same edge, the parent reference also has its own ending place.
+    let parent = facts.loans.iter().find(|loan| loan.loan == end.loan)
+      .filter(|_| end.release && self.release_owners.widened_outer(end.loan));
+    let parent_slots: BTreeSet<_> = if let Some(parent) = parent {
+      facts.loans.iter().filter(|child| child.made_through.contains(&end.loan)
+        && self.reference_effects.ends(child.loan).any(|other| other.release && other.fact.occurrence == edge.occurrence))
+        .filter_map(|child| {
+          let place = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, child)?;
+          let (base, _) = place.iter_projections().find(|(base, step)|
+            *step == ProjectionElem::Deref && base.ty(self.mir_body, self.tcx).ty.is_ref())?;
+          // A deeper reborrow can also depend on the caller's loan. Its
+          // source is a child slot, while this mark ends the parent's slot.
+          if !base.projection.is_empty() || if parent.source == "caller" {
+            parent.lender_local != Some(base.local)
+          } else {
+            !parent.direct_locals.contains(&base.local)
+          } { return None; }
+          let place = base.to_place(self.tcx);
+          Some(TransientPlace::new(self.tcx, place))
+        }).collect()
+    } else { BTreeSet::new() };
     edge.caller_slot.iter().map(|p| (p, HolderEvidence::Caller))
       .chain(edge.holder_proofs.iter().filter(|proof| !proof.retains).map(|proof| (&proof.slot, HolderEvidence::Reaching)))
       .chain(edge.end_places.iter().map(|place| {
@@ -339,8 +400,22 @@ impl<'a> ExprVisitor<'a, '_> {
         if self.writes_back_holder(end, &slot) { return None; }
         let rap = self.release_holder(facts, &slot, place)?;
         if rap.is_fn() || rap.is_temporary() || !rap.is_ref() && !rap.holds_borrow() { return None; }
+        let evidence = if rap.is_ref() && parent_slots.contains(&slot) { HolderEvidence::ReborrowParent } else { evidence };
         Some((slot, (evidence, rap.clone())))
       }).collect()
+  }
+
+  fn folded_into_reborrow(&self, facts: &BodyFacts, end: Boundary<'_>) -> bool {
+    // The reborrow mark already shows that access through the parent
+    // changes here. The parent still carries the original loan through
+    // the child, which ends on its own compiler boundary.
+    !end.release && self.release_owners.widened_outer(end.loan)
+      && !self.shared_aggregate_reborrows.contains_key(&end.fact.occurrence.at) && facts.loans.iter().any(|child| {
+      if child.issue != Some(end.fact.occurrence.at) || !child.made_through.contains(&end.loan) { return false; }
+      let Some(borrowed) = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, child) else { return false; };
+      end.fact.end_places.iter().any(|place| borrowed.iter_projections().any(|(base, step)|
+        step == ProjectionElem::Deref && base.ty(self.mir_body, self.tcx).ty.is_ref() && place.matches(self.tcx, base.to_place(self.tcx))))
+    })
   }
 
   fn writes_back_holder(&self, end: Boundary<'_>, slot: &TransientPlace) -> bool {
@@ -398,17 +473,7 @@ impl<'a> ExprVisitor<'a, '_> {
       return Some(ResourceTy::Caller);
     }
     let local = loan.lender_local?;
-    let borrowed = self.bwf.borrow_set.location_map().get_index(loan.loan)
-      .map(|(_, borrow)| borrow.borrowed_place())
-      .filter(|place| place.local == local)
-      .or_else(|| {
-        let issue = loan.issue?;
-        let st = self.mir_body[issue.block].statements.get(issue.statement_index)?;
-        let rustc_middle::mir::StatementKind::Assign(assign) = &st.kind else { return None };
-        let rustc_middle::mir::Rvalue::Ref(_, _, place) = assign.1 else { return None };
-        let place = crate::facts::resolve_temp_deref(self.tcx, self.mir_body, place);
-        (place.local == local).then_some(place)
-      });
+    let borrowed = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, loan);
     if let Some(slot) = borrowed.map(|place| TransientPlace::new(self.tcx, place)) {
       let mut projected = facts.projected_columns.iter().filter(|((root, _), _)| *root == local)
         .flat_map(|((_, column), places)| places.iter().filter_map(|place| {
@@ -436,6 +501,50 @@ impl<'a> ExprVisitor<'a, '_> {
       if !place.projection.is_empty() { return None; }
     }
     Some(ResourceTy::Value(rap.clone()))
+  }
+
+  /// An older end template can be missing its loan even when the MIR identifies
+  /// the holder and lender. Match their places or a receiver's recorded operand.
+  /// Distinct loans between the same places still need an issuing definition.
+  pub(crate) fn untagged_end_loan(
+    &self, event: &ExternalEvent, holder: &ResourceAccessPoint, to: &ResourceTy,
+  ) -> Option<usize> {
+    if let Some(ends) = self.drawn_references.ends.get(&event.get_id()) {
+      let first = ends.first()?.loan;
+      return ends.iter().all(|end| end.loan == first).then_some(first);
+    }
+    let facts = self.body_facts?;
+    let slot = if holder.is_member() { reference_slot(facts, holder)? }
+      else { TransientPlace { local: holder.scope_local()?, projection: Vec::new() } };
+    let matches_slot = |place: &EndPlace| place.local == slot.local.index() && place.projection == slot.projection;
+    let release = !matches!(event, ExternalEvent::RefDie { .. });
+    let issued = to.extract_rap().and_then(|lender| self.ext_temp_borrow_span(lender)).and_then(|span| self.loan_at_span(span));
+    let lender_matches = |loan: &LoanInfo| {
+      issued.is_some_and(|issued| issued.loan == loan.loan) || self.release_lender(facts, loan).as_ref() == Some(to)
+    };
+    let mut matches = facts.loans.iter().filter(|loan| {
+      lender_matches(loan) && self.reference_effects.ends(loan.loan).any(|end|
+        end.release == release && end.fact.end_places.iter().any(matches_slot))
+    }).map(|loan| loan.loan).collect::<BTreeSet<_>>();
+    if release && holder.holds_borrow() {
+      for call in &facts.call_relationships.calls {
+        let Some(receiver) = call.holders.as_ref().and_then(|holders| holders.receiver.as_ref())
+          .filter(|receiver| matches_slot(&receiver.place)) else { continue };
+        for operand in &receiver.loans {
+          if !operand.signature_tied || !receiver.stored_arguments.contains(&operand.argument) { continue; }
+          let Some(loan) = facts.loans.iter().find(|loan| loan.loan == operand.loan) else { continue };
+          let caller_operand = loan.source == "caller" && matches!(to, ResourceTy::Value(rap)
+            if rap.ref_local().is_some() && rap.ref_local() == loan.lender_local);
+          if (lender_matches(loan) || caller_operand) && self.reference_effects.ends(operand.loan).any(|end|
+            end.release && normal_call_return(self.mir_body, end.fact.occurrence) && end.fact.occurrence.at == call.location)
+          {
+            matches.insert(operand.loan);
+          }
+        }
+      }
+    }
+    let mut matches = matches.into_iter();
+    matches.next().filter(|_| matches.next().is_none())
   }
 
   pub(crate) fn emit_normal_releases(&mut self, mut plan: ReleasePlan<'a>) {
@@ -588,11 +697,40 @@ impl<'a> ExprVisitor<'a, '_> {
       let ends: Vec<_> = ends.into_values().collect();
       let id = *self.unique_id;
       *self.unique_id += 1;
-      let title = self.holder_title(facts, &slot, &rap, &ends);
+      for end in ends.iter().filter(|end| !end.release) {
+        if let Some((transfer, title)) = self.shared_aggregate_reborrows.get(&end.fact.occurrence.at) {
+          self.row_layout.aggregate_titles.insert(*transfer, title.clone());
+        }
+      }
+      let caller = match ends.as_slice() {
+        [end] if end.release => facts.loans.iter().find(|loan| loan.loan == end.loan && loan.source == "caller"),
+        _ => None,
+      };
+      let mut title = self.holder_title(facts, &slot, &rap, &ends);
+      if let Some(receiver) = caller.filter(|loan| loan.lender_local == rap.ref_local())
+        .filter(|_| normal_call_return(self.mir_body, occurrence))
+        .and_then(|loan| facts.call_relationships.call(occurrence.at)?.holders.as_ref()?.receiver.as_ref()
+          .filter(|receiver| receiver.loans.iter().any(|operand| operand.loan == loan.loan && operand.signature_tied
+            && receiver.stored_arguments.contains(&operand.argument))))
+      {
+        let context = crate::svg_generator::hover_messages::event_dot_reacquire_through_ref(
+          rap.name(), Some(&receiver.place.name), false, rap.is_mutref(), rap.points_to_copy());
+        title = format!("{context}. {title}");
+      }
       self.row_layout.holder_handoff_titles.insert(id, title);
-      let event = ExternalEvent::RefDie {
-        id, slot: id, from: ResourceTy::Value(rap.clone()), to: ResourceTy::Anonymous,
-        num_curr_borrowers: usize::from(ends.iter().any(|end| !end.release)),
+      let from = ResourceTy::Value(rap.clone());
+      let event = if let Some(caller) = caller {
+        let to = ResourceTy::Caller;
+        if caller.kind == "mut" {
+          ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
+            still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() }
+        } else {
+          ExternalEvent::StaticDie { id, slot: id, from, to, static_lender: None,
+            still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() }
+        }
+      } else {
+        ExternalEvent::RefDie { id, slot: id, from, to: ResourceTy::Anonymous,
+          num_curr_borrowers: usize::from(ends.iter().any(|end| !end.release)) }
       };
       self.row_layout.record_reference_mark(id, slot.clone(), occurrence,
         ends.iter().flat_map(|end| &end.fact.holder_proofs));
@@ -717,12 +855,23 @@ impl<'a> ExprVisitor<'a, '_> {
   ) {
     let Some(kind) = loan_kind_word(loan) else { return };
     let place = if rule == ReleaseRule::Reborrow {
-      to.extract_rap().map(|rap| format!("what {} points to", styled_name_html(rap.name())))
+      self.fork_lender(loan).or_else(|| {
+        let rap = to.extract_rap()?;
+        let place = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, loan)?;
+        if place.projection.iter().all(|p| matches!(p, ProjectionElem::Deref | ProjectionElem::Field(..)))
+          && place.projection.iter().any(|p| matches!(p, ProjectionElem::Field(..)))
+        {
+          return Some(styled_name_html(&loan.lender));
+        }
+        (rap.ref_local() == Some(place.local) && place.projection.as_slice() == [ProjectionElem::Deref])
+          .then(|| format!("what {} points to", styled_name_html(rap.name())))
+      })
     } else {
       self.fork_lender(loan)
     };
     if let Some(place) = place {
-      let noun = if self.release_owners.get(loan.loan) == super::Owner::Releases(ReleaseClass::Repoint)
+      let noun = if matches!(self.release_owners.get(loan.loan),
+          super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)))
         && to.extract_rap().is_some_and(|rap| !rap.drops_nothing())
       {
         "resource"
@@ -920,6 +1069,7 @@ impl ExprVisitor<'_, '_> {
       let holder_reason = match holders {
         0 if folded_into_call(self.mir_body, facts, boundary, &self.reference_effects.ends(loan).collect::<Vec<_>>()) =>
           "the holder mark is combined with its call return",
+        0 if self.folded_into_reborrow(facts, boundary) => "the reborrow mark shows the change to the parent",
         0 if self.release_owners.projected_drops.contains_key(&boundary.key()) => "the field was dropped",
         0 if fact.end_places.iter().any(|place| self.writes_back_holder(boundary, &transient_place(place))) =>
           "the same reference is written back",

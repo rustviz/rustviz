@@ -8608,7 +8608,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
   /// The span of the `&` that borrows the `let`-extended temporary
   /// column `tmp` (or a field column of it), if one does
   /// (`nested_ext_temps`).
-  fn ext_temp_borrow_span(&self, tmp: &ResourceAccessPoint) -> Option<rustc_span::Span> {
+  pub(crate) fn ext_temp_borrow_span(&self, tmp: &ResourceAccessPoint) -> Option<rustc_span::Span> {
     #[expect(clippy::disallowed_methods, reason = "a temporary's column is recorded under one `&` only; the minimum keeps it deterministic")]
     let span = self.nested_ext_temps.iter()
       .filter(|(_, t)| t.hash() == tmp.hash() && t.name() == tmp.name())
@@ -14073,6 +14073,7 @@ pub fn print_out_of_scope(&mut self){
     for (line, ev) in std::mem::take(&mut self.or_ref_ends) {
       self.add_external_event(line, ev);
     }
+    self.tag_outer_borrow_ends();
     self.remove_migrated_ends();
     self.place_repointed_ends();
     self.place_arm_local_ends();
@@ -14361,6 +14362,20 @@ pub fn print_out_of_scope(&mut self){
     later.into_iter().map(|r| r.rap.name().to_owned()).collect()
   }
 
+  fn tag_outer_borrow_ends(&mut self) {
+    for (line, event) in self.preprocessed_events.iter() {
+      let id = event.get_id();
+      if self.end_loans.get(&id).is_some_and(|loans| !loans.is_empty()) { continue; }
+      let Some((holder, to)) = borrow_end_of(event) else { continue };
+      let lender = b6_lender(event, holder, to);
+      if lender.is_some_and(|lender| lender.is_fn())
+        || branch_ending_borrow(self.preprocessed_events, holder, lender, *line).is_none() { continue; }
+      if let Some(loan) = self.untagged_end_loan(event, holder, to) {
+        self.end_loans.insert(id, vec![loan]);
+      }
+    }
+  }
+
   /// A reference declared before an `if` / `match` whose last use is
   /// inside one of its arms: its borrow ends in that arm, and on the
   /// paths through the other arms it has already ended. `emit_borrow_ends`
@@ -14381,6 +14396,7 @@ pub fn print_out_of_scope(&mut self){
     // value holding one, or a struct one of whose reference fields does
     // (`x` for `x.part`).
     let holders = borrow_holders(&self.borrow_map);
+    let census = std::env::var_os("RV3_RELEASE_CENSUS").is_some();
     // Until nothing more moves: moving one end into the arms makes its
     // lender live in the conditional (`end_borrow_in_arms`), and that
     // lender's own end, listed before it, ends in the arms too (a
@@ -14399,20 +14415,50 @@ pub fn print_out_of_scope(&mut self){
         i += 1;
         continue;
       }
-      let (r, lender) = match ev {
-        ExternalEvent::StaticDie { from: ResourceTy::Value(r), to, .. }
-        | ExternalEvent::MutableDie { from: ResourceTy::Value(r), to, .. } => {
-          (r, to.extract_rap().filter(|l| *l != r))
-        }
-        // A RefDie gives nothing back to its lender (see emit_borrow_ends).
-        ExternalEvent::RefDie { from: ResourceTy::Value(r), .. } => (r, None),
-        _ => { i += 1; continue; }
-      };
+      let Some((r, to)) = borrow_end_of(ev) else { i += 1; continue; };
+      let lender = b6_lender(ev, r, to);
       // A function's column isn't drawn in a conditional's arms.
       let Some((k, a)) = branch_ending_borrow(self.preprocessed_events, r, lender, *line).filter(|_| !lender.is_some_and(|l| l.is_fn())) else {
         i += 1;
         continue;
       };
+      if self.end_loans.get(&ev.get_id()).is_none_or(Vec::is_empty) {
+        // A walk template without a compiler loan cannot give back access
+        // on this leg. Keeping it on the trunk would also assert a release.
+        let id = ev.get_id();
+        if census {
+          let body = self.body_facts.map_or("", |facts| facts.func.as_str());
+          eprintln!("RV3_B6_DISCARDED\t{body}\t{id}\t{line}\t{}\t{}", r.name(), to.name());
+        }
+        if let Some(arrows) = self.event_line_map.get_mut(line) {
+          arrows.retain(|arrow| arrow.get_id() != id);
+        }
+        self.preprocessed_events.remove(i);
+        continue;
+      }
+      if census {
+        let ExternalEvent::Branch { id, split_point, branches, .. } = &self.preprocessed_events[k].1 else {
+          unreachable!("branch_ending_borrow returns a branch");
+        };
+        let end_id = ev.get_id();
+        let body = self.body_facts.map_or("", |facts| facts.func.as_str());
+        let loans = self.end_loans.get(&end_id).filter(|ids| !ids.is_empty());
+        let decisions = loans.map(|ids| ids.iter().map(|&loan| {
+          let kind = self.body_facts.and_then(|facts| facts.loans.iter().find(|info| info.loan == loan))
+            .map_or("unknown", |info| {
+              if info.source == "caller" { "caller" }
+              else if info.through.is_some() { "reborrow" }
+              else { "other" }
+            });
+          (loan, kind, self.release_owners.outer_rejection(loan))
+        }).collect::<Vec<_>>());
+        let decisions = decisions.map_or_else(|| "untagged".to_owned(), |decisions|
+          serde_json::to_string(&decisions).expect("B6 decisions serialize"));
+        let source = branches[a].source;
+        let holder = r.name();
+        let lender = to.name();
+        eprintln!("RV3_RELEASE_B6\t{body}\t{end_id}\t{line}\t{holder}\t{lender}\t{id}\t{split_point}\t{a}\t{source:?}\t{decisions}");
+      }
       // An end moved into the arm a let-chain's later parts are drawn
       // in, on the split line (#1279), stays among the arrows the fn's
       // top level stacks on that line (a pattern's copy out of the
@@ -14466,6 +14512,11 @@ pub fn print_out_of_scope(&mut self){
     }
     }
   }
+}
+
+fn b6_lender<'a>(event: &ExternalEvent, holder: &ResourceAccessPoint, to: &'a ResourceTy) -> Option<&'a ResourceAccessPoint> {
+  // A RefDie gives nothing back to its lender (see emit_borrow_ends).
+  to.extract_rap().filter(|lender| *lender != holder && !matches!(event, ExternalEvent::RefDie { .. }))
 }
 
 

@@ -149,7 +149,7 @@ fn alternative_definitions_share_one_holder_mark() {
 }
 
 #[test]
-fn reborrow_lender_resolves_to_the_reference_column() {
+fn deref_lender_releases_on_the_reference_column() {
   check("reborrow", |visitor, facts| {
     for row in [51, 52] {
       let edge = release_at(facts, row, "*m");
@@ -157,9 +157,67 @@ fn reborrow_lender_resolves_to_the_reference_column() {
       let info = facts.loans.iter().find(|info| info.loan == loan).unwrap();
       let lender = visitor.release_lender(facts, info);
       assert!(matches!(lender, Some(ResourceTy::Deref(rap)) if rap.ref_local() == info.lender_local));
-      assert_eq!(visitor.release_owners.get(loan), super::super::Owner::Legacy);
+      assert!(visitor.release_owners.releases(loan), "the projected lender uses Releases");
+      let releases = marks(visitor, edge.occurrence);
+      assert_eq!(releases.iter().filter(|(_, e, _)| matches!(e,
+        ExternalEvent::MutableDie { to: ResourceTy::Deref(rap), .. } if rap.name() == "m"
+      )).count(), 1);
     }
   });
+}
+
+#[test]
+fn caller_lender_has_only_a_holder_mark_on_each_edge() {
+  check("caller_lender", |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.source == "caller").unwrap();
+    assert!(visitor.release_owners.releases(info.loan), "the caller loan uses Releases");
+    let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
+    assert_eq!(ends.len(), 2, "the skipped arm and the call return each end the loan");
+    for end in ends {
+      let releases = marks(visitor, end.fact.occurrence);
+      let [(_, mark, path)] = releases.as_slice() else { panic!("expected just the holder mark"); };
+      assert!(matches!(mark, ExternalEvent::MutableDie { from, to: ResourceTy::Caller, .. } if from.name() == "m"));
+      assert!(!path.is_empty());
+    }
+  });
+}
+
+#[test]
+fn field_lender_releases_only_the_borrowed_field() {
+  check("field_lender", |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "child")).unwrap();
+    assert!(visitor.release_owners.releases(info.loan), "the field lender uses Releases");
+    let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
+    assert_eq!(ends.len(), 2);
+    for end in ends {
+      let releases = marks(visitor, end.fact.occurrence);
+      let (_, mark, _) = releases.iter().find(|(_, e, _)| matches!(e,
+        ExternalEvent::MutableDie { to: ResourceTy::Deref(rap), .. } if rap.name() == "m"
+      )).expect("the projected lender releases on the reference column");
+      let title = &visitor.row_layout.fork_arrow_titles[&mark.get_id()];
+      assert!(title.contains(".left"), "{title}");
+    }
+  });
+}
+
+#[test]
+fn stored_call_tags_the_outer_holder_return() {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/arm_local_lender_outer_holder_1498.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "match_binding", verify: |visitor, facts| {
+    let (call, loan) = facts.call_relationships.calls.iter().find_map(|call| {
+      let receiver = call.holders.as_ref()?.receiver.as_ref()?;
+      let [operand] = receiver.loans.as_slice() else { return None; };
+      receiver.stored_arguments.contains(&operand.argument).then_some((call, operand.loan))
+    }).expect("the normal push takes a reference derived from the pattern binding");
+    assert!(visitor.reference_effects.ends(loan).any(|end| end.release && end.fact.occurrence.at == call.location));
+    let mut events = Vec::new();
+    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut events);
+    assert!(events.iter().any(|(_, event, path)| {
+      let (from, to) = endpoints(event);
+      from.name() == "vr" && to.name() == "x2" && !path.is_empty()
+        && visitor.end_loans.get(&event.get_id()).is_some_and(|loans| loans == &[loan])
+    }));
+  } });
 }
 
 #[test]

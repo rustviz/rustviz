@@ -26345,7 +26345,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m has a separate timeline path for each branch of this conditional",
             "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If m holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If w.o holds a borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "The assignment to w.o takes place after the branches join",
             "If w.o holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
         ],
         must_not_contain: &[
@@ -44510,10 +44510,17 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
         "m holds a mutable reference; it can read and write the borrowed resource",
         "m's mutable borrow ends",
     ]);
-    assert_dot_lines_in_order("param_pushed_into_vec_in_arm_1512", &[
-        "vr no longer borrows the resource r points to",
-        "r's immutable borrow ends",
-    ]);
+    let stored = run_with_local_backend("param_pushed_into_vec_in_arm_1512").timeline_panel_string();
+    for row in ["7", "15"] {
+        let notes = drawn_clauses(&stored, "r", row);
+        assert!(notes.iter().enumerate().any(|(i, (x, y, title))| {
+            title.split_once("vr no longer borrows the resource r points to").is_some_and(|(_, after)| {
+                after.contains("r's immutable borrow ends") || notes[i + 1..].iter()
+                    .take_while(|(nx, ny, _)| (nx, ny) == (x, y))
+                    .any(|(_, _, title)| title.contains("r's immutable borrow ends"))
+            })
+        }), "{row}: {notes:?}");
+    }
     assert_dot_lines_in_order("move_in_diverging_arm_reborrow_1537", &[
         "r no longer borrows the resource m points to",
         "m's mutable reference is moved (not the resource it points to)",
@@ -44533,11 +44540,19 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
     check_review_tip(&svg, "m2>s@L7:arrow:mutable_die",
         &["m2's mutable borrow of s ends", "This borrow no longer restricts access to s"],
         &["m's mutable borrow of s ends", "s is moved"]);
-    assert_dot_lines_in_order("let_else_move_reborrowed_param_1537", &[
+    let let_else = "let_else_move_reborrowed_param_1537";
+    // The failure successor moves m into m2 before returning None.
+    // The move transfers the caller's reference, and m2 has its own end.
+    assert_dot_lines_in_order(let_else, &[
         "r2 no longer borrows the resource m points to",
         "m's mutable reference is moved (not the resource it points to)",
-        "m's mutable borrow ends",
+        "The mutable reference moves into m2 and the loan continues there",
     ]);
+    let svg = run_with_local_backend(let_else).timeline_panel_string();
+    check_review_tip(&svg, "m@L4:dot:static_reacquire+move+mutable_die",
+        &["the loan continues there"], &["m's mutable borrow ends"]);
+    check_review_tip(&svg, "m2@L4:dot:acquire+mutable_die",
+        &["m2's mutable borrow ends"], &[]);
 }
 
 /// #1529, #1516: a loan ends before the use of its lender that it can't
@@ -46418,6 +46433,17 @@ fn copied_last_holder_gives_back_1884() {
 }
 
 #[test]
+fn construction_does_not_release_the_reference_it_stores_1884() {
+    let rv = run_with_local_backend("assign_branch_split_1463");
+    // MIR carries r3 through Some into w. The formatting call uses w
+    // after the join, so the construction is no release to a.
+    let body = fact_body(rv.facts().unwrap(), "main");
+    assert!(row_facts(body, 43).iter().any(|fact|
+        fact["ev"] == "BorrowEnd" && fact["lender"] == "a" && fact["holder"] == "w"));
+    assert!(rv_elements(&rv.timeline_panel_string(), "w.o>a@L39:arrow:static_die").is_empty());
+}
+
+#[test]
 fn copied_reference_return_names_the_reaching_holder_1884() {
     // MIR copies r into q. On each arm rustc permits s.clear() after
     // see returns, and rejects moving it above see (E0502).
@@ -48065,9 +48091,11 @@ fn call_and_return_paths_1909() {
     }
     let svg = run_with_local_backend("outlives_bound_1125").timeline_panel_string();
     for input in ["x", "y"] {
-        let id = format!("{input}@L2:dot:tied_param_note");
-        let tip = tooltip_of_id(&svg, &id).unwrap();
-        assert!(tip.contains("The signature ties both inputs to the result lifetime 'a"), "{tip}");
+        // The signature and both return paths share this source row.
+        // A path-specific end can share the dot with the signature note.
+        let notes = drawn_clauses(&svg, input, "2");
+        let (_, _, tip) = notes.iter().find(|(_, _, title)|
+            title.contains("The signature ties both inputs to the result lifetime 'a")).unwrap();
         assert!(!tip.contains("ties this input"), "{tip}");
     }
     let svg = run_with_local_backend("ref_var_call_arg_938").timeline_panel_string();
@@ -49587,6 +49615,8 @@ fn aggregate_hold_end_1941_joined_origins() {
     let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
     // Both issues run. The branch selects one reference and can write
     // through the unused lender. Only the c slot has the same reference.
+    // Copying ra into selected keeps a borrowed through read(copy.0).
+    assert!(rv_elements(&svg, "selected>a@L78:arrow:static_die").is_empty());
     for line in [84, 102] {
         check_review_tip(&svg, &format!("pair@L{line}:dot:duplicate"),
             &["pair's value is copied", "The shared borrow of c remains live.",

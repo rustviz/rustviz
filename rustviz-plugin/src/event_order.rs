@@ -1411,8 +1411,10 @@ impl<'tcx> Order<'_, 'tcx> {
                     restored.extend(l.made_through.iter().map(|original| (e.location, succ, *original)));
                 }
             }
+            let bound_parent = self.references.ends.get(&parent.get_id()).is_some_and(|effects|
+                effects.iter().any(|effect| effect.release && effect.key() == (loan, e.occurrence)));
             if parent_at.is_none_or(|p| p == at) && l.direct_holders.contains(r.name())
-                && names_lender(endpoints(parent).1, l)
+                && (bound_parent || names_lender(endpoints(parent).1, l))
                 && self.ends.get(&parent.get_id()).is_none_or(|ids| ids.contains(&loan)) {
                 ends.insert((e.location, succ, loan));
             }

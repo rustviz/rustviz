@@ -133,6 +133,19 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
 
   /// Returning a reborrow of a previous reference value cannot restore
   /// access through the replacement reference in that same slot.
+  pub(super) fn replaced_reborrow_parent(&self, info: &crate::facts::LoanInfo, occurrence: crate::facts::Occurrence,
+    local: rustc_middle::mir::Local,
+  ) -> Option<usize> {
+    let (Some(issue), [parent]) = (info.issue, info.made_through.as_slice()) else { return None };
+    self.reference_effects.stores.values().any(|store| {
+      let at = store.fact.occurrence.at;
+      store.destination.as_local() == Some(local) && store.incoming == Some(&[*parent])
+        && !store.installed.is_empty() && !store.installed.contains(parent)
+        && issue != at && dominates(self.mir_body, issue, at)
+        && (at == occurrence.at || occurrence_precedes(self.mir_body, store.fact.occurrence, occurrence.at))
+    }).then_some(*parent)
+  }
+
   pub(crate) fn describe_replaced_reborrow_ends(&mut self) {
     let Some(facts) = self.body_facts else { return };
     let switches = self.branch_switches();
@@ -144,7 +157,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let (Some(slot), Some(local)) = (reference_slot(facts, holder), lender.ref_local()) else { continue };
       let [loan] = self.end_loans[&id].as_slice() else { continue };
       let Some(info) = facts.loans.iter().find(|info| info.loan == *loan && info.lender_local == Some(local)) else { continue };
-      let (Some(issue), [parent], Some(kind)) = (info.issue, info.made_through.as_slice(), loan_kind_word(info)) else { continue };
+      let Some(kind) = loan_kind_word(info) else { continue };
       let mut boundaries = self.reference_effects.ends(*loan).filter(|end| {
         let Fact::BorrowEnd { to_line, .. } = end.fact.fact else { return false };
         end.fact.drop_route == DropRoute::Normal
@@ -155,15 +168,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       });
       let Some(end) = boundaries.next().filter(|end| boundaries.all(|other| other.key() == end.key())) else { continue };
       let occurrence = end.fact.occurrence;
-      if !self.reference_effects.stores.values().any(|store| {
-        let at = store.fact.occurrence.at;
-        store.destination.as_local() == Some(local) && store.incoming == Some(&[*parent])
-          && !store.installed.is_empty() && !store.installed.contains(parent)
-          && issue != at && dominates(self.mir_body, issue, at)
-          && (at == occurrence.at || occurrence_precedes(self.mir_body, store.fact.occurrence, occurrence.at))
-      }) {
-        continue;
-      }
+      if self.replaced_reborrow_parent(info, occurrence, local).is_none() { continue; }
       let source = styled_name_html(holder.name());
       let through = styled_name_html(lender.name());
       let title = format!("{source}'s {kind} borrow through the previous reference in {through} ends here. Ending the borrow doesn't move the borrowed value.");

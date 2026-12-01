@@ -103,3 +103,27 @@ fn loop_body_repoint(mut required: bool) {
         required = false;
     }
 }
+
+fn caller_lender(flag: bool, m: &mut String) {
+    if flag {
+        write(m);
+    } else {
+        let _unused = String::new();
+    }
+}
+
+struct Pair {
+    left: String,
+    right: String,
+}
+
+fn field_lender(flag: bool, m: &mut Pair) {
+    let child = &mut m.left;
+    m.right.push('r');
+    if flag {
+        write(child);
+    } else {
+        m.left.push('l');
+    }
+    m.left.push('!');
+}
