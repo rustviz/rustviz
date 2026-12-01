@@ -7091,9 +7091,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             // The shared loan lives on in another arm (`r = &t;` in one
             // arm, a read of r in another, x2 read after the `if`): as
             // for the end that gives the lender back below (#806), it
-            // ends at that read, in that arm, and
-            // `end_outer_borrows_in_arms` ends it in this one too, each
-            // saying the lender stays borrowed by the others. A RefDie at
+            // ends at that read, in that arm, and the release planner
+            // ends it in this one too, each saying the lender stays
+            // borrowed by the others. A RefDie at
             // the write alone left the other arm's leg of r holding a
             // reference down to the join, which had no dot (#1439).
             let sibling_end = self.loan_end(&ref_data)

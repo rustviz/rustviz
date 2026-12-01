@@ -319,7 +319,7 @@ fn sort_line_ends_by_row(e_data: &mut [(usize, ExternalEvent)], src_line: &HashM
 
 /// An arm's borrow end that gives its lender back while another
 /// reference's borrow of it, ended on the same source line, is drawn on a
-/// row below (`end_outer_borrows_in_arms` puts the end of a reference
+/// row below (the release planner can put the end of a reference
 /// declared before the conditional on a row of its own): the lender
 /// stays borrowed by that one in between, as `note_still_borrowed_below`
 /// says for a split stack. `let r2 = r;` in a `match` arm, r = &*m, both

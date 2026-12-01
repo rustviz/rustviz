@@ -305,8 +305,9 @@ impl Owners {
     matches!(self.get(loan), Owner::Releases(ReleaseClass::OuterReference(OuterLender::Caller | OuterLender::Projected)))
   }
 
-  pub(crate) fn outer_rejection(&self, loan: usize) -> String {
-    self.outer_rejections.get(&loan).map_or_else(|| "NoOuterReferenceDecision".to_owned(), |reason| format!("{reason:?}"))
+  /// Why a Legacy loan is not owned by the release planner (census only).
+  pub(super) fn rejection(&self, loan: usize) -> Option<OuterRejection> {
+    self.outer_rejections.get(&loan).copied()
   }
 
   pub(super) fn defer_outer(&mut self, loan: usize, reason: OuterRejection) {

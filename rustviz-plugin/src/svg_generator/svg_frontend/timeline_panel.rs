@@ -1547,7 +1547,7 @@ fn render_branch_dots(
         let anchor = join_anchor(visualization_data, hash, history, event);
         let cy = boundary_y(anchor);
         // A reference declared before the conditional whose
-        // borrow ended in every arm (`end_outer_borrows_in_arms`).
+        // borrow ended in every arm (the release planner's arm ends).
         let borrow_ended_in_every_arm = !mixed_moved && !all_moved
             && is.extract_rap().is_some_and(|r| r.is_ref())
             && all_paths_present(ty, branch_history.len())

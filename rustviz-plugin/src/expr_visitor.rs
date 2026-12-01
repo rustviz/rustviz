@@ -834,8 +834,7 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// borrowed on the path through the else arm, so the end is at its read.
   /// It can't be added while the arm holding the write is visited, or it
   /// would be drawn in that arm; `emit_borrow_ends` adds them at the top
-  /// level, where `end_outer_borrows_in_arms` moves each into the arm that
-  /// holds its line and ends the borrow in the other arms.
+  /// level, and the release planner places each loan's ends on its legs.
   pub late_old_ends: Vec<(usize, ExternalEvent)>,
   /// Where the possible borrows of a reference that an or-pattern in an
   /// `if let` / `while let` / `let` binds from different places end
@@ -14103,7 +14102,6 @@ pub fn print_out_of_scope(&mut self){
     empty_payloads.extend(&releases.fieldless);
     self.emit_reference_end_marks();
     self.discard_untagged_arm_ends();
-    self.end_outer_borrows_in_arms();
     self.place_nested_ends();
     // The exit walk must see the MIR returns inside a let-else, including
     // both arms of a nested test. Otherwise it adds another at the join.
@@ -14388,9 +14386,9 @@ pub fn print_out_of_scope(&mut self){
       let id = event.get_id();
       if self.end_loans.get(&id).is_some_and(|loans| !loans.is_empty()) { continue; }
       let Some((holder, to)) = borrow_end_of(event) else { continue };
-      let lender = b6_lender(event, holder, to);
+      let lender = template_lender(event, holder, to);
       if lender.is_some_and(|lender| lender.is_fn())
-        || branch_ending_borrow(self.preprocessed_events, holder, lender, *line).is_none() { continue; }
+        || template_conditional_arm(self.preprocessed_events, holder, lender, *line).is_none() { continue; }
       if let Some(loan) = self.untagged_end_loan(event, holder, to) {
         self.end_loans.insert(id, vec![loan]);
       }
@@ -14411,8 +14409,8 @@ pub fn print_out_of_scope(&mut self){
       let untagged = !self.row_layout.iterator_item_stops.contains(&id)
         && self.end_loans.get(&id).is_none_or(Vec::is_empty);
       let discard = untagged && borrow_end_of(ev).is_some_and(|(r, to)| {
-        let lender = b6_lender(ev, r, to);
-        !lender.is_some_and(|l| l.is_fn()) && branch_ending_borrow(self.preprocessed_events, r, lender, *line).is_some()
+        let lender = template_lender(ev, r, to);
+        !lender.is_some_and(|l| l.is_fn()) && template_conditional_arm(self.preprocessed_events, r, lender, *line).is_some()
       });
       if !discard { i += 1; continue; }
       if census {
@@ -14427,147 +14425,10 @@ pub fn print_out_of_scope(&mut self){
       self.preprocessed_events.remove(i);
     }
   }
-
-  /// A reference declared before an `if` / `match` whose last use is
-  /// inside one of its arms: its borrow ends in that arm, and on the
-  /// paths through the other arms it has already ended. `emit_borrow_ends`
-  /// adds the borrow's end at that last use's line on the fn's top
-  /// level, after the whole body is visited, so it was drawn on the
-  /// reference's and the lender's *parent* columns, in the middle of
-  /// the branch diamond, as if it happened whichever arm ran; the
-  /// reference's column then ran on through the diamond to the join.
-  ///
-  /// Move it into the arm, and give every other arm its own end of the
-  /// borrow: after the reference's last use in that arm, or where the
-  /// arm starts if it doesn't use it. The lender then gets its value
-  /// back on each path, so it gets a column in the conditional too.
-  /// Loops are left alone: a borrow used in a loop body lasts across
-  /// iterations.
-  fn end_outer_borrows_in_arms(&mut self) {
-    // What holds a borrow from where it's assigned: a reference or a
-    // value holding one, or a struct one of whose reference fields does
-    // (`x` for `x.part`).
-    let holders = borrow_holders(&self.borrow_map);
-    let census = std::env::var_os("RV3_RELEASE_CENSUS").is_some();
-    // Until nothing more moves: moving one end into the arms makes its
-    // lender live in the conditional (`end_borrow_in_arms`), and that
-    // lender's own end, listed before it, ends in the arms too (a
-    // parameter `m` reborrowed by `m2 = &mut *m`, m2 last used in one
-    // arm, #1513).
-    let mut moved = true;
-    while moved {
-    moved = false;
-    let mut i = 0;
-    while i < self.preprocessed_events.len() {
-      let (line, ev) = &self.preprocessed_events[i];
-      if self.row_layout.iterator_item_stops.contains(&ev.get_id())
-        || self.end_loans.get(&ev.get_id()).is_some_and(|ids|
-          ids.iter().any(|&id| self.release_owners.get(id) != crate::end_placement::Owner::Legacy))
-      {
-        i += 1;
-        continue;
-      }
-      let Some((r, to)) = borrow_end_of(ev) else { i += 1; continue; };
-      let lender = b6_lender(ev, r, to);
-      // A function's column isn't drawn in a conditional's arms.
-      let Some((k, a)) = branch_ending_borrow(self.preprocessed_events, r, lender, *line).filter(|_| !lender.is_some_and(|l| l.is_fn())) else {
-        i += 1;
-        continue;
-      };
-      if self.end_loans.get(&ev.get_id()).is_none_or(Vec::is_empty) {
-        // `discard_untagged_arm_ends` removed every untagged end that was
-        // in a conditional before this pass. One that reaches a conditional
-        // only after another end moved is discarded the same way here.
-        let id = ev.get_id();
-        if census {
-          let body = self.body_facts.map_or("", |facts| facts.func.as_str());
-          eprintln!("RV3_B6_DISCARDED\t{body}\t{id}\t{line}\t{}\t{}", r.name(), to.name());
-        }
-        if let Some(arrows) = self.event_line_map.get_mut(line) {
-          arrows.retain(|arrow| arrow.get_id() != id);
-        }
-        self.preprocessed_events.remove(i);
-        continue;
-      }
-      if census {
-        let ExternalEvent::Branch { id, split_point, branches, .. } = &self.preprocessed_events[k].1 else {
-          unreachable!("branch_ending_borrow returns a branch");
-        };
-        let end_id = ev.get_id();
-        let body = self.body_facts.map_or("", |facts| facts.func.as_str());
-        let loans = self.end_loans.get(&end_id).filter(|ids| !ids.is_empty());
-        let decisions = loans.map(|ids| ids.iter().map(|&loan| {
-          let kind = self.body_facts.and_then(|facts| facts.loans.iter().find(|info| info.loan == loan))
-            .map_or("unknown", |info| {
-              if info.source == "caller" { "caller" }
-              else if info.through.is_some() { "reborrow" }
-              else { "other" }
-            });
-          (loan, kind, self.release_owners.outer_rejection(loan))
-        }).collect::<Vec<_>>());
-        let decisions = decisions.map_or_else(|| "untagged".to_owned(), |decisions|
-          serde_json::to_string(&decisions).expect("B6 decisions serialize"));
-        let source = branches[a].source;
-        let holder = r.name();
-        let lender = to.name();
-        eprintln!("RV3_RELEASE_B6\t{body}\t{end_id}\t{line}\t{holder}\t{lender}\t{id}\t{split_point}\t{a}\t{source:?}\t{decisions}");
-      }
-      // An end moved into the arm a let-chain's later parts are drawn
-      // in, on the split line (#1279), stays among the arrows the fn's
-      // top level stacks on that line (a pattern's copy out of the
-      // scrutinee), so a row is added for it, but is drawn only in the
-      // arm, which lists it in its line map (`arm_drawn` in
-      // svg_generation.rs).
-      let at_split = matches!(&self.preprocessed_events[k].1, ExternalEvent::Branch { split_point, .. } if split_point == line);
-      // (Unless that arm moved r on, `&& { let w = r; take(w); true }`,
-      // #1262: what holds it now ends the borrow there, and no arm
-      // draws this end, so it leaves the top level's stack.)
-      let handed_off = at_split && matches!(&self.preprocessed_events[k].1, ExternalEvent::Branch { branches, .. }
-        if handed_off_in(&branches[a].e_data, r, &self.moved_into_result, &holders));
-      let (r, lender) = (r.clone(), lender.cloned());
-      let ev = self.preprocessed_events.remove(i);
-      if handed_off {
-        let id = ev.1.get_id();
-        if let Some(evs) = self.event_line_map.get_mut(&ev.0) {
-          evs.retain(|e| e.get_id() != id);
-        }
-      }
-      // Arrows listed together on a line are drawn one below the other,
-      // with a blank row per extra arrow. An arm's line map also lists
-      // arrows to and from functions (#419), so listing the moved arrow
-      // there would add a row the top level didn't have; list it only
-      // if it was stacked with other arrows at the top level. An arrow
-      // its line map doesn't list is drawn first on its line.
-      let stacked = at_split || self.event_line_map.get(&ev.0).is_some_and(|evs| evs.len() > 1);
-      // The line the reference's current loan was made on, if `ev` ends
-      // that loan. An end of an earlier loan (`c = &y;` ends c's loan of
-      // x, made before the conditional; #778, #801) isn't described by it.
-      let made = self.borrow_map.get(r.name()).filter(|d| ends_current_loan(&ev.1, d)).map(|d| d.assigned_at);
-      let copies = *self.unique_id;
-      let original = ev.1.get_id();
-      let facts = self.body_facts;
-      let ids = self.end_loans.get(&original);
-      let mut entry_end = |arm, id| {
-        let (row, edge) = facts?.reference_end_entering(arm, r.ref_local()?, ids?)?;
-        self.row_layout.record_arm_point(id, edge);
-        Some((row, matches!(edge.fact, crate::facts::Fact::HoldEnd { .. })))
-      };
-      let original_row = ev.0;
-      let moved_entry = end_borrow_in_arms(self.preprocessed_events, ev, &r, lender.as_ref(), made, stacked,
-        self.unique_id, &self.moved_into_result, &holders, &mut entry_end);
-      if moved_entry {
-        if let Some(arrows) = self.event_line_map.get_mut(&original_row) { arrows.retain(|e| e.get_id() != original); }
-      }
-      if let Some(loans) = self.end_loans.get(&original).cloned() {
-        for id in copies..*self.unique_id { self.end_loans.insert(id,loans.clone()); }
-      }
-      moved = true;
-    }
-    }
-  }
 }
 
-fn b6_lender<'a>(event: &ExternalEvent, holder: &ResourceAccessPoint, to: &'a ResourceTy) -> Option<&'a ResourceAccessPoint> {
+/// The lender column a walk-time end template gives back to.
+fn template_lender<'a>(event: &ExternalEvent, holder: &ResourceAccessPoint, to: &'a ResourceTy) -> Option<&'a ResourceAccessPoint> {
   // A RefDie gives nothing back to its lender (see emit_borrow_ends).
   to.extract_rap().filter(|lender| *lender != holder && !matches!(event, ExternalEvent::RefDie { .. }))
 }
@@ -15147,29 +15008,12 @@ fn note_sharers_in(events: &mut [(usize, ExternalEvent)], sharers: &[Sharer], en
   }
 }
 
-/// Whether `e`, the end of a borrow `d` describes the reference of,
-/// gives back `d`'s loan (rather than one the reference held earlier).
-fn ends_current_loan(e: &ExternalEvent, d: &RefData) -> bool {
-  let Some(l) = borrow_end_of(e).and_then(|(_, to)| to.extract_rap()) else { return true };
-  d.lender.extract_rap() == Some(l) || d.co_lenders.iter().any(|c| c.extract_rap() == Some(l))
-}
-
-/// Whether `events` (looking into nested conditionals) make `r` borrow
-/// from `lender` on or before `line`: a loan made inside an arm.
-fn loan_made_in(events: &[(usize, ExternalEvent)], r: &ResourceAccessPoint, lender: &ResourceAccessPoint, line: usize) -> bool {
-  events.iter().any(|(l, e)| match e {
-    ExternalEvent::Branch { branches, .. } => branches.iter().any(|b| loan_made_in(&b.e_data, r, lender, line)),
-    ExternalEvent::StaticBorrow { from, to: ResourceTy::Value(t), .. }
-    | ExternalEvent::MutableBorrow { from, to: ResourceTy::Value(t), .. } => {
-      *l <= line && t == r && from.extract_rap() == Some(lender)
-    }
-    _ => false,
-  })
-}
-
 /// The `if` / `match` among `events` that `r` is live in (declared
-/// before it) and whose arm `a` holds `line`: (its index, a).
-pub(crate) fn branch_ending_borrow(events: &[(usize, ExternalEvent)], r: &ResourceAccessPoint, lender: Option<&ResourceAccessPoint>, line: usize) -> Option<(usize, usize)> {
+/// before it) and whose arm `a` holds `line`: (its index, a). A walk-time
+/// end template there needs a compiler loan (`tag_outer_borrow_ends`) or
+/// is discarded (`discard_untagged_arm_ends`); the release planner draws
+/// every loan's ends on the conditional's legs.
+pub(crate) fn template_conditional_arm(events: &[(usize, ExternalEvent)], r: &ResourceAccessPoint, lender: Option<&ResourceAccessPoint>, line: usize) -> Option<(usize, usize)> {
   events.iter().enumerate().find_map(|(k, (if_line, ev))| {
     let ExternalEvent::Branch { branches, live_vars, split_point, merge_point, branch_type, .. } = ev else { return None };
     // Declared before the conditional: a `let` inside an arm is in that
@@ -15180,7 +15024,7 @@ pub(crate) fn branch_ending_borrow(events: &[(usize, ExternalEvent)], r: &Resour
     // alive; one MIR ends as an arm starts): on the lender's column the
     // end landed between the arms' legs, on neither (#1417). It ends in
     // the arms as a live one's does, and r gets a column in the
-    // conditional for it (`end_borrow_in_arms`).
+    // conditional for it.
     let lends_live = || lender.is_some_and(|l| live_vars.contains(l)) && !r.is_temporary() && !r.is_fn();
     if matches!(branch_type, BranchType::Loop(..))
       || !(live_vars.contains(r) || lends_live())
@@ -15199,7 +15043,7 @@ pub(crate) fn branch_ending_borrow(events: &[(usize, ExternalEvent)], r: &Resour
     // several lines splits on the `if` line, #1291, so its parts are on
     // the arm's own lines.) When the part moves r on, `&& { let w = r;
     // take(w); true }`, what it moved r into ends the borrow in that arm
-    // (`end_borrow_in_arms` skips it there); the other arms still end
+    // (the hand-off is not this template's end); the other arms still end
     // r's own, after the condition, not above the split before r was
     // moved (#1262).
     let chain_part = |line: usize| (matches!(branch_type, BranchType::If(..)) && line < *merge_point)
@@ -15231,19 +15075,6 @@ pub(crate) fn branch_ending_borrow(events: &[(usize, ExternalEvent)], r: &Resour
   })
 }
 
-/// Whether `events` (an arm's, not looking into nested conditionals)
-/// move the reference `r` into another reference, which then holds
-/// its borrow, or into a call whose result a holder keeps (`let r2 =
-/// id(r);`, `moved_into_result`, #1128; see `ref_handed_off`). Also a
-/// value that holds a borrow (`r`: `Vec<&T>`, `Option<Part>`) moved into
-/// a variable that holds it from there (`let x = u;`, `if let Some(x) = o`
-/// with `x.part`; `holders`, #1198).
-fn handed_off_in(events: &[(usize, ExternalEvent)], r: &ResourceAccessPoint, moved_into_result: &HashSet<usize>, holders: &HashSet<String>) -> bool {
-  events.iter().any(|(_, e)| matches!(e,
-    ExternalEvent::Move { from: ResourceTy::Value(f), to: ResourceTy::Value(t), id, .. }
-      if f == r && (t.is_ref() || (t.is_fn() && moved_into_result.contains(id)) || (!r.is_ref() && holders.contains(t.name())))))
-}
-
 /// Whether `e` uses `r`; a conditional `r` is live in does.
 pub(super) fn touches(e: &ExternalEvent, r: &ResourceAccessPoint) -> bool {
   match e {
@@ -15253,204 +15084,6 @@ pub(super) fn touches(e: &ExternalEvent, r: &ResourceAccessPoint) -> bool {
       from.extract_rap() == Some(r) || to.extract_rap() == Some(r)
     }
   }
-}
-
-/// Where `r` is last used in `events` (one arm's): (line, index just
-/// after that event). A nested conditional counts up to its join.
-fn last_use_in(events: &[(usize, ExternalEvent)], r: &ResourceAccessPoint) -> Option<(usize, usize)> {
-  // (Also a dot saying the condition may have moved r, which the arm
-  // starts with: r's column runs to it, and not always further, #1279.)
-  let i = events.iter().rposition(|(_, e)| touches(e, r)
-    || matches!(e, ExternalEvent::LoopExitMove { ro, .. } if ro == r))?;
-  let line = match &events[i].1 {
-    ExternalEvent::Branch { merge_point, .. } => *merge_point,
-    _ => events[i].0,
-  };
-  Some((line, i + 1))
-}
-
-/// Put `ev`, the end of `r`'s borrow (see `end_outer_borrows_in_arms`),
-/// into `events`: into the arm of the conditional that holds its line
-/// (recursing into nested conditionals), with a copy ending the borrow
-/// in each other arm; or, if no conditional holds it, in line order.
-/// `made`: the line the borrow was made on, if `ev` ends the reference's
-/// current loan. A borrow made inside an arm (`c = &y;` in the `if` arm,
-/// or `c = d;` copying a reference there) doesn't exist on the paths
-/// through the other arms, so they get no end of it (#800). The end of a
-/// loan made before the conditional (`c`'s old loan of `x`, which `c = &y;`
-/// ends on one path and a read ends on the other, #778) still ends on
-/// every arm.
-pub(crate) fn end_borrow_in_arms(
-  events: &mut Vec<(usize, ExternalEvent)>,
-  ev: (usize, ExternalEvent),
-  r: &ResourceAccessPoint,
-  lender: Option<&ResourceAccessPoint>,
-  made: Option<usize>,
-  in_line_map: bool,
-  unique_id: &mut usize,
-  moved_into_result: &HashSet<usize>,
-  holders: &HashSet<String>,
-  entry_end: &mut impl FnMut(crate::facts::SourceArm, usize) -> Option<(usize, bool)>,
-) -> bool {
-  let Some((k, a)) = branch_ending_borrow(events, r, lender, ev.0) else {
-    // Right after r's last use on or before its line, ahead of other
-    // events on that line: in `Some(x) => ..` on `third`, third's
-    // borrow ends once x is copied out of it, before x borrows v.
-    // Never ahead of an event on an earlier line: an arm's rows are laid
-    // out in event order, so an end listed right after the move into
-    // the arm's pattern, with the `r`-using lines still to come, pushed
-    // those lines a row down (#712).
-    let after_touch = events.iter().rposition(|(l, e)| *l <= ev.0 && touches(e, r));
-    let after_earlier = events.iter().rposition(|(l, _)| *l < ev.0);
-    let at = after_touch.max(after_earlier).map_or(0, |i| i + 1);
-    events.insert(at, ev);
-    return false;
-  };
-  let ExternalEvent::Branch { branches, live_vars, branch_type, split_point, merge_point, .. } = &mut events[k].1 else {
-    unreachable!("branch_ending_borrow returns a Branch")
-  };
-  let ev_lender = borrow_end_of(&ev.1).and_then(|(_, to)| to.extract_rap());
-  let made_in_arm = made.is_some_and(|m| *split_point < m && m <= ev.0 && m < *merge_point)
-    || ev_lender.is_some_and(|l| branches.iter().any(|b| loan_made_in(&b.e_data, r, l, ev.0)));
-  // The lender gets its value back in each arm, so it has a column in
-  // the conditional, and so does r, which ends its borrow there. (Not a
-  // lender an arm declares, `Some(x2) => vr.push(x2.as_str())`: it exists
-  // only in that arm, which ends the borrow. Made live, it was drawn
-  // forking at the `match` before it existed, its events twice, and
-  // joining "still has no value", #1498.)
-  if let Some(l) = lender.filter(|l| !branches.iter().any(|b| b.decl_vars.contains(l))) {
-    live_vars.insert(l.clone());
-  }
-  live_vars.insert(r.clone());
-  let mut original_at_entry = false;
-  for (b, arm) in branches.iter_mut().enumerate() {
-    if !made_in_arm {
-      let id = if b == a { ev.1.get_id() } else { *unique_id };
-      if let Some((row, own)) = arm.source.and_then(|arm| entry_end(arm, id)) {
-        if b == a { original_at_entry = true; } else { *unique_id += 1; }
-        let mut end = ev.1.clone();
-        if own {
-          let (_, to) = borrow_end_of(&end).unwrap();
-          end = ExternalEvent::RefDie { slot: end.end_slot().unwrap(), from: ResourceTy::Value(r.clone()),
-            to: to.clone(), num_curr_borrowers: 1, id };
-        } else {
-          match &mut end {
-            ExternalEvent::StaticDie { id: i, .. } | ExternalEvent::MutableDie { id: i, .. } | ExternalEvent::RefDie { id: i, .. } => *i = id,
-            _ => unreachable!(),
-          }
-        }
-        arm.e_data.insert(0, (row, end));
-        continue;
-      }
-    }
-    if b == a {
-      // `let h2 = h;` in this arm moved r's reference on (a `&mut`, or
-      // a struct's field with the struct, #637): what holds it now
-      // ends the borrow on this path, so r doesn't (#209).
-      if handed_off_in(&arm.e_data, r, moved_into_result, holders) {
-        continue;
-      }
-      let inner = branch_ending_borrow(&arm.e_data, r, lender, ev.0);
-      // A let-chain nested here (`} else if let Some(x) = o && bump(r) {`,
-      // #1279) whose split line has this arm's own arrows on it (the
-      // pattern's copy): the end is listed with them, so a row is added
-      // for it, though only the inner arm draws it.
-      let inner_split = inner.is_some_and(|(k2, _)| matches!(&arm.e_data[k2].1,
-        ExternalEvent::Branch { split_point, .. } if *split_point == ev.0));
-      if ev.1.is_arrow_ev() && ((in_line_map && inner.is_none())
-        || (inner_split && arm.line_map.get(&ev.0).is_some_and(|evs| !evs.is_empty()))) {
-        arm.line_map.entry(ev.0).or_default().push(ev.1.clone());
-      }
-      original_at_entry = end_borrow_in_arms(&mut arm.e_data, ev.clone(), r, lender, made, in_line_map,
-        unique_id, moved_into_result, holders, entry_end);
-      if original_at_entry {
-        if let Some(arrows) = arm.line_map.get_mut(&ev.0) { arrows.retain(|e| e.get_id() != ev.1.get_id()); }
-      }
-      continue;
-    }
-    if made_in_arm {
-      continue;
-    }
-    let mut copy = ev.1.clone();
-    match &mut copy {
-      ExternalEvent::StaticDie { id, .. } | ExternalEvent::MutableDie { id, .. } | ExternalEvent::RefDie { id, .. } => {
-        *id = *unique_id;
-        *unique_id += 1;
-      }
-      _ => unreachable!("only a borrow's end is moved into arms"),
-    }
-    // An arm that gives `r` a new value (`c = &y;`) ends the loan `r`
-    // held before it on that line, ahead of the new borrow: the
-    // lender is free again before `r` borrows anything else (#806).
-    let new_value = arm.e_data.iter().position(|(_, e)| matches!(e,
-      ExternalEvent::StaticBorrow { to: ResourceTy::Value(t), .. }
-      | ExternalEvent::MutableBorrow { to: ResourceTy::Value(t), .. }
-      | ExternalEvent::Move { to: ResourceTy::Value(t), .. }
-      | ExternalEvent::Copy { to: ResourceTy::Value(t), .. } if t == r));
-    if let Some(i) = new_value.filter(|_| last_use_in(&arm.e_data, r).is_some()) {
-      let line = arm.e_data[i].0;
-      arm.e_data.insert(i, (line, copy));
-      continue;
-    }
-    end_after_last_use(&mut arm.e_data, branch_type.get_start_end(b).0, copy, r, lender, unique_id);
-  }
-  original_at_entry
-}
-
-/// Put `end`, a copy of the end of `r`'s borrow, into `events` (an arm's,
-/// starting on line `start`) after the arm's last use of r; or, if the
-/// arm doesn't use r, first thing in the arm: on that path the borrow
-/// ended before it. When that last use is a conditional nested in the
-/// arm (r used in some of its arms), the borrow ends on each of its
-/// paths, after r's last use there, not at its join: on a path that
-/// doesn't use r the lender is free again from the start of that arm
-/// (`if n > 2 { println!("{}", a); } else { println!("{}", m); }`
-/// with `m = &mut a` used in another outer arm too, #1520).
-fn end_after_last_use(
-  events: &mut Vec<(usize, ExternalEvent)>,
-  start: usize,
-  end: ExternalEvent,
-  r: &ResourceAccessPoint,
-  lender: Option<&ResourceAccessPoint>,
-  unique_id: &mut usize,
-) {
-  let at = match last_use_in(events, r) {
-    Some((_, i)) if matches!(&events[i - 1].1, ExternalEvent::Branch { branches, branch_type, .. }
-      if !matches!(branch_type, BranchType::Loop(..)) && !branches.iter().any(|b| b.decl_vars.contains(r))) => {
-      let ExternalEvent::Branch { branches, live_vars, branch_type, .. } = &mut events[i - 1].1 else { unreachable!("matched above") };
-      if let Some(l) = lender {
-        live_vars.insert(l.clone());
-      }
-      for (b, arm) in branches.iter_mut().enumerate() {
-        let mut copy = end.clone();
-        if b > 0 {
-          match &mut copy {
-            ExternalEvent::StaticDie { id, .. } | ExternalEvent::MutableDie { id, .. } | ExternalEvent::RefDie { id, .. } => {
-              *id = *unique_id;
-              *unique_id += 1;
-            }
-            _ => unreachable!("only a borrow's end is moved into arms"),
-          }
-        }
-        end_after_last_use(&mut arm.e_data, branch_type.get_start_end(b).0, copy, r, lender, unique_id);
-      }
-      return;
-    }
-    // A note that r may have been moved where a labeled block ends
-    // (`'blk: { if d { break 'blk; } drop(m); }`) after the arm moved r:
-    // the loan went with the move, so the end is drawn there, not on
-    // r's column after it was moved (#1531).
-    Some((_, i)) if matches!(&events[i - 1].1, ExternalEvent::LoopExitMove { ro, .. } if ro == r)
-      && events[..i - 1].iter().any(|(_, e)| matches!(e, ExternalEvent::Move { from: ResourceTy::Value(f), .. } if f == r)) => {
-      let j = events[..i - 1].iter().rposition(|(_, e)| matches!(e, ExternalEvent::Move { from: ResourceTy::Value(f), .. } if f == r))
-        .unwrap_or_default();
-      (events[j].0, j + 1)
-    }
-    // After the arm's last use of r.
-    Some(at) => at,
-    None => (start, events.iter().position(|(el, _)| *el >= start).unwrap_or(events.len())),
-  };
-  events.insert(at.1, (at.0, end));
 }
 
 /// A HoldEnd on a branch edge belongs to its arm even if the entire
@@ -15698,23 +15331,6 @@ fn ownership_after(events: &[(usize, ExternalEvent)], rap_name: &str, start: Opt
     }
   }
   start
-}
-
-/// What holds a borrow from where it's assigned: a reference or a value
-/// holding one, or a struct one of whose reference fields does (`x` for
-/// `x.part`). See `handed_off_in`.
-pub(crate) fn borrow_holders(borrow_map: &HashMap<String, RefData>) -> HashSet<String> {
-  let mut h = HashSet::new();
-  #[expect(clippy::disallowed_methods, clippy::iter_over_hash_type, reason = "collected into a set")]
-  for k in borrow_map.keys() {
-    let mut n = k.as_str();
-    h.insert(n.to_owned());
-    while let Some((p, _)) = n.rsplit_once('.') {
-      h.insert(p.to_owned());
-      n = p;
-    }
-  }
-  h
 }
 
 /// The values the `break`s of a `loop` carry out of it (`let r = loop

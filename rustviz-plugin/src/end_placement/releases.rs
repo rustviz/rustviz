@@ -1282,7 +1282,10 @@ impl ExprVisitor<'_, '_> {
     if std::env::var_os("RV3_RELEASE_CENSUS").is_none() { return; }
     let Some(facts) = self.body_facts else { return };
     for (loan, owner) in self.release_owners.iter() {
-      eprintln!("RV3_RELEASE_OWNER\t{}\t{loan}\t{owner:?}", facts.func);
+      match self.release_owners.rejection(loan) {
+        Some(reason) => eprintln!("RV3_RELEASE_OWNER\t{}\t{loan}\t{owner:?}\t{reason:?}", facts.func),
+        None => eprintln!("RV3_RELEASE_OWNER\t{}\t{loan}\t{owner:?}", facts.func),
+      }
     }
     let leg_boundaries: BTreeSet<_> = facts.legs.samples.iter().filter(|sample| !sample.leg.is_empty()
       || matches!(sample.boundary, crate::facts::legs::Boundary::Join(_)))
