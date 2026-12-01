@@ -1252,7 +1252,16 @@ impl<'a> ExprVisitor<'a, '_> {
         _ if holders.is_empty() => "The borrow remains live at this point.".to_owned(),
         _ => String::new(),
       };
+      // D2: only the single lifetime of a variable that since got
+      // another reference keeps the loan; it ends at that variable's last use.
+      let region = loan.filter(|_| ends.len() == 1)
+        .and_then(|loan| Some((loan, loan.region_holder.as_deref().filter(|holder| *holder != rap.name())?)));
       let continuing = match holders.as_slice() {
+        [] if region.is_some() => {
+          let (loan, holder) = region.unwrap();
+          let lender = self.fork_lender(loan).unwrap_or_else(|| styled_name_html(&loan.lender));
+          format!("{lender} stays borrowed until {}'s last use.", styled_name_html(holder))
+        }
         [] => remains,
         [holder] => format!("{remains} {holder} still keeps the borrow live.").trim_start().to_owned(),
         [rest @ .., last] => format!("{remains} {} and {last} still keep the borrow live.", rest.join(", ")).trim_start().to_owned(),

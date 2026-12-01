@@ -998,6 +998,16 @@ pub(crate) struct SyntheticCell {
     pub holds: BTreeSet<usize>,
     /// The reference it holds is still in use (`liveness.rs`).
     pub(crate) live: super::liveness::Live,
+    /// For an enum: what the moves that can reach here left in each variant
+    /// they took fields from (`emptied`: every field that needs drop is
+    /// gone; `kept`: some still own a value).
+    pub variant_rest: Option<VariantRest>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VariantRest {
+    pub emptied: bool,
+    pub kept: bool,
 }
 
 pub(crate) type SyntheticCells = BTreeMap<TransientPlace, SyntheticCell>;
@@ -1010,6 +1020,11 @@ pub struct LoanInfo {
     /// such a loan (`ReleaseClass::NamedHolder`).
     #[serde(skip)]
     pub inherited_holders: BTreeSet<String>,
+    /// D2: the loan's own variable, given another reference before this
+    /// loan's release, when no other place carries the loan there. NLL's
+    /// single lifetime of that variable is all that keeps it borrowed.
+    #[serde(skip)]
+    pub region_holder: Option<String>,
     #[serde(skip)]
     pub issue: Option<rustc_middle::mir::Location>,
     /// Base local of the actual borrowed place, including projected places.
@@ -1578,6 +1593,28 @@ pub(crate) struct ScopeEnd {
     pub field_order: Vec<usize>,
     pub moved: bool,
     pub unassigned: bool,
+    /// D5: a drop-flag scope end reached only through one loop's exits,
+    /// each of which leaves the place surely holding its value or surely
+    /// moved: what each way out of the loop leaves to drop.
+    pub loop_exits: Option<Vec<LoopExitDrop>>,
+}
+
+/// How a loop was left on the way to a scope end (D5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LoopExitWay {
+    /// A `break` on this source line.
+    Break(usize),
+    /// A `while` loop's condition was false.
+    Condition,
+    /// A `for` loop's iterator ran out.
+    Exhausted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct LoopExitDrop {
+    pub way: LoopExitWay,
+    /// The place holds its value on this exit, so the scope end drops it.
+    pub drops: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1677,6 +1714,10 @@ impl ScopeEnds {
     pub(super) fn insert(&mut self, local: rustc_middle::mir::Local, column: &str, end: ScopeEnd) {
         let ends = self.places.entry(local).or_default().entry(column.to_owned()).or_default();
         if !ends.contains(&end) { ends.push(end); }
+    }
+
+    pub(super) fn ends_mut(&mut self) -> impl Iterator<Item = (&String, &mut ScopeEnd)> {
+        self.places.values_mut().flat_map(|paths| paths.iter_mut().flat_map(|(name, ends)| ends.iter_mut().map(move |end| (name, end))))
     }
 
     pub(crate) fn for_place(&self, local: rustc_middle::mir::Local, column: &str) -> &[ScopeEnd] {

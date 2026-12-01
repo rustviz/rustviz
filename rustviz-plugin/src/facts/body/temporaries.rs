@@ -38,8 +38,10 @@ pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, 
 
 /// A field without its own move path inherits its nearest tracked parent's
 /// shallow initialization. A moved sibling does not move this field.
+/// `moved` says whether a move out of a move path can reach the sites:
+/// borrowck also counts an inactive variant's payload uninitialized.
 pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 'tcx>,
-    place: Place<'tcx>, sites: &[Location], after: bool,
+    place: Place<'tcx>, sites: &[Location], after: bool, moved: &mut dyn FnMut(MovePathIndex) -> bool,
 ) -> Option<SyntheticCell> {
     let (path, exact) = match flow.md.rev_lookup.find(place.as_ref()) {
         LookupResult::Exact(path) => (path, true),
@@ -59,6 +61,7 @@ pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 't
         }),
         _ => None,
     };
+    let variant_rest = exact.then(|| variant_rest(tcx, flow, place, &state, moved)).flatten();
     let places = |paths: Vec<MovePathIndex>| paths.into_iter()
         .map(|p| TransientPlace::new(tcx, flow.md.move_paths[p].place)).collect();
     Some(SyntheticCell {
@@ -70,7 +73,36 @@ pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 't
         may_lend: false,
         holds: BTreeSet::new(),
         live: Default::default(),
+        variant_rest,
     })
+}
+
+/// Per variant of an enum place: the fields moves reaching here took out
+/// of it, and whether any field that needs drop is still left.
+fn variant_rest<'tcx>(tcx: TyCtxt<'tcx>, flow: &Flow<'_, '_, 'tcx>, place: Place<'tcx>, state: &InitState,
+    moved: &mut dyn FnMut(MovePathIndex) -> bool,
+) -> Option<VariantRest> {
+    let ty = place.ty(flow.body, tcx).ty;
+    let TyKind::Adt(def, args) = *ty.kind() else { return None };
+    if !def.is_enum() { return None; }
+    let typing_env = TypingEnv::post_analysis(tcx, flow.body.source.def_id());
+    let depth = place.projection.len();
+    let mut taken = BTreeMap::<rustc_abi::VariantIdx, BTreeSet<usize>>::new();
+    for &m in state.sub_moved.iter().chain(&state.sub_maybe) {
+        let projection = flow.md.move_paths[m].place.projection;
+        let (Some(ProjectionElem::Downcast(_, variant)), Some(ProjectionElem::Field(field, _))) =
+            (projection.get(depth), projection.get(depth + 1)) else { continue };
+        if projection.len() != depth + 2 || !moved(m) { continue; }
+        taken.entry(*variant).or_default().insert(field.index());
+    }
+    if taken.is_empty() { return None; }
+    let mut rest = VariantRest { emptied: false, kept: false };
+    for (variant, fields) in taken {
+        let left = def.variant(variant).fields.iter().enumerate().any(|(i, field)|
+            !fields.contains(&i) && field.ty(tcx, args).needs_drop(tcx, typing_env));
+        if left { rest.kept = true; } else { rest.emptied = true; }
+    }
+    Some(rest)
 }
 
 /// Locate the nearest merge feeding this drop through a suffix that cannot

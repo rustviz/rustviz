@@ -291,8 +291,11 @@ impl Owners {
         else { Err(OuterRejection::NoHolderColumn) }
       })();
       // The walk never drew the fact-named holder holding this loan, so the
-      // legacy producer can't draw its release; the planner owns it.
-      let named_holder = (!loan.inherited_holders.is_empty())
+      // legacy producer can't draw its release; the planner owns it. So
+      // too when only a variable's single lifetime keeps the loan (D2): the
+      // walk would credit a column that no longer holds it. (Not for a loan
+      // handed through a call's slots, whose ends the planner can't place.)
+      let named_holder = (!loan.inherited_holders.is_empty() || loan.region_holder.is_some() && loan.via_call.is_empty())
         .then(|| outer_lender(tcx, body, bwf, facts, loan).ok()).flatten();
       match (eligibility, named_holder) {
         (Ok(lender), _) => { owners.loans.insert(id, Owner::Releases(ReleaseClass::OuterReference(lender))); }
