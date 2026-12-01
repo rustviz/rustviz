@@ -3352,6 +3352,12 @@ fn render_dot(
         if let Some(cases) = visualization_data.row_layout.fork_end_cases.get(&event.get_id()) {
             data.title.clone_from(cases);
         }
+        if let (Event::StaticReacquire { .. } | Event::MutableReacquire { .. }, Some((into, mutable, chain)))
+            = (event, layout.chain_release_ends.get(&event.get_id()))
+        {
+            let lender = &visualization_data.timelines[hash].resource_access_point;
+            data.title = hover_messages::event_dot_chain_ref_reacquire(&lender.name().to_owned(), into, *mutable, lender.holds_value(), chain);
+        }
         if let Some((title, restored)) = layout.joined_end_titles.get(&event.get_id()) {
             data.title.clone_from(title);
             if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {

@@ -819,6 +819,8 @@ impl<'a> ExprVisitor<'a, '_> {
 
     let mut marks = HolderMarks::new();
     let mut row_marks = BTreeMap::<(TransientPlace, Path, usize), (usize, ResourceAccessPoint, bool, rustc_middle::mir::Location)>::new();
+    // Other producers' dots that took a holder's mark: whether one carries a release.
+    let mut adopted = BTreeMap::<usize, bool>::new();
     for ((slot, occurrence), (site, rap, ends)) in holders {
       if ends.values().all(|end| !end.release) && self.moves_enclosing_value(&slot, occurrence)
         && moves_column(self.preprocessed_events, site.row, &rap)
@@ -847,8 +849,37 @@ impl<'a> ExprVisitor<'a, '_> {
         && !self.row_layout.reacquire_holders.contains_key(&event.get_id())
         && !shared.values().flatten().any(|(id, _)| *id == event.get_id()))
       {
+        // That dot carries what this mark would have said (the hold end or
+        // the release) and the conditional releases bound to the holder.
+        // As for two planner ends on one row, a release subsumes a hold end
+        // ("stops using … remains live").
+        let other = other.get_id();
+        let title = self.holder_title(facts, &slot, &rap, &ends);
+        let releases_here = ends.iter().any(|end| end.release);
+        let titles = &mut self.row_layout.holder_handoff_titles;
+        match (titles.get_mut(&other), adopted.get(&other).copied()) {
+          (Some(existing), Some(false)) if releases_here => {
+            *existing = title;
+            adopted.insert(other, true);
+          }
+          (Some(existing), _) if releases_here && !existing.contains(&title) => {
+            if !existing.ends_with('.') { existing.push('.'); }
+            existing.push(' ');
+            existing.push_str(&title);
+          }
+          (Some(_), _) => {}
+          (None, _) => {
+            titles.insert(other, title);
+            adopted.insert(other, releases_here);
+          }
+        }
+        for (release, boundaries) in shared.remove(&(slot.clone(), occurrence)).into_iter().flatten() {
+          self.row_layout.reacquire_holders.insert(release, (*rap.hash(), other));
+          self.row_layout.record_arm_point(release, boundaries[0].fact);
+          self.drawn_references.ends.insert(release, boundaries);
+        }
         for end in &ends { self.omitted_release_marks.insert(end.key(), "the holder's end on this row is another producer's mark"); }
-        marks.insert((slot, occurrence), (other.get_id(), rap.clone(), rule));
+        marks.insert((slot, occurrence), (other, rap.clone(), rule));
         continue;
       }
       let releases_here = ends.iter().any(|end| end.release);
@@ -974,6 +1005,12 @@ impl<'a> ExprVisitor<'a, '_> {
         self.row_layout.fork_end_cases.insert(id, histories.text);
       }
       let lender_rule = if matches!(to, ResourceTy::Deref(_)) { ReleaseRule::Reborrow } else { rule };
+      if let (Some((lender, into, mutable, chain, part, after)), ResourceTy::Value(to)) = (self.chain_released.get(&info.loan), &to) {
+        let failing = part.is_some_and(|(lo, hi)| (lo..=hi).contains(&end.row)) || end.row > *after;
+        if failing && to.hash() == lender {
+          self.row_layout.chain_release_ends.insert(id, (into.clone(), *mutable, chain.clone()));
+        }
+      }
       self.describe_normal_release(id, info, end, &site, &to, holder, lender_rule);
       if let Some(title) = self.release_owners.projected_drops.get(&end.key()) {
         self.row_layout.dropped_field_loans.insert(id, title.clone());

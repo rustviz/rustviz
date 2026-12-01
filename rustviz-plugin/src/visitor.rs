@@ -1086,6 +1086,15 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       // `r`'s own end goes with `s`'s, unless that one is after the
       // conditional (drawn by `emit_borrow_ends`, with the new
       // reference's other lenders).
+      // The release planner ends the loans it owns; their lender's dot on
+      // this path still says why the loan was counted.
+      let sm = self.tcx.sess.source_map();
+      let part_rows = part.map(|part| (sm.lookup_char_pos(part.lo()).line, sm.lookup_char_pos(part.hi()).line));
+      let whole_hi = sm.lookup_char_pos(whole.hi()).line;
+      for (l, loan, ..) in new.iter().chain(old.iter()).filter(|(_, loan, ..)| self.release_owners.releases(loan.0)) {
+        self.chain_released.entry(loan.0).or_insert_with(|| (*l.hash(), r.rap.name().to_owned(), r.mutable, chain.clone(),
+          part_rows, whole_hi));
+      }
       for (i, (l, loan, last, past)) in new.iter().enumerate() {
         if !past && !self.release_owners.releases(loan.0) {
           let ev = alt(self, l, true, i == 0);

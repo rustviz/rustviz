@@ -855,6 +855,12 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// into the body: (name, the condition-and-body rows, the conditional's
   /// last row).
   pub chain_then: Vec<(String, (usize, usize), usize)>,
+  /// Planner-owned loans a let-chain or guard may have given a reference
+  /// (`chain_fail_events`): loan -> (lender, reference, mutable, chain, the
+  /// failing path's rows: its part's rows (else branch, later arm) and every
+  /// row after the conditional's last). The condition's own row is left
+  /// out: a release there is the assignment's, on the path that took it.
+  pub chain_released: BTreeMap<usize, (u64, String, bool, crate::svg_generator::data::ChainRef, Option<(usize, usize)>, usize)>,
   /// Loans of variables whose column a later variable of the same name
   /// took over: a sibling block's `let r = &v;`, the first of two `for
   /// x in v.iter()` loops (#903). Same-named variables that are never
@@ -1347,6 +1353,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       or_ref_ends: Vec::new(),
       arm_loans: Vec::new(),
       chain_then: Vec::new(),
+      chain_released: BTreeMap::new(),
       retired_loans: Vec::new(),
       retired_sharers: Vec::new(),
       arm_value_binds: HashSet::new(),

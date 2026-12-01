@@ -16,7 +16,7 @@ several distinct incoming histories.
   `ScopeEnd::across` clears the point when several occurrences contribute to
   one displayed scope end.
 - The visitor builds `ExternalEvent`s separately. Some carry bound reference
-  ends in `DrawnReferenceEffects`, but B6 can move or clone an end and transfer only
+  ends in `DrawnReferenceEffects`, but the walk-time arm-end mover (since removed) could move or clone an end and transfer only
   its loan IDs. `event_order.rs::direct_reference_end` has to search again
   when the event has no bound end. `row_plan.rs::plan_leg` chooses among
   reference ends, general segment points, moves, receipts and scope ends to
@@ -30,7 +30,7 @@ several distinct incoming histories.
   returns on `bb4[6] -> bb5[0]`. The outer else has its own call return on
   `bb6[3] -> bb7[0]`. Adding `s.clear()` before the fall-through move gives
   E0499. Adding it on the break leg and after the fall-through call compiles.
-  The facts already contain all three releases. With B6 disabled the L8
+  The facts already contain all three releases. With the arm-end mover disabled the L8
   return disappears because the existing placements do not cover it.
 - In `repoint_ref_cond_call_loan_1557::in_if`, `bb5` and `bb7` define the same
   reference slot with different lenders. The old-slot borrow ends for `a2`
@@ -60,4 +60,4 @@ Have mark construction consume those effects and establish the display anchor
 once. The row planner can then join agreeing observations on that leg without
 searching the event tree for the corresponding effect. The three witnesses
 above can pin sibling coverage, alternative old-slot definitions and common
-cleanup input before removing B6 and the planner's competing anchor lookups.
+cleanup input before removing the arm-end mover and the planner's competing anchor lookups.

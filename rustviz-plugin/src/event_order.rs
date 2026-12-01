@@ -2761,6 +2761,10 @@ pub struct RowLayout {
     pub(crate) fork_end_cases: BTreeMap<usize, String>,
     /// Return-edge wording and the lender-only conclusion, when unrestricted.
     pub(crate) joined_end_titles: BTreeMap<usize, (String, Option<String>)>,
+    /// Planner releases, on a let-chain's or guard's failing path, of a loan
+    /// the condition may or may not have given (#603): the lender's dot says
+    /// the borrow checker counted it either way. (reference, mutable, chain)
+    pub(crate) chain_release_ends: BTreeMap<usize, (String, bool, crate::svg_generator::data::ChainRef)>,
     /// Owned columns on the continuation of a replacement arm.
     pub(crate) fork_write_owners: BTreeSet<(usize, usize, u64)>,
     /// Owner columns whose incoming loan cannot be present in the selected enum variant.
@@ -2878,6 +2882,7 @@ impl RowLayout {
         self.fork_arrow_titles.append(&mut other.fork_arrow_titles);
         self.fork_end_cases.append(&mut other.fork_end_cases);
         self.joined_end_titles.append(&mut other.joined_end_titles);
+        self.chain_release_ends.append(&mut other.chain_release_ends);
         self.fork_write_owners.append(&mut other.fork_write_owners);
         self.fieldless_lenders.append(&mut other.fieldless_lenders);
         self.scope_end_ids.append(&mut other.scope_end_ids);

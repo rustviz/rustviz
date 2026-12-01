@@ -34820,7 +34820,9 @@ fn issue_1935_successful_try_keeps_the_enclosing_loan() {
         }).collect();
         let id = entries.iter().find(|node| {
             node.attribute("data-rv-state") == Some("partial_privilege")
-                && matches!(node.parent().and_then(|arm| arm.attribute("data-arm-rows")), Some("16 18" | "16 19"))
+                // #1884 r50: the else arm's group runs to the join row (L20)
+                // now that `?`'s residual route is drawn inside it.
+                && matches!(node.parent().and_then(|arm| arm.attribute("data-arm-rows")), Some("16 18" | "16 19" | "16 20"))
         }).and_then(|node| node.attribute("data-rv-id")).unwrap_or_else(|| panic!("{field} must be shared on else entry"));
         check_review_tip(&svg, id, &[
             &format!("{field} is the owner of the resource"),
