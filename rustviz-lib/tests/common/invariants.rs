@@ -17,8 +17,8 @@
 //! Live means drawn solid, hollow or dotted (lent), including the dashed
 //! segments of a conditional's other arms; not the dashed "no value yet"
 //! segments. A few checks also read a fixed phrase of a tooltip where the
-//! SVG has no structure for it; those phrases are in `MAYBE_PHRASES` and
-//! `contents_moved`.
+//! SVG has no structure for it, including whether a move takes a payload
+//! or the entire column's value.
 //!
 //! `KNOWN_INVARIANT_FAILURES` lists the violations main has today, each
 //! with the issue that tracks it. The test fails on a violation that isn't
@@ -78,8 +78,8 @@ pub const INVARIANTS: &[(&str, &str)] = &[
      "a drop mark on a column whose line doesn't reach it: nothing is there to drop \
       (not counting a drop flag after a conditional move, or a Box whose contents were moved out)"),
     ("line-after-column-ends",
-     "a column's line goes on after a dot that moves its value away or ends its scope, \
-      with nothing on that dot giving it a new value"),
+     "a column's line goes on after a whole-value move or scope end, \
+      or claims continued access against a region summary"),
     ("owner-after-maybe-moved-join",
      "a join dot says the value may have been moved, but the column's line goes on after it \
       (Rust doesn't let it be used until it's assigned again)"),
@@ -397,6 +397,27 @@ fn temp_keeps_rest(d: &Dot) -> bool {
     d.tip.contains("'s value into ") && d.tip.contains(" keeps the rest")
 }
 
+const WHOLE_RESTRICTED: &str = "can't be used as a whole";
+
+fn describes_partial_move(segment: &Seg) -> bool {
+    segment.tip.contains(WHOLE_RESTRICTED)
+        || segment.tip.contains("still owns part of its value")
+        || (segment.tip.contains("The pattern moved ") && segment.tip.contains("payload out; nothing is left"))
+}
+
+/// A payload move can share the generic `move` tag with a whole move.
+/// Read the painted continuation's restriction when the dot describes a
+/// pattern transfer or leaves the kind of move unspecified.
+fn payload_move(d: &Dot, restricted: bool) -> bool {
+    contents_moved(d) || elems_moved(d) || temp_keeps_rest(d)
+        || restricted && d.tip.split(" / ").any(|clause| {
+            let clause = clause.trim_start_matches("• ");
+            clause.ends_with(" is moved")
+                || clause.starts_with("The pattern moves ")
+                || clause.starts_with("Move from the value inside ")
+        })
+}
+
 fn says_maybe_moved(d: &Dot) -> bool {
     MAYBE_PHRASES.iter().any(|p| d.tip.contains(p))
 }
@@ -549,17 +570,27 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                 }
             }
         }
-        if continues && !inits && d.has_any(END) && !split_or_join && !contents_moved(d) && !elems_moved(d)
-            && !block_local_break_move(d) && !temp_keeps_rest(d) {
-            out.push(("line-after-column-ends", d.describe()));
+        let outgoing = || live.get(d.hash.as_str()).into_iter().flatten()
+            .copied().filter(|s| !s.gray() && meets(s, d.x, d.y).1);
+        if continues && !inits && d.has_any(END) && !split_or_join {
+            let restricted = outgoing().all(describes_partial_move);
+            let ends_here = d.events.iter().any(|event| match event.as_str() {
+                "move" => !payload_move(d, restricted) && !block_local_break_move(d),
+                "loop_exit_move" => false,
+                event => END.contains(&event),
+            });
+            // A summary reports what earlier paths did. If a live segment
+            // continues, its tooltip must still state the restriction.
+            let contradicts_summary = d.has("loop_exit_move") && !restricted;
+            if ends_here || contradicts_summary {
+                out.push(("line-after-column-ends", d.describe()));
+            }
         }
         if d.has("branch_join") && says_maybe_moved(d) && continues && !inits && !elems_moved(d) {
             // A partially moved aggregate can still carry its remaining
             // fields. Its trunk must state the same whole-value restriction.
-            let whole_restricted = "can't be used as a whole";
-            let partial = d.tip.contains(whole_restricted)
-                && live.get(d.hash.as_str()).into_iter().flatten().filter(|s|
-                    !s.gray() && meets(s, d.x, d.y).1).all(|s| s.tip.contains(whole_restricted));
+            let partial = d.tip.contains(WHOLE_RESTRICTED)
+                && outgoing().all(|s| s.tip.contains(WHOLE_RESTRICTED));
             if !partial {
                 out.push(("owner-after-maybe-moved-join", d.describe()));
             }
@@ -823,6 +854,28 @@ mod unit {
         assert_eq!(invs(&dropped), vec!["drop-without-value"]);
         let on = ok.replace("y2=\"155\"", "y2=\"215\"");
         assert_eq!(invs(&on), vec!["line-after-column-ends"]);
+    }
+
+    #[test]
+    fn a_payload_move_allows_only_a_restricted_continuation() {
+        let start = [
+            header("p", 1), line("p", 1, 95, 155, "full_privilege"),
+            dot("p", 1, 95, "acquire", false, "init"),
+        ].concat();
+        let plain = line("p", 1, 155, 215, "full_privilege");
+        let partial = plain.replace("/>",
+            " data-tooltip-text=\"Part of p was moved out, so p can't be used as a whole\"/>");
+        for (event, title) in [
+            ("move", "p's resource is moved"),
+            ("loop_exit_move", "p may have been moved"),
+        ] {
+            let mark = dot("p", 1, 155, event, false, title);
+            assert!(!invs(&format!("{start}{mark}{partial}")).contains(&"line-after-column-ends"));
+            assert!(invs(&format!("{start}{mark}{plain}")).contains(&"line-after-column-ends"));
+        }
+        let scope = dot("p", 1, 155, "move owner_go_out_of_scope", false,
+            "p's resource is moved / p goes out of scope");
+        assert!(invs(&format!("{start}{scope}{partial}")).contains(&"line-after-column-ends"));
     }
 
     #[test]

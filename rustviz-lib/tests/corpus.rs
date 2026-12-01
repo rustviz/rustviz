@@ -34669,6 +34669,45 @@ fn corpus_invariants_hold() {
 }
 
 #[test]
+fn payload_moves_leave_a_restricted_column_1966() {
+    // rustc moves (opt as Some).0 in the Book match and
+    // ((w.e) as Both).0 in enum_payload. The latter still drops field 1.
+    let mut unexpected = Vec::new();
+    for (name, mark) in [
+        ("book/c6_04_match_moves_string", "opt@L4:dot:move"),
+        ("drop_exit_sites_1904", "w.e@L89:dot:move"),
+        // The guarded scrutinee has an empty payload after the move.
+        // The or-pattern can also leave a second field to drop.
+        ("ctor_scrutinee_807", "(temporary)@L49:dot:move"),
+        ("rv3_temporary_review", "(temporary)@L31:dot:move"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        assert_eq!(rv_elements(&svg, mark).len(), 1, "{name}");
+        unexpected.extend(
+            common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name))
+                .into_iter()
+                .filter(|(check, detail)| *check == "line-after-column-ends" && detail.starts_with(mark))
+                .map(|(_, detail)| (name, detail)),
+        );
+    }
+    assert!(unexpected.is_empty(), "{unexpected:?}");
+}
+
+#[test]
+fn fail_edge_move_summary_preserves_payload_restriction_1966() {
+    let name = "edition2024/chain_assign_then_move_603";
+    let mark = "y@L10:dot:loop_exit_move";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    assert_eq!(rv_elements(&svg, mark).len(), 1);
+    // rustc moves y's Some payload while testing the condition. The
+    // else edge observes that move, and rustc rejects a whole use of y
+    // there as a use of a partially moved value.
+    let defects = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+    assert!(!defects.iter().any(|(check, detail)|
+        *check == "line-after-column-ends" && detail.starts_with(mark)), "{defects:?}");
+}
+
+#[test]
 fn fact_boundaries_for_former_replay_diagnostic_cases_1966() {
     for &(name, issue) in common::invariants::FACT_BOUNDARY_REPROS {
         let svg = run_with_local_backend(name).timeline_panel_string();
