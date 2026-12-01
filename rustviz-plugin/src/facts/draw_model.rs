@@ -118,16 +118,31 @@ pub(crate) fn live_rows<S: Clone>(
     let depth = |leg: &str| if leg.is_empty() { 0 } else { leg.split('/').count() };
     let rows: BTreeSet<usize> = per_leg.values().flatten().map(|(row, _)| *row).collect();
     let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else { return BTreeMap::new() };
+    // Whether a leg is observed again after `row` (its path goes on).
+    let goes_on = |leg: &String, row: usize| per_leg[leg].iter().any(|(r, _)| *r > row);
     let mut out = BTreeMap::new();
     let mut previous: Option<LiveRow<S>> = None;
     for row in first..=last {
         let observed: Vec<(&String, &Option<S>)> = per_leg.iter()
             .filter_map(|(leg, points)| points.iter().rfind(|(r, _)| *r == row).map(|(_, state)| (leg, state))).collect();
         let joined = joins.iter().filter(|(r, _)| *r == row).find_map(|(_, leg)| observed.iter().find(|(l, _)| *l == leg));
-        let chosen = joined.or_else(|| observed.iter().max_by(|a, b| depth(a.0).cmp(&depth(b.0)).then_with(|| b.0.cmp(a.0))));
+        // The leg whose path goes on past the row first (an arm that ends
+        // here hands over to the one that starts), then the deepest.
+        let chosen = joined.or_else(|| observed.iter().max_by(|a, b| goes_on(a.0, row).cmp(&goes_on(b.0, row))
+            .then(depth(a.0).cmp(&depth(b.0))).then_with(|| b.0.cmp(a.0))));
         let live = match chosen {
             Some((leg, state)) => LiveRow { leg: (*leg).clone(), state: (*state).clone() },
-            None => match &previous { Some(p) => p.clone(), None => continue },
+            None => {
+                // No observation on the row (no MIR runs there): a leg that
+                // spans it, the previous row's if it does.
+                let spans = |leg: &String| per_leg[leg].iter().any(|(r, _)| *r < row) && goes_on(leg, row);
+                let keep = previous.as_ref().filter(|p| per_leg.get(&p.leg).is_some_and(|_| spans(&p.leg)));
+                let other = || per_leg.keys().filter(|l| spans(l)).max_by_key(|l| depth(l)).map(|leg| LiveRow {
+                    leg: leg.clone(),
+                    state: per_leg[leg].iter().filter(|(r, _)| *r < row).last().and_then(|(_, s)| s.clone()),
+                });
+                match keep.cloned().or_else(other).or_else(|| previous.clone()) { Some(l) => l, None => continue }
+            }
         };
         previous = Some(live.clone());
         out.insert(row, live);
@@ -2085,12 +2100,26 @@ mod tests {
         per_leg.insert("24.1".into(), vec![(5, Some('o')), (6, Some('o'))]);
         let live = live_rows(&per_leg, &[(7, String::new())]);
         assert_eq!(live[&3].state, Some('o'));
+        // Row 5: the then arm's exit path ends there (on the parent leg),
+        // the else arm goes on: the else arm is live.
         assert_eq!(live[&5], LiveRow { leg: "24.1".into(), state: Some('o') });
         assert_eq!(live[&6].leg, "24.1");
         // The join row: the leg the branch left, with the joined cell.
         assert_eq!(live[&7], LiveRow { leg: String::new(), state: Some('j') });
         // A row no leg observes keeps the previous row's.
         assert_eq!(live[&4].state, Some('o'));
+    }
+
+    #[test]
+    fn an_arm_that_goes_on_is_live_over_one_that_ends() {
+        let mut per_leg: BTreeMap<String, Vec<(usize, Option<char>)>> = BTreeMap::new();
+        per_leg.insert(String::new(), vec![(2, Some('o')), (8, Some('j'))]);
+        per_leg.insert("1.0".into(), vec![(3, Some('p')), (5, Some('p'))]);
+        per_leg.insert("1.1".into(), vec![(5, Some('o')), (7, Some('o'))]);
+        let live = live_rows(&per_leg, &[(8, String::new())]);
+        assert_eq!(live[&5].leg, "1.1");
+        // Row 6: no observation; the else arm spans it.
+        assert_eq!(live[&6], LiveRow { leg: "1.1".into(), state: Some('o') });
     }
 
     #[test]
