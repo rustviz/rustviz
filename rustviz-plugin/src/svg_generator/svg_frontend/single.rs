@@ -29,6 +29,104 @@ pub(crate) struct SingleBody {
     pub model: BodyModel,
     pub branches: BTreeMap<String, (Option<usize>, Option<usize>)>,
     pub annotations: Vec<Annotation>,
+    /// Each branch's arm names as the default's arm texts use them
+    /// ("If", "Else", a match arm's pattern), by branch key.
+    pub arm_labels: BTreeMap<String, Vec<String>>,
+    /// The HIR ids a boundary's effect sits in, from its MIR location
+    /// outward to the statement (`annotations::effect_ancestors`), by
+    /// (place, row). An adapter: `ModelBoundary` has the location only.
+    pub boundary_hirs: BTreeMap<(String, usize), Vec<rustc_hir::HirId>>,
+    /// Each place's state at each branch's join (the join cell), by
+    /// (place, branch key): what the line shows from the join on. An
+    /// adapter: the model's intervals have no point at a join row.
+    pub join_states: BTreeMap<(String, String), Permission>,
+}
+
+/// The permission a cell shows (`draw_model`'s rule, which is private).
+fn permission_of(cell: crate::facts::table::RowCell<'_>) -> Permission {
+    use crate::facts::table::Init;
+    let (init, partial, lent, reference_live) = match cell {
+        Ok(cell) => (cell.init, cell.parts.is_some(), &cell.lent, cell.reference_live()),
+        Err(cell) => (cell.init, !cell.absent.is_empty() || !cell.maybe_absent.is_empty(), &cell.lent,
+            cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty())),
+    };
+    let init = match init {
+        Init::Own => "own", Init::Moved => "moved", Init::Maybe => "maybe", Init::Partly => "partly", Init::Unassigned => "unassigned",
+    };
+    Permission {
+        init, partial,
+        shared: lent.iter().any(|l| l.kind != "mut"),
+        mutable: lent.iter().any(|l| l.kind == "mut"),
+        reference_live,
+    }
+}
+
+/// The adapter for join cells: every named place's state at every join.
+pub(crate) fn join_states(
+    facts: &crate::facts::BodyFacts, table: &crate::facts::table::StateTable,
+    function: crate::facts::table::FunctionStart,
+) -> BTreeMap<(String, String), Permission> {
+    let mut locals: BTreeMap<&str, BTreeSet<rustc_middle::mir::Local>> = BTreeMap::new();
+    for c in &facts.columns { locals.entry(c.name.as_str()).or_default().insert(c.local); }
+    let mut branches: Vec<rustc_hir::HirId> = Vec::new();
+    for switch in &facts.switches {
+        if let Some(b) = switch.branch { if !branches.contains(&b) { branches.push(b); } }
+    }
+    let mut out = BTreeMap::new();
+    for (name, set) in &locals {
+        let column = crate::facts::table::RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
+        for branch in &branches {
+            if let Some(cell) = table.row_plan_join(function, column, *branch) {
+                out.insert((name.to_string(), format!("{:?}", branch.local_id)), permission_of(cell.cell));
+            }
+        }
+    }
+    out
+}
+
+/// The adapter for annotation lookup: every boundary's HIR ancestry.
+pub(crate) fn boundary_hirs(
+    tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, model: &BodyModel,
+) -> BTreeMap<(String, usize), Vec<rustc_hir::HirId>> {
+    use rustc_utils::BodyExt;
+    let mut out: BTreeMap<(String, usize), Vec<rustc_hir::HirId>> = BTreeMap::new();
+    for (name, place) in &model.places {
+        for b in &place.boundaries {
+            let Some(at) = b.at else { continue };
+            let ancestors = crate::annotations::effect_ancestors(tcx, body.location_to_hir_id(at));
+            let entry = out.entry((name.clone(), b.row)).or_default();
+            for hir in ancestors {
+                if !entry.contains(&hir) { entry.push(hir); }
+            }
+        }
+    }
+    out
+}
+
+/// The arm names of every branch of a body (`hover_messages`'s arm texts
+/// take them: "If", "Else", "If let", a match arm's pattern).
+pub(crate) fn arm_labels(
+    tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts,
+) -> BTreeMap<String, Vec<String>> {
+    use rustc_hir::{ExprKind, Node};
+    let mut out = BTreeMap::new();
+    for switch in &facts.switches {
+        let Some(branch) = switch.branch else { continue };
+        let key = format!("{:?}", branch.local_id);
+        if out.contains_key(&key) { continue; }
+        let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
+        let labels = match expr.kind {
+            ExprKind::If(cond, _, _) => {
+                let first = if matches!(cond.kind, ExprKind::Let(..)) { crate::svg_generator::data::IF_LET_ARM } else { "If" };
+                vec![first.to_owned(), "Else".to_owned()]
+            }
+            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.iter()
+                .map(|arm| tcx.sess.source_map().span_to_snippet(arm.pat.span).unwrap_or_default()).collect(),
+            _ => continue,
+        };
+        out.insert(key, labels);
+    }
+    out
 }
 
 thread_local! {
@@ -143,13 +241,22 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn annotations(&self, row: usize, kind: AnnKind) -> impl Iterator<Item = &Annotation> {
-        let name = self.rap.name().clone();
-        self.body.annotations.iter().filter(move |a| a.line == row && a.key.place == name && a.key.kind.same_effect(kind))
+    /// The walk's annotations for this place's effect on `row`: by the
+    /// effect's HIR ancestry (nearest first), else by row.
+    fn annotations(&self, row: usize, kind: AnnKind) -> Vec<&Annotation> {
+        let name = self.rap.name();
+        let mine = |a: &&Annotation| a.key.place == *name && a.key.kind.same_effect(kind);
+        if let Some(hirs) = self.body.boundary_hirs.get(&(name.clone(), row)) {
+            for hir in hirs {
+                let found: Vec<_> = self.body.annotations.iter().filter(mine).filter(|a| a.key.hir == *hir).collect();
+                if !found.is_empty() { return found; }
+            }
+        }
+        self.body.annotations.iter().filter(mine).filter(|a| a.line == row).collect()
     }
 
     fn macro_or_callee(&self, row: usize, kind: AnnKind) -> Option<(String, bool)> {
-        self.annotations(row, kind).flat_map(|a| a.ingredients.iter()).find_map(|i| match i {
+        self.annotations(row, kind).into_iter().flat_map(|a| a.ingredients.iter()).find_map(|i| match i {
             Ingredient::Macro(m) => Some((m.clone(), true)),
             Ingredient::Callee(c) => Some((c.clone(), false)),
             _ => None,
@@ -157,7 +264,7 @@ impl Ctx<'_> {
     }
 
     fn syntax(&self, row: usize, kind: AnnKind, field: &str) -> Option<String> {
-        self.annotations(row, kind).flat_map(|a| a.ingredients.iter()).find_map(|i| match i {
+        self.annotations(row, kind).into_iter().flat_map(|a| a.ingredients.iter()).find_map(|i| match i {
             Ingredient::Syntax { field: f, value } if *f == field => Some(value.clone()),
             _ => None,
         })
@@ -168,14 +275,14 @@ impl Ctx<'_> {
     }
 
     /// The dot's event names (`data-rv-event`) and sentences.
-    fn dot(&self, b: &ModelBoundary, starts: bool, before: Option<&Permission>) -> (Vec<&'static str>, Vec<String>) {
+    fn dot(&self, b: &ModelBoundary, starts: bool, before: Option<&Permission>, continues: bool, reassigned: bool) -> (Vec<&'static str>, Vec<String>) {
         let name = self.rap.name();
         let n = styled_name_html(name);
         let res = noun(self.rap);
         let mut events = Vec::new();
         let mut lines = Vec::new();
         match b.structure {
-            "fork" => { events.push("branch"); lines.push(format!("The branches below act on {n} differently, so its line splits here")); }
+            "fork" => { events.push("branch"); lines.push(format!("{n} has a separate timeline path for each branch of this conditional")); }
             "join" => { events.push("branch_join"); lines.push("The conditional above ends here".to_owned()); }
             _ => {}
         }
@@ -187,14 +294,30 @@ impl Ctx<'_> {
             match effect {
                 Fx::Init if b.structure == "fn_entry" => {
                     events.push("init_ref_param");
+                    use crate::svg_generator::hover_messages as hm;
                     lines.push(if self.rap.is_ref() {
-                        format!("{n} is a parameter: it holds the reference the caller passed")
+                        hm::event_dot_init_param(name)
+                    } else if self.rap.is_copy_owner() {
+                        hm::event_dot_copy_init_from_caller(name)
                     } else {
-                        format!("{n} is a parameter: it holds the {res} the caller passed")
+                        hm::event_dot_owner_init_from_caller(name)
                     });
                 }
                 Fx::Init if !self.rap.is_ref() && !self.rap.holds_value() && !self.arrows_at(b.row).any(|a| matches!(a,
                     Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name)) => {
+                    events.push("acquire");
+                    lines.push(crate::svg_generator::hover_messages::event_dot_acquire(name));
+                }
+                Fx::Init if self.rap.is_ref() => {
+                    // A reference's value is the loan it receives: the
+                    // borrow clause on this dot says it.
+                    events.push("acquire");
+                }
+                Fx::Init if self.rap.is_copy_owner() => {
+                    events.push("acquire");
+                    lines.push(crate::svg_generator::hover_messages::event_dot_acquire_copyable(name));
+                }
+                Fx::Init if !self.rap.holds_value() => {
                     events.push("acquire");
                     lines.push(crate::svg_generator::hover_messages::event_dot_acquire(name));
                 }
@@ -208,6 +331,7 @@ impl Ctx<'_> {
                         (true, _) => format!("{n} is given a reference"),
                         (false, Some(f)) if self.rap.holds_value() => format!("{n} is given a copy of {}'s value", styled_name_html(&f)),
                         (false, Some(f)) => format!("{n} takes over {}'s {res}", styled_name_html(&f)),
+                        (false, None) if self.rap.is_copy_owner() => crate::svg_generator::hover_messages::event_dot_acquire_copyable(name),
                         (false, None) => format!("{n} acquires ownership of a {res}"),
                     });
                 }
@@ -284,7 +408,11 @@ impl Ctx<'_> {
                     let lender_side = self.arrows_at(b.row).any(|a| matches!(a,
                         Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } if l == name));
                     use crate::svg_generator::hover_messages as hm;
-                    if holder_side || !lender_side && self.rap.is_ref() {
+                    // A release appears on the holder only while the holder
+                    // is live (After round B); a dead holder's loan end is
+                    // the lender's reacquire.
+                    let holder_live = before.is_some_and(has_value);
+                    if holder_live && (holder_side || !lender_side && self.rap.is_ref()) {
                         let mutable = matches!(self.rap, ResourceAccessPoint::MutRef(_));
                         events.push(if mutable { "mutable_die" } else { "static_die" });
                         lines.push(if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) });
@@ -298,7 +426,7 @@ impl Ctx<'_> {
                     }
                 }
                 Fx::Repoint => { events.push("acquire"); lines.push(format!("{n} is given another reference")); }
-                Fx::Drop if b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead)) => {}
+                Fx::Drop if !reassigned => {}
                 Fx::Drop => { events.push("owner_drop_at_reassign"); lines.push(format!("{n}'s {res} is dropped")); }
                 Fx::ScopeEnd | Fx::StorageDead => {}
                 Fx::TempDrop => { events.push("temporary_drop"); lines.push("The temporary value is dropped here".to_owned()); }
@@ -308,16 +436,31 @@ impl Ctx<'_> {
         // a function exit: a cell that merely stops being observed on a leg
         // (a `Lifetime` boundary) is not proof that the place's scope ends.
         let _ = starts;
-        let ends = b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead));
+        // (D9) A drop where the place keeps no value afterwards is where
+        // its scope ends: drop elaboration put it there.
+        // A function exit or ScopeEnd on a leg that goes on past it (a
+        // parameter's end at an early `return` the model puts on the
+        // trunk) isn't this leg's scope end: not stated here (a gap: the
+        // model has no leg for it).
+        let early_exit = continues && (b.structure == "fn_exit" || b.effects.contains(&Fx::ScopeEnd))
+            && !b.effects.contains(&Fx::StorageDead);
+        let ends = !early_exit && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
+            || b.effects.contains(&Fx::Drop) && !reassigned);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
-            let dropped = b.effects.contains(&Fx::Drop);
+            // "Its resource is dropped" only where the place surely holds
+            // its value up to here: a drop flag's maybe-drop is not stated.
+            let dropped = b.effects.contains(&Fx::Drop) && before.is_some_and(|p| p.init == "own" && !p.partial);
             events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
             let base = if self.rap.is_ref() {
                 crate::svg_generator::hover_messages::event_dot_ref_go_out_of_scope(name)
             } else {
                 crate::svg_generator::hover_messages::event_dot_owner_go_out_of_scope(name)
             };
-            lines.push(if dropped { format!("{base}. Its {res} is dropped.") } else { base });
+            // A value that needs drop and isn't dropped here was moved out
+            // (drop elaboration emits a Drop fact whenever one runs).
+            let needs_drop = !self.rap.is_ref() && !self.rap.holds_value();
+            lines.push(if dropped { format!("{base}. Its {res} is dropped.") }
+                else if needs_drop && before.is_some_and(|p| p.init == "moved") { format!("{base}. No resource is dropped.") } else { base });
         }
         if b.selection == Selection::Unexplained && b.effects.is_empty() {
             events.push("unexplained");
@@ -357,24 +500,41 @@ fn render_with(
     }
     let y_of = |line: usize| display.get(&line).map(|&row| (row, get_y_axis_pos(row)));
     let mut bottom = 0i64;
+    // `fn_start_lines` are rows after the layout's inserted blank rows;
+    // the models know source lines.
+    let source_line = |row: usize| vd.row_lines.get(row).copied().flatten().unwrap_or(row);
     // Column x by (function line, name), for arrows.
     let mut columns: BTreeMap<(usize, String), (u64, f64)> = BTreeMap::new();
     for (&hash, timeline) in &vd.timelines {
         if timeline.resource_access_point.is_fn() { continue; }
         let (Some(data), Some(&fn_line)) = (layout.get(&hash), vd.fn_start_lines.get(&hash)) else { continue };
-        columns.insert((fn_line, timeline.resource_access_point.name().clone()), (hash, data.x_val as f64));
+        columns.insert((source_line(fn_line), timeline.resource_access_point.name().clone()), (hash, data.x_val as f64));
     }
     for (&hash, timeline) in &vd.timelines {
         let rap = &timeline.resource_access_point;
         if rap.is_fn() { continue; }
-        let (Some(data), Some(&fn_line)) = (layout.get(&hash), vd.fn_start_lines.get(&hash)) else { continue };
-        let Some(body) = bodies.iter().find(|b| b.fn_line == fn_line) else { continue };
-        let Some(place) = body.model.places.get(rap.name()) else { continue };
+        let (Some(data), Some(&fn_row)) = (layout.get(&hash), vd.fn_start_lines.get(&hash)) else { continue };
+        let fn_line = source_line(fn_row);
+        let debug = std::env::var_os("RV3_SINGLE_DEBUG").is_some();
+        let Some(body) = bodies.iter().find(|b| b.fn_line == fn_line) else {
+            if debug { eprintln!("RV3_SINGLE_DEBUG no body for {} at fn line {fn_line}; bodies {:?}", rap.name(), bodies.iter().map(|b| b.fn_line).collect::<Vec<_>>()); }
+            continue;
+        };
+        let Some(place) = body.model.places.get(rap.name()) else {
+            if debug { eprintln!("RV3_SINGLE_DEBUG no place {} in fn line {fn_line}; places {:?}", rap.name(), body.model.places.keys().collect::<Vec<_>>()); }
+            continue;
+        };
         let ctx = Ctx { body, rap };
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
+        // A branch forks this place only where an effect (not just the end
+        // of a reference's liveness on an arm that leaves) acts on it
+        // inside the branch: m167's undivided columns, After round B.
+        let acts_in = |key: &String| place.boundaries.iter().any(|b| !b.effects.is_empty()
+            && !matches!(b.structure, "fork" | "join")
+            && leg_arms(&b.leg).iter().any(|(branch, _)| branch == key));
         let forked: BTreeSet<&String> = body.branches.iter()
-            .filter(|(_, (_, join))| place.forks.contains(join)).map(|(key, _)| key).collect();
+            .filter(|(key, (_, join))| place.forks.contains(join) && acts_in(key)).map(|(key, _)| key).collect();
         let x_of = |leg: &str| -> f64 {
             leg_arms(leg).iter().filter(|(branch, _)| forked.contains(branch))
                 .map(|(_, index)| (*index as f64 + 1.0) * ARM_DX).sum::<f64>() + x0
@@ -391,13 +551,33 @@ fn render_with(
             if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_exit" | "cleanup") { continue; }
             let starts = place.legs.get(&b.leg).is_some_and(|ivs| ivs.iter().any(|iv| iv.from == b.row && has_value(&iv.state)));
             let before = place.legs.get(&b.leg).and_then(|ivs| ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from)).map(|iv| &iv.state);
-            let (events, lines) = ctx.dot(b, starts, before);
+            // The place keeps a value on this leg past the row (a point
+            // observed after it), not just at the row itself.
+            let continues = place.legs.get(&b.leg).is_some_and(|ivs| ivs.iter().any(|iv| has_value(&iv.state) && iv.to > b.row));
+            // A drop is a reassignment's only where a new value arrives on
+            // the same row; otherwise drop elaboration put it at the end
+            // of the place's scope.
+            let reassigned = place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init));
+            let (events, lines) = ctx.dot(b, starts, before, continues, reassigned);
             if events.is_empty() { continue; }
-            let leg = if matches!(b.structure, "fork" | "join") { String::new() } else { drawn_leg(&b.leg) };
+            let leg = if matches!(b.structure, "fork" | "join") {
+                // The leg the forked branch at this row leaves.
+                let key = forked.iter().find(|key| {
+                    let (fork, join) = body.branches[**key];
+                    if b.structure == "fork" { fork == Some(b.row) } else { join == Some(b.row) }
+                });
+                match key {
+                    Some(key) => place.legs.keys().map(|l| drawn_leg(l))
+                        .find_map(|l| l.rsplit_once('/').filter(|(_, last)| last.starts_with(&format!("{key}."))).map(|(p, _)| p.to_owned())
+                            .or_else(|| l.starts_with(&format!("{key}.")).then(String::new)))
+                        .unwrap_or_default(),
+                    None => continue,
+                }
+            } else { drawn_leg(&b.leg) };
             let entry = at.entry((leg, b.row)).or_default();
             for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
             for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
-            entry.2 |= b.effects.contains(&Fx::Drop);
+            entry.2 |= b.effects.contains(&Fx::Drop) && before.is_some_and(|p| p.init == "own" && !p.partial);
         }
         // Strokes, by construction between two anchors of one drawn leg:
         // its dots, and for an arm the fork it leaves and the join it
@@ -406,8 +586,29 @@ fn render_with(
         // a stretch before the first anchor or after the last is left
         // undrawn and counted as a hole.
         let mut by_leg: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
+        // The intervals observed on the drawn leg itself (not merged in from
+        // an arm this place doesn't fork at).
+        let mut exact: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         for (leg, intervals) in &place.legs {
-            by_leg.entry(drawn_leg(leg)).or_default().extend(intervals.iter().cloned());
+            let drawn = drawn_leg(leg);
+            if drawn == *leg { exact.entry(drawn.clone()).or_default().extend(intervals.iter().cloned()); }
+            by_leg.entry(drawn).or_default().extend(intervals.iter().cloned());
+        }
+        // From a join on, the leg the branch leaves shows the join cell
+        // (the merged state), unless the leg is observed at that row.
+        for (leg, _) in place.legs.iter() {
+            for (branch, _) in leg_arms(leg) {
+                let Some((_, Some(join))) = body.branches.get(&branch).copied() else { continue };
+                let Some(state) = body.join_states.get(&(rap.name().clone(), branch.clone())) else { continue };
+                let drawn = drawn_leg(leg);
+                let parent = drawn.split('/').filter(|c| !c.starts_with(&format!("{branch}."))).collect::<Vec<_>>().join("/");
+                let parent_key = parent.clone();
+                let target = by_leg.entry(parent).or_default();
+                if !target.iter().any(|iv| iv.from == join) {
+                    target.push(Interval { from: join, to: join, state: state.clone() });
+                    exact.entry(parent_key.clone()).or_default().push(Interval { from: join, to: join, state: state.clone() });
+                }
+            }
         }
         let regions: Vec<(String, usize, usize)> = by_leg.keys().filter_map(|leg| {
             let (branch, _) = leg_arms(leg).pop()?;
@@ -415,6 +616,7 @@ fn render_with(
             let (Some(fork), Some(join)) = body.branches.get(&branch).copied()? else { return None };
             Some((parent, fork, join))
         }).collect();
+        let mut trunk_runs: Vec<(usize, i64, usize, i64, State)> = Vec::new();
         for (leg, mut intervals) in by_leg {
             intervals.sort_by_key(|iv| (iv.from, iv.to));
             let x = x_of(&leg);
@@ -424,7 +626,18 @@ fn render_with(
                 anchors.extend(fork);
                 anchors.extend(join);
             }
-            let state_at = |row: usize| intervals.iter().filter(|iv| iv.from <= row).max_by_key(|iv| (iv.from, iv.to)).map(|iv| &iv.state);
+            // An arm the place isn't divided at (one that leaves: a break,
+            // a return) can't take the value off the line that goes on: a
+            // merged-in state without a value yields to the leg's own.
+            let own = exact.get(&leg).cloned().unwrap_or_default();
+            let state_at = |row: usize| {
+                let latest = intervals.iter().filter(|iv| iv.from <= row).max_by_key(|iv| (iv.from, iv.to));
+                let mine = own.iter().filter(|iv| iv.from <= row).max_by_key(|iv| (iv.from, iv.to));
+                match (latest, mine) {
+                    (Some(m), Some(e)) if !has_value(&m.state) && has_value(&e.state) && !own.iter().any(|iv| iv == m) => Some(e.state.clone()),
+                    (m, _) => m.map(|iv| iv.state.clone()),
+                }
+            };
             let anchors: Vec<usize> = anchors.into_iter().collect();
             for pair in anchors.windows(2) {
                 let (a, b) = (pair[0], pair[1]);
@@ -437,7 +650,18 @@ fn render_with(
                 cuts.push(b);
                 for piece in cuts.windows(2) {
                     let (p, q) = (piece[0], piece[1]);
-                    let Some(state) = state_at(p).filter(|st| has_value(st)) else { continue };
+                    // A line doesn't go on from a dot that ends its scope
+                    // (unless the same dot gives it a new value).
+                    if at.get(&(leg.clone(), p)).is_some_and(|(events, _, _)| events.iter().any(|e| e.ends_with("go_out_of_scope"))
+                        && !events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) { continue; }
+                    // A dot that gives the place its value (a parameter's
+                    // entry on the signature row, a binding) starts the
+                    // line with the first state the leg observes after it.
+                    let gives_value = at.get(&(leg.clone(), p)).is_some_and(|(events, _, _)|
+                        events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
+                    let state = state_at(p).or_else(|| gives_value.then(|| intervals.iter().find(|iv| iv.from > p).map(|iv| iv.state.clone())).flatten());
+                    let Some(state) = state.filter(has_value) else { continue };
+                    let state = &state;
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
                     // An arm's ends at its fork and join are slanted back to
@@ -449,15 +673,41 @@ fn render_with(
                     let shown_state = state_of(rap, state);
                     let kind = if leg.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     let rv = Rv::new(kind).state(&shown_state).var(rap.name()).rows(r1, r2).attrs();
+                    let label = leg_arms(&leg).pop().and_then(|(branch, index)| body.arm_labels.get(&branch)?.get(index).cloned());
+                    let title = match (&label, x1 != x, x2 != x) {
+                        (Some(label), true, _) => crate::svg_generator::hover_messages::state_arm_split(label),
+                        (Some(label), _, true) => crate::svg_generator::hover_messages::state_arm_join(label),
+                        _ => line_title(rap, state),
+                    };
                     let mut line = VerticalLineData {
                         line_class: String::new(), hash, x1, x2, y1, y2,
-                        title: line_title(rap, state), opacity: 1.0, dasharray: "none".to_owned(),
+                        title, opacity: 1.0, dasharray: "none".to_owned(),
                         rv: format!(" data-rv-leg=\"{leg}\"{rv}"),
                     };
                     append_line(&shown_state, &mut line, rap, data, output, registry);
+                    if leg.is_empty() && rap.is_ref() {
+                        trunk_runs.push((r1, y1, r2, y2, shown_state.clone()));
+                    }
                 }
             }
         }
+        // A reference's bracket spans each run of its live trunk strokes.
+        let mut run: Option<(usize, i64, usize, i64, State)> = None;
+        let mut flush = |run: Option<(usize, i64, usize, i64, State)>, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>| {
+            let Some((r1, y1, r2, y2, state)) = run else { return };
+            if y2 - y1 < LINE_SPACE as i64 { return; }
+            let mut pieces = Vec::new();
+            append_reference_bracket(output, registry, &mut pieces, vd, &[], rap, data, (r1, r2), (y1, y2), &state);
+        };
+        for (r1, y1, r2, y2, state) in std::mem::take(&mut trunk_runs) {
+            match &mut run {
+                Some((_, _, end_r, end_y, st)) if *end_y == y1 && std::mem::discriminant(st) == std::mem::discriminant(&state) => {
+                    *end_r = r2; *end_y = y2;
+                }
+                _ => { flush(run.take(), output); run = Some((r1, y1, r2, y2, state)); }
+            }
+        }
+        flush(run.take(), output);
         let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
         for ((leg, row), (mut events, mut lines, drop)) in at {
             let x = x_of(&leg) as i64;
@@ -486,32 +736,105 @@ fn render_with(
             panel.dots.push_str(&svg);
         }
     }
-    // Arrows: the model's, between two drawn columns of one function.
+    // Arrows: the model's. Both ends a drawn column: a straight arrow.
+    // One end a call (`f()` takes the operand, `f` gives its result) or
+    // the caller: the arrow meets a function logo beside the column, or
+    // the caller's hook, as the default draws them.
+    // Arrows from one column on one row fan out: each later one meets its
+    // logo or caller hook one lane further out (a minimal lane rule; the
+    // default's ArrowLanes routing isn't ported yet).
+    let mut lanes: BTreeMap<(usize, usize, i64), f64> = BTreeMap::new();
     for body in bodies {
         for arrow in &body.model.arrows {
-            let (from, to, event, title) = match arrow {
+            let (from, to, event, kind_word) = match arrow {
                 Arrow::Move { from, to, .. } => (from.clone(), to.clone(), "move", "Move"),
                 Arrow::Copy { from, to, .. } => (from.clone(), to.clone(), "copy", "Copy"),
+                Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned(), "move", "Move"),
                 Arrow::Borrow { lender, holder, kind, .. } =>
                     (lender.clone(), holder.clone(), if *kind == "mut" { "mutable_borrow" } else { "static_borrow" },
                         if *kind == "mut" { "Mutable borrow" } else { "Immutable borrow" }),
                 Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } =>
-                    (holder.clone(), l.clone(), "static_die", "Borrow ends"),
+                    (holder.clone(), l.clone(), "static_die", ""),
                 _ => continue,
             };
-            let (Some(from), Some(to)) = (shown(&from), shown(&to)) else { continue };
-            let (Some(&(hash, x1)), Some(&(_, x2))) = (columns.get(&(body.fn_line, from.clone())), columns.get(&(body.fn_line, to.clone()))) else { continue };
-            if (x1 - x2).abs() < 1.0 { continue; }
+            // A release arrow starts on its holder only while the holder
+            // is live there.
+            if let Arrow::Release { holder: Some(holder), row, .. } = arrow {
+                let live = shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
+                    .any(|ivs| ivs.iter().filter(|iv| iv.from < *row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))));
+                if !live { continue; }
+            }
             let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
-            let (y, dir) = (y as f64, if x2 > x1 { 1.0 } else { -1.0 });
-            let (sx, ex) = (x1 + 5.0 * dir, x2 - 7.0 * dir);
-            let head = format!("{},{} {},{} {},{}", ex, y - 4.0, ex, y + 4.0, x2 - 5.0 * dir, y);
-            let rv = Rv::new(rv_attrs::ARROW).event(event).var(&from).to(&to).row(r).attrs();
-            let tip = format!("{title} from {} to {}", styled_name_html(&from), styled_name_html(&to));
+            let y = y as f64;
+            let column = |name: &str| shown(name).and_then(|n| columns.get(&(body.fn_line, n.clone())).map(|&(h, x)| (n, h, x)));
+            let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
+            let is_call = |name: &str| name.ends_with("()") || !name.starts_with('<') && column(name).is_none();
+            let callee = |name: &str| name.trim_end_matches("()").to_owned();
+            // A macro's borrow or move is stated on the column's dot (the
+            // annotation names the macro); the default draws no arrow.
+            if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
+            let (svg_from, svg_to, logo): ((f64, f64), (f64, f64), Option<(String, f64)>);
+            let (var, to_name);
+            match (column(&from), column(&to)) {
+                (Some((f, _, x1)), Some((t, _, x2))) => {
+                    if (x1 - x2).abs() < 1.0 { continue; }
+                    let dir = if x2 > x1 { 1.0 } else { -1.0 };
+                    svg_from = (x1 + 5.0 * dir, y); svg_to = (x2 - 5.0 * dir, y); logo = None;
+                    var = f; to_name = t;
+                }
+                (Some((f, _, x1)), None) if is_caller(&to) => {
+                    svg_from = (x1 + 5.0, y); svg_to = (x1 + 23.0, y - 12.0); logo = None;
+                    var = f; to_name = "caller".to_owned();
+                }
+                (Some((f, _, x1)), None) if is_call(&to) => {
+                    let name = callee(&to);
+                    svg_from = (x1 + 5.0, y); svg_to = (x1 + 22.0, y); logo = Some((name.clone(), x1 + 25.0));
+                    var = f; to_name = name;
+                }
+                (None, Some((t, _, x2))) if is_call(&from) => {
+                    let name = callee(&from);
+                    svg_from = (x2 - 22.0, y); svg_to = (x2 - 5.0, y); logo = Some((name.clone(), x2 - 34.0));
+                    var = name; to_name = t;
+                }
+                _ => continue,
+            }
+            let rv = Rv::new(rv_attrs::ARROW).event(event).var(&var).to(&to_name).row(r).attrs();
+            let tip = if event == "static_die" {
+                format!("{}'s borrow of {} ends here", styled_name_html(&var), styled_name_html(&to_name))
+            } else if to_name == "caller" {
+                format!("{kind_word} from {} to the caller", styled_name_html(&var))
+            } else {
+                format!("{kind_word} from {} to {}", styled_name_html(&var), styled_name_html(&to_name))
+            };
+            // One lane per (row, column) for arrows that end at a logo or
+            // hook: each later one sits one lane further from the column.
+            let incoming = logo.as_ref().is_some_and(|(_, lx)| *lx < svg_to.0);
+            let (svg_from, svg_to, logo) = if logo.is_some() || to_name == "caller" {
+                let column_x = if incoming { svg_to.0 } else { svg_from.0 };
+                let lane = lanes.entry((body.fn_line, r, column_x as i64)).or_insert(-1.0);
+                *lane += 1.0;
+                let shift = *lane * 16.0;
+                if incoming {
+                    ((svg_from.0 - shift, svg_from.1), svg_to, logo.map(|(n, x)| (n, x - shift)))
+                } else {
+                    (svg_from, (svg_to.0 + shift, svg_to.1), logo.map(|(n, x)| (n, x + shift)))
+                }
+            } else { (svg_from, svg_to, logo) };
+            let ((sx, sy), (ex, ey)) = (svg_from, svg_to);
+            let (dx, dy) = (ex - sx, ey - sy);
+            let len = (dx * dx + dy * dy).sqrt().max(1.0);
+            let (ux, uy) = (dx / len, dy / len);
+            let (bx, by) = (ex - 9.0 * ux, ey - 9.0 * uy);
+            let head = format!("{},{} {},{} {},{}", bx - 5.0 * uy, by + 5.0 * ux, ex, ey, bx + 5.0 * uy, by - 5.0 * ux);
             let svg = format!(
-                "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{tip}\"{rv}>\n            <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{sx} {y} {ex} {y} \" style=\"fill: none;\"/>\n            <polygon points=\"{head}\" class=\"arrow-head\"/>\n        </g>\n");
-            let _ = hash;
+                "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{tip}\"{rv}>\n            <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{sx} {sy} {bx} {by} \" style=\"fill: none;\"/>\n            <polygon points=\"{head}\" class=\"arrow-head\"/>\n        </g>\n");
             ensure_owner_entry(output, -1).0.arrows.push_str(&svg);
+            if let Some((name, x)) = logo {
+                let rv = Rv::new(rv_attrs::FN).event(event).var(&var).to(&to_name).row(r).attrs();
+                let data = FunctionLogoData { hash: 0, x: x as i64, y: y as i64 + 5, title: styled_name_html(&name), rv };
+                ensure_owner_entry(output, -1).0.dots.push_str(&registry.render("function_logo_template", &data).unwrap());
+            }
+            bottom = bottom.max(y as i64 + 10);
         }
     }
     bottom

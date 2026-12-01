@@ -285,8 +285,15 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
                 fn_line: fn_start_line,
                 model: crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function),
                 branches: crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, local_def_id.to_def_id()),
+                arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
+                boundary_hirs: BTreeMap::new(),
+                join_states: BTreeMap::new(),
                 annotations: Vec::new(),
               });
+              if let Some(b) = single_bodies.last_mut() {
+                b.boundary_hirs = crate::svg_generator::svg_frontend::timeline_panel::single::boundary_hirs(tcx, body, &b.model);
+                b.join_states = crate::svg_generator::svg_frontend::timeline_panel::single::join_states(facts, &state_table, function);
+              }
             }
             // Each body's events in a Vec of their own: the passes after the
             // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
@@ -364,8 +371,15 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             fn_line: fn_start_line,
             model: crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function),
             branches: crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, def_id.to_def_id()),
+            arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
+            boundary_hirs: BTreeMap::new(),
+            join_states: BTreeMap::new(),
             annotations: Vec::new(),
           });
+          if let Some(b) = single_bodies.last_mut() {
+            b.boundary_hirs = crate::svg_generator::svg_frontend::timeline_panel::single::boundary_hirs(tcx, body, &b.model);
+            b.join_states = crate::svg_generator::svg_frontend::timeline_panel::single::join_states(facts, &state_table, function);
+          }
         }
         // Each body's events in a Vec of their own: the passes after the
         // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
