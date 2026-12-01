@@ -167,7 +167,8 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         // copied) into a temporary for one of its by-value captures: MIR can
         // span them at a capture's use inside the body, but they run where
         // the closure expression starts.
-        if let Some(aggregate) = self.closure_aggregate(l).or_else(|| self.capture_operand(l)) {
+        if let Some(aggregate) = self.closure_aggregate(l).or_else(|| self.capture_operand(l))
+            .or_else(|| self.inside_closure_built_later(l)) {
             return self.closure_head(aggregate).unwrap_or_else(|| self.line_lo(sp));
         }
         let desugared = self.body.source_info(l).span.desugaring_kind().is_some();
@@ -265,6 +266,29 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         };
         let span = self.tcx.def_span(def);
         (!span.from_expansion()).then(|| self.line_lo(span))
+    }
+
+    /// A statement, before a closure aggregate in the same block, spanned
+    /// inside that closure's expression (a capture's operand temporary, a
+    /// `FakeRead` of a captured place): it runs where the closure is built.
+    /// That aggregate.
+    fn inside_closure_built_later(&self, l: Location) -> Option<Location> {
+        use rustc_middle::mir::{AggregateKind, Rvalue};
+        let data = &self.body.basic_blocks[l.block];
+        data.statements.get(l.statement_index)?;
+        let sp = self.span_of(l).source_callsite();
+        data.statements.iter().enumerate().skip(l.statement_index + 1).find_map(|(i, st)| {
+            let StatementKind::Assign(asg) = &st.kind else { return None };
+            let Rvalue::Aggregate(kind, _) = &asg.1 else { return None };
+            let def = match **kind {
+                AggregateKind::Closure(def, _) | AggregateKind::Coroutine(def, _) | AggregateKind::CoroutineClosure(def, _) => def,
+                _ => return None,
+            };
+            // (The closure expression's whole span, body included; its
+            // definition span is only the `|..|` head.)
+            let hir::Node::Expr(expr) = self.tcx.hir_node(self.tcx.local_def_id_to_hir_id(def.as_local()?)) else { return None };
+            expr.span.contains(sp).then_some(Location { block: l.block, statement_index: i })
+        })
     }
 
     /// `tmp = move v` whose `tmp` a later closure aggregate in the same block
@@ -527,7 +551,8 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 // closure's first row even when the closure's own `FakeRead`s
                 // of matched places, spanned inside its body, run just before
                 // it.)
-                let capture = self.is_capture(loc) || self.closure_aggregate(loc).is_some() || self.capture_operand(loc).is_some();
+                let capture = self.is_capture(loc) || self.closure_aggregate(loc).is_some() || self.capture_operand(loc).is_some()
+                    || self.inside_closure_built_later(loc).is_some();
                 let r = if capture { self.raw_row(loc) } else { self.raw_row(loc).max(floor) };
                 row.insert(loc, r);
                 // A `StorageDead` / `StorageLive` does nothing a row shows

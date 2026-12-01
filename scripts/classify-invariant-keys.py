@@ -135,6 +135,10 @@ def fact_rows(body, col, kinds, field):
             v = f.get(field)
             if v == col or isinstance(v, str) and v.lstrip("*") == col:
                 out.add(r["line"])
+            # A release names the places it ends (`end_places`): a reborrow's
+            # end gives the parent its reference back on that row.
+            elif field == "holder" and any(p.get("name") == col for p in f.get("end_places") or []):
+                out.add(r["line"])
     return out
 
 def classify(facts, check, item, text, spans):
@@ -146,7 +150,7 @@ def classify(facts, check, item, text, spans):
     kind, event = m["kind"], m["event"]
     leg = "arm" if kind == "branch_line" else "trunk"
     row = b if check == "line-ends-nowhere" else a
-    rec = dict(column=col, row=row, leg=leg, kind=kind, event=event, place=False, trunk=False, region=False, why="")
+    rec = dict(column=col, row=row, leg=leg, kind=kind, event=event, place=False, trunk=False, region=False, why="", sub="")
     if facts is None:
         rec.update(bucket="other", why="no facts dump")
         return rec
@@ -160,18 +164,44 @@ def classify(facts, check, item, text, spans):
         return rec
     # A by-value capture into a closure: its move is drawn at the
     # closure's head, its fact row was the expression's end.
-    if kind == "dot" and "move" in event.split("+") and ("closure" in text or "captured" in text):
-        rec.update(bucket="M2", why="by-value closure capture")
+    if kind == "dot" and "move" in event.split("+") and ("closure" in text or "captured" in text) \
+            and body and row not in fact_rows(body, col, "Move", "path"):
+        rec.update(bucket="M2", why="by-value closure capture", sub="M2 closure capture")
+        return rec
+    # A summary of what a block / loop exit leaves (no MIR occurrence of its
+    # own, drawn at the region's end): a join presentation, not a misplaced
+    # mark. Filed with the region rows (M1).
+    summary = any(p in text for p in ("may have been moved", "was moved before the", "can end with", "moved on every path"))
+    if kind == "dot" and summary and check != "line-after-column-ends":
+        rec.update(bucket="M1", why="exit summary at the region's end", sub="M1 exit summary")
         return rec
     if kind == "dot" and body:
-        for ev in event.split("+"):
+        # A dot is misplaced only if none of its events has its fact on the
+        # dot's row.
+        def fact_here(ev):
+            ev = ev.split("#")[0]
+            if ev not in EVENT_FACTS: return False
+            kinds, field = EVENT_FACTS[ev]
+            return row in fact_rows(body, col, kinds, field)
+        if any(fact_here(ev) for ev in event.split("+")):
+            events_checked = []
+        else:
+            events_checked = event.split("+")
+        for ev in events_checked:
             ev = ev.split("#")[0]
             if ev not in EVENT_FACTS:
                 continue
             kinds, field = EVENT_FACTS[ev]
             at = fact_rows(body, col, kinds, field)
-            if at and row not in at and any(abs(l - row) <= 3 for l in at):
-                rec.update(bucket="M2", why=f"{ev} fact on L{sorted(at, key=lambda l: abs(l-row))[0]}, mark on L{row}")
+            if at and row not in at and any(abs(l - row) <= 3 for l in at) and not summary:
+                near = sorted(at, key=lambda l: abs(l - row))[0]
+                fork = bool((rows.get(near) or {}).get("arms")) and near < row
+                sub = ("M2 scrutinee temporary (D7)" if "temporary tuple" in text or "temporary value" in text
+                       or fork and ev == "move"
+                       else "M2 release" if "die" in ev or "reacquire" in ev
+                       else "M2 scope end" if "scope" in ev or "drop" in ev
+                       else "M2 move")
+                rec.update(bucket="M2", why=f"{ev} fact on L{sorted(at, key=lambda l: abs(l-row))[0]}, mark on L{row}", sub=sub)
                 return rec
     if check == "line-after-column-ends":
         st = (rows.get(row) or {}).get("state") or {}
@@ -207,6 +237,7 @@ def main():
     keys_tsv, facts_dir, out = sys.argv[1:4]
     src_dir = sys.argv[4] if len(sys.argv) > 4 else "rustviz-plugin/tests"
     items_out, keys_out = [], []
+    recs_of = {}
     cache = {}
     for line in open(keys_tsv):
         f = line.rstrip("\n").split("\t")
@@ -227,6 +258,7 @@ def main():
             if rec:
                 recs.append(rec)
                 items_out.append((fixture, check, rec))
+        recs_of[(fixture, check)] = recs
         if recs:
             counts = collections.Counter(r["bucket"] for r in recs)
             top = max(counts.values())
@@ -236,9 +268,9 @@ def main():
         shown = next((r for r in recs if r["bucket"] == bucket), recs[0] if recs else None)
         keys_out.append((fixture, check, bucket, shown, dict(counts)))
     with open(out + "-items.tsv", "w") as fh:
-        fh.write("fixture\tcheck\tbucket\tcolumn\trow\tleg\tplace\ttrunk_cell\tregion_cell\tevent\twhy\n")
+        fh.write("fixture\tcheck\tbucket\tcolumn\trow\tleg\tplace\ttrunk_cell\tregion_cell\tevent\twhy\tsub\n")
         for fixture, check, r in items_out:
-            fh.write(f"{fixture}\t{check}\t{r['bucket']}\t{r['column']}\t{r['row']}\t{r['leg']}\t{int(r['place'])}\t{int(r['trunk'])}\t{int(r['region'])}\t{r['kind']}:{r['event']}\t{r['why']}\n")
+            fh.write(f"{fixture}\t{check}\t{r['bucket']}\t{r['column']}\t{r['row']}\t{r['leg']}\t{int(r['place'])}\t{int(r['trunk'])}\t{int(r['region'])}\t{r['kind']}:{r['event']}\t{r['why']}\t{r['sub']}\n")
     with open(out + "-keys.tsv", "w") as fh:
         fh.write("fixture\tcheck\tbucket\titem_buckets\tfirst_column\tfirst_row\tfirst_leg\n")
         for fixture, check, bucket, r, counts in keys_out:
@@ -253,6 +285,10 @@ def main():
             fh.write(f"| {b} | {len(by[b])} | {item_counts.get(b, 0)} |\n")
         subs = collections.Counter(r["why"] for _, _, r in items_out if r["bucket"] == "other")
         fh.write("\nOther, by item: " + ", ".join(f"{w}: {n}" for w, n in subs.most_common()) + "\n")
+        m2 = collections.Counter(r["sub"] for _, _, r in items_out if r["sub"])
+        fh.write("\nSub-buckets, by item: " + ", ".join(f"{w}: {n}" for w, n in m2.most_common()) + "\n")
+        m2keys = collections.Counter(next((r["sub"] for r in recs_of[(f, c)] if r["bucket"] == b and r["sub"]), "") for f, c, b, _, _ in keys_out if b in ("M2", "M1"))
+        fh.write("\nM1/M2 keys by sub-bucket: " + ", ".join(f"{w or '(rule)'}: {n}" for w, n in m2keys.most_common()) + "\n")
         for b in PRIORITY:
             fh.write(f"\n## {b}\n\nBy check: {dict(collections.Counter(k[1] for k in by[b]))}\n\n")
             for fixture, check, _, r, _ in by[b][:3]:
