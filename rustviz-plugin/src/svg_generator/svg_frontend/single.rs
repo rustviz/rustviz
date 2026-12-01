@@ -581,7 +581,7 @@ fn render_with(
         let forked: BTreeSet<&String> = body.branches.iter()
             // A conditional on one row (`if c { break 'blk s; }`) has no
             // rows to draw its arms on: the place isn't divided there.
-            .filter(|(key, (fork, join))| (fork != join || arms_after(key, *fork)) && place.forks.contains(join) && acts_in(key)).map(|(key, _)| key).collect();
+            .filter(|(key, (fork, join))| (fork != join || arms_after(key, *fork)) && place.arm_forks.contains(join) && acts_in(key)).map(|(key, _)| key).collect();
         let x_of = |leg: &str| -> f64 {
             leg_arms(leg).iter().filter(|(branch, _)| forked.contains(branch))
                 .map(|(_, index)| (*index as f64 + 1.0) * ARM_DX).sum::<f64>() + x0

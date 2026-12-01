@@ -281,10 +281,17 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             }
             if let Some(facts) = body_facts(local_def_id).filter(|_| single) {
               let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
+              let model = crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function);
+              // Join rows the state table lacks (loops, branches whose other
+              // arms leave) come from the model.
+              let mut branches = crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, local_def_id.to_def_id());
+              for (key, (_, join)) in &model.branch_rows {
+                if let Some(row) = branches.get_mut(key) { if row.1.is_none() { row.1 = *join; } }
+              }
               single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
                 fn_line: fn_start_line,
-                model: crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function),
-                branches: crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, local_def_id.to_def_id()),
+                model,
+                branches,
                 arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
                 boundary_hirs: BTreeMap::new(),
                 join_states: BTreeMap::new(),
@@ -367,10 +374,17 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
         }
         if let Some(facts) = body_facts(def_id).filter(|_| single) {
           let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
+          let model = crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function);
+          // Join rows the state table lacks (loops, branches whose other
+          // arms leave) come from the model.
+          let mut branches = crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, def_id.to_def_id());
+          for (key, (_, join)) in &model.branch_rows {
+            if let Some(row) = branches.get_mut(key) { if row.1.is_none() { row.1 = *join; } }
+          }
           single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
             fn_line: fn_start_line,
-            model: crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function),
-            branches: crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, def_id.to_def_id()),
+            model,
+            branches,
             arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
             boundary_hirs: BTreeMap::new(),
             join_states: BTreeMap::new(),
