@@ -127,3 +127,17 @@ fn field_lender(flag: bool, m: &mut Pair) {
     }
     m.left.push('!');
 }
+
+struct Holder<'a> {
+    r: &'a String,
+}
+
+fn field_holder(flag: bool) {
+    let mut s = String::from("s");
+    let h = Holder { r: &s };
+    if flag {
+        read(h.r);
+    } else {
+        s.push('!');
+    }
+}

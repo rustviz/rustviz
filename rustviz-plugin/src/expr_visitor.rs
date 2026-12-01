@@ -879,6 +879,9 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// a read of b in between said b was no longer borrowed (#1492).
   pub repointed_loans: Vec<(String, Vec<String>, usize, usize)>,
   pub(crate) release_owners: crate::end_placement::Owners,
+  /// Release-planner boundaries drawn by another mark, with the reason the
+  /// census reports for the missing occurrence-bound holder or lender mark.
+  pub(crate) omitted_release_marks: BTreeMap<(usize, crate::facts::Occurrence), &'static str>,
   /// Separates ends emitted during the HIR walk from the subsequent P2-1b slots.
   pub first_synthesized_end: usize,
   pub(crate) reference_effects: crate::facts::repoints::ReferenceEffects<'a, 'tcx>,
@@ -1350,6 +1353,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       arm_value_binds: HashSet::new(),
       repointed_loans: Vec::new(),
       release_owners,
+      omitted_release_marks: BTreeMap::new(),
       first_synthesized_end: 0,
       reference_effects,
       drawn_references: Default::default(),
@@ -13718,10 +13722,9 @@ pub fn print_out_of_scope(&mut self){
       let mut unused_field_rows = BTreeSet::new();
       let mut ends = Vec::new();
       for (lender, end, mut loans) in std::mem::take(&mut decided[i]) {
-        if !loans.is_empty() {
-          loans.retain(|&loan| !self.release_owners.releases(loan));
-          if loans.is_empty() { continue; }
-        }
+        // An unused field copy's own end is the note below, including when
+        // the release planner owns its loan and draws the other releases.
+        let had_loans = !loans.is_empty();
         let unused: Vec<_> = loans.iter().filter_map(|&loan|
           self.unused_shared_field_copy(&from_ro, loan)).collect();
         if !unused.is_empty() {
@@ -13736,8 +13739,9 @@ pub fn print_out_of_scope(&mut self){
                   matches!(e.fact, crate::facts::Fact::BorrowEnd { loan: id, .. } | crate::facts::Fact::HoldEnd { loan: id, .. } if id == *loan)
                     && e.end_places.contains(place)))
           }));
-          if loans.is_empty() { continue; }
         }
+        loans.retain(|&loan| !self.release_owners.releases(loan));
+        if had_loans && loans.is_empty() { continue; }
         let separate = from_ro.holds_borrow() && matches!(end, End::Arrow(_)) && loans.len() > 1
           && self.row_layout.stored_lender_loans.get(lender.hash()).is_some_and(|ids| loans.iter().all(|id|
             ids.contains(id) && facts.and_then(|f| f.loans.iter().find(|loan| loan.loan == *id))
@@ -14095,6 +14099,7 @@ pub fn print_out_of_scope(&mut self){
     let mut empty_payloads = self.place_proven_fork_ends();
     empty_payloads.extend(&releases.fieldless);
     self.emit_reference_end_marks();
+    self.discard_untagged_arm_ends();
     self.end_outer_borrows_in_arms();
     self.place_nested_ends();
     // The exit walk must see the MIR returns inside a let-else, including
@@ -14389,6 +14394,37 @@ pub fn print_out_of_scope(&mut self){
     }
   }
 
+  /// A walk-time end template inside a conditional that no compiler loan
+  /// ends: it gives back nothing on any leg, and keeping it on the trunk
+  /// would assert a release that does not happen. A false return during
+  /// construction, `w = if c { let r3 = &a; W { o: Some(r3) } } else { .. }`
+  /// (the loan moves into `w.o` and stays live), is one.
+  fn discard_untagged_arm_ends(&mut self) {
+    let census = std::env::var_os("RV3_RELEASE_CENSUS").is_some();
+    let mut i = 0;
+    while i < self.preprocessed_events.len() {
+      let (line, ev) = &self.preprocessed_events[i];
+      let id = ev.get_id();
+      let untagged = !self.row_layout.iterator_item_stops.contains(&id)
+        && self.end_loans.get(&id).is_none_or(Vec::is_empty);
+      let discard = untagged && borrow_end_of(ev).is_some_and(|(r, to)| {
+        let lender = b6_lender(ev, r, to);
+        !lender.is_some_and(|l| l.is_fn()) && branch_ending_borrow(self.preprocessed_events, r, lender, *line).is_some()
+      });
+      if !discard { i += 1; continue; }
+      if census {
+        let (r, to) = borrow_end_of(ev).expect("checked above");
+        let body = self.body_facts.map_or("", |facts| facts.func.as_str());
+        eprintln!("RV3_UNTAGGED_DISCARDED\t{body}\t{id}\t{line}\t{}\t{}", r.name(), to.name());
+      }
+      let line = *line;
+      if let Some(arrows) = self.event_line_map.get_mut(&line) {
+        arrows.retain(|arrow| arrow.get_id() != id);
+      }
+      self.preprocessed_events.remove(i);
+    }
+  }
+
   /// A reference declared before an `if` / `match` whose last use is
   /// inside one of its arms: its borrow ends in that arm, and on the
   /// paths through the other arms it has already ended. `emit_borrow_ends`
@@ -14436,8 +14472,9 @@ pub fn print_out_of_scope(&mut self){
         continue;
       };
       if self.end_loans.get(&ev.get_id()).is_none_or(Vec::is_empty) {
-        // A walk template without a compiler loan cannot give back access
-        // on this leg. Keeping it on the trunk would also assert a release.
+        // `discard_untagged_arm_ends` removed every untagged end that was
+        // in a conditional before this pass. One that reaches a conditional
+        // only after another end moved is discarded the same way here.
         let id = ev.get_id();
         if census {
           let body = self.body_facts.map_or("", |facts| facts.func.as_str());
@@ -15415,7 +15452,7 @@ fn end_after_last_use(
 
 /// A HoldEnd on a branch edge belongs to its arm even if the entire
 /// conditional occupies one source row. Keep it there during layout.
-fn place_skipped_hold(events: &mut [(usize, ExternalEvent)], r: &ResourceAccessPoint, loans: &[usize], end: &ExternalEvent) -> bool {
+pub(crate) fn place_skipped_hold(events: &mut [(usize, ExternalEvent)], r: &ResourceAccessPoint, loans: &[usize], end: &ExternalEvent) -> bool {
   for (_, ev) in events {
     let ExternalEvent::Branch { live_vars, skipped_holds, branches, split_point, merge_point, .. } = ev else { continue };
     if let Some(hold) = skipped_holds.get_mut(r.hash()).filter(|hold| live_vars.contains(r)

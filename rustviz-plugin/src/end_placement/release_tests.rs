@@ -290,6 +290,84 @@ fn projected_copy_end_identifies_the_newly_installed_holder() {
     let installed: Vec<_> = candidates.values().filter(|(evidence, _)| *evidence == HolderEvidence::Installed).collect();
     let [(_, holder)] = installed.as_slice() else { panic!("exactly one slot receives the loan"); };
     assert_eq!(holder.name(), "r");
-    assert_eq!(visitor.release_owners.get(loan), super::super::Owner::Legacy);
+    // The projected holder `h.r` qualifies as an outer holder (#1884 r48).
+    assert!(visitor.release_owners.releases(loan));
+  } });
+}
+
+fn outer_class(visitor: &ExprVisitor<'_, '_>, loan: usize) -> Option<super::super::owner::OuterLender> {
+  match visitor.release_owners.get(loan) {
+    super::super::Owner::Releases(ReleaseClass::OuterReference(lender)) => Some(lender),
+    _ => None,
+  }
+}
+
+#[test]
+fn field_holder_releases_on_the_field_column() {
+  // Rustc accepts `s.push` on the else leg: `h.r` is not used again, so
+  // the loan ends on the switch edge. On the then leg it ends after `read`.
+  check("field_holder", |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "h.r")).unwrap();
+    assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Local));
+    let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
+    assert_eq!(ends.len(), 2, "the else edge and read's return each end the loan");
+    for end in ends {
+      let releases = marks(visitor, end.fact.occurrence);
+      assert_eq!(releases.iter().filter(|(_, e, _)| matches!(e,
+        ExternalEvent::RefDie { from: ResourceTy::Value(rap), .. } if rap.name() == "h.r")).count(), 1);
+      assert_eq!(releases.iter().filter(|(_, e, _)| matches!(e,
+        ExternalEvent::StaticDie { to, .. } if to.name() == "s")).count(), 1);
+    }
+  });
+}
+
+#[test]
+fn stored_receiver_holds_the_pushed_reference() {
+  // `vr.push(x2.as_str())` stores the reference in `vr`; the loan of `x2`
+  // ends on push's normal return, where `vr` stops carrying it.
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/arm_local_lender_outer_holder_1498.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "match_binding", verify: |visitor, facts| {
+    let call = facts.call_relationships.calls.iter().find(|call|
+      call.holders.as_ref().is_some_and(|holders| holders.receiver.is_some())).unwrap();
+    let loan = call.holders.as_ref().unwrap().receiver.as_ref().unwrap().loans[0].loan;
+    assert_eq!(outer_class(visitor, loan), Some(super::super::owner::OuterLender::Local));
+    let end = visitor.reference_effects.ends(loan).find(|end| end.release && end.fact.occurrence.at == call.location).unwrap();
+    let releases = marks(visitor, end.fact.occurrence);
+    assert!(releases.iter().any(|(_, e, _)| matches!(e, ExternalEvent::RefDie { from, .. } if from.name() == "vr")), "{releases:?}");
+    assert!(releases.iter().any(|(_, e, _)| matches!(e, ExternalEvent::StaticDie { to, .. } if to.name() == "x2")), "{releases:?}");
+  } });
+}
+
+#[test]
+fn extended_temporary_lends_from_its_column() {
+  // `let r = &String::from("b");` extends the temporary to the end of `g`.
+  // The loan ends where `r` is last used on each leg, on the temporary's column.
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/let_temp_dropped_at_panic.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "g", verify: |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "r")).unwrap();
+    assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Temporary));
+    let lender = visitor.release_lender(facts, info).expect("the temporary has a column");
+    assert!(lender.name().starts_with("(temporary"), "{}", lender.name());
+    let end = visitor.reference_effects.ends(info.loan).find(|end| end.release).unwrap();
+    let releases = marks(visitor, end.fact.occurrence);
+    assert!(releases.iter().any(|(_, e, _)| matches!(e, ExternalEvent::StaticDie { to, .. } if *to == lender)), "{releases:?}");
+  } });
+}
+
+#[test]
+fn box_payload_lender_releases_the_box_column() {
+  // The closure captures `*b` by shared reference. Calling it in the else
+  // arm is the loan's last use; the then arm ends it on entry.
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/loan_returned_in_one_arm_1417.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "closure_called_in_else", verify: |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.direct_holders.iter().any(|slot| slot == "c")
+      || loan.holders.iter().any(|slot| slot == "c")).unwrap();
+    assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Projected));
+    assert!(matches!(visitor.release_lender(facts, info), Some(ResourceTy::Value(rap)) if rap.name() == "b"));
+    for end in visitor.reference_effects.ends(info.loan).filter(|end| end.release) {
+      let releases = marks(visitor, end.fact.occurrence);
+      assert_eq!(releases.iter().filter(|(_, e, _)| matches!(e, ExternalEvent::StaticDie { to, .. } if to.name() == "b")).count(), 1,
+        "{releases:?}");
+    }
   } });
 }
