@@ -1097,7 +1097,19 @@ impl<'a> ExprVisitor<'a, '_> {
         *rule == ReleaseRule::Alternatives);
       let stack = rule != ReleaseRule::ArmEntry && !after_write && !on_copy && !before_cleanup
         && !before_repoint && !shared_call_mark;
-      if call_return && !stack && named.is_some_and(|((_, _, rule), _)| *rule == ReleaseRule::Alternatives) {
+      // An unstacked release at a call's return is bound to that call's row,
+      // not one of the line's stacked arrows. The SVG feed keeps such an
+      // arrow only when it is marked so; otherwise a line with other arrows
+      // dropped it silently (#1369: `s8 -> c8` at the last `println!`
+      // before the reference cleanup). The drop is only harmless when
+      // another end on the row already gives the same lender back; arm
+      // releases are laid out with their arm.
+      let lender_given_back_here = self.preprocessed_events.iter().any(|(row, other)| *row == site.row
+        && matches!(other, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })
+        && other.get_id() != id && endpoints(other).1 == endpoints(&event).1);
+      if !stack && ((call_return && site.path.is_empty() && !lender_given_back_here)
+        || call_return && named.is_some_and(|((_, _, rule), _)| *rule == ReleaseRule::Alternatives))
+      {
         self.row_layout.unstacked_call_returns.insert(id);
       }
       self.insert_release(site, event, vec![end], stack);
