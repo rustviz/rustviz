@@ -474,7 +474,8 @@ impl<'a> ExprVisitor<'a, '_> {
     // the child, which ends on its own compiler boundary. That holds only
     // when a drawn column takes the reborrow: one passed straight to a call
     // (`r3.clone()`) shows no transfer, so the parent's own stop stays.
-    !end.release && self.release_owners.widened_outer(end.loan)
+    !end.release && (self.release_owners.widened_outer(end.loan)
+      || matches!(self.release_owners.get(end.loan), super::Owner::Releases(ReleaseClass::NamedHolder(_))))
       && !self.shared_aggregate_reborrows.contains_key(&end.fact.occurrence.at) && facts.loans.iter().any(|child| {
       if child.issue != Some(end.fact.occurrence.at) || !child.made_through.contains(&end.loan)
         || child.to_call.is_some() { return false; }
@@ -1132,7 +1133,8 @@ impl<'a> ExprVisitor<'a, '_> {
         ResourceTy::Value(rap) if !rap.drops_nothing() => "resource",
         ResourceTy::Value(_) => "value",
         _ if matches!(self.release_owners.get(loan.loan),
-            super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)))
+            super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)
+            | ReleaseClass::NamedHolder(OuterLender::Projected)))
           && to.extract_rap().is_some_and(|rap| !rap.drops_nothing()) => "resource",
         _ => "value",
       };

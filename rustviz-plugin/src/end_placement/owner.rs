@@ -23,6 +23,12 @@ pub(crate) enum Owner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReleaseClass {
   OuterReference(OuterLender),
+  /// A loan whose holder at a release the fact layer names although the
+  /// walk's own slots never held it (`LoanInfo::inherited_holders`: a
+  /// killed reborrow's holder, or the carrier left after the loan's variable
+  /// got another reference). Planned like an outer reference, with no arm
+  /// requirement: its releases can be on the trunk.
+  NamedHolder(OuterLender),
   Repoint,
   ProjectedDrop,
 }
@@ -284,10 +290,15 @@ impl Owners {
         else if direct_holder { Err(OuterRejection::HolderNotLiveBeforeTest) }
         else { Err(OuterRejection::NoHolderColumn) }
       })();
-      match eligibility {
-        Ok(lender) => { owners.loans.insert(id, Owner::Releases(ReleaseClass::OuterReference(lender))); }
-        Err(reason) if census => { owners.outer_rejections.insert(id, reason); }
-        Err(_) => {}
+      // The walk never drew the fact-named holder holding this loan, so the
+      // legacy producer can't draw its release; the planner owns it.
+      let named_holder = (!loan.inherited_holders.is_empty())
+        .then(|| outer_lender(tcx, body, bwf, facts, loan).ok()).flatten();
+      match (eligibility, named_holder) {
+        (Ok(lender), _) => { owners.loans.insert(id, Owner::Releases(ReleaseClass::OuterReference(lender))); }
+        (Err(_), Some(lender)) => { owners.loans.insert(id, Owner::Releases(ReleaseClass::NamedHolder(lender))); }
+        (Err(reason), None) if census => { owners.outer_rejections.insert(id, reason); }
+        (Err(_), None) => {}
       }
     }
     owners

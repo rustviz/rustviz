@@ -2035,6 +2035,7 @@ mod tests {
                 lender_local: None,
                 reference_label: None,
                 reference_drop_holders: Default::default(),
+                inherited_holders: Default::default(),
                 reference_targets: Default::default(),
                 private_fields: Default::default(),
                 issued_on: None,

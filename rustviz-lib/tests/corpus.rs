@@ -25868,7 +25868,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "If m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "If m holds a mutable borrow affecting t, that borrow ends here. It no longer restricts access to t",
-            "If n holds a mutable borrow affecting t, that borrow ends here. It no longer restricts access to t",
+            // #1966 r54 (b): the release planner owns this loan now (its holder is reached through a reborrow the compiler killed), and its release adds the movement clause; the lender is a String (#484).
+            "If n holds a mutable borrow affecting t, that borrow ends here. It no longer restricts access to t. Ending the borrow doesn't move the resource",
             "If n holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "w goes out of scope",
         ],
@@ -27219,8 +27220,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The reference in t.0 no longer keeps a or b borrowed. The borrow checker can still restrict both through other references",
             "If w.o holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If w.o holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If v2 holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If v2 holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // #1966 r54 (b): the release planner owns this loan now (its holder is reached through a reborrow the compiler killed), and its release adds the movement clause; the lender is a String (#484).
+            "If v2 holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
+            "If v2 holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             // (P2-1b review: the holder's reborrow through r keeps r's loan

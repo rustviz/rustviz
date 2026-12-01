@@ -1002,6 +1002,12 @@ pub(crate) type SyntheticCells = BTreeMap<TransientPlace, SyntheticCell>;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
+    /// Holders the fact layer names for this loan's ends that the walk's own
+    /// slots never held: a killed reborrow's holder, or the carrier left after
+    /// the loan's variable got another reference. The release planner owns
+    /// such a loan (`ReleaseClass::NamedHolder`).
+    #[serde(skip)]
+    pub inherited_holders: BTreeSet<String>,
     #[serde(skip)]
     pub issue: Option<rustc_middle::mir::Location>,
     /// Base local of the actual borrowed place, including projected places.

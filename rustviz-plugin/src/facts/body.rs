@@ -3062,6 +3062,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             lender_local: Some(bp.local),
             reference_label: cx.names.variant_field_label(tcx, body, bp),
             reference_drop_holders: BTreeSet::new(),
+            inherited_holders: BTreeSet::new(),
             private_fields: private_scope_fields.iter().filter(|(_, field, _)| place_under(*field, bp))
                 .map(|(_, _, name)| name.clone()).collect(),
             reference_targets: reference_slots.iter().filter_map(|(slot, name, _)| {
@@ -3164,6 +3165,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             lender_local: u.place.map(|p| p.local).or(u.param),
             reference_label: None,
             reference_drop_holders: BTreeSet::new(),
+            inherited_holders: BTreeSet::new(),
             reference_targets: BTreeMap::new(),
             private_fields: BTreeSet::new(),
             loan: id,
@@ -4239,7 +4241,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     for child in loans.iter().filter(|l| l.source == "borrow") {
         for &parent in &child.made_through { tracked_children.entry(parent).or_default().push(child.loan); }
     }
-    let end_provenance = |flow: &mut Flow<'_, '_, 'tcx>, loc: Location, bi: BorrowIndex, li: &LoanInfo, only: Option<Place<'tcx>>| {
+    let end_provenance = |flow: &mut Flow<'_, '_, 'tcx>, loc: Location, bi: BorrowIndex, li: &LoanInfo, only: Option<Place<'tcx>>, repoint: bool| {
         let caller_slot = bi.index().checked_sub(base).and_then(|id| untracked[id].param).and_then(|param| {
             // A mutable binding may already contain a different reference.
             if body.local_decls[param].mutability.is_mut() { return None; }
@@ -4253,6 +4255,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut retained = BTreeSet::new();
         let mut proofs = BTreeSet::new();
         let mut operands = BTreeSet::new();
+        let mut inherited = Vec::new();
         if let Some(t) = table {
             let issued = if bi.index() < base {
                 bwf.borrow_set.location_map().get_index(bi.index()).map(|(at, _)| *at)
@@ -4267,12 +4270,41 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 li.via_call.contains(n) || tested.is_some() && li.holders.contains(n)
             };
             let direct_slots = holder_places.get(&li.loan).map(Vec::as_slice).unwrap_or(&[]);
-            let belongs = |p: Place<'tcx>| direct_slots.iter().any(|(slot, _)|
+            // A reborrow made through this loan that the compiler has already
+            // killed (`n = &mut *w2` once w2's storage ends) no longer gives
+            // the parent back: the reborrow's holder keeps the parent loan
+            // through its own lifetime, so its slots name this loan too.
+            let at_point = t.start_index(loc);
+            let children = tracked_children.get(&li.loan).map(Vec::as_slice).unwrap_or(&[]);
+            let child_slots: Vec<(Place<'tcx>, String)> = children.iter().copied()
+                .filter(|&c| out_for(BorrowIndex::from_usize(c))
+                    .is_some_and(|o| !o.loans_in_scope_at(at_point).contains(&BorrowIndex::from_usize(c))))
+                .flat_map(|c| holder_places.get(&c).into_iter().flatten().cloned()).collect();
+            // A reference variable given another reference (`gx8 = &d8` after
+            // `s8 = &*gx8`) no longer holds this loan's reference; its single
+            // lifetime may still cover the loan, but another place carrying
+            // the loan holds the reference. With `repoint`, such a whole
+            // variable is not named and the other carriers are (the caller
+            // falls back when none is found).
+            let repointed = |slot: Place<'tcx>| {
+                if !slot.projection.is_empty() { return false; }
+                let value = direct.before(loc, slot);
+                !value.unknown && value.calls.is_empty() && !value.loans.is_empty()
+                    && !value.loans.contains(&li.loan) && !value.retained.contains_key(&li.loan)
+                    && !value.loans.iter().any(|id| children.contains(id))
+            };
+            let slots_repointed = repoint && !direct_slots.is_empty() && direct_slots.iter().all(|(slot, _)| repointed(*slot));
+            let own_slot = |p: Place<'tcx>| direct_slots.iter().any(|(slot, _)|
                 slot.projection.len() == p.projection.len() && place_under(p, *slot));
+            let child_slot = |p: Place<'tcx>| child_slots.iter().any(|(slot, _)|
+                slot.projection.len() == p.projection.len() && place_under(p, *slot));
+            let carried_on = |p: Place<'tcx>| slots_repointed
+                && !direct_slots.iter().any(|(slot, _)| place_under(p, *slot) || place_under(*slot, p));
+            let belongs = |p: Place<'tcx>| (own_slot(p) && !slots_repointed) || child_slot(p);
             let named = |p: Place<'tcx>| {
                 if iterators.contains(&p.local) && p.projection.is_empty() { return Some(EndPlace::new(tcx, p, "<iterator>".into())); }
                 let name = cx.name(p)?;
-                (belongs(p) || li.via_call.contains(&name) || tested.is_some() && li.holders.contains(&name))
+                (belongs(p) || carried_on(p) || li.via_call.contains(&name) || tested.is_some() && li.holders.contains(&name))
                     .then_some(EndPlace::new(tcx, p, name))
             };
             let any_column = |p: Place<'tcx>| Some(EndPlace::new(tcx, p, cx.name(p)?));
@@ -4362,9 +4394,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 }
             }
+            // The holders named only through a killed reborrow or past a
+            // repointed variable: the walk's own slots never held them.
+            inherited = places.iter().filter(|ep| ep.name != "<iterator>"
+                && !direct_slots.iter().any(|(slot, _)| ep.matches(tcx, *slot))
+                && (child_slots.iter().any(|(slot, _)| ep.matches(tcx, *slot)) || slots_repointed))
+                .map(|ep| ep.name.clone()).collect();
         }
         (places.into_iter().collect::<Vec<_>>(), transfers.into_iter().collect::<Vec<_>>(), caller_slot,
-            exact.into_iter().collect(), retained, proofs.into_iter().collect::<Vec<_>>(), operands.into_iter().collect::<Vec<_>>())
+            exact.into_iter().collect(), retained, proofs.into_iter().collect::<Vec<_>>(), operands.into_iter().collect::<Vec<_>>(), inherited)
     };
     // Direct holders and projected origins are now known. Resolve each
     // edge at its MIR location, including call argument temporaries.
@@ -4404,10 +4442,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut explicit_drop_ends = BTreeMap::<_, BTreeSet<_>>::new();
     let mut moved_call_fields = BTreeMap::new();
     let has_projected_reference = reference_slots.iter().any(|(slot, ..)| !slot.projection.is_empty());
+    let mut inherited_holders = BTreeMap::<usize, BTreeSet<String>>::new();
     for ev in evs.values_mut().flatten() {
         let Fact::BorrowEnd { loan, holder, why, .. } = &mut ev.fact else { continue };
         let Some(li) = loans.iter().find(|li| li.loan == *loan) else { continue };
-        let (mut places, paths, caller_slot, exact, retained, mut proofs, operands) = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None);
+        let (mut places, paths, caller_slot, exact, retained, mut proofs, operands, inherited) = {
+            let with_repoint = end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None, true);
+            if with_repoint.0.is_empty() { end_provenance(&mut flow, ev.location, BorrowIndex::from_usize(*loan), li, None, false) } else { with_repoint }
+        };
+        if !inherited.is_empty() { inherited_holders.entry(*loan).or_default().extend(inherited); }
         ev.operand_end_places = operands;
         if places.is_empty() && unused.contains(loan) {
             if let Some(param) = untracked[*loan - base].param {
@@ -4481,7 +4524,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         if let Some(inputs) = drop_inputs.get(&at) {
             for &(source, field) in inputs {
-                let (fields, ..) = end_provenance(&mut flow, source, BorrowIndex::from_usize(*loan), li, Some(field));
+                let (fields, ..) = end_provenance(&mut flow, source, BorrowIndex::from_usize(*loan), li, Some(field), false);
                 explicit_drop_ends.entry((at, *loan)).or_default().extend(fields);
             }
         }
@@ -4684,7 +4727,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         let to_col = cx.rows.col.get(&s).copied().unwrap_or(0);
                         let mut f = cx.ev(loc, Fact::HoldEnd { loan: l.loan, holder: h.clone(), to_line, to_col });
                         f.1.occurrence.successor = Some(s);
-                        let (_, paths, _, _, _, proofs, _) = end_provenance(&mut flow, loc, bi, l, Some(hp));
+                        let (_, paths, _, _, _, proofs, _, _) = end_provenance(&mut flow, loc, bi, l, Some(hp), false);
                         f.1.end_places.push(EndPlace::new(tcx, hp, h.clone()));
                         f.1.holder_proofs = proofs;
                         if executable.contains(&s) && decl_place_ty(tcx, body, hp).is_ref()
@@ -9661,6 +9704,9 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         body, &out_rows, &loans, |local| cx.names.locals.contains_key(&local) || synthetic_locals.contains(&local),
         |loan| synthetic_lenders.contains_key(&loan), executes_at,
     ));
+    for loan in &mut loans {
+        if let Some(holders) = inherited_holders.remove(&loan.loan) { loan.inherited_holders = holders; }
+    }
     BodyFacts {
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes,
