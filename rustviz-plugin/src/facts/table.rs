@@ -296,6 +296,9 @@ pub struct JoinCell {
     pub checked_only: bool,
     pub empty_at_runtime: bool,
     pub checked_path_owns: bool,
+    /// All executable predecessors have the same initialization state.
+    /// A checked-only join or a missing input supplies no runtime proof.
+    pub runtime_init: Option<Init>,
 }
 
 type Cells = BTreeMap<String, Cell>;
@@ -402,15 +405,34 @@ impl RowCells {
         RowSnapshot::Places(named, Some(synthetic))
     }
 
-    fn cell_for_drawing(&self, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'_>> {
-        self.leg_snapshot(leg, after).or_else(|| {
+    fn cell_for_drawing<'a>(&'a self, body: &'a BodyTable, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'a>> {
+        let observed = self.leg_snapshot(leg, after).or_else(|| {
             if let Some(path) = (!leg.is_empty()).then(|| self.drawing_path(leg, after)).flatten() {
                 return self.leg_snapshot(path, after);
             }
             let (paths, _) = self.sides(after);
             (!paths.is_empty() && paths.iter().all(|path| leg.iter().all(|arm| path.contains(arm))))
                 .then(|| self.combined_snapshot(after))
-        })?.select(column)
+        })?.select(column)?;
+        // A test and the pattern's binding can share a source row. The
+        // binding can prove a borrow is live only on its selected arm.
+        // Use the compiler's decision input on an undivided parent when
+        // the row's exits all belong to that one child.
+        let fork = (|| {
+            let exit = observed.cell.ok()?;
+            if !after || exit.reference_type.is_none() || exit.lent.is_empty() || exit.may_lend { return None; }
+            let child = agreed(self.arm_paths.iter().map(|path| {
+                let mut extra = path.iter().filter(|arm| !leg.contains(arm));
+                let arm = *extra.next()?;
+                (extra.next().is_none() && leg.iter().all(|arm| path.contains(arm))).then_some(arm)
+            }))??;
+            if !self.before_arm_paths.iter().any(|path| same_arm_path(path, leg)) { return None; }
+            let fork = RowSnapshot::Places(body.branch_entries.get(&child.branch), None).select(column)?;
+            let parent = fork.cell.ok()?;
+            (parent.may_lend && parent.local == exit.local
+                && DrawKey::of(fork.cell) == DrawKey::of(observed.cell)).then_some(fork)
+        })();
+        Some(fork.unwrap_or(observed))
     }
 
     /// An instruction in a common target executes on every incoming edge
@@ -884,7 +906,7 @@ impl StateTable {
             // reaches this leg's row exit. A receipt and its immediate
             // release can instead share a boundary.
             let replaces_reference = receipt(point)
-                && input.zip(output).zip(cells.cell_for_drawing(column, leg, true))
+                && input.zip(output).zip(cells.cell_for_drawing(body, column, leg, true))
                     .is_some_and(|((before, after), exit)| match (before.cell, after.cell, exit.cell) {
                         (Ok(before), Ok(after), Ok(exit)) => before.reference_live() == Some(true)
                             && after.reference_live() == Some(true) && before.holds != after.holds
@@ -978,7 +1000,7 @@ impl StateTable {
                 // The selected join can supply a missing row exit. The
                 // row's own exit can still precede a separate cleanup
                 // or exhaustion mark on the way to the join.
-                let row_exit = row.cell_for_drawing(column, leg, true);
+                let row_exit = row.cell_for_drawing(body, column, leg, true);
                 let mut output = row_exit.or_else(join_exit);
                 let join_only = row_exit.is_none() && output.is_some();
                 let cleanup = output.is_none_or(|sample| match sample.cell {
@@ -992,7 +1014,7 @@ impl StateTable {
                     .or_else(|| {
                         let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
                         RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
-                    }).or_else(|| row.cell_for_drawing(column, leg, false));
+                    }).or_else(|| row.cell_for_drawing(body, column, leg, false));
                 let scope_entry = (column.synthetic.is_none() &&
                     row.before_arm_paths.iter().all(|path| same_arm_path(path, leg)))
                     .then(|| RowSnapshot::Places(row.before_scope_end.get(column.name), None).select(column))
@@ -1062,9 +1084,33 @@ impl StateTable {
     ) -> Option<ObservedCell<'_>> {
         let named = self.joins.get(&function.body).and_then(|body| body.joins.get(&branch));
         let body = self.bodies.get(&function.body)?;
-        body.legs.join(branch)?;
+        let at = body.legs.join(branch)?;
         let synthetic = body.synthetic_joins.get(&branch).map(|join| &join.joined);
-        RowSnapshot::Join(named, synthetic).select(column)
+        let joined = RowSnapshot::Join(named, synthetic).select(column)?;
+        // The result receipt is drawn on this join. A loan reaching the
+        // receipt in an unnamed operand can acquire its named carrier at
+        // the store. Read that exact output for the lender only when its
+        // existing restriction survives into the proven destination.
+        let receipt = (|| {
+            let before = joined.cell.ok()?;
+            let [loan] = before.lent.as_slice() else { return None };
+            if before.reference_type.is_none() || !before.reference_carriers.get(&loan.loan).is_some_and(BTreeSet::is_empty) {
+                return None;
+            }
+            let stores = named?.iter().filter_map(|(name, j)| Some((name, j.change.result_store?)));
+            let mut receipts = stores.filter_map(|(name, store)| {
+                if store.block != at.block || store.statement_index < at.statement_index { return None; }
+                let observed = body.point(SegmentPoint::After(store), column)?;
+                let after = observed.cell.ok()?;
+                (after.local == before.local && after.init == before.init && after.holds == before.holds
+                    && DrawKey::of(observed.cell) == DrawKey::of(joined.cell)
+                    && after.reference_carriers.get(&loan.loan).is_some_and(|names| names.len() == 1 && names.contains(name)))
+                    .then_some((store, observed))
+            });
+            let (store, after) = receipts.next()?;
+            receipts.all(|(other, _)| other == store).then_some(after)
+        })();
+        Some(receipt.unwrap_or(joined))
     }
 
     /// The checked state and runtime remainder for each executable input
@@ -1926,7 +1972,9 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
             let shared_ref_unchanged = cell.local.and_then(|local| join.unchanged_shared_refs.get(&local).copied());
             let empty_at_runtime = join.empty_at_runtime.contains(&name);
             let checked_path_owns = join.incoming.iter().any(|edge| !edge.runs && edge.state.get(&name) == Some(&"own"));
-            (name, JoinCell { branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns })
+            let runtime_init = agreed(join.incoming.iter().filter(|edge| edge.runs)
+                .map(|edge| edge.state.get(&name).and_then(|state| Init::parse(state)))).flatten();
+            (name, JoinCell { branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns, runtime_init })
         }).collect();
         (id, places)
     }).collect();

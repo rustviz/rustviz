@@ -542,6 +542,39 @@ pub(super) fn conditional_joins<'hir>(
         });
         if let Some(at) = boundary { joins.push((expr.hir_id, at)); }
     }
+    // MIR completes a lazy boolean expression by jumping to a common
+    // successor from both the right operand and the bypass. Require the
+    // completion jumps themselves to carry the same expression's SourceInfo.
+    for (&span, targets) in &gotos {
+        let Some(&target) = targets.first().filter(|_| targets.len() == 1) else { continue };
+        if !checked.contains(&target) { continue; }
+        let predecessors = real_predecessors(body, target);
+        if predecessors.len() < 2 { continue; }
+        let completion = |&pred: &BasicBlock| {
+            let term = body[pred].terminator();
+            if term.source_info.span != span || !matches!(term.kind, TerminatorKind::Goto { target: to } if to == target) {
+                return None;
+            }
+            // Both normal routes must have produced the same boolean result.
+            let write = body[pred].statements.iter().rev().find(|st| !matches!(st.kind, StatementKind::StorageDead(_)))?;
+            let StatementKind::Assign(assignment) = &write.kind else { return None };
+            let result = assignment.0.as_local()?;
+            body.local_decls[result].ty.is_bool().then_some(result)
+        };
+        let mut results = predecessors.iter().map(completion);
+        let Some(result) = results.next().flatten() else { continue };
+        if !results.all(|other| other == Some(result)) { continue; }
+        let scope = body.location_to_hir_id(body.terminator_loc(*predecessors.first().unwrap()));
+        if let Some(id) = std::iter::once((scope, tcx.hir_node(scope))).chain(tcx.hir_parent_iter(scope))
+            .find_map(|(id, node)| match node {
+                Node::Expr(expr) if expr.span == span && matches!(expr.kind,
+                    ExprKind::Binary(op, ..) if matches!(op.node, rustc_hir::BinOpKind::And | rustc_hir::BinOpKind::Or)) => Some(id),
+                _ => None,
+            })
+        {
+            joins.push((id, target.start_location()));
+        }
+    }
     // The successful path of a let-else reaches the pattern stores.
     // When all of its bindings are made in one MIR block, read the
     // boundary immediately after its last such store. The builder uses

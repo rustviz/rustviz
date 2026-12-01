@@ -1548,6 +1548,8 @@ fn render_branch_dots(
         let cy = boundary_y(anchor);
         // A reference declared before the conditional whose
         // borrow ended in every arm (the release planner's arm ends).
+        let ended_slot = join.filter(|j| j.cell.init == Init::Own
+            && j.cell.reference_live() == Some(false) && j.runtime_init == Some(Init::Own));
         let borrow_ended_in_every_arm = !mixed_moved && !all_moved
             && is.extract_rap().is_some_and(|r| r.is_ref())
             && all_paths_present(ty, branch_history.len())
@@ -1648,6 +1650,10 @@ fn render_branch_dots(
             mixed.may_hold_value && !is_branch_temp_col(rap)));
         // The irrefutable-pattern join already explains which arm ran.
         let runtime_assigned = join.map(|j| &j.cell).filter(|c| c.always_assigned && !branch_history.iter().any(|b| b.imaginary.is_some()));
+        let runtime_move = join.is_some_and(|j| j.checked_path_owns
+            && j.runtime_init == Some(Init::Moved) && j.cell.init == Init::Moved && !staged);
+        let changed_reference = ended_slot.is_some_and(|j| j.change.wrote && !j.change.moved
+            && j.change.entry_own && !j.change.writes_on_all_paths && !staged);
         let title = if let Some(j) = join.filter(|j| j.checked_only
             && (j.cell.init == Init::Maybe || j.change.wrote || j.change.moved || field_initialized))
         {
@@ -1674,6 +1680,9 @@ fn render_branch_dots(
                 title.push_str(&format!(" No resource remains in {name} on the paths that run."));
             }
             Some(title)
+        } else if runtime_move {
+            let name = styled_name_html(rap.name());
+            Some(format!("{name} has been moved on every runtime path that reaches this join. The borrow checker also considers a path reaching this join that still owns it. {name} can't be used here. No resource remains in {name} on the paths that run."))
         } else if field_initialized {
             let kind = if rap.is_mutref() { "a mutable" } else { "an immutable" };
             Some(format!("{} holds {kind} reference after the short-circuit expression.", styled_name_html(rap.name())))
@@ -1699,10 +1708,17 @@ fn render_branch_dots(
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
+        } else if borrow_ended_in_every_arm && join.is_some_and(|j| j.shared_ref_unchanged.is_some())
+            && branch_history.iter().any(|arm| arm.e_data.iter().any(|(_, e)| matches!(e,
+                Event::Duplicate { is: ResourceTy::Value(ResourceAccessPoint::StaticRef(_)), to: ResourceTy::Caller, .. })))
+        {
+            // Returning a copy ends this holder's use on the return
+            // path. The caller can still use the borrow.
+            Some(hover_messages::event_dot_unchanged_shared_reference(rap.name()))
         } else if borrow_ended_in_every_arm {
             let mut title = hover_messages::event_dot_branch_merge_borrow_ended(&is.real_name());
             if join.is_some_and(|j| j.shared_ref_unchanged == Some(SharedReferenceJoin::LoanEnded)) {
-                title.push_str(". ");
+                title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_branch_merge_unchanged(&is.real_name()));
                 title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
@@ -1710,7 +1726,7 @@ fn render_branch_dots(
                 && branch_history.iter().any(|b| b.e_data.iter().any(|(_, e)|
                     visualization_data.row_layout.holder_handoff_titles.contains_key(&e.get_id())))
             {
-                title.push_str(". ");
+                title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::event_dot_unchanged_shared_reference(rap.name()));
             }
             Some(title)
@@ -1720,6 +1736,14 @@ fn render_branch_dots(
             let moved = hover_messages::event_dot_branch_merge_unchanged(rap.name());
             let reference = hover_messages::event_dot_unchanged_shared_reference(rap.name());
             Some(format!("{moved}&lt;br&gt;{reference}"))
+        } else if rap.is_ref() && join.is_some_and(|j| !staged && j.change.wrote && !j.change.moved
+            && j.cell.init == Init::Maybe && j.cell.cause == Some("unassigned")) {
+            let name = styled_name_html(rap.name());
+            Some(format!("{name} is assigned on only some paths reaching this join, so {name} can't be used here."))
+        } else if rap.is_ref() && join.is_some_and(|j| !staged && j.cell.init == Init::Own
+            && j.runtime_init == Some(Init::Own) && j.change.writes_on_all_paths && !j.change.test_wrote)
+        {
+            Some(branch_join_message(branch_history, ty, is, imaginary_arm, join, None))
         } else if rap.is_ref() && init.is_some() && !mixed_moved {
             Some(hover_messages::event_dot_branch_merge_conditional_ends())
         } else if !staged && join.is_some_and(|j| j.cell.init == Init::Maybe
@@ -1766,6 +1790,10 @@ fn render_branch_dots(
                 rap.is_mut(),
                 reassigned,
             );
+            if entry.is_some_and(|c| c.init == Init::Moved) && join.is_some_and(|j| !j.change.moved) {
+                title.push_str("&lt;br&gt;");
+                title.push_str(&hover_messages::state_maybe_uninitialized(rap.name()));
+            }
             if join.is_some_and(|j| j.cell.init == Init::Maybe && j.cell.cause == Some("moved")) {
                 title.push_str("&lt;br&gt;");
                 title.push_str(&hover_messages::state_maybe(rap.name(), Some("moved")));
@@ -1975,11 +2003,31 @@ fn render_branch_dots(
         // (`if let Some(x) = o && x.len() > 1 {} if c { o = …; }`,
         // #1460). The join dot stays on its own row, bare, as the
         // later dots of a maybe-moved column are.
+        let title = title.map(|mut title| {
+            if staged && rap.is_ref() {
+                // The common store restores the field. A predecessor may
+                // have lost the old field by moving its containing value.
+                let parents: BTreeSet<_> = branch_history.iter().filter(|arm| !arm.diverges && arm.imaginary.is_none())
+                    .filter_map(|arm| visualization_data.state_table.arm_boundary_cell(function?, rap.name(), arm.source?, true))
+                    .filter(|cell| cell.init == Init::Moved)
+                    .filter_map(|cell| cell.reference_moved_with.as_deref()).collect();
+                for parent in parents {
+                    let field = styled_name_html(rap.name());
+                    let parent = styled_name_html(parent);
+                    title.push_str(&format!("&lt;br&gt;Before the store, on the path that moved {parent}, {field} is unavailable because {parent} was moved."));
+                }
+            }
+            if changed_reference {
+                title.push_str(&format!("&lt;br&gt;The reference slot {} remains initialized. It was assigned on some paths reaching this join.",
+                    styled_name_html(rap.name())));
+            }
+            title
+        });
         let next_is_conditional = !join_has_line && matches!(
             events_after(visualization_data, hash, history, event, *merge_point).first(),
             Some((_, Event::Branch { .. })));
         match title {
-            Some(title) if join_has_line || next_is_conditional => {
+            Some(title) if join_has_line || next_is_conditional || runtime_move || changed_reference => {
                 let m_data = EventDotData {
                     hash: *hash as u64,
                     dot_x: cx,
@@ -4474,7 +4522,17 @@ fn branch_join_message(
             return hover_messages::event_dot_branch_merge_assigned_in_test(var_name, j.change.test_writes_on_all_paths),
         Some(j) if j.change.staged_result => {
             let name = styled_name_html(var_name);
-            return format!("The selected branch produces a result. The assignment stores it in {name} after the branches join.");
+            let receipt = match is.extract_rap() {
+                Some(rap) if rap.is_mutref() => "holds a mutable reference",
+                Some(rap) if rap.is_ref() => "holds a shared reference",
+                Some(rap) if !rap.drops_nothing() => "owns its new value",
+                _ => "holds its new value",
+            };
+            let mut title = format!("The selected branch produces a result. The assignment stores it in {name} after the branches join.&lt;br&gt;After the store, {name} {receipt}.");
+            if diverged.iter().any(|(_, exits)| exits.as_slice() == [BranchExit::Return]) {
+                title.push_str("&lt;br&gt;On the path that returns from the function, this assignment never runs.");
+            }
+            return title;
         }
         Some(j) if j.cell.init == Init::Own && j.change.writes_on_all_paths =>
             BranchJoin::BoundHere,
