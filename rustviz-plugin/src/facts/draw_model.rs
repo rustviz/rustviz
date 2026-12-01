@@ -730,9 +730,12 @@ pub(crate) struct ModelBoundary {
     pub structure: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct PlaceModel {
     pub name: String,
+    /// The MIR local the place is (its root, for a field column), when the
+    /// place is one binding's: same-name bindings are different places.
+    pub local: Option<usize>,
     /// Per leg (`leg_label`), its intervals in leg order.
     pub legs: BTreeMap<String, Vec<Interval<Permission>>>,
     /// How many samples the selection rule put in each class.
@@ -781,6 +784,11 @@ pub(crate) struct BodyModel {
     pub first_line: usize,
     pub last_line: usize,
     pub places: BTreeMap<String, PlaceModel>,
+    /// The places by MIR local (`place_key(name, local)`): one per binding,
+    /// so same-name bindings stay apart. A field column is keyed by its
+    /// root local. `places` keeps a by-name entry for each name (merged
+    /// when several bindings share it).
+    pub places_by_local: BTreeMap<String, PlaceModel>,
     pub arrows: Vec<Arrow>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
@@ -852,6 +860,12 @@ fn raw_names(ev: &Ev) -> String {
     }
 }
 
+/// The key of a place in `BodyModel::places_by_local`: its column name and
+/// its MIR local.
+pub(crate) fn place_key(name: &str, local: Local) -> String {
+    format!("{name}@{}", local.index())
+}
+
 /// The deepest drawn column containing `name` (`s.r` for `s.r`, `v` for
 /// `v[_]`).
 fn column_of(facts: &BodyFacts, name: &str) -> Option<String> {
@@ -882,7 +896,8 @@ impl BodyModel {
     ) -> Self {
         let samples = &facts.legs.samples;
         // Fact effects, with the samples they occupy.
-        let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind)>> = BTreeMap::new();
+        // (Each effect's place name, kind, and MIR local when the fact names it.)
+        let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
         // Effects with no sample of their own, at a row: a shared cleanup's
         // inputs (`LegMap::cleanup`, an early exit's drops and storage ends),
         // a parameter's value on entry, and every place still held at a
@@ -973,9 +988,17 @@ impl BodyModel {
                     continue;
                 };
                 coverage.placed += 1;
+                // The local of the fact's own path, for the place that is that
+                // path's column (same-name bindings are different places).
+                let path_column = match &ev.fact {
+                    Fact::Init { path, .. } | Fact::Move { path, .. } | Fact::Copy { path, .. }
+                    | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => column_of(facts, path.trim_start_matches('*')),
+                    _ => None,
+                };
                 for &index in found {
                     for place in &places {
-                        by_sample.entry(index).or_default().push((place.clone(), kind));
+                        let local = ev.place_local.filter(|_| path_column.as_ref() == Some(place));
+                        by_sample.entry(index).or_default().push((place.clone(), kind, local));
                     }
                 }
                 let row = samples[found[0]].row;
@@ -1016,7 +1039,7 @@ impl BodyModel {
                     Some(found) => {
                         coverage.placed += 1;
                         for &index in found {
-                            by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead));
+                            by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead, Some(local)));
                         }
                     }
                     None => coverage.unplaced.push(Unplaced {
@@ -1247,12 +1270,25 @@ impl BodyModel {
         let locals: BTreeMap<&str, BTreeSet<Local>> = facts.columns.iter()
             .fold(BTreeMap::new(), |mut acc, c| { acc.entry(c.name.as_str()).or_insert_with(BTreeSet::new).insert(c.local); acc });
         let mut places = BTreeMap::new();
+        let mut places_by_local = BTreeMap::new();
         for (&name, set) in &locals {
-            let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
-            let name: &str = name;
-            let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
-            places.insert(name.to_owned(), model);
+            // One place per MIR local: same-name bindings stay apart.
+            for &local in set {
+                let only = BTreeSet::from([local]);
+                let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
+                let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
+                if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
+                places_by_local.insert(place_key(name, local), model);
+            }
+            if set.len() > 1 {
+                // (`places` keeps its by-name entry for a name several
+                // bindings share, as before; `places_by_local` separates them.)
+                let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
+                let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
+                places.insert(name.to_owned(), model);
+            }
         }
         let synthetic: BTreeSet<&TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
             .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place), _ => None }).collect();
@@ -1303,14 +1339,14 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, arrows, coverage, fn_line: function.line, effects, branch_rows,
+            places, places_by_local, arrows, coverage, fn_line: function.line, effects, branch_rows,
         }
     }
 
     #[expect(clippy::too_many_arguments, reason = "one call site per column kind; the inputs are the body's shared indexes")]
     fn place(
         name: &str, column: RowPlanColumn<'_>, locals: &BTreeSet<Local>, samples: &[Sample],
-        by_sample: &BTreeMap<usize, Vec<(String, EffectKind)>>, ctx: &AttachCtx,
+        by_sample: &BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>>, ctx: &AttachCtx,
         fork_rows: &[(rustc_hir::HirId, usize)], extra: &[(usize, EffectKind, &'static str)],
         terminals: &[(usize, Vec<SourceArm>, SegmentPoint)], table: &StateTable, function: FunctionStart,
         joins_at: &dyn Fn(rustc_hir::HirId) -> Option<rustc_middle::mir::Location>, continuations: &[SourceArm], rpo: &[usize],
@@ -1398,7 +1434,8 @@ impl BodyModel {
                 _ => true,
             };
             let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
-                .filter(|(place, _)| place == name).map(|(_, kind)| *kind).collect();
+                .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
+                .map(|(_, kind, _)| *kind).collect();
             // A changed sample with no fact attached to it on this place:
             // the attachment rules look for the fact that explains it.
             let attachment = match (&drawn_in, &drawn_out) {
@@ -1539,7 +1576,7 @@ impl BodyModel {
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins }
     }
 }
 
