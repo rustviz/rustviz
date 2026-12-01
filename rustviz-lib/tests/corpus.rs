@@ -6180,10 +6180,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
+            "r isn't moved in any of the branches above",
+            "None of the branches above assigned r. It still holds its shared reference",
         ],
         // The join used to say only that r isn't moved, and r's column
         // ran on past it as if r still borrowed s.
-        must_not_contain: &["r isn't moved in any of the branches above"],
+        must_not_contain: &["r's reference was moved out"],
     },
     TooltipExpect {
         name: "outer_ref_end_in_if_arm",
@@ -6191,8 +6193,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
+            "r isn't moved in any of the branches above",
+            "None of the branches above assigned r. It still holds its shared reference",
         ],
-        must_not_contain: &["r isn't moved in any of the branches above"],
+        must_not_contain: &["r's reference was moved out"],
     },
     TooltipExpect {
         name: "outer_mut_ref_end_in_if_arm",
@@ -6215,8 +6219,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
+            "r isn't moved in any of the branches above",
+            "None of the branches above assigned r. It still holds its shared reference",
         ],
-        must_not_contain: &["r isn't moved in any of the branches above"],
+        must_not_contain: &["r's reference was moved out"],
     },
     TooltipExpect {
         name: "if_arm_on_split_line",
@@ -13250,8 +13256,6 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "s acquires ownership of a new resource; its previous resource is dropped",
             "=t goes out of scope. Its resource is dropped.",
-            // After the match (t's arm is one line, with no segment).
-            "t is the owner of the resource",
             "its resource is dropped when n",
             "n's resource",
             "may have been moved",
@@ -19186,7 +19190,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "w may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when w goes out of scope.",
             "w goes out of scope. Its resource is dropped here only if w still holds it (Rust tracks this with a runtime drop flag).",
             "q may have no value after the branches: it may have had none where they start, and only some of them assign it, so it can't be used after the branches (until it's assigned again). If it has one, its resource is dropped when q is assigned again (or, if q is never assigned again, when q goes out of scope).",
-            "q may have no value here: a loop above may have ended before assigning it",
+            "q may have no value after the loop: it may have none where the loop starts, and the loop may end before assigning it, so it can't be used after the loop (until it's assigned again). If it has one, its resource is dropped when q is assigned again (or, if q is never assigned again, when q goes out of scope).",
         ],
         must_not_contain: &[
             "its resource is dropped when s is assigned again.",
@@ -19450,11 +19454,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "reassign_branch_value_1010",
         must_contain: &[
             "v acquires ownership of a new resource; its previous resource is dropped",
-            "v acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in v after the branches join.",
+            "After the store, v owns its new value.",
             "f goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "g goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "w acquires ownership of a new resource; its previous resource is dropped",
-            "w acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in w after the branches join.",
+            "After the store, w owns its new value.",
             "p goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "q goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             // The arm that moves u's old String drops it at drop(u).
@@ -19462,12 +19468,15 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "u's resource is moved into drop, which drops it",
             "u acquires ownership of a resource",
             "u acquires ownership of a new resource; its previous resource is dropped. Rust tracks this with a runtime drop flag.",
-            "u acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in u after the branches join.",
+            "After the store, u owns its new value.",
             // the branch that returns drops x's old String there, with h
             "x acquires ownership of a new resource; its previous resource is dropped",
             "x goes out of scope. Its resource is dropped.",
             "h goes out of scope. Its resource is dropped.",
-            "x acquired ownership of a resource in every branch that reaches this point (the else branch returned)",
+            "The selected branch produces a result. The assignment stores it in x after the branches join.",
+            "After the store, x owns its new value.",
+            "On the path that returns from the function, this assignment never runs.",
             // `y = if c { y } else { m }`: the shared store tests whether y moved into its RHS
             "y acquires ownership of a new resource; its previous resource is dropped. Rust tracks this with a runtime drop flag.",
             "m goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
@@ -22563,10 +22572,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "d was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of d's scope with the resource still held, it is dropped there.",
             "e was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of e's scope with the resource still held, it is dropped there.",
-            "_t.0 acquired ownership of a resource (in all branches above)",
-            "_w.s acquired ownership of a resource (in all branches above)",
-            "_p.a acquired ownership of a resource (in all branches above)",
-            "_q.0 acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in _t.0 after the branches join.",
+            "After the store, _t.0 owns its new value.",
+            "The selected branch produces a result. The assignment stores it in _w.s after the branches join.",
+            "After the store, _w.s owns its new value.",
+            "The selected branch produces a result. The assignment stores it in _p.a after the branches join.",
+            "After the store, _p.a owns its new value.",
+            "The selected branch produces a result. The assignment stores it in _q.0 after the branches join.",
+            "After the store, _q.0 owns its new value.",
             "x acquired ownership of a resource (in all branches above)",
             "y acquired ownership of a resource (in all branches above)",
             "Move from f to _p.b",
@@ -22588,9 +22601,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of s's scope with the resource still held, it is dropped there.",
             "t was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of t's scope with the resource still held, it is dropped there.",
             "u was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, and execution reaches the end of u's scope with the resource still held, it is dropped there.",
-            "x acquired ownership of a resource (in all branches above)",
-            "n is bound to a value (in all branches above)",
-            "y acquired ownership of a resource (in all branches above)",
+            "The selected branch produces a result. The assignment stores it in x after the branches join.",
+            "After the store, x owns its new value.",
+            "The selected branch produces a result. The assignment stores it in n after the branches join.",
+            "After the store, n holds its new value.",
+            "The selected branch produces a result. The assignment stores it in y after the branches join.",
+            "After the store, y owns its new value.",
         ],
         must_not_contain: &[
             "s goes out of scope. Its resource is dropped here only if s still holds it (Rust tracks this with a runtime drop flag).",
@@ -23781,6 +23797,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r1's borrow ended in each branch above",
             "r2's borrow ended in each branch above",
             "r3's borrow ended in each branch above",
+            "r3 isn't moved in any of the branches above",
+            "None of the branches above assigned r3. It still holds its shared reference",
             "r5's borrow ended in each branch above",
             "r6's borrow ended in each branch above",
             "r2's mutable borrow ends",
@@ -23791,7 +23809,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_not_contain: &[
             "r1 isn't moved in any of the branches above",
             "r2 isn't moved in any of the branches above",
-            "r3 isn't moved in any of the branches above",
+            "r3's reference was moved out",
             "r5 isn't moved in any of the branches above",
             "r6 isn't moved in any of the branches above",
         ],
@@ -27292,11 +27310,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m's borrow ended in each branch above",
             "r's borrow ended in each branch above",
             // Q7 (P2-1b, ends from the facts): a is last used where r2 copies it, before the conditional; r2 gives s back in each arm.
-            "a's immutable borrow ends",
+            "a stops using its shared reference. The shared borrow of s remains live. r2 still keeps the borrow live.",
         ],
         must_not_contain: &[
             "=m isn't moved in any of the branches above",
             "=r isn't moved in any of the branches above",
+            "=a's immutable borrow ends",
             "=a isn't moved in any of the branches above",
         ],
     },
@@ -27306,11 +27325,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "match_binding_end_in_nested_arm_1513",
         must_contain: &[
             "x's borrow ended in each branch above",
+            "x isn't moved in any of the branches above",
+            "None of the branches above assigned x. It still holds its shared reference",
             "h.r's borrow ended in each branch above",
             "m's borrow ended in each branch above",
         ],
         must_not_contain: &[
-            "=x isn't moved in any of the branches above",
+            "x's reference was moved out",
             "=m isn't moved in any of the branches above",
         ],
     },
@@ -36225,13 +36246,16 @@ fn progen_1906_cleanup_and_hoisted_reads() {
 #[test]
 fn progen_1906_reassignment_and_capture_titles() {
     let svg = |case| run_with_local_backend(&format!("edition2024/progen_1906_{case}")).timeline_panel_string();
-    check_review_tip(&svg("1127_49_oracle_moved"), "o@L7:dot:branch_join", &[
-        "is assigned None, which holds no payload", "(including the String it holds, if any), that resource is dropped",
-        "Rust drops the initialized parts of its previous value", "runtime drop flag", "until it's assigned again",
-    ], &["acquires ownership of a new resource", "acquires ownership of a resource"]);
-    // The successful edge stores x2, and a read of x there still compiles.
-    // MIR only initializes x in the enclosing let-chain.
-    check_review_tip(&svg("2711_01_event_on_dead_column"), "x@L5:dot:branch_join",
+    let assignment = svg("1127_49_oracle_moved");
+    check_review_tip(&assignment, "o@L6:dot:branch_join",
+        &["until it's assigned again", "(including the String it holds, if any), that resource is dropped"],
+        &["is assigned None"]);
+    check_review_tip(&assignment, "o@L7:dot:owner_drop_at_reassign+acquire",
+        &["is assigned None, which holds no payload", "Rust drops the initialized parts of its previous value", "runtime drop flag"],
+        &["acquires ownership of a new resource", "acquires ownership of a resource"]);
+    // The success edge of the let-else stores x2. Its continuation
+    // leaves x bound to the shared reference from the outer chain.
+    check_review_tip(&svg("2711_01_event_on_dead_column"), "x@L7:dot:branch+branch_join+ref_go_out_of_scope",
         &["None of the branches above assigned x", "still holds its shared reference"],
         &["still has no value", "The conditional above ends here", "x is assigned a new reference"]);
     let original = svg("2711_12_oracle_usable");
@@ -44575,14 +44599,6 @@ fn struct_field_moves_and_ends() {
          &["h2.r@L23", "h2.r@L24", "k2.r@L33", "k2.r@L34", "w2.r@L52", "w2.r@L53", "m2.m@L62",
            "m2.m@L63", "g2.r@L76", "g2.r@L77", "a2.r@L44", "a2.r@L45:dot:copy+static_die",
            "s@L87:dot:owner_go_out_of_scope"][..]),
-        // #1541: the struct's line stops where its last fields fork into arms
-        // that all move them; u keeps u.c, so its line goes on. Its text is
-        // read per row from the state table: u.b is moved after L52 (then
-        // arm), not at `} else {` (L53), and again after L54.
-        ("struct_last_field_moved_in_arms_1541",
-         &["p@L17-18:line", "q@L27-28:line", "t@L36-37:line", "u@L50-52:line", "u@L52-53:line",
-           "u@L53-54:line", "u@L54-57:line"][..],
-         &["p@L17-22:line", "q@L27-31:line", "t@L36-43:line", "u@L50-55:line"][..]),
     ] {
         let tl = run_with_local_backend(snippet).timeline_panel_string();
         for id in present {
@@ -44592,6 +44608,28 @@ fn struct_field_moves_and_ends() {
             assert!(!tl.contains(&format!("data-rv-id=\"{}", id)), "{}: unexpected {}", snippet, id);
         }
     }
+    let svg = run_with_local_backend("struct_last_field_moved_in_arms_1541").timeline_panel_string();
+    // The parent still owns the remaining fields before the fork. A
+    // stroke can continue to the first arm's move without changing that.
+    for (name, row, moved, remaining) in [
+        ("p", 17, "p.b was moved out", "p still owns p.a"),
+        ("q", 27, "q.b was moved out", "q still owns q.a"),
+        ("t", 36, "t.a was moved out", "t still owns t.b and t.c"),
+    ] {
+        let (_, tip) = column_line_at(&svg, name, row);
+        assert_review_title(&tip.join(" "), &[moved, remaining, "can't be used as a whole"], &["is the owner of the resource"]);
+    }
+    for id in ["p@L17-22:line", "q@L27-31:line", "t@L36-43:line", "u@L50-55:line"] {
+        assert!(rv_elements(&svg, id).is_empty(), "{id} crosses a field move");
+    }
+    // On the sibling, b stays initialized until its own drop; c survives
+    // both arms. A true statement about one arm cannot label the other.
+    for (row, held) in [(50, "u still owns u.b and u.c"), (52, "u still owns u.c"),
+        (53, "u still owns u.b and u.c"), (54, "u still owns u.c"), (56, "u still owns u.c")] {
+        let (_, tip) = column_line_at(&svg, "u", row);
+        assert_review_title(&tip.join(" "), &["can't be used as a whole", held], &["is the owner of the resource"]);
+    }
+
 }
 
 /// Some dot of `name`'s timeline lists `want` in this order, as
@@ -44875,28 +44913,31 @@ fn code_panel_names_from_utf8_1631() {
     assert_eq!(code.matches(">String::from</tspan>(").count(), 1, "{code}");
 }
 
-/// #1612, #1615: a reference whose arms leave it in different states
-/// (assigned in some, re-pointed in one) had no dot where its legs meet.
-/// Each such join now has one, saying only that the conditional ends
-/// there: nothing about which paths get there (`returns`' inner `else`
-/// returns) or what they left in the reference.
+// The 0 arm initializes t. The other continuing arm leaves it empty.
+#[test]
+fn deferred_init_checks_the_selected_arm_and_join_244() {
+    let svg = run_with_local_backend("deferred_init_maybe").timeline_panel_string();
+    check_review_tip(&svg, "t@L30:branch_line:full_privilege", &["owner of the resource"], &[]);
+    check_review_tip(&svg, "t@L30-31:branch_line:full_privilege_uninit", &["has no value yet"], &["owner"]);
+    check_review_tip(&svg, "t@L33-35:line:", &["hasn't been assigned on every path"], &["owner"]);
+}
+
+// A returning arm supplies no value to a join. Copies between initialized
+// shared-reference slots may change the reaching definition without a move.
 #[test]
 fn fallback_join_dots_1612() {
     let svg = run_with_local_backend("join_dot_fallback_1612").timeline_panel_string();
-    let doc = roxmltree::Document::parse(&svg).unwrap();
-    let tip = |id: &str| doc.descendants()
-        .find(|n| n.attribute("data-rv-id") == Some(id))
-        .and_then(|n| n.attribute("data-tooltip-text"))
-        .map(|t| t.to_owned());
-    for id in [
-        "r@L13:dot:branch_join", "r@L14:dot:branch_join",
-        "q@L30:dot:branch_join",
-        "a5@L44:dot:branch_join",
-        "w@L61:dot:branch_join", "w@L62:dot:branch_join",
-        "v@L78:dot:branch_join", "v@L79:dot:branch_join",
-        "p@L94:dot:branch_join",
-    ] {
-        assert_eq!(tip(id).as_deref(), Some("The conditional above ends here"), "{id}");
+    for (var, line) in [("r", 13), ("r", 14), ("q", 30), ("w", 61), ("w", 62)] {
+        check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
+            &["assigned on only some paths", "can't be used"], &["still holds its shared reference"]);
+    }
+    for line in [78, 79] {
+        check_review_tip(&svg, &format!("v@L{line}:dot:branch_join"),
+            &["bound to an immutable reference"], &["only some paths"]);
+    }
+    for (var, line) in [("a5", 44), ("p", 94)] {
+        check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
+            &["borrow ended", "remains initialized", "assigned on some paths"], &["None of the branches above assigned"]);
     }
 }
 
@@ -47116,6 +47157,18 @@ fn overwritten_drop_holder_ends_each_projected_loan_1921() {
 }
 
 #[test]
+fn short_circuit_holder_receipt_uses_the_join_inputs_1921() {
+    // On the bypass the old field is still initialized. The RHS moves
+    // its parent, then restores the field before reaching the join.
+    let svg = run_with_local_backend("rv3_1921_drop_holder_short_circuit").timeline_panel_string();
+    for row in [12, 24] {
+        check_review_tip(&svg, &format!("h.0@L{row}:dot:branch_join"),
+            &["h.0 holds an immutable reference after the short-circuit expression"],
+            &["may have been moved", "can't be used"]);
+    }
+}
+
+#[test]
 fn short_circuit_drop_moves_the_reference_field_with_its_holder_1921() {
     let svg = run_with_local_backend("rv3_1921_drop_holder_short_circuit").timeline_panel_string();
     // The true edge moves h, then initializes h with a new reference.
@@ -47496,19 +47549,19 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
 
     // The MIR borrow of r.left leaves r.right writable. &mut r
     // separately borrows the binding itself.
-    check_review_tip(&svg, "r@L6-8:line:full_privilege",
-        &["r.left is mutably borrowed by part"], &["r can't be used", "the resource"]);
+    for row in [6, 7] {
+        let (state, title) = column_line_at(&svg, "r", row);
+        assert_eq!(state, "full_privilege");
+        assert_review_title(&title[0], &["r.left is mutably borrowed by part"],
+            &["r can't be used", "the resource"]);
+    }
     check_review_tip(&svg, "r@L13-14:line:revoked_privilege",
         &["r is mutably borrowed by held"], &["what r points to", "through r"]);
 
     // RHS borrows the incoming next and stores it into r on the same
     // source row as the borrow through r. old is still used afterwards.
     for row in [20, 21] {
-        let (style, title) = if row == 20 {
-            ("full_privilege".to_owned(), vec![tooltip_of_id(&svg, "r@L20:line:full_privilege").unwrap()])
-        } else {
-            column_line_at(&svg, "r", row)
-        };
+        let (style, title) = column_line_at(&svg, "r", row);
         assert_eq!(style, "full_privilege");
         assert!(title[0].contains("can read and write the borrowed value"), "{title:?}");
         assert!(!title[0].contains("borrowed by old"), "{title:?}");
@@ -47516,8 +47569,10 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
 
     // Each branch has a different MIR successor and restriction. The
     // field borrow leaves the original column width and endpoints intact.
-    check_review_tip(&svg, "r@L28-30:branch_line:full_privilege",
-        &["r.left is mutably borrowed by field"], &["currently shared", "r can't be used"]);
+    let field_ids = ["r@L28-29:branch_line:full_privilege", "r@L29-30:branch_line:full_privilege"];
+    for id in field_ids {
+        check_review_tip(&svg, id, &["r.left is mutably borrowed by field"], &["currently shared", "r can't be used"]);
+    }
     check_review_tip(&svg, "r@L33-35:branch_line:partial_privilege",
         &["the value it points to is currently shared through it"], &["mutably borrowed", "r.left"]);
     // At the join, either referent can be restricted. dst can point to
@@ -47535,10 +47590,12 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
     }
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let mark = |id| doc.descendants().find(|n| n.attribute("data-rv-id") == Some(id)).unwrap();
-    assert!(mark("r@L28-30:branch_line:full_privilege").attribute("data-underline-y").is_some());
+    let coverage = field_ids.map(|id| mark(id).attribute("data-underline-y").unwrap().split_once(' ').unwrap());
+    assert_eq!(coverage[0].1, coverage[1].0);
     assert_eq!(code_row_y(&code, "*field += 2;") - code_row_y(&code, "let field = &mut r.left;"), 60.0);
-    let d = mark("r@L21-23:bracket:full_privilege").attribute("d").unwrap();
-    assert!(d.ends_with("l 15 12 v 36 l -15 12"), "{d}");
+    // The reference slot stays initialized from entry through its last
+    // use. The bracket promises no particular referent across the store.
+    check_review_tip(&svg, "r@L19-23:bracket:full_privilege", &["r holds a mutable reference"], &["through old", "through next"]);
 }
 
 #[test]
@@ -47562,13 +47619,16 @@ fn p4_reference_segments_pin_review_wording() {
     // Each field can be the lender. Both remain restricted by borrowck
     // at the join, and the disjoint right field is independently writable.
     for name in ["r", "other"] {
-        check_review_tip(&svg, &format!("{name}@L59-61:line:"),
-            &[&format!("{name}.left can't be used directly"), "tracks the possible borrow through dst"],
-            &["is mutably borrowed by dst"]);
+        for row in [59, 60] {
+            let (style, title) = column_line_at(&svg, name, row);
+            assert_eq!(style, "full_privilege");
+            assert_review_title(&title[0], &[&format!("{name}.left can't be used directly"), "tracks the possible borrow through dst"],
+                &["is mutably borrowed by dst"]);
+        }
     }
     // At the first dot the reference is in issued; only the second MIR
     // transfer puts it in later.
-    check_review_tip(&svg, "r@L128:line:revoked_privilege",
+    check_review_tip(&svg, "r@L128:dot:mutable_lend",
         &["borrowed by issued through r"], &["borrowed by later"]);
     check_review_tip(&svg, "r@L128-129:line:revoked_privilege",
         &["borrowed by later through r", "issued took the original mutable reborrow"], &[]);
@@ -47576,9 +47636,11 @@ fn p4_reference_segments_pin_review_wording() {
         &["**slot is mutably borrowed by kept"], &["the value slot points to is mutably borrowed"]);
     check_review_tip(&svg, "input@L84-85:line:",
         &["field 0 of the Only variant"], &["the value input points to is mutably borrowed", "as Only"]);
-    check_review_tip(&svg, "r@L91-93:line:",
-        &["A mutable borrow of r.items is reserved", "Shared reads of r.items are allowed until the call starts"],
-        &["r.items as immutably borrowed"]);
+    for row in [91, 92] {
+        let (_, title) = column_line_at(&svg, "r", row);
+        assert_review_title(&title[0], &["A mutable borrow of r.items is reserved", "Shared reads of r.items are allowed until the call starts"],
+            &["r.items as immutably borrowed"]);
+    }
     let (_, after_iterator_drop) = column_line_at(&svg, "r", 102);
     assert!(after_iterator_drop.iter().any(|tip|
         tip.contains("r.items can't be used directly") && tip.contains("while kept is in use")),
@@ -47621,7 +47683,9 @@ fn p4_reference_segments_pin_review_existing_programs() {
 
     let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
-    assert!(tips.iter().any(|tip| tip == "h.0 is unavailable because h was moved"));
+    check_review_tip(&svg, "h.0@L14:dot:branch_join",
+        &["Before the store, on the path that moved h, h.0 is unavailable because h was moved",
+          "After the store, h.0 holds a shared reference"], &[]);
     assert!(tips.iter().all(|tip| !tip.contains("h.0's reference was moved out")));
 
     let svg = run_with_local_backend("advanced_deref2").timeline_panel_string();
@@ -49047,9 +49111,16 @@ fn joined_call_keeps_release_text_on_the_return_edge_1884() {
     // The borrow checker rejects writing a through its owner before the
     // call, which can still reborrow it. The two bypasses occur on other
     // edges and the else arm has a separate, ordinary release.
-    check_review_tip(&svg, "a@L36-38:branch_line:revoked_privilege",
-        &["a's resource is mutably borrowed", "a can't be used until the borrow ends"],
-        &["no longer restricts access", "has already ended"]);
+    let approach = "a@L36-37:branch_line:revoked_privilege";
+    let selected = "a@L38:branch_line:revoked_privilege";
+    for id in [approach, selected] {
+        check_review_tip(&svg, id, &["a's resource is mutably borrowed", "a can't be used until the borrow ends"],
+            &["no longer restricts access", "has already ended"]);
+    }
+    // The decision on L38 starts at the foot of the L37 trunk.
+    let (_, _, x, y) = rv_elements(&svg, approach).remove(0);
+    let (_, _, leg_x, leg_y) = rv_elements(&svg, selected).remove(0);
+    assert!(leg_x.0 <= x.1 && x.0 <= leg_x.1 && leg_y.0 <= y.1 && y.1 <= leg_y.1);
     for (row, required, forbidden) in [
         (38, "ends. This borrow no longer restricts access", "returns"),
         (39, "ends when take returns, if the loop ended with break ra", "ends. This borrow"),
