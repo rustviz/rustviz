@@ -85,8 +85,10 @@ pub(crate) fn holes<S: Clone + PartialEq>(points: &[(usize, Option<S>)], has_val
 pub(crate) fn forks<B: PartialEq, S: PartialEq>(
     branch: &B, on_entry: bool, boundary_legs: &[Vec<B>], arm_exits: &[Option<S>],
 ) -> bool {
+    // (An arm that doesn't observe the place says nothing about it.)
+    let observed: Vec<&S> = arm_exits.iter().flatten().collect();
     on_entry && (boundary_legs.iter().any(|leg| leg.contains(branch))
-        || arm_exits.windows(2).any(|pair| pair[0] != pair[1]))
+        || observed.windows(2).any(|pair| pair[0] != pair[1]))
 }
 
 /// What a student reads off a stroke: whether the place has a value (and
@@ -124,6 +126,10 @@ pub(crate) enum Selection {
     /// assigned slot): no destructor runs and nothing is lost. No dot; the
     /// interval already ended at the move or cleanup.
     EmptyStorage,
+    /// A loan's end on a holder whose value is no longer live here (its
+    /// reference was last used earlier, or it was moved): no dot on the
+    /// holder. The lender's own boundary states the release (D2/D9).
+    DeadHolderRelease,
     /// Nothing changes and nothing acts here.
     Unchanged,
 }
@@ -132,6 +138,12 @@ impl Selection {
     pub(crate) fn is_dot(self) -> bool {
         matches!(self, Self::Effect | Self::Lifetime | Self::Unexplained)
     }
+}
+
+/// Whether a place holds a value that is in use: it has a value, and if it
+/// is a reference, the reference is still live.
+pub(crate) fn live_value(p: &Permission) -> bool {
+    p.has_value() && p.reference_live != Some(false)
 }
 
 /// The boundary selection rule. `statement`: the sample is a MIR
@@ -653,7 +665,7 @@ impl Drawn {
 }
 
 impl Permission {
-    fn has_value(&self) -> bool {
+    pub(crate) fn has_value(&self) -> bool {
         matches!(self.init, "own" | "maybe" | "partly")
     }
 }
@@ -1086,6 +1098,59 @@ impl BodyModel {
                 extra.entry(name.clone()).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit")));
             }
         }
+        // A loop's arm that continues after it to the function's end is its
+        // parent leg going on, not an arm of its own: every arm on the leg
+        // of the function's last exit (code after a joined branch runs on
+        // the leg the branch left, so only such continuations remain).
+        // Loop tests: a branch whose switch lies in a natural loop and
+        // dominates the loop's back edge (it decides each pass).
+        let loop_branches: Vec<rustc_hir::HirId> = {
+            let doms = body.basic_blocks.dominators();
+            let back_edges: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
+                .flat_map(|(from, data)| data.terminator().successors().map(move |to| (from, to)))
+                .filter(|&(from, to)| doms.dominates(to, from)).collect();
+            let mut out = Vec::new();
+            for switch in &facts.switches {
+                let Some(branch) = switch.branch else { continue };
+                let at = switch.edge.switch.block;
+                if !out.contains(&branch) && back_edges.iter().any(|&(latch, head)| doms.dominates(head, at) && doms.dominates(at, latch)) {
+                    out.push(branch);
+                }
+            }
+            out
+        };
+        // A loop has no join: its arm that continues to the function's end
+        // is the parent leg going on, not an arm of its own (the arms on the
+        // legs that reach a `return`; code after a joined branch already runs
+        // on the leg the branch left). Other branches whose arms leave
+        // (`break 'blk`, `else { return }`) keep their arms: see the report.
+        let returns: BTreeSet<rustc_middle::mir::Location> = body.basic_blocks.iter_enumerated()
+            .filter(|(_, data)| !data.is_cleanup && matches!(data.terminator().kind, TerminatorKind::Return))
+            .map(|(block, _)| body.terminator_loc(block)).collect();
+        let mut at_exit: Vec<&Sample> = samples.iter().filter(|sample| point_locations(sample.output).iter()
+            .chain(point_locations(sample.input).iter()).any(|l| returns.contains(l))).collect();
+        if at_exit.is_empty() {
+            let last = samples.iter().map(|sample| sample.row).max();
+            at_exit = samples.iter().filter(|sample| Some(sample.row) == last).collect();
+        }
+        let mut continuations: Vec<SourceArm> = Vec::new();
+        for sample in at_exit {
+            for arm in sample.leg.iter().filter(|arm| loop_branches.contains(&arm.branch)) {
+                if !continuations.contains(arm) { continuations.push(*arm); }
+            }
+        }
+        // Each block's position in reverse postorder (MIR order within a row).
+        let mut rpo = vec![usize::MAX; body.basic_blocks.len()];
+        for (position, block) in body.basic_blocks.reverse_postorder().iter().enumerate() {
+            rpo[block.index()] = position;
+        }
+        // A branch's join location, and whether a location runs after it
+        // (the join dominates it): where a leg's joined state begins.
+        let joins_at = |branch: rustc_hir::HirId| facts.legs.join(branch);
+        let dominators = body.basic_blocks.dominators();
+        let after_join = |at: rustc_middle::mir::Location, join: rustc_middle::mir::Location| {
+            if at.block == join.block { at.statement_index >= join.statement_index } else { dominators.dominates(join.block, at.block) }
+        };
         // Per place: boundaries, intervals per leg, forks, holes.
         let locals: BTreeMap<&str, BTreeSet<Local>> = facts.columns.iter()
             .fold(BTreeMap::new(), |mut acc, c| { acc.entry(c.name.as_str()).or_insert_with(BTreeSet::new).insert(c.local); acc });
@@ -1094,7 +1159,7 @@ impl BodyModel {
             let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
             let name: &str = name;
             let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function);
+                extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &after_join);
             places.insert(name.to_owned(), model);
         }
         let synthetic: BTreeSet<&TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
@@ -1104,8 +1169,18 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &after_join);
             places.insert(name, model);
+        }
+        // An arrow endpoint lies on its place's live interval: a release
+        // whose holder isn't live at its row is the lender's anonymous
+        // reacquire (the holder's line already ended at its last use).
+        for arrow in &mut arrows {
+            if let Arrow::Release { holder, row, .. } = arrow {
+                let live = holder.as_ref().and_then(|h| places.get(h)).is_some_and(|place: &PlaceModel| place.legs.values().flatten()
+                    .any(|iv| iv.from <= *row && *row <= iv.to && live_value(&iv.state)));
+                if !live { *holder = None; }
+            }
         }
         arrows.sort();
         arrows.dedup();
@@ -1146,6 +1221,9 @@ impl BodyModel {
         by_sample: &BTreeMap<usize, Vec<(String, EffectKind)>>, ctx: &AttachCtx,
         fork_rows: &[(rustc_hir::HirId, usize)], extra: &[(usize, EffectKind, &'static str)],
         terminals: &[(usize, Vec<SourceArm>, SegmentPoint)], table: &StateTable, function: FunctionStart,
+        joins_at: &dyn Fn(rustc_hir::HirId) -> Option<rustc_middle::mir::Location>, continuations: &[SourceArm], rpo: &[usize],
+        loop_branches: &[rustc_hir::HirId],
+        after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
         let mut selections: BTreeMap<Selection, usize> = BTreeMap::new();
@@ -1153,14 +1231,41 @@ impl BodyModel {
         let mut unexplained = Vec::new();
         let mut borrow_receipts = Vec::new();
         let mut per_leg: BTreeMap<String, Vec<(usize, Option<Permission>)>> = BTreeMap::new();
+        // Each point's MIR location (parallel to `per_leg`).
+        let mut per_leg_at: BTreeMap<String, Vec<Option<rustc_middle::mir::Location>>> = BTreeMap::new();
         let mut boundary_legs: Vec<Vec<rustc_hir::HirId>> = Vec::new();
+        // Loop exits: (leg the loop leaves, row, state, location).
+        let mut loop_exits: Vec<(String, usize, Option<Permission>, Option<rustc_middle::mir::Location>)> = Vec::new();
+        // The legs each branch leaves (a nested branch leaves its arm).
+        let mut parents: Vec<(rustc_hir::HirId, String)> = Vec::new();
         // (Branches in first-seen order: `HirId` has no order.)
         let mut branches: Vec<(rustc_hir::HirId, Vec<SourceArm>)> = Vec::new();
+        // Samples in row order, and within a row in MIR order (reverse
+        // postorder of their blocks, then statement): a row's last state is
+        // what its last instruction leaves.
+        // A loop's exit is drawn after its last pass: a continuation's
+        // samples before the end of the loop's body sit on that end row.
+        let body_end = |arm: &SourceArm| samples.iter()
+            .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
+        let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
+            .filter_map(|arm| Some((*arm, body_end(arm)?))).collect();
+        let drawn_row = |sample: &Sample| ends.iter().filter(|(arm, _)| sample.leg.contains(arm))
+            .map(|(_, end)| *end).fold(sample.row, usize::max);
         let mut order: Vec<usize> = (0..samples.len()).collect();
-        order.sort_by_key(|&i| (samples[i].row, i));
+        order.sort_by_key(|&i| {
+            let at = point_locations(samples[i].output).first().copied();
+            (drawn_row(&samples[i]), at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)),
+                at.map_or(0, |l| l.statement_index), i)
+        });
         for index in order {
             let sample = &samples[index];
-            for arm in &sample.leg {
+            let row = drawn_row(sample);
+            // The leg as the place's timeline sees it: a loop's arm that
+            // continues after it is its parent leg's continuation.
+            let sample_leg: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)).collect();
+            for (depth, arm) in sample_leg.iter().enumerate() {
+                let parent = leg_label(&sample_leg[..depth]);
+                if !parents.iter().any(|(b, p)| *b == arm.branch && *p == parent) { parents.push((arm.branch, parent)); }
                 let at = branches.iter().position(|(b, _)| *b == arm.branch).unwrap_or_else(|| {
                     branches.push((arm.branch, Vec::new()));
                     branches.len() - 1
@@ -1170,10 +1275,18 @@ impl BodyModel {
             }
             let input = table.row_plan_cell(function, column, sample.input);
             let output = table.row_plan_cell(function, column, sample.output);
-            let label = leg_label(&sample.leg);
+            let label = leg_label(&sample_leg);
             let (drawn_in, drawn_out) = (input.map(|i| Drawn::of(i.cell)), output.map(|o| Drawn::of(o.cell)));
             let (before, after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
-            per_leg.entry(label.clone()).or_default().push((sample.row, after.clone()));
+            per_leg.entry(label.clone()).or_default().push((row, after.clone()));
+            per_leg_at.entry(label.clone()).or_default().push(point_locations(sample.output).first().copied());
+            // A loop has no join: the leg it leaves continues from the state
+            // where the selected successor leaves the loop.
+            if let LegBoundary::LoopExit(arm) = sample.boundary {
+                if let Some(depth) = sample_leg.iter().position(|a| *a == arm) {
+                    loop_exits.push((leg_label(&sample_leg[..depth]), row, after.clone(), point_locations(sample.output).first().copied()));
+                }
+            }
             let key_changed = match (input, output) {
                 (Some(a), Some(b)) => DrawKey::of(a.cell) != DrawKey::of(b.cell),
                 (None, None) => false,
@@ -1200,22 +1313,32 @@ impl BodyModel {
             if let Some(after_cell) = &drawn_out {
                 let held_before: BTreeSet<usize> = drawn_in.iter().flat_map(|d| d.holds.iter().copied()).collect();
                 if after_cell.holds.iter().any(|loan| !held_before.contains(loan))
-                    && !borrow_receipts.iter().any(|(row, _)| *row == sample.row)
+                    && !borrow_receipts.iter().any(|(r, _)| *r == row)
                 {
-                    if let Some(&at) = point_locations(sample.output).first() { borrow_receipts.push((sample.row, at)); }
+                    if let Some(&at) = point_locations(sample.output).first() { borrow_receipts.push((row, at)); }
                 }
             }
             // A storage end of an empty slot is no effect a student sees
             // (EmptyStorage); any other fact is.
             let holds_value = before.as_ref().is_some_and(Permission::has_value) || after.as_ref().is_some_and(Permission::has_value);
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
-            let selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
+            let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
+            if selection == Selection::Effect && !effects.is_empty()
+                && effects.iter().all(|k| matches!(k, EffectKind::BorrowEnd | EffectKind::HoldEnd))
+                && before.as_ref().is_some_and(|b| before == after && !live_value(b))
+            {
+                selection = Selection::DeadHolderRelease;
+            }
             *selections.entry(selection).or_insert(0) += 1;
-            if selection == Selection::Unexplained { unexplained.push(sample.row); }
+            if selection == Selection::Unexplained { unexplained.push(row); }
             if selection.is_dot() {
-                boundary_legs.push(sample.leg.iter().map(|arm| arm.branch).collect());
+                // A liveness-only change doesn't split the place's own
+                // timeline at a branch (it ends a reference's use, D9).
+                let liveness_only = matches!((&before, &after), (Some(a), Some(b))
+                    if Permission { reference_live: None, ..a.clone() } == Permission { reference_live: None, ..b.clone() });
+                if !liveness_only { boundary_legs.push(sample_leg.iter().map(|arm| arm.branch).collect()); }
                 let at = point_locations(sample.output).first().copied();
-                boundaries.push(ModelBoundary { row: sample.row, leg: label, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                boundaries.push(ModelBoundary { row: row, leg: label, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
@@ -1224,14 +1347,37 @@ impl BodyModel {
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
             if let Some(cell) = table.row_plan_cell(function, column, *point) {
-                per_leg.entry(leg_label(leg)).or_default().push((*row, Some(Drawn::of(cell.cell).permission())));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
+                let leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)).collect();
+                per_leg.entry(leg_label(&leg)).or_default().push((*row, Some(Drawn::of(cell.cell).permission())));
+                per_leg_at.entry(leg_label(&leg)).or_default().push(point_locations(*point).first().copied());
+                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
         for (branch, arms) in &branches {
             let exits: Vec<Option<Permission>> = arms.iter()
                 .map(|arm| table.row_plan_arm(function, column, *arm, true).map(|cell| Drawn::of(cell.cell).permission())).collect();
+            // After the branch, the leg it left continues from the joined
+            // cell: its state before the branch doesn't carry across it.
+            if let Some(join) = table.join_row(function.body, *branch) {
+                let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::of(cell.cell).permission())
+                    .or_else(|| exits.iter().flatten().next().filter(|first| exits.iter().all(|e| e.as_ref() == Some(*first))).cloned());
+                let join_at = joins_at(*branch);
+                for (_, parent) in parents.iter().filter(|(b, _)| b == branch) {
+                    let points = per_leg.entry(parent.clone()).or_default();
+                    let locations = per_leg_at.entry(parent.clone()).or_default();
+                    // Before the first point after the join (in MIR order on
+                    // the join's own row), after every earlier one.
+                    let at = (0..points.len()).find(|&i| points[i].0 > join
+                        || points[i].0 == join && locations[i].zip(join_at).is_some_and(|(l, j)| after_join(l, j)))
+                        .unwrap_or(points.len());
+                    points.insert(at, (join, joined.clone()));
+                    locations.insert(at, join_at);
+                }
+            }
+            // A liveness-only difference between the arms doesn't fork (m167).
+            let exits: Vec<Option<Permission>> = exits.into_iter()
+                .map(|e| e.map(|p| Permission { reference_live: None, ..p })).collect();
             // (A place no arm's cells mention isn't in this branch at all.)
             if exits.iter().all(Option::is_none) && !boundary_legs.iter().any(|leg| leg.contains(branch)) { continue; }
             let on_entry = arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
@@ -1246,6 +1392,15 @@ impl BodyModel {
                     boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure });
                 }
             }
+        }
+        for (parent, row, state, exit_at) in loop_exits {
+            let points = per_leg.entry(parent.clone()).or_default();
+            let locations = per_leg_at.entry(parent).or_default();
+            let at = (0..points.len()).find(|&i| points[i].0 > row
+                || points[i].0 == row && locations[i].zip(exit_at).is_some_and(|(l, j)| after_join(l, j)))
+                .unwrap_or(points.len());
+            points.insert(at, (row, state));
+            locations.insert(at, exit_at);
         }
         let mut holes = Vec::new();
         let mut legs = BTreeMap::new();
@@ -1419,6 +1574,8 @@ mod tests {
         assert!(!forks(&7, true, &[vec![], vec![8]], &[Some('a'), Some('a')]));
         // Bound inside an arm: it lives on that arm, no fork.
         assert!(!forks(&7, false, &[vec![7]], &[Some('a'), None]));
+        // An arm that doesn't observe the place doesn't make it fork.
+        assert!(!forks(&7, true, &[vec![]], &[Some('a'), None]));
     }
 
     fn perm(init: &'static str, shared: bool, live: Option<bool>) -> Permission {
@@ -1530,6 +1687,13 @@ mod tests {
         assert_eq!(operator_symbol("add"), Some("+"));
         assert_eq!(operator_symbol("add_assign"), Some("+="));
         assert_eq!(operator_symbol("push"), None);
+    }
+
+    #[test]
+    fn a_dead_holder_has_no_live_value() {
+        assert!(live_value(&perm("own", false, Some(true))) && live_value(&perm("own", true, None)));
+        assert!(!live_value(&perm("own", false, Some(false))) && !live_value(&perm("moved", false, None)));
+        assert!(!Selection::DeadHolderRelease.is_dot());
     }
 
     #[test]
