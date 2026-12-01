@@ -157,11 +157,18 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 }
             }
         }
-        // A closure's captures are borrowed where its expression starts (its
-        // `|..|` head): its body's rows don't run here. (Its value is made at
-        // the expression's end, like any multi-row assignment.)
+        // A closure's captures are borrowed, and its by-value captures moved
+        // into it, where its expression starts (its `|..|` head): its body's
+        // rows don't run here.
         if self.is_capture(l) {
             return self.line_lo(sp);
+        }
+        // The aggregate that builds the closure, and an operand moved (or
+        // copied) into a temporary for one of its by-value captures: MIR can
+        // span them at a capture's use inside the body, but they run where
+        // the closure expression starts.
+        if let Some(aggregate) = self.closure_aggregate(l).or_else(|| self.capture_operand(l)) {
+            return self.closure_head(aggregate).unwrap_or_else(|| self.line_lo(sp));
         }
         let desugared = self.body.source_info(l).span.desugaring_kind().is_some();
         let effect_at_end = !desugared
@@ -232,6 +239,53 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         let Some(StatementKind::Assign(asg)) = data.statements.get(l.statement_index).map(|s| &s.kind) else { return false };
         matches!(asg.1, rustc_middle::mir::Rvalue::Ref(..))
             && matches!(self.tcx.hir_node(self.body.location_to_hir_id(l)), hir::Node::Expr(hir::Expr { kind: hir::ExprKind::Closure(..), .. }))
+    }
+
+    /// The statement that builds a closure (or coroutine) value from its
+    /// captures: by-value captures move into it where the closure
+    /// expression starts, as capture borrows are taken there. Its body's
+    /// rows don't run here.
+    fn closure_aggregate(&self, l: Location) -> Option<Location> {
+        use rustc_middle::mir::{AggregateKind, Rvalue};
+        let data = &self.body.basic_blocks[l.block];
+        let Some(StatementKind::Assign(asg)) = data.statements.get(l.statement_index).map(|s| &s.kind) else { return None };
+        matches!(&asg.1, Rvalue::Aggregate(kind, _) if matches!(**kind,
+            AggregateKind::Closure(..) | AggregateKind::Coroutine(..) | AggregateKind::CoroutineClosure(..))).then_some(l)
+    }
+
+    /// The first row of the closure expression an aggregate builds.
+    fn closure_head(&self, aggregate: Location) -> Option<usize> {
+        use rustc_middle::mir::{AggregateKind, Rvalue};
+        let Some(StatementKind::Assign(asg)) = self.body.basic_blocks[aggregate.block].statements
+            .get(aggregate.statement_index).map(|s| &s.kind) else { return None };
+        let Rvalue::Aggregate(kind, _) = &asg.1 else { return None };
+        let def = match **kind {
+            AggregateKind::Closure(def, _) | AggregateKind::Coroutine(def, _) | AggregateKind::CoroutineClosure(def, _) => def,
+            _ => return None,
+        };
+        let span = self.tcx.def_span(def);
+        (!span.from_expansion()).then(|| self.line_lo(span))
+    }
+
+    /// `tmp = move v` whose `tmp` a later closure aggregate in the same block
+    /// takes as a capture operand: that aggregate.
+    fn capture_operand(&self, l: Location) -> Option<Location> {
+        use rustc_middle::mir::{AggregateKind, Operand, Rvalue};
+        let data = &self.body.basic_blocks[l.block];
+        let Some(StatementKind::Assign(asg)) = data.statements.get(l.statement_index).map(|s| &s.kind) else { return None };
+        if !matches!(asg.1, Rvalue::Use(Operand::Move(_) | Operand::Copy(_))) { return None; }
+        let tmp = asg.0.as_local()?;
+        if self.body.local_decls[tmp].is_user_variable() { return None; }
+        data.statements.iter().enumerate().skip(l.statement_index + 1).find_map(|(i, st)| match &st.kind {
+            StatementKind::Assign(next) => match &next.1 {
+                Rvalue::Aggregate(kind, ops) if matches!(**kind,
+                    AggregateKind::Closure(..) | AggregateKind::Coroutine(..) | AggregateKind::CoroutineClosure(..))
+                    && ops.iter().any(|op| matches!(op, Operand::Move(p) | Operand::Copy(p) if p.as_local() == Some(tmp)))
+                    => Some(Location { block: l.block, statement_index: i }),
+                _ => None,
+            },
+            _ => None,
+        })
     }
 
     fn locations(&self, bb: BasicBlock) -> impl Iterator<Item = Location> {
@@ -469,10 +523,12 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 floor = floor_out.get(&fwd[0]).copied().unwrap_or(0);
             }
             for loc in self.locations(bb) {
-                // (A capture borrow is on the closure's first row even when the
-                // closure's own `FakeRead`s of matched places, spanned inside
-                // its body, run just before it.)
-                let r = if self.is_capture(loc) { self.raw_row(loc) } else { self.raw_row(loc).max(floor) };
+                // (A capture borrow, and a by-value capture, is on the
+                // closure's first row even when the closure's own `FakeRead`s
+                // of matched places, spanned inside its body, run just before
+                // it.)
+                let capture = self.is_capture(loc) || self.closure_aggregate(loc).is_some() || self.capture_operand(loc).is_some();
+                let r = if capture { self.raw_row(loc) } else { self.raw_row(loc).max(floor) };
                 row.insert(loc, r);
                 // A `StorageDead` / `StorageLive` does nothing a row shows
                 // and may carry a later span than the code after it (the

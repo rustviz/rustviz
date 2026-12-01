@@ -53664,3 +53664,32 @@ fn trunk_reaches_the_fork_after_the_decision_row_1966() {
         "a self trunk stroke must reach the fork where its arms start");
     check_review_tip(&svg, "self@L33-34:line:full_privilege", &["self holds a mutable reference; it can read and write"], &["exclusively borrowed"]);
 }
+
+/// #1966 round 67 (M2): a by-value capture moves the value into the closure
+/// where the closure expression starts, as a capture borrow is taken there;
+/// the closure's body rows don't run then. rustc: using `v` after
+/// `thread::spawn(move || ..)` on L20 is E0382 ("value moved into closure
+/// here", pointing at L20), so no stroke may say `v` still owns it on L21-22.
+#[test]
+fn by_value_capture_ends_the_column_at_the_closure_head() {
+    let line_range = |id: &str| -> Option<(usize, usize)> {
+        let rest = id.split_once("@L")?.1;
+        let (rows, kind) = rest.split_once(':')?;
+        if !kind.starts_with("line") && !kind.starts_with("branch_line") { return None; }
+        let (a, b) = rows.split_once('-').unwrap_or((rows, rows));
+        Some((a.parse().ok()?, b.parse().ok()?))
+    };
+    for (fixture, column) in [("closure_arg_move_captures", "v"), ("rv3_closure_call_results", "s")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let elements = rv_elements(&svg, &format!("{column}@L"));
+        let moves: Vec<usize> = elements.iter().filter(|(id, ..)| id.contains(":dot:move"))
+            .filter_map(|(id, ..)| id.split_once("@L")?.1.split_once(':')?.0.parse().ok()).collect();
+        assert!(!moves.is_empty(), "{fixture}: no capture dot for {column}");
+        for (id, title, ..) in &elements {
+            let Some((a, b)) = line_range(id) else { continue };
+            for &row in &moves {
+                assert!(!(a <= row && row < b), "{fixture}: {id} goes on past the capture on L{row}: {title}");
+            }
+        }
+    }
+}
