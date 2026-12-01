@@ -624,12 +624,17 @@ fn plan_leg<'a>(
         let visible = |boundary| in_leg(boundary) && !structural.contains(&boundary_y(boundary));
 
         let rows: Vec<_> = table.row_cells(function, place, leg)
-            .filter_map(|(source, entry, input, output)| {
+            .filter_map(|(source, entry, input, output, join_only)| {
                 let row = *display_rows.get(&source)?;
+                let marked = transitions.get(&source).is_some_and(|changes|
+                    changes.iter().any(|change| transition_marks.contains_key(&change.point)));
+                if join_only && input.is_none() && !marked && !marks.contains_key(&row) {
+                    // The arm exit already represents this edge. Keep
+                    // its cell at the structural boundary.
+                    return None;
+                }
                 (input.is_some() || output.is_some() || break_landings.contains_key(&source)
-                    || terminal.is_some_and(|(line, _)| line == source)
-                    || transitions.get(&source).is_some_and(|changes|
-                        changes.iter().any(|change| transition_marks.contains_key(&change.point))))
+                    || terminal.is_some_and(|(line, _)| line == source) || marked)
                     .then_some((source, row, entry, input, output))
             }).collect();
         for (index, &(source, row, entry, input, output)) in rows.iter().enumerate() {
@@ -642,8 +647,9 @@ fn plan_leg<'a>(
                 let mut entries = changes.iter().filter(|effect| matches!(effect.boundary, LegBoundary::ArmEntry(_)));
                 entries.next().filter(|_| entries.next().is_none())
             });
+            let terminal_input = terminal.filter(|(row, _)| *row == source).map(|(_, input)| input.map(DrawCell));
             let anchored = changes
-                .filter(|_| terminal.is_none_or(|(row, _)| row != source))
+                .filter(|_| terminal_input.is_none() || arm_edge.is_some())
                 .and_then(|changes| anchored_row(changes, &transition_marks,
                     arm_edge.and_then(|edge| edge.input).or(entry).map(DrawCell).as_ref(), output.as_ref(), |anchor| {
                         // A proved effect can be stacked on a display row
@@ -653,27 +659,41 @@ fn plan_leg<'a>(
                             || (index == 0 || anchor.row > rows[index - 1].1)
                                 && rows.get(index + 1).is_none_or(|next| anchor.row < next.1
                                     || anchor.row == next.1 && scope_releases.contains(&boundary_y(anchor))))
-                    }));
+                    })).filter(|anchors| terminal_input.is_none_or(|exit|
+                        anchors.len() == 1 && ending_marks.contains(&boundary_y(anchors[0].boundary))
+                            && exit.zip(anchors[0].output).is_some_and(|(exit, after)| exit.same_access(&after))));
             if let Some(mut anchored) = anchored {
                 let multiple = anchored.len() > 1;
                 let first = &mut anchored[0];
-                if arm_edge.is_some_and(|edge| return_points.contains(&edge.point)) {
+                if arm_edge.is_some_and(|edge| return_points.contains(&edge.point))
+                    && first.output.is_some_and(|cell| cell.init().has_value() && cell.reference_live() != Some(false))
+                {
                     // The diagonal already represents the selected successor.
-                    // A return on that edge changes the lender before the
-                    // arm starts, even when its dot is placed below the fork.
+                    // Show the lender's returned access there when it
+                    // stays available through the return mark.
                     first.input = first.output;
                 }
                 if let Some(arm) = endpoints.first_mut().filter(|arm|
                     matches!(arm.boundary.kind, ArmEntry | LoopEntry)
-                        && boundary_y(arm.boundary) < boundary_y(first.boundary)
-                        && (arm_edge.is_some() || rv_attrs::line_of(arm.boundary.row, &vd.row_lines) == Some(source))
-                        && first.output.as_ref().zip(arm.output.as_ref())
-                            .is_some_and(|(after, entry)| after.same_access(entry))
-                        && first.input.as_ref().is_some_and(|before| before.init().has_value()))
+                        && boundary_y(arm.boundary) < boundary_y(first.boundary))
                 {
-                    // The arm snapshot can be below its first plotted
-                    // effect on this row, such as a borrow in the test.
-                    arm.output = first.input;
+                    let source_at_fork = rv_attrs::line_of(arm.boundary.row, &vd.row_lines);
+                    let entered = arm_edge.and_then(|edge| edge.output).map(DrawCell);
+                    if let Some(input) = first.input.filter(|input| input.init().has_value()) {
+                        let after = entered.or(first.output);
+                        if (arm_edge.is_some() || source_at_fork == Some(source))
+                            && after.zip(arm.output).is_some_and(|(after, entry)| after.same_access(&entry))
+                        {
+                            // Use the selected edge's input when its effect
+                            // is drawn below the fork.
+                            arm.output = Some(input);
+                        }
+                    }
+                }
+                if terminal_input.is_some() {
+                    first.boundary.kind = Return;
+                    first.output = None;
+                    result.arm_end = Some(first.boundary);
                 }
                 if arm_edge.is_some() || multiple || boundary_y(first.boundary) != boundary_y(boundary) {
                     for mut endpoint in anchored {
@@ -732,6 +752,23 @@ fn plan_leg<'a>(
                 result.declarations.push(endpoint.boundary);
             }
             endpoints.push(endpoint);
+        }
+        if let Some((arm, rest)) = endpoints.split_first_mut().filter(|(first, _)|
+            matches!(first.boundary.kind, ArmEntry | LoopEntry))
+        {
+            let source = |endpoint: &Endpoint<'_>| endpoint.source.or_else(||
+                vd.row_lines.get(endpoint.boundary.row).copied().flatten());
+            if let Some(first) = rest.iter().min_by_key(|endpoint| boundary_y(endpoint.boundary))
+                .filter(|first| boundary_y(arm.boundary) < boundary_y(first.boundary))
+            {
+                let continuation = source(arm).zip(source(first)).and_then(|rows| edges.get(&rows));
+                if let Some(&cell) = continuation.filter(|cell| first.input.is_some_and(|input| input.same_access(cell))) {
+                    // A test can run on this leg before the decision
+                    // that commits to its body. Use the forward edge's
+                    // observation for the approach to that test.
+                    arm.output = Some(cell);
+                }
+            }
         }
         for endpoint in &endpoints[..structural_count] {
             result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());

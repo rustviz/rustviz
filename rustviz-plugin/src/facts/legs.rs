@@ -226,6 +226,42 @@ impl<C> LegMap<C> {
             .is_some_and(|predecessors| predecessors.contains(&from))
     }
 
+    /// A conditional needs a visible fork only if at least two of its
+    /// arms have executable inputs. A checked arm can have entries too.
+    pub(crate) fn has_executable_fork(&self, branch: HirId) -> bool {
+        self.branches.get(&branch).is_some_and(|branch| {
+            branch.arms.values().filter(|arm| arm.entries.iter().any(|entry| {
+                matches!(*entry, SegmentPoint::Edge { from, to } if self.executes_edge(from, to))
+            })).nth(1).is_some()
+        })
+    }
+
+    /// A candidate can commit on its real edge. If it was already
+    /// selected by a switch, the candidate edge inherits that choice.
+    pub(crate) fn release_entry(
+        &self, tcx: rustc_middle::ty::TyCtxt<'_>, body: &Body<'_>, facts: &super::BodyFacts,
+        occurrence: Occurrence,
+    ) -> Option<SourceArm> {
+        let from = occurrence.at;
+        let to = occurrence.successor?;
+        if !self.executes_edge(from, to) { return None; }
+        if let Some(arm) = facts.entered(from, Some(to)) {
+            return Some(arm);
+        }
+        if !matches!(body[from.block].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
+            if real_target == to.block)
+        {
+            return None;
+        }
+        super::control::candidate(tcx, body, from).or_else(|| {
+            let entry = from.block.start_location();
+            let mut incoming = self.flow.predecessors.get(&from.block)?.iter()
+                .map(|&pred| facts.entered(pred, Some(entry)));
+            let arm = incoming.next()??;
+            incoming.all(|other| other == Some(arm)).then_some(arm)
+        })
+    }
+
     /// The only normal executable target of a folded switch.
     pub(crate) fn only_target(&self, from: Location) -> Option<Location> {
         let mut targets = self.flow.predecessors.iter()

@@ -857,12 +857,18 @@ impl StateTable {
             let Some(cells) = body.rows.get(&row) else { continue };
             let entry = cells.drawing_path(leg, false);
             let exit = cells.drawing_path(leg, true);
-            if matches!(sample.boundary, LegBoundary::ArmEntry(_)) {
-                if !same_arm_path(path, leg) || !marked(point) { continue; }
+            let selected_entry = if let LegBoundary::ArmEntry(arm) = sample.boundary {
+                // A dedicated layout can omit a compiler arm higher in
+                // this path, for example an iterator's Some candidate.
+                // The entry still belongs to the same pictured fork.
+                if leg.last() != Some(&arm) || !leg.iter().all(|arm| path.contains(arm)) || !marked(point) {
+                    continue;
+                }
+                true
             } else if !leg.is_empty() && !same_arm_path(path, leg) && (!same_arm_path(path, entry.or(exit).unwrap_or(leg))
                 || exit.is_some_and(|other| !same_arm_path(path, other))) {
                 continue;
-            }
+            } else { false };
             let at = |point| body.point_on_leg(point, column, path);
             let output = at(point);
             let installed = match point {
@@ -894,7 +900,8 @@ impl StateTable {
             // unchanged. Keep the mark so its approach and continuation
             // meet on that boundary even when the fact cell has one state.
             let caller_lend = output.is_some_and(|sample| sample.cell.is_ok_and(|cell| cell.caller_reborrow));
-            if changed || caller_lend && marked(point) {
+            if changed || selected_entry || caller_lend && marked(point) {
+                let path = if selected_entry { leg } else { path };
                 rows.entry(row).or_default().push((path, RowTransition {
                     row, point, boundary: sample.boundary, on_leg: same_arm_path(path, leg),
                     after_receipt: installed.is_some(), input, output, changed,
@@ -958,7 +965,7 @@ impl StateTable {
 
     pub(crate) fn row_cells<'a, 'b>(
         &'a self, function: FunctionStart, column: RowPlanColumn<'b>, leg: &'b [SourceArm],
-    ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>)> + 'b
+    ) -> impl Iterator<Item = (usize, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, Option<ObservedCell<'a>>, bool)> + 'b
     where 'a: 'b {
         self.bodies.get(&function.body).into_iter().flat_map(move |body| {
             let boundaries = leg.last().and_then(|arm| body.arm_boundaries.get(&arm.branch)?.get(&arm.index));
@@ -971,7 +978,9 @@ impl StateTable {
                 // The selected join can supply a missing row exit. The
                 // row's own exit can still precede a separate cleanup
                 // or exhaustion mark on the way to the join.
-                let mut output = row.cell_for_drawing(column, leg, true).or_else(join_exit);
+                let row_exit = row.cell_for_drawing(column, leg, true);
+                let mut output = row_exit.or_else(join_exit);
+                let join_only = row_exit.is_none() && output.is_some();
                 let cleanup = output.is_none_or(|sample| match sample.cell {
                     Ok(cell) => !cell.init.has_value(),
                     Err(cell) => !cell.init.has_value(),
@@ -989,7 +998,7 @@ impl StateTable {
                     .then(|| RowSnapshot::Places(row.before_scope_end.get(column.name), None).select(column))
                     .flatten();
                 let input = cleanup.or(scope_entry).or(entry);
-                (line, entry, input, output)
+                (line, entry, input, output, join_only)
             })
         })
     }
