@@ -8364,8 +8364,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
         }
     }
+    // The signature row has no MIR of its own. The parameters (and their
+    // field columns) already hold their values there: the state at the
+    // body's start, restricted to the places that have a value.
+    let signature = (!cx.rows.row.values().any(|&line| line == first_line) && !entries.contains_key(&first_line)
+        && cx.row_of(Location::START) > first_line).then(|| {
+        let mut st = state_at(&[Location::START], false, false, None, None, None);
+        st.state.retain(|_, init| matches!(*init, "own" | "partly"));
+        st.synthetic.retain(|_, cell| cell.init.has_value());
+        st
+    }).filter(|st| !st.state.is_empty());
     let mut out_rows: Vec<Row> = Vec::new();
     let mut lines: BTreeSet<usize> = cx.rows.row.values().copied().collect();
+    if signature.is_some() { lines.insert(first_line); }
     lines.extend(evs.keys().copied());
     lines.extend(scope_partials.keys().copied());
     lines.extend(block_ends.iter().copied());
@@ -8386,6 +8397,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 }
             }
+        }
+        if let Some(st) = signature.as_ref().filter(|_| line == first_line) {
+            row.after = st.clone();
+            row.arm_paths = arm_paths(&[Location::START]);
         }
         row.block_end = block_ends.contains(&line);
         // Code that runs on the row only leaves it by a jump (`break k;`,
