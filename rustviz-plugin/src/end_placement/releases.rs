@@ -993,6 +993,24 @@ impl<'a> ExprVisitor<'a, '_> {
       let joined = self.joined_argument_holder(facts, end).filter(|rap| self.column_on_release_leg(&site, rap));
       let holder = named.map(|((_, rap, _), exact)| (rap, exact)).or(joined.as_ref().map(|rap| (rap, false)));
       let from = holder.map_or(ResourceTy::Anonymous, |(rap, _)| ResourceTy::Value(rap.clone()));
+      // One release per holder, lender and leg: another producer's arrow
+      // from this holder to this lender on the same leg and row already
+      // draws it, so this release is bound to that arrow, not drawn twice.
+      if matches!(from, ResourceTy::Value(_)) {
+        if let Some((_, other, _)) = templates.iter().find(|(row, event, path)| site.matches(self.preprocessed_events, path, *row, event.get_id())
+          && matches!(event, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. })
+          && endpoints(event) == (&from, &to)
+          // The same compiler edge: two loans returned at different points
+          // of one row (a repoint between reads) keep an arrow each.
+          && self.end_loans.get(&event.get_id()).is_some_and(|loans| loans.iter().any(|&loan|
+            self.reference_effects.ends(loan).any(|other| other.release && other.fact.occurrence == end.fact.occurrence))))
+        {
+          let other = other.get_id();
+          self.drawn_references.ends.entry(other).or_default().push(end);
+          self.omitted_release_marks.insert(end.key(), "another producer's arrow from this holder to this lender is on this row");
+          continue;
+        }
+      }
       if let Some((&(mark_id, ref rap, _), exact)) = named {
         self.row_layout.reacquire_holders.insert(id, (*rap.hash(), mark_id));
         let title = exact.then(|| holders.keys().find_map(|slot| self.slice_binding_title(end, slot, rap, &to))).flatten();

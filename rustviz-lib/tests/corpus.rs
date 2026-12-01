@@ -9124,7 +9124,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "The temporary tuple (s, t) is dropped when this arm leaves the match early, and with it s's and t's resources",
             "The temporary tuple (p, q) is dropped when the if branch leaves early, and with it p's resource",
             "The temporary tuple (p, q) is dropped here, at the end of the if branch, and with it p's resource",
-            "m's resource is moved into the temporary tuple (m, n)",
+            // #1966 r53 (b): the operand moves into the scrutinee once, at the match head, before the test; each arm's dot reports that move as having happened before the arm (the head's own dot says it happens before the arms execute).
+            "Before this arm, m's resource is moved into the temporary tuple (m, n)",
             // #694: the join dots are gone; the scope-end dots say it.
             "x goes out of scope. No resource is dropped. x was moved or dropped on every path through the conditional that reaches this point.",
             "s goes out of scope. No resource is dropped. s was moved or dropped on every path through the conditional that reaches this point.",
@@ -13512,8 +13513,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "c's resource is moved into a temporary that this `match` examines; the temporary is dropped when the `match` ends",
             "d's resource is moved into a temporary that this `match` examines; the temporary is dropped when the `match` ends",
             "e's resource is moved into a temporary that this `if let` examines; the temporary is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), or when the block it matched ends",
-            "f's resource is moved",
-            "g's resource is moved",
+            // #1966 r53 (b): the operand moves into the scrutinee once, at the match head, before the test; each arm's dot reports that move as having happened before the arm (the head's own dot says it happens before the arms execute).
+            "Before this arm, f's resource is moved",
+            "Before this arm, g's resource is moved",
             "h's resource is moved",
             "x's resource is moved into drop, which drops it",
             // `Some(x)` binds the String: it goes from f / g / h to x, and
@@ -13522,7 +13524,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from f to x",
             "Move from g to x",
             "Move from h to x",
-            "f's resource is moved into the temporary value Some(f)",
+            "Before this arm, f's resource is moved into the temporary value Some(f)",
             "The temporary value Some(f) is dropped after this arm, when the match ends, and with it f's resource",
             // `Some(x)` always matches `Some(h)`: no else path (#981)
             "h goes out of scope. No resource is dropped.",
@@ -16576,7 +16578,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "This temporary String is dropped when the pattern of this `if let` doesn't match (before the code after the `if` runs), and with it everything in it: the pattern didn't match, so it moved nothing out",
             "Move from make to (temporary 4)",
             "Move from (temporary 4) to n",
-            "The pattern of the branch that ran may have moved (temporary 4)'s value, or part of it, into its bindings",
+            // #1966 r53 (b): the tail match's temporary lives to the end of the block; its drop states what the arm that ran left in it (the `(None, n)` arm moves it into n, the other arm moves nothing).
+            "This temporary String is dropped at the end of the block's final expression, after the arm that ran, and with it whatever that arm's pattern didn't move out of it",
             "This temporary String is dropped at the end of the block's final expression, after the arm that ran, and with it whatever that arm's pattern didn't move out of it",
         ],
         must_not_contain: &[
@@ -17868,7 +17871,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "ctor_scrutinee_807",
         must_contain: &[
             "Move from f to x",
-            "f's resource is moved into the temporary value Some(f)",
+            // #1966 r53 (b): the operand moves into the scrutinee once, at the match head, before the test; each arm's dot reports that move as having happened before the arm (the head's own dot says it happens before the arms execute).
+            "Before this arm, f's resource is moved into the temporary value Some(f)",
             "The temporary value Some(f) is dropped after this arm, when the match ends, and with it f's resource",
             "f goes out of scope. No resource is dropped. f was moved or dropped on every path through the conditional that reaches this point.",
             "Move from h to y",
@@ -17890,7 +17894,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from a to p",
             "The temporary value Ok::<String, String>(a) is dropped after this arm, when the match ends, and with it a's resource",
             "Move from b to t",
-            "b's resource is moved into the temporary tuple (Some(b), n)",
+            "Before this arm, b's resource is moved into the temporary tuple (Some(b), n)",
             "The temporary tuple (Some(b), n) is dropped after this arm, when the match ends, and with it b's resource",
         ],
         must_not_contain: &[
@@ -18270,7 +18274,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Move from f to x",
             "f was moved: the condition moves f to x before it can turn out false, so the move has happened even when the body is skipped, and f can't be used after the if. When the condition fails after that move, x goes out of scope and its resource is dropped.",
             "f goes out of scope. No resource is dropped. f was moved or dropped on every path through the conditional that reaches this point.",
-            "s's resource is moved into the temporary tuple (f, s)",
+            // #1966 r53 (b): the operand moves into the scrutinee once, at the match head, before the test; each arm's dot reports that move as having happened before the arm (the head's own dot says it happens before the arms execute).
+            "Before this arm, s's resource is moved into the temporary tuple (f, s)",
             "s was moved: the condition moves s into the temporary tuple (f, s) before it can turn out false, so the move has happened even when the body is skipped, and s can't be used after the if. When the condition fails, the temporary tuple (f, s) is dropped, and with it s's resource.",
             "The temporary tuple (f, s) is dropped here, at the end of the if branch, and with it s's resource",
             "s goes out of scope. No resource is dropped. s was moved or dropped on every path through the conditional that reaches this point.",
