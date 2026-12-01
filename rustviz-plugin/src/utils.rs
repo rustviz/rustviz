@@ -274,9 +274,11 @@ impl RV1Helper {
 
 
     // send stuff to RV1
+    // (The census names synthetic columns as the walk registered them.)
+    let synthetic_places = if draw_models.is_empty() { Default::default() } else { row_layout.synthetic_places.clone() };
     let mut rv = Rustviz::new(&annotated_source_str, &self.source_str, p_events, line_map, num_raps, fn_start_lines, shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, state_table, row_layout)?;
     if !draw_models.is_empty() {
-      crate::facts::draw_model::census(&draw_models, &rv.timeline_panel);
+      crate::facts::draw_model::census(&draw_models, &rv.timeline_panel, &synthetic_places);
     }
 
     if write_to_cwd { // write the SVG files

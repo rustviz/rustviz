@@ -427,9 +427,31 @@ pub(crate) fn operand_name<'tcx>(
 pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Operand<'tcx>, fn_span: rustc_span::Span) -> Option<String> {
     let (def, _) = func.const_fn_def()?;
     let item = tcx.item_name(def).to_string();
-    if fn_span.from_expansion() { return Some(item); }
+    if fn_span.from_expansion() {
+        // A call a macro makes (`vec![..]`) is the macro's, as written.
+        let data = fn_span.ctxt().outer_expn_data();
+        if let rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, name) = data.kind {
+            return Some(format!("{name}!"));
+        }
+        return Some(item);
+    }
     let snippet = tcx.sess.source_map().span_to_snippet(fn_span).ok()?;
+    if let Some(symbol) = operator_symbol(&item).filter(|_| !snippet.contains(&format!("{item}("))) {
+        return Some(symbol.to_owned());
+    }
     Some(written_callee(&snippet).filter(|w| w.ends_with(item.as_str())).unwrap_or(item))
+}
+
+/// An overloaded operator's method as written in operator syntax
+/// (`s1 + &s2` calls `Add::add`).
+pub(crate) fn operator_symbol(method: &str) -> Option<&'static str> {
+    Some(match method {
+        "add" => "+", "sub" => "-", "mul" => "*", "div" => "/", "rem" => "%",
+        "bitand" => "&", "bitor" => "|", "bitxor" => "^", "shl" => "<<", "shr" => ">>",
+        "add_assign" => "+=", "sub_assign" => "-=", "mul_assign" => "*=", "div_assign" => "/=",
+        "rem_assign" => "%=", "neg" => "-", "not" => "!", "index" | "index_mut" => "[]",
+        _ => return None,
+    })
 }
 
 /// The callee text of a written call: everything before its argument list,
@@ -450,6 +472,75 @@ pub(crate) struct ModelEffect {
     pub row: usize,
     pub hir: String,
     pub ancestors: Vec<String>,
+}
+
+/// The places a statement's right-hand side uses, with how: moved,
+/// copied, or lent by a borrow.
+pub(crate) fn statement_effects<'tcx>(rvalue: &Rvalue<'tcx>) -> Vec<(Place<'tcx>, &'static str)> {
+    use rustc_middle::mir::Operand;
+    let mut out = Vec::new();
+    let mut operand = |op: &Operand<'tcx>| match op {
+        Operand::Move(p) => out.push((*p, "Move")),
+        Operand::Copy(p) => out.push((*p, "Copy")),
+        _ => {}
+    };
+    match rvalue {
+        Rvalue::Use(op) | Rvalue::Cast(_, op, _) | Rvalue::UnaryOp(_, op) | Rvalue::Repeat(op, _) => operand(op),
+        Rvalue::BinaryOp(_, ops) => { operand(&ops.0); operand(&ops.1); }
+        Rvalue::Aggregate(_, ops) => ops.iter().for_each(operand),
+        Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) => out.push((*p, "Lend")),
+        _ => {}
+    }
+    out
+}
+
+/// The drawn columns a MIR place is part of: the deepest projected column
+/// containing it (`t.a`) and its variable (`t`), or a synthetic
+/// temporary's column. A place behind a reference (`*r`) is drawn on the
+/// reference's column, as the walk draws it.
+pub(crate) fn place_columns<'tcx>(
+    tcx: TyCtxt<'tcx>, facts: &BodyFacts, synthetic: &BTreeSet<Local>, statics: &BTreeMap<Local, String>, place: Place<'tcx>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(name) = statics.get(&place.local).filter(|_| !place.projection.is_empty()) {
+        out.push(name.clone());
+    } else if let Some(root) = facts.bindings.locals.get(&place.local) {
+        let slot = TransientPlace::new(tcx, place);
+        let deepest = facts.projected_columns.iter().filter(|((local, _), _)| *local == place.local)
+            .flat_map(|((_, column), places)| places.iter().filter(|p| slot.projection.starts_with(&p.projection))
+                .map(move |p| (p.projection.len(), column)))
+            .max_by_key(|(len, _)| *len);
+        if let Some((_, column)) = deepest { out.push(column.clone()); }
+        out.push(root.clone());
+    } else if synthetic.contains(&place.local) {
+        out.push(synthetic_name(&TransientPlace::new(tcx, place)));
+    }
+    out.dedup();
+    out
+}
+
+/// What a store through the reference `local` changes: the places its
+/// loans borrow, on their drawn columns (the deepest one and its variable).
+pub(crate) fn written_through(facts: &BodyFacts, local: Local) -> Vec<String> {
+    let Some(name) = facts.bindings.locals.get(&local) else { return Vec::new() };
+    let lenders = facts.loans.iter().filter(|l| l.kind == "mut" && (l.holders.contains(name) || l.direct_holder.as_ref() == Some(name)))
+        .map(|l| l.lender.as_str());
+    lender_columns(lenders, |path| column_of(facts, path))
+}
+
+/// The columns that draw what a set of mutable loans borrow: each
+/// lender's own column and its variable's (`self.a` and `self` for
+/// `*self.a`).
+pub(crate) fn lender_columns<'l>(lenders: impl Iterator<Item = &'l str>, column_of: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for lender in lenders {
+        let lender = lender.trim_start_matches('*');
+        out.extend(column_of(lender));
+        out.extend(column_of(lender.split(['.', '[']).next().unwrap_or(lender)));
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// One body's indexes for the attachment rules.
@@ -492,11 +583,29 @@ fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
     if matches!(ev.fact, Fact::BorrowEnd { .. } | Fact::HoldEnd { .. }) {
         out.extend(ev.end_places.iter().map(|p| (p.name.clone(), "HolderEnd")));
     }
-    for (place, _) in &mut out {
+    let mut extra = Vec::new();
+    for (place, role) in &mut out {
         let bare = place.trim_start_matches('*');
-        *place = column_of(facts, bare).unwrap_or_else(|| bare.to_owned());
+        // A holder behind a reference (`*z` after `*z = &c`) is the place
+        // that reference borrows (`y` in `let z = &mut y`): the reference
+        // stored there holds the loan.
+        if place.starts_with('*') && matches!(*role, "Borrow" | "HolderEnd") {
+            let reference = bare.split(['.', '[']).next().unwrap_or(bare);
+            if let Some((&local, _)) = facts.bindings.locals.iter().find(|(_, name)| name.as_str() == reference) {
+                extra.extend(written_through(facts, local).into_iter().map(|c| (c, *role)));
+            }
+        }
+        let column = column_of(facts, bare).unwrap_or_else(|| bare.to_owned());
+        // A field's effect is also its variable's (`c.x` lent by println!
+        // lends part of `c`).
+        let root = column.split(['.', '[']).next().unwrap_or(&column).to_owned();
+        if root != column && column_of(facts, &root).is_some() { extra.push((root, *role)); }
+        *place = column;
     }
+    out.extend(extra);
     out.retain(|(place, _)| !place.is_empty());
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -749,6 +858,25 @@ impl BodyModel {
         // locations of its occurrence (instruction, successor, exit).
         let mut ctx = AttachCtx::default();
         let mut effects: Vec<ModelEffect> = Vec::new();
+        // Statics: a temporary holding a static's address names the static
+        // (`GREETING`, `opaque_reborrow::EMPTY`) wherever it is used.
+        let mut statics: BTreeMap<Local, String> = BTreeMap::new();
+        for data in body.basic_blocks.iter() {
+            for stmt in &data.statements {
+                let StatementKind::Assign(assign) = &stmt.kind else { continue };
+                if let Rvalue::Use(rustc_middle::mir::Operand::Constant(c)) = &assign.1 {
+                    if let Some(def) = c.check_static_ptr(tcx) {
+                        statics.insert(assign.0.local, tcx.def_path_str(def));
+                    }
+                }
+            }
+        }
+        // Temporaries the facts track (`BodyFacts::temps`, which includes
+        // every `TempDrop` place): the walk may draw them as synthetic
+        // columns.
+        let synthetic_locals: BTreeSet<Local> = facts.rows.iter().flat_map(|row| &row.facts)
+            .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.local), _ => None })
+            .chain(facts.temps.iter().map(|t| t.local)).collect();
         let line_of = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line;
         let label_of = |location: rustc_middle::mir::Location| {
             let hir = body.location_to_hir_id(location);
@@ -860,8 +988,35 @@ impl BodyModel {
         for (block, data) in body.basic_blocks.iter_enumerated() {
             if data.is_cleanup { continue; }
             for (statement_index, stmt) in data.statements.iter().enumerate() {
-                if let StatementKind::Assign(assign) = &stmt.kind {
-                    ctx.writes.entry(rustc_middle::mir::Location { block, statement_index }).or_default().insert(assign.0.local);
+                let StatementKind::Assign(assign) = &stmt.kind else { continue };
+                let at = rustc_middle::mir::Location { block, statement_index };
+                ctx.writes.entry(at).or_default().insert(assign.0.local);
+                // Every operand and store of a drawn place is an effect on
+                // its column (round C1): the facts record some of these only
+                // for whole named places.
+                let row = sample_of.get(&SegmentPoint::After(at)).map(|found| samples[found[0]].row)
+                    .unwrap_or_else(|| line_of(stmt.source_info.span));
+                let mut found: Vec<(String, &'static str)> = Vec::new();
+                for (place, kind) in statement_effects(&assign.1) {
+                    found.extend(place_columns(tcx, facts, &synthetic_locals, &statics, place).into_iter().map(|c| (c, kind)));
+                }
+                let lhs = assign.0;
+                if let Some(name) = statics.get(&lhs.local).filter(|_| !lhs.projection.is_empty()) {
+                    // A store into a static (`unsafe { COUNT = 1 }`).
+                    found.push((name.clone(), "Init"));
+                } else if lhs.projection.first() == Some(&ProjectionElem::Deref) && body.local_decls[lhs.local].ty.is_ref() {
+                    // A store through a reference changes what it borrows.
+                    found.extend(written_through(facts, lhs.local).into_iter().map(|c| (c, "Init")));
+                } else {
+                    found.extend(place_columns(tcx, facts, &synthetic_locals, &statics, lhs).into_iter().map(|c| (c, "Init")));
+                }
+                if found.is_empty() { continue; }
+                let (hir, ancestors) = label_of(at);
+                let index = ctx.records.len();
+                ctx.records.push(EffectRec { kind: EffectKind::Init, places: found.iter().map(|(c, _)| c.clone()).collect(), loan: None });
+                ctx.by_location.entry(at).or_default().push(index);
+                for (place, kind) in found {
+                    push_effect(&mut effects, ModelEffect { place, kind, row, hir: hir.clone(), ancestors: ancestors.clone() });
                 }
             }
             let at = body.terminator_loc(block);
@@ -915,6 +1070,15 @@ impl BodyModel {
             && matches!(data.terminator().kind, TerminatorKind::Return)).map(|data| line_of(data.terminator().source_info.span)).collect();
         return_rows.sort_unstable();
         return_rows.dedup();
+        // A static the function uses is drawn with it and never dropped: its
+        // column ends where the function returns.
+        let static_names: BTreeSet<&String> = statics.values().collect();
+        for name in static_names {
+            for &row in &return_rows {
+                push_effect(&mut effects, ModelEffect { place: name.clone(), kind: "ScopeEnd", row,
+                    hir: hir_label(tcx.local_def_id_to_hir_id(function.body.expect_local())), ancestors: Vec::new() });
+            }
+        }
         // Parameters hold their values from the function's first line.
         for arg in body.args_iter() {
             if let Some(name) = facts.bindings.locals.get(&arg) {
@@ -957,6 +1121,7 @@ impl BodyModel {
             for boundary in &place.boundaries {
                 let kind = match (boundary.structure, boundary.attachment) {
                     ("fn_exit", _) => "ScopeEnd",
+                    ("fn_entry", _) => "Init",
                     (_, Some(Attachment::Receipt)) => "Init",
                     (_, Some(Attachment::LivenessEnd)) => "HolderEnd",
                     _ if boundary.effects.contains(&EffectKind::StorageDead) => "ScopeEnd",
@@ -1129,7 +1294,7 @@ struct Census {
 /// Compare the models with the walk's dots in the rendered timeline and
 /// print one JSON line to stderr. Rows are source lines; a dot's column is
 /// its ID's name without the `#n` of a repeated column.
-pub(crate) fn census(models: &[BodyModel], timeline_svg: &str) {
+pub(crate) fn census(models: &[BodyModel], timeline_svg: &str, synthetic_places: &BTreeMap<u64, TransientPlace>) {
     let mut dots: BTreeMap<(String, usize), BTreeSet<String>> = BTreeMap::new();
     for id in timeline_svg.split("data-rv-id=\"").skip(1).filter_map(|rest| rest.split('"').next()) {
         let Some((column, rest)) = id.split_once("@L") else { continue };
@@ -1190,12 +1355,26 @@ pub(crate) fn census(models: &[BodyModel], timeline_svg: &str) {
     // The model's effects in the annotation census's `RV3_EFF` layout, for
     // the clause-coverage report run over the model instead of raw facts.
     if std::env::var_os("RV3_DRAW_MODEL_EFF").is_some() {
+        // A synthetic column's label, as the walk registered it (the
+        // header's `data-hash` names the column; the row layout its place).
+        let labels: BTreeMap<String, String> = header_labels(timeline_svg).into_iter()
+            .filter_map(|(hash, label)| Some((synthetic_name(synthetic_places.get(&hash)?), label))).collect();
         for model in models {
             for e in &model.effects {
-                eprintln!("RV3_MEFF\t{}\t{}\t{}\t{}\t{}\t{}", model.fn_line, e.row, e.place, e.kind, e.hir, e.ancestors.join(","));
+                let place = labels.get(&e.place).or_else(|| labels.get(e.place.split(['.', '[']).next().unwrap_or(&e.place)))
+                    .unwrap_or(&e.place);
+                eprintln!("RV3_MEFF\t{}\t{}\t{}\t{}\t{}\t{}", model.fn_line, e.row, place, e.kind, e.hir, e.ancestors.join(","));
             }
         }
     }
+}
+
+/// Column headers in a timeline SVG: `data-hash` to `data-rv-var`.
+fn header_labels(svg: &str) -> Vec<(u64, String)> {
+    svg.split('<').filter(|tag| tag.contains("data-rv-kind=\"header\"")).filter_map(|tag| {
+        let attr = |name: &str| tag.split(&format!("{name}=\"")).nth(1)?.split('"').next().map(str::to_owned);
+        Some((attr("data-hash")?.parse().ok()?, attr("data-rv-var")?))
+    }).collect()
 }
 
 #[cfg(test)]
@@ -1328,6 +1507,29 @@ mod tests {
         // A method call's span starts at its name (MIR's `fn_span`).
         assert_eq!(written_callee("zip(b.iter())").as_deref(), Some("zip"));
         assert_eq!(written_callee("v.push(x)").as_deref(), Some("push"));
+    }
+
+    #[test]
+    fn a_store_through_a_reference_changes_what_it_borrows() {
+        let columns = |path: &str| ["self", "self.a", "v"].contains(&path).then(|| path.to_owned());
+        assert_eq!(lender_columns(["*self.a"].into_iter(), columns), vec!["self".to_owned(), "self.a".to_owned()]);
+        assert_eq!(lender_columns(["v[_]"].into_iter(), columns), vec!["v".to_owned()]);
+        assert_eq!(lender_columns(["x"].into_iter(), columns), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_statement_uses_its_operands_by_move_or_copy() {
+        use rustc_middle::mir::{Local, Operand, Place};
+        let (a, b) = (Place::from(Local::from_u32(1)), Place::from(Local::from_u32(2)));
+        assert_eq!(statement_effects(&Rvalue::Use(Operand::Move(a))), vec![(a, "Move")]);
+        assert_eq!(statement_effects(&Rvalue::Use(Operand::Copy(b))), vec![(b, "Copy")]);
+    }
+
+    #[test]
+    fn an_operator_call_is_named_by_its_symbol() {
+        assert_eq!(operator_symbol("add"), Some("+"));
+        assert_eq!(operator_symbol("add_assign"), Some("+="));
+        assert_eq!(operator_symbol("push"), None);
     }
 
     #[test]
