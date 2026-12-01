@@ -47,13 +47,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // The join says a Copy leaf of a moved field was moved (true), but its
     // column's line goes on (#1923).
-    ("drop_paths_1904", "owner-after-maybe-moved-join", 1923),
     // Geometric (`geometry.rs`), from here on.
     // Arrows fanned into one dot from below (#1312): one head still comes
     // in at 70-85 degrees along the column under the dot.
     // Programs kept from the closed 2.x fix PRs (known_bugs/README.md); each is tracked by the issue named.
-    ("known_bugs/1585_unused_ref_binding_nested_return", "line-through-fork", 1585),
-    ("known_bugs/1598_else_if_let_implicit_else_join", "fork-without-dot", 1598),
     ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column", 1625),
     ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign", 1645),
     // Ownership failures that predate the geometry fixes in #1907.
