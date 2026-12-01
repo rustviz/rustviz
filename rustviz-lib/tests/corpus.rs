@@ -9890,7 +9890,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c2.r holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g. Ending the borrow doesn't move the resource",
             "If hold.r holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p. Ending the borrow doesn't move the resource",
             "If other.r holds a shared borrow affecting q, that borrow ends here. It no longer restricts access to q",
-            "If hold.r holds a shared borrow affecting w, that borrow ends here. It no longer restricts access to w. Ending the borrow doesn't move the resource",
+            // #1884 r48: the release planner proves hold.r's only reaching
+            // definition, so the arrow names the borrow exactly.
+            "hold.r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the value",
         ],
         must_not_contain: &[
             // The moved-from field returning a borrow it no longer holds.
@@ -22003,7 +22005,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from s to x.part: x.part is a reference that came with the value moved out of o into x",
             "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "If y.part holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3",
+            "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the value",
             "o.inner.r is assigned other.r's immutable reference",
             "If o.inner.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t",
         ],
@@ -25456,8 +25458,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "c has a separate timeline path for each branch of this conditional",
             "c isn't moved in any of the branches above",
-            "c's immutable borrow ends",
-            "c's mutable borrow ends",
+            // #1884 r48: the closure is a value holder of the release
+            // planner; its dot names the borrow it carries.
+            "The borrow carried by c ends here. The shared borrow of b ends. This borrow no longer restricts access to b.",
+            "The borrow carried by c ends here. The mutable borrow of b ends. This borrow no longer restricts access to b.",
             "b's resource is no longer immutably borrowed",
             "b's resource is no longer mutably borrowed",
         ],
@@ -27554,8 +27558,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "struct_update_after_return_1530",
         must_contain: &[
-            "If w.r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If m.m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // #1884 r48: on the `return` path the field's only reaching
+            // definition is its struct's initializer.
+            "w.r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "m.m's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
             "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
