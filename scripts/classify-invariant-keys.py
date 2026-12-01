@@ -15,8 +15,8 @@ buckets it:
 - M2  a mark whose event the facts put on another row of the same column
       (by-value closure captures, break-edge storage ends, releases that
       belong to an iterator or another holder);
-- M4  a check that predates a decision: the line goes on after a move dot,
-      and the facts say the column still holds (part of) a value there;
+- M4  a move or exit summary followed by a line where the fact row records
+      a partial move;
 - M1  the column has a place and is drawn unforked (a trunk stroke or
       dot) on a row inside a conditional or loop region, or on the row
       that leaves it: the region's rows are observed only on its arm
@@ -203,10 +203,14 @@ def classify(facts, check, item, text, spans):
                        else "M2 move")
                 rec.update(bucket="M2", why=f"{ev} fact on L{sorted(at, key=lambda l: abs(l-row))[0]}, mark on L{row}", sub=sub)
                 return rec
-    if check == "line-after-column-ends":
+    events = {e.split("#")[0] for e in event.split("+")}
+    if check == "line-after-column-ends" and kind == "dot" and events & {"move", "loop_exit_move"}:
         st = (rows.get(row) or {}).get("state") or {}
-        if st.get(col) in ("own", "partly", "maybe"):
-            rec.update(bucket="M4", why=f"facts: {col} {st.get(col)} after L{row}")
+        # A row-wide "own" can be a new value stored after a whole move
+        # on the same row, or a value from a different path. "Maybe"
+        # alone doesn't identify a partial move, either.
+        if st.get(col) == "partly":
+            rec.update(bucket="M4", why=f"facts: {col} partly moved on L{row}")
             return rec
     inside = [r for r in spans if r[0] <= row <= r[1] + 1]
     if leg == "trunk" and inside:
@@ -217,7 +221,6 @@ def classify(facts, check, item, text, spans):
         rec.update(bucket="M1", why="alive around the row, no trunk cell")
         return rec
     # The rest, by what is drawn there (for the report's sub-buckets).
-    events = set(e.split("#")[0] for e in event.split("+"))
     if leg == "arm":
         sub = "arm leg endpoint (fork / join diagonal)"
     elif "." in col:
