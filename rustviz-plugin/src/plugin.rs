@@ -179,6 +179,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // (`RV3_DRAW_MODEL_CENSUS`); nothing draws from it yet.
   let draw_model_census = crate::facts::draw_model::census_enabled();
   let mut draw_models: Vec<crate::facts::draw_model::BodyModel> = Vec::new();
+  // RV3_SINGLE=1: every body's model for the single-source renderer.
+  let single = crate::svg_generator::svg_frontend::timeline_panel::single::enabled();
+  let mut single_bodies: Vec<crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody> = Vec::new();
 
   
   
@@ -276,6 +279,15 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
               let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
               draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function));
             }
+            if let Some(facts) = body_facts(local_def_id).filter(|_| single) {
+              let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
+              single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
+                fn_line: fn_start_line,
+                model: crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function),
+                branches: crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, local_def_id.to_def_id()),
+                annotations: Vec::new(),
+              });
+            }
             // Each body's events in a Vec of their own: the passes after the
             // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
             // one they moved an earlier fn's events about (#1532).
@@ -287,6 +299,11 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             );
             visitor.facts = body_facts(local_def_id);
             visitor.visit_body(hir_body);
+            if single {
+              if let Some(b) = single_bodies.iter_mut().rev().find(|b| b.fn_line == fn_start_line) {
+                b.annotations = visitor.annotations.iter().cloned().collect();
+              }
+            }
             visitor.emit_borrow_ends();
             visitor.mark_temp_moves(0);
             visitor.collect_approx_notes(hir_body);
@@ -341,6 +358,15 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
           let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
           draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function));
         }
+        if let Some(facts) = body_facts(def_id).filter(|_| single) {
+          let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
+          single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
+            fn_line: fn_start_line,
+            model: crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function),
+            branches: crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, def_id.to_def_id()),
+            annotations: Vec::new(),
+          });
+        }
         // Each body's events in a Vec of their own: the passes after the
         // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
         // one they moved an earlier fn's events about (#1532).
@@ -352,6 +378,11 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
         );
         visitor.facts = body_facts(def_id);
         visitor.visit_body(hir_body);
+        if single {
+          if let Some(b) = single_bodies.iter_mut().rev().find(|b| b.fn_line == fn_start_line) {
+            b.annotations = visitor.annotations.iter().cloned().collect();
+          }
+        }
         visitor.emit_borrow_ends();
         visitor.mark_temp_moves(0);
         visitor.collect_approx_notes(hir_body);
@@ -418,6 +449,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let facts = crate::facts::dump(&crate_facts);
 
   // Pass information to svg-generator
+  if single {
+    crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
+  }
   match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout, draw_models) {
     Ok(_) => {}
     Err(e) => {

@@ -10,6 +10,10 @@ use crate::svg_generator::svg_frontend::rv_attrs::{self, Rv};
 use super::row_plan::{self, boundary_y, Boundary, BoundaryKind, DrawCell, Interval, RowPlan};
 use handlebars::Handlebars;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+/// `RV3_SINGLE=1`: the single-source renderer (round B2).
+#[path = "single.rs"]
+pub(crate) mod single;
 use serde::Serialize;
 use std::cmp::{self, max};
 
@@ -698,6 +702,26 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
             timelines: String::new(), ref_line: String::new(), arrows: String::new() })); 
     // Note: key {-1} = non-struct timelines
     
+    if single::enabled() {
+        // The single-source renderer: the model's strokes, dots and
+        // arrows; the walk's column headers.
+        let bottom = single::render(&mut output, visualization_data, &resource_owners_layout, &registry);
+        render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
+        render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
+        let mut output_string = String::new();
+        for (hash, (timelinepanel, member_timelinepanel)) in output {
+            let struct_name = if hash == -1 { String::from("non-struct") } else {
+                visualization_data.get_name_from_hash(&(hash as u64)).unwrap_or_default()
+            };
+            let output_data = OutputStringData {
+                struct_name,
+                struct_instance: registry.render("timeline_panel_template", &timelinepanel).unwrap(),
+                struct_members: registry.render("timeline_panel_template", &member_timelinepanel).unwrap(),
+            };
+            output_string.push_str(&registry.render("struct_template", &output_data).unwrap());
+        }
+        return (output_string, width, bottom as i32);
+    }
     // Place event dots before the branch bars and arrows, which need
     // their positions.
     let plans: BTreeMap<_, _> = visualization_data.timelines.iter()
