@@ -11370,13 +11370,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     // is checked in `outer_borrow_ends_at_exit`.
     TooltipExpect {
         name: "exit_outer_borrow_return",
+        // #1966 round 57: each holder's end now names the loan it ends
+        // (MIR: on the returning path the last use of r / q / m is the
+        // call before the return, and the lender's drop follows it).
         must_contain: &[
             "t's resource is no longer immutably borrowed",
-            "r's immutable borrow ends",
+            "r's immutable borrow ends. The shared borrow of t ends. This borrow no longer restricts access to t.",
             "u's resource is no longer immutably borrowed",
-            "q's immutable borrow ends",
+            "q's immutable borrow ends. The shared borrow of u ends. This borrow no longer restricts access to u.",
             "v's resource is no longer mutably borrowed",
-            "m's mutable borrow ends",
+            "m's mutable borrow ends. The mutable borrow of v ends. This borrow no longer restricts access to v.",
             "v goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &["=v goes out of scope. No resource is dropped."],
@@ -11396,11 +11399,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "exit_outer_borrow_loop",
+        // #1966 round 57: the holder's end names the loan it ends.
         must_contain: &[
             "t's resource is no longer immutably borrowed",
-            "r's immutable borrow ends",
+            "r's immutable borrow ends. The shared borrow of t ends. This borrow no longer restricts access to t.",
             "u's resource is no longer immutably borrowed",
-            "q's immutable borrow ends",
+            "q's immutable borrow ends. The shared borrow of u ends. This borrow no longer restricts access to u.",
         ],
         must_not_contain: &[],
     },
@@ -47400,9 +47404,15 @@ fn return_and_panic_keep_their_control_flow_lesson_1884() {
         &["This segment leads into the if branch"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let (x, y) = dot_xy(&doc, "t@L38:dot:static_die").unwrap();
-    assert!(!branch_leg_centrelines(&svg).iter().any(|(_, id, [x1, _, x2, y2])|
-        id.starts_with("t@") && id.contains(":branch_line:partial_privilege")
-            && (x1 - x2).abs() > 0.01 && common::geometry::near((*x2, *y2), (x, y))));
+    // #1966 round 57: the return arm is one row, so its entry diagonal
+    // from the fork lands on the return's dot. Nothing leaves that dot
+    // towards the join: the arm never reaches it.
+    let fork = dot_xy(&doc, "t@L37:dot:branch").unwrap();
+    let diagonals: Vec<_> = branch_leg_centrelines(&svg).into_iter().filter(|(_, id, [x1, _, x2, _])|
+        id.starts_with("t@") && id.contains(":branch_line:partial_privilege") && (x1 - x2).abs() > 0.01).collect();
+    assert!(!diagonals.iter().any(|(_, _, [x1, y1, ..])| common::geometry::near((*x1, *y1), (x, y))), "{diagonals:?}");
+    assert!(diagonals.iter().filter(|(_, _, [_, _, x2, y2])| common::geometry::near((*x2, *y2), (x, y)))
+        .all(|(_, _, [x1, y1, ..])| common::geometry::near((*x1, *y1), fork)), "{diagonals:?}");
     assert!(tooltip_of_id(&svg, "t@L38:dot:").unwrap().contains("t's immutable borrow ends"));
     let panic = tooltip_of_id(&svg, "t@L40:dot:").unwrap();
     assert!(panic.contains("t's immutable borrow ends") && panic.contains("This branch stops here") &&
@@ -50009,8 +50019,16 @@ fn direct_holder_new_field_borrow_keeps_the_permission_clause() {
 #[test]
 fn direct_holder_none_connector_keeps_its_branch_context() {
     let svg = run_with_local_backend("assign_arm_ref_binding_1327").timeline_panel_string();
-    check_review_tip(&svg, "o@L8:branch_line:full_privilege",
-        &["This segment leads from the None branch to where the branches join.", "o can be used on this path."], &[]);
+    // None can move o here. On Some, the reference copied into r still borrows o.
+    let join = rv_elements(&svg, "o@L8:dot:branch_join");
+    let [(_, _, (x, _), (y, _))] = join.as_slice() else { panic!("{join:?}") };
+    let connectors: Vec<_> = rv_elements(&svg, "o@L8:branch_line:").into_iter()
+        .filter(|(id, _, (left, right), (_, bottom))| !id.contains('/')
+            && *left <= *x && *x < *right && right - x > 4.0 && (bottom - y).abs() < 2.0)
+        .collect();
+    let [(_, tip, ..)] = connectors.as_slice() else { panic!("{connectors:?}") };
+    assert_review_title(tip, &["This segment leads from the None branch to where the branches join.",
+        "o can be used on this path.", "o is the owner of the resource"], &["being shared"]);
 }
 
 #[test]
@@ -50646,16 +50664,16 @@ fn issue_1962_reference_legs_show_their_own_paths() {
 fn issue_1962_shared_only_reference_legs_explain_the_restriction() {
     let holders = run_with_local_backend("reference_loan_holders_1862").timeline_panel_string();
     let mut connectors: Vec<_> = rv_elements(&holders, "first@L40:branch_line:").into_iter()
-        .filter(|(id, ..)| !id.contains('/')).collect();
+        .filter(|(id, _, (left, right), _)| !id.contains('/') && right - left > 4.0).collect();
     connectors.sort_by(|a, b| a.2.0.total_cmp(&b.2.0));
     let [then_arm, else_arm] = connectors.as_slice() else { panic!("missing a join connector: {connectors:?}") };
-    // Rustc accepts a read and rejects a write after assigning left and
-    // again after assigning right, on their respective paths to the join.
-    for connector in [then_arm, else_arm] {
-        assert!(connector.0.starts_with("first@L40:branch_line:partial_privilege")
-            && !connector.0.contains("_gray")
-            && connector.1.contains("can only use it the way a shared reference can")
-            && !connector.1.contains("can read and write"), "{connector:?}");
+    // The two stores create different loans through first. On either
+    // edge a read is allowed, and a write conflicts with the later use.
+    for (connector, arm) in [(then_arm, "if"), (else_arm, "else")] {
+        assert_review_title(&connector.1, &[
+            &format!("This segment leads from the {arm} branch to where the branches join."),
+            "can only use it the way a shared reference can",
+        ], &["can read and write", "underlined code is not part"]);
     }
     assert!(then_arm.2.0 < else_arm.2.0, "{connectors:?}");
 }
@@ -52458,16 +52476,18 @@ fn issue_1966_book_largest_assignment_reaches_its_join() {
 
     // Only the greater-item edge assigns largest. The assigned
     // reference reaches the if's join before the next iteration.
-    let store = rv_elements(&svg, "largest@L5:dot:static_die+copy");
+    let (sx, sy, _) = drawn_clauses(&svg, "largest", "5").into_iter()
+        .find(|(_, _, tip)| tip.contains("assigned a copy of item's reference"))
+        .expect("the greater-item arm copies item into largest");
+    let (sx, sy) = (f64::from(sx), f64::from(sy));
     let join = rv_elements(&svg, "largest@L6:dot:branch_join");
-    let [(_, _, (sx, _), (sy, _))] = store.as_slice() else { panic!("{store:?}") };
     let [(_, _, (jx, _), (jy, _))] = join.as_slice() else { panic!("{join:?}") };
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let drawing = common::geometry::parse(&doc);
     assert!(drawing.branch_segments("largest").any(|(start, end, _)|
-        common::geometry::near(start, (*sx, *sy)) && end.0 == *sx && end.1 > *sy));
+        common::geometry::near(start, (sx, sy)) && end.0 == sx && end.1 > sy));
     assert!(drawing.branch_segments("largest").any(|(start, end, _)|
-        start.0 == *sx && common::geometry::near(end, (*jx, *jy))));
+        start.0 == sx && common::geometry::near(end, (*jx, *jy))));
     assert!(drawing.check_arms(Some("largest")).connectivity.is_empty());
 }
 
@@ -52490,6 +52510,85 @@ fn issue_1966_release_mark_keeps_its_selected_approach() {
         let drawing = common::geometry::parse(&doc);
         assert!(drawing.branch_segments(column).any(|(start, end, _)|
             start.1 < *y && common::geometry::near(end, (*x, *y))), "{fixture}: no approach to {dot}");
+    }
+}
+
+// v1 is initialized before first() and remains owned on every way out
+// of the chain. The later tests may release different loans of it.
+fn check_chain_lender_failure_leg(fixture: &str) {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    assert!(drawing.main_segments("v1", "partial_privilege").any(|(_, fork)|
+        drawing.branch_segments("v1").any(|(start, end, _)|
+            common::geometry::near(start, fork) && end.0 > start.0 && end.1 > start.1)),
+        "{fixture}: the failure leg must start at the lender's fork");
+}
+
+#[test]
+fn issue_1966_failure_leg_keeps_initialized_lender() {
+    check_chain_lender_failure_leg("edition2024/let_chain_use_before_end_1424");
+}
+
+#[test]
+fn issue_1966_failure_leg_keeps_lender_after_two_loan_ends() {
+    check_chain_lender_failure_leg("edition2024/two_ends_one_line_still_borrowed_1440");
+}
+
+#[test]
+fn issue_1966_short_circuit_holder_reaches_both_releases() {
+    let svg = run_with_local_backend("edition2024/rv3_1954_short_circuit").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // keep is bound before flag. Failure can skip f() or follow its
+    // return. Neither edge executes black_box(keep) in the success arm.
+    for dot in ["keep@L5:dot:duplicate+static_die", "keep@L6:dot:static_die"] {
+        let marks = rv_elements(&svg, dot);
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{dot}: {marks:?}") };
+        assert!(drawing.branch_segments("keep").any(|(start, end, _)|
+            start.1 < *y && common::geometry::near(end, (*x, *y))), "{dot}: missing incoming reference");
+    }
+}
+
+#[test]
+fn issue_1966_implicit_else_supplies_reborrowed_parameters() {
+    let svg = run_with_local_backend("array_moved_mut_params_one_end_1337").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // MIR moves a into the array but reborrows b and c. On the false
+    // edge each reborrow and its caller loan end at the same boundary.
+    assert!(drawing.branch_segments("a").next().is_none(), "a moved before the decision");
+    for column in ["b", "c"] {
+        let marks = rv_elements(&svg, &format!("{column}@L18:dot:mutable_reacquire+mutable_die"));
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{column}: {marks:?}") };
+        assert!(drawing.branch_segments(column).any(|(start, end, _)|
+            start.1 < *y && common::geometry::near(end, (*x, *y))), "{column}: missing failure leg");
+    }
+}
+
+#[test]
+fn issue_1966_projected_holder_reaches_its_release() {
+    let svg = run_with_local_backend("edition2024/progen_1967_6607_let_chain_projected_release").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // The reborrow operand is r3's last use on this arm. The next
+    // assignment installs that reference in h.r, which outlives r3.
+    let mark = |id| {
+        let marks = rv_elements(&svg, id);
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{id}: {marks:?}") };
+        (*x, *y)
+    };
+    let receipt = mark("h.r@L13:dot:static_borrow");
+    let release = mark("h.r@L13:dot:static_die");
+    assert!(drawing.main_segments("h.r", "partial_privilege").any(|(start, end)|
+        common::geometry::near(start, receipt) && common::geometry::near(end, release)));
+    let last_use = mark("r3@L13:dot:static_lend+static_die");
+    assert_eq!(last_use.1, receipt.1);
+    assert!(drawing.branch_segments("r3").any(|(_, end, _)| common::geometry::near(end, last_use)));
+    let parent = mark("m@L13:dot:static_reacquire+mutable_die");
+    assert_eq!(parent.1, release.1);
+    for end_mark in [parent, mark("m@L11:dot:static_reacquire+mutable_die")] {
+        assert!(drawing.branch_segments("m").any(|(_, end, _)| common::geometry::near(end, end_mark)));
     }
 }
 
@@ -52799,10 +52898,22 @@ fn issue_1966_whole_move_ends_the_stroke_on_its_arm() {
     // MIR moves the old z, then the successful path stores the new z
     // before testing its length and entering the arm.
     assert_review_title(tip, &["z's resource is moved", "z acquires ownership of a resource"], &[]);
-    let doc = roxmltree::Document::parse(&svg).unwrap();
-    assert!(common::geometry::parse(&doc).branch_segments("z").any(|(start, _, _)| {
-        common::geometry::near(start, (*x, *y))
-    }));
+    let (use_x, use_y, _) = drawn_clauses(&svg, "z", "10").into_iter()
+        .find(|(_, _, tip)| tip.contains("z's resource is immutably borrowed"))
+        .expect("the if body reads the replacement z");
+    assert_eq!(*x, f64::from(use_x));
+    // Padding and the arm's own code can split one proved interval.
+    let mut spans: Vec<_> = rv_elements(&svg, "z@").into_iter()
+        .filter(|(id, tip, (left, right), _)| id.contains(":branch_line:") && !id.contains('/')
+            && tip.contains("z is the owner of the resource")
+            && *left <= *x && *x <= *right && right - left < 4.0)
+        .map(|(_, _, _, ys)| ys).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reached = *y;
+    for (top, bottom) in spans {
+        if top <= reached { reached = reached.max(bottom); }
+    }
+    assert!(reached >= f64::from(use_y), "the replacement z reaches {reached} of {use_y}");
 }
 
 #[test]
@@ -53132,4 +53243,21 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     check_review_tip(&svg, "e@L39-43:branch_line:full_privilege_gray", &[skip], &[]);
     check_review_tip(&svg, "e@L40:branch_line:partial_privilege",
         &["r holds a shared borrow"], &[skip]);
+}
+
+/// #1966 round 57: an arm that leaves the conditional (`continue`,
+/// `break`, a jump with no recorded exit site) ends each column it does
+/// not end itself with a stop bar on its last row. MIR: the `continue`
+/// edge goes back to the loop head without reaching the join.
+#[test]
+fn diverging_arm_strokes_end_in_a_stop_bar_1966() {
+    for (name, id) in [
+        ("exit_break_continue_drops", "b@L17:stop_bar"),
+        ("one_line_diverging_arm_1295", "s@L20:stop_bar"),
+        ("let_temp_dropped_at_break", "xs@L12:stop_bar"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("{name}: no {id}"));
+        assert!(tip.contains("never reaches the end of the conditional"), "{name}: {tip}");
+    }
 }

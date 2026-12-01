@@ -66,10 +66,24 @@ pub(crate) struct Interval<'a> {
     pub cell: CellId,
     pub input: DrawCell<'a>,
     reference_ended: bool,
+    /// The loop's iterator holds this loan of the column's referent on
+    /// this stretch of an arm, while the column itself is no longer used:
+    /// the loan's kind.
+    pub carrier: Option<&'static str>,
 }
 
 impl Interval<'_> {
     pub(crate) fn state(&self, cell: &DrawCell<'_>) -> State {
+        if let Some(kind) = self.carrier {
+            return iterator_carrier_state(kind);
+        }
+        // Moved on every path that runs, but a checked-only path keeps a
+        // value: borrow checking still tracks the place as possibly
+        // initialized (E0382 on a use, a drop flag at its scope end).
+        // Draw the restriction until that boundary, as for a maybe move.
+        if self.from.kind == BoundaryKind::Join && cell.fact().is_ok_and(|fact| fact.init == Init::Moved && fact.borrowck_maybe) {
+            return State::FullPrivilege { s: LineState::Uninit };
+        }
         if self.reference_ended {
             State::FullPrivilege { s: LineState::ReferenceEnded }
         } else {
@@ -159,6 +173,18 @@ pub(crate) struct RowPlan<'a> {
     pub arm_end: Option<Boundary>,
     pub test_moves: BTreeSet<usize>,
     pub exhaustion: BTreeMap<usize, ExhaustionConnector>,
+}
+
+pub(crate) const ITERATOR_CARRIES_BORROW: &str = "The iterator carries the borrow until it runs out of items.";
+
+/// The stroke of a loan an iterator holds on a column it borrowed from.
+pub(crate) fn iterator_carrier_state(kind: &str) -> State {
+    if matches!(kind, "mut" | "unique") {
+        State::RevokedPrivilege { to: ResourceTy::Anonymous, borrow_to: ResourceTy::Anonymous,
+            prev_state: Box::new(State::FullPrivilege { s: LineState::Full }) }
+    } else {
+        State::PartialPrivilege { s: LineState::Full }
+    }
 }
 
 pub(crate) struct ExhaustionConnector {
@@ -258,7 +284,15 @@ struct Endpoint<'a> {
     output: Option<DrawCell<'a>>,
     source: Option<usize>,
     between_rows: bool,
+    row_summary: bool,
     disconnects: bool,
+    /// Only marks that state a merged "may have no value" (a loop's
+    /// possible exit, a scope end) are drawn on this row boundary, and
+    /// none of them moves or ends the column.
+    at_mark: bool,
+    /// A mark here other than a receipt: its effect can move or end the
+    /// value, so no merge approach starts from it.
+    ending: bool,
 }
 
 impl<'a> Endpoint<'a> {
@@ -269,7 +303,10 @@ impl<'a> Endpoint<'a> {
             output,
             source: None,
             between_rows: false,
+            row_summary: false,
             disconnects: false,
+            at_mark: false,
+            ending: false,
         }
     }
 
@@ -435,11 +472,15 @@ fn plan_leg<'a>(
     let mut fork_ranges = Vec::new();
     let mut scope_marks = Vec::new();
     let mut mark_counts = BTreeMap::<_, usize>::new();
+    // Per mark row: whether every mark there only states a merged state.
+    let mut merge_marks = BTreeMap::<i64, bool>::new();
     for (index, (_, event)) in history.iter().enumerate() {
         let Event::Branch { branch_history, join, id: branch_id, on_exhaustion, .. } = event else {
             let anchor = event_anchor(history, index, Continuation);
             marks.insert(anchor.row, anchor);
             *mark_counts.entry(boundary_y(anchor)).or_default() += 1;
+            let merge = matches!(event, Event::LoopMaybeInit { .. } | Event::OwnerGoOutOfScope { .. } | Event::RefGoOutOfScope { .. });
+            *merge_marks.entry(boundary_y(anchor)).or_insert(true) &= merge;
             if ends_column(event) {
                 ending_marks.insert(boundary_y(anchor));
             }
@@ -477,7 +518,12 @@ fn plan_leg<'a>(
                     }
                 }
             }
-            if let Some(&(point, receipt)) = layout.mark_points.get(&id) {
+            // A borrow into an aggregate field has two MIR points: the
+            // operand reborrow and the store that installs it in the field.
+            let receipt = layout.direct_receipts.get(&id).filter(|_| rap.is_member() && rap.is_ref()
+                && matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. }))
+                .map(|&point| (point, true));
+            if let Some((point, receipt)) = receipt.or_else(|| layout.mark_points.get(&id).copied()) {
                 if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
                     return_points.insert(point);
                 }
@@ -645,27 +691,30 @@ fn plan_leg<'a>(
             let mark = *transition_marks.get(&first.point)?;
             let y = boundary_y(mark);
             if !(reference_end_marks.contains(&y) || return_points.contains(&first.point))
-                || !in_leg(mark) || y <= start || marks.values().any(|other| boundary_y(*other) < y)
+                || !in_leg(mark) || y <= start
                 || receipt_points.iter().any(|point| transition_marks.get(point).is_some_and(|b| boundary_y(*b) == y))
             {
                 return None;
             }
             let before = DrawCell(first.input?);
             let after = DrawCell(first.output?);
+            if transitions.values().flatten().any(|effect| effect.on_leg && effect.changed
+                && effect.boundary != first.boundary && transition_marks.get(&effect.point)
+                    .is_some_and(|anchor| boundary_y(*anchor) <= y)) { return None; }
             if !entry.output?.same_access(&after) || !before.init().has_value()
-                || reference_end_marks.contains(&y) && before.reference_live() != Some(true)
+                || reference_end_marks.contains(&y) && !return_points.contains(&first.point) && before.reference_live() != Some(true)
                 || !selected.all(|other| transition_marks.get(&other.point).is_some_and(|anchor| boundary_y(*anchor) == y)
                     && other.input.map(DrawCell).is_some_and(|cell| cell.same_access(&before))
                     && other.output.map(DrawCell).is_some_and(|cell| cell.same_access(&after))) {
                 return None;
             }
-            if rv_attrs::line_of(mark.row, &vd.row_lines) == Some(first.row) { return None; }
+
             // On a lender that stays usable, the selected edge already
             // carries the returned access. Only a stopped holder needs
             // its incoming, live reference drawn up to the end mark.
             let approach = if return_points.contains(&first.point) && after.init().has_value()
                 && after.reference_live() != Some(false) { after } else { before };
-            Some((mark, approach, after))
+            Some((mark, first.row, approach, after))
         })();
         for endpoint in scope_marks {
             // A drop or storage end can have its own display row, even
@@ -799,28 +848,73 @@ fn plan_leg<'a>(
             let changed = transitions.get(&source).is_some_and(|effects| effects.iter().any(|effect| effect.changed));
             let mut endpoint = Endpoint::row(boundary, input, output, changed);
             endpoint.source = Some(source);
+            endpoint.row_summary = true;
             endpoint.between_rows = !changed && !marks.contains_key(&row);
+            endpoint.at_mark = merge_marks.get(&boundary_y(endpoint.boundary)).copied().unwrap_or(false);
             if endpoint.boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
                 result.declarations.push(endpoint.boundary);
             }
             endpoints.push(endpoint);
         }
-        if let Some((mark, before, after)) = entry_release {
+        // A later operand of a short-circuit condition need not run.
+        // Only extend a missing approach for a place already present at
+        // the pictured fork, before the alternative edges are selected.
+        let fork_value = leg.last().and_then(|&arm| table.row_plan_fork(function, place, arm)).map(DrawCell)
+            .filter(|cell| cell.init() == Init::Own && cell.reference_live() != Some(false));
+        // An arm entrance can be pictured above the decision's display
+        // row. Its row exit then repeats the successor observation without
+        // a row input. A bound return on this leg confirms that the
+        // lender was installed before the test and survives the release.
+        if let Some(entry) = endpoints.first().filter(|e| e.boundary.kind == ArmEntry)
+            .and_then(|e| e.output).filter(|cell| cell.init().has_value()
+                && fork_value.is_some_and(|fork| fork.same_place(cell))) {
+            if let Some(first) = endpoints[structural_count..].iter_mut().min_by_key(|e| boundary_y(e.boundary)) {
+                if first.input.is_none() && first.output.is_some_and(|cell| cell.same_access(&entry))
+                    && !marks.values().any(|mark| boundary_y(*mark) < boundary_y(first.boundary))
+                    && return_points.iter().any(|point| {
+                        let SegmentPoint::Edge { from, .. } = *point else { return false };
+                        let Some(before) = at(SegmentPoint::Before(from)) else { return false };
+                        let Some(after) = at(*point) else { return false };
+                        transition_marks.get(point).is_some_and(|mark| boundary_y(*mark) >= boundary_y(first.boundary))
+                            && before.init().has_value() && before.same_place(&entry) && after.same_access(&entry)
+                            && before.loans().len() > after.loans().len()
+                            && after.loans().iter().all(|loan| before.loans().iter().any(|prior| prior.loan == loan.loan))
+                    }) {
+                    first.input = Some(entry);
+                    first.boundary.kind = Continuation;
+                }
+            }
+        }
+        if let Some((mark, edge_row, before, after)) = entry_release {
             let y = boundary_y(mark);
             let previous = endpoints.iter().filter(|e| boundary_y(e.boundary) < y)
                 .max_by_key(|e| boundary_y(e.boundary));
             let marked = endpoints[structural_count..].iter().find(|e| boundary_y(e.boundary) == y);
-            let connected = previous.and_then(|e| e.output).zip(marked.and_then(|e| e.input))
+            // The first row on a compressed decision may have only an exit
+            // snapshot. It repeats the selected edge; its missing input is
+            // not a new receipt of this place.
+            let first_row = endpoints[structural_count..].iter().min_by_key(|e| boundary_y(e.boundary));
+            let missing_approach = first_row.is_some_and(|e| e.input.is_none() &&
+                boundary_y(e.boundary) <= y && e.output.is_some_and(|out| out.same_access(&after)));
+            let connected = !missing_approach && previous.and_then(|e| e.output).zip(marked.and_then(|e| e.input))
                 .is_some_and(|(left, right)| left.same_access(&right) && right.same_access(&before));
-            if !connected && !endpoints[..structural_count].iter().any(|e| {
+            let already_sampled = rv_attrs::line_of(mark.row, &vd.row_lines) == Some(edge_row)
+                || marks.values().any(|other| boundary_y(*other) < y);
+            let stops_reference = before.reference_live() == Some(true) && after.reference_live() == Some(false);
+            let extends_fork = fork_value.is_some_and(|fork| fork.same_place(&before)) && (missing_approach || stops_reference);
+            if !connected && (!already_sampled || extends_fork)
+                && !endpoints[..structural_count].iter().any(|e| {
                 let pos = boundary_y(e.boundary);
-                start < pos && pos <= y
+                start < pos && (pos < y || pos == y && e.boundary.kind != ArmExit)
             }) {
-                // There is no earlier mark between this arm entry and
-                // the release. Row snapshots of the successor already
-                // describe its post-release state. The exact edge gives
-                // the input up to the mark and the output after it.
+                // The successor's snapshots already describe the completed
+                // release. Use the selected edge up to its drawn mark,
+                // including an arm exit that shares the release's row.
                 endpoints[0].output = Some(before);
+                if let Some(exit) = endpoints[..structural_count].iter_mut().find(|e|
+                    e.boundary.kind == ArmExit && boundary_y(e.boundary) == y) {
+                    exit.input = Some(before);
+                }
                 let rows = endpoints.split_off(structural_count);
                 endpoints.extend(rows.into_iter().filter(|e| boundary_y(e.boundary) > y));
                 let storage_ends = history.iter().enumerate().any(|(i, (_, event))|
@@ -887,7 +981,12 @@ fn plan_leg<'a>(
     let cleanup_edges: BTreeMap<_, _> = function.filter(|_| !cleanup_inputs.is_empty()).into_iter()
         .flat_map(|function| table.row_plan_continuations(function, place, leg, true))
         .map(|(from, to, cell)| ((from, to), DrawCell(cell))).collect();
-    result.sweep(endpoints, leg, sole_reference_slot, &fork_ranges, &edges, |rows, start, end, out, input| {
+    for endpoint in &mut endpoints {
+        endpoint.ending = mark_counts.contains_key(&boundary_y(endpoint.boundary))
+            && endpoint.boundary.kind != BoundaryKind::Receipt;
+    }
+    let mark_ys: BTreeSet<i64> = mark_counts.keys().copied().collect();
+    result.sweep(endpoints, leg, sole_reference_slot, &fork_ranges, &edges, &mark_ys, |rows, start, end, out, input| {
         let edge = cleanup_edges.get(&rows)?;
         let cleanup = cleanup_inputs.get(&end)?;
         (input.same_access(cleanup) && cleanup.same_access(edge) && out.same_place(edge)
@@ -919,7 +1018,7 @@ impl<'a> RowPlan<'a> {
 
     fn sweep(&mut self, mut endpoints: Vec<Endpoint<'a>>, leg: &Leg,
         sole_reference_slot: impl Fn(&DrawCell<'_>) -> bool, forks: &[(i64, i64)],
-        edges: &BTreeMap<(usize, usize), DrawCell<'a>>,
+        edges: &BTreeMap<(usize, usize), DrawCell<'a>>, mark_ys: &BTreeSet<i64>,
         cleanup_approach: impl Fn((usize, usize), i64, i64, DrawCell<'a>, DrawCell<'a>) -> Option<DrawCell<'a>>,
     ) {
         // A selected forward edge can skip a display row that has a
@@ -934,6 +1033,19 @@ impl<'a> RowPlan<'a> {
         }
         for (&(from, to), &cell) in edges {
             let Some((&(_, first), &(last, _))) = by_source.get(&from).zip(by_source.get(&to)) else { continue; };
+            // One source row can exit a condition with different values.
+            // On a selected arm, the edge into the next observation is
+            // more precise than the summary of every exit from that row.
+            // An exact effect (including a stacked mark) owns its output.
+            if !leg.is_empty() && first + 1 == last && endpoints[first].row_summary
+                && matches!(endpoints[first].boundary.kind, BoundaryKind::Transition | BoundaryKind::Continuation)
+                && cell.init() == Init::Own
+                && endpoints[first].output.is_some_and(|out|
+                    out.init() == Init::Maybe && out.same_place(&cell))
+                && endpoints[last].input.is_some_and(|input| input.same_access(&cell))
+            {
+                endpoints[first].output = Some(cell);
+            }
             if first + 1 >= last
                 || !endpoints[first].output.is_some_and(|out| out.same_access(&cell))
                 || !endpoints[last].input.is_some_and(|input| input.same_access(&cell))
@@ -1006,6 +1118,30 @@ impl<'a> RowPlan<'a> {
                         self.cells.push(*out);
                         self.intervals.push(Interval {
                             from: left.boundary, to: right.boundary, cell, input: *input, reference_ended,
+                            carrier: None,
+                        });
+                    }
+                }
+                // Several paths merge at a marked row (a loop's closing
+                // row, where it can exit). The path drawn into the mark
+                // keeps its own value; the weaker merged state starts at
+                // the mark that explains it.
+                (Some(out), Some(input)) if right.at_mark && !left.ending && out.same_place(input)
+                    && mark_ys.range(start + 1..end).next().is_none()
+                    && matches!(out.init(), Init::Own | Init::Partly) && input.init() == Init::Maybe =>
+                {
+                    if let Some(previous) = self.intervals.last_mut().filter(|previous|
+                        boundary_y(previous.to) == start && !previous.reference_ended
+                            && previous.carrier.is_none() && self.cells[previous.cell.0].same_interval(out))
+                    {
+                        previous.to = right.boundary;
+                        previous.input = *out;
+                    } else {
+                        let cell = CellId(self.cells.len());
+                        self.cells.push(*out);
+                        self.intervals.push(Interval {
+                            from: left.boundary, to: right.boundary, cell, input: *out, reference_ended: false,
+                            carrier: None,
                         });
                     }
                 }
@@ -1053,6 +1189,7 @@ impl<'a> RowPlan<'a> {
         };
         let entry = Boundary { kind: entry_kind, ..fork };
         let exit = Boundary { kind: exit_kind, ..join };
+        let carrier = self.exhaustion.get(id).map(|connector| connector.kind);
         for (index, arm) in branch_history.iter().enumerate() {
             if arm.imaginary.is_some() { continue; }
             let Some(source) = arm.source else {
@@ -1090,7 +1227,42 @@ impl<'a> RowPlan<'a> {
                 });
                 endpoints.push(Endpoint::new(exit, input, None));
             }
-            let planned = plan_leg(vd, column, &arm.e_data, &path, endpoints, arm_end, in_loop);
+            let mut planned = plan_leg(vd, column, &arm.e_data, &path, endpoints, arm_end, in_loop);
+            if let Some(kind) = carrier {
+                // The column's own reference is no longer used, but the
+                // iterator still holds the loan on this arm until the
+                // arm's release, its exit or the join.
+                for interval in &mut planned.intervals {
+                    let cell = planned.cells[interval.cell.0];
+                    if cell.init().has_value() && cell.reference_live() == Some(false) {
+                        interval.carrier = Some(kind);
+                    }
+                }
+            }
+            if arm.diverges && planned.arm_end.is_none() {
+                // The arm leaves the conditional (continue, break or a
+                // jump the fact layer records no exit site for). Its last
+                // stroke ends on the arm, so it stops there, unless a
+                // mark of the column's own end (a move, drop or release)
+                // already closes it.
+                if let Some(last) = planned.intervals.iter().map(|interval| interval.to)
+                    .max_by_key(|&to| boundary_y(to))
+                {
+                    let y = boundary_y(last);
+                    let closed = arm.e_data.iter().enumerate().any(|(k, (_, event))| ends_column(event)
+                        && boundary_y(event_anchor(&arm.e_data, k, BoundaryKind::Continuation)) == y);
+                    // A nested conditional at or below that point carries
+                    // the column on its own arms, which stop for themselves.
+                    let nested = arm.e_data.iter().enumerate().any(|(k, (_, event))| {
+                        let Event::Branch { .. } = event else { return false };
+                        let (row, rise) = fork_anchor(&arm.e_data, k);
+                        boundary_y(Boundary::at(BoundaryKind::Fork, row, -rise)) >= y
+                    });
+                    if !closed && !nested && y > boundary_y(entry) {
+                        planned.arm_end = Some(Boundary { kind: BoundaryKind::Return, ..last });
+                    }
+                }
+            }
             self.arms.insert((*id, index), planned);
         }
     }
