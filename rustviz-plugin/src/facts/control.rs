@@ -964,3 +964,107 @@ fn loop_exit(
     }
     None
 }
+
+/// Joins from completion edges, for conditionals the span patterns above
+/// don't recognize (a returning sibling folded by SimplifyCfg, a tail `if`
+/// flowing into the return place, an implicit else). A path through an arm
+/// first runs code of the arm (a location within its span); its completion
+/// edge is where it then reaches the first location outside every arm. A
+/// path that meets an early exit (return, break, continue, `?`), unwinds or
+/// loops back above the test never completes: that arm diverges. An
+/// implicit else completes on its own test edge. The join is the location
+/// every non-diverging arm's completion reaches; the blocks the arms ran
+/// (and the tests) are the only predecessors whose states it merges.
+pub(super) fn completion_joins<'hir>(
+    tcx: TyCtxt<'_>, body: &Body<'_>, rows: &super::rows::RowModel, exprs: &[&'hir rustc_hir::Expr<'hir>],
+    checked: &BTreeSet<BasicBlock>, switches: &[SwitchExit], found: &[(HirId, Location)],
+) -> Vec<(HirId, Location, BTreeSet<BasicBlock>)> {
+    let dominators = body.basic_blocks.dominators();
+    let span_at = |at: Location| body.source_info(at).span.source_callsite();
+    let exits = |at: Location| rows.early_exit.contains_key(&at) || rows.exit_only.contains(&at);
+    let mut joins = Vec::new();
+    for expr in exprs {
+        if found.iter().any(|(id, _)| *id == expr.hir_id) { continue; }
+        let (arm_spans, implicit_else): (Vec<rustc_span::Span>, bool) = match expr.kind {
+            ExprKind::If(_, then, els) =>
+                (std::iter::once(then.span).chain(els.map(|e| e.span)).collect(), els.is_none()),
+            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => (arms.iter().map(|arm| arm.span).collect(), false),
+            _ => continue,
+        };
+        // An arm whose value has type `!` (return, break, continue, a
+        // diverging call) never completes the conditional.
+        let typeck = tcx.typeck(expr.hir_id.owner.def_id);
+        let arm_bodies: Vec<&rustc_hir::Expr<'_>> = match expr.kind {
+            ExprKind::If(_, then, els) => std::iter::once(then).chain(els).collect(),
+            ExprKind::Match(_, arms, _) => arms.iter().map(|arm| arm.body).collect(),
+            _ => Vec::new(),
+        };
+        let diverges = |arm: Option<usize>| arm.and_then(|i| arm_bodies.get(i))
+            .is_some_and(|body| typeck.expr_ty_opt(body).is_some_and(|ty| ty.is_never()));
+        let in_arm = |at: Location| arm_spans.iter().any(|span| span.contains(span_at(at)));
+        let mut entries = BTreeMap::<Option<usize>, BTreeSet<BasicBlock>>::new();
+        let mut tests = BTreeSet::new();
+        for exit in switches.iter().filter(|exit| exit.branch == Some(expr.hir_id)) {
+            entries.entry(exit.arm).or_default().insert(exit.edge.successor);
+            tests.insert(exit.edge.switch.block);
+        }
+        if entries.is_empty() { continue; }
+        let above_test = |bb: BasicBlock| tests.iter().any(|&test| dominators.dominates(bb, test));
+        let mut completions: Vec<BTreeSet<Location>> = Vec::new();
+        let mut ran = BTreeSet::new();
+        for (&arm, starts) in &entries {
+            if diverges(arm) { continue; }
+            let mut completed = BTreeSet::new();
+            let mut work: Vec<(BasicBlock, bool)> = starts.iter().map(|&bb| (bb, false)).collect();
+            let mut seen = BTreeSet::new();
+            // An implicit else runs no arm code: its test edge completes it.
+            if implicit_else && starts.iter().all(|&bb| !in_arm(bb.start_location())) {
+                let mut reached = starts.iter().map(|bb| bb.start_location()).filter(|&at| !exits(at)).peekable();
+                if reached.peek().is_some() {
+                    completions.push(reached.collect());
+                    continue;
+                }
+            }
+            while let Some((bb, entered)) = work.pop() {
+                if !seen.insert((bb, entered)) || !checked.contains(&bb) || body.basic_blocks[bb].is_cleanup
+                    || above_test(bb) { continue; }
+                let data = &body.basic_blocks[bb];
+                let mut entered = entered;
+                let mut ended = false;
+                for statement_index in 0..=data.statements.len() {
+                    let at = Location { block: bb, statement_index };
+                    if exits(at) { ended = true; break; }
+                    if in_arm(at) {
+                        entered = true;
+                    } else if entered {
+                        // A completion jump carries no effect: the edge
+                        // completes at its target.
+                        let mut at = at;
+                        let mut hops = BTreeSet::new();
+                        while let Some(TerminatorKind::Goto { target }) = (at == body.terminator_loc(at.block))
+                            .then(|| body[at.block].terminator().kind.clone())
+                        {
+                            if !hops.insert(target) || exits(target.start_location()) { break; }
+                            ran.insert(at.block);
+                            at = target.start_location();
+                        }
+                        completed.insert(at);
+                        ended = true;
+                        break;
+                    }
+                }
+                ran.insert(bb);
+                if !ended {
+                    work.extend(super::rows::real_successor_blocks(body, bb).into_iter().map(|next| (next, entered)));
+                }
+            }
+            completions.push(completed);
+        }
+        let live: Vec<_> = completions.iter().filter(|set| !set.is_empty()).collect();
+        let Some((first, rest)) = live.split_first() else { continue };
+        let mut common = first.iter().copied().filter(|at| rest.iter().all(|set| set.contains(at)));
+        let Some(join) = common.next().filter(|_| common.next().is_none()) else { continue };
+        joins.push((expr.hir_id, join, ran));
+    }
+    joins
+}
