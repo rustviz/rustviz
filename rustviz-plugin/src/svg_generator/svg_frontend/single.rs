@@ -222,6 +222,50 @@ fn has_value(p: &Permission) -> bool {
     matches!(p.init, "own" | "maybe" | "partly") && p.reference_live != Some(false)
 }
 
+/// Appends an arm's stroke so that every drawn `<line>` carries its own
+/// attributes: a solid stroke is one `line` part; a hollow stroke's two
+/// sides are `side1` / `side2` parts and a lent stroke's line a `line`
+/// part, inside the group that keeps the hover (the checks and the
+/// oracle read strokes by their parts). Flagged renderer only.
+#[allow(clippy::too_many_arguments)]
+fn append_arm_line(
+    state: &State, line: &mut VerticalLineData, rap: &ResourceAccessPoint, data: &TimelineColumnData,
+    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars,
+    leg: &str, rv: &dyn Fn(Option<&'static str>) -> String,
+) {
+    let one_line = match rap {
+        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => matches!(determine_owner_line_styles(rap, state), OwnerLine::Solid),
+        _ => matches!((state, rap.is_mut()), (State::FullPrivilege { .. } | State::ResourceMoved { .. }, true)),
+    };
+    if one_line {
+        line.rv = format!(" data-rv-leg=\"{leg}\"{}", rv(Some("line")));
+        append_line(state, line, rap, data, output, registry);
+        return;
+    }
+    let group_rv = format!(" data-rv-leg=\"{leg}\"{}", rv(None));
+    line.rv = group_rv.clone();
+    let before: BTreeMap<i64, (usize, usize)> = output.iter().map(|(k, (a, b))| (*k, (a.timelines.len(), b.timelines.len()))).collect();
+    append_line(state, line, rap, data, output, registry);
+    let patch = |s: &mut String, from: usize| {
+        let chunk = s[from..].to_owned();
+        if !chunk.trim_start().starts_with("<g") || !chunk.contains(&group_rv) { return; }
+        // (The group keeps its own part-less id, as the default's hover
+        // polygon does: the checks skip it.)
+        let mut chunk = chunk;
+        let parts: &[&'static str] = if chunk.contains("class=\"lent\"") { &["line"] } else { &["side1", "side2"] };
+        for part in parts {
+            chunk = chunk.replacen("<line data-hash", &format!("<line data-rv-leg=\"{leg}\"{} data-hash", rv(Some(part))), 1);
+        }
+        s.truncate(from);
+        s.push_str(&chunk);
+    };
+    for (k, (a, b)) in output.iter_mut() {
+        let (la, lb) = before.get(k).copied().unwrap_or((0, 0));
+        if a.timelines.len() > la { patch(&mut a.timelines, la); }
+        if b.timelines.len() > lb { patch(&mut b.timelines, lb); }
+    }
+}
+
 /// The state that holds on both of two paths: a value on one path only
 /// is a `maybe`, a part moved on either is a partial move, a loan on
 /// either restricts the place.
@@ -373,7 +417,14 @@ impl Ctx<'_> {
         // an exit path its value arrives where the `break` lands.)
         let moved_in = !self.arrows_at(b.row).any(|a| mine(&a)) && (!before.is_some_and(has_value) && (gains_value || leaves_undivided)
             // or a value moved into it on this row (`(x, n) = match … { … }`).
-            || self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name)));
+            || self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name))
+            // or the move leaves it holding its value on this path (no
+            // state without a value observed at the row: an arm's value
+            // headed into it, `(x, n) = match k { 0 => (s, 1), … }`).
+            || self.place.legs.get(&b.leg).is_some_and(|ivs| {
+                let at: Vec<_> = ivs.iter().filter(|iv| iv.from == b.row).collect();
+                !at.is_empty() && at.iter().all(|iv| has_value(&iv.state))
+            }));
         // A drop on a row where the place gets its next value is the old
         // value's (an assignment, `t = (t.1, t.0)`), not its scope's end;
         // and a value moved out on the same row first has nothing left
@@ -958,13 +1009,11 @@ fn render_with(
                     // default draws it (the checks read arms by it).
                     // (Only where the stroke is one `<line>` carrying the
                     // attributes; a hollow or lent stroke's are on its group.)
-                    let one_line = match rap {
-                        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) =>
-                            matches!(determine_owner_line_styles(rap, &shown_state), OwnerLine::Solid),
-                        _ => matches!((&shown_state, rap.is_mut()), (State::FullPrivilege { .. } | State::ResourceMoved { .. }, true)),
+                    let rv_of = |part: Option<&'static str>| {
+                        let rv = Rv::new(kind).state(&shown_state).var(rap.name()).rows(r1, r2);
+                        match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
                     };
-                    let rv = if leg.is_empty() || !one_line { Rv::new(kind) } else { Rv::new(kind).part("line") }
-                        .state(&shown_state).var(rap.name()).rows(r1, r2).attrs();
+                    let rv = rv_of(None);
                     let label = leg_arms(&leg).pop().and_then(|(branch, index)| body.arm_labels.get(&branch)?.get(index).cloned());
                     // An arm's slants into and out of its column take a third
                     // of a row at the fork and at the join; the column runs
@@ -989,7 +1038,11 @@ fn render_with(
                             title, opacity: 1.0, dasharray: "none".to_owned(),
                             rv: format!(" data-rv-leg=\"{leg}\"{rv}"),
                         };
-                        append_line(&shown_state, &mut line, rap, data, output, registry);
+                        if leg.is_empty() {
+                            append_line(&shown_state, &mut line, rap, data, output, registry);
+                        } else {
+                            append_arm_line(&shown_state, &mut line, rap, data, output, registry, &leg, &rv_of);
+                        }
                     }
                     drawn_spans.entry(leg.clone()).or_default().push((p, q));
                     if leg.is_empty() && rap.is_ref() {
@@ -1051,18 +1104,15 @@ fn render_with(
                     if low > top { segments.push((x, top, x, low)); }
                     if q == join { segments.push((x, low, parent_x, y2)); }
                     for (sx, sy, ex, ey) in segments {
-                        let one_line = match rap {
-                            ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) =>
-                                matches!(determine_owner_line_styles(rap, &gray), OwnerLine::Solid),
-                            _ => matches!((&gray, rap.is_mut()), (State::FullPrivilege { .. }, true)),
+                        let rv_of = |part: Option<&'static str>| {
+                            let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&gray).var(rap.name()).rows(r1, r2);
+                            match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
                         };
-                        let rv = if one_line { Rv::new(rv_attrs::BRANCH_LINE).part("line") } else { Rv::new(rv_attrs::BRANCH_LINE) }
-                            .state(&gray).var(rap.name()).rows(r1, r2).attrs();
                         let mut line = VerticalLineData {
                             line_class: String::new(), hash, x1: sx, x2: ex, y1: sy, y2: ey, title: title.clone(), opacity: 1.0,
-                            dasharray: "4 4".to_owned(), rv: format!(" data-rv-leg=\"{leg}\"{rv}"),
+                            dasharray: "4 4".to_owned(), rv: String::new(),
                         };
-                        append_line(&gray, &mut line, rap, data, output, registry);
+                        append_arm_line(&gray, &mut line, rap, data, output, registry, &leg, &rv_of);
                     }
                     bottom = bottom.max(y2);
                 }
