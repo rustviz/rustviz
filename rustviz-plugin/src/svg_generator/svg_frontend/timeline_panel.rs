@@ -10273,6 +10273,28 @@ fn render_branches(
                 };
                 segs = planned_arm(rap, visualization_data, ev, branch, (*id, i), arm_plan,
                     geometry, &ty.string_of_branch(i), &leg, diagnostics);
+                // Different loans can reach the same join, even when both
+                // arms paint the same permission. Name the selected route
+                // on its return diagonal and retain the cell's explanation.
+                if let Some(last) = segs.last_mut().filter(|seg|
+                    seg.p2 == (parent_x, merge_y) && seg.p1.0 != parent_x) {
+                    let exit = |arm| row_plan::arm_cell(visualization_data, rap, arm, true)
+                        .and_then(|sample| sample.fact().ok());
+                    if let Some(cell) = exit(branch).filter(|cell|
+                        branch_history.iter().filter_map(exit).any(|other|
+                            other.local == cell.local && other.lent != cell.lent)) {
+                        let route = hover_messages::state_arm_join(&ty.string_of_branch(i));
+                        if !last.title.starts_with(&route) {
+                            last.title = format!("{route} {}", last.title);
+                        }
+                        if cell.is_unrestricted_owner() && arm_plan.intervals.last().is_some_and(|interval|
+                            arm_plan.cell(interval.cell).fact().is_ok_and(|approach| approach.is_unrestricted_owner()))
+                        {
+                            if !last.title.ends_with('.') { last.title.push('.'); }
+                            last.title.push_str(&format!(" {} can be used on this path.", styled_name_html(rap.name())));
+                        }
+                    }
+                }
                 if let Some(end) = arm_plan.arm_end.filter(|end| end.kind == BoundaryKind::Return) {
                     let y = boundary_y(end) as f64;
                     if segs.last().is_some_and(|seg| seg.p2 == (branch_x, y)) {

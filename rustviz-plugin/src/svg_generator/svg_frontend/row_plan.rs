@@ -258,6 +258,7 @@ struct Endpoint<'a> {
     output: Option<DrawCell<'a>>,
     source: Option<usize>,
     between_rows: bool,
+    row_summary: bool,
     disconnects: bool,
 }
 
@@ -269,6 +270,7 @@ impl<'a> Endpoint<'a> {
             output,
             source: None,
             between_rows: false,
+            row_summary: false,
             disconnects: false,
         }
     }
@@ -807,6 +809,7 @@ fn plan_leg<'a>(
             let changed = transitions.get(&source).is_some_and(|effects| effects.iter().any(|effect| effect.changed));
             let mut endpoint = Endpoint::row(boundary, input, output, changed);
             endpoint.source = Some(source);
+            endpoint.row_summary = true;
             endpoint.between_rows = !changed && !marks.contains_key(&row);
             if endpoint.boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
                 result.declarations.push(endpoint.boundary);
@@ -985,6 +988,19 @@ impl<'a> RowPlan<'a> {
         }
         for (&(from, to), &cell) in edges {
             let Some((&(_, first), &(last, _))) = by_source.get(&from).zip(by_source.get(&to)) else { continue; };
+            // One source row can exit a condition with different values.
+            // On a selected arm, the edge into the next observation is
+            // more precise than the summary of every exit from that row.
+            // An exact effect (including a stacked mark) owns its output.
+            if !leg.is_empty() && first + 1 == last && endpoints[first].row_summary
+                && matches!(endpoints[first].boundary.kind, BoundaryKind::Transition | BoundaryKind::Continuation)
+                && cell.init() == Init::Own
+                && endpoints[first].output.is_some_and(|out|
+                    out.init() == Init::Maybe && out.same_place(&cell))
+                && endpoints[last].input.is_some_and(|input| input.same_access(&cell))
+            {
+                endpoints[first].output = Some(cell);
+            }
             if first + 1 >= last
                 || !endpoints[first].output.is_some_and(|out| out.same_access(&cell))
                 || !endpoints[last].input.is_some_and(|input| input.same_access(&cell))
