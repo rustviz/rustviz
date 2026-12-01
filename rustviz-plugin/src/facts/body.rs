@@ -4409,7 +4409,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // reference, then got another value (`o = &b`, `o = id(&q)`), on
             // every path here: that variable's single lifetime still covers
             // the loan, so rustc keeps it until the variable's last use.
-            if repoint && places.is_empty() {
+            // Not a caller's loan (a parameter's borrow never ends in the
+            // body), nor one a reborrow made through it still carries here
+            // (`q.push({ q = &mut b; .. })`: push's reservation holds it).
+            let child_live = children.iter().any(|&c| out_for(BorrowIndex::from_usize(c))
+                .is_some_and(|o| o.loans_in_scope_at(at_point).contains(&BorrowIndex::from_usize(c))));
+            if repoint && places.is_empty() && li.source == "borrow" && !child_live {
                 let dominators = body.basic_blocks.dominators();
                 let assigned_at = |local: Local| body.basic_blocks.iter_enumerated().flat_map(|(bb, data)| {
                     let statements = data.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
