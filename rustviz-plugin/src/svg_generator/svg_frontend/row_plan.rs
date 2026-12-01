@@ -377,8 +377,24 @@ fn anchored_row<'a>(
         && output.is_none_or(|output| same(Some(output), last.output.as_ref()))).then_some(result)
 }
 
+// Only one successor of a residual fork reaches its continuation. The
+// visitor records that selected MIR edge on the branch itself.
+fn residual_continuation(vd: &VisualizationData, event: &Event) -> Option<SegmentPoint> {
+    use crate::svg_generator::data::{BranchExit, BranchType};
+    let Event::Branch { id, ty: BranchType::Match(..), branch_history, .. } = event else { return None };
+    let [a, b] = branch_history.as_slice() else { return None };
+    let exit = match (a.diverges, b.diverges) {
+        (true, false) => a,
+        (false, true) => b,
+        _ => return None,
+    };
+    if !matches!(exit.exits.as_slice(), [BranchExit::Return | BranchExit::BreakBlock]) { return None; }
+    let point = *vd.row_layout.segment_points.get(id)?;
+    matches!(point, SegmentPoint::Edge { .. }).then_some(point)
+}
+
 pub(crate) fn plan<'a>(vd: &'a VisualizationData, column: &Timeline) -> RowPlan<'a> {
-    plan_leg(vd, column, &column.history, &[], Vec::new(), None)
+    plan_leg(vd, column, &column.history, &[], Vec::new(), None, false)
 }
 
 fn plan_leg<'a>(
@@ -388,6 +404,7 @@ fn plan_leg<'a>(
     leg: &Leg,
     mut endpoints: Vec<Endpoint<'a>>,
     arm_end: Option<Boundary>,
+    in_loop: bool,
 ) -> RowPlan<'a> {
     use BoundaryKind::*;
 
@@ -510,6 +527,11 @@ fn plan_leg<'a>(
         let entry = test_input.or(entry);
         let checked_only = join.as_ref().is_some_and(|join| join.checked_only);
         let join = Boundary { checked_only, ..join_anchor(vd, hash, history, event) };
+        let joined = joined.or_else(|| residual_continuation(vd, event).and_then(at));
+        let joined = joined.or_else(|| {
+            if !matches!(event, Event::Branch { ty: crate::svg_generator::data::BranchType::Loop(..), .. }) { return None; }
+            at(vd.row_layout.mark_points.get(branch_id)?.0)
+        });
         let joined = joined.or_else(|| {
             let (all_carry, carrying) = vd.owner_break_join_arms(rap, *branch_id, branch_history)?;
             if !all_carry { return None; }
@@ -551,7 +573,7 @@ fn plan_leg<'a>(
         endpoint.disconnects = true;
         endpoints.push(endpoint);
         endpoints.push(Endpoint::new(join, None, joined));
-        result.plan_arms(vd, column, event, leg, fork, join);
+        result.plan_arms(vd, column, event, leg, fork, join, in_loop);
     }
     // A last use immediately before StorageDead can share the scope dot.
     // The incoming reference stroke uses the holder's own last-use edge.
@@ -610,6 +632,41 @@ fn plan_leg<'a>(
             y >= start && y <= end
                 && !fork_ranges.iter().any(|&(fork, join)| fork < y && y < join)
         };
+        // A release on the incoming edge may be drawn below the fork,
+        // even when the row model associates the edge with a different
+        // source row. Several short-circuit tests can enter this same
+        // arm. Use their input up to the mark only when the cells agree.
+        let entry_release = (|| {
+            let entry = endpoints.first()?;
+            if !matches!(entry.boundary.kind, ArmEntry | LoopEntry) { return None; }
+            let mut selected = transitions.values().flatten().filter(|effect|
+                matches!(effect.boundary, LegBoundary::ArmEntry(arm) if Some(&arm) == leg.last()));
+            let first = selected.next()?;
+            let mark = *transition_marks.get(&first.point)?;
+            let y = boundary_y(mark);
+            if !(reference_end_marks.contains(&y) || return_points.contains(&first.point))
+                || !in_leg(mark) || y <= start || marks.values().any(|other| boundary_y(*other) < y)
+                || receipt_points.iter().any(|point| transition_marks.get(point).is_some_and(|b| boundary_y(*b) == y))
+            {
+                return None;
+            }
+            let before = DrawCell(first.input?);
+            let after = DrawCell(first.output?);
+            if !entry.output?.same_access(&after) || !before.init().has_value()
+                || reference_end_marks.contains(&y) && before.reference_live() != Some(true)
+                || !selected.all(|other| transition_marks.get(&other.point).is_some_and(|anchor| boundary_y(*anchor) == y)
+                    && other.input.map(DrawCell).is_some_and(|cell| cell.same_access(&before))
+                    && other.output.map(DrawCell).is_some_and(|cell| cell.same_access(&after))) {
+                return None;
+            }
+            if rv_attrs::line_of(mark.row, &vd.row_lines) == Some(first.row) { return None; }
+            // On a lender that stays usable, the selected edge already
+            // carries the returned access. Only a stopped holder needs
+            // its incoming, live reference drawn up to the end mark.
+            let approach = if return_points.contains(&first.point) && after.init().has_value()
+                && after.reference_live() != Some(false) { after } else { before };
+            Some((mark, approach, after))
+        })();
         for endpoint in scope_marks {
             // A drop or storage end can have its own display row, even
             // when its MIR occurrence belongs to a preceding jump. If
@@ -617,7 +674,6 @@ fn plan_leg<'a>(
             // of them, including a borrow return just before the drop.
             let y = boundary_y(endpoint.boundary);
             if mark_counts.get(&y) == Some(&1) && in_leg(endpoint.boundary) && structural.insert(y) {
-                result.record_endpoint(&endpoint);
                 endpoints.push(endpoint);
             }
         }
@@ -698,7 +754,6 @@ fn plan_leg<'a>(
                 if arm_edge.is_some() || multiple || boundary_y(first.boundary) != boundary_y(boundary) {
                     for mut endpoint in anchored {
                         endpoint.source = Some(source);
-                        result.record_endpoint(&endpoint);
                         endpoints.push(endpoint);
                     }
                     continue;
@@ -721,7 +776,6 @@ fn plan_leg<'a>(
                         // displayed in the gap between those two marks.
                         let mut endpoint = Endpoint::row(boundary, input, before_exit, true);
                         endpoint.source = Some(source);
-                        result.record_endpoint(&endpoint);
                         endpoints.push(endpoint);
                         boundary = below;
                         input = before_exit;
@@ -732,7 +786,6 @@ fn plan_leg<'a>(
                     result.arm_end = Some(boundary);
                     let mut endpoint = Endpoint::new(boundary, input, None);
                     endpoint.source = Some(source);
-                    result.record_endpoint(&endpoint);
                     endpoints.push(endpoint);
                     continue;
                 }
@@ -747,11 +800,37 @@ fn plan_leg<'a>(
             let mut endpoint = Endpoint::row(boundary, input, output, changed);
             endpoint.source = Some(source);
             endpoint.between_rows = !changed && !marks.contains_key(&row);
-            result.record_endpoint(&endpoint);
             if endpoint.boundary.kind == StorageLive && !rap.is_member() && !marks.contains_key(&row) {
                 result.declarations.push(endpoint.boundary);
             }
             endpoints.push(endpoint);
+        }
+        if let Some((mark, before, after)) = entry_release {
+            let y = boundary_y(mark);
+            let previous = endpoints.iter().filter(|e| boundary_y(e.boundary) < y)
+                .max_by_key(|e| boundary_y(e.boundary));
+            let marked = endpoints[structural_count..].iter().find(|e| boundary_y(e.boundary) == y);
+            let connected = previous.and_then(|e| e.output).zip(marked.and_then(|e| e.input))
+                .is_some_and(|(left, right)| left.same_access(&right) && right.same_access(&before));
+            if !connected && !endpoints[..structural_count].iter().any(|e| {
+                let pos = boundary_y(e.boundary);
+                start < pos && pos <= y
+            }) {
+                // There is no earlier mark between this arm entry and
+                // the release. Row snapshots of the successor already
+                // describe its post-release state. The exact edge gives
+                // the input up to the mark and the output after it.
+                endpoints[0].output = Some(before);
+                let rows = endpoints.split_off(structural_count);
+                endpoints.extend(rows.into_iter().filter(|e| boundary_y(e.boundary) > y));
+                let storage_ends = history.iter().enumerate().any(|(i, (_, event))|
+                    matches!(event, Event::RefGoOutOfScope { .. } | Event::OwnerGoOutOfScope { .. })
+                        && boundary_y(event_anchor(history, i, Continuation)) == y);
+                let output = (!storage_ends).then_some(after);
+                let mut endpoint = Endpoint::row(mark, Some(before), output, true);
+                endpoint.source = rv_attrs::line_of(mark.row, &vd.row_lines);
+                endpoints.push(endpoint);
+            }
         }
         if let Some((arm, rest)) = endpoints.split_first_mut().filter(|(first, _)|
             matches!(first.boundary.kind, ArmEntry | LoopEntry))
@@ -770,6 +849,9 @@ fn plan_leg<'a>(
                 }
             }
         }
+        for endpoint in &endpoints[structural_count..] {
+            result.record_endpoint(endpoint);
+        }
         for endpoint in &endpoints[..structural_count] {
             result.note_reference_exit(endpoint.boundary, endpoint.output.as_ref());
         }
@@ -781,6 +863,23 @@ fn plan_leg<'a>(
         }
     }
     endpoints.sort_by_key(|endpoint| boundary_y(endpoint.boundary));
+    // A source row at the edge of a loop can sample only one side
+    // of the column. With no effect or mark on that row, the selected
+    // CFG edge supplies the other side when both observations agree.
+    for i in 1..endpoints.len() {
+        let (left, right) = endpoints.split_at_mut(i);
+        let left = left.last_mut().unwrap();
+        let right = &mut right[0];
+        if right.boundary.kind == LoopExit && left.between_rows && left.output.is_none()
+            && left.input.zip(right.input).is_some_and(|(a, b)| a.same_access(&b)) {
+            left.output = right.input;
+        }
+        if (left.boundary.kind == LoopEntry || in_loop && left.boundary.kind == ArmEntry)
+            && right.between_rows && right.input.is_none()
+            && left.output.zip(right.output).is_some_and(|(a, b)| a.same_access(&b)) {
+            right.input = left.output;
+        }
+    }
     let sole_reference_slot = |cell: &DrawCell<'_>| -> bool {
         !leg.is_empty() && rap.is_ref() && function.is_some_and(|function|
             cell.fact().is_ok_and(|cell| table.sole_reference_slot(function, cell)))
@@ -941,11 +1040,13 @@ impl<'a> RowPlan<'a> {
 
     fn plan_arms(
         &mut self, vd: &'a VisualizationData, column: &Timeline, event: &Event,
-        leg: &Leg, fork: Boundary, join: Boundary,
+        leg: &Leg, fork: Boundary, join: Boundary, in_loop: bool,
     ) {
         use crate::svg_generator::data::BranchType;
         let Event::Branch { branch_history, ty, id, .. } = event else { unreachable!() };
-        let (entry_kind, exit_kind) = if matches!(ty, BranchType::Loop(..)) {
+        let is_loop = matches!(ty, BranchType::Loop(..));
+        let in_loop = in_loop || is_loop;
+        let (entry_kind, exit_kind) = if is_loop {
             (BoundaryKind::LoopEntry, BoundaryKind::LoopExit)
         } else {
             (BoundaryKind::ArmEntry, BoundaryKind::ArmExit)
@@ -970,7 +1071,7 @@ impl<'a> RowPlan<'a> {
                     let (row, rise) = fork_anchor(&arm.e_data, index);
                     let fork = Boundary::at(BoundaryKind::Fork, row, -rise);
                     let join = join_anchor(vd, column.resource_access_point.hash(), &arm.e_data, event);
-                    nested.plan_arms(vd, column, event, leg, fork, join);
+                    nested.plan_arms(vd, column, event, leg, fork, join, in_loop);
                 }
                 self.arms.insert((*id, index), nested);
                 continue;
@@ -980,9 +1081,16 @@ impl<'a> RowPlan<'a> {
             let mut endpoints = vec![Endpoint::new(entry, None, arm_cell(vd, &column.resource_access_point, arm, false))];
             let arm_end = (!arm.diverges).then_some(exit);
             if let Some(exit) = arm_end {
-                endpoints.push(Endpoint::new(exit, arm_cell(vd, &column.resource_access_point, arm, true), None));
+                let rap = &column.resource_access_point;
+                let input = arm_cell(vd, rap, arm, true).or_else(|| {
+                    // The success leg of a residual fork is its own continuation.
+                    let point = residual_continuation(vd, event)?;
+                    let function = *vd.fn_source_lines.get(rap.hash())?;
+                    vd.state_table.row_plan_cell(function, drawing_column(vd, rap), point).map(DrawCell)
+                });
+                endpoints.push(Endpoint::new(exit, input, None));
             }
-            let planned = plan_leg(vd, column, &arm.e_data, &path, endpoints, arm_end);
+            let planned = plan_leg(vd, column, &arm.e_data, &path, endpoints, arm_end, in_loop);
             self.arms.insert((*id, index), planned);
         }
     }

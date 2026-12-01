@@ -13102,14 +13102,17 @@ pub fn print_out_of_scope(&mut self){
   /// A release on a selected MIR successor needs its own arm even when
   /// the source walk found no ownership transfer in the body.
   pub(crate) fn needs_release_fork(&self, branch: rustc_hir::HirId) -> bool {
+    self.body_facts.is_some_and(|facts| facts.legs.has_executable_fork(branch))
+      && self.has_release_route(|boundary| boundary.entered().is_some_and(|arm| arm.branch == branch))
+  }
+
+  pub(crate) fn has_release_route(&self, selected: impl Fn(crate::facts::legs::Boundary) -> bool) -> bool {
     let Some(facts) = self.body_facts else { return false };
-    facts.legs.has_executable_fork(branch) && facts.loans.iter().any(|loan| {
-      self.release_owners.releases(loan.loan) && self.reference_effects.ends(loan.loan).any(|end| {
+    facts.loans.iter().any(|loan| self.release_owners.releases(loan.loan)
+      && self.reference_effects.ends(loan.loan).any(|end| {
         end.fact.drop_route == crate::facts::DropRoute::Normal && end.fact.occurrence.exit.is_none()
-          && facts.legs.release_entry(self.tcx, self.mir_body, facts, end.fact.occurrence)
-            .is_some_and(|arm| arm.branch == branch)
-      })
-    })
+          && facts.legs.release_boundary(self.tcx, self.mir_body, facts, end.fact.occurrence).is_some_and(&selected)
+      }))
   }
 
   /// The ends of the borrows the walk left open (RustViz 3 P2-1b): each

@@ -18,6 +18,53 @@ pub struct SourceArm {
     pub index: usize,
 }
 
+/// Once the CFG has selected an arm, use the compiler's transfer target
+/// to distinguish a return (including a residual) from loop exhaustion.
+pub(super) fn entry_boundary(tcx: TyCtxt<'_>, arm: SourceArm) -> super::legs::Boundary {
+    use super::legs::Boundary;
+    if arm.index == 1 && matches!(tcx.hir_node(arm.branch), Node::Expr(expr) if matches!(expr.kind, ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _))) {
+        return Boundary::LoopExit(arm);
+    }
+    if let Node::Expr(expr) = tcx.hir_node(arm.branch) {
+        let body = match expr.kind {
+            ExprKind::Match(_, arms, _) => arms.get(arm.index).map(|a| a.body),
+            ExprKind::If(_, then, els) => if arm.index == 0 { Some(then) } else { els },
+            _ => None,
+        };
+        // A braced transfer may lower as the sole semicolon statement.
+        let direct = body.and_then(|body| match body.kind {
+            ExprKind::Block(block, _) => match (block.stmts, block.expr) {
+                ([], tail) => tail,
+                ([stmt], None) => match stmt.kind {
+                    rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => Some(body),
+        });
+        if direct.is_some_and(|body| matches!(body.kind, ExprKind::Break(..)))
+            && matches!(expr.kind, ExprKind::Match(_, _, rustc_hir::MatchSource::ForLoopDesugar)) {
+            return Boundary::LoopExit(arm);
+        }
+        if direct.is_some_and(|body| matches!(body.kind, ExprKind::Ret(_) | ExprKind::Break(..))) {
+            return Boundary::ExitRoute(arm);
+        }
+    }
+    Boundary::ArmEntry(arm)
+}
+
+/// The synthetic if in a while loop tests whether that loop iterates.
+fn enclosing_while(tcx: TyCtxt<'_>, decision: HirId) -> Option<HirId> {
+    let Node::Expr(expr) = tcx.hir_node(decision) else { return None };
+    let ExprKind::If(..) = expr.kind else { return None };
+    let mut parents = tcx.hir_parent_iter(decision);
+    let (_, Node::Block(block)) = parents.next()? else { return None };
+    if block.expr?.hir_id != decision { return None; }
+    let (_, Node::Expr(parent)) = parents.next()? else { return None };
+    matches!(parent.kind, ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _)).then_some(parent.hir_id)
+}
+
 /// The compiler's `None` successor breaks out of this particular `for` loop.
 pub(crate) fn iterator_exhaustion(tcx: TyCtxt<'_>, body: &Body<'_>, successor: Location) -> Option<HirId> {
     let Node::Expr(expr) = tcx.hir_node(body.location_to_hir_id(successor)) else { return None };
@@ -67,7 +114,7 @@ pub(super) fn enclosing_arms_with(tcx: TyCtxt<'_>, id: HirId, declaration_layout
             _ => None,
         };
         if let Some(index) = arm {
-            arms.push(SourceArm { branch: parent, index });
+            arms.push(SourceArm { branch: enclosing_while(tcx, parent).unwrap_or(parent), index });
         }
         child = parent;
     }
@@ -153,7 +200,7 @@ pub(super) fn candidate(tcx: TyCtxt<'_>, body: &Body<'_>, loc: Location) -> Opti
             let Node::Expr(expr) = node else { return None };
             let ExprKind::If(cond, ..) = expr.kind else { return None };
             let ExprKind::Let(binding) = cond.kind else { return None };
-            (binding.pat.span == term.source_info.span).then_some(SourceArm { branch, index: 0 })
+            (binding.pat.span == term.source_info.span).then_some(SourceArm { branch: enclosing_while(tcx, branch).unwrap_or(branch), index: 0 })
         })
 }
 
@@ -228,7 +275,7 @@ fn entered_arm(
                 { return Some(1); }
             }
             let arms = scopes.entry(id).or_insert_with(|| enclosing_arms(tcx, id, false));
-            if let Some(a) = arms.iter().find(|a| a.branch == owner) {
+            if let Some(a) = arms.iter().find(|a| a.branch == enclosing_while(tcx, owner).unwrap_or(owner)) {
                 return Some(a.index);
             }
         }
@@ -579,7 +626,7 @@ pub(super) fn switch_exits<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bindings:
                 }
                 entered_arm(tcx, body, d.owner, successor, bindings, &mut scopes)
             });
-            exits.push(SwitchExit { edge: SwitchEdge { switch, successor }, branch: test.as_ref().map(|d| d.owner), tested_pattern, arm });
+            exits.push(SwitchExit { edge: SwitchEdge { switch, successor }, branch: test.as_ref().map(|d| enclosing_while(tcx, d.owner).unwrap_or(d.owner)), tested_pattern, arm });
         }
     }
     exits

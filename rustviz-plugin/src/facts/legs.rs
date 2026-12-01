@@ -35,6 +35,8 @@ impl Census {
             Ok(Boundary::Row(_)) => "row",
             Ok(Boundary::ArmExit(_)) => "arm_exit",
             Ok(Boundary::Join(_)) => "join",
+            Ok(Boundary::ExitRoute(_)) => "exit_route",
+            Ok(Boundary::LoopExit(_)) => "loop_exit",
             Ok(Boundary::Cleanup(_)) => "cleanup",
             Err(reason) => {
                 self.unmapped.push(Unmapped { kind, reason, at: effect.at, successor: effect.successor });
@@ -48,10 +50,23 @@ impl Census {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Boundary {
     ArmEntry(SourceArm),
+    /// The selected successor transfers control out of this scope.
+    ExitRoute(SourceArm),
+    /// The selected successor leaves the loop through its condition.
+    LoopExit(SourceArm),
     Row(usize),
     ArmExit(SourceArm),
     Join(HirId),
     Cleanup(Location),
+}
+
+impl Boundary {
+    pub(crate) fn entered(self) -> Option<SourceArm> {
+        match self {
+            Self::ArmEntry(arm) | Self::ExitRoute(arm) | Self::LoopExit(arm) => Some(arm),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -238,15 +253,15 @@ impl<C> LegMap<C> {
 
     /// A candidate can commit on its real edge. If it was already
     /// selected by a switch, the candidate edge inherits that choice.
-    pub(crate) fn release_entry(
+    pub(crate) fn release_boundary(
         &self, tcx: rustc_middle::ty::TyCtxt<'_>, body: &Body<'_>, facts: &super::BodyFacts,
         occurrence: Occurrence,
-    ) -> Option<SourceArm> {
+    ) -> Option<Boundary> {
         let from = occurrence.at;
         let to = occurrence.successor?;
         if !self.executes_edge(from, to) { return None; }
         if let Some(arm) = facts.entered(from, Some(to)) {
-            return Some(arm);
+            return Some(super::control::entry_boundary(tcx, arm));
         }
         if !matches!(body[from.block].terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
             if real_target == to.block)
@@ -259,7 +274,22 @@ impl<C> LegMap<C> {
                 .map(|&pred| facts.entered(pred, Some(entry)));
             let arm = incoming.next()??;
             incoming.all(|other| other == Some(arm)).then_some(arm)
-        })
+        }).map(|arm| super::control::entry_boundary(tcx, arm))
+    }
+
+    /// A binding installed before every executable decision is already
+    /// present when either leg opens. A later binding in a refutable
+    /// chain must stay on the path that actually initialized it.
+    pub(crate) fn holder_before_fork(&self, body: &Body<'_>, facts: &super::BodyFacts,
+        branch: HirId, local: Local,
+    ) -> bool {
+        let Some(stores) = facts.binding_loans.get(&local) else { return false };
+        let mut writes = stores.keys();
+        let Some(&store) = writes.next().filter(|_| writes.next().is_none()) else { return false };
+        let tests = facts.switches.iter().filter(|s| s.branch == Some(branch)
+            && self.executes_edge(s.edge.switch, s.edge.successor.start_location()));
+        let dom = body.basic_blocks.dominators();
+        tests.clone().next().is_some() && tests.into_iter().all(|s| store != s.edge.switch && store.dominates(s.edge.switch, dom))
     }
 
     /// The only normal executable target of a folded switch.
@@ -462,15 +492,20 @@ impl<C> LegMap<C> {
     }
 
     pub(super) fn entries(&self) -> impl Iterator<Item = (SourceArm, SegmentPoint)> + '_ {
-        self.branches.iter().filter(|(_, data)| data.loop_head.is_none()).flat_map(|(&branch, data)| {
+        self.branches.iter().flat_map(|(&branch, data)| {
             data.arms.iter().flat_map(move |(&index, arm)| {
-                arm.entries.iter().copied().map(move |point| (SourceArm { branch, index }, point))
+                // The loop head also receives initial entries and backedges.
+                // Only the condition's selected successors open drawn arms.
+                arm.entries.iter().copied().filter(move |point| !matches!(point,
+                    SegmentPoint::Edge { to, .. } if data.loop_head.is_some_and(|head| head.block == to.block)))
+                    .map(move |point| (SourceArm { branch, index }, point))
             })
         })
     }
 
     pub(super) fn exits(&self) -> impl Iterator<Item = (SourceArm, SegmentPoint)> + '_ {
-        self.branches.iter().filter(|(_, data)| data.loop_head.is_none()).flat_map(|(&branch, data)| {
+        self.branches.iter().filter(|(_, data)| data.loop_head.is_none()
+            || data.arms.get(&1).is_some_and(|exit| !exit.entries.is_empty())).flat_map(|(&branch, data)| {
             data.arms.iter().flat_map(move |(&index, arm)| {
                 arm.exits.iter().copied().map(move |point| (SourceArm { branch, index }, point))
             })

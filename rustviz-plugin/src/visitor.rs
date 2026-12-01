@@ -2696,13 +2696,32 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // rustc lowers the residual arm to either a return or a break to the
     // exact enclosing try block. The operand move above happens in both cases.
     let ExprKind::Match(_, arms, _) = try_expr.kind else { return };
-    let Some((block, span)) = arms.iter().find_map(|arm| match arm.body.kind {
-      ExprKind::Break(dest, Some(call)) => Some((dest.target_id.ok(), call.span.with_parent(None))),
-      ExprKind::Ret(Some(call)) => Some((None, call.span.with_parent(None))),
+    let Some((exit, block, span)) = arms.iter().enumerate().find_map(|(index, arm)| match arm.body.kind {
+      ExprKind::Break(dest, Some(call)) => Some((index, dest.target_id.ok(), call.span.with_parent(None))),
+      ExprKind::Ret(Some(call)) => Some((index, None, call.span.with_parent(None))),
       _ => None,
     }) else { return };
     if self.body_facts.is_some_and(|facts| facts.skipped_residuals.contains(&span)) {
       return;
+    }
+    let selected = crate::facts::SourceArm { branch: try_expr.hir_id, index: exit };
+    if self.has_release_route(|boundary| boundary == crate::facts::legs::Boundary::ExitRoute(selected))
+      && !self.preprocessed_events.iter().any(|(_, event)|
+        matches!(event, ExternalEvent::Branch { join_id: Some(id), .. } if *id == try_expr.hir_id))
+    {
+      let transfer = if block.is_some() { BranchExit::BreakBlock } else { BranchExit::Return };
+      // Only the success successor continues after the question mark.
+      // Record that observation on this drawn branch, before the
+      // successful payload is read. There is no merge with the residual.
+      if let Some(facts) = self.body_facts {
+        let mut edges = facts.switches.iter().filter(|s| s.branch == Some(try_expr.hir_id)
+          && s.arm.is_some_and(|i| i != exit) && facts.legs.executes_edge(s.edge.switch, s.edge.successor.start_location()));
+        if let Some(s) = edges.next().filter(|_| edges.next().is_none()) {
+          let point = crate::facts::SegmentPoint::Edge { from: s.edge.switch, to: s.edge.successor.start_location() };
+          self.row_layout.segment_points.insert(*self.unique_id, point);
+        }
+      }
+      self.release_branch(try_expr, exit, Some(transfer), (line, line), Vec::new(), HashSet::new());
     }
     let (locals_from, tuples_from, iterators_from) = if let Some(id) = block {
       let Some(scope) = self.try_block.filter(|s| s.id == id) else { return };
@@ -2774,6 +2793,52 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         self.note_try_drop(line, ro, span, true);
       }
     }
+  }
+
+  /// Draw the two CFG successors when a release belongs to one side of
+  /// an otherwise inline transfer. The exit arm carries the same control
+  /// flow metadata as an explicitly written return or break.
+  fn release_branch(&mut self, expr: &Expr<'_>, exit: usize, transfer: Option<BranchExit>,
+    rows: (usize, usize), body_events: Vec<(usize, ExternalEvent)>, decls: HashSet<ResourceAccessPoint>) {
+    let (start, end) = rows;
+    let mut live = HashSet::new();
+    collect_event_live_vars(&body_events, &mut live);
+    let live = &live - &decls;
+    let ids: BTreeSet<_> = body_events.iter().map(|(_, ev)| ev.get_id()).collect();
+    for events in self.event_line_map.values_mut() {
+      events.retain(|ev| !ids.contains(&ev.get_id()));
+    }
+    let mut body_events = Some(body_events);
+    let branches = (0..2).map(|index| {
+      let departing = index == exit;
+      let e_data = if departing { Vec::new() } else { body_events.take().unwrap() };
+      ExtBranchData {
+        source: Some(crate::facts::SourceArm { branch: expr.hir_id, index }),
+        source_span: None, imaginary: None, line_map: create_line_map(&e_data), e_data,
+        decl_vars: if departing { HashSet::new() } else { decls.clone() },
+        diverges: departing && transfer.is_some(), exits: transfer.filter(|_| departing).into_iter().collect(),
+        break_carries: Vec::new(), break_jump: None,
+      }
+    }).collect();
+    let labels = (0..2).map(|index| match (transfer, index == exit) {
+      (Some(BranchExit::Return), true) => "Returns early",
+      (Some(_), true) => "Leaves the try block",
+      (None, true) => "Exits the loop",
+      (None, false) => "Loop body",
+      _ => "Continues",
+    }.to_owned()).collect();
+    let branch_type = if transfer.is_some() {
+      BranchType::Match(labels, vec![(start, end); 2])
+    } else {
+      BranchType::Loop(labels, (0..2).map(|index| if index == exit { (end, end) } else { (start, end) }).collect())
+    };
+    self.add_external_event(start, ExternalEvent::Branch {
+      body: self.mir_body.source.def_id(), join_id: Some(expr.hir_id), live_vars: live, branches,
+      on_exhaustion: Default::default(), skipped_holds: Default::default(), branch_type,
+      split_point: start, merge_point: end, maybe_init: Default::default(), loop_assigned: Default::default(),
+      maybe_held: Default::default(), id: *self.unique_id,
+    });
+    *self.unique_id += 1;
   }
 
   fn note_try_drop(&mut self, line: usize, ro: ResourceAccessPoint, span: Span, staged: bool) {
@@ -5864,6 +5929,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 self.inside_branch = true;
                 // The body may run no times or many (#786).
                 let inits = self.enter_loop_inits(expr.hir_id);
+                let body_lo = *self.unique_id;
+                let hash_lo = self.rap_hashes;
+                let uninit_before = self.uninit_locals.clone();
                 self.visit_expr(then_body);
                 self.leave_loop_inits(expr.hir_id, inits);
                 self.inside_branch = prev;
@@ -5874,7 +5942,24 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                 decls.extend(bindings);
                 // Not where every path breaks or continues first (#631).
                 let decls = &decls - &self.left_at_exits(self.ends_at_exits(then_body, false), &decls);
-                self.emit_scope_end(decls, body_end);
+                self.emit_scope_end(decls.clone(), body_end);
+                if self.has_release_route(|boundary| boundary == crate::facts::legs::Boundary::LoopExit(
+                  crate::facts::SourceArm { branch: expr.hir_id, index: 1 })) {
+                  let events = self.take_branch_events(body_lo..*self.unique_id, Some(then_body), &HashSet::new());
+                  let decls = &(&decls | &bindings_within(then_body, &self.tcx, &self.raps))
+                    | &self.raps_declared_since(hash_lo, &uninit_before);
+                  self.row_layout.branch_loop_targets.insert(*self.unique_id, expr.hir_id);
+                  // Only exhaustion reaches the continuation if the body has no live break.
+                  if let Some(state) = self.body_facts.and_then(|facts| facts.loops.get(&expr.hir_id)) {
+                    let mut exits = state.edges.iter().filter(|e| e.runs && matches!(e.kind,
+                      crate::facts::LoopEdgeKind::Exhaustion | crate::facts::LoopEdgeKind::Break));
+                    if let Some(edge) = exits.next().filter(|_| exits.next().is_none()) {
+                      let point = crate::facts::SegmentPoint::Edge { from: edge.from, to: edge.to };
+                      self.row_layout.mark_points.insert(*self.unique_id, (point, false));
+                    }
+                  }
+                  self.release_branch(expr, 1, None, (expr_to_line(cond, &self.tcx), body_end), events, decls);
+                }
                 self.emit_loop_join(expr, cond_moves);
               } else {
                 self.inside_branch = true;
@@ -7719,6 +7804,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut chain_fail = ChainFail::default();
     // Events handed out ids in the if-branch's range that stay
     // before the split (see the let-chain case below).
+    let mut common_bindings = HashSet::new();
     let mut pre_split: HashSet<usize> = HashSet::new();
     let iflet_bindings: HashSet<ResourceAccessPoint> =
       if let ExprKind::Let(let_expr) = guard_expr.kind {
@@ -7759,6 +7845,28 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           .filter(|(_, ev)| matches!(ev, ExternalEvent::Copy { from: ResourceTy::Value(f), .. } if outer.contains(f)))
           .map(|(_, ev)| ev.get_id())
           .collect();
+        if let Some(facts) = self.body_facts {
+          let fail = crate::facts::SourceArm { branch: expr.hir_id, index: 1 };
+          for (_, event) in &binds {
+            let holder = match event {
+              ExternalEvent::Copy { to: ResourceTy::Value(to), .. }
+              | ExternalEvent::Move { to: ResourceTy::Value(to), .. }
+              | ExternalEvent::StaticBorrow { to: ResourceTy::Value(to), .. }
+              | ExternalEvent::MutableBorrow { to: ResourceTy::Value(to), .. } => to,
+              _ => continue,
+            };
+            let Some(local) = holder.ref_local() else { continue };
+            if facts.legs.holder_before_fork(self.mir_body, facts, expr.hir_id, local)
+              && facts.loans.iter().any(|loan| self.release_owners.releases(loan.loan)
+                && self.reference_effects.ends(loan.loan).any(|end|
+                  end.fact.end_places.iter().any(|p| p.local == local.index() && p.projection.is_empty())
+                    && facts.entered(end.fact.occurrence.at, end.fact.occurrence.successor) == Some(fail)))
+            {
+              pre_split.insert(event.get_id());
+              common_bindings.insert(holder.clone());
+            }
+          }
+        }
         let cols = self.chain_binding_columns(&binds, &decls);
         self.binding_columns.extend(cols);
         decls
@@ -8228,6 +8336,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       &(&if_scope | &else_scope) | &(&if_scoped | &else_scoped);
     liveness = &(&liveness - &declared_in_branches) | &forked_temps;
     liveness.extend(imaginary_columns);
+    liveness = &liveness | &common_bindings;
 
     // add gos events for variables declared in each block, except
     // where every path through the branch leaves it at an exit
@@ -8245,10 +8354,16 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     if_decl.extend(if_scoped);
     // (A let chain's scrutinee temporary counts as declared in the if
     // branch, but a forked one is live in both, #1360.)
-    let if_decl = &if_decl - &forked_temps;
+    let if_decl = &(&if_decl - &forked_temps) - &common_bindings;
     let mut else_decl = else_decl;
     else_decl.extend(else_inner);
     else_decl.extend(else_scoped);
+    // The common binding's storage also ends on failure. Its lexical
+    // scope ends before the else body, just as on the matching cleanup
+    // edge on success. Use the existing MIR-backed scope marker.
+    for holder in in_decl_order(&common_bindings) {
+      else_ev.extend(self.scope_event(holder.clone(), fail_line, else_expr.map(|e| e.span)));
+    }
     // The pattern didn't match, but the tuple literal it was matched
     // against already took `x` / `y` (the if branch's own moves come
     // from register_iflet_let_bindings).
@@ -9407,7 +9522,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       ExprKind::Call(_, args) if args.len() == 1 => Some(&args[0]),
       _ => None,
     } {
-      if let Some((user_pat, body_expr)) = arms.first()
+      if let Some((user_pat, body_expr, decision, exhaust)) = arms.first()
         .and_then(|outer_arm| match outer_arm.body.kind {
           ExprKind::Loop(loop_block, _, rustc_hir::LoopSource::ForLoop, _) => {
             loop_block.stmts.first().and_then(|s| match s.kind {
@@ -9418,9 +9533,11 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                   // single PatField (rustc's pat_some →
                   // pat_lang_item_variant — the wrapper is
                   // `Some(pat)` where pat lives in fields[0]).
+                  let exhaust = inner_arms.iter().position(|a| matches!(a.body.kind, ExprKind::Break(dest, None)
+                    if dest.target_id == Ok(outer_arm.body.hir_id)));
                   inner_arms.iter().find_map(|a| match a.pat.kind {
                     PatKind::Struct(_, fields, _) if fields.len() == 1 => {
-                      Some((fields[0].pat, a.body))
+                      Some((fields[0].pat, a.body, e, exhaust))
                     }
                     _ => None,
                   })
@@ -9805,6 +9922,9 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
         }
         // The body may run no times or many (#786).
         let inits = self.enter_loop_inits(arms.first().map_or(body_expr.hir_id, |a| a.body.hir_id));
+        let release_exit = exhaust.filter(|&index| self.has_release_route(|boundary|
+          boundary == crate::facts::legs::Boundary::LoopExit(crate::facts::SourceArm { branch: decision.hir_id, index })));
+        let body_lo = *self.unique_id;
         let body_events_at = self.preprocessed_events.len();
         self.visit_expr(body_expr);
         for (name, prev) in loop_ref_prev.into_iter().rev() {
@@ -9904,6 +10024,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           }
         }
         self.emit_scope_end(loop_decls, body_end);
+        let body_hi = *self.unique_id;
         // The loan of a reference it moved in lasts until the loop ends (#1076):
         // its lender (a variable with a column) is borrowed by the loop's
         // iterator up to there. The reference itself was moved, so it
@@ -10004,6 +10125,12 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             let ev = self.preprocessed_events.remove(i);
             self.preprocessed_events.push(ev);
           }
+        }
+        if let Some(exit) = release_exit {
+          let events = self.take_branch_events(body_lo..body_hi, Some(body_expr), &HashSet::new());
+          let declared = &pat_decls | &bindings_within(body_expr, &self.tcx, &self.raps);
+          self.row_layout.branch_loop_targets.insert(*self.unique_id, arms[0].body.hir_id);
+          self.release_branch(decision, exit, None, (for_line, body_end), events, declared);
         }
         self.in_scope.truncate(entry_len);
         // The loop drops its iterator where it ends, however it
@@ -16336,5 +16463,125 @@ fn walk_one(line: usize, ev: &mut ExternalEvent, f: &mut impl FnMut(usize, &mut 
     }
   } else {
     f(line, ev);
+  }
+}
+
+#[cfg(test)]
+mod release_route_tests {
+  use super::*;
+  use crate::facts::{Fact, Occurrence};
+  use rustc_middle::ty::TyCtxt;
+
+  struct Check {
+    fixture: &'static str,
+    function: &'static str,
+    verify: for<'a, 'tcx> fn(&ExprVisitor<'a, 'tcx>, &crate::facts::BodyFacts),
+  }
+
+  impl rustc_driver::Callbacks for Check {
+    fn config(&mut self, cfg: &mut rustc_interface::Config) {
+      cfg.override_queries = Some(rustc_utils::mir::borrowck_facts::override_queries);
+    }
+
+    fn after_analysis<'tcx>(&mut self, _: &rustc_interface::interface::Compiler, tcx: TyCtxt<'tcx>) -> rustc_driver::Compilation {
+      let all = crate::facts::collect_crate(tcx, &|_| true);
+      let facts = all.bodies.iter().find(|b| b.func == self.function).unwrap();
+      let id = facts.def_id.expect_local();
+      let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
+      let hir = tcx.hir_body_owned_by(id);
+      let source: BTreeMap<_, _> = std::fs::read_to_string(self.fixture).unwrap().lines()
+        .enumerate().map(|(i, line)| (i + 1, line.to_owned())).collect();
+      let mut annotated = source.iter().map(|(&i, line)| (i, vec![line.clone()])).collect();
+      let mut lines = source.keys().map(|&i| (i, Vec::new())).collect();
+      let (mut events, mut owners, mut next, skip) = (Vec::new(), Default::default(), 0, Default::default());
+      let mut v = ExprVisitor::new(tcx, &bwf.body, hir, bwf, Some(facts), 1, &mut lines, &mut events,
+        1, &source, &mut annotated, &mut owners, &mut next, false, &skip);
+      v.visit_body(hir);
+      v.emit_borrow_ends();
+      (self.verify)(&v, facts);
+      rustc_driver::Compilation::Stop
+    }
+  }
+
+  impl Check {
+    fn run(&mut self) {
+      let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+      assert!(sysroot.status.success());
+      let args = ["rustc", self.fixture, "--sysroot", std::str::from_utf8(&sysroot.stdout).unwrap().trim(),
+        "--edition=2024", "--crate-type=lib", "-Awarnings", "-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"];
+      rustc_driver::run_compiler(&args.map(str::to_owned), self);
+    }
+  }
+
+  fn arms(events: &[(usize, ExternalEvent)]) -> Vec<(&BranchType, &ExtBranchData)> {
+    let mut result = Vec::new();
+    for (_, event) in events {
+      if let ExternalEvent::Branch { branches, branch_type, .. } = event {
+        for arm in branches {
+          result.push((branch_type, arm));
+          result.extend(arms(&arm.e_data));
+        }
+      }
+    }
+    result
+  }
+
+  // Coordinates from the nll MIR of the fixtures on the pinned toolchain.
+  fn end(facts: &crate::facts::BodyFacts, block: usize, successor: usize, holder: &str) -> Occurrence {
+    facts.rows.iter().flat_map(|row| &row.facts).find(|e| matches!(e.fact, Fact::BorrowEnd { .. })
+      && e.occurrence.at.block.index() == block && e.occurrence.successor.is_some_and(|to| to.block.index() == successor)
+      && e.end_places.iter().any(|place| place.name == holder)).unwrap().occurrence
+  }
+
+  #[test]
+  fn residual_conversion_uses_a_return_arm() {
+    Check { fixture: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1906_edge_holders.rs"),
+      function: "run", verify: |v, facts| {
+        let commit = end(facts, 6, 8, "last");
+        let incoming = v.mir_body.basic_blocks.predecessors()[commit.at.block][0];
+        let selected = facts.entered(v.mir_body.terminator_loc(incoming), Some(commit.at.block.start_location())).unwrap();
+        assert!(arms(v.preprocessed_events).iter().any(|(_, arm)|
+          arm.source == Some(selected) && arm.diverges && arm.exits.as_slice() == [BranchExit::Return]));
+      } }.run();
+  }
+
+  #[test]
+  fn while_false_edge_has_its_own_release() {
+    Check { fixture: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/progen_1968_6607_repointed_copy_hold_end.rs"),
+      function: "main", verify: |v, facts| {
+        let exhaustion = end(facts, 10, 17, "r");
+        let selected = facts.entered(exhaustion.at, exhaustion.successor).unwrap();
+        assert!(arms(v.preprocessed_events).iter().any(|(kind, arm)| matches!(kind, BranchType::Loop(..))
+          && arm.source == Some(selected) && arm.e_data.iter().any(|(_, event)|
+            v.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&exhaustion))));
+      } }.run();
+  }
+
+  #[test]
+  fn empty_iterator_returns_the_old_reference_on_exhaustion() {
+    Check { fixture: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/ref_borrow_end_in_arm_1292.rs"),
+      function: "in_loop", verify: |v, facts| {
+        let exhaustion = end(facts, 6, 8, "r");
+        let incoming = v.mir_body.basic_blocks.predecessors()[exhaustion.at.block][0];
+        let selected = facts.entered(v.mir_body.terminator_loc(incoming), Some(exhaustion.at.block.start_location())).unwrap();
+        assert!(arms(v.preprocessed_events).iter().any(|(kind, arm)| matches!(kind, BranchType::Loop(..))
+          && arm.source == Some(selected) && arm.e_data.iter().any(|(_, event)|
+            v.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&exhaustion))));
+      } }.run();
+  }
+
+  #[test]
+  fn short_circuit_failure_keeps_both_holder_end_occurrences() {
+    Check { fixture: concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/rv3_1954_short_circuit.rs"),
+      function: "chain", verify: |v, facts| {
+        for (from, to) in [(2, 8), (4, 7)] {
+          let failure = end(facts, from, to, "keep");
+          let selected = facts.entered(failure.at, failure.successor).unwrap();
+          let (_, arm) = arms(v.preprocessed_events).into_iter().find(|(_, a)| a.source == Some(selected)).unwrap();
+          assert!(arm.e_data.iter().any(|(_, event)| matches!(event, ExternalEvent::RefDie { from, .. } if from.real_name() == "keep")
+            && v.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&failure)));
+          assert!(in_decl_order(&arm.decl_vars).into_iter().all(|holder| holder.name() != "keep"));
+        }
+      } }.run();
   }
 }
