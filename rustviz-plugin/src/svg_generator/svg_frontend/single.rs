@@ -43,6 +43,17 @@ pub(crate) struct SingleBody {
     /// The ways out on each source row (`break`, `continue`, `return`,
     /// `?`), for the path-conditioned dots of D10.
     pub exits: BTreeMap<usize, Vec<Exit>>,
+    /// Each loan's kind (mutable?), by loan id, from its `Borrow` fact: a
+    /// release's kind is its loan's.
+    pub loan_kinds: BTreeMap<usize, bool>,
+}
+
+/// Each loan's kind (mutable?) by loan id, from the body's `Borrow` facts.
+pub(crate) fn loan_kinds(facts: &crate::facts::BodyFacts) -> BTreeMap<usize, bool> {
+    facts.rows.iter().flat_map(|row| &row.facts).filter_map(|ev| match &ev.fact {
+        crate::facts::schema::Fact::Borrow { loan, kind, .. } => Some((*loan, *kind == "mut")),
+        _ => None,
+    }).collect()
 }
 
 /// A way out of a scope written on a row.
@@ -266,6 +277,20 @@ fn append_arm_line(
     }
 }
 
+/// The kind of each loan released at `row` on `name`'s side (lender or
+/// holder), from the borrow that made it: the latest `Borrow` between the
+/// same two places at or before the release (a release's kind is its
+/// loan's, never the lender's state's).
+fn released_loan_kinds(arrows: &[Arrow], loans: &BTreeMap<usize, bool>, row: usize, name: &str, lender: bool) -> BTreeSet<bool> {
+    arrows.iter().filter_map(|a| match a {
+        Arrow::Release { holder, lender: release_lender, loan, row: r }
+            if *r == row && if lender {
+                matches!(release_lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)
+            } else { holder.as_deref() == Some(name) } => loans.get(loan).copied(),
+        _ => None,
+    }).collect()
+}
+
 /// The state that holds on both of two paths: a value on one path only
 /// is a `maybe`, a part moved on either is a partial move, a loan on
 /// either restricts the place.
@@ -383,6 +408,13 @@ impl Ctx<'_> {
 
     fn arrows_at(&self, row: usize) -> impl Iterator<Item = &Arrow> {
         self.body.model.arrows.iter().filter(move |a| arrow_row(a) == row)
+    }
+
+    /// The kinds (mutable?) of the loans released at `row` where `name` is
+    /// the lender (`lender`) or the holder: each release's loan is the
+    /// latest borrow between the same two places at or before the row.
+    fn released_kinds(&self, row: usize, name: &str, lender: bool) -> BTreeSet<bool> {
+        released_loan_kinds(&self.body.model.arrows, &self.body.loan_kinds, row, name, lender)
     }
 
     /// The dot's event names (`data-rv-event`) and sentences.
@@ -514,15 +546,22 @@ impl Ctx<'_> {
                     }
                 }
                 Fx::Borrow => {
-                    let lend = self.arrows_at(b.row).find_map(|a| match a {
-                        Arrow::Borrow { lender, holder, kind, .. } if shown(lender).as_deref() == Some(name.as_str()) => Some((holder.clone(), *kind)),
-                        _ => None,
-                    });
+                    // Every loan the place gives on this row, one per kind
+                    // (a shared reborrow for `deref` and a mutable one for
+                    // `iter_mut` are both stated, so their ends match).
+                    let mut lends: Vec<(String, &'static str)> = Vec::new();
+                    for a in self.arrows_at(b.row) {
+                        if let Arrow::Borrow { lender, holder, kind, .. } = a {
+                            if shown(lender).as_deref() == Some(name.as_str()) && !lends.iter().any(|(_, k)| k == kind) {
+                                lends.push((holder.clone(), *kind));
+                            }
+                        }
+                    }
                     let hold = self.arrows_at(b.row).find_map(|a| match a {
                         Arrow::Borrow { holder, kind, .. } if holder == name => Some(*kind),
                         _ => None,
                     });
-                    if let Some((holder, kind)) = lend {
+                    for (holder, kind) in lends.iter().cloned() {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
                         let by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).map(|(c, _)| c)
@@ -545,6 +584,9 @@ impl Ctx<'_> {
                                 }
                             }
                         }
+                    }
+                    if !lends.is_empty() {
+                        // (stated above)
                     } else if let Some(kind) = hold {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
@@ -569,13 +611,16 @@ impl Ctx<'_> {
                     // the lender's reacquire.
                     let holder_live = before.is_some_and(has_value);
                     if holder_live && (holder_side || !lender_side && self.rap.is_ref()) {
-                        let mutable = matches!(self.rap, ResourceAccessPoint::MutRef(_));
+                        let kinds = self.released_kinds(b.row, name, false);
+                        let mutable = if kinds.len() == 1 { kinds.contains(&true) } else { matches!(self.rap, ResourceAccessPoint::MutRef(_)) };
                         events.push(if mutable { "mutable_die" } else { "static_die" });
                         lines.push(if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) });
                     }
                     if lender_side || !holder_side && !self.rap.is_ref() {
-                        // The loan's kind: what restricted the place just before.
-                        let mutable = before.is_some_and(|p| p.mutable);
+                        // The loan's kind: the borrow that made it (else what
+                        // restricted the place just before).
+                        let kinds = self.released_kinds(b.row, name, true);
+                        let mutable = if kinds.len() == 1 { kinds.contains(&true) } else { before.is_some_and(|p| p.mutable) };
                         events.push(if mutable { "mutable_reacquire" } else { "static_reacquire" });
                         lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                             else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
@@ -900,7 +945,16 @@ fn render_with(
             let join_cell = |row: usize| body.branches.iter()
                 .filter(|(key, (_, join))| *join == Some(row) && !leg_arms(&leg).iter().any(|(b, _)| b == *key))
                 .find_map(|(key, _)| body.join_states.get(&(rap.name().clone(), key.clone())).cloned());
+            // A field whose struct is given a whole new value on a row
+            // holds its part of it after that row (`p = P { name: … }`).
+            let parent_inits: BTreeSet<usize> = rap.name().rsplit_once('.')
+                .and_then(|(parent, _)| body.model.places.get(parent))
+                .map(|parent| parent.boundaries.iter().filter(|b| b.effects.contains(&Fx::Init) && drawn_leg(&b.leg) == leg).map(|b| b.row).collect())
+                .unwrap_or_default();
             let state_at = |row: usize| {
+                if parent_inits.contains(&row) {
+                    return Some(Permission { init: "own", partial: false, shared: false, mutable: false, reference_live: None });
+                }
                 // An arm's point at `row` counts for the line after it,
                 // unless that arm leaves there.
                 let cands: Vec<&Interval<Permission>> = intervals.iter()
@@ -940,6 +994,17 @@ fn render_with(
                     .map(|iv| iv.state.clone())
             };
             let had_value_before = |row: usize| place.legs.values().flatten().any(|iv| iv.from < row && has_value(&iv.state));
+            // A field's line starts where it gets its value, which its
+            // struct's dot on that row states (`let user1 = User { … }`):
+            // the field has no dot of its own there.
+            if rap.name().contains('.') {
+                let mut had = false;
+                for iv in &intervals {
+                    let has = has_value(&iv.state);
+                    if has && !had && iv.to > iv.from { anchors.insert(iv.from); }
+                    had = has;
+                }
+            }
             // A leg observed holding a value past its last dot (the dot of
             // its scope end sits on an arm the place isn't divided at, or
             // has nothing to say) runs to its last observed row.
@@ -1183,8 +1248,13 @@ fn render_with(
                 Arrow::Borrow { lender, holder, kind, .. } =>
                     (lender.clone(), holder.clone(), if *kind == "mut" { "mutable_borrow" } else { "static_borrow" },
                         if *kind == "mut" { "Mutable borrow" } else { "Immutable borrow" }),
-                Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } =>
-                    (holder.clone(), l.clone(), "static_die", ""),
+                Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), row, .. } => {
+                    // The release's kind is its loan's (the borrow between
+                    // the two places that made it).
+                    let mutable = match arrow { Arrow::Release { loan, .. } => body.loan_kinds.get(loan).copied().unwrap_or(false), _ => false };
+                    let _ = row;
+                    (holder.clone(), l.clone(), if mutable { "mutable_die" } else { "static_die" }, "")
+                }
                 _ => continue,
             };
             // A release arrow starts on its holder only while the holder
@@ -1244,17 +1314,29 @@ fn render_with(
             };
             // One lane per (row, column) for arrows that end at a logo or
             // hook: each later one sits one lane further from the column.
+            // Lanes stack vertically, alternately above and below the row
+            // (0, -12, +12, -24, …): a later arrow's shaft never runs
+            // through an earlier one's head or logo, as it did when lanes
+            // only moved further out along the row.
             let incoming = logo.as_ref().is_some_and(|(_, lx)| *lx < svg_to.0);
-            let (svg_from, svg_to, logo) = if logo.is_some() || to_name == "caller" {
+            let mut logo_dy = 0.0;
+            let (svg_from, svg_to, logo) = if logo.is_some() {
                 let column_x = if incoming { svg_to.0 } else { svg_from.0 };
                 let lane = lanes.entry((body.fn_line, r, column_x as i64)).or_insert(-1.0);
                 *lane += 1.0;
-                let shift = *lane * 16.0;
+                let k = *lane;
+                let step = ((k + 1.0) / 2.0).floor() * 12.0;
+                logo_dy = if (k as i64) % 2 == 1 { -step } else { step };
                 if incoming {
-                    ((svg_from.0 - shift, svg_from.1), svg_to, logo.map(|(n, x)| (n, x - shift)))
+                    ((svg_from.0, svg_from.1 + logo_dy), svg_to, logo)
                 } else {
-                    (svg_from, (svg_to.0 + shift, svg_to.1), logo.map(|(n, x)| (n, x + shift)))
+                    (svg_from, (svg_to.0, svg_to.1 + logo_dy), logo)
                 }
+            } else if to_name == "caller" {
+                let lane = lanes.entry((body.fn_line, r, svg_from.0 as i64)).or_insert(-1.0);
+                *lane += 1.0;
+                let shift = *lane * 16.0;
+                (svg_from, (svg_to.0 + shift, svg_to.1), logo)
             } else { (svg_from, svg_to, logo) };
             // A straight shaft across another dot on its row would hide it:
             // route it over the row instead, one lane per such arrow.
@@ -1262,6 +1344,13 @@ fn render_with(
             let blocked = svg_from.1 == svg_to.1 && dot_points.iter().any(|&(dx, dy)|
                 (dy as f64 - svg_from.1).abs() < 9.0 && (dx as f64) > lo + 4.0 && (dx as f64) < hi - 4.0);
             let mut points: Vec<(f64, f64)> = vec![svg_from];
+            // A stacked lane leaves (or reaches) the column with an elbow,
+            // then runs level with its logo.
+            if logo_dy != 0.0 {
+                let dir = if svg_to.0 > svg_from.0 { 1.0 } else { -1.0 };
+                if incoming { points.push((svg_to.0 - 4.0 * dir, svg_from.1)); }
+                else { points.push((svg_from.0 + 4.0 * dir, svg_to.1)); }
+            }
             if blocked {
                 let lane = over.entry((body.fn_line, r)).or_insert(0.0);
                 *lane += 1.0;
@@ -1282,7 +1371,7 @@ fn render_with(
             ensure_owner_entry(output, -1).0.arrows.push_str(&svg);
             if let Some((name, x)) = logo {
                 let rv = Rv::new(rv_attrs::FN).event(event).var(&var).to(&to_name).row(r).attrs();
-                let data = FunctionLogoData { hash: 0, x: x as i64, y: y as i64 + 5, title: styled_name_html(&name), rv };
+                let data = FunctionLogoData { hash: 0, x: x as i64, y: (y + logo_dy) as i64 + 5, title: styled_name_html(&name), rv };
                 ensure_owner_entry(output, -1).0.dots.push_str(&registry.render("function_logo_template", &data).unwrap());
             }
             bottom = bottom.max(y as i64 + 10);
