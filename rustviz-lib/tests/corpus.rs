@@ -53664,3 +53664,33 @@ fn trunk_reaches_the_fork_after_the_decision_row_1966() {
         "a self trunk stroke must reach the fork where its arms start");
     check_review_tip(&svg, "self@L33-34:line:full_privilege", &["self holds a mutable reference; it can read and write"], &["exclusively borrowed"]);
 }
+
+#[test]
+fn undivided_reference_runs_through_a_returning_arm_1966() {
+    // `first_word`'s `s` is a shared reference used again at `s.len()`
+    // (L8). The `if` inside the loop returns on one arm, where `s` is not
+    // used again, but `s` is not divided there: on the path that goes on,
+    // it is still live through L4-6 (rustc accepts a use of `s` on those
+    // rows). Its line must not stop at L4 and start again at L6.
+    let svg = run_with_local_backend("book/c4_07_first_word_loop").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let dot_y = |line: &str| -> (f64, f64) {
+        let dot = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-var") == Some("s") && n.attribute("data-rv-line") == Some(line))
+            .unwrap_or_else(|| panic!("s: no dot on L{line}"));
+        let c = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
+        (c.attribute("cx").unwrap().parse().unwrap(), c.attribute("cy").unwrap().parse().unwrap())
+    };
+    let (x, top) = dot_y("1");
+    let (_, bottom) = dot_y("8");
+    let mut spans: Vec<(f64, f64)> = geometry.main_segments("s", "partial_privilege")
+        .filter(|(a, b)| (a.0 - x).abs() < 1.0 && (b.0 - x).abs() < 1.0)
+        .map(|(a, b)| (a.1.min(b.1), a.1.max(b.1))).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reach = top;
+    for (from, to) in spans {
+        if from <= reach + 1.0 { reach = reach.max(to); }
+    }
+    assert!(reach + 1.0 >= bottom, "s's live line stops at y={reach} before its use at y={bottom}");
+}

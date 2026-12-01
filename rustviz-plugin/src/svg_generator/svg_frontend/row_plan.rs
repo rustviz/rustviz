@@ -891,6 +891,29 @@ fn plan_leg<'a>(
             }
             endpoints.push(endpoint);
         }
+        // A mark can sit on a row with no observation of its own on this
+        // leg (a loop's closing row, where its exits meet). The mark's MIR
+        // transition proves both of its sides. It connects the samples
+        // around it when they agree with those sides.
+        let sampled: BTreeSet<i64> = endpoints.iter().map(|e| boundary_y(e.boundary)).collect();
+        let mut bridges = Vec::new();
+        for (&point, &anchor) in &transition_marks {
+            let y = boundary_y(anchor);
+            if !visible(anchor) || sampled.contains(&y) { continue; }
+            let (SegmentPoint::Edge { from, .. } | SegmentPoint::After(from)) = point else { continue };
+            let (Some(before), Some(after)) = (at(SegmentPoint::Before(from)), at(point)) else { continue };
+            if before.same_access(&after) { continue; }
+            let previous = endpoints.iter().filter(|e| boundary_y(e.boundary) < y).max_by_key(|e| boundary_y(e.boundary));
+            let next = endpoints.iter().filter(|e| boundary_y(e.boundary) > y).min_by_key(|e| boundary_y(e.boundary));
+            if previous.and_then(|e| e.output).is_some_and(|out| out.same_access(&before))
+                && next.and_then(|e| e.input).is_some_and(|input| input.same_access(&after))
+            {
+                let mut endpoint = Endpoint::row(anchor, Some(before), Some(after), true);
+                endpoint.source = rv_attrs::line_of(anchor.row, &vd.row_lines);
+                bridges.push(endpoint);
+            }
+        }
+        endpoints.extend(bridges);
         // A later operand of a short-circuit condition need not run.
         // Only extend a missing approach for a place already present at
         // the pictured fork, before the alternative edges are selected.
@@ -992,21 +1015,49 @@ fn plan_leg<'a>(
         }
     }
     endpoints.sort_by_key(|endpoint| boundary_y(endpoint.boundary));
-    // A source row at the edge of a loop can sample only one side
-    // of the column. With no effect or mark on that row, the selected
-    // CFG edge supplies the other side when both observations agree.
+    // A source row can be observed on only one side of the column: a
+    // closing brace that only jumps reach, the edge of a loop, a row whose
+    // code runs on its exit edges. With no effect or mark on that row, the
+    // neighbouring observation supplies the other side when both agree:
+    // nothing on the row changes the place. The neighbour must itself be
+    // anchored (a row observed on one side only, code no path reaches at
+    // runtime, starts nothing) and must not move, drop or end the place,
+    // and no mark may lie between them.
+    let quiet = |left: &Endpoint<'_>, right: &Endpoint<'_>| !left.disconnects && !right.disconnects
+        && !leaving_marks.contains(&boundary_y(left.boundary))
+        && mark_counts.range(boundary_y(left.boundary) + 1..boundary_y(right.boundary)).next().is_none();
+    let mut supplied = Vec::new();
     for i in 1..endpoints.len() {
+        // The stroke reaching the left row must itself be connected.
+        let reached = i >= 2 && endpoints[i - 2].output.zip(endpoints[i - 1].input)
+            .is_some_and(|(a, b)| a.same_access(&b));
         let (left, right) = endpoints.split_at_mut(i);
         let left = left.last_mut().unwrap();
         let right = &mut right[0];
-        if right.boundary.kind == LoopExit && left.between_rows && left.output.is_none()
+        if left.between_rows && left.output.is_none()
+            && (right.boundary.kind == LoopExit || reached && quiet(left, right))
             && left.input.zip(right.input).is_some_and(|(a, b)| a.same_access(&b)) {
             left.output = right.input;
         }
-        if (left.boundary.kind == LoopEntry || in_loop && left.boundary.kind == ArmEntry)
-            && right.between_rows && right.input.is_none()
-            && left.output.zip(right.output).is_some_and(|(a, b)| a.same_access(&b)) {
-            right.input = left.output;
+        let entered = left.boundary.kind == LoopEntry || in_loop && left.boundary.kind == ArmEntry;
+        if right.between_rows && right.input.is_none()
+            && left.output.zip(right.output).is_some_and(|(a, b)| a.same_access(&b))
+        {
+            if entered {
+                right.input = left.output;
+            } else if (left.input.is_some() || !left.between_rows) && quiet(left, right) {
+                right.input = left.output;
+                supplied.push(i);
+            }
+        }
+    }
+    // A supplied row only carries the line on: where nothing continues
+    // from it, it would end the stroke on a row with no dot.
+    for &i in supplied.iter().rev() {
+        let continues = endpoints.get(i + 1).is_some_and(|next| next.input.zip(endpoints[i].output)
+            .is_some_and(|(a, b)| a.same_access(&b)));
+        if !continues {
+            endpoints[i].input = None;
         }
     }
     let sole_reference_slot = |cell: &DrawCell<'_>| -> bool {

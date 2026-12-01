@@ -361,6 +361,24 @@ fn agreed<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
     values.all(|value| value == first).then_some(first)
 }
 
+/// One place with one drawn state, except for whether a reference is
+/// still used later.
+fn same_but_liveness(a: RowCell<'_>, b: RowCell<'_>) -> bool {
+    let (mut x, mut y) = (DrawKey::of(a), DrawKey::of(b));
+    x.reference_live = None;
+    y.reference_live = None;
+    x == y && match (a, b) { (Ok(a), Ok(b)) => a.local == b.local, (Err(_), Err(_)) => true, _ => false }
+}
+
+/// Samples that draw the same stroke: one place, one drawn state.
+fn same_drawing<'a>(mut cells: impl Iterator<Item = Option<ObservedCell<'a>>>) -> Option<ObservedCell<'a>> {
+    let first = cells.next()??;
+    let key = DrawKey::of(first.cell);
+    cells.all(|cell| cell.is_some_and(|cell| DrawKey::of(cell.cell) == key
+        && match (cell.cell, first.cell) { (Ok(a), Ok(b)) => a.local == b.local, (Err(_), Err(_)) => true, _ => false }))
+        .then_some(first)
+}
+
 pub(crate) fn same_arm_path(a: &[SourceArm], b: &[SourceArm]) -> bool {
     a.len() == b.len() && a.iter().all(|arm| b.contains(arm))
 }
@@ -409,15 +427,62 @@ impl RowCells {
         RowSnapshot::Places(named, Some(synthetic))
     }
 
-    fn cell_for_drawing<'a>(&'a self, body: &'a BodyTable, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'a>> {
-        let observed = self.leg_snapshot(leg, after).or_else(|| {
-            if let Some(path) = (!leg.is_empty()).then(|| self.drawing_path(leg, after)).flatten() {
-                return self.leg_snapshot(path, after);
-            }
+    /// A column that is not divided at a conditional or loop inside this
+    /// leg is drawn as one line through that region. A row there is
+    /// observed on each compiler path that runs it. An arm that leaves
+    /// its branch (a return, break or continue) can end a reference's
+    /// liveness early: the reference is not used again on that path.
+    /// When the paths differ only in that, the line shows the paths that
+    /// go on to the branch's join. A row that only leaving arms run
+    /// shows the branch's own state when its entry and join agree.
+    fn undivided_cell<'a>(&'a self, body: &'a BodyTable, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'a>> {
+        let (_, split) = self.sides(after);
+        let below = |path: &[SourceArm]| leg.iter().all(|arm| path.contains(arm)) && path.len() > leg.len();
+        // An arm that leaves (no join input) does so only within its own
+        // branch: a row below the join is reached by that path as well.
+        let leaves = |arm: &SourceArm| body.arm_boundaries.get(&arm.branch).is_some_and(|arms|
+            arms.values().filter(|bounds| bounds.join.is_some()).filter_map(|bounds| bounds.join_from_row)
+                .max().is_some_and(|last| line <= last)
+                && arms.get(&arm.index).is_none_or(|bounds| bounds.join.is_none()));
+        let paths: Vec<_> = split.iter().filter(|(path, _)| below(path))
+            .map(|(path, (named, synthetic))| (path, RowSnapshot::Places(Some(named), Some(synthetic)).select(column)))
+            .collect();
+        if paths.is_empty() { return None; }
+        let leaving = |path: &[SourceArm]| path.iter().any(|arm| !leg.contains(arm) && leaves(arm));
+        let going_on: Vec<_> = paths.iter().filter(|(path, _)| !leaving(path)).map(|&(_, cell)| cell).collect();
+        if going_on.len() == paths.len() {
+            // No path leaves here: the row's own summary is the observation.
+            return None;
+        }
+        let chosen = if going_on.is_empty() {
+            let branch = agreed(paths.iter().map(|(path, _)|
+                path.iter().find(|arm| !leg.contains(arm) && leaves(arm)).map(|arm| arm.branch)))??;
+            let arms = body.arm_boundaries.get(&branch)?;
+            let entry = RowSnapshot::Places(body.branch_entries.get(&branch), None).select(column);
+            same_drawing(std::iter::once(entry).chain(arms.values().filter(|bounds| bounds.join.is_some())
+                .map(|bounds| RowSnapshot::Places(bounds.join.as_ref(), None).select(column))))?
+        } else {
+            same_drawing(going_on.into_iter())?
+        };
+        // Every path, leaving or not, holds the same value with the same
+        // loans; only a reference's later use differs.
+        paths.iter().all(|(_, cell)| cell.is_some_and(|cell| same_but_liveness(cell.cell, chosen.cell)))
+            .then_some(chosen)
+    }
+
+    fn cell_for_drawing<'a>(&'a self, body: &'a BodyTable, line: usize, column: RowPlanColumn<'_>, leg: &[SourceArm], after: bool) -> Option<ObservedCell<'a>> {
+        let observed = if let Some(snapshot) = self.leg_snapshot(leg, after) {
+            snapshot.select(column)?
+        } else if let Some(path) = (!leg.is_empty()).then(|| self.drawing_path(leg, after)).flatten() {
+            self.leg_snapshot(path, after)?.select(column)?
+        } else {
             let (paths, _) = self.sides(after);
-            (!paths.is_empty() && paths.iter().all(|path| leg.iter().all(|arm| path.contains(arm))))
-                .then(|| self.combined_snapshot(after))
-        })?.select(column)?;
+            if paths.is_empty() || !paths.iter().all(|path| leg.iter().all(|arm| path.contains(arm))) {
+                return None;
+            }
+            self.undivided_cell(body, line, column, leg, after)
+                .or_else(|| self.combined_snapshot(after).select(column))?
+        };
         // A test and the pattern's binding can share a source row. The
         // binding can prove a borrow is live only on its selected arm.
         // Use the compiler's decision input on an undivided parent when
@@ -910,7 +975,7 @@ impl StateTable {
             // reaches this leg's row exit. A receipt and its immediate
             // release can instead share a boundary.
             let replaces_reference = receipt(point)
-                && input.zip(output).zip(cells.cell_for_drawing(body, column, leg, true))
+                && input.zip(output).zip(cells.cell_for_drawing(body, row, column, leg, true))
                     .is_some_and(|((before, after), exit)| match (before.cell, after.cell, exit.cell) {
                         (Ok(before), Ok(after), Ok(exit)) => before.reference_live() == Some(true)
                             && after.reference_live() == Some(true) && before.holds != after.holds
@@ -1004,7 +1069,7 @@ impl StateTable {
                 // The selected join can supply a missing row exit. The
                 // row's own exit can still precede a separate cleanup
                 // or exhaustion mark on the way to the join.
-                let row_exit = row.cell_for_drawing(body, column, leg, true);
+                let row_exit = row.cell_for_drawing(body, line, column, leg, true);
                 let mut output = row_exit.or_else(join_exit);
                 let join_only = row_exit.is_none() && output.is_some();
                 let cleanup = output.is_none_or(|sample| match sample.cell {
@@ -1018,7 +1083,7 @@ impl StateTable {
                     .or_else(|| {
                         let (_, named, synthetic) = arm_entry.filter(|entry| entry.0 == line)?;
                         RowSnapshot::Places(Some(named), Some(synthetic)).select(column)
-                    }).or_else(|| row.cell_for_drawing(body, column, leg, false));
+                    }).or_else(|| row.cell_for_drawing(body, line, column, leg, false));
                 let scope_entry = (column.synthetic.is_none() &&
                     row.before_arm_paths.iter().all(|path| same_arm_path(path, leg)))
                     .then(|| RowSnapshot::Places(row.before_scope_end.get(column.name), None).select(column))
