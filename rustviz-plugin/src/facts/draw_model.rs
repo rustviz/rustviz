@@ -146,6 +146,26 @@ pub(crate) fn live_value(p: &Permission) -> bool {
     p.has_value() && p.reference_live != Some(false)
 }
 
+/// The state where several edges meet with no join cell of their own (a
+/// break target): a value present on some incoming paths only is "maybe";
+/// a loan or a missing part on any path counts.
+pub(crate) fn merge_permissions(incoming: &[Permission]) -> Option<Permission> {
+    let first = incoming.first()?;
+    let init = if incoming.iter().all(|p| p.init == first.init) { first.init }
+        else if incoming.iter().any(Permission::has_value) && incoming.iter().any(|p| !p.has_value()) { "maybe" }
+        else if incoming.iter().all(Permission::has_value) {
+            // Present on every path, partly moved on some: not usable whole.
+            if incoming.iter().any(|p| p.init == "maybe") { "maybe" } else { "partly" }
+        } else { "moved" };
+    Some(Permission {
+        init,
+        partial: incoming.iter().any(|p| p.partial),
+        shared: incoming.iter().any(|p| p.shared),
+        mutable: incoming.iter().any(|p| p.mutable),
+        reference_live: incoming.iter().filter_map(|p| p.reference_live).reduce(|a, b| a || b),
+    })
+}
+
 /// The boundary selection rule. `statement`: the sample is a MIR
 /// statement's own effect (`Sample::effect`), not a leg seam. Structural
 /// boundaries (forks, joins, function entry and exits, shared cleanups) are
@@ -731,6 +751,10 @@ pub(crate) struct PlaceModel {
     pub forks: Vec<Option<usize>>,
     /// Rows where the place has no cell between two cells with a value.
     pub holes: Vec<usize>,
+    /// `forks`, with the join rows of `BodyModel::branch_rows` where the
+    /// table has none (loops, branches whose other arms leave), for a
+    /// renderer that takes its branch rows from the model.
+    pub arm_forks: Vec<Option<usize>>,
 }
 
 /// A fact effect the model does not place, and why.
@@ -764,6 +788,12 @@ pub(crate) struct BodyModel {
     /// Every effect with the row the model draws it on, for the clause
     /// coverage census (`RV3_DRAW_MODEL_EFF`).
     pub effects: Vec<ModelEffect>,
+    /// Each branch's fork and join rows, keyed as leg labels key branches
+    /// (`{:?}` of the branch's local id). The join row is the table's, or
+    /// where the branch's arms actually end when the table has none: a
+    /// loop's last row, or the exit row of the arm that goes on when its
+    /// siblings leave (`break`, `return`, `let … else`).
+    pub branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)>,
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -1139,6 +1169,58 @@ impl BodyModel {
                 if !continuations.contains(arm) { continuations.push(*arm); }
             }
         }
+        // Break targets: in a branch one of whose arms never exits normally
+        // (it leaves through `break 'blk`, `return`, `continue` or `?`: it
+        // has an arm entry and no arm exit), the arm that exits normally is
+        // the parent leg going on after its exit, until the break target
+        // where the merged state arrives (`'blk: { if c { break 'blk 1; }
+        // drop(s); 2 }`, `let … else { return }`). Before its exit it stays an
+        // arm. Loops are handled above.
+        let mut resumes: Vec<(SourceArm, rustc_middle::mir::Location)> = Vec::new();
+        {
+            let mut entered: Vec<SourceArm> = Vec::new();
+            let mut exited: Vec<(SourceArm, Option<rustc_middle::mir::Location>)> = Vec::new();
+            for sample in samples {
+                match sample.boundary {
+                    LegBoundary::ArmEntry(arm) if !entered.contains(&arm) => entered.push(arm),
+                    LegBoundary::ArmExit(arm) if !exited.iter().any(|(a, _)| *a == arm) => {
+                        let to = match sample.output { SegmentPoint::Edge { to, .. } => Some(to), other => point_locations(other).first().copied() };
+                        exited.push((arm, to));
+                    }
+                    _ => {}
+                }
+            }
+            let mut branches_seen: Vec<rustc_hir::HirId> = entered.iter().map(|a| a.branch).collect();
+            branches_seen.dedup();
+            for branch in branches_seen {
+                if loop_branches.contains(&branch) { continue; }
+                let leaves = entered.iter().any(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a));
+                let mut normal = exited.iter().filter(|(a, _)| a.branch == branch);
+                if let (true, Some(&(arm, Some(to))), None) = (leaves, normal.next(), normal.next()) {
+                    resumes.push((arm, to));
+                }
+            }
+        }
+        // The break targets themselves: where an edge out of a leaving arm
+        // meets an edge from a leg without it. The merged state of every
+        // incoming edge starts there, on the row of the latest incoming edge
+        // (the block's closing brace).
+        let mut targets: Vec<(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)> = Vec::new();
+        {
+            let leaving: Vec<SourceArm> = resumes.iter().flat_map(|(resumed, _)| samples.iter()
+                .filter_map(move |s| match s.boundary { LegBoundary::ArmEntry(a) if a.branch == resumed.branch && a != *resumed => Some(a), _ => None }))
+                .collect();
+            for sample in samples {
+                let SegmentPoint::Edge { to, .. } = sample.output else { continue };
+                if !sample.leg.iter().any(|a| leaving.contains(a)) { continue; }
+                let incoming: Vec<&Sample> = samples.iter().filter(|o| matches!(o.output, SegmentPoint::Edge { to: t, .. } if t == to)).collect();
+                let Some(other) = incoming.iter().find(|o| !o.leg.iter().any(|a| leaving.contains(a))) else { continue };
+                let row = incoming.iter().map(|o| o.row).max().unwrap_or(sample.row);
+                if !targets.iter().any(|(t, _, _, _)| *t == to) {
+                    targets.push((to, row, other.leg.clone(), incoming.iter().map(|o| o.output).collect()));
+                }
+            }
+        }
         // Each block's position in reverse postorder (MIR order within a row).
         let mut rpo = vec![usize::MAX; body.basic_blocks.len()];
         for (position, block) in body.basic_blocks.reverse_postorder().iter().enumerate() {
@@ -1151,6 +1233,16 @@ impl BodyModel {
         let after_join = |at: rustc_middle::mir::Location, join: rustc_middle::mir::Location| {
             if at.block == join.block { at.statement_index >= join.statement_index } else { dominators.dominates(join.block, at.block) }
         };
+        // Branch rows for the renderer (see `BodyModel::branch_rows`).
+        let mut branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)> = BTreeMap::new();
+        for (branch, fork) in &fork_rows {
+            let resumed_exit = resumes.iter().find(|(arm, _)| arm.branch == *branch).and_then(|(arm, _)| samples.iter()
+                .filter(|s| s.boundary == LegBoundary::ArmExit(*arm)).map(|s| s.row).max());
+            let loop_end = loop_branches.contains(branch).then(|| samples.iter()
+                .filter(|s| s.leg.iter().any(|a| a.branch == *branch && !continuations.contains(a))).map(|s| s.row).max()).flatten();
+            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end);
+            branch_rows.insert(format!("{:?}", branch.local_id), (Some(*fork), join));
+        }
         // Per place: boundaries, intervals per leg, forks, holes.
         let locals: BTreeMap<&str, BTreeSet<Local>> = facts.columns.iter()
             .fold(BTreeMap::new(), |mut acc, c| { acc.entry(c.name.as_str()).or_insert_with(BTreeSet::new).insert(c.local); acc });
@@ -1159,7 +1251,7 @@ impl BodyModel {
             let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
             let name: &str = name;
             let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &after_join);
+                extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
             places.insert(name.to_owned(), model);
         }
         let synthetic: BTreeSet<&TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
@@ -1169,7 +1261,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &after_join);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1211,7 +1303,7 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, arrows, coverage, fn_line: function.line, effects,
+            places, arrows, coverage, fn_line: function.line, effects, branch_rows,
         }
     }
 
@@ -1222,7 +1314,9 @@ impl BodyModel {
         fork_rows: &[(rustc_hir::HirId, usize)], extra: &[(usize, EffectKind, &'static str)],
         terminals: &[(usize, Vec<SourceArm>, SegmentPoint)], table: &StateTable, function: FunctionStart,
         joins_at: &dyn Fn(rustc_hir::HirId) -> Option<rustc_middle::mir::Location>, continuations: &[SourceArm], rpo: &[usize],
-        loop_branches: &[rustc_hir::HirId],
+        loop_branches: &[rustc_hir::HirId], resumes: &[(SourceArm, rustc_middle::mir::Location)],
+        branch_rows: &BTreeMap<String, (Option<usize>, Option<usize>)>,
+        targets: &[(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)],
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
@@ -1262,7 +1356,9 @@ impl BodyModel {
             let row = drawn_row(sample);
             // The leg as the place's timeline sees it: a loop's arm that
             // continues after it is its parent leg's continuation.
-            let sample_leg: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)).collect();
+            let at = point_locations(sample.output).first().copied();
+            let sample_leg: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
+                && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);
                 if !parents.iter().any(|(b, p)| *b == arm.branch && *p == parent) { parents.push((arm.branch, parent)); }
@@ -1280,6 +1376,15 @@ impl BodyModel {
             let (before, after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
             per_leg.entry(label.clone()).or_default().push((row, after.clone()));
             per_leg_at.entry(label.clone()).or_default().push(point_locations(sample.output).first().copied());
+            // A branch whose other arms leave: the arm that goes on hands its
+            // exit state to the leg the branch left (its only join).
+            if let LegBoundary::ArmExit(arm) = sample.boundary {
+                if let Some((_, to)) = resumes.iter().find(|(r, _)| *r == arm) {
+                    if let Some(depth) = sample_leg.iter().position(|a| *a == arm) {
+                        loop_exits.push((leg_label(&sample_leg[..depth]), row, after.clone(), Some(*to)));
+                    }
+                }
+            }
             // A loop has no join: the leg it leaves continues from the state
             // where the selected successor leaves the loop.
             if let LegBoundary::LoopExit(arm) = sample.boundary {
@@ -1347,21 +1452,31 @@ impl BodyModel {
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
             if let Some(cell) = table.row_plan_cell(function, column, *point) {
-                let leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)).collect();
+                let at = point_locations(*point).first().copied();
+                let leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
+                    && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
                 per_leg.entry(leg_label(&leg)).or_default().push((*row, Some(Drawn::of(cell.cell).permission())));
                 per_leg_at.entry(leg_label(&leg)).or_default().push(point_locations(*point).first().copied());
                 boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
+        let mut arm_joins = Vec::new();
         for (branch, arms) in &branches {
             let exits: Vec<Option<Permission>> = arms.iter()
                 .map(|arm| table.row_plan_arm(function, column, *arm, true).map(|cell| Drawn::of(cell.cell).permission())).collect();
             // After the branch, the leg it left continues from the joined
             // cell: its state before the branch doesn't carry across it.
-            if let Some(join) = table.join_row(function.body, *branch) {
+            // (A branch the table has no join row for, such as a match whose
+            // value is stored, joins where MIR's join location is.)
+            let mir_join_row = joins_at(*branch).and_then(|at| samples.iter()
+                .find(|s| point_locations(s.input).contains(&at) || point_locations(s.output).contains(&at)).map(|s| s.row));
+            let _ = mir_join_row; // (tried as a fallback join row: more regressions than fixes; see the report)
+            if let Some(join) = table.join_row(function.body, *branch).filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
                 let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::of(cell.cell).permission())
-                    .or_else(|| exits.iter().flatten().next().filter(|first| exits.iter().all(|e| e.as_ref() == Some(*first))).cloned());
+                    .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)))
+                        .map(|cell| Drawn::of(cell.cell).permission()))
+                    .or_else(|| exits.iter().flatten().next().filter(|first| exits.iter().flatten().all(|e| e == *first)).cloned());
                 let join_at = joins_at(*branch);
                 for (_, parent) in parents.iter().filter(|(b, _)| b == branch) {
                     let points = per_leg.entry(parent.clone()).or_default();
@@ -1385,13 +1500,27 @@ impl BodyModel {
             if forks(branch, on_entry, &boundary_legs, &exits) {
                 let join = table.join_row(function.body, *branch);
                 joins.push(join);
+                arm_joins.push(join.or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(_, j)| *j)));
                 // The fork and join are dots of this place's own.
                 let fork = fork_rows.iter().find(|(b, _)| b == branch).map(|(_, row)| *row);
+                let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
                     boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure });
                 }
             }
+        }
+        // Break targets: the merged cell on the leg that goes on.
+        for (to, row, leg, incoming) in targets {
+            let at = Some(*to);
+            // (At the target the resumed arm is over: the leg is its parent's.)
+            let leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
+                && !resumes.iter().any(|(r, _)| r == arm)).collect();
+            let merged = table.row_plan_cell(function, column, SegmentPoint::Before(*to)).map(|c| Drawn::of(c.cell).permission())
+                .or_else(|| merge_permissions(&incoming.iter()
+                    .filter_map(|&p| table.row_plan_cell(function, column, p).map(|c| Drawn::of(c.cell).permission())).collect::<Vec<_>>()));
+            if merged.is_none() { continue; }
+            loop_exits.push((leg_label(&leg), *row, merged, at));
         }
         for (parent, row, state, exit_at) in loop_exits {
             let points = per_leg.entry(parent.clone()).or_default();
@@ -1410,7 +1539,7 @@ impl BodyModel {
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes }
+        PlaceModel { name: name.to_owned(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins }
     }
 }
 
@@ -1694,6 +1823,18 @@ mod tests {
         assert!(live_value(&perm("own", false, Some(true))) && live_value(&perm("own", true, None)));
         assert!(!live_value(&perm("own", false, Some(false))) && !live_value(&perm("moved", false, None)));
         assert!(!Selection::DeadHolderRelease.is_dot());
+    }
+
+    #[test]
+    fn a_break_target_merges_its_incoming_paths() {
+        let (own, moved, lent) = (perm("own", false, None), perm("moved", false, None), perm("own", true, None));
+        assert_eq!(merge_permissions(&[own.clone(), own.clone()]), Some(own.clone()));
+        assert_eq!(merge_permissions(&[own.clone(), moved.clone()]).map(|p| p.init), Some("maybe"));
+        assert_eq!(merge_permissions(&[moved.clone(), moved.clone()]).map(|p| p.init), Some("moved"));
+        assert!(merge_permissions(&[own.clone(), lent]).is_some_and(|p| p.shared));
+        // Partly moved on one path: the whole can't be used after the join.
+        assert_eq!(merge_permissions(&[own.clone(), perm("partly", false, None)]).map(|p| p.init), Some("partly"));
+        assert_eq!(merge_permissions(&[]), None);
     }
 
     #[test]
