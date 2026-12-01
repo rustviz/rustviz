@@ -53723,3 +53723,24 @@ fn undivided_reference_runs_through_a_returning_arm_1966() {
     }
     assert!(reach + 1.0 >= bottom, "s's live line stops at y={reach} before its use at y={bottom}");
 }
+
+#[test]
+fn parameter_field_column_starts_at_the_signature_1966() {
+    // `self.name` holds its value from the signature (L6) until the move
+    // to the caller (L7): rustc accepts `let _probe = &self.name;` before
+    // the move. Its line must join the signature dot to the move dot.
+    let svg = run_with_local_backend("book/c5_07_method_self_consume").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let dot = |line: &str| -> (f64, f64) {
+        let dot = doc.descendants().find(|n| n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-var") == Some("self.name") && n.attribute("data-rv-line") == Some(line))
+            .unwrap_or_else(|| panic!("self.name: no dot on L{line}"));
+        let c = dot.descendants().find(|n| n.has_tag_name("circle")).unwrap();
+        (c.attribute("cx").unwrap().parse().unwrap(), c.attribute("cy").unwrap().parse().unwrap())
+    };
+    let (entry, moved) = (dot("6"), dot("7"));
+    assert!(geometry.main_segments("self.name", "full_privilege").any(|(a, b)|
+        common::geometry::near(a, entry) && common::geometry::near(b, moved)),
+        "self.name's line runs from its signature dot to its move");
+}
