@@ -416,12 +416,12 @@ fn copied_caller_loan_gives_back_to_the_parameter() {
 }
 
 #[test]
-fn call_result_on_a_let_chain_failure_edge_waits_for_its_leg() {
-  // x5 holds v5's loan through Index's result and its release falls on the
-  // let-chain's failure edge, which the layout has no leg for yet.
+fn call_result_on_a_let_chain_failure_side_is_an_outer_holder() {
+  // x5 holds v5's loan through Index's result; its release on the
+  // let-chain's failure side now has a drawn route (#1966 r49).
   fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/let_chain_use_before_end_1424.rs"), "chain_in_else_if",
     |visitor, facts| {
       let info = facts.loans.iter().find(|loan| loan.lender.starts_with("v5") && loan.holders.iter().any(|h| h == "x5")).unwrap();
-      assert_eq!(outer_class(visitor, info.loan), None);
+      assert!(outer_class(visitor, info.loan).is_some());
     });
 }

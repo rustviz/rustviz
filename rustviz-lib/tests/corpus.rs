@@ -29412,7 +29412,9 @@ fn progen_6607_projected_reborrow_and_payload_marks() {
 fn progen_6607_repointed_copy_stops_using_a_shared_reference() {
     let svg = run_with_local_backend("edition2024/progen_1968_6607_repointed_copy_hold_end").timeline_panel_string();
     let end = tooltip_of_id(&svg, "r3@L25:dot:").expect("the copied reference's last use");
-    assert!(end.contains("r3's shared reference stops being used here. The borrow continues through another reference."), "{end}");
+    // #1884 r50: the release planner owns these loans; its hold-end clause
+    // names the reference that keeps the borrow (`r`, used on the backedge).
+    assert!(end.contains("r3 stops using its shared reference. r still keeps the borrow live."), "{end}");
     assert!(!end.contains("r3's mutable borrow ends"), "{end}");
 }
 
@@ -34811,7 +34813,8 @@ fn issue_1935_successful_try_keeps_the_enclosing_loan() {
     for field in ["p.a", "p.b"] {
         let entries: Vec<_> = doc.descendants().filter(|node| {
             node.attribute("data-rv-var") == Some(field)
-                && node.attribute("data-rv-line") == Some("16")
+                // #1966 r49: the else-entry stroke may run on to L17.
+                && node.attribute("data-rv-line").is_some_and(|line| line == "16" || line.starts_with("16-"))
                 && node.attribute("data-rv-kind") == Some("branch_line")
                 && node.attribute("data-tooltip-text").is_some()
         }).collect();
@@ -42445,7 +42448,9 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
         vec![row("if let Some(x) = &o { t = x; }"), row(r#"println!("{}", t);"#)]);
     check_review_tip(&tl, "t@L45:dot:static_die",
         &["The shared borrow of h ends"], &["If t holds a shared borrow affecting h"]);
-    check_review_tip(&tl, "t@L46:dot:static_die",
+    // #1884 r50: one producer per holder row: t's end at the print is the
+    // call dot's, and the joined release of h is its arrow back.
+    check_review_tip(&tl, "t>h@L46:arrow:static_die",
         &["If t holds a shared borrow affecting h"], &["The shared borrow of h ends here"]);
     assert_eq!(ys("k's resource is no longer immutably borrowed"),
         vec![row("for s in &v { if s.len() > 5 { u = s; } }"), row(r#"println!("{}", u);"#)]);

@@ -77,40 +77,6 @@ pub(super) fn outer_holder(facts: &BodyFacts, place: &crate::facts::EndPlace) ->
   Some(holder)
 }
 
-/// The occurrence leaves a let-chain (`if let Some(x) = o && c { .. }`) on
-/// a failure edge or lies on its failure side, or it is an edge of a
-/// guarded match, where a failed guard resumes pattern selection.
-fn let_chain_failure(tcx: TyCtxt<'_>, facts: &BodyFacts, occurrence: Occurrence, arms: &[crate::facts::SourceArm]) -> bool {
-  fn chain(e: &rustc_hir::Expr<'_>) -> bool {
-    match e.kind {
-      rustc_hir::ExprKind::DropTemps(inner) => chain(inner),
-      rustc_hir::ExprKind::Let(..) => true,
-      rustc_hir::ExprKind::Binary(op, l, r) if op.node == rustc_hir::BinOpKind::And => chain(l) || chain(r),
-      _ => false,
-    }
-  }
-  let let_chain = |branch| matches!(tcx.hir_node(branch),
-    rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(cond, ..), .. })
-      if matches!(cond.kind, rustc_hir::ExprKind::DropTemps(inner) if matches!(inner.kind, rustc_hir::ExprKind::Binary(..)) && chain(inner))
-        || matches!(cond.kind, rustc_hir::ExprKind::Binary(..)) && chain(cond));
-  // Inside the failure side, reached after the chain may have run part way,
-  // or in an arm after a guard that may have run and failed.
-  let after_guard = |arm: &crate::facts::SourceArm| matches!(tcx.hir_node(arm.branch),
-    rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), .. })
-      if arms.iter().position(|a| a.guard.is_some()).is_some_and(|first| arm.index > first));
-  if arms.iter().any(|arm| arm.index != 0 && let_chain(arm.branch) || after_guard(arm)) { return true; }
-  let Some(to) = occurrence.successor else { return false };
-  facts.switches.iter().any(|switch| switch.edge.switch == occurrence.at && switch.edge.successor == to.block
-    && switch.branch.is_some_and(|branch| match tcx.hir_node(branch) {
-      rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(..), .. }) => switch.arm != Some(0) && let_chain(branch),
-      // A failed guard resumes pattern selection; the route from the guard
-      // into a later arm is not drawn yet.
-      rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), .. }) =>
-        arms.iter().any(|arm| arm.guard.is_some()),
-      _ => false,
-    }))
-}
-
 /// A call that stores a reference into its mutable receiver
 /// (`v.push(x.as_str())`) hands the loan to the receiver. When the loan
 /// ends on that call's normal return, the receiver is the holder that
@@ -314,20 +280,6 @@ impl Owners {
               })
             })
         });
-        // A reference filled by a call (`let x = v.first();`) whose release
-        // falls on a let-chain's failure edge needs a leg on the failure
-        // side that the layout does not draw yet.
-        let from_call = |end: &crate::facts::repoints::Boundary<'_>| end.fact.end_places.iter().any(|place|
-          place.projection.is_empty() && body.local_decls[Local::from_usize(place.local)].ty.is_ref()
-            && !loan.direct_locals.contains(&Local::from_usize(place.local)));
-        if outer_holder && effects.ends(id).any(|end| end.release && from_call(&end) && {
-          let mut arms = crate::facts::location_arms(tcx, body, facts, end.fact.display_location);
-          arms.extend(facts.entered(end.fact.occurrence.at, end.fact.occurrence.successor));
-          let_chain_failure(tcx, facts, end.fact.occurrence, &arms)
-        })
-        {
-          return Err(OuterRejection::MissingReleaseLeg);
-        }
         if outer_holder { Ok(lender) }
         else if direct_holder { Err(OuterRejection::HolderNotLiveBeforeTest) }
         else { Err(OuterRejection::NoHolderColumn) }

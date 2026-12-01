@@ -471,10 +471,13 @@ impl<'a> ExprVisitor<'a, '_> {
   fn folded_into_reborrow(&self, facts: &BodyFacts, end: Boundary<'_>) -> bool {
     // The reborrow mark already shows that access through the parent
     // changes here. The parent still carries the original loan through
-    // the child, which ends on its own compiler boundary.
+    // the child, which ends on its own compiler boundary. That holds only
+    // when a drawn column takes the reborrow: one passed straight to a call
+    // (`r3.clone()`) shows no transfer, so the parent's own stop stays.
     !end.release && self.release_owners.widened_outer(end.loan)
       && !self.shared_aggregate_reborrows.contains_key(&end.fact.occurrence.at) && facts.loans.iter().any(|child| {
-      if child.issue != Some(end.fact.occurrence.at) || !child.made_through.contains(&end.loan) { return false; }
+      if child.issue != Some(end.fact.occurrence.at) || !child.made_through.contains(&end.loan)
+        || child.to_call.is_some() { return false; }
       let Some(borrowed) = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, child) else { return false; };
       end.fact.end_places.iter().any(|place| borrowed.iter_projections().any(|(base, step)|
         step == ProjectionElem::Deref && base.ty(self.mir_body, self.tcx).ty.is_ref() && place.matches(self.tcx, base.to_place(self.tcx))))
@@ -641,13 +644,16 @@ impl<'a> ExprVisitor<'a, '_> {
         if evidence == *best { slots.insert(slot); }
       }
     }
-    let selected: BTreeMap<_, _> = candidates.into_iter().filter_map(|(key, (_, slots))| {
-      let mut slots = slots.into_iter();
-      let slot = slots.next()?;
-      slots.next().is_none().then(|| (key, slot.clone()))
+    // Equally strong slots of different locals are coexisting holders that
+    // all stop here (`let (copy, last) = (r, r);` on a `?` return): each
+    // gets its mark. Slots of one local (a struct and its field) stay
+    // ambiguous and name no holder.
+    let selected: BTreeMap<_, BTreeSet<TransientPlace>> = candidates.into_iter().filter_map(|(key, (_, slots))| {
+      let locals: BTreeSet<_> = slots.iter().map(|slot| slot.local).collect();
+      (locals.len() == slots.len()).then(|| (key, slots.into_iter().cloned().collect()))
     }).collect();
     for release in &mut plan.releases {
-      release.holders.retain(|slot, _| selected.get(&release.end.key()) == Some(slot));
+      release.holders.retain(|slot, _| selected.get(&release.end.key()).is_some_and(|slots| slots.contains(slot)));
     }
     // The holder's only reaching definition, when it dominates the end, is
     // the value the holder has there: `h.r = &t; read(h.r);` ends `h.r`'s
@@ -831,6 +837,20 @@ impl<'a> ExprVisitor<'a, '_> {
       // the new one's.
       let stored_on_row = self.reference_effects.stores.values().any(|store| store.row == site.row
         && TransientPlace::new(self.tcx, store.destination) == slot);
+      // One producer per holder row: when another producer already ends
+      // this holder's borrow with a dot on the same leg and row, that dot is
+      // the holder's end there; a second dot below it would sit past where
+      // the column stops. A repoint on the row keeps its own ends.
+      if let Some((_, other, _)) = templates.iter().filter(|_| !stored_on_row).find(|(row, event, path)| *row == site.row && *path == site.path
+        && matches!(endpoints(event).0, ResourceTy::Value(from) if *from == rap)
+        && matches!(event, ExternalEvent::StaticDie { .. } | ExternalEvent::MutableDie { .. } | ExternalEvent::RefDie { .. })
+        && !self.row_layout.reacquire_holders.contains_key(&event.get_id())
+        && !shared.values().flatten().any(|(id, _)| *id == event.get_id()))
+      {
+        for end in &ends { self.omitted_release_marks.insert(end.key(), "the holder's end on this row is another producer's mark"); }
+        marks.insert((slot, occurrence), (other.get_id(), rap.clone(), rule));
+        continue;
+      }
       let releases_here = ends.iter().any(|end| end.release);
       if let Some((first, first_rap, first_releases)) = row_marks.get_mut(&(slot.clone(), site.path.clone(), site.row))
         .filter(|_| !releases_here || !stored_on_row)
@@ -1269,7 +1289,10 @@ impl ExprVisitor<'_, '_> {
       .map(|sample| sample.output).collect();
     let mut events = Vec::new();
     super::templates_in(self.preprocessed_events, &mut Vec::new(), None, &mut events);
-    let mut marks = BTreeMap::<(usize, Occurrence), (usize, usize)>::new();
+    // Holder marks are counted per holder column: coexisting holders that
+    // all stop on one edge each have one mark; a second mark for the same
+    // holder is a duplicate.
+    let mut marks = BTreeMap::<(usize, Occurrence), (BTreeMap<u64, usize>, usize)>::new();
     for (_, event, _) in events {
       let id = event.get_id();
       let Some(ends) = self.drawn_references.ends.get(&id) else { continue };
@@ -1284,7 +1307,7 @@ impl ExprVisitor<'_, '_> {
           && !self.row_layout.reacquire_holders.contains_key(&id)
           && !self.row_layout.lender_only_field_releases.contains(&id)
         {
-          *holder += 1;
+          *holder.entry(*from.extract_rap().expect("checked above").hash()).or_default() += 1;
         }
         if arrow && to.extract_rap().is_some() {
           *lender += 1;
@@ -1306,7 +1329,8 @@ impl ExprVisitor<'_, '_> {
       let point = occurrence_point(occurrence);
       let leg = leg_boundaries.contains(&point) || facts.entered(occurrence.at, occurrence.successor).is_some()
         || !crate::facts::location_arms(self.tcx, self.mir_body, facts, fact.display_location).is_empty();
-      let (holders, lenders) = marks.get(&(loan, fact.occurrence)).copied().unwrap_or_default();
+      let (holders, lenders) = marks.get(&(loan, fact.occurrence))
+        .map(|(holders, lenders)| (holders.values().copied().max().unwrap_or(0), *lenders)).unwrap_or_default();
       let boundary = Boundary { loan, fact, row, release };
       let holder_candidates = self.release_holders(facts, boundary);
       let checked_only = occurrence.at == self.mir_body.terminator_loc(occurrence.at.block)
