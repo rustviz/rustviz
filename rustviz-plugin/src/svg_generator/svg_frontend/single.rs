@@ -304,6 +304,7 @@ fn shown(name: &str) -> Option<String> {
 struct Ctx<'a> {
     body: &'a SingleBody,
     rap: &'a ResourceAccessPoint,
+    place: &'a crate::facts::draw_model::PlaceModel,
 }
 
 impl Ctx<'_> {
@@ -365,7 +366,7 @@ impl Ctx<'_> {
         // A move on a place that has no value before it is the place
         // receiving the moved value (a `break` value or a branch value
         // moved into it): its initialization, not a move out.
-        let gains_value = self.body.model.places.get(name).is_some_and(|place| place.legs.iter()
+        let gains_value = Some(self.place).is_some_and(|place| place.legs.iter()
             .filter(|(l, _)| **l == b.leg || l.is_empty() || b.leg.starts_with(&format!("{l}/")))
             .any(|(_, ivs)| ivs.iter().any(|iv| iv.from == b.row && iv.to > b.row && has_value(&iv.state))));
         // (A place with no value before the row can't be moved out of; on
@@ -384,11 +385,13 @@ impl Ctx<'_> {
             Some([exit]) => Some(exit.condition(b.row)),
             _ => None,
         }).flatten();
-        let reassigned = reassigned || gains_value;
+        // (On an exit path a drop is the exit's, stated below, not a
+        // reassignment's.)
+        let reassigned = (reassigned || gains_value) && exit_cond.is_none();
         // (The move can be a boundary of its own on the same row and leg.)
         let moved_here = b.effects.contains(&Fx::Move) && !moved_in
             || (before.is_some_and(has_value) || self.arrows_at(b.row).any(|a| mine(&a)))
-                && self.body.model.places.get(name).is_some_and(|place| place.boundaries.iter()
+                && Some(self.place).is_some_and(|place| place.boundaries.iter()
                 .any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Move)));
         let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
             .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e });
@@ -644,7 +647,19 @@ fn render_with(
             if debug { eprintln!("RV3_SINGLE_DEBUG no body for {} at fn line {fn_line}; bodies {:?}", rap.name(), bodies.iter().map(|b| b.fn_line).collect::<Vec<_>>()); }
             continue;
         };
-        let Some(place) = body.model.places.get(rap.name()) else {
+        // The column's place by MIR local: of the bindings with its name,
+        // the one whose rows its history shares most (same-name bindings
+        // are separate places, D10's precondition).
+        let lines: BTreeSet<usize> = timeline.history.iter().map(|(row, _)| source_line(*row)).collect();
+        let by_local: Vec<&crate::facts::draw_model::PlaceModel> = body.model.places_by_local.values().filter(|p| p.name == *rap.name()).collect();
+        let place = if by_local.len() > 1 {
+            by_local.iter().copied().max_by_key(|p| {
+                let rows: BTreeSet<usize> = p.boundaries.iter().filter(|b| !b.effects.is_empty()).map(|b| b.row)
+                    .chain(p.legs.values().flatten().filter(|iv| has_value(&iv.state)).map(|iv| iv.from)).collect();
+                (rows.intersection(&lines).count(), std::cmp::Reverse(rows.len()))
+            })
+        } else { by_local.first().copied().or_else(|| body.model.places.get(rap.name())) };
+        let Some(place) = place else {
             if debug { eprintln!("RV3_SINGLE_DEBUG no place {} in fn line {fn_line}; places {:?}", rap.name(), body.model.places.keys().collect::<Vec<_>>()); }
             continue;
         };
@@ -653,7 +668,7 @@ fn render_with(
                 body.join_states.iter().filter(|((n, _), _)| n == rap.name()).collect::<Vec<_>>(),
                 serde_json::to_string(place).unwrap_or_default());
         }
-        let ctx = Ctx { body, rap };
+        let ctx = Ctx { body, rap, place };
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
         // A branch forks this place only where an effect (not just the end
@@ -754,8 +769,14 @@ fn render_with(
         let mut merged: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         // Of those, the ones from an arm that leaves (a `break`, a `return`).
         let mut leaving: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
+        // Points observed on a row where their own leg has an effect: the
+        // row is on that path (a spanning interval of another path may
+        // only jump over it).
+        let mut evidenced: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         for (leg, intervals) in &place.legs {
             let drawn = drawn_leg(leg);
+            let effect_rows: BTreeSet<usize> = place.boundaries.iter().filter(|b| b.leg == *leg && !b.effects.is_empty()).map(|b| b.row).collect();
+            evidenced.entry(drawn.clone()).or_default().extend(intervals.iter().filter(|iv| effect_rows.contains(&iv.from)).cloned());
             let mut intervals = intervals.clone();
             if drawn != *leg {
                 // An undivided arm that leaves (its exit row) says nothing
@@ -810,6 +831,7 @@ fn render_with(
             // cell ssC1 puts at the join row).
             let arm_only = merged.get(&leg).cloned().unwrap_or_default();
             let arm_leaves = leaving.get(&leg).cloned().unwrap_or_default();
+            let on_path = evidenced.get(&leg).cloned().unwrap_or_default();
             // The place is on another (child) drawn leg past `row`: an arm
             // of a branch the leg is divided at that doesn't come back here
             // at once (no join, or an arm that goes on past its join).
@@ -833,6 +855,16 @@ fn render_with(
                 // point observed within the row.
                 if !cands.iter().any(|iv| iv.to > row) && !elsewhere(row) {
                     if let Some(cell) = join_cell(row) { return Some(cell); }
+                    // The last point of an effect on this row, on its own
+                    // path: the state that effect leaves.
+                    if let Some(point) = cands.iter().filter(|iv| iv.from == row && on_path.contains(iv)).last() {
+                        return Some(point.state.clone());
+                    }
+                    // Only other points within the row: the state after it is
+                    // the next one observed (the stroke needs it to reach there).
+                    if let Some(next) = intervals.iter().filter(|iv| iv.from > row && !arm_leaves.contains(iv)).min_by_key(|iv| iv.from) {
+                        return Some(next.state.clone());
+                    }
                 }
                 // An observation that ended before `row` only where nothing
                 // reaches it.
@@ -840,8 +872,10 @@ fn render_with(
                 // Paths of an undivided arm that disagree past the row: the
                 // line shows what holds on every path (a `maybe`, a partial
                 // move, a loan on one path), as the borrow checker sees it.
-                let live: Vec<&&Interval<Permission>> = cands.iter().filter(|iv| iv.to > row).collect();
-                if live.iter().any(|iv| arm_only.contains(iv)) && live.windows(2).any(|w| w[0].state != w[1].state) {
+                // (Two or more arms; the leg's own interval can be another
+                // path, a loop's exit, that doesn't run this row.)
+                let live: Vec<&&Interval<Permission>> = cands.iter().filter(|iv| iv.to > row && arm_only.contains(iv)).collect();
+                if live.windows(2).any(|w| w[0].state != w[1].state) {
                     return live.iter().map(|iv| iv.state.clone()).reduce(merge_paths);
                 }
                 cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, !arm_only.contains(iv), iv.to))
@@ -898,7 +932,10 @@ fn render_with(
                     // piece (a dot that gives the value starts one).
                     let covered = intervals.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state) && !arm_leaves.contains(iv))
                         || gives_value && intervals.iter().any(|iv| iv.from <= q && iv.to >= q && has_value(&iv.state));
-                    if !covered && entering.is_none() { continue; }
+                    // (and never through a range the model marks unobserved)
+                    let unobserved = place.unobserved.iter().filter(|(l, _)| drawn_leg(l) == leg)
+                        .flat_map(|(_, ranges)| ranges).any(|&(from, to)| from < q && p < to);
+                    if (!covered || unobserved) && entering.is_none() { continue; }
                     let state = &state;
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
@@ -915,10 +952,10 @@ fn render_with(
                     let rv = if leg.is_empty() { Rv::new(kind) } else { Rv::new(kind).part("line") }
                         .state(&shown_state).var(rap.name()).rows(r1, r2).attrs();
                     let label = leg_arms(&leg).pop().and_then(|(branch, index)| body.arm_labels.get(&branch)?.get(index).cloned());
-                    // An arm's slants into and out of its column take half a
-                    // row at the fork and at the join; the column runs
-                    // straight between them.
-                    let half = (LINE_SPACE / 2) as i64;
+                    // An arm's slants into and out of its column take a third
+                    // of a row at the fork and at the join; the column runs
+                    // straight between them (and through each row's middle).
+                    let half = (LINE_SPACE / 3) as i64;
                     let mut parts: Vec<(f64, i64, f64, i64, String)> = Vec::new();
                     let mut top = y1;
                     if x1 != x {
