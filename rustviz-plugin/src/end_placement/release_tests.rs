@@ -371,3 +371,57 @@ fn box_payload_lender_releases_the_box_column() {
     }
   } });
 }
+
+fn fixture_check(path: &'static str, body: &'static str, verify: for<'tcx> fn(&mut ExprVisitor<'_, 'tcx>, &BodyFacts)) {
+  compile_fixture(path, &mut Check { fixture: path, body, verify });
+}
+
+#[test]
+fn call_result_reference_is_an_outer_holder() {
+  // `let x2 = first(&s);` holds s's loan through first's result; borrowck
+  // ends it at the else arm's print and at the then arm's start (rustc
+  // rejects `downgrade(&mut s)` before x2's last use on the else path).
+  fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/downgrade_ends_1414.rs"), "in_arm", |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.lender == "s" && loan.kind == "shared").unwrap();
+    assert!(outer_class(visitor, info.loan).is_some(), "x2 holds the loan by the holds dataflow");
+  });
+}
+
+#[test]
+fn untracked_reborrow_field_is_an_outer_holder() {
+  // `h = Holder { r: q }` copies q's reference into h.r through an untracked
+  // shared reborrow `&*q`; h.r's place still holds s's loan at each end.
+  fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_1935_field_alternatives.rs"), "run", |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.lender == "s" && loan.source == "borrow").unwrap();
+    assert!(outer_class(visitor, info.loan).is_some());
+    assert!(visitor.reference_effects.ends(info.loan).filter(|end| end.release)
+      .any(|end| end.fact.end_places.iter().any(|place| place.name == "h.r")), "h.r is named at an end");
+  });
+}
+
+#[test]
+fn copied_caller_loan_gives_back_to_the_parameter() {
+  // `let m = s; let o = Some(m); if let Some(x) = o { return x.len(); }`:
+  // x holds a copy of the parameter's reference; its last use gives the
+  // borrow back to s's column, which the walk drew lending to x.
+  fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rv3_facts_review_1854.rs"), "pattern_copy", |visitor, facts| {
+    let info = facts.loans.iter().find(|loan| loan.source == "caller").unwrap();
+    assert_eq!(outer_class(visitor, info.loan), Some(super::super::owner::OuterLender::Caller));
+    let back = visitor.reference_effects.ends(info.loan).filter(|end| end.release).any(|end|
+      marks(visitor, end.fact.occurrence).iter().any(|(_, e, _)| matches!(e,
+        ExternalEvent::StaticDie { from: ResourceTy::Value(from), to: ResourceTy::Deref(to), .. }
+          if from.name() == "x" && to.name() == "s")));
+    assert!(back, "x gives s's caller loan back to s");
+  });
+}
+
+#[test]
+fn call_result_on_a_let_chain_failure_edge_waits_for_its_leg() {
+  // x5 holds v5's loan through Index's result and its release falls on the
+  // let-chain's failure edge, which the layout has no leg for yet.
+  fixture_check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/edition2024/let_chain_use_before_end_1424.rs"), "chain_in_else_if",
+    |visitor, facts| {
+      let info = facts.loans.iter().find(|loan| loan.lender.starts_with("v5") && loan.holders.iter().any(|h| h == "x5")).unwrap();
+      assert_eq!(outer_class(visitor, info.loan), None);
+    });
+}

@@ -304,7 +304,37 @@ impl<'a> ExprVisitor<'a, '_> {
         let holders = if self.release_owners.projected_drops.contains_key(&end.key()) { BTreeMap::new() }
           else { self.release_holders(facts, end).into_iter()
             .filter(|(_, (_, rap))| self.column_on_release_leg(&site, rap)).collect() };
-        let lender = lender.clone().filter(|to| to.extract_rap().is_none_or(|rap|
+        // A caller loan held by another column at its end (`let m = s;
+        // let o = Some(m); if let Some(x) = o { .. }`) is drawn by the walk
+        // as lent from the parameter (`s` to `x`); it gives the borrow back
+        // to the parameter's column. Held by the parameter itself, it has
+        // no lender column in this body.
+        // Only a copy of the parameter's own reference gives back to it: a
+        // reborrow child ending here gives its own loan back.
+        // The parameter's own region holds its caller loan everywhere, so
+        // the other holder is the column the loan reached.
+        let is_param = |slot: &TransientPlace| loan.source == "caller" && slot.projection.is_empty()
+          && loan.lender_local == Some(slot.local);
+        let other_holder = holders.iter().any(|(slot, (evidence, _))| *evidence != HolderEvidence::Caller && !is_param(slot));
+        // A shared parameter (`&T`) is `Copy` and stays initialized; a
+        // `&mut` one only reaches another holder by a move or a reborrow.
+        let back = (loan.source == "caller" && loan.kind == "shared").then(|| loan.lender_local
+            .and_then(|param| Some(&self.raps.place(param, facts.bindings.locals.get(&param)?)?.rap))
+            .filter(|rap| rap.is_ref()).map(|rap| ResourceTy::Deref(rap.clone()))).flatten();
+        // A reborrow made through the parameter itself that ends here gives
+        // the parameter back on its own.
+        let copied = back.is_some() && !facts.loans.iter().any(|child|
+          child.made_through.contains(&loan.loan)
+            && self.release_lender(facts, child) == back
+            && self.reference_effects.ends(child.loan)
+              .any(|other| other.release && other.fact.occurrence == end.fact.occurrence));
+        let mut holders = holders;
+        let lender = if end.release && other_holder && copied {
+          // The give-back on the parameter's column stands for it.
+          if back.is_some() { holders.retain(|slot, _| !is_param(slot)); }
+          back
+        } else { lender.clone() };
+        let lender = lender.filter(|to| to.extract_rap().is_none_or(|rap|
           self.column_on_release_leg(&site, rap) && self.release_endpoint_in_scope(facts, end, rap)));
         releases.push(Release {
           site, end, holders, lender,
@@ -634,15 +664,23 @@ impl<'a> ExprVisitor<'a, '_> {
         && proof.definition.is_some_and(|def| super::dominates(body, def.at, release.end.fact.occurrence.at)));
     let mut proven_loans = BTreeMap::<HolderKey, BTreeSet<usize>>::new();
     let mut definitions = BTreeMap::<HolderKey, BTreeSet<_>>::new();
+    let mut unproven = BTreeSet::<HolderKey>::new();
     for release in &plan.releases {
       for slot in release.holders.keys() {
         let key = (slot.clone(), release.end.fact.occurrence);
-        definitions.entry(key.clone()).or_default().extend(release.end.fact.holder_proofs.iter()
-          .filter(|proof| !proof.retains && transient_place(&proof.slot) == *slot).map(|proof| proof.definition));
+        let proofs: Vec<_> = release.end.fact.holder_proofs.iter()
+          .filter(|proof| !proof.retains && transient_place(&proof.slot) == *slot).map(|proof| proof.definition).collect();
+        if proofs.is_empty() { unproven.insert(key.clone()); }
+        definitions.entry(key.clone()).or_default().extend(proofs);
         if dominant(release, slot) { proven_loans.entry(key).or_default().insert(release.end.loan); }
       }
     }
-    proven_loans.retain(|key, _| definitions.get(key).is_some_and(|defs| defs.len() == 1));
+    // A reference local's other loan with no reaching proof may still have
+    // arrived through a call's result (`r = v.first()` in a let-chain), so
+    // only a field, whose struct's single lifetime is the known source of
+    // the extra loan, drops an unproven alternative.
+    proven_loans.retain(|key, _| definitions.get(key).is_some_and(|defs| defs.len() == 1)
+      && (!key.0.projection.is_empty() || !unproven.contains(key)));
     for release in &mut plan.releases {
       let occurrence = release.end.fact.occurrence;
       let loan = release.end.loan;
@@ -774,6 +812,7 @@ impl<'a> ExprVisitor<'a, '_> {
     }
 
     let mut marks = HolderMarks::new();
+    let mut row_marks = BTreeMap::<(TransientPlace, Path, usize), (usize, ResourceAccessPoint, bool, rustc_middle::mir::Location)>::new();
     for ((slot, occurrence), (site, rap, ends)) in holders {
       if ends.values().all(|end| !end.release) && self.moves_enclosing_value(&slot, occurrence)
         && moves_column(self.preprocessed_events, site.row, &rap)
@@ -785,8 +824,43 @@ impl<'a> ExprVisitor<'a, '_> {
         else if ends.values().all(|end| !end.release) { ReleaseRule::HoldEnd }
         else { ReleaseRule::Handoff };
       let ends: Vec<_> = ends.into_values().collect();
+      // A second end for a holder that already has a mark on the same leg
+      // and row folds into it: the column stops once, and a later dot on
+      // that row would sit below where its line ends. A store into the
+      // holder on that row (a repoint) separates the old value's end from
+      // the new one's.
+      let stored_on_row = self.reference_effects.stores.values().any(|store| store.row == site.row
+        && TransientPlace::new(self.tcx, store.destination) == slot);
+      let releases_here = ends.iter().any(|end| end.release);
+      if let Some((first, first_rap, first_releases)) = row_marks.get_mut(&(slot.clone(), site.path.clone(), site.row))
+        .filter(|_| !releases_here || !stored_on_row)
+        // Only a later end on the same run: the first mark's instruction
+        // dominates this one (not an alternative route through the row).
+        .filter(|(.., at)| super::dominates(self.mir_body, *at, occurrence.at))
+        .map(|(id, rap, releases, _)| (*id, rap.clone(), releases))
+      {
+        // The release says what the column's end means; a hold end on the
+        // same row ("stops using … remains live") is subsumed by it.
+        let title = self.holder_title(facts, &slot, &rap, &ends);
+        if releases_here && !*first_releases {
+          self.row_layout.holder_handoff_titles.insert(first, title);
+          *first_releases = true;
+        } else if releases_here {
+          if let Some(existing) = self.row_layout.holder_handoff_titles.get_mut(&first) {
+            if !existing.contains(&title) {
+              if !existing.ends_with('.') { existing.push('.'); }
+              existing.push(' ');
+              existing.push_str(&title);
+            }
+          }
+        }
+        for end in &ends { self.omitted_release_marks.insert(end.key(), "folded into the holder's mark on the same row"); }
+        marks.insert((slot, occurrence), (first, first_rap.clone(), rule));
+        continue;
+      }
       let id = *self.unique_id;
       *self.unique_id += 1;
+      row_marks.insert((slot.clone(), site.path.clone(), site.row), (id, rap.clone(), ends.iter().any(|end| end.release), occurrence.at));
       for end in ends.iter().filter(|end| !end.release) {
         if let Some((transfer, title)) = self.shared_aggregate_reborrows.get(&end.fact.occurrence.at) {
           self.row_layout.aggregate_titles.insert(*transfer, title.clone());
@@ -811,7 +885,7 @@ impl<'a> ExprVisitor<'a, '_> {
       let from = ResourceTy::Value(rap.clone());
       let event = if let Some(caller) = caller {
         let to = ResourceTy::Caller;
-        if caller.kind == "mut" {
+        if self.drawn_borrow_kind(&rap).unwrap_or(caller.kind == "mut") {
           ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
             still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() }
         } else {
@@ -886,7 +960,13 @@ impl<'a> ExprVisitor<'a, '_> {
       }
       let noun = if to.extract_rap().is_some_and(|rap| rap.drops_nothing()) { "value" } else { "resource" };
       let of_ref_var = matches!(&to, ResourceTy::Value(rap) if rap.is_ref());
-      let event = if matches!(info.kind, "mut" | "unique") {
+      // A reference holder gives back the issued loan's kind (a shared
+      // reborrow of a mutable loan returns it mutably through the chain);
+      // a value holder (`Some(r)`) returns the kind its column was drawn
+      // borrowing.
+      let mutable = holder.filter(|(rap, _)| !rap.is_ref()).and_then(|(rap, _)| self.drawn_borrow_kind(rap))
+        .unwrap_or(matches!(info.kind, "mut" | "unique"));
+      let event = if mutable {
         ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
           still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new() }
       } else {
@@ -948,7 +1028,9 @@ impl<'a> ExprVisitor<'a, '_> {
     holder: Option<(&ResourceAccessPoint, bool)>, rule: ReleaseRule,
   ) {
     let Some(kind) = loan_kind_word(loan) else { return };
-    let place = if rule == ReleaseRule::Reborrow {
+    let caller_back = matches!(to, ResourceTy::Deref(rap) if loan.source == "caller" && rap.ref_local() == loan.lender_local)
+      .then(|| format!("what {} points to", styled_name_html(to.extract_rap().map_or("", |rap| rap.name()))));
+    let place = if caller_back.is_some() { caller_back } else if rule == ReleaseRule::Reborrow {
       self.fork_lender(loan).or_else(|| {
         let rap = to.extract_rap()?;
         let place = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, loan)?;
@@ -1074,6 +1156,26 @@ impl<'a> ExprVisitor<'a, '_> {
         else { "the value carrying this borrow" };
       format!("{name} stops using {value}. {continuing}")
     }
+  }
+
+  /// The kind of borrow the drawing gave this holder column (its borrow
+  /// arrows into it), when all of them agree: `true` for mutable. A
+  /// give-back from the holder has that kind, so a column ends a borrow of
+  /// the kind it started.
+  fn drawn_borrow_kind(&self, rap: &ResourceAccessPoint) -> Option<bool> {
+    fn walk(events: &[(usize, ExternalEvent)], rap: &ResourceAccessPoint, kinds: &mut (bool, bool)) {
+      for (_, event) in events {
+        match event {
+          ExternalEvent::StaticBorrow { to: ResourceTy::Value(to), .. } if to == rap => kinds.0 = true,
+          ExternalEvent::MutableBorrow { to: ResourceTy::Value(to), .. } if to == rap => kinds.1 = true,
+          ExternalEvent::Branch { branches, .. } => for branch in branches { walk(&branch.e_data, rap, kinds) },
+          _ => {}
+        }
+      }
+    }
+    let mut kinds = (false, false);
+    walk(self.preprocessed_events, rap, &mut kinds);
+    match kinds { (true, false) => Some(false), (false, true) => Some(true), _ => None }
   }
 
   /// A hold end where the statement moves the value enclosing the holder

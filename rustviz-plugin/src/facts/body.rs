@@ -4234,6 +4234,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     }
 
     let iterators: Vec<_> = body.local_decls.indices().filter(|l| for_iter(*l) && !cx.names.locals.contains_key(l)).collect();
+    // Tracked reborrows made through each loan (`m = &mut *r` for r's loan).
+    let mut tracked_children = BTreeMap::<usize, Vec<usize>>::new();
+    for child in loans.iter().filter(|l| l.source == "borrow") {
+        for &parent in &child.made_through { tracked_children.entry(parent).or_default().push(child.loan); }
+    }
     let end_provenance = |flow: &mut Flow<'_, '_, 'tcx>, loc: Location, bi: BorrowIndex, li: &LoanInfo, only: Option<Place<'tcx>>| {
         let caller_slot = bi.index().checked_sub(base).and_then(|id| untracked[id].param).and_then(|param| {
             // A mutable binding may already contain a different reference.
@@ -4270,6 +4275,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 (belongs(p) || li.via_call.contains(&name) || tested.is_some() && li.holders.contains(&name))
                     .then_some(EndPlace::new(tcx, p, name))
             };
+            let any_column = |p: Place<'tcx>| Some(EndPlace::new(tcx, p, cx.name(p)?));
             let carries = |p, at| held_by_place(p, t.start_index(at)).contains(&bi.index());
             let mut record = |trace: super::holder_path::Trace<'tcx>| {
                 let mut path = trace.steps;
@@ -4284,16 +4290,47 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     transfers.insert(path);
                 }
             };
-            let candidates = columns.iter().chain(&synth)
-                .filter(|(_,p,name)| belongs(*p) || can_name(name)).map(|(_,p,_)|*p)
-                .chain(iterators.iter().map(|l| Place::from(*l)));
-            for place in candidates {
-                if only.is_some_and(|p| p != place) { continue; }
+            let holding = |place: Place<'tcx>| {
                 let start = carries(place, loc);
                 let mid = held_by_place(place, t.mid_index(loc)).contains(&bi.index());
-                if !start && (!mid || loc.statement_index == body[loc.block].statements.len()) { continue; }
+                (start || mid && loc.statement_index < body[loc.block].statements.len()).then_some(start)
+            };
+            // The loan's own slots and call results name its holders. When
+            // none of them holds it here, a drawn column whose place holds
+            // the loan just before the edge (`held_by_place`) does: a slot
+            // filled by an untracked reborrow (`h.r = &*q`), a value that a
+            // store through a reference filled.
+            let all: Vec<_> = columns.iter().chain(&synth).map(|(_, p, name)| (*p, Some(name)))
+                .chain(iterators.iter().map(|l| (Place::from(*l), None)))
+                .filter(|(p, _)| only.is_none_or(|only| only == *p))
+                .filter_map(|(p, name)| holding(p).map(|start| (p, start, name))).collect();
+            let named_holders: Vec<_> = all.iter()
+                .filter(|(p, _, name)| name.is_none() || belongs(*p) || name.is_some_and(|n| can_name(n)))
+                .map(|&(p, start, _)| (p, start)).collect();
+            let fallback = named_holders.is_empty();
+            // A projected place whose own type has no lifetime (`shared.left:
+            // String` through `shared: &Pair`) holds no loan of its own: its
+            // local's origins are not its value's.
+            // A place that holds this loan only as the parent of its own
+            // tracked reborrow (`m = &mut *r` keeps r's loan) is that
+            // reborrow's holder; the reborrow gives the parent back.
+            let children = tracked_children.get(&li.loan).map(Vec::as_slice).unwrap_or(&[]);
+            let reborrows = |p: Place<'tcx>| {
+                let held = held_by_place(p, t.start_index(loc));
+                children.iter().any(|c| held.contains(c))
+            };
+            let held: Vec<_> = if fallback {
+                all.iter().filter(|(p, ..)| p.projection.is_empty() || !regions_of(decl_place_ty(tcx, body, *p)).is_empty())
+                    .filter(|(p, ..)| !reborrows(*p))
+                    .map(|&(p, start, _)| (p, start)).collect()
+            } else { named_holders };
+            for &(place, start) in &held {
+                // A struct holds the loan through its field: the field's
+                // column is the holder (`h.r`, not `h`).
+                if fallback && held.iter().any(|&(other, _)| other != place && place_under(other, place)) { continue; }
                 let before = if start { loc } else { loc.successor_within_block() };
-                record(source_slots.trace(before, place, issued, &named, &carries));
+                record(if fallback { source_slots.trace(before, place, issued, &any_column, &carries) }
+                    else { source_slots.trace(before, place, issued, &named, &carries) });
             }
             if let Some((read, input)) = tested {
                 if carries(input, read) { record(source_slots.trace(read, input, issued, &named, &carries)); }

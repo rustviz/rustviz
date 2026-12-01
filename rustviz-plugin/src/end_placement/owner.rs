@@ -47,19 +47,15 @@ pub(super) enum OuterRejection {
   HolderNotLiveBeforeTest,
 }
 
-/// The holder side of an outer-reference release: the ending MIR place
-/// must be drawn as a column. The place is a borrowck end place, a slot
-/// whose reaching value carries the loan to this end, or the receiver a
-/// call stored the reference into (`stored_receiver`). Three kinds of
-/// column qualify:
-///
-/// - a reference local that holds the loan directly (`let r = &x;`, a
-///   copy or move of it);
-/// - a field column of a struct or tuple local (`h.r` in
-///   `let h = Holder { r: &x };`);
-/// - a local whose value holds the borrow without being a reference
-///   (`v` after `v.push(x.as_str())`, a closure capturing `&b`, an
-///   `Option<&T>`, an array of references).
+/// The holder side of an outer-reference release: a drawn column holds the
+/// loan at an end exactly when its place holds the loan just before the
+/// edge (the facts' `held_by_place`, which names the borrowck end places).
+/// The place is such an end place, a slot whose reaching value carries the
+/// loan to this end, or the receiver a call stored the reference into
+/// (`stored_receiver`). The column can be a reference local however it got
+/// the reference (`let r = &x;`, `let x = v.first();`, a copy), a field
+/// column (`h.r`), or a value carrying the borrow (a closure capturing `&b`,
+/// `Vec<&str>`, `Option<&T>`, an array of references).
 ///
 /// ```ignore
 /// let h = Holder { r: &s };
@@ -68,14 +64,9 @@ pub(super) enum OuterRejection {
 /// Borrowck ends `s`'s loan on the else edge (no later use of `h.r`) and
 /// after `read` on the then leg. The holder is the column `h.r`.
 ///
-/// A reference local that received the loan through a call's result
-/// (`let x = v.first()`) is not yet an outer holder: its ends inside
-/// let-chains and joins still need the legacy placement (see the r48
-/// report's blocker list).
-///
 /// Returns the holder's root local, whose storage must be live before the
 /// test for the release to be drawn on the conditional's legs.
-pub(super) fn outer_holder(body: &Body<'_>, facts: &BodyFacts, loan: &LoanInfo, place: &crate::facts::EndPlace) -> Option<Local> {
+pub(super) fn outer_holder(facts: &BodyFacts, place: &crate::facts::EndPlace) -> Option<Local> {
   let holder = Local::from_usize(place.local);
   if !place.projection.is_empty() {
     let slot = crate::facts::TransientPlace { local: holder, projection: place.projection.clone() };
@@ -83,16 +74,41 @@ pub(super) fn outer_holder(body: &Body<'_>, facts: &BodyFacts, loan: &LoanInfo, 
       .is_some_and(|places| places.contains(&slot)).then_some(holder);
   }
   facts.bindings.locals.get(&holder)?;
-  let ty = body.local_decls[holder].ty;
-  // A caller loan carried by a value (`o = Some(s)`) is drawn by the walk
-  // as a borrow from the parameter's column (`s` lends to `x` copied out of
-  // `o`). The planner has no give-back to that column yet.
-  let holds = if ty.is_ref() {
-    loan.direct_locals.contains(&holder)
-  } else {
-    loan.source != "caller" && ty.walk().any(|arg| matches!(arg.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)))
-  };
-  holds.then_some(holder)
+  Some(holder)
+}
+
+/// The occurrence leaves a let-chain (`if let Some(x) = o && c { .. }`) on
+/// a failure edge or lies on its failure side, or it is an edge of a
+/// guarded match, where a failed guard resumes pattern selection.
+fn let_chain_failure(tcx: TyCtxt<'_>, facts: &BodyFacts, occurrence: Occurrence, arms: &[crate::facts::SourceArm]) -> bool {
+  fn chain(e: &rustc_hir::Expr<'_>) -> bool {
+    match e.kind {
+      rustc_hir::ExprKind::DropTemps(inner) => chain(inner),
+      rustc_hir::ExprKind::Let(..) => true,
+      rustc_hir::ExprKind::Binary(op, l, r) if op.node == rustc_hir::BinOpKind::And => chain(l) || chain(r),
+      _ => false,
+    }
+  }
+  let let_chain = |branch| matches!(tcx.hir_node(branch),
+    rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(cond, ..), .. })
+      if matches!(cond.kind, rustc_hir::ExprKind::DropTemps(inner) if matches!(inner.kind, rustc_hir::ExprKind::Binary(..)) && chain(inner))
+        || matches!(cond.kind, rustc_hir::ExprKind::Binary(..)) && chain(cond));
+  // Inside the failure side, reached after the chain may have run part way,
+  // or in an arm after a guard that may have run and failed.
+  let after_guard = |arm: &crate::facts::SourceArm| matches!(tcx.hir_node(arm.branch),
+    rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), .. })
+      if arms.iter().position(|a| a.guard.is_some()).is_some_and(|first| arm.index > first));
+  if arms.iter().any(|arm| arm.index != 0 && let_chain(arm.branch) || after_guard(arm)) { return true; }
+  let Some(to) = occurrence.successor else { return false };
+  facts.switches.iter().any(|switch| switch.edge.switch == occurrence.at && switch.edge.successor == to.block
+    && switch.branch.is_some_and(|branch| match tcx.hir_node(branch) {
+      rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::If(..), .. }) => switch.arm != Some(0) && let_chain(branch),
+      // A failed guard resumes pattern selection; the route from the guard
+      // into a later arm is not drawn yet.
+      rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, arms, _), .. }) =>
+        arms.iter().any(|arm| arm.guard.is_some()),
+      _ => false,
+    }))
 }
 
 /// A call that stores a reference into its mutable receiver
@@ -278,8 +294,11 @@ impl Owners {
           arms.extend(facts.entered(ev.occurrence.at, ev.occurrence.successor));
           ev.end_places.iter().chain(ev.holder_proofs.iter().filter(|proof| !proof.retains).map(|proof| &proof.slot))
             .chain(stored_receiver(body, facts, id, ev.occurrence))
+            // A parameter whose reborrow keeps its caller loan restricted
+            // (`slot = next` reborrows `*next`) is still its holder.
+            .chain(ev.caller_slot.iter())
             .any(|place| {
-              let Some(holder) = outer_holder(body, facts, loan, place) else { return false };
+              let Some(holder) = outer_holder(facts, place) else { return false };
               direct_holder = true;
               // A desugared match (`?`, `for`, `.await`) has no drawn legs.
               arms.iter().filter(|arm| {
@@ -288,11 +307,27 @@ impl Owners {
                   rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, _, source), .. })
                     if *source != rustc_hir::MatchSource::Normal)
               }).any(|arm| {
-                facts.tests_of(arm.branch).into_iter().any(|test| body.args_iter().any(|arg| arg == holder)
-                  || storage.get(&holder).is_some_and(|sites| sites.iter().any(|&live| super::dominates(body, live, test))))
+                // A parameter is live before every test, including an
+                // irrefutable `if let _ = ..` that has none.
+                body.args_iter().any(|arg| arg == holder) || facts.tests_of(arm.branch).into_iter().any(|test|
+                  storage.get(&holder).is_some_and(|sites| sites.iter().any(|&live| super::dominates(body, live, test))))
               })
             })
         });
+        // A reference filled by a call (`let x = v.first();`) whose release
+        // falls on a let-chain's failure edge needs a leg on the failure
+        // side that the layout does not draw yet.
+        let from_call = |end: &crate::facts::repoints::Boundary<'_>| end.fact.end_places.iter().any(|place|
+          place.projection.is_empty() && body.local_decls[Local::from_usize(place.local)].ty.is_ref()
+            && !loan.direct_locals.contains(&Local::from_usize(place.local)));
+        if outer_holder && effects.ends(id).any(|end| end.release && from_call(&end) && {
+          let mut arms = crate::facts::location_arms(tcx, body, facts, end.fact.display_location);
+          arms.extend(facts.entered(end.fact.occurrence.at, end.fact.occurrence.successor));
+          let_chain_failure(tcx, facts, end.fact.occurrence, &arms)
+        })
+        {
+          return Err(OuterRejection::MissingReleaseLeg);
+        }
         if outer_holder { Ok(lender) }
         else if direct_holder { Err(OuterRejection::HolderNotLiveBeforeTest) }
         else { Err(OuterRejection::NoHolderColumn) }
