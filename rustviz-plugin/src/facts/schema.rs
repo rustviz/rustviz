@@ -996,6 +996,8 @@ pub(crate) struct SyntheticCell {
     pub lent: Vec<Lent>,
     pub may_lend: bool,
     pub holds: BTreeSet<usize>,
+    /// The reference it holds is still in use (`liveness.rs`).
+    pub(crate) live: super::liveness::Live,
 }
 
 pub(crate) type SyntheticCells = BTreeMap<TransientPlace, SyntheticCell>;
@@ -1332,6 +1334,9 @@ pub struct State {
     /// An initialized reference whose slot or current referent is still borrowed.
     #[serde(skip)]
     pub(crate) lent_references: BTreeSet<String>,
+    /// Reference columns whose slot is still in use here (`liveness.rs`).
+    #[serde(skip)]
+    pub(crate) live_references: BTreeSet<String>,
     /// Reference projections use the origins of their own MIR place.
     #[serde(skip)]
     pub(crate) field_holds: BTreeMap<String, BTreeSet<usize>>,

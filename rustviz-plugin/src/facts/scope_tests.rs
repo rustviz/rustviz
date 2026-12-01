@@ -1325,3 +1325,33 @@ fn assignment_review_a_place_is_never_its_own_child() {
         assert!(drop.fields.is_empty(), "the enum has no pictured child to drop: {:?}", drop.fields);
     });
 }
+
+/// #1966 round 62: a reference slot that rustc's own liveness reads later
+/// is live in the facts, whether or not it carries a local loan. `s` holds
+/// a `&'static str` (no local loan) and is read by `show(s)` on the next
+/// row; `q` is lent by `&q` into `nested` until its last use.
+#[test]
+fn reference_liveness_follows_rustc_liveness() {
+    use rustc_mir_dataflow::{impls::MaybeLiveLocals, Analysis};
+    with_fixture_body("static_basic", "main", |tcx, facts| {
+        let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, facts.def_id.expect_local());
+        let body = &bwf.body;
+        let slot = facts.bindings.columns["s"][0];
+        // rustc: `s` is live right after `let s = GREETING` assigns it.
+        let mut live = MaybeLiveLocals.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body);
+        let store = body.basic_blocks.iter_enumerated().flat_map(|(block, data)| data.statements.iter().enumerate()
+            .filter_map(move |(statement_index, st)| matches!(&st.kind, rustc_middle::mir::StatementKind::Assign(a)
+                if a.0.local == slot && a.0.projection.is_empty()).then_some(Location { block, statement_index })))
+            .next().expect("let s");
+        // Backward analysis: "before the primary effect" is program order's after.
+        live.seek_before_primary_effect(store);
+        assert!(live.get().contains(slot), "rustc reads s after its store");
+        let row = facts.rows.iter().find(|row| row.line == 12).expect("the let row");
+        assert!(row.after.live_references.contains("s"), "s is live after `let s = GREETING`");
+        assert!(row.after.holds.get("s").is_none_or(|loans| loans.is_empty()), "s carries no local loan");
+    });
+    with_fixture_body("known_bugs/1732_stored_loan_kinds", "slots", |_, facts| {
+        let row = facts.rows.iter().find(|row| row.line == 70).expect("the push row");
+        assert!(row.after.live_references.contains("q"), "q stays live while `&q` is held");
+    });
+}

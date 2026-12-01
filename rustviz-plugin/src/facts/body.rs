@@ -6978,6 +6978,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 .map(|(key, _)| key).collect();
             (!places.is_empty()).then_some((id, places))
         }).collect();
+    let mut liveness = super::liveness::Liveness::new(tcx, body, bwf);
     let mut state_at = |exits: &[Location], after: bool, imaginary: bool, runtime: Option<&[Location]>,
                         adjacent: Option<&BTreeMap<Location, Location>>, point: Option<SegmentPoint>| -> State {
         let edge_to = match point {
@@ -7870,6 +7871,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 }
             }
         }
+        liveness.mark(&mut st, &reference_slots, exits, after, edge_to);
         st
     };
     let mut branch_tests = rustc_data_structures::fx::FxIndexMap::<_, BTreeSet<_>>::default();

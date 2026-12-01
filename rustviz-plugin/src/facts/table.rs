@@ -112,7 +112,8 @@ pub struct Cell {
     /// column (only variable columns have them).
     pub holds: Vec<usize>,
     pub(crate) caller_reborrow: bool,
-    lent_reference: bool,
+    /// The slot's reference is still in use (`liveness.rs`).
+    live_reference: super::liveness::Live,
     pub holder_type: Option<HolderType>,
     pub manually_taken: Option<Extraction>,
     pub option_holds: Vec<usize>,
@@ -145,7 +146,10 @@ impl Cell {
     }
 
     pub(crate) fn reference_live(&self) -> Option<bool> {
-        self.reference_type.map(|_| !self.holds.is_empty() || self.caller_reborrow || self.lent_reference)
+        // `live_reference` is set where a boundary state is built. A cell
+        // copied from another snapshot keeps the loans it carries as the
+        // minimum evidence of use.
+        self.reference_type.map(|_| self.live_reference.0 || !self.holds.is_empty() || self.caller_reborrow)
     }
 }
 
@@ -207,7 +211,7 @@ impl<'a> ObservedCell<'a> {
     pub(crate) fn reference_live(self) -> Option<bool> {
         match self.cell {
             Ok(cell) => cell.reference_live(),
-            Err(cell) => cell.reference_type.map(|_| !cell.holds.is_empty()),
+            Err(cell) => cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty()),
         }
     }
 }
@@ -276,7 +280,7 @@ impl<'a> DrawKey<'a> {
             },
             Err(cell) => Self {
                 init: cell.init, parts: None, absent: &cell.absent, maybe_absent: &cell.maybe_absent,
-                lent: loans(&cell.lent), reference_live: cell.reference_type.map(|_| !cell.holds.is_empty()),
+                lent: loans(&cell.lent), reference_live: cell.reference_type.map(|_| cell.live.0 || !cell.holds.is_empty()),
                 manually_taken: None,
             },
         }
@@ -1220,7 +1224,7 @@ impl StateTable {
             cell.maybe_replaced_references = here.maybe_replaced_references;
             cell.reference_carriers = here.reference_carriers;
             cell.caller_reborrow = here.caller_reborrow;
-            cell.lent_reference = here.lent_reference;
+            cell.live_reference = here.live_reference;
             cell.may_lend = here.may_lend;
             cell.borrowed_from = here.borrowed_from;
             cell.holder_sources = here.holder_sources;
@@ -1770,7 +1774,7 @@ fn cells_of(st: &State) -> Cells {
                 ).unwrap_or_default(),
                 caller_reborrow: st.locals.get(col).copied().flatten()
                     .is_some_and(|local| st.caller_reborrow.contains(&local)),
-                lent_reference: st.lent_references.contains(col),
+                live_reference: super::liveness::Live(st.live_references.contains(col)),
                 holder_type: st.holder_types.get(col).copied(),
                 manually_taken: st.manually_taken.get(col).cloned(),
                 option_holds: st.option_holds.get(col).cloned().unwrap_or_default(),

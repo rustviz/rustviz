@@ -69,6 +69,7 @@ pub(super) fn synthetic_cell<'tcx>(tcx: TyCtxt<'tcx>, flow: &mut Flow<'_, '_, 't
         lent: Vec::new(),
         may_lend: false,
         holds: BTreeSet::new(),
+        live: Default::default(),
     })
 }
 
