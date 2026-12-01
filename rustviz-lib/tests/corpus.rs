@@ -10884,11 +10884,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // D2: after the swap m1 holds w's reference but its last use is L71; m2 held it before the swap, and its lifetime keeps w borrowed to L72.
             "w's resource is no longer mutably borrowed. The borrow checker kept it borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before.",
             "m2's mutable borrow of u ends. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource",
-            "hold.r's immutable borrow ends",
+            "hold.r stops using its shared reference. p stays borrowed until other's last use.",
             // D2 (decisions 12-01): only o's single lifetime keeps a borrowed after h's last use; rustc: `a.push('x')` between the two prints is E0502, pointing at o's later use.
             "h stops using its shared reference. a stays borrowed until o's last use.",
-            "h2's mutable borrow ends",
-            "m's mutable borrow ends",
+            "h2 stops using its mutable reference. c stays borrowed until o2's last use.",
+            "m stops using its mutable reference. x stays borrowed until rb's last use.",
             "m1's mutable borrow ends",
         ],
         must_not_contain: &[
@@ -10898,7 +10898,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "o2's mutable borrow of c ends",
             "m2's mutable borrow of w ends",
             "rb's mutable borrow of x ends",
+            "=hold.r's immutable borrow ends",
             "=h's immutable borrow ends",
+            "=h2's mutable borrow ends",
+            "=m's mutable borrow ends",
         ],
     },
     TooltipExpect {
@@ -29452,17 +29455,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // D1: the arm's dot says what its value borrows and that the store
         // comes after the join; the join says what the stored value
         // borrows. MIR writes t / m / h.o only in the join block, and the
-        // None arm borrows nothing (so "if the branch that borrows ran").
+        // None arm borrows nothing. Its result can still explain when
+        // the common store takes place.
         must_contain: &[
             "This branch's value immutably borrows s's resource; it is stored in t after the branches join.",
             "t now holds the selected branch's value, which immutably borrows s's resource if the branch that borrows ran.",
             "This branch's value immutably borrows u's resource; it is stored in m after the branches join.",
             "This branch's value immutably borrows s's resource; it is stored in h.o after the branches join.",
+            "m now holds the selected branch's value, which immutably borrows u's resource if the branch that borrows ran.",
         ],
         must_not_contain: &[
-            // The old arm dot said only when the store happens.
-            "=The assignment to t takes place after the branches join.",
-            "=The assignment to m takes place after the branches join.",
+            "=t now holds the selected branch's value, which immutably borrows s's resource.",
+            "=m now holds the selected branch's value, which immutably borrows u's resource.",
         ],
     },
     TooltipExpect {
@@ -31443,8 +31447,10 @@ fn review_titles_stacked_move_1875() {
     // MIR borrows arr before moving it into drop. A use of r after
     // that move gives E0505.
     let svg = run_with_local_backend("unused_arm_binding_move_1503").timeline_panel_string();
+    check_review_tip(&svg, "arr@L64-65:line:full_privilege",
+        &["arr is the owner of the resource"], &["was moved out"]);
     let borrowed = tooltip_of_id(&svg, "arr@L65:line:partial_privilege").unwrap();
-    assert_review_title(&borrowed, &["arr is the owner of the resource", "arr's resource is being shared"],
+    assert_review_title(&borrowed, &["arr's resource is being shared", "r holds a shared borrow"],
         &["arr's value was moved out"]);
 }
 
@@ -36171,7 +36177,9 @@ fn progen_1906_statement_boundaries() {
         ("1127_03_drop_without_value", "s3", 12, "full_privilege", "owner of the resource"),
         ("2711_02_oracle_moved", "s5", 7, "full_privilege", "owner of the resource"),
         ("2711_03_drop_without_value", "s5", 7, "full_privilege", "owner of the resource"),
-        ("1127_08_oracle_usable", "p", 18, "full_privilege_uninit", "p.a and p.b were moved out"),
+        // Destructuring moved both fields out of an initialized aggregate.
+        // The remaining slot is partially moved, with nothing left to drop.
+        ("1127_08_oracle_usable", "p", 18, "full_privilege", "p.a and p.b were moved out"),
         ("1127_17_oracle_moved", "p", 20, "full_privilege", "owner of the resource"),
         ("1127_50_oracle_moved", "s2", 15, "full_privilege", "owner of the resource"),
         ("1127_50_oracle_moved", "s4", 15, "full_privilege", "owner of the resource"),
@@ -36874,15 +36882,26 @@ fn part_loans_follow_the_drawn_arm() {
         assert_eq!(*left, expected_left);
         assert!(tip.contains(field) && !tip.contains(sibling), "{tip}");
     }
-    let between = tooltip_of_id(&tl, "p@L13-15:branch_line:revoked_privilege").unwrap();
-    assert!(between.contains("p is the owner of the resource; p.b is mutably borrowed by r, so you can't use p as a whole"), "{between}");
+    let elements = common::svg::rv_elements(&tl);
+    for row in 13..15 {
+        let stroke = elements.iter().find(|e| e.kind == "branch_line"
+            && e.var.as_deref() == Some("p") && e.state.as_deref() == Some("revoked_privilege")
+            && e.line.as_deref().and_then(|l| l.parse::<usize>().ok()).is_some_and(|l| l <= row)
+            && e.line_end.as_deref().and_then(|l| l.parse::<usize>().ok()).is_some_and(|l| row < l))
+            .unwrap_or_else(|| panic!("p's lent arm has no stroke after L{row}"));
+        let tip = tooltip_of_id(&tl, &stroke.id).unwrap();
+        assert_review_title(&tip,
+            &["p is the owner of the resource; p.b is mutably borrowed by r, so you can't use p as a whole"],
+            &["p.a is mutably borrowed"]);
+    }
     assert!(tooltip_of_id(&tl, "p@L15-16:branch_line:full_privilege").is_some());
     // A loan through a raw pointer or a shared reference stored in h
     // doesn't conflict with borrowing h as a whole (line 26 compiles).
-    assert!(tooltip_of_id(&tl, "h@L23-28:line:full_privilege").is_some());
+    assert_owner_title("rv3_part_loan_arms", "h", 23, 28, Some("full_privilege"),
+        "h holds a value", "h is mutably borrowed");
     // Moving the &mut transfers it to next, with the same loan identity.
-    let moved = tooltip_of_id(&tl, "p@L32-34:line:revoked_privilege").unwrap();
-    assert!(moved.contains("by next") && !moved.contains("by r"), "{moved}");
+    assert_owner_title("rv3_part_loan_arms", "p", 32, 34, Some("revoked_privilege"),
+        "p.a is mutably borrowed by next", "by r");
     // Either the whole place or p.b is borrowed (one per path): said as
     // the borrow checker counts them, not as both borrowed by r. The same
     // loan boundary spans the blank row before the use.
@@ -36892,8 +36911,15 @@ fn part_loans_follow_the_drawn_arm() {
     // A multi-line arm's join diagonal leaves with its own field lent (`&mut
     // p.b` is the arm's value, used by `r.clear()` after the join); the first
     // version drew it unrestricted.
-    let exit = tooltip_of_id(&tl, "p@L54:branch_line:revoked_privilege").unwrap_or_default();
-    assert!(exit.contains("p.b is mutably borrowed by r") && !exit.contains("p.a"), "{exit}");
+    let exits: Vec<_> = rv_elements(&tl, "p@L54:branch_line:revoked_privilege")
+        .into_iter().filter(|(id, ..)| id.ends_with("/line")).collect();
+    for (arm, field, sibling) in [("if", "p.a", "p.b"), ("else", "p.b", "p.a")] {
+        let route = format!("This segment leads from the {arm} branch to where the branches join");
+        let (_, tip, x, _) = exits.iter().find(|(_, tip, ..)| tip.contains(&route))
+            .unwrap_or_else(|| panic!("missing {arm} join diagonal: {exits:?}"));
+        assert!(x.0 < x.1, "{arm} join stroke must be diagonal");
+        assert_review_title(tip, &[&format!("{field} is mutably borrowed by r")], &[sibling]);
+    }
     // Between p's stacked dots on `let q = &p; inspect(q); let r = &mut
     // p.a;`, p is lent to q only: shared, not yet the line's mutable loan
     // of p.a.
@@ -39555,7 +39581,23 @@ fn reference_column_reaches_its_last_use() {
         "book/c4_09_first_word_str",
     ] {
         let timeline = run_with_local_backend(name).timeline_panel_string();
-        assert_eq!(lone_dots(&timeline, |t| !skip(t)), Vec::new(), "{}: dots no line reaches", name);
+        let mut isolated = lone_dots(&timeline, |t| !skip(t));
+        // These initial values are overwritten before any read. Keep
+        // checking their receipts, and require lines to the later uses.
+        let unused_receipts: &[(&str, usize)] = match name {
+            "borrow_struct_overwrite_call" => &[("hold.r", 21), ("hold.r", 33)],
+            "borrow_struct_overwrite_whole" => &[("hold.r", 15), ("p.a", 50), ("p.b", 50)],
+            "borrow_struct_moved_over" => &[("hold.r", 13)],
+            _ => &[],
+        };
+        for (var, row) in unused_receipts {
+            let receipts = rv_elements(&timeline, &format!("{var}@L{row}:dot:static_borrow"));
+            let [(_, tip, x, y)] = receipts.as_slice() else { panic!("{receipts:?}") };
+            assert_review_title(tip, &[&format!("{var} immutably borrows a resource")],
+                &["can't be used until the borrow ends"]);
+            isolated.retain(|(cx, cy, _)| (*cx, *cy) != (x.0, y.0));
+        }
+        assert!(isolated.is_empty(), "{name}: dots no line reaches: {isolated:?}");
     }
     // advanced_deref, aliasing2 and ref_reassign_wording also have dots
     // of a reference while it is itself mutably reborrowed (`m = n;`
@@ -47380,12 +47422,27 @@ fn owner_lines_explain_a_field_loan_until_its_holder_drops_1916() {
     for id in [
         "b@L7-8:line:partial_privilege",
         "b@L8:branch_line:partial_privilege",
-        "b@L12-13:branch_line:partial_privilege",
         "b@L14:branch_line:partial_privilege",
     ] {
         assert_review_title(tooltip(id), &["b's resource is being shared", duration],
             &[false_reason, "no longer immutably borrowed", "On some paths"]);
     }
+    // The else's shared interval can start at the end of the preceding
+    // padding and span more than one source row.
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let else_stroke = doc.descendants().find(|node| {
+        let source_row = |name| node.attribute(name).and_then(|l| l.parse::<usize>().ok());
+        node.attribute("data-rv-kind") == Some("branch_line")
+            && node.attribute("data-rv-var") == Some("b")
+            && node.attribute("data-rv-state") == Some("partial_privilege")
+            && node.attribute("data-rv-part").is_none()
+            && source_row("data-rv-line").is_some_and(|l| l <= 12)
+            && source_row("data-rv-line-end").is_some_and(|l| 12 < l)
+    }).expect("b's shared else leg must reach past L12");
+    let title = tooltip_of_id(&svg, else_stroke.attribute("data-rv-id").unwrap()).unwrap();
+    assert_review_title(&title,
+        &["b's resource is being shared", duration],
+        &[false_reason, "no longer immutably borrowed", "On some paths"]);
     for id in ["b@L9-10:branch_line:full_privilege", "b@L14-16:line:full_privilege"] {
         assert_review_title(tooltip(id), &["b is the owner of the resource"],
             &[duration, false_reason, "b's resource is being shared"]);
@@ -52005,12 +52062,32 @@ fn p4_owner_review_aggregate_field_move_stays_on_its_arm() {
     assert!(tooltip_of_id(&svg, "base.b@L46:dot:move").is_some());
     // MIR moves base.b into replacement and a shared read of base.a
     // still compiles. Inspecting the whole value compiles in the sibling.
-    let inside = tooltip_of_id(&svg, "base@L46-50:branch_line:full_privilege").unwrap();
-    assert_review_title(&inside, &["base.b was moved out", "its other fields still can"],
-        &["may be partially moved"]);
-    let sibling = rv_elements(&svg, "base@L50-51:branch_line:")
-        .into_iter().find(|(id, ..)| id == "base@L50-51:branch_line:full_privilege").unwrap();
-    assert_eq!(sibling.1, "base is the owner of the resource");
+    // MIR's aggregate assignment spans L44-48. Display rows for the
+    // resulting state can be shared by both arms.
+    let arms = rv_elements(&svg, "base@");
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    for (row, call, must_contain, must_not_contain) in [
+        (48, 43, &["base.b was moved out", "its other fields still can"][..], &["may be partially moved"][..]),
+        (49, 43, &["base.b was moved out", "base still owns base.a"][..], &["may be partially moved"][..]),
+        (50, 51, &["base is the owner of the resource"][..], &["was moved out"][..]),
+    ] {
+        let dot = format!("base@L{call}:dot:");
+        let (_, _, (x, _), _) = arms.iter().find(|(id, tip, ..)| id.starts_with(&dot)
+            && tip.contains("inspect")).expect("base's call mark");
+        let stroke = doc.descendants().find(|node| {
+            let source_row = |key| node.attribute(key).and_then(|l| l.parse::<usize>().ok());
+            let near_arm = |key| node.attribute(key).and_then(|v| v.parse::<f64>().ok())
+                .is_some_and(|v| (v - x).abs() <= 2.0);
+            node.attribute("data-rv-kind") == Some("branch_line")
+                && node.attribute("data-rv-var") == Some("base")
+                && matches!(node.attribute("data-rv-part"), Some("line" | "side1"))
+                && source_row("data-rv-line").is_some_and(|l| l <= row)
+                && source_row("data-rv-line-end").is_some_and(|l| row < l)
+                && near_arm("x1") && near_arm("x2")
+        }).unwrap_or_else(|| panic!("base's arm with the L{call} call must reach past L{row}"));
+        let title = tooltip_of_id(&svg, stroke.attribute("data-rv-id").unwrap()).unwrap();
+        assert_review_title(&title, must_contain, must_not_contain);
+    }
 }
 
 #[test]
