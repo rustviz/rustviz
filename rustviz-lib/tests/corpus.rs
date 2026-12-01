@@ -31188,7 +31188,9 @@ fn drawing_oracle_probes_an_explicit_segment_on_a_tagged_row() {
     let code = rv.code_panel_string();
     let (violations, _, stats) = common::oracle::check(&src, &timeline, &code);
     assert!(violations.is_empty(), "{violations:?}");
-    assert_eq!(stats.skips.get("no segment on a runtime-unreachable row"), Some(&1));
+    // Two: the missing segment on L9's row, and f's missing segment after
+    // L11, which would run into L12 (`g.len()`), a row that never runs.
+    assert_eq!(stats.skips.get("no segment on a runtime-unreachable row"), Some(&2));
 
     // Add a visible, false move claim at the same gap. Borrowck accepts
     // &f on its imaginary path, so the oracle must report this marker.

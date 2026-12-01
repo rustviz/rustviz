@@ -1274,7 +1274,13 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                 // An exit can end the drawn path entirely. The missing
                 // line then makes no claim on the imaginary path rustc
                 // uses for this row. Explicit segments are checked above.
-                if pts.body_starts[p.func].is_some_and(|body| d.unreachable.contains(&(body, p.line))) {
+                // (The claim is about the segment after `p.line`: it makes none
+                // when the row that segment runs into never runs either, as
+                // after `if true { break 'b s; }`. rustc's optimized MIR drops
+                // that row; borrow checking still sees it, so a probe there
+                // reports nothing about the runtime path.)
+                if pts.body_starts[p.func].is_some_and(|body| d.unreachable.contains(&(body, p.line))
+                    || d.unreachable.contains(&(body, p.line + 1))) {
                     *skips.entry("no segment on a runtime-unreachable row").or_default() += 1;
                     continue;
                 }
