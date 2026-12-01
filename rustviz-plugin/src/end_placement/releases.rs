@@ -1473,8 +1473,8 @@ impl ExprVisitor<'_, '_> {
       let lender_reason = match (release, lenders) {
         (false, 0) | (true, 1) => "",
         (true, 0) if checked_only => "switch successor is checked only",
-        (true, 0) if omitted == Some("the reborrow ends with its lender reference; its parent loan continues") =>
-          omitted.unwrap_or_default(),
+        (true, 0) if matches!(omitted, Some("the reborrow ends with its lender reference; its parent loan continues"
+          | "another producer's arrow from this holder to this lender is on this row")) => omitted.unwrap_or_default(),
         (false, _) => "a HoldEnd must leave the lender unmarked",
         (true, 0) => {
           let lender = facts.loans.iter().find(|info| info.loan == loan)
