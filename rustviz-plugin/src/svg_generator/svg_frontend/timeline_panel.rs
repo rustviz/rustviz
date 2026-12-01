@@ -11079,6 +11079,17 @@ fn planned_segment(
         Ok(cell) if rap.is_ref() && cell.init == Init::Maybe =>
             Some((state, hover_messages::state_maybe_init(rap.name(), cell))),
         Ok(cell) if rap.is_ref() => Some(reference_segment(&state, rap, vd, Some(cell))),
+        // A closure moved on some paths only (an FnOnce call in one branch):
+        // say so, and what it owns on the paths that keep it.
+        Ok(owner) if rap.is_closure() && owner.init == Init::Maybe => {
+            let holds = timeline_segment_title(&State::FullPrivilege { s: LineState::Full }, rap, vd, Some(row));
+            let title = match owner.cause {
+                Some("moved") => format!("{}. On a path where it still holds the closure, {holds}",
+                    hover_messages::state_maybe(rap.name(), owner.cause)),
+                _ => hover_messages::state_maybe(rap.name(), owner.cause),
+            };
+            Some((state, title))
+        }
         Ok(owner) if !rap.is_closure() => owner_segment_of(rap, vd, row, &state, owner,
             false, arm, stacked, &|name| cell.related(name)),
         _ => {
@@ -11200,6 +11211,11 @@ fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, id: u
 /// The ownership clause for a cell with its whole value.
 fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line: FunctionStart, cell: &crate::facts::table::Cell, row: Option<usize>) -> String {
     let name = rap.name();
+    // Its initializer never completes (a closure call in it never returns):
+    // the column's stroke holds no value, as its dots already say.
+    if vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())) {
+        return format!("A preceding closure call never returns, so {} is never initialized and holds no value", styled_name_html(name));
+    }
     let holds_value = || vd.state_table.column_needs_drop(fn_line, name, cell.local)
         .map_or_else(|| holder_holds_value(vd, rap), |needs_drop| !needs_drop);
     if let Some(copy) = cell.option_ref_copy()

@@ -24396,7 +24396,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If s6 holds a shared borrow affecting *gy6, that borrow ends here. It no longer restricts access to *gy6",
             "If v7 holds a shared borrow affecting the data behind gx7, that borrow ends here. It no longer restricts access to the data behind gx7",
             // gx8 is repointed while s8 is live: s8 borrows c8.
-            "If s8 holds a shared borrow affecting c8, that borrow ends here. It no longer restricts access to c8",
+            // #1966 r60 (b): the release planner now draws this release (it was dropped by the SVG feed); its wording adds the movement clause, and c8 is a String (#484).
+            "If s8 holds a shared borrow affecting c8, that borrow ends here. It no longer restricts access to c8. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[],
     },
