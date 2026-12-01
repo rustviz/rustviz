@@ -41,6 +41,7 @@ mod event_order;
 mod end_placement;
 pub mod utils;
 pub mod expr_visitor;
+pub mod annotations;
 pub mod expr_visitor_utils;
 pub mod approx_notes;
 pub mod annotated_source_gen;

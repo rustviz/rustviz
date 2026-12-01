@@ -4697,6 +4697,11 @@ impl<'a, 'tcx> Visitor<'tcx> for ExprVisitor<'a, 'tcx> {
   // A fn body
   fn visit_body(&mut self, body: &rustc_hir::Body<'tcx>) -> Self::Result {
     self.current_scope = self.tcx.sess.source_map().lookup_char_pos(body.value.span.hi()).line;
+    if crate::annotations::census_enabled() {
+      if let Some(facts) = self.facts {
+        crate::annotations::census_effects(self.tcx, self.current_fn_start, self.mir_body, facts);
+      }
+    }
     for param in body.params {
       self.visit_param(param);
     }

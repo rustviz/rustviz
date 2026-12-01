@@ -536,6 +536,9 @@ pub struct ExprVisitor<'a, 'tcx:'a> {
   /// Ends drawn for the previous fields of an overwritten whole value.
   pub field_overwrite_ends: BTreeSet<usize>,
   pub emitting_expr: Option<&'tcx Expr<'tcx>>,
+  /// Syntax-only teaching clauses of the events produced so far, keyed by
+  /// (place, HIR id, effect kind). Shadow only: nothing draws from it yet.
+  pub annotations: crate::annotations::AnnotationStore,
   pub row_layout: crate::event_order::RowLayout,
   pub end_loans: BTreeMap<usize, Vec<usize>>,
   /// Renderer event to the precise loan issued while evaluating an aggregate.
@@ -1342,6 +1345,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       argument_slots: BTreeMap::new(),
       field_overwrite_ends: BTreeSet::new(),
       emitting_expr: None,
+      annotations: Default::default(),
       end_loans: BTreeMap::new(),
       aggregate_issues: BTreeMap::new(),
       shared_aggregate_reborrows: BTreeMap::new(),
@@ -2343,6 +2347,20 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     }
     if let Some(expr) = self.emitting_expr {
       self.event_spans.entry(event.get_id()).or_insert(expr.span);
+    }
+    // The clause's syntax-only ingredients, keyed for the fact effect that
+    // will draw it (single-source drawing, phase one; shadow only).
+    match self.emitting_expr {
+      Some(expr) => for annotation in crate::annotations::annotations_of(&event, expr.hir_id, line_num) {
+        if crate::annotations::census_enabled() {
+          crate::annotations::census_annotation(self.current_fn_start, &annotation);
+        }
+        self.annotations.insert(annotation);
+      },
+      None if crate::annotations::census_enabled() && !crate::annotations::ingredients_of(&event).is_empty() =>
+        eprintln!("RV3_ANN_NOHIR\t{}\t{line_num}\t{:?}", self.current_fn_start,
+          crate::annotations::effects_of(&event)),
+      None => {}
     }
     if self.defer_old_ends {
       self.late_old_ends.push((line_num, event));
