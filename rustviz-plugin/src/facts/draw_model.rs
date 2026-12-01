@@ -77,6 +77,27 @@ pub(crate) fn holes<S: Clone + PartialEq>(points: &[(usize, Option<S>)], has_val
     out
 }
 
+/// The unobserved ranges of one leg: from a point with no cell to the next
+/// point with a value, when an earlier point had a value (the place exists
+/// around the gap). Points must be in leg order.
+pub(crate) fn unobserved<S>(points: &[(usize, Option<S>)], has_value: impl Fn(&S) -> bool) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let (mut seen_value, mut gap_from) = (false, None);
+    for (row, state) in points {
+        match state {
+            None if seen_value => { gap_from.get_or_insert(*row); }
+            None => {}
+            Some(state) => {
+                if has_value(state) {
+                    if let Some(from) = gap_from.take() { if *row > from { out.push((from, *row)); } }
+                    seen_value = true;
+                } else { gap_from = None; seen_value = false; }
+            }
+        }
+    }
+    out
+}
+
 /// The fork rule, per place: a place that exists when the branch is
 /// entered forks there iff one of its boundaries lies strictly inside the
 /// branch (on a leg through one of its arms), or its cells at the arms'
@@ -730,9 +751,12 @@ pub(crate) struct ModelBoundary {
     pub structure: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct PlaceModel {
     pub name: String,
+    /// The MIR local the place is (its root, for a field column), when the
+    /// place is one binding's: same-name bindings are different places.
+    pub local: Option<usize>,
     /// Per leg (`leg_label`), its intervals in leg order.
     pub legs: BTreeMap<String, Vec<Interval<Permission>>>,
     /// How many samples the selection rule put in each class.
@@ -751,6 +775,10 @@ pub(crate) struct PlaceModel {
     pub forks: Vec<Option<usize>>,
     /// Rows where the place has no cell between two cells with a value.
     pub holes: Vec<usize>,
+    /// Per leg, the row ranges inside the place's extent where it has no
+    /// observed cell (`[from, to)`, from the first point without a cell to
+    /// the next point with a value): never stroke through these.
+    pub unobserved: BTreeMap<String, Vec<(usize, usize)>>,
     /// `forks`, with the join rows of `BodyModel::branch_rows` where the
     /// table has none (loops, branches whose other arms leave), for a
     /// renderer that takes its branch rows from the model.
@@ -781,6 +809,11 @@ pub(crate) struct BodyModel {
     pub first_line: usize,
     pub last_line: usize,
     pub places: BTreeMap<String, PlaceModel>,
+    /// The places by MIR local (`place_key(name, local)`): one per binding,
+    /// so same-name bindings stay apart. A field column is keyed by its
+    /// root local. `places` keeps a by-name entry for each name (merged
+    /// when several bindings share it).
+    pub places_by_local: BTreeMap<String, PlaceModel>,
     pub arrows: Vec<Arrow>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
@@ -852,6 +885,30 @@ fn raw_names(ev: &Ev) -> String {
     }
 }
 
+/// The source row where an arm begins: its `then` or `else` block (`} else
+/// {`), its match arm's pattern, its `let … else`'s `else`. A switch edge's
+/// effects (a loan that dies entering the arm) are drawn there, never on
+/// the arm's first statement.
+pub(crate) fn arm_entry_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
+    use rustc_hir::{ExprKind, Node};
+    let span = match tcx.hir_node(arm.branch) {
+        Node::Expr(expr) => match expr.kind {
+            ExprKind::If(_, then, els) => if arm.index == 0 { Some(then.span) } else { els.map(|e| e.span) },
+            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.get(arm.index).map(|a| a.pat.span),
+            _ => None,
+        },
+        Node::LetStmt(stmt) => if arm.index == 0 { stmt.els.map(|e| e.span) } else { Some(stmt.pat.span) },
+        _ => None,
+    }?;
+    (!span.from_expansion()).then(|| tcx.sess.source_map().lookup_char_pos(span.lo()).line)
+}
+
+/// The key of a place in `BodyModel::places_by_local`: its column name and
+/// its MIR local.
+pub(crate) fn place_key(name: &str, local: Local) -> String {
+    format!("{name}@{}", local.index())
+}
+
 /// The deepest drawn column containing `name` (`s.r` for `s.r`, `v` for
 /// `v[_]`).
 fn column_of(facts: &BodyFacts, name: &str) -> Option<String> {
@@ -882,7 +939,8 @@ impl BodyModel {
     ) -> Self {
         let samples = &facts.legs.samples;
         // Fact effects, with the samples they occupy.
-        let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind)>> = BTreeMap::new();
+        // (Each effect's place name, kind, and MIR local when the fact names it.)
+        let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
         // Effects with no sample of their own, at a row: a shared cleanup's
         // inputs (`LegMap::cleanup`, an early exit's drops and storage ends),
         // a parameter's value on entry, and every place still held at a
@@ -961,7 +1019,11 @@ impl BodyModel {
                     continue;
                 }
                 let (hir, ancestors) = label_of(ev.display_location);
-                let drawn_row = found.map_or_else(|| cleanup.first().copied().unwrap_or(row.line), |found| samples[found[0]].row);
+                let sample_row = |s: &Sample| match s.boundary {
+                    LegBoundary::ArmEntry(arm) => arm_entry_row(tcx, arm).filter(|r| *r <= s.row).unwrap_or(s.row),
+                    _ => s.row,
+                };
+                let drawn_row = found.map_or_else(|| cleanup.first().copied().unwrap_or(row.line), |found| sample_row(&samples[found[0]]));
                 for (place, role) in roles(facts, ev) {
                     push_effect(&mut effects, ModelEffect { place, kind: role, row: drawn_row, hir: hir.clone(), ancestors: ancestors.clone() });
                 }
@@ -973,9 +1035,17 @@ impl BodyModel {
                     continue;
                 };
                 coverage.placed += 1;
+                // The local of the fact's own path, for the place that is that
+                // path's column (same-name bindings are different places).
+                let path_column = match &ev.fact {
+                    Fact::Init { path, .. } | Fact::Move { path, .. } | Fact::Copy { path, .. }
+                    | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => column_of(facts, path.trim_start_matches('*')),
+                    _ => None,
+                };
                 for &index in found {
                     for place in &places {
-                        by_sample.entry(index).or_default().push((place.clone(), kind));
+                        let local = ev.place_local.filter(|_| path_column.as_ref() == Some(place));
+                        by_sample.entry(index).or_default().push((place.clone(), kind, local));
                     }
                 }
                 let row = samples[found[0]].row;
@@ -1016,7 +1086,7 @@ impl BodyModel {
                     Some(found) => {
                         coverage.placed += 1;
                         for &index in found {
-                            by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead));
+                            by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead, Some(local)));
                         }
                     }
                     None => coverage.unplaced.push(Unplaced {
@@ -1233,6 +1303,14 @@ impl BodyModel {
         let after_join = |at: rustc_middle::mir::Location, join: rustc_middle::mir::Location| {
             if at.block == join.block { at.statement_index >= join.statement_index } else { dominators.dominates(join.block, at.block) }
         };
+        // Each arm's entry row (`arm_entry_row`).
+        let mut arm_rows: Vec<(SourceArm, usize)> = Vec::new();
+        for sample in samples {
+            if let LegBoundary::ArmEntry(arm) = sample.boundary {
+                if arm_rows.iter().any(|(a, _)| *a == arm) { continue; }
+                if let Some(row) = arm_entry_row(tcx, arm) { arm_rows.push((arm, row)); }
+            }
+        }
         // Branch rows for the renderer (see `BodyModel::branch_rows`).
         let mut branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)> = BTreeMap::new();
         for (branch, fork) in &fork_rows {
@@ -1247,12 +1325,25 @@ impl BodyModel {
         let locals: BTreeMap<&str, BTreeSet<Local>> = facts.columns.iter()
             .fold(BTreeMap::new(), |mut acc, c| { acc.entry(c.name.as_str()).or_insert_with(BTreeSet::new).insert(c.local); acc });
         let mut places = BTreeMap::new();
+        let mut places_by_local = BTreeMap::new();
         for (&name, set) in &locals {
-            let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
-            let name: &str = name;
-            let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
-            places.insert(name.to_owned(), model);
+            // One place per MIR local: same-name bindings stay apart.
+            for &local in set {
+                let only = BTreeSet::from([local]);
+                let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
+                let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
+                places_by_local.insert(place_key(name, local), model);
+            }
+            if set.len() > 1 {
+                // (`places` keeps its by-name entry for a name several
+                // bindings share, as before; `places_by_local` separates them.)
+                let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
+                let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                places.insert(name.to_owned(), model);
+            }
         }
         let synthetic: BTreeSet<&TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
             .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place), _ => None }).collect();
@@ -1261,7 +1352,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &after_join);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1303,20 +1394,20 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, arrows, coverage, fn_line: function.line, effects, branch_rows,
+            places, places_by_local, arrows, coverage, fn_line: function.line, effects, branch_rows,
         }
     }
 
     #[expect(clippy::too_many_arguments, reason = "one call site per column kind; the inputs are the body's shared indexes")]
     fn place(
         name: &str, column: RowPlanColumn<'_>, locals: &BTreeSet<Local>, samples: &[Sample],
-        by_sample: &BTreeMap<usize, Vec<(String, EffectKind)>>, ctx: &AttachCtx,
+        by_sample: &BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>>, ctx: &AttachCtx,
         fork_rows: &[(rustc_hir::HirId, usize)], extra: &[(usize, EffectKind, &'static str)],
         terminals: &[(usize, Vec<SourceArm>, SegmentPoint)], table: &StateTable, function: FunctionStart,
         joins_at: &dyn Fn(rustc_hir::HirId) -> Option<rustc_middle::mir::Location>, continuations: &[SourceArm], rpo: &[usize],
         loop_branches: &[rustc_hir::HirId], resumes: &[(SourceArm, rustc_middle::mir::Location)],
         branch_rows: &BTreeMap<String, (Option<usize>, Option<usize>)>,
-        targets: &[(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)],
+        targets: &[(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)], arm_rows: &[(SourceArm, usize)],
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
@@ -1343,8 +1434,15 @@ impl BodyModel {
             .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
         let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
             .filter_map(|arm| Some((*arm, body_end(arm)?))).collect();
+        // An arm-entry sample is the switch edge into the arm: drawn on the
+        // arm's entry row, not on its first statement.
+        let entry_row = |sample: &Sample| match sample.boundary {
+            LegBoundary::ArmEntry(arm) => arm_rows.iter().find(|(a, _)| *a == arm).map(|(_, r)| *r)
+                .filter(|r| *r <= sample.row).unwrap_or(sample.row),
+            _ => sample.row,
+        };
         let drawn_row = |sample: &Sample| ends.iter().filter(|(arm, _)| sample.leg.contains(arm))
-            .map(|(_, end)| *end).fold(sample.row, usize::max);
+            .map(|(_, end)| *end).fold(entry_row(sample), usize::max);
         let mut order: Vec<usize> = (0..samples.len()).collect();
         order.sort_by_key(|&i| {
             let at = point_locations(samples[i].output).first().copied();
@@ -1359,6 +1457,7 @@ impl BodyModel {
             let at = point_locations(sample.output).first().copied();
             let sample_leg: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
                 && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
+
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);
                 if !parents.iter().any(|(b, p)| *b == arm.branch && *p == parent) { parents.push((arm.branch, parent)); }
@@ -1398,7 +1497,8 @@ impl BodyModel {
                 _ => true,
             };
             let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
-                .filter(|(place, _)| place == name).map(|(_, kind)| *kind).collect();
+                .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
+                .map(|(_, kind, _)| *kind).collect();
             // A changed sample with no fact attached to it on this place:
             // the attachment rules look for the fact that explains it.
             let attachment = match (&drawn_in, &drawn_out) {
@@ -1428,6 +1528,10 @@ impl BodyModel {
             let holds_value = before.as_ref().is_some_and(Permission::has_value) || after.as_ref().is_some_and(Permission::has_value);
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
             let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
+            if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) && (key_changed || !effects.is_empty()) {
+                eprintln!("DUMP {name} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?} {:?}", sample.row,
+                    sample.boundary, sample.input, sample.output, effects, selection);
+            }
             if selection == Selection::Effect && !effects.is_empty()
                 && effects.iter().all(|k| matches!(k, EffectKind::BorrowEnd | EffectKind::HoldEnd))
                 && before.as_ref().is_some_and(|b| before == after && !live_value(b))
@@ -1533,13 +1637,16 @@ impl BodyModel {
         }
         let mut holes = Vec::new();
         let mut legs = BTreeMap::new();
+        let mut unobserved_rows = BTreeMap::new();
         for (label, points) in per_leg {
+            let gaps = unobserved(&points, Permission::has_value);
+            if !gaps.is_empty() { unobserved_rows.insert(label.clone(), gaps); }
             holes.extend(self::holes(&points, Permission::has_value));
             legs.insert(label, intervals(&points));
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows }
     }
 }
 
@@ -1564,6 +1671,8 @@ struct Census {
     holes_under_walk_dots: usize,
     /// Rows where a place's cell vanishes between two cells with a value.
     fact_holes: usize,
+    /// Unobserved ranges inside places' extents, over every leg.
+    unobserved: usize,
     unplaced: BTreeMap<String, usize>,
     /// Samples per selection class, over every place.
     selections: BTreeMap<Selection, usize>,
@@ -1604,6 +1713,7 @@ pub(crate) fn census(models: &[BodyModel], timeline_svg: &str, synthetic_places:
                 out.items.push(("unexplained", name.clone(), *row, String::new()));
             }
             out.fact_holes += place.holes.len();
+            out.unobserved += place.unobserved.values().map(Vec::len).sum::<usize>();
             for row in &place.holes {
                 out.items.push(("fact_hole", name.clone(), *row, String::new()));
             }
@@ -1835,6 +1945,15 @@ mod tests {
         // Partly moved on one path: the whole can't be used after the join.
         assert_eq!(merge_permissions(&[own.clone(), perm("partly", false, None)]).map(|p| p.init), Some("partly"));
         assert_eq!(merge_permissions(&[]), None);
+    }
+
+    #[test]
+    fn a_gap_inside_a_place_is_unobserved() {
+        let value = |s: &char| *s != 'm';
+        assert_eq!(unobserved(&[(1, Some('a')), (2, None), (4, Some('a'))], value), vec![(2, 4)]);
+        // Before the first value, or after the value is gone: no gap.
+        assert_eq!(unobserved(&[(1, None), (2, Some('a'))], value), vec![]);
+        assert_eq!(unobserved(&[(1, Some('a')), (2, Some('m')), (3, None), (4, Some('a'))], value), vec![]);
     }
 
     #[test]
