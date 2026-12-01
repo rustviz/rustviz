@@ -1221,10 +1221,6 @@ impl BodyModel {
                 }
             }
         }
-        if std::env::var_os("RV3_DRAW_MODEL_DEBUG").is_some() {
-            eprintln!("DEBUG resumes {:?} targets {:?}", resumes.iter().map(|(a, l)| (leg_label(&[*a]), *l)).collect::<Vec<_>>(),
-                targets.iter().map(|(t, r, l, _)| (*t, *r, leg_label(l))).collect::<Vec<_>>());
-        }
         // Each block's position in reverse postorder (MIR order within a row).
         let mut rpo = vec![usize::MAX; body.basic_blocks.len()];
         for (position, block) in body.basic_blocks.reverse_postorder().iter().enumerate() {
@@ -1482,10 +1478,6 @@ impl BodyModel {
                         .map(|cell| Drawn::of(cell.cell).permission()))
                     .or_else(|| exits.iter().flatten().next().filter(|first| exits.iter().flatten().all(|e| e == *first)).cloned());
                 let join_at = joins_at(*branch);
-                if std::env::var("RV3_DRAW_MODEL_DEBUG").is_ok_and(|v| v == name) {
-                    eprintln!("DEBUG join {name} row {join} at {join_at:?} joined {joined:?} exits {exits:?} parents {:?}",
-                        parents.iter().filter(|(b, _)| b == branch).map(|(_, p)| p.clone()).collect::<Vec<_>>());
-                }
                 for (_, parent) in parents.iter().filter(|(b, _)| b == branch) {
                     let points = per_leg.entry(parent.clone()).or_default();
                     let locations = per_leg_at.entry(parent.clone()).or_default();
@@ -1527,9 +1519,6 @@ impl BodyModel {
             let merged = table.row_plan_cell(function, column, SegmentPoint::Before(*to)).map(|c| Drawn::of(c.cell).permission())
                 .or_else(|| merge_permissions(&incoming.iter()
                     .filter_map(|&p| table.row_plan_cell(function, column, p).map(|c| Drawn::of(c.cell).permission())).collect::<Vec<_>>()));
-            if std::env::var("RV3_DRAW_MODEL_DEBUG").is_ok_and(|v| v == name) {
-                eprintln!("DEBUG target {name} {to:?} row {row} leg {} merged {merged:?}", leg_label(&leg));
-            }
             if merged.is_none() { continue; }
             loop_exits.push((leg_label(&leg), *row, merged, at));
         }
