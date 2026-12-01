@@ -6561,13 +6561,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "u still owns its resource here: the branch that moved u broke out of the loop before reaching this point",
             "u may have been moved: the loop can end through a break that comes after u is \
              moved, so u can't be used after the loop",
-            "u goes out of scope. Its resource is dropped here only if no branch above moved it \
-             (Rust tracks this with a runtime drop flag).",
+            // D5 (decisions 12-01): set on the condition exit, clear on the break after take(u).
+            "u goes out of scope. Its resource is dropped here if the loop ended through its condition. If it ended through the break at L41, u was already moved out, so that path drops nothing. A runtime drop flag records whether u still holds its resource.",
             "w still owns its resource here: the branch that moved w broke out of the loop before reaching this point",
             "w may have been moved: the loop can end through a break that comes after w is \
              moved, so w can't be used after the loop",
-            "w goes out of scope. Its resource is dropped here only if no branch above moved it \
-             (Rust tracks this with a runtime drop flag).",
+            // D5: the break at L57 leaves w holding "d"; the one at L54 follows take(w).
+            "w goes out of scope. Its resource is dropped here if the loop ended through the break at L57. If it ended through the break at L54, w was already moved out, so that path drops nothing. A runtime drop flag records whether w still holds its resource.",
         ],
         must_not_contain: &[
             "s was moved in at least one branch above, so it can't be used after the branches. If the branch that ran didn't move it, its resource is \
@@ -7526,7 +7526,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If p holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "m1's mutable borrow ends",
             "m2's mutable borrow of u ends. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource",
-            "m1's mutable borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
+            // D2 (decisions 12-01): m1's last use is the line before; m2 held w's reference before the swap, and its lifetime keeps w borrowed to its last use (rustc: E0499 on w before m2's last use). No arrow credits m1 there.
+            "w's resource is no longer mutably borrowed. The borrow checker kept it borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before.",
             // Reads like `m1 = m2` (#650); the arrow names the source.
             "m1 is assigned m2's mutable reference",
         ],
@@ -9898,7 +9899,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from c1.r to c2.r",
             "c2.r is initialized with a copy of c1.r",
             "If c2.r holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g. Ending the borrow doesn't move the resource",
-            "If hold.r holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p. Ending the borrow doesn't move the resource",
+            // D2: hold.r's last use is the line before; other's single lifetime keeps p borrowed (rustc: p.push before other's last use is E0502). No arrow credits hold.r there.
+            "p's resource is no longer immutably borrowed. The borrow checker kept it borrowed until other's last use, because other's single lifetime also covered the reference other held before.",
             "If other.r holds a shared borrow affecting q, that borrow ends here. It no longer restricts access to q",
             // #1884 r48: the release planner proves hold.r's only reaching
             // definition, so the arrow names the borrow exactly.
@@ -10868,18 +10870,23 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // last use. A push to a between the two prints is E0502; it
         // compiles after the second print. Pin both ends.
         must_contain: &[
-            "If hold.r holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p. Ending the borrow doesn't move the resource",
+            // D2: hold.r's last use is L20; only other's single lifetime keeps p borrowed to L21 (rustc: p.push between the prints is E0502). No arrow credits hold.r there.
+            "p's resource is no longer immutably borrowed. The borrow checker kept it borrowed until other's last use, because other's single lifetime also covered the reference other held before.",
             "If other.r holds a shared borrow affecting q, that borrow ends here. It no longer restricts access to q",
-            "a's resource is no longer immutably borrowed",
+            "a's resource is no longer immutably borrowed. The borrow checker kept it borrowed until o's last use, because o's single lifetime also covered the reference o held before.",
             "o's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
-            "h2's mutable borrow of c ends. This borrow no longer restricts access to c. Ending the borrow doesn't move the resource",
+            // D2: h2's last use is L44; o2's lifetime keeps c borrowed to L45 (E0499 on c between the pushes).
+            "c's resource is no longer mutably borrowed. The borrow checker kept it borrowed until o2's last use, because o2's single lifetime also covered the reference o2 held before.",
             "o2's mutable borrow of d ends. This borrow no longer restricts access to d. Ending the borrow doesn't move the resource",
-            "m's mutable borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the resource",
+            // D2: m's last use is L59; rb's lifetime (tied to m's by `rb = &mut m`) keeps x borrowed to L60.
+            "x's resource is no longer mutably borrowed. The borrow checker kept it borrowed until rb's last use, because rb's single lifetime also covered the reference rb held before.",
             "n's mutable borrow of z ends. This borrow no longer restricts access to z. Ending the borrow doesn't move the resource",
-            "m1's mutable borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
+            // D2: after the swap m1 holds w's reference but its last use is L71; m2 held it before the swap, and its lifetime keeps w borrowed to L72.
+            "w's resource is no longer mutably borrowed. The borrow checker kept it borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before.",
             "m2's mutable borrow of u ends. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource",
             "hold.r's immutable borrow ends",
-            "h stops using its shared reference. The shared borrow of a remains live.",
+            // D2 (decisions 12-01): only o's single lifetime keeps a borrowed after h's last use; rustc: `a.push('x')` between the two prints is E0502, pointing at o's later use.
+            "h stops using its shared reference. a stays borrowed until o's last use.",
             "h2's mutable borrow ends",
             "m's mutable borrow ends",
             "m1's mutable borrow ends",
@@ -10962,9 +10969,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // of p or a until o's last use, even though o now refers elsewhere.
         // The separate row test also covers the write-through cases.
         must_contain: &[
-            "p's resource is no longer immutably borrowed",
-            "a's resource is no longer immutably borrowed",
-            "h stops using its shared reference. The shared borrow of a remains live.",
+            // D2: o = id(&q) repoints o, but its single lifetime keeps p borrowed to o's last use (rustc: p.push between the prints is E0502).
+            "p's resource is no longer immutably borrowed. The borrow checker kept it borrowed until o's last use, because o's single lifetime also covered the reference o held before.",
+            "a's resource is no longer immutably borrowed. The borrow checker kept it borrowed until o's last use, because o's single lifetime also covered the reference o held before.",
+            // D2: the copy's end names whose lifetime keeps a borrowed.
+            "h stops using its shared reference. a stays borrowed until o's last use.",
             "If h holds a shared borrow affecting c, that borrow ends here. It no longer restricts access to c",
             "h's shared borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the resource",
             "h's immutable borrow ends",
@@ -17599,10 +17608,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "s was moved before the loop ended: the only way out of the loop is a break that comes after s is moved, so s can't be used after the loop",
             "s goes out of scope. No resource is dropped.",
             "t may have been moved: the loop can end through a break that comes after t is moved, so t can't be used after the loop",
-            "t goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag).",
+            // D5 (decisions 12-01): the drop flag is set on the let-else break and clear on the break after drop(t) (Drop-printing witness: [1, -1] drops nothing at the end, [1, 2] drops "c").
+            "t goes out of scope. Its resource is dropped here if the loop ended through the break at L32. If it ended through the break at L35, t was already moved out, so that path drops nothing. A runtime drop flag records whether t still holds its resource.",
             "u goes out of scope. Its resource is dropped.",
             "w may have been moved: the loop can end through a break that comes after w is moved, so w can't be used after the loop",
-            "w goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag).",
+            // D5: set on the condition exit, clear on the break (witness: n = 5 drops nothing at the end, n = 1 drops "g").
+            "w goes out of scope. Its resource is dropped here if the loop ended through its condition. If it ended through the break at L66, w was already moved out, so that path drops nothing. A runtime drop flag records whether w still holds its resource.",
             "y may have been moved: the loop can end through a break that comes after y is moved, so y can't be used after the loop",
             // The assignment after the loop.
             "y acquires ownership of a new resource. Its previous resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
@@ -18826,7 +18837,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "p goes out of scope. Its resource is dropped.",
             "p.name goes out of scope. Its resource is dropped.",
             "w may have been moved: the loop can end through a break that comes after w is moved, so w can't be used after the loop",
-            "w goes out of scope. Its resource is dropped here only if nothing above moved it (Rust tracks this with a runtime drop flag).",
+            // D5: w = "b" before the break at L72; drop(w) before the one at L76.
+            "w goes out of scope. Its resource is dropped here if the loop ended through the break at L72. If it ended through the break at L76, w was already moved out, so that path drops nothing. A runtime drop flag records whether w still holds its resource.",
         ],
         must_not_contain: &[
             // #1020 x #1000: `drop(r); return;` drops nothing at the `return`.
@@ -24721,7 +24733,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // per target: `destructure_cycle_one_dot_per_target`.)
             "m1 is assigned m2's mutable reference",
             "m2 is assigned m1's mutable reference",
-            "m1's mutable borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
+            // D2 (decisions 12-01): m1's last use is the line before; m2 held w's reference before the swap, and its lifetime keeps w borrowed to its last use (rustc: E0499 on w before m2's last use). No arrow credits m1 there.
+            "w's resource is no longer mutably borrowed. The borrow checker kept it borrowed until m2's last use, because m2's single lifetime also covered the reference m2 held before.",
             "m2's mutable borrow of u ends. This borrow no longer restricts access to u. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
@@ -26394,7 +26407,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m has a separate timeline path for each branch of this conditional",
             "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If m holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "The assignment to w.o takes place after the branches join.",
+            // D1 (decisions 12-01): the arm's dot says what its value borrows; MIR stores it into w after the join.
+            "This branch's value immutably borrows b's resource; it is stored in w.o after the branches join.",
             "If w.o holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
         ],
         must_not_contain: &[
@@ -27167,7 +27181,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
             "The assignment to v takes place after the branches join. Immutable borrow from a to v",
-            "v holds a resource that immutably borrows a's resource (v isn't a reference itself)",
+            // D1 (decisions 12-01): v holds nothing new inside the arm; MIR stores the arm's value into v in the join block.
+            "This branch's value immutably borrows a's resource; it is stored in v after the branches join.",
             "If v holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If v holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "The assignment to w takes place after the branches join. Immutable borrow from b to w",
@@ -27222,11 +27237,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "If v holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If v holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If y holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
+            // D3 (decisions 12-01): on the None edge of `if let Some(x) = y` y holds no reference; its lifetime ends there and both loans end (rustc: s1/s2 usable after the `if let`).
+            "y's lifetime ends here, so its borrow of s2 ends. On this path y is None and held no reference.",
             "Mutable borrow from s2 to x: x is a reference moved out of y; y borrows from s1 and s2, so it may point into either, and both stay borrowed while x is in use",
             "If w holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If y holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If y holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "y's lifetime ends here, so its borrow of a ends. On this path y is None and held no reference.",
+            "y's lifetime ends here, so its borrow of b ends. On this path y is None and held no reference.",
             "The reference in t.0 no longer keeps a or b borrowed. The borrow checker can still restrict both through other references",
             "If w.o holds a mutable borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If w.o holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
@@ -29429,6 +29445,172 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "inner's mutable borrow ends",
             "outer's mutable borrow ends",
         ],
+    },
+    // ─── Round 61: decisions D1-D3, D5 (decisions 12-01) and per-variant temporaries ───
+    TooltipExpect {
+        name: "branch_holder_1435",
+        // D1: the arm's dot says what its value borrows and that the store
+        // comes after the join; the join says what the stored value
+        // borrows. MIR writes t / m / h.o only in the join block, and the
+        // None arm borrows nothing (so "if the branch that borrows ran").
+        must_contain: &[
+            "This branch's value immutably borrows s's resource; it is stored in t after the branches join.",
+            "t now holds the selected branch's value, which immutably borrows s's resource if the branch that borrows ran.",
+            "This branch's value immutably borrows u's resource; it is stored in m after the branches join.",
+            "This branch's value immutably borrows s's resource; it is stored in h.o after the branches join.",
+        ],
+        must_not_contain: &[
+            // The old arm dot said only when the store happens.
+            "=The assignment to t takes place after the branches join.",
+            "=The assignment to m takes place after the branches join.",
+        ],
+    },
+    TooltipExpect {
+        name: "ctor_cond_holder_1457",
+        // D1: `let k = Some(if c { &s } else { &u });` and the `&mut` km.
+        must_contain: &[
+            "This branch's value immutably borrows s's resource; it is stored in k after the branches join.",
+            "This branch's value immutably borrows u's resource; it is stored in k after the branches join.",
+            "k now holds the selected branch's value, which immutably borrows s's or u's resource.",
+            "km now holds the selected branch's value, which mutably borrows m1's or m2's resource.",
+            // D3: on the None edge km holds no reference; its lifetime ends
+            // there, so both loans end (an arrow from km, no "If km holds").
+            "km's lifetime ends here, so its borrow of m1 ends. On this path km is None and held no reference.",
+            "km's lifetime ends here, so its borrow of m2 ends. On this path km is None and held no reference.",
+        ],
+        must_not_contain: &[
+            "km contains no reference payload on this branch.",
+            "=The assignment to k takes place after the branches join.",
+        ],
+    },
+    TooltipExpect {
+        name: "ctor_cond_assign_holder_1470",
+        must_contain: &[
+            "This branch's value immutably borrows a's resource; it is stored in q after the branches join.",
+            "q now holds the selected branch's value, which immutably borrows a's or b's resource.",
+            "mq now holds the selected branch's value, which mutably borrows a's or b's resource.",
+            "mq's lifetime ends here, so its borrow of a ends. On this path mq is None and held no reference.",
+        ],
+        must_not_contain: &[
+            "mq contains no reference payload on this branch.",
+            "=The assignment to q takes place after the branches join.",
+        ],
+    },
+    TooltipExpect {
+        name: "ctor_cond_ref_value_1472",
+        must_contain: &[
+            "This branch's value immutably borrows s1's resource; it is stored in y after the branches join.",
+            "y now holds the selected branch's value, which immutably borrows s1's or s2's resource.",
+            "yu now holds the selected branch's value, which mutably borrows s1's or s2's resource.",
+        ],
+        must_not_contain: &["=The assignment to y takes place after the branches join."],
+    },
+    TooltipExpect {
+        name: "assign_branch_vec_holder_1477",
+        must_contain: &[
+            "This branch's value immutably borrows b's resource; it is stored in v after the branches join.",
+            "v now holds the selected branch's value, which immutably borrows a's or b's resource.",
+            "This branch's value mutably borrows s1's resource; it is stored in y after the branches join.",
+            "y now holds the selected branch's value, which mutably borrows s1's resource if the branch that borrows ran.",
+        ],
+        must_not_contain: &[
+            // D1: the per-arm claim is false (v holds nothing new in the arm),
+            // and after the join v borrows a only if the first branch ran.
+            "v holds a resource that immutably borrows a's resource (v isn't a reference itself)",
+            "=The assignment to v takes place after the branches join.",
+        ],
+    },
+    TooltipExpect {
+        name: "cond_holder_local_ref_1475",
+        // D3: y1 / y2 / y3 on the None edge of the next pattern.
+        must_contain: &[
+            "y1's lifetime ends here, so its borrow of s1 ends. On this path y1 is None and held no reference.",
+            "y1's lifetime ends here, so its borrow of s2 ends. On this path y1 is None and held no reference.",
+            "y2's lifetime ends here, so its borrow of s1 ends. On this path y2 is None and held no reference.",
+            "y3's lifetime ends here, so its borrow of s2 ends. On this path y3 is None and held no reference.",
+        ],
+        must_not_contain: &[
+            "y1 contains no reference payload on this branch.",
+            "y2 contains no reference payload on this branch.",
+            "y3 contains no reference payload on this branch.",
+        ],
+    },
+    TooltipExpect {
+        name: "borrow_end_nll",
+        // D2: a's end names the variable whose single lifetime kept the loan
+        // (rustc: `a.push('x')` between the two prints is E0502); no
+        // variable is credited with holding it there.
+        must_contain: &[
+            "a's resource is no longer immutably borrowed. The borrow checker kept it borrowed until o's last use, because o's single lifetime also covered the reference o held before.",
+        ],
+        must_not_contain: &[
+            "If h holds a shared borrow affecting a",
+            "h's shared borrow of a ends",
+            // The false holders the old pins credited (option A in the
+            // sem53 question): each one's last use is the line before.
+            "If hold.r holds a shared borrow affecting p",
+            "h2's mutable borrow of c ends",
+            "m's mutable borrow of x ends",
+            "m1's mutable borrow of w ends",
+        ],
+    },
+    TooltipExpect {
+        name: "loop_move_before_break_980",
+        // D5: no "nothing above moved it" / "no branch above": assignment
+        // re-sets the drop flag, so the exits decide.
+        must_not_contain: &[
+            "t goes out of scope. Its resource is dropped here only if nothing above moved it",
+            "w goes out of scope. Its resource is dropped here only if nothing above moved it",
+            "w goes out of scope. Its resource is dropped here only if no branch above moved it",
+        ],
+        must_contain: &[],
+    },
+    TooltipExpect {
+        name: "assign_branch_reborrow_holder_1482",
+        // D3 on y's None edge: no "If y holds" hedge about a known path.
+        must_contain: &[],
+        must_not_contain: &["If y holds a mutable borrow affecting", "y contains no reference payload on this branch."],
+    },
+    TooltipExpect {
+        name: "loop_break_after_move",
+        // D5: the exits decide, not "no branch above".
+        must_contain: &[],
+        must_not_contain: &[
+            "u goes out of scope. Its resource is dropped here only if no branch above moved it",
+            "w goes out of scope. Its resource is dropped here only if no branch above moved it",
+        ],
+    },
+    TooltipExpect {
+        name: "loop_exit_kept_1000",
+        must_contain: &[],
+        must_not_contain: &["w goes out of scope. Its resource is dropped here only if nothing above moved it"],
+    },
+    TooltipExpect {
+        name: "ref_swap_keeps_borrow",
+        must_contain: &["m1 stops using its mutable reference. w stays borrowed until m2's last use."],
+        must_not_contain: &["m1's mutable borrow of w ends"],
+    },
+    TooltipExpect {
+        name: "destructure_cycle_1343",
+        must_contain: &[],
+        must_not_contain: &["m1's mutable borrow of w ends"],
+    },
+    TooltipExpect {
+        name: "borrow_struct_moved_holder",
+        must_contain: &["hold.r stops using its shared reference. p stays borrowed until other's last use."],
+        must_not_contain: &["If hold.r holds a shared borrow affecting p"],
+    },
+    TooltipExpect {
+        name: "rv3_temporary_review",
+        // Per-variant moves of a temporary (`match payload(two) { One(x) |
+        // Two(x, _) => .. }`): One's only field moved leaves nothing, Two
+        // keeps its second String (MIR moves `(tmp as One).0` or `(tmp as
+        // Two).0` on the two alternatives; the drop at the match's end
+        // drops `(tmp as Two).1`).
+        must_contain: &[
+            "Depending on which alternative matched, (temporary) either has nothing left to drop or still owns part of its value, which is dropped with it",
+        ],
+        must_not_contain: &[],
     },
 ];
 
@@ -37443,7 +37625,13 @@ fn struct_field_overwrite_by_call_borrows_per_signature() {
 fn moved_struct_returns_its_borrow_from_the_new_holder() {
     let rv = run_with_local_backend("borrow_struct_moved_holder");
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    let end = |v: &str, kind: &str| dots_with_tooltip(&svg, &format!("{}'s resource is no longer {} borrowed", v, kind));
+    // D2 (decisions 12-01): p's end also says other's single lifetime kept it.
+    let end = |v: &str, kind: &str| {
+        let plain = format!("{}'s resource is no longer {} borrowed", v, kind);
+        let mut dots = dots_with_tooltip(&svg, &plain);
+        dots.extend(dots_with_tooltip(&svg, &format!("{plain}. The borrow checker kept it borrowed until other's last use, because other's single lifetime also covered the reference other held before.")));
+        dots
+    };
     for (v, kind, line) in [
         ("t", "immutably", "println!(\"{}\", hold.r);"),
         ("b", "immutably", "println!(\"assigned {}\", hold.r);"),
@@ -37477,16 +37665,27 @@ fn moved_struct_returns_its_borrow_from_the_new_holder() {
 fn borrow_ends_where_rustc_ends_the_loan() {
     let rv = run_with_local_backend("borrow_end_nll");
     let (svg, code) = (rv.timeline_panel_string(), rv.code_panel_string());
-    for (v, kind, line) in [
-        ("p", "immutably", "println!(\"{}\", other.r);"),
-        ("a", "immutably", "println!(\"{}\", o);"),
-        ("c", "mutably", "o2.push('2');"),
-        ("x", "mutably", "println!(\"{}\", rb);"),
-        ("w", "mutably", "m2.push('2');"),
+    // D2 (decisions 12-01): where no variable holds the loan at its end,
+    // the lender's end names the variable whose single lifetime kept it
+    // (`o`: rustc's E0502 on `a.push` between the two prints points at
+    // `o`'s later use).
+    // A lender-only release can take a drawing row of its own under its
+    // source line: it is on that line if it comes before the next one.
+    for (v, kind, line, next, region) in [
+        ("p", "immutably", "println!(\"{}\", other.r);", "p.push('!');", Some("other")),
+        ("a", "immutably", "println!(\"{}\", o);", "a.push('!');", Some("o")),
+        ("c", "mutably", "o2.push('2');", "c.push('!');", Some("o2")),
+        ("x", "mutably", "println!(\"{}\", rb);", "x.push('!');", Some("rb")),
+        ("w", "mutably", "m2.push('2');", "u.push('!');", Some("m2")),
     ] {
-        let ends = dots_with_tooltip(&svg, &format!("{}'s resource is no longer {} borrowed", v, kind));
+        let mut text = format!("{}'s resource is no longer {} borrowed", v, kind);
+        if let Some(h) = region {
+            text.push_str(&format!(". The borrow checker kept it borrowed until {h}'s last use, because {h}'s single lifetime also covered the reference {h} held before."));
+        }
+        let ends = dots_with_tooltip(&svg, &text);
         assert_eq!(ends.len(), 1, "{}: {:?}", v, ends);
-        assert_eq!(ends[0].1, code_row_y(&code, line), "{}'s borrow should end on the row of `{}`: {:?}", v, line, ends);
+        assert!(ends[0].1 >= code_row_y(&code, line) && ends[0].1 < code_row_y(&code, next),
+            "{}'s borrow should end on the row of `{}`: {:?}", v, line, ends);
     }
 }
 
@@ -39024,7 +39223,11 @@ fn loan_through_call_or_deref_write_ends_where_rustc_ends_it() {
         ("x", "println!(\"write borrow {}\", o);"),
         ("s", "println!(\"write only {}\", o);"),
     ] {
-        let ends = dots_with_tooltip(&svg, &format!("{}'s resource is no longer immutably borrowed", v));
+        // D2 (decisions 12-01): where o was repointed after holding the
+        // loan, the lender's end also says o's single lifetime kept it.
+        let plain = format!("{}'s resource is no longer immutably borrowed", v);
+        let mut ends = dots_with_tooltip(&svg, &plain);
+        ends.extend(dots_with_tooltip(&svg, &format!("{plain}. The borrow checker kept it borrowed until o's last use, because o's single lifetime also covered the reference o held before.")));
         assert_eq!(ends.len(), 1, "{}: {:?}", v, ends);
         assert_eq!(ends[0].1, code_row_y(&code, line), "{}'s borrow should end on the row of `{}`: {:?}", v, line, ends);
     }
@@ -44467,9 +44670,19 @@ fn holder_local_ref_borrow_ends() {
     ] {
         let tl = run_with_local_backend(name).timeline_panel_string();
         for (holder, none_row, last_use) in cases {
+            // D3 (decisions 12-01): on the None edge the holder's lifetime
+            // still carried both loans (rustc: a use of the lender before
+            // the `if let` is E0499), and it holds no reference there. The
+            // release is an arrow from the holder, without "If … holds".
             check_review_tip(&tl, &format!("{holder}@L{none_row}:dot:mutable_die"),
-                &[&format!("{holder} contains no reference payload on this branch")],
-                &["borrow ends", "no longer restricts access"]);
+                &[&format!("{holder}'s lifetime ends here, so its borrow of"),
+                    &format!("On this path {holder} is None and held no reference.")],
+                &["contains no reference payload", &format!("If {holder} holds")]);
+            for lender in lenders {
+                check_review_tip(&tl, &format!("{holder}>{lender}@L{none_row}:arrow:mutable_die"),
+                    &[&format!("{holder}'s lifetime ends here, so its borrow of {lender} ends. On this path {holder} is None and held no reference.")],
+                    &[&format!("If {holder} holds")]);
+            }
             for lender in lenders {
                 check_review_tip(&tl, &format!("{binding}>{lender}@L{last_use}:arrow:mutable_die"),
                     &[&format!("If {binding} holds a mutable borrow affecting {lender}"),
@@ -50832,9 +51045,14 @@ fn issue_1962_initialized_connector_keeps_its_shared_reference() {
         }
         check_review_tip(&svg, &format!("{col}@L{}-{use_row}:line:partial_privilege", use_row - 1),
             &["holds an immutable reference", "it can read"], &["has no value yet"]);
+        // D1 (decisions 12-01): the arm's dot says what its value borrows
+        // and that the store happens after the join; rustc's MIR assigns
+        // the place only in the join block.
         let assignment = format!("The assignment to {col} takes place after the branches join.");
+        let stored = format!("; it is stored in {col} after the branches join.");
         assert!(rv_elements(&svg, &format!("{col}@")).iter().any(|(id, tip, ..)|
-            id.contains(":dot:branch_result") && tip.contains(&assignment)), "{fixture}: {assignment}");
+            id.contains(":dot:branch_result") && (tip.contains(&assignment) || tip.contains("This branch's ") && tip.contains(&stored))
+            && !tip.contains(&format!("{col} holds"))), "{fixture}: {assignment}");
     }
 }
 

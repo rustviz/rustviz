@@ -1747,7 +1747,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     let mut represented = self.drawn_ends(&switches);
     let mut templates = Vec::new();
     templates_in(self.preprocessed_events, &mut Vec::new(), Some(&self.end_loans), &mut templates);
-    let mut empty_holders = BTreeMap::<_, (ResourceAccessPoint, Vec<Boundary<'a>>)>::new();
     for (&id, patterns) in &self.arm_bindings {
       if self.let_else_branches.contains(&id) { continue; }
       let mut parent = Vec::new();
@@ -1856,7 +1855,18 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           // end. Only draw an arrow from a named slot that carried this loan.
           let named = e.end_places.iter().filter(|p| &p.name == *h).map(|p| rustc_middle::mir::Local::from_usize(p.local));
           let mut named = named.filter(|&l| !binding(l));
-          let from = if fieldless || handed_on || !loan.holders.contains(h) {
+          // D3: on a fieldless edge the tested holder's lifetime still
+          // carried this loan, so the release is an arrow from it.
+          let empty_holder = fieldless.then(|| {
+            let operand = e.fieldless_operand.as_ref().unwrap();
+            let local = rustc_middle::mir::Local::from_usize(operand.local);
+            facts.bindings.locals.get(&local).and_then(|name| self.raps.place(local, name))
+              .map(|data| data.rap.clone()).filter(|rap| rap.holds_borrow() && operand.projection.is_empty())
+              .map(|rap| (local, rap))
+          }).flatten();
+          let from = if let Some((_, holder)) = &empty_holder {
+            ResourceTy::Value(holder.clone())
+          } else if fieldless || handed_on || !loan.holders.contains(h) {
             ResourceTy::Anonymous
           } else if let Some(local) = named.next().filter(|&l| named.next().is_none() && initialized(l)) {
             let Some(r) = self.raps.place(local, h) else { continue };
@@ -1912,10 +1922,10 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
           if fieldless {
             self.row_layout.record_arm_point(id_ev, e);
             let operand = e.fieldless_operand.as_ref().unwrap();
-            let local = rustc_middle::mir::Local::from_usize(operand.local);
-            if let Some(holder) = facts.bindings.locals.get(&local).and_then(|name| self.raps.place(local, name))
-              .map(|data| &data.rap).filter(|rap| rap.holds_borrow() && operand.projection.is_empty())
-            {
+            if let Some((local, holder)) = &empty_holder {
+              let title = fieldless_release_title(body, *local, holder, lender);
+              self.row_layout.fork_arrow_titles.insert(id_ev, title.clone());
+              self.row_layout.holder_handoff_titles.insert(id_ev, title);
               for (_, template, origin) in &templates {
                 let event = template.get_id();
                 if (origin == &parent || origin == &site.path) && endpoints(template).0.extract_rap() == Some(holder)
@@ -1926,8 +1936,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
                   remove.insert(event);
                 }
               }
-              empty_holders.entry((site.clone(), e.occurrence, local))
-                .or_insert_with(|| (holder.clone(), Vec::new())).1.push(boundary);
             }
           }
           self.drawn_references.ends.insert(id_ev, vec![boundary]);
@@ -1950,17 +1958,6 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     remove_from(self.preprocessed_events, self.event_line_map, &remove);
     for (p, b, e) in put {
       insert(self.preprocessed_events, self.event_line_map, &p, b, e, false);
-    }
-    for ((site, _, _), (holder, ends)) in empty_holders {
-      let id = *self.unique_id;
-      *self.unique_id += 1;
-      let holder_name = crate::svg_generator::hover_messages::styled_name_html(holder.name());
-      self.row_layout.holder_handoff_titles.insert(id,
-        format!("{holder_name} contains no reference payload on this branch."));
-      let event = ExternalEvent::RefDie {
-        id, slot: id, from: ResourceTy::Value(holder), to: ResourceTy::Anonymous, num_curr_borrowers: 0,
-      };
-      self.insert_release(site, event, ends, false);
     }
   }
 
@@ -2454,3 +2451,25 @@ mod tests {
 
 #[cfg(test)]
 mod boundary_tests;
+
+/// D3: the release on the edge where a tested holder has a variant with
+/// no fields. Its lifetime still carried the loan up to the test; on this
+/// path it holds no reference, and the variant is named when the type has
+/// only one without fields (`None` for an `Option`).
+fn fieldless_release_title<'tcx>(
+  body: &Body<'tcx>, local: rustc_middle::mir::Local,
+  holder: &ResourceAccessPoint, lender: &ResourceAccessPoint,
+) -> String {
+  use crate::svg_generator::hover_messages::styled_name_html;
+  let name = styled_name_html(holder.name());
+  let lender = styled_name_html(lender.name());
+  let variant = body.local_decls[local].ty.ty_adt_def().filter(|def| def.is_enum()).and_then(|def| {
+    let mut empty = def.variants().iter().filter(|v| v.fields.is_empty());
+    let only = empty.next()?;
+    empty.next().is_none().then(|| only.name.to_string())
+  });
+  match variant {
+    Some(variant) => format!("{name}'s lifetime ends here, so its borrow of {lender} ends. On this path {name} is {variant} and held no reference."),
+    None => format!("{name}'s lifetime ends here, so its borrow of {lender} ends. On this path {name} holds a variant without fields, so it held no reference."),
+  }
+}

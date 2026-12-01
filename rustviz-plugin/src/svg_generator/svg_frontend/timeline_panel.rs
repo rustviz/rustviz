@@ -2150,6 +2150,11 @@ fn scope_end_message(
         let resource_hold = end.map_or_else(|| synthetic == Some(TempValue::Whole),
             |end| end.has_value && !end.payload_moved && !end.payload_maybe);
         let can_be_conditional = effect.is_none_or(|h| h == ScopeDrop::Conditional);
+        // D5: reached only through a loop's exits, each of which either
+        // leaves the value here or already moved it out.
+        if let Some(exits) = end.filter(|e| e.effect == ScopeDrop::Conditional && !is_plain).and_then(|e| e.loop_exits.as_deref()) {
+            return (loop_exit_drop_title(&name, ro.holds_value(), exits), true);
+        }
         if effect == Some(ScopeDrop::ExitStorage) {
             return (event.print_message_with_name(&mut name) + " on each path that leaves this scope.", false);
         }
@@ -2623,7 +2628,21 @@ fn render_dot(
         {
             let name = styled_name_html(rap.name());
             let y = event_dot_y(history, i);
-            let title = format!("The assignment to {name} takes place after the branches join.");
+            // D1: the arm's value borrows; the destination gets it only
+            // after the join, so the arm doesn't say the destination holds it.
+            // The value's own dot on that line says the same thing once.
+            let borrow_title = |event: &Event| match event {
+                Event::StaticBorrow { from, .. } | Event::MutableBorrow { from, .. } if from.extract_rap().is_some() => {
+                    let kind = if matches!(event, Event::MutableBorrow { .. }) { "mutably" } else { "immutably" };
+                    let what = if rap.is_ref() { "reference" } else { "value" };
+                    Some(format!("This branch's {what} {kind} borrows {}; it is stored in {name} after the branches join.",
+                        branch_lender_phrase(from)))
+                }
+                _ => None,
+            };
+            let title = borrow_title(event)
+                .or_else(|| history.iter().filter(|(line, _)| line == line_number).find_map(|(_, other)| borrow_title(other)))
+                .unwrap_or_else(|| format!("The assignment to {name} takes place after the branches join."));
             dots.staged_receipts.insert((*hash, event.get_id()));
             dots.add_event(*hash, timeline_data.x_val, y, timeline_data, title, false, None,
                 "branch_result", *line_number);
@@ -3405,6 +3424,21 @@ fn render_dot(
         {
             let lender = &visualization_data.timelines[hash].resource_access_point;
             data.title = hover_messages::event_dot_chain_ref_reacquire(&lender.name().to_owned(), into, *mutable, lender.holds_value(), chain);
+        }
+        // D2: a loan its own variable's single lifetime keeps after the
+        // variable got another reference. The lender's end says why it
+        // lasted this long; no column holds it here.
+        if let (Event::StaticReacquire { from, .. } | Event::MutableReacquire { from, .. }, Some(&function)) =
+            (event, visualization_data.fn_source_lines.get(hash))
+        {
+            let region = visualization_data.state_table.end_loans.get(&event.get_id()).into_iter().flatten()
+                .filter_map(|&id| visualization_data.state_table.loan(function, id)?.region_holder.clone())
+                .next();
+            if let Some(holder) = region.filter(|_| !matches!(from, ResourceTy::Value(_))) {
+                let holder = styled_name_html(&holder);
+                if !data.title.ends_with('.') { data.title.push('.'); }
+                data.title.push_str(&format!(" The borrow checker kept it borrowed until {holder}'s last use, because {holder}'s single lifetime also covered the reference {holder} held before."));
+            }
         }
         if let Some((title, restored)) = layout.joined_end_titles.get(&event.get_id()) {
             data.title.clone_from(title);
@@ -4486,6 +4520,50 @@ fn any_diverges(branch_history: &[BranchData]) -> bool {
     branch_history.iter().any(|b| b.diverges)
 }
 
+/// D5: the scope end after a loop whose exits differ in what they leave
+/// to drop. The drop flag set on one exit and clear on another decides.
+fn loop_exit_drop_title(name: &str, holds_value: bool, exits: &[crate::facts::schema::LoopExitDrop]) -> String {
+    use crate::facts::schema::LoopExitWay;
+    let styled = styled_name_html(name);
+    let lines = |ways: &[LoopExitWay]| ways.iter().filter_map(|w| match w {
+        LoopExitWay::Break(line) => Some(format!("L{line}")),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let join = |items: &[String], word: &str| match items {
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} {word} {last}", rest.join(", ")),
+        [] => String::new(),
+    };
+    let ways = |drops: bool| exits.iter().filter(|e| e.drops == drops).map(|e| e.way).collect::<Vec<_>>();
+    // "through its condition", "by running out of items", "through the
+    // break(s) at L…", joined with "or".
+    let through = |ways: &[LoopExitWay]| {
+        let mut out = Vec::new();
+        if ways.contains(&LoopExitWay::Condition) { out.push("through its condition".to_owned()); }
+        if ways.contains(&LoopExitWay::Exhausted) { out.push("by running out of items".to_owned()); }
+        match lines(ways).as_slice() {
+            [] => {}
+            [one] => out.push(format!("through the break at {one}")),
+            many => out.push(format!("through the breaks at {}", join(many, "or"))),
+        }
+        (join(&out, "or"), ways.len())
+    };
+    let ((kept, _), (moved, moved_count)) = (through(&ways(true)), through(&ways(false)));
+    let what = if holds_value { "value" } else { "resource" };
+    let paths = if moved_count == 1 { "that path drops nothing" } else { "those paths drop nothing" };
+    let mut title = format!("{styled} goes out of scope. Its {what} is dropped here if the loop ended {kept}. \
+        If it ended {moved}, {styled} was already moved out, so {paths}.");
+    title.push_str(&format!(" A runtime drop flag records whether {styled} still holds its {what}."));
+    title
+}
+
+/// `a's resource` for a lender whose type needs drop, `a's value` otherwise.
+fn branch_lender_phrase(from: &ResourceTy) -> String {
+    let rap = from.extract_rap().expect("checked by the caller");
+    let noun = if rap.drops_nothing() { "value" } else { "resource" };
+    format!("{}'s {noun}", styled_name_html(rap.name()))
+}
+
 fn branch_join_message(
     branch_history: &[BranchData], ty: &BranchType, is: &ResourceTy,
     imaginary_arm: Option<&crate::facts::table::ImaginaryArm>, join: Option<&JoinCell>, partial: Option<String>,
@@ -4528,7 +4606,49 @@ fn branch_join_message(
                 Some(rap) if !rap.drops_nothing() => "owns its new value",
                 _ => "holds its new value",
             };
+            // D1: what the stored value borrows, from the arms that borrow.
+            let mut lenders: Vec<(String, bool)> = Vec::new();
+            let mut borrowing_arms = 0;
+            for arm in branch_history.iter().filter(|arm| !arm.diverges) {
+                let mut borrowed = false;
+                for (_, e) in &arm.e_data {
+                    if let Event::StaticBorrow { from, .. } | Event::MutableBorrow { from, .. } = e {
+                        if from.extract_rap().is_none() { continue; }
+                        borrowed = true;
+                        let entry = (branch_lender_phrase(from), matches!(e, Event::MutableBorrow { .. }));
+                        if !lenders.contains(&entry) { lenders.push(entry); }
+                    }
+                }
+                borrowing_arms += usize::from(borrowed);
+            }
             let mut title = format!("The selected branch produces a result. The assignment stores it in {name} after the branches join.&lt;br&gt;After the store, {name} {receipt}.");
+            if !lenders.is_empty() {
+                let kind = if lenders.iter().all(|(_, m)| *m) { "mutably " } else if lenders.iter().all(|(_, m)| !*m) { "immutably " } else { "" };
+                // `a's or b's resource` when the nouns agree.
+                let nouns: Vec<&str> = lenders.iter().map(|(l, _)| l.rsplit_once(' ').map_or("", |(_, n)| n)).collect();
+                let shared_noun = nouns.iter().all(|n| *n == nouns[0]).then(|| nouns[0].to_owned());
+                let names: Vec<String> = lenders.iter().enumerate().map(|(i, (l, _))| match &shared_noun {
+                    Some(_) if i + 1 < lenders.len() => l.rsplit_once(' ').map_or(l.clone(), |(owner, _)| owner.to_owned()),
+                    _ => l.clone(),
+                }).collect();
+                let list = match names.as_slice() {
+                    [one] => one.clone(),
+                    [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+                    [] => unreachable!(),
+                };
+                let every = borrowing_arms == branch_history.iter().filter(|arm| !arm.diverges).count();
+                let holds = if is.extract_rap().is_some_and(|rap| rap.is_ref()) {
+                    let ran = if every { String::new() } else {
+                        format!(" if {} ran", if borrowing_arms == 1 { "the branch that borrows" } else { "a branch that borrows" })
+                    };
+                    format!("After the store, {name} {receipt}, which {kind}borrows {list}{ran}.")
+                } else if every {
+                    format!("{name} now holds the selected branch's value, which {kind}borrows {list}.")
+                } else {
+                    format!("{name} now holds the selected branch's value, which {kind}borrows {list} if {} ran.", if borrowing_arms == 1 { "the branch that borrows" } else { "a branch that borrows" })
+                };
+                title = format!("The selected branch produces a result. The assignment stores it in {name} after the branches join.&lt;br&gt;{holds}");
+            }
             if diverged.iter().any(|(_, exits)| exits.as_slice() == [BranchExit::Return]) {
                 title.push_str("&lt;br&gt;On the path that returns from the function, this assignment never runs.");
             }
@@ -11092,6 +11212,18 @@ fn planned_segment(
         }
         Ok(owner) if !rap.is_closure() => owner_segment_of(rap, vd, row, &state, owner,
             false, arm, stacked, &|name| cell.related(name)),
+        // A temporary enum a pattern took fields out of: what each variant
+        // it may hold has left to drop.
+        Err(temp) if temp.variant_rest.is_some() => {
+            let rest = temp.variant_rest.unwrap();
+            let name = styled_name_html(rap.name());
+            let title = match (rest.emptied, rest.kept) {
+                (true, true) => format!("Depending on which alternative matched, {name} either has nothing left to drop or still owns part of its value, which is dropped with it"),
+                (true, false) => format!("The pattern moved {name}'s payload out; nothing is left in {name} to drop"),
+                _ => format!("Part of {name}'s payload was moved out; {name} still owns the rest, which is dropped with it"),
+            };
+            Some((state, title))
+        }
         _ => {
             let title = timeline_segment_title(&state, rap, vd, Some(row));
             Some((state, title))
