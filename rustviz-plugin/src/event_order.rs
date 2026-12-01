@@ -2582,6 +2582,114 @@ pub(crate) fn order_body(visitor: &mut ExprVisitor<'_, '_>, facts: &BodyFacts) {
     );
     order.across_arms(visitor.preprocessed_events, &mut Vec::new(), &mut visitor.row_layout);
     order.order_list(visitor.preprocessed_events, visitor.event_line_map, &mut visitor.row_layout, false, true, None);
+    if std::env::var_os("RV3_RELEASE_CENSUS").is_some() {
+        unbound_mark_census(visitor, facts);
+    }
+}
+
+/// `RV3_RELEASE_CENSUS`: every drawn mark the planner can't place, because
+/// no MIR occurrence was bound to it. One `RV3_UNBOUND` line per mark:
+/// body, row, event id, effect kind, columns, and the producer evidence
+/// the mark carries (which lookups exist but don't yield a point).
+fn unbound_mark_census(visitor: &ExprVisitor<'_, '_>, facts: &BodyFacts) {
+    fn walk(events: &[(usize, E)], depth: usize, out: &mut Vec<(usize, usize, E)>) {
+        for (line, event) in events {
+            if let E::Branch { branches, .. } = event {
+                for arm in branches {
+                    walk(&arm.e_data, depth + 1, out);
+                }
+            }
+            out.push((*line, depth, event.clone()));
+        }
+    }
+    let layout = &visitor.row_layout;
+    let mut events = Vec::new();
+    walk(visitor.preprocessed_events, 0, &mut events);
+    let (mut bound, mut total) = (0, 0);
+    for (line, depth, event) in events {
+        let id = event.get_id();
+        if layout.unreachable_events.contains(&id) { continue; }
+        let kind = format!("{event:?}");
+        let kind = kind.split([' ', '{', '(']).next().unwrap_or_default().to_owned();
+        // A branch's own dot is planned from its legs; only a loop's
+        // exhaustion fork reads a mark point.
+        if matches!(event, E::Branch { .. }) { continue; }
+        total += 1;
+        let column_name = |rap: Option<&ResourceAccessPoint>| rap.map_or("-".to_owned(), |rap| {
+            let synthetic = layout.synthetic_places.contains_key(rap.hash());
+            format!("{}{}", rap.name(), if synthetic { "(synthetic)" } else { "" })
+        });
+        let [a, b] = columns(&event);
+        if let Some(&(point, _)) = layout.mark_points.get(&id) {
+            bound += 1;
+            // A value transfer bound to a MIR statement that never mentions
+            // the source column's locals is bound to another place's
+            // occurrence (a scrutinee temporary's arm move, for example).
+            let source = matches!(event, E::Move { .. } | E::Copy { .. })
+                .then(|| endpoints(&event).0.extract_rap()).flatten()
+                .and_then(|rap| layout.column_locals.get(rap.hash()));
+            if let Some(locals) = source.filter(|locals| !locals.is_empty()) {
+                let at = match point {
+                    SegmentPoint::After(at) | SegmentPoint::Before(at) => at,
+                    SegmentPoint::Edge { from, .. } => from,
+                };
+                if !mentioned_locals(visitor.mir_body, at).iter().any(|local| locals.contains(local)) {
+                    let via = if layout.direct_moves.contains_key(&id) { "direct_move" }
+                        else if layout.segment_points.contains_key(&id) { "segment_point" }
+                        else if layout.direct_receipts.contains_key(&id) { "receipt" } else { "other" };
+                    eprintln!("RV3_MISBOUND\t{}\t{line}\t{id}\t{kind}\t{}\t{}\t{depth}\t{via}\t{at:?}",
+                        facts.func, column_name(a), column_name(b));
+                }
+            }
+            continue;
+        }
+        let mut producer = Vec::new();
+        if let Some(scope) = layout.scope_ends.get(&id) {
+            producer.push(match scope.single_input() {
+                Some(crate::facts::schema::ScopeInput::Exit(_)) => "scope_end:exit_edge",
+                Some(crate::facts::schema::ScopeInput::Unlocated) => "scope_end:unlocated",
+                Some(crate::facts::schema::ScopeInput::Normal { .. }) => "scope_end:normal",
+                None if scope.inputs.is_empty() => "scope_end:no_input",
+                None => "scope_end:several_inputs",
+            });
+        } else if matches!(event, E::GoOutOfScope { .. } | E::OwnerDropAtReassign { .. } | E::TemporaryDrop { .. }
+            | E::LoopIteratorDrop { .. } | E::TupleTempDrop { .. } | E::PassRestDrop { .. }) {
+            producer.push("scope_end:unrecorded");
+        }
+        if layout.direct_reference_ends.contains_key(&id) { producer.push("reference_end:other_slot_or_definition"); }
+        if visitor.end_loans.get(&id).is_some_and(|loans| !loans.is_empty()) { producer.push("release:loan_bound"); }
+        else if end(&event) { producer.push("release:untagged"); }
+        if let Some(site) = visitor.transfer_sites.get(&id) {
+            producer.push(if site.row == line { "transfer:site" } else { "transfer:other_row" });
+        }
+        if layout.iterator_item_stops.contains(&id) { producer.push("iterator_item_stop"); }
+        if layout.iterator_next_ends.contains(&id) { producer.push("iterator_next_end"); }
+        if layout.terminal_calls.contains(&id) { producer.push("terminal_call"); }
+        if layout.temp_scope_ends.contains_key(&id) || layout.temp_moves.contains_key(&id) { producer.push("temporary"); }
+        if layout.assignment_stores.contains_key(&id) { producer.push("assignment_store"); }
+        if producer.is_empty() { producer.push("walk"); }
+        eprintln!("RV3_UNBOUND\t{}\t{line}\t{id}\t{kind}\t{}\t{}\t{depth}\t{}",
+            facts.func, column_name(a), column_name(b), producer.join(","));
+    }
+    eprintln!("RV3_BOUND_TOTAL\t{}\t{bound}\t{total}", facts.func);
+}
+
+/// The locals a MIR statement or terminator mentions.
+fn mentioned_locals(body: &Body<'_>, at: Location) -> BTreeSet<Local> {
+    use rustc_middle::mir::visit::{PlaceContext, Visitor};
+    struct Locals(BTreeSet<Local>);
+    impl<'tcx> Visitor<'tcx> for Locals {
+        fn visit_local(&mut self, local: Local, _: PlaceContext, _: Location) {
+            self.0.insert(local);
+        }
+    }
+    let mut locals = Locals(BTreeSet::new());
+    let Some(block) = body.basic_blocks.get(at.block) else { return locals.0 };
+    match block.statements.get(at.statement_index) {
+        Some(statement) => locals.visit_statement(statement, at),
+        None => if let Some(terminator) = &block.terminator { locals.visit_terminator(terminator, at) },
+    }
+    locals.0
 }
 
 /// Read the independent columns in their existing order, emitting any
