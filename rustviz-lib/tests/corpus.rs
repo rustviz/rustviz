@@ -36562,8 +36562,6 @@ fn owner_line_reads_the_state_table() {
         ("box_payload_whole_move_898", "b1", 14, 39, None, "b1.0 was moved out and b1.1 may have been, so b1 can't be used as a whole", "owner of the resource"),
         ("box_field_move", "b", 5, 6, None, "b.name was moved out, so b can't be used as a whole", "owner of the resource"),
         ("let_else_nested_part_899", "b", 18, 22, None, "part of b.0 was moved out", "owner of the resource"),
-        // `r = &b;` overwrites the holder of a's loan: a is free again.
-        ("dead_loan_write_796", "a", 29, 32, Some("full_privilege"), "a holds a copyable value", "shared"),
         // The closure holds its borrow of list until its last call (L5).
         ("book/c13_12_closure_borrow_then_use", "list", 4, 5, Some("partial_privilege"), "list's resource is being shared", "owner of the resource"),
         // `list.sort_by_key(|r| { .. });` keeps list mutably borrowed for the
@@ -36594,6 +36592,34 @@ fn owner_line_reads_the_state_table() {
         ("rv3_issues/1764_moved_mut_ref_holder", "p", 4, 6, Some("revoked_privilege"), "mutably borrowed by t", "by r"),
     ] {
         assert_owner_title(snippet, var, from, until, state, want, not);
+    }
+
+    // The fork's true successor overwrites r before any use of its old
+    // reference. Rustc accepts a write to a even before that store.
+    // On the implicit else, r still refers to a and the write is E0506.
+    let svg = run_with_local_backend("dead_loan_write_796").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let fork = dot_xy(&doc, "a@L29:dot:branch").unwrap();
+    let join = dot_xy(&doc, "a@L32:dot:branch_join").unwrap();
+    for (inside_body, intervals, must_contain, must_not_contain) in [
+        (true, ["a@L29:branch_line:full_privilege", "a@L30-31:branch_line:full_privilege",
+            "a@L32:branch_line:full_privilege"], "a holds a copyable value", "shared"),
+        (false, ["a@L29:branch_line:partial_privilege_gray", "a@L30-31:branch_line:partial_privilege_gray",
+            "a@L32:branch_line:partial_privilege_gray"], "r holds a shared borrow", "a can be used on this path"),
+    ] {
+        let segments: Vec<_> = geometry.branch_segments("a")
+            .filter(|(start, end, arm_rows)| {
+                start.1 >= fork.1 && end.1 <= join.1 && arm_rows.is_some() == inside_body
+            }).collect();
+        assert_eq!(segments.len(), intervals.len(), "unexpected geometry on a's arm: {segments:?}");
+        let mut at = fork;
+        for ((start, end, _), id) in segments.into_iter().zip(intervals) {
+            assert!(common::geometry::near(at, start), "{id} is detached at {start:?}");
+            at = end;
+            check_review_tip(&svg, id, &[must_contain], &[must_not_contain]);
+        }
+        assert!(common::geometry::near(at, join), "a's arm stops before the join at {at:?}");
     }
 }
 
@@ -41819,6 +41845,34 @@ fn reference_title_reaches(svg: &str, x: f64, from: f64, to: f64, text: &str) ->
     reached >= to
 }
 
+/// An if-let's trunk reaches the decision, then the selected arm carries
+/// the field restriction to the last use of the payload.
+fn assert_field_borrow_reaches_if_let_use(svg: &str, decision: usize, last_use_y: f64, restriction: &str) {
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let fork_id = format!("self@L{decision}:dot:mutable_lend+branch+pass_by_mutable_reference");
+    let fork = dot_xy(&doc, &fork_id).expect("the if-let fork");
+    assert!(geometry.main_segments("self", "full_privilege")
+        .any(|(_, end)| common::geometry::near(end, fork)), "self's trunk must reach {fork_id}");
+    let (_, entry, _) = geometry.branch_segments("self").find(|(start, _, arm_rows)|
+        arm_rows.is_some() && common::geometry::near(*start, fork))
+        .expect("the explicit if-let arm leaves the fork");
+
+    let must_contain = [restriction, "These places stay borrowed while x is in use"];
+    let must_not_contain = ["self can't be used while the borrow is live", "the resource it points to is currently shared through it"];
+    let spans = rv_elements(svg, "self@").into_iter().filter_map(|(id, tip, (left, right), (from, to))| {
+        if !id.contains(":branch_line:") || id.contains('/') || (left - entry.0).abs() > 2.0
+            || (right - entry.0).abs() > 2.0 || to <= entry.1 || from >= last_use_y
+        {
+            return None;
+        }
+        assert!(id.contains(":branch_line:full_privilege"), "{id} changes the reference's style");
+        assert_review_title(&tip, &must_contain, &must_not_contain);
+        Some((from, to))
+    }).collect();
+    assert!(strokes_cover(spans, (entry.1, last_use_y)), "the explicit if-let arm must reach the use of x");
+}
+
 /// #1073 (`field_borrow_through_ref_1073`): while only a field of what a
 /// `&mut` reference points to is borrowed, the reference's own line is
 /// drawn, in the style it has before the borrow, with a text naming the
@@ -41861,8 +41915,6 @@ fn a_field_borrow_through_a_reference_keeps_its_line() {
             "self holds a mutable reference, but self.items is immutably borrowed by the `for` loop's iterator while it or a yielded reference keeps the borrow live"),
         (selfs[2], code_row_y(&code, "let first = self.items.first_mut().unwrap();"), code_row_y(&code, "*first += 1;"),
             "self holds a mutable reference. The borrow checker treats self.items as exclusively borrowed here, so self.items can't be used directly while the borrow is live. These places stay borrowed while first is in use"),
-        (selfs[3], code_row_y(&code, "if let Some(x) = self.items.last_mut() {"), code_row_y(&code, "*x += 1;"),
-            "self holds a mutable reference. The borrow checker treats self.items as exclusively borrowed here, so self.items can't be used directly while the borrow is live. These places stay borrowed while x is in use"),
         (selfs[4], code_row_y(&code, "let m = self.items.iter().max().unwrap();"), code_row_y(&code, "*m"),
             "self holds a mutable reference. The borrow checker treats self.items as immutably borrowed here. These places stay borrowed while m is in use"),
         (label_x(&tl, "r"), code_row_y(&code, "for e in r.items.iter_mut() {"), closes[10],
@@ -41885,6 +41937,10 @@ fn a_field_borrow_through_a_reference_keeps_its_line() {
         assert!(reached >= to, "column x={} isn't drawn from y={} to y={} (reaches {}): {:?}", x, from, to, reached, lines);
         assert!(reference_title_reaches(&tl, x, from, to, text), "no line on x={x} at y={to} with {text:?}");
     }
+    // Inside Some, writing self.n compiles and mutating self.items before
+    // the use of x is E0499.
+    assert_field_borrow_reaches_if_let_use(&tl, 34, code_row_y(&code, "*x += 1;"),
+        "self holds a mutable reference. The borrow checker treats self.items as exclusively borrowed here, so self.items can't be used directly while the borrow is live.");
     // The call that lends the field to `first` / `x` / `m` doesn't give it
     // back (main said it did).
     for (x, src, back_text) in [
@@ -41963,8 +42019,6 @@ fn a_borrow_of_several_fields_through_a_reference_keeps_its_line() {
             "self holds a mutable reference. The borrow checker treats self.items as immutably borrowed here"),
         (selfs[4], row(looped), close_after(row("*b += *a;")),
             "self holds a mutable reference, but self.other is mutably borrowed and self.items immutably borrowed by the `for` loop's iterator while it or a yielded reference keeps the borrow live, so self.other can't be used during that borrow"),
-        (selfs[5], row(peek), row("*x += 1;"),
-            "self holds a mutable reference. The borrow checker treats self.items and self.other as exclusively borrowed here, so self.items and self.other can't be used directly while the borrow is live"),
         (r, row(pairs), row("for (o, i) in pairs {"),
             "r holds a mutable reference. The borrow checker treats r.other as exclusively borrowed here, so r.other can't be used directly while the borrow is live. The borrow checker treats r.items as immutably borrowed here"),
         (r, row("for (o, i) in pairs {"), close_after(row("*o += *i;")),
@@ -41986,6 +42040,10 @@ fn a_borrow_of_several_fields_through_a_reference_keeps_its_line() {
         assert!(reached >= to, "column x={} isn't drawn from y={} to y={} (reaches {}): {:?}", x, from, to, reached, lines);
         assert!(reference_title_reaches(&tl, x, from, to, text), "no line on x={x} at y={to} with {text:?}");
     }
+    // The signature ties the result to both fields. Rustc rejects a
+    // write to either before using x (E0499), and accepts writing self.n.
+    assert_field_borrow_reaches_if_let_use(&tl, 58, row("*x += 1;"),
+        "self holds a mutable reference. The borrow checker treats self.items and self.other as exclusively borrowed here, so self.items and self.other can't be used directly while the borrow is live.");
     // The line that makes the borrow doesn't give the fields back (main
     // said it did, though the result keeps them). A line's events can
     // take several rows: up to the next statement's.
