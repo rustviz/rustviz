@@ -53288,3 +53288,19 @@ fn diverging_arm_strokes_end_in_a_stop_bar_1966() {
         assert!(tip.contains("never reaches the end of the conditional"), "{name}: {tip}");
     }
 }
+
+/// #1966 round 60: a fork's input is observed after its own row runs
+/// (here `self.items.last_mut()` borrows the field before the `if let`
+/// switch). Up to that row the trunk keeps the previous row's state and
+/// reaches the fork, where the arms begin.
+#[test]
+fn trunk_reaches_the_fork_after_the_decision_row_1966() {
+    let svg = run_with_local_backend("field_borrow_through_ref_1073").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let geometry = common::geometry::parse(&doc);
+    let arm_starts: Vec<_> = geometry.branch_segments("self").map(|(start, _, _)| start).collect();
+    assert!(geometry.main_segments("self", "full_privilege")
+        .any(|(_, end)| arm_starts.iter().any(|&start| common::geometry::near(start, end))),
+        "a self trunk stroke must reach the fork where its arms start");
+    check_review_tip(&svg, "self@L33-34:line:full_privilege", &["self holds a mutable reference; it can read and write"], &["exclusively borrowed"]);
+}

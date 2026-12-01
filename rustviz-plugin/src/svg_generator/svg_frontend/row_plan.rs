@@ -290,8 +290,8 @@ struct Endpoint<'a> {
     /// possible exit, a scope end) are drawn on this row boundary, and
     /// none of them moves or ends the column.
     at_mark: bool,
-    /// A mark here other than a receipt: its effect can move or end the
-    /// value, so no merge approach starts from it.
+    /// A mark here moves, drops or ends the value, so no merge approach
+    /// starts from it.
     ending: bool,
 }
 
@@ -474,6 +474,8 @@ fn plan_leg<'a>(
     let mut mark_counts = BTreeMap::<_, usize>::new();
     // Per mark row: whether every mark there only states a merged state.
     let mut merge_marks = BTreeMap::<i64, bool>::new();
+    // Marks that move, drop or end the value: no approach starts there.
+    let mut leaving_marks = BTreeSet::new();
     for (index, (_, event)) in history.iter().enumerate() {
         let Event::Branch { branch_history, join, id: branch_id, on_exhaustion, .. } = event else {
             let anchor = event_anchor(history, index, Continuation);
@@ -483,6 +485,13 @@ fn plan_leg<'a>(
             *merge_marks.entry(boundary_y(anchor)).or_insert(true) &= merge;
             if ends_column(event) {
                 ending_marks.insert(boundary_y(anchor));
+            }
+            if ends_column(event) || matches!(event, Event::LoopExitMove { .. } | Event::LoopExitKept { .. }
+                | Event::OrAltMove { .. } | Event::OwnerDropIfTryReturns { .. } | Event::OwnerDropUnlessReturned { .. }
+                | Event::PassRestDrop { .. } | Event::ManuallyDropByHand { .. } | Event::TupleTempDrop { .. }
+                | Event::ChainFailAssign { .. } | Event::ChainFailUse { .. })
+            {
+                leaving_marks.insert(boundary_y(anchor));
             }
             if let Event::AssignmentJoin { input: Some((from, to)), .. } = *event {
                 if let Some(cell) = at(SegmentPoint::Edge { from, to }).filter(|cell| cell.init() == Init::Own) {
@@ -982,8 +991,7 @@ fn plan_leg<'a>(
         .flat_map(|function| table.row_plan_continuations(function, place, leg, true))
         .map(|(from, to, cell)| ((from, to), DrawCell(cell))).collect();
     for endpoint in &mut endpoints {
-        endpoint.ending = mark_counts.contains_key(&boundary_y(endpoint.boundary))
-            && endpoint.boundary.kind != BoundaryKind::Receipt;
+        endpoint.ending = leaving_marks.contains(&boundary_y(endpoint.boundary));
     }
     let mark_ys: BTreeSet<i64> = mark_counts.keys().copied().collect();
     result.sweep(endpoints, leg, sole_reference_slot, &fork_ranges, &edges, &mark_ys, |rows, start, end, out, input| {
@@ -1126,9 +1134,16 @@ impl<'a> RowPlan<'a> {
                 // row, where it can exit). The path drawn into the mark
                 // keeps its own value; the weaker merged state starts at
                 // the mark that explains it.
-                (Some(out), Some(input)) if right.at_mark && !left.ending && out.same_place(input)
+                // The same holds for a fork: its input is observed after
+                // the decision row's own evaluation (a scrutinee borrow, a
+                // condition's call), whose marks sit on the fork. Up to
+                // that row the place keeps the previous row's exit.
+                (Some(out), Some(input)) if !left.ending && out.same_place(input)
+                    && !matches!(left.boundary.kind, BoundaryKind::ArmEntry | BoundaryKind::LoopEntry)
                     && mark_ys.range(start + 1..end).next().is_none()
-                    && matches!(out.init(), Init::Own | Init::Partly) && input.init() == Init::Maybe =>
+                    && (right.at_mark && matches!(out.init(), Init::Own | Init::Partly) && input.init() == Init::Maybe
+                        || right.boundary.kind == BoundaryKind::Fork && out.init().has_value()
+                            && out.init() == input.init() && out.reference_live() == input.reference_live()) =>
                 {
                     if let Some(previous) = self.intervals.last_mut().filter(|previous|
                         boundary_y(previous.to) == start && !previous.reference_ended
