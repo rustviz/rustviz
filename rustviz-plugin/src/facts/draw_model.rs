@@ -98,6 +98,43 @@ pub(crate) fn unobserved<S>(points: &[(usize, Option<S>)], has_value: impl Fn(&S
     out
 }
 
+/// The leg live at a row, and the place's state after the row on it (D11).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LiveRow<S = Permission> {
+    pub leg: String,
+    pub state: Option<S>,
+}
+
+/// D11, the live-leg rule. At each row, the live leg is:
+/// - on a row where a leg takes a joined state (`joins`: a branch's join,
+///   a loop exit, a break target, a resumed arm's exit), that leg;
+/// - otherwise the deepest leg with an observation on the row (the arm
+///   whose path runs it, not the leg it left);
+/// - on a row no leg observes (no MIR runs there), the previous row's.
+/// The state is the leg's last observation on the row, in MIR order.
+pub(crate) fn live_rows<S: Clone>(
+    per_leg: &BTreeMap<String, Vec<(usize, Option<S>)>>, joins: &[(usize, String)],
+) -> BTreeMap<usize, LiveRow<S>> {
+    let depth = |leg: &str| if leg.is_empty() { 0 } else { leg.split('/').count() };
+    let rows: BTreeSet<usize> = per_leg.values().flatten().map(|(row, _)| *row).collect();
+    let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else { return BTreeMap::new() };
+    let mut out = BTreeMap::new();
+    let mut previous: Option<LiveRow<S>> = None;
+    for row in first..=last {
+        let observed: Vec<(&String, &Option<S>)> = per_leg.iter()
+            .filter_map(|(leg, points)| points.iter().rfind(|(r, _)| *r == row).map(|(_, state)| (leg, state))).collect();
+        let joined = joins.iter().filter(|(r, _)| *r == row).find_map(|(_, leg)| observed.iter().find(|(l, _)| *l == leg));
+        let chosen = joined.or_else(|| observed.iter().max_by(|a, b| depth(a.0).cmp(&depth(b.0)).then_with(|| b.0.cmp(a.0))));
+        let live = match chosen {
+            Some((leg, state)) => LiveRow { leg: (*leg).clone(), state: (*state).clone() },
+            None => match &previous { Some(p) => p.clone(), None => continue },
+        };
+        previous = Some(live.clone());
+        out.insert(row, live);
+    }
+    out
+}
+
 /// The fork rule, per place: a place that exists when the branch is
 /// entered forks there iff one of its boundaries lies strictly inside the
 /// branch (on a leg through one of its arms), or its cells at the arms'
@@ -779,6 +816,9 @@ pub(crate) struct PlaceModel {
     /// observed cell (`[from, to)`, from the first point without a cell to
     /// the next point with a value): never stroke through these.
     pub unobserved: BTreeMap<String, Vec<(usize, usize)>>,
+    /// D11: per row, the leg that is live for this place and its state after
+    /// the row (`live_rows`). The renderer reads this instead of ranking legs.
+    pub live: BTreeMap<usize, LiveRow>,
     /// `forks`, with the join rows of `BodyModel::branch_rows` where the
     /// table has none (loops, branches whose other arms leave), for a
     /// renderer that takes its branch rows from the model.
@@ -1454,6 +1494,9 @@ impl BodyModel {
         // Each point's MIR location (parallel to `per_leg`).
         let mut per_leg_at: BTreeMap<String, Vec<Option<rustc_middle::mir::Location>>> = BTreeMap::new();
         let mut boundary_legs: Vec<Vec<rustc_hir::HirId>> = Vec::new();
+        // Rows where a leg takes a joined state (a join, a loop exit, a break
+        // target, a resumed arm's exit): there the leg the branch left is live.
+        let mut join_marks: Vec<(usize, String)> = Vec::new();
         // Loop exits: (leg the loop leaves, row, state, location).
         let mut loop_exits: Vec<(String, usize, Option<Permission>, Option<rustc_middle::mir::Location>)> = Vec::new();
         // The legs each branch leaves (a nested branch leaves its arm).
@@ -1641,6 +1684,7 @@ impl BodyModel {
                         .unwrap_or(points.len());
                     points.insert(at, (join, joined.clone()));
                     locations.insert(at, join_at);
+                    join_marks.push((join, parent.clone()));
                 }
             }
             // A liveness-only difference between the arms doesn't fork (m167).
@@ -1677,12 +1721,13 @@ impl BodyModel {
         }
         for (parent, row, state, exit_at) in loop_exits {
             let points = per_leg.entry(parent.clone()).or_default();
-            let locations = per_leg_at.entry(parent).or_default();
+            let locations = per_leg_at.entry(parent.clone()).or_default();
             let at = (0..points.len()).find(|&i| points[i].0 > row
                 || points[i].0 == row && locations[i].zip(exit_at).is_some_and(|(l, j)| after_join(l, j)))
                 .unwrap_or(points.len());
             points.insert(at, (row, state));
             locations.insert(at, exit_at);
+            join_marks.push((row, parent.clone()));
         }
         if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) {
             for (label, points) in &per_leg {
@@ -1693,6 +1738,7 @@ impl BodyModel {
         }
         let mut holes = Vec::new();
         let mut legs = BTreeMap::new();
+        let live = live_rows(&per_leg, &join_marks);
         let mut unobserved_rows = BTreeMap::new();
         for (label, points) in per_leg {
             let gaps = unobserved(&points, Permission::has_value);
@@ -1702,7 +1748,7 @@ impl BodyModel {
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live }
     }
 }
 
@@ -2010,6 +2056,23 @@ mod tests {
         // Before the first value, or after the value is gone: no gap.
         assert_eq!(unobserved(&[(1, None), (2, Some('a'))], value), vec![]);
         assert_eq!(unobserved(&[(1, Some('a')), (2, Some('m')), (3, None), (4, Some('a'))], value), vec![]);
+    }
+
+    #[test]
+    fn the_live_leg_is_the_arm_that_runs_the_row_or_the_join() {
+        let mut per_leg: BTreeMap<String, Vec<(usize, Option<char>)>> = BTreeMap::new();
+        // The leg the branch left carries an arm's exit path (row 5), the
+        // else arm runs rows 5..6, and the branch joins at row 7.
+        per_leg.insert(String::new(), vec![(3, Some('o')), (5, Some('p')), (7, Some('j'))]);
+        per_leg.insert("24.1".into(), vec![(5, Some('o')), (6, Some('o'))]);
+        let live = live_rows(&per_leg, &[(7, String::new())]);
+        assert_eq!(live[&3].state, Some('o'));
+        assert_eq!(live[&5], LiveRow { leg: "24.1".into(), state: Some('o') });
+        assert_eq!(live[&6].leg, "24.1");
+        // The join row: the leg the branch left, with the joined cell.
+        assert_eq!(live[&7], LiveRow { leg: String::new(), state: Some('j') });
+        // A row no leg observes keeps the previous row's.
+        assert_eq!(live[&4].state, Some('o'));
     }
 
     #[test]
