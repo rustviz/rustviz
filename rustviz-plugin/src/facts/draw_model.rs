@@ -1264,7 +1264,15 @@ impl BodyModel {
             branches_seen.dedup();
             for branch in branches_seen {
                 if loop_branches.contains(&branch) { continue; }
-                let leaves = entered.iter().any(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a));
+                // (An arm leaves only if it never reaches the branch's MIR join:
+                // an or-pattern's arm can lack an arm-exit sample and still
+                // join normally.)
+                let join = facts.legs.join(branch);
+                let reaches_join = |arm: &SourceArm| join.is_some_and(|j| samples.iter().any(|s| s.leg.contains(arm)
+                    && matches!(s.output, SegmentPoint::Edge { to, .. } if to == j)));
+                // (An arm with no sample past its entry can't be seen to leave.)
+                let observed = |arm: &SourceArm| samples.iter().any(|s| s.leg.contains(arm) && s.boundary != LegBoundary::ArmEntry(*arm));
+                let leaves = entered.iter().any(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a));
                 let mut normal = exited.iter().filter(|(a, _)| a.branch == branch);
                 if let (true, Some(&(arm, Some(to))), None) = (leaves, normal.next(), normal.next()) {
                     resumes.push((arm, to));
@@ -1300,6 +1308,7 @@ impl BodyModel {
         // (the join dominates it): where a leg's joined state begins.
         let joins_at = |branch: rustc_hir::HirId| facts.legs.join(branch);
         let dominators = body.basic_blocks.dominators();
+        let dominates = |a: rustc_middle::mir::BasicBlock, b: rustc_middle::mir::BasicBlock| dominators.dominates(a, b);
         let after_join = |at: rustc_middle::mir::Location, join: rustc_middle::mir::Location| {
             if at.block == join.block { at.statement_index >= join.statement_index } else { dominators.dominates(join.block, at.block) }
         };
@@ -1311,6 +1320,28 @@ impl BodyModel {
                 if let Some(row) = arm_entry_row(tcx, arm) { arm_rows.push((arm, row)); }
             }
         }
+        // Each branch expression's last row: where its arms meet in the
+        // drawing (the `}` of `let v = if … { … } else { … };`).
+        let mut end_rows: Vec<(rustc_hir::HirId, usize)> = Vec::new();
+        for (branch, _) in &fork_rows {
+            if let rustc_hir::Node::Expr(expr) = tcx.hir_node(*branch) {
+                if matches!(expr.kind, rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal))
+                    && !expr.span.from_expansion()
+                {
+                    end_rows.push((*branch, tcx.sess.source_map().lookup_char_pos(expr.span.hi()).line));
+                }
+            }
+        }
+        // Each branch's region in MIR: its first switch and its join. A
+        // sample strictly inside (dominated by the switch's block, not by
+        // the join) runs on one of its arms, even when the facts give it the
+        // leg the branch left (an arm's exit path before the join).
+        let mut regions: Vec<(rustc_hir::HirId, rustc_middle::mir::BasicBlock, rustc_middle::mir::Location)> = Vec::new();
+        for switch in &facts.switches {
+            let Some(branch) = switch.branch else { continue };
+            let Some(join) = facts.legs.join(branch) else { continue };
+            if !regions.iter().any(|(b, _, _)| *b == branch) { regions.push((branch, switch.edge.switch.block, join)); }
+        }
         // Branch rows for the renderer (see `BodyModel::branch_rows`).
         let mut branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)> = BTreeMap::new();
         for (branch, fork) in &fork_rows {
@@ -1318,7 +1349,8 @@ impl BodyModel {
                 .filter(|s| s.boundary == LegBoundary::ArmExit(*arm)).map(|s| s.row).max());
             let loop_end = loop_branches.contains(branch).then(|| samples.iter()
                 .filter(|s| s.leg.iter().any(|a| a.branch == *branch && !continuations.contains(a))).map(|s| s.row).max()).flatten();
-            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end);
+            let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end);
+            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end);
             branch_rows.insert(format!("{:?}", branch.local_id), (Some(*fork), join));
         }
         // Per place: boundaries, intervals per leg, forks, holes.
@@ -1332,7 +1364,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &regions, &dominates, &after_join);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -1341,7 +1373,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &regions, &dominates, &after_join);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -1352,7 +1384,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &regions, &dominates, &after_join);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1408,6 +1440,9 @@ impl BodyModel {
         loop_branches: &[rustc_hir::HirId], resumes: &[(SourceArm, rustc_middle::mir::Location)],
         branch_rows: &BTreeMap<String, (Option<usize>, Option<usize>)>,
         targets: &[(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)], arm_rows: &[(SourceArm, usize)],
+        end_rows: &[(rustc_hir::HirId, usize)],
+        regions: &[(rustc_hir::HirId, rustc_middle::mir::BasicBlock, rustc_middle::mir::Location)],
+        dominates: &dyn Fn(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock) -> bool,
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
@@ -1441,7 +1476,11 @@ impl BodyModel {
                 .filter(|r| *r <= sample.row).unwrap_or(sample.row),
             _ => sample.row,
         };
-        let drawn_row = |sample: &Sample| ends.iter().filter(|(arm, _)| sample.leg.contains(arm))
+        // (Only the exit tested at the loop's head moves: a `break` path's
+        // samples inside the body keep their own rows.)
+        let head_row = |arm: &SourceArm| fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
+        let drawn_row = |sample: &Sample| ends.iter()
+            .filter(|(arm, _)| sample.leg.contains(arm) && head_row(arm).is_some_and(|head| sample.row <= head))
             .map(|(_, end)| *end).fold(entry_row(sample), usize::max);
         let mut order: Vec<usize> = (0..samples.len()).collect();
         order.sort_by_key(|&i| {
@@ -1473,6 +1512,9 @@ impl BodyModel {
             let label = leg_label(&sample_leg);
             let (drawn_in, drawn_out) = (input.map(|i| Drawn::of(i.cell)), output.map(|o| Drawn::of(o.cell)));
             let (before, after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
+            // (Dropping parent-leg samples inside a branch's MIR region was
+            // tried: more false strokes, see the report.)
+            let _ = (regions, dominates);
             per_leg.entry(label.clone()).or_default().push((row, after.clone()));
             per_leg_at.entry(label.clone()).or_default().push(point_locations(sample.output).first().copied());
             // A branch whose other arms leave: the arm that goes on hands its
@@ -1576,7 +1618,14 @@ impl BodyModel {
             let mir_join_row = joins_at(*branch).and_then(|at| samples.iter()
                 .find(|s| point_locations(s.input).contains(&at) || point_locations(s.output).contains(&at)).map(|s| s.row));
             let _ = mir_join_row; // (tried as a fallback join row: more regressions than fixes; see the report)
-            if let Some(join) = table.join_row(function.body, *branch).filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
+            // (The join is drawn where the branch expression ends, when that
+            // comes before the table's join row.)
+            let end_row = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end);
+            let join_row = match (table.join_row(function.body, *branch), end_row) {
+                (Some(row), Some(end)) => Some(row.min(end)),
+                (row, end) => row.or(end),
+            };
+            if let Some(join) = join_row.filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
                 let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::of(cell.cell).permission())
                     .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)))
                         .map(|cell| Drawn::of(cell.cell).permission()))
@@ -1634,6 +1683,13 @@ impl BodyModel {
                 .unwrap_or(points.len());
             points.insert(at, (row, state));
             locations.insert(at, exit_at);
+        }
+        if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) {
+            for (label, points) in &per_leg {
+                eprintln!("DUMP {name} leg [{label}] points {:?}", points.iter().map(|(r, p)| (r, p.as_ref().map(|p| p.init))).collect::<Vec<_>>());
+            }
+            eprintln!("DUMP {name} resumes {:?} targets {:?}", resumes.iter().map(|(a, _)| leg_label(&[*a])).collect::<Vec<_>>(),
+                targets.iter().map(|(t, r, l, _)| (*t, *r, leg_label(l))).collect::<Vec<_>>());
         }
         let mut holes = Vec::new();
         let mut legs = BTreeMap::new();
