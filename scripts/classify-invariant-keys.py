@@ -233,7 +233,8 @@ def main():
             bucket = next(b for b in PRIORITY if counts.get(b) == top)
         else:
             bucket, counts = "other", collections.Counter()
-        keys_out.append((fixture, check, bucket, recs[0] if recs else None, dict(counts)))
+        shown = next((r for r in recs if r["bucket"] == bucket), recs[0] if recs else None)
+        keys_out.append((fixture, check, bucket, shown, dict(counts)))
     with open(out + "-items.tsv", "w") as fh:
         fh.write("fixture\tcheck\tbucket\tcolumn\trow\tleg\tplace\ttrunk_cell\tregion_cell\tevent\twhy\n")
         for fixture, check, r in items_out:
