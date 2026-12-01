@@ -46624,6 +46624,16 @@ fn conditional_break_does_not_release_fallthrough_1884() {
     assert_eq!(call_end.len(), 1);
     assert!(exit_end[0].2.0 < fork[0].2.0, "the early end belongs on the break leg");
     assert_eq!(call_end[0].2.0, fork[0].2.0, "fallthrough ends the loan at drop(m)");
+
+    // The switch reads d while m still holds its loan. The selected
+    // break edge ends that loan without moving m, so the break leg
+    // reaches the holder's release mark and stops there.
+    let holder = rv_elements(&svg, "m@L7:dot:mutable_die");
+    let [(_, _, (x, _), (y, _))] = holder.as_slice() else { panic!("{holder:?}") };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    assert!(drawing.branch_segments("m").any(|(start, end, _)|
+        start.1 < *y && common::geometry::near(end, (*x, *y))), "m has no approach to its break release");
 }
 
 #[test]
@@ -52247,6 +52257,51 @@ fn issue_1966_loop_reference_reaches_its_release_mark() {
     // compiles immediately before the break that cleans up its slot.
     assert!(common::geometry::parse(&doc).main_segments("a", "partial_privilege")
         .any(|(_, end)| common::geometry::near(end, (*x, *y))));
+}
+
+#[test]
+fn issue_1966_book_largest_assignment_reaches_its_join() {
+    let rv = run_with_local_backend("book/c10_01_largest_generic");
+    let svg = rv.timeline_panel_string();
+    let code = include_str!("../../rustviz-plugin/tests/book/c10_01_largest_generic.rs");
+    let defects = common::invariants::check(&common::invariants::parse(&svg), code);
+    assert!(defects.iter().all(|(kind, _)| *kind != "event-on-dead-column"), "{defects:?}");
+
+    // Only the greater-item edge assigns largest. The assigned
+    // reference reaches the if's join before the next iteration.
+    let store = rv_elements(&svg, "largest@L5:dot:static_die+copy");
+    let join = rv_elements(&svg, "largest@L6:dot:branch_join");
+    let [(_, _, (sx, _), (sy, _))] = store.as_slice() else { panic!("{store:?}") };
+    let [(_, _, (jx, _), (jy, _))] = join.as_slice() else { panic!("{join:?}") };
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    assert!(drawing.branch_segments("largest").any(|(start, end, _)|
+        common::geometry::near(start, (*sx, *sy)) && end.0 == *sx && end.1 > *sy));
+    assert!(drawing.branch_segments("largest").any(|(start, end, _)|
+        start.0 == *sx && common::geometry::near(end, (*jx, *jy))));
+    assert!(drawing.check_arms(Some("largest")).connectivity.is_empty());
+}
+
+#[test]
+fn issue_1966_release_mark_keeps_its_selected_approach() {
+    // The taken branch replaces the old reference, which is still
+    // present when the condition is tested. In the let chain,
+    // bump uses r after Some is selected and returns the loan of c.
+    for (fixture, column, dot) in [
+        ("oneline_if_repoint_1188", "r", "r@L12:dot:static_die+static_borrow"),
+        ("oneline_if_repoint_1188", "m", "m@L36:dot:mutable_die+mutable_borrow"),
+        ("edition2024/chain_multiline_split_1291", "c", "c@L30:dot:mutable_reacquire"),
+        ("edition2024/chain_multiline_split_1291", "r", "r@L30:dot:mutable_lend+mutable_reacquire+mutable_die"),
+        ("rv3_part_loan_titles", "r", "r@L19:dot:static_die+static_borrow"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, dot);
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let drawing = common::geometry::parse(&doc);
+        assert!(drawing.branch_segments(column).any(|(start, end, _)|
+            start.1 < *y && common::geometry::near(end, (*x, *y))), "{fixture}: no approach to {dot}");
+    }
 }
 
 #[test]
