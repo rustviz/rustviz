@@ -68,14 +68,25 @@ impl CheckBoundaries {
       let Fact::BorrowEnd { loan, .. } = edge.fact else { unreachable!() };
       assert_eq!(edge.occurrence.at.block.index(), bb);
       assert_eq!(edge.occurrence.successor.unwrap().block.index(), successor);
+      // A later reference can occupy this projected slot at the same
+      // call. The old lender still has an end, solely on its own column.
+      let replaced = edge.end_places.iter().any(|p| !p.projection.is_empty()
+        && fact.direct_releases.keys().any(|&(other, occurrence)| other != loan && occurrence == edge.occurrence
+          && visitor.reference_effects.ends(other).any(|end| end.key() == (other, occurrence)
+            && end.fact.end_places.contains(p))));
+      let holder_mark = |mark: &ExternalEvent| matches!(mark, ExternalEvent::RefDie { from, .. } if from.real_name() == self.holder)
+        && visitor.drawn_references.ends.get(&mark.get_id()).is_some_and(|ends|
+          ends.iter().any(|end| end.key() == (loan, edge.occurrence)));
+      if replaced {
+        assert!(!slots.iter().any(|(_, mark, _)| holder_mark(mark)));
+      }
       let (_, event, path) = slots.iter().find(|(line, event, path)| {
         let (from, to) = endpoints(event);
         if *line != row || to.real_name() != self.lender { return false; }
         from.real_name() == self.holder || (matches!(from, ResourceTy::Anonymous)
           && visitor.release_owners.releases(loan)
-          && slots.iter().any(|(line, mark, leg)| *line == row && leg == path
-            && matches!(mark, ExternalEvent::RefDie { from, .. } if from.real_name() == self.holder)
-            && visitor.row_layout.arm_end_occurrences.get(&mark.get_id()) == Some(&edge.occurrence)))
+          && (replaced && visitor.row_layout.arm_end_occurrences.get(&event.get_id()) == Some(&edge.occurrence)
+            || slots.iter().any(|(line, mark, leg)| *line == row && leg == path && holder_mark(mark))))
       }).expect("the compiler release reaches the lender on the expected arm and row");
       let event_id = event.get_id();
       let key = (loan, edge.occurrence);

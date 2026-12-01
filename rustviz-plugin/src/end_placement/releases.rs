@@ -67,6 +67,16 @@ fn normal_call_return(body: &rustc_middle::mir::Body<'_>, occurrence: Occurrence
       if occurrence.successor == Some(to.start_location()))
 }
 
+/// A normal call can be the receiver's last use of a stored reference.
+pub(super) fn stored_receiver<'f>(
+  body: &rustc_middle::mir::Body<'_>, facts: &'f BodyFacts, end: Boundary<'_>,
+) -> Option<&'f EndPlace> {
+  if !end.release || !normal_call_return(body, end.fact.occurrence) { return None; }
+  let receiver = facts.call_relationships.call(end.fact.occurrence.at)?.holders.as_ref()?.receiver.as_ref()?;
+  receiver.loans.iter().any(|operand| operand.loan == end.loan && operand.signature_tied
+    && receiver.stored_arguments.contains(&operand.argument)).then_some(&receiver.place)
+}
+
 fn drawn_leg(events: &Events, arms: &[crate::facts::SourceArm]) -> Option<Path> {
   let Some((arm, rest)) = arms.split_first() else { return Some(Vec::new()) };
   for (_, event) in events {
@@ -184,10 +194,20 @@ impl<'a> ExprVisitor<'a, '_> {
       let ends: Vec<_> = self.reference_effects.ends(loan.loan).collect();
       // The caller's loan has a holder stop in this body but no lender column.
       let lender = self.release_lender(facts, loan).filter(|to| !matches!(to, ResourceTy::Caller));
-      if widened && matches!(&lender, Some(ResourceTy::Deref(rap)) if rap.ref_local().is_some_and(|local|
-        ends.iter().any(|end| end.release && self.replaced_reborrow_parent(loan, end.fact.occurrence, local).is_some())))
-      {
+      // The write kills the borrow of the old dereference, but does not
+      // redirect its child. This boundary belongs on the actual write.
+      if widened && ends.iter().any(|&end| self.issuer_write(loan, end).is_some()
+        && (self.previous_reference_holder(facts, end).is_none() || !self.drawn_references.installs.values()
+          .any(|store| store.fact.occurrence.at == end.fact.occurrence.at))) {
         deferred.push((loan.loan, OuterRejection::ReplacedLenderGeneration));
+        continue;
+      }
+      // An unused field copy stops at its installation. A later aggregate
+      // region end is not a use of that copy on a fork leg.
+      if matches!(self.release_owners.get(loan.loan), super::Owner::Releases(ReleaseClass::CarriedReference(_)))
+        && loan.holder_stores.iter().any(|store| self.release_holder(facts, &transient_place(&store.place), &store.place)
+          .is_some_and(|rap| self.unused_shared_field_copy(rap, loan.loan).is_some())) {
+        deferred.push((loan.loan, OuterRejection::UnusedFieldCopy));
         continue;
       }
       // A mutable caller slot and a reborrow held in a projected slot can
@@ -281,7 +301,8 @@ impl<'a> ExprVisitor<'a, '_> {
           else { self.release_holders(facts, end).into_iter()
             .filter(|(_, (_, rap))| self.column_on_release_leg(&site, rap)).collect() };
         let lender = lender.clone().filter(|to| to.extract_rap().is_none_or(|rap|
-          self.column_on_release_leg(&site, rap) && self.release_endpoint_in_scope(facts, end, rap)));
+          self.column_on_release_leg(&site, rap) && self.release_endpoint_in_scope(facts, end, rap)
+            && self.previous_lender(loan, end).is_none()));
         releases.push(Release {
           site, end, holders, lender,
           rule: if entry { ReleaseRule::ArmEntry } else if !loan.issuance_path.is_empty() {
@@ -290,6 +311,17 @@ impl<'a> ExprVisitor<'a, '_> {
         });
       }
       for release in &releases {
+        if let Some((issuer, holder)) = self.issuer_write(loan, release.end)
+          .zip(self.previous_reference_holder(facts, release.end))
+        {
+          let note = format!("Replacing the reference in {} does not change what {} points to.",
+            styled_name_html(issuer.name()), styled_name_html(holder.name()));
+          for (&id, _) in self.drawn_references.installs.iter().filter(|(_, store)|
+            store.fact.occurrence.at == release.end.fact.occurrence.at)
+          {
+            self.row_layout.replaced_reference_notes.entry(id).or_default().insert(note.clone());
+          }
+        }
         if release.rule != ReleaseRule::ArmEntry || release.end.fact.fieldless_operand.is_none() { continue; }
         let occurrence = release.end.fact.occurrence;
         if let Some(to) = occurrence.successor {
@@ -323,6 +355,30 @@ impl<'a> ExprVisitor<'a, '_> {
     let point = crate::facts::SegmentPoint::Before(end.fact.occurrence.at);
     facts.segment_points.get(&point).or_else(|| facts.row_plan_points.get(&point))
       .is_none_or(|state| state.locals.get(rap.name()) == Some(&Some(local)))
+  }
+
+  /// The reference used to issue a reborrow can be replaced before the
+  /// child stops. The old value has no lender endpoint on the new slot.
+  fn previous_lender(&self, loan: &LoanInfo, end: Boundary<'_>) -> Option<&ResourceAccessPoint> {
+    let facts = self.body_facts?;
+    let place = super::owner::borrowed_place(self.tcx, self.mir_body, self.bwf, loan)?;
+    if place.projection.first() != Some(&ProjectionElem::Deref) { return None; }
+    self.replaced_reborrow_parent(loan, end.fact.occurrence, place.local)?;
+    Some(&self.raps.place(place.local, facts.bindings.locals.get(&place.local)?)?.rap)
+  }
+
+  fn issuer_write(&self, loan: &LoanInfo, end: Boundary<'_>) -> Option<&ResourceAccessPoint> {
+    if !end.release { return None; }
+    let write = Occurrence { at: end.fact.occurrence.at, exit: None, successor: None };
+    let dest = self.reference_effects.stores.get(&write)?.destination.as_local()?;
+    if loan.lender_local != Some(dest) { return None; }
+    self.previous_lender(loan, end)
+  }
+
+  fn previous_reference_holder(&self, facts: &BodyFacts, end: Boundary<'_>) -> Option<&ResourceAccessPoint> {
+    let mut slots = end.fact.holder_proofs.iter().filter(|proof| !proof.retains).map(|proof| &proof.slot);
+    let slot = slots.next().filter(|first| slots.all(|other| other.same_slot(first)))?;
+    self.release_holder(facts, &transient_place(slot), slot).filter(|rap| rap.is_ref())
   }
 
   fn slice_binding_title(&self, end: Boundary<'_>, slot: &TransientPlace, holder: &ResourceAccessPoint,
@@ -385,7 +441,11 @@ impl<'a> ExprVisitor<'a, '_> {
           Some(TransientPlace::new(self.tcx, place))
         }).collect()
     } else { BTreeSet::new() };
-    edge.caller_slot.iter().map(|p| (p, HolderEvidence::Caller))
+    let carried = matches!(self.release_owners.get(end.loan), super::Owner::Releases(ReleaseClass::CarriedReference(_)));
+    if parent.is_some_and(|info| self.issuer_write(info, end).is_some()) { return BTreeMap::new(); }
+    let receiver = carried
+      .then(|| stored_receiver(self.mir_body, facts, end)).flatten();
+    receiver.into_iter().map(|p| (p, HolderEvidence::Operand)).chain(edge.caller_slot.iter().map(|p| (p, HolderEvidence::Caller)))
       .chain(edge.holder_proofs.iter().filter(|proof| !proof.retains).map(|proof| (&proof.slot, HolderEvidence::Reaching)))
       .chain(edge.end_places.iter().map(|place| {
         let receives = end.release && installed.is_some_and(|dest| place.matches(self.tcx, dest));
@@ -398,11 +458,21 @@ impl<'a> ExprVisitor<'a, '_> {
       .filter_map(|(place, evidence)| {
         let slot = transient_place(place);
         if self.writes_back_holder(end, &slot) { return None; }
+        // A region can stay live after a field is repointed. Only the
+        // reaching value can supply a holder stop on that field.
+        if carried && self.repointed_field(&slot)
+          && !edge.holder_proofs.iter().any(|p| transient_place(&p.slot) == slot)
+          && !facts.direct_releases.contains_key(&end.key()) { return None; }
         let rap = self.release_holder(facts, &slot, place)?;
         if rap.is_fn() || rap.is_temporary() || !rap.is_ref() && !rap.holds_borrow() { return None; }
         let evidence = if rap.is_ref() && parent_slots.contains(&slot) { HolderEvidence::ReborrowParent } else { evidence };
         Some((slot, (evidence, rap.clone())))
       }).collect()
+  }
+
+  fn repointed_field(&self, slot: &TransientPlace) -> bool {
+    !slot.projection.is_empty() && self.reference_effects.stores.values().any(|store|
+      TransientPlace::new(self.tcx, store.destination) == *slot)
   }
 
   fn folded_into_reborrow(&self, facts: &BodyFacts, end: Boundary<'_>) -> bool {
@@ -765,7 +835,9 @@ impl<'a> ExprVisitor<'a, '_> {
         let directly_issued = end.fact.end_places.is_empty() && info.issue.is_some_and(|issue| end.fact.holder_proofs.iter().any(|proof|
           !proof.retains && proof.definition.is_some_and(|def| def.at == issue)
             && transient_place(&proof.slot) == *slot));
-        let names_holder = directly_issued || self.slice_binding_title(end, slot, &mark.1, &to).is_some()
+        let directly_held = facts.direct_releases.contains_key(&end.key())
+          && end.fact.end_places.iter().any(|p| transient_place(p) == *slot);
+        let names_holder = directly_issued || directly_held || self.slice_binding_title(end, slot, &mark.1, &to).is_some()
           || end.fact.exact_end_places.iter().chain(&end.fact.wording_end_places).any(|p| transient_place(p) == *slot);
         let exact = mark.2 != ReleaseRule::Alternatives && names_holder;
         (!to_same_column && (exact || call_return)).then_some((mark, exact))
@@ -799,6 +871,13 @@ impl<'a> ExprVisitor<'a, '_> {
         ExternalEvent::StaticDie { id, slot: id, from, to, static_lender: None,
           still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new() }
       };
+      if matches!(self.release_owners.get(end.loan), super::Owner::Releases(ReleaseClass::CarriedReference(_)))
+        && end.fact.end_places.iter().any(|p| self.repointed_field(&transient_place(p)))
+      {
+        if let Some(title) = self.edge_release_title(facts, &event, &[end]) {
+          self.row_layout.joined_end_titles.insert(id, title);
+        }
+      }
       let at = end.fact.occurrence.at;
       let assignment = self.mir_body[at.block].statements.get(at.statement_index);
       let through_holder = |local| holders.keys().any(|slot| slot.local == local && slot.projection.is_empty());
@@ -840,7 +919,11 @@ impl<'a> ExprVisitor<'a, '_> {
       // holder mark on the call row. The trunk can stack the arrows.
       let shared_call_mark = call_return && !site.path.is_empty() && named.is_some_and(|((_, _, rule), _)|
         *rule == ReleaseRule::Alternatives);
-      let stack = rule != ReleaseRule::ArmEntry && !after_write && !on_copy && !before_cleanup
+      // The installed field's last read belongs to the call dot. A
+      // separately stacked return would detach that read from its use.
+      let field_call = call_return && named.is_some_and(|(_, exact)| exact)
+        && holders.keys().any(|slot| self.repointed_field(slot)) && facts.direct_releases.contains_key(&end.key());
+      let stack = !field_call && rule != ReleaseRule::ArmEntry && !after_write && !on_copy && !before_cleanup
         && !before_repoint && !shared_call_mark;
       if call_return && !stack && named.is_some_and(|((_, _, rule), _)| *rule == ReleaseRule::Alternatives) {
         self.row_layout.unstacked_call_returns.insert(id);
@@ -871,7 +954,7 @@ impl<'a> ExprVisitor<'a, '_> {
     };
     if let Some(place) = place {
       let noun = if matches!(self.release_owners.get(loan.loan),
-          super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)))
+          super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected) | ReleaseClass::CarriedReference(_) | ReleaseClass::ReturnedReference(_)))
         && to.extract_rap().is_some_and(|rap| !rap.drops_nothing())
       {
         "resource"
@@ -923,6 +1006,18 @@ impl<'a> ExprVisitor<'a, '_> {
     }
   }
 
+  /// A shared child can keep the original mutable loan live across a
+  /// conditional reassignment of its issuing reference.
+  fn original_mutable_loan_title(&self, facts: &BodyFacts, end: Boundary<'_>, holder: &ResourceAccessPoint) -> Option<String> {
+    let child = facts.loans.iter().find(|l| l.loan == end.loan && l.kind == "shared")?;
+    let [parent] = child.made_through.as_slice() else { return None };
+    let parent = facts.loans.iter().find(|l| l.loan == *parent && l.kind == "mut" && l.source == "borrow")?;
+    if !self.reference_effects.ends(parent.loan).any(|original| original.release && original.fact.occurrence == end.fact.occurrence)
+      || self.previous_reference_holder(facts, end) != Some(holder) { return None; }
+    let issuer = self.reference_effects.ends(child.loan).find_map(|other| self.issuer_write(child, other))?;
+    issuer.is_mutref().then(|| crate::svg_generator::hover_messages::event_dot_reborrow_kept_mut_loan(holder.name(), issuer.name(), &parent.lender))
+  }
+
   fn holder_title(&self, facts: &BodyFacts, slot: &TransientPlace, rap: &ResourceAccessPoint, ends: &[Boundary<'_>]) -> String {
     let name = styled_name_html(rap.name());
     let end = ends[0];
@@ -936,6 +1031,18 @@ impl<'a> ExprVisitor<'a, '_> {
       };
     }
     if end.release {
+      if let [end] = ends {
+        if let Some(title) = self.original_mutable_loan_title(facts, *end, rap) { return title; }
+        if let Some((kind, through)) = kind.zip(facts.loans.iter().find(|l| l.loan == end.loan)
+          .and_then(|loan| self.previous_lender(loan, *end))) {
+          return super::marks::previous_reference_end(rap, through, kind);
+        }
+      }
+      if self.repointed_field(slot) && facts.direct_releases.contains_key(&end.key()) {
+        if let Some((kind, place)) = kind.zip(facts.loans.iter().find(|l| l.loan == end.loan).and_then(|info| self.fork_lender(info))) {
+          return super::cases::release_title(Some(rap.name()), &place, kind);
+        }
+      }
       match kind {
         Some("shared") if rap.is_ref() => format!("{name}'s immutable borrow ends"),
         Some("mutable") if rap.is_ref() && !rap.is_mutref() =>
@@ -1073,6 +1180,8 @@ impl ExprVisitor<'_, '_> {
         0 if self.release_owners.projected_drops.contains_key(&boundary.key()) => "the field was dropped",
         0 if fact.end_places.iter().any(|place| self.writes_back_holder(boundary, &transient_place(place))) =>
           "the same reference is written back",
+        0 if self.release_owners.releases(loan) && facts.loans.iter().find(|info| info.loan == loan)
+          .is_some_and(|info| self.issuer_write(info, boundary).is_some()) => "the issuing slot changes and the child keeps its reference",
         0 if holder_candidates.is_empty() => "no displayed ending MIR place",
         0 if checked_only => "switch successor is checked only",
         0 if holder_candidates.len() > 1 => "several candidate ending MIR places",
@@ -1089,6 +1198,10 @@ impl ExprVisitor<'_, '_> {
             .and_then(|info| self.release_lender(facts, info));
           match lender {
             Some(ResourceTy::Caller) => "the caller has no column in this body",
+            Some(_) if facts.loans.iter().find(|l| l.loan == loan)
+              .is_some_and(|info| self.previous_lender(info, boundary).is_some()) => "the issuing reference has been replaced",
+            Some(to) if to.extract_rap().is_some_and(|rap| !self.release_endpoint_in_scope(facts, boundary, rap)) =>
+              "the lender slot is out of scope at this occurrence",
             Some(_) => "a displayed lender lacks an occurrence-bound mark",
             None => "no displayed lender for the issued MIR place",
           }

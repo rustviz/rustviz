@@ -1813,6 +1813,10 @@ impl TransientPlace {
 }
 
 impl EndPlace {
+    pub(crate) fn same_slot(&self, other: &Self) -> bool {
+        self.local == other.local && self.projection == other.projection
+    }
+
     pub(crate) fn matches<'tcx>(&self, tcx: rustc_middle::ty::TyCtxt<'tcx>, p: rustc_middle::mir::Place<'tcx>) -> bool {
         self.local == p.local.index() && self.projection == Self::new(tcx, p, String::new()).projection
     }

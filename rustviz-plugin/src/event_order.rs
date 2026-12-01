@@ -228,10 +228,12 @@ impl<'tcx> Order<'_, 'tcx> {
             return;
         }
         let another_release = row_events.any(|other| {
-            matches!(other, E::StaticDie { from: ResourceTy::Index(older, ..), .. }
-                | E::MutableDie { from: ResourceTy::Index(older, ..), .. } if older == field)
-                && self.references.ends.get(&other.get_id()).is_some_and(|ends| ends.iter()
-                    .any(|old| old.fact.occurrence == end.fact.occurrence && old.loan != *id))
+            let historical = matches!(endpoints(other).0, ResourceTy::Index(older, ..) if older == field);
+            self.references.ends.get(&other.get_id()).is_some_and(|ends| ends.iter().any(|old|
+                old.release && old.loan != *id && old.fact.occurrence == end.fact.occurrence
+                    && (historical || matches!(endpoints(other).0, ResourceTy::Anonymous)
+                        && !self.facts.direct_releases.contains_key(&old.key())
+                        && old.fact.end_places.iter().any(|p| p.same_slot(place)))))
         });
         if let Some(kind) = loan_kind_word(loan).filter(|_| another_release) {
             let field = styled_name_html(field.name());
@@ -2769,6 +2771,7 @@ pub struct RowLayout {
     /// The kind of loan a MIR holder-end mark stops carrying.
     pub(crate) holder_end_mutability: BTreeMap<usize, bool>,
     pub(crate) holder_handoff_titles: BTreeMap<usize, String>,
+    pub(crate) replaced_reference_notes: BTreeMap<usize, BTreeSet<String>>,
     pub(crate) result_lend_titles: BTreeMap<usize, String>,
     pub(crate) alternative_reference_results: BTreeSet<usize>,
     pub(crate) shared_results_from_mutable: BTreeSet<usize>,
@@ -2883,6 +2886,7 @@ impl RowLayout {
         self.scope_end_ids.append(&mut other.scope_end_ids);
         self.holder_handoff_titles.append(&mut other.holder_handoff_titles);
         self.shared_through_call.append(&mut other.shared_through_call);
+        self.replaced_reference_notes.append(&mut other.replaced_reference_notes);
         self.result_lend_titles.append(&mut other.result_lend_titles);
         self.temp_drop_flags.append(&mut other.temp_drop_flags);
         self.temp_scope_ends.append(&mut other.temp_scope_ends);

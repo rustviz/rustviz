@@ -209,7 +209,11 @@ fn stored_call_tags_the_outer_holder_return() {
       let [operand] = receiver.loans.as_slice() else { return None; };
       receiver.stored_arguments.contains(&operand.argument).then_some((call, operand.loan))
     }).expect("the normal push takes a reference derived from the pattern binding");
-    assert!(visitor.reference_effects.ends(loan).any(|end| end.release && end.fact.occurrence.at == call.location));
+    let end = visitor.reference_effects.ends(loan).find(|end| end.release && end.fact.occurrence.at == call.location)
+      .expect("the loan ends on the normal return of push");
+    assert!(visitor.release_owners.releases(loan));
+    assert!(marks(visitor, end.fact.occurrence).iter().any(|(_, ev, _)|
+      matches!(ev, ExternalEvent::RefDie { from, .. } if from.name() == "vr")));
     let mut events = Vec::new();
     templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut events);
     assert!(events.iter().any(|(_, event, path)| {
@@ -290,6 +294,98 @@ fn projected_copy_end_identifies_the_newly_installed_holder() {
     let installed: Vec<_> = candidates.values().filter(|(evidence, _)| *evidence == HolderEvidence::Installed).collect();
     let [(_, holder)] = installed.as_slice() else { panic!("exactly one slot receives the loan"); };
     assert_eq!(holder.name(), "r");
-    assert_eq!(visitor.release_owners.get(loan), super::super::Owner::Legacy);
+    assert!(visitor.release_owners.releases(loan));
+    assert!(marks(visitor, fact.occurrence).iter().any(|(_, event, _)|
+      matches!(event, ExternalEvent::RefDie { from, .. } if from.name() == "r")));
+  } });
+}
+
+#[test]
+fn moving_a_struct_releases_the_reaching_field_on_each_path() {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/borrow_struct_moved_holder.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "in_branch", verify: |visitor, facts| {
+    let loan = facts.loans.iter().find(|info| info.lender == "w" && info.direct_holders.iter().any(|h| h == "other.r"))
+      .expect("the shared reference stored during aggregate construction").loan;
+    let ends: Vec<_> = visitor.reference_effects.ends(loan).filter(|end| end.release).map(|end| end.fact).collect();
+    assert_eq!(ends.len(), 2);
+    for end in ends {
+      let Fact::BorrowEnd { loan, .. } = end.fact else { unreachable!() };
+      let skipped = facts.entered(end.occurrence.at, end.occurrence.successor).is_some();
+      let expected = if skipped { "other.r" } else { "hold.r" };
+      assert!(end.holder_proofs.iter().any(|p| p.slot.name == expected && !p.retains));
+      assert!(visitor.release_owners.releases(loan), "MIR owns both releases of w");
+      let events = marks(visitor, end.occurrence);
+      let holder = events.iter().filter(|(_, e, _)| matches!(e, ExternalEvent::RefDie { .. }))
+        .map(|(_, e, path)| (endpoints(e).0.name(), path)).collect::<Vec<_>>();
+      let [(name, path)] = holder.as_slice() else { panic!("expected one field stop") };
+      assert_eq!(name, expected);
+      assert!(!path.is_empty());
+      assert_eq!(events.iter().filter(|(_, e, leg)| *leg == **path && matches!(e,
+        ExternalEvent::StaticDie { to, .. } if to.name() == "w")).count(), 1);
+    }
+  } });
+}
+
+#[test]
+fn returned_input_ends_on_the_skipped_edge_and_after_its_last_read() {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/downgrade_ends_1414.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "in_arm", verify: |visitor, facts| {
+    let result = facts.call_relationships.calls.iter().find_map(|call|
+      call.holders.as_ref()?.result.as_ref().filter(|result| result.destination.name == "x2")
+    ).expect("the call returns a slice into s");
+    let loan = *result.argument_loans.first().unwrap();
+    assert!(visitor.release_owners.releases(loan));
+    let ends: Vec<_> = visitor.reference_effects.ends(loan).filter(|end| end.release).collect();
+    assert_eq!(ends.len(), 2);
+    assert_eq!(ends.iter().filter(|end| facts.entered(end.fact.occurrence.at, end.fact.occurrence.successor).is_some()).count(), 1);
+    for end in ends {
+      let events = marks(visitor, end.fact.occurrence);
+      assert!(events.iter().any(|(_, event, path)| !path.is_empty()
+        && matches!(event, ExternalEvent::RefDie { from, .. } if from.name() == "x2")));
+      assert!(events.iter().any(|(_, event, path)| !path.is_empty()
+        && matches!(event, ExternalEvent::StaticDie { to, .. } if to.name() == "s")));
+    }
+  } });
+}
+
+#[test]
+fn replacing_the_issuing_reference_does_not_end_the_childs_access() {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reborrow_outlives_repoint_1182.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "branch", verify: |visitor, facts| {
+    let child = facts.loans.iter().find(|info| info.lender == "*w" && info.direct_holders.iter().any(|holder| holder == "kept"))
+      .expect("kept borrows the original referent of w");
+    let [original] = child.made_through.as_slice() else { panic!("one issuing loan") };
+    let (&install, write) = visitor.drawn_references.installs.iter().find(|(_, store)|
+      store.incoming == Some(&[*original]) && !store.installed.contains(original)).expect("w receives the reference to h");
+    let killed = visitor.reference_effects.ends(child.loan).find(|end| end.release && end.fact.occurrence.at == write.fact.occurrence.at).unwrap();
+    assert!(visitor.release_owners.releases(child.loan));
+    assert!(visitor.row_layout.replaced_reference_notes.contains_key(&install));
+    assert!(!marks(visitor, killed.fact.occurrence).iter().any(|(_, event, _)|
+      visitor.end_loans.get(&event.get_id()).is_some_and(|ids| ids.contains(&child.loan))));
+    let last = visitor.reference_effects.ends(*original).find(|end| end.release).expect("g stays borrowed until the print");
+    assert!(marks(visitor, last.fact.occurrence).iter().any(|(_, event, _)|
+      matches!(event, ExternalEvent::RefDie { from, .. } if from.name() == "kept")));
+  } });
+}
+
+#[test]
+fn a_replaced_field_returns_only_its_reaching_reference() {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/known_bugs/1580_repoint_later_use.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "field_read_in_both", verify: |visitor, facts| {
+    let write = visitor.reference_effects.stores.values().find(|store| !store.destination.projection.is_empty()).unwrap();
+    let ([old], [new]) = (write.incoming.unwrap(), write.installed) else { panic!("one old and one installed reference") };
+    let current = visitor.reference_effects.ends(*new).find(|end| end.release && facts.direct_releases.contains_key(&end.key())).unwrap();
+    let coincident = visitor.reference_effects.ends(*old).find(|end| end.release && end.fact.occurrence == current.fact.occurrence).unwrap();
+    assert!(!facts.direct_releases.contains_key(&coincident.key()));
+    assert!(visitor.release_owners.releases(*old) && visitor.release_owners.releases(*new));
+    let events = marks(visitor, current.fact.occurrence);
+    let stops: Vec<_> = events.iter().filter_map(|(_, event, _)|
+      matches!(event, ExternalEvent::RefDie { from, .. } if from.name() == "h.r").then(|| &visitor.end_loans[&event.get_id()])
+    ).collect();
+    assert_eq!(stops, [&vec![*new]]);
+    for lender in ["s", "t"] {
+      assert_eq!(events.iter().filter(|(_, event, _)| matches!(event,
+        ExternalEvent::StaticDie { to, .. } if to.name() == lender)).count(), 1);
+    }
   } });
 }

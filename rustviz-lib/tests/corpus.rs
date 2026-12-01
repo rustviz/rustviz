@@ -9890,7 +9890,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c2.r holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g. Ending the borrow doesn't move the resource",
             "If hold.r holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p. Ending the borrow doesn't move the resource",
             "If other.r holds a shared borrow affecting q, that borrow ends here. It no longer restricts access to q",
-            "If hold.r holds a shared borrow affecting w, that borrow ends here. It no longer restricts access to w. Ending the borrow doesn't move the resource",
+            "hold.r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
+            "other.r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             // The moved-from field returning a borrow it no longer holds.
@@ -27554,8 +27555,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "struct_update_after_return_1530",
         must_contain: &[
-            "If w.r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If m.m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            "w.r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "m.m's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
@@ -36321,7 +36322,9 @@ fn issue_1955_handoff_and_release_tooltips() {
     check_review_tip(&reborrow, "r>tp.0@L16:arrow:static_die",
         &["Ending the borrow doesn't move the resource"], &["Ending the borrow doesn't move the value"]);
     check_review_tip(&reborrow, "h.r@L22:dot:",
-        &["h.r's reference is copied", "h.r's immutable borrow ends"], &[]);
+        &["h.r's reference is copied", "h.r stops using its shared reference", "r3 still keeps the borrow live"],
+        &["h.r's immutable borrow ends"]);
+    check_review_tip(&reborrow, "r3@L22:dot:", &["r3's immutable borrow ends"], &[]);
     check_review_tip(&reborrow, "h.r@L24:dot:branch_join", &["h.r's borrow ended in each branch above"],
         &["still immutably borrowed by h.r"]);
 
@@ -44534,8 +44537,12 @@ fn assert_dot_lines_in_order(name: &str, want: &[&str]) {
 /// that arm moves the reference (#1537).
 #[test]
 fn arm_borrow_ends_in_order_1512_1513_1537() {
+    // The taken leg copies h.r into r. Only r supplies the final len call.
+    let copy = run_with_local_backend("match_binding_end_in_nested_arm_1513").timeline_panel_string();
+    check_review_tip(&copy, "h.r@L46:dot:", &["h.r stops using its shared reference", "r still keeps the borrow live"], &[]);
+    check_review_tip(&copy, "m@L47:dot:", &["r no longer borrows the resource m points to"],
+        &["h.r no longer borrows the resource m points to"]);
     assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
-        "h.r no longer borrows the resource m points to",
         "r no longer borrows the resource m points to",
         "m holds a mutable reference; it can read and write the borrowed resource",
         "m's mutable borrow ends",

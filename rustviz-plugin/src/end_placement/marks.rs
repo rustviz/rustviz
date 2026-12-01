@@ -169,9 +169,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       let Some(end) = boundaries.next().filter(|end| boundaries.all(|other| other.key() == end.key())) else { continue };
       let occurrence = end.fact.occurrence;
       if self.replaced_reborrow_parent(info, occurrence, local).is_none() { continue; }
-      let source = styled_name_html(holder.name());
-      let through = styled_name_html(lender.name());
-      let title = format!("{source}'s {kind} borrow through the previous reference in {through} ends here. Ending the borrow doesn't move the borrowed value.");
+      let title = previous_reference_end(holder, lender, kind);
       let event = ExternalEvent::RefDie {
         id, slot: event.end_slot().unwrap(), from: ResourceTy::Value(holder.clone()),
         to: ResourceTy::Anonymous, num_curr_borrowers: 0,
@@ -393,4 +391,10 @@ pub(crate) fn reference_slot(facts: &BodyFacts, rap: &ResourceAccessPoint) -> Op
   }
   let slots = facts.projected_columns.get(&(rap.scope_local()?, rap.name().clone()))?;
   slots.first().filter(|_| slots.len() == 1).cloned()
+}
+
+pub(super) fn previous_reference_end(holder: &ResourceAccessPoint, lender: &ResourceAccessPoint, kind: &str) -> String {
+  let source = styled_name_html(holder.name());
+  let through = styled_name_html(lender.name());
+  format!("{source}'s {kind} borrow through the previous reference in {through} ends here. Ending the borrow doesn't move the borrowed value.")
 }

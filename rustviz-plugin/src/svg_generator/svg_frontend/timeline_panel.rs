@@ -2476,7 +2476,12 @@ fn one_dot_holder_access(history: &[(usize, Event)], i: usize, rap: &ResourceAcc
     let mut on_dot = history[..i].iter().enumerate().rev()
         .take_while(|(j, (r, _))| r == row && event_dot_y(history, *j) == here)
         .map(|(j, (_, e))| (j, e));
-    if on_dot.clone().next().is_some_and(|(_, e)| layout.restored.contains(&(e.get_id(), event.get_id()))) {
+    // Several child loans can release the same referent on this edge.
+    // An intervening receipt or a release on another edge ends the group.
+    if on_dot.clone().take_while(|(_, e)| matches!(e, Event::StaticReacquire { .. } | Event::MutableReacquire { .. })
+        && layout.segment_points.get(&event.get_id()).is_some_and(|point| layout.segment_points.get(&e.get_id()) == Some(point)))
+        .any(|(_, e)| layout.restored.contains(&(e.get_id(), event.get_id())))
+        || on_dot.clone().next().is_some_and(|(_, e)| layout.restored.contains(&(e.get_id(), event.get_id()))) {
         return Some((i, ReferenceAccess { at_receipt: false, holds_value: rap.points_to_copy() }));
     }
     let (receipt, acquired) = on_dot.find(|(_, e)| matches!(e, Event::StaticDie { .. } | Event::MutableDie { .. } | Event::Move { .. }
@@ -3422,6 +3427,13 @@ fn render_dot(
                     };
                 }
                 _ => {}
+            }
+        }
+        if matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. } | Event::Acquire { .. } | Event::Copy { .. }) {
+            for note in layout.replaced_reference_notes.get(&event.get_id()).into_iter().flatten() {
+                if !data.title.ends_with('.') { data.title.push('.'); }
+                data.title.push(' ');
+                data.title.push_str(note);
             }
         }
         if let Some(ApproxNote::UnreachedTransfer { unwind_drop, .. }) = visualization_data.approx_notes.iter()
