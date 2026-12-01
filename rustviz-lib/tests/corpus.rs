@@ -29418,10 +29418,14 @@ fn progen_6607_compact_join_preserves_the_owner_clause() {
 #[test]
 fn progen_6607_overwritten_field_only_releases_its_old_lender() {
     let svg = run_with_local_backend("known_bugs/1580_repoint_later_use").timeline_panel_string();
+    // #1884 r48: the release planner owns the field holder; the old
+    // lender's release has no holder named (h.r was repointed to t).
     let old = tooltip_of_id(&svg, "s@L22:dot:").expect("old lender's release");
-    assert!(old.contains("The shared borrow of s ends. This borrow no longer restricts access to s."), "{old}");
+    assert!(old.contains("s's resource is no longer immutably borrowed"), "{old}");
+    assert!(tooltip_of_id(&svg, "h.r>s@L22:arrow:static_die").is_none());
+    let arrow = tooltip_of_id(&svg, "h.r>t@L22:arrow:static_die").expect("current reference's last use");
+    assert!(arrow.contains("h.r's shared borrow of t ends. This borrow no longer restricts access to t."), "{arrow}");
     let field = tooltip_of_id(&svg, "h.r@L22:dot:").expect("current reference's last use");
-    assert!(field.contains("h.r's shared borrow of t ends. This borrow no longer restricts access to t."), "{field}");
     assert!(!field.contains("The shared borrow of s ends"), "{field}");
 }
 
@@ -29430,13 +29434,23 @@ fn progen_6607_field_release_has_normal_and_return_legs() {
     let svg = run_with_local_backend("edition2024/progen_6607_field_release_with_return").timeline_panel_string();
     // Each println! ends the borrow of s on its own MIR return edge.
     // Only the first format call uses the replacement reference to t.
+    // #1884 r48: the release planner owns the field holder. On L11/L14 h.r
+    // still holds s's reference and gives it back; on L9 h.r holds t (the
+    // store on L8 is its only reaching definition) and s's loan ends with
+    // no holder named, because h's single lifetime kept it live.
     for row in [9, 11, 14] {
         let lender = tooltip_of_id(&svg, &format!("s@L{row}:dot:")).expect("lender's release on this leg");
-        assert!(lender.contains("The shared borrow of s ends. This borrow no longer restricts access to s."), "L{row}: {lender}");
+        assert!(lender.contains("s's resource is no longer immutably borrowed"), "L{row}: {lender}");
     }
+    for row in [11, 14] {
+        let arrow = tooltip_of_id(&svg, &format!("h.r>s@L{row}:arrow:static_die")).expect("h.r gives s back");
+        assert!(arrow.contains("h.r's shared borrow of s ends. This borrow no longer restricts access to s."), "L{row}: {arrow}");
+    }
+    let arrow = tooltip_of_id(&svg, "h.r>t@L9:arrow:static_die").expect("replacement reference's last use");
+    assert!(arrow.contains("h.r's shared borrow of t ends"), "{arrow}");
     let field = tooltip_of_id(&svg, "h.r@L9:dot:").expect("replacement reference's last use");
-    assert!(field.contains("h.r's shared borrow of t ends"), "{field}");
     assert!(!field.contains("The shared borrow of s ends"), "{field}");
+    assert!(tooltip_of_id(&svg, "h.r>s@L9:arrow:static_die").is_none());
 }
 
 #[test]
@@ -36320,8 +36334,12 @@ fn issue_1955_handoff_and_release_tooltips() {
         &["r's reference is copied"]);
     check_review_tip(&reborrow, "r>tp.0@L16:arrow:static_die",
         &["Ending the borrow doesn't move the resource"], &["Ending the borrow doesn't move the value"]);
+    // `let r3 = h.r;` is h.r's last use: h.r stops holding the loan at the
+    // copy and r3 carries it, then r3 (never used) ends it on the same row
+    // (Q7). A write to tp.0 is E0502 before this row and accepted after it.
     check_review_tip(&reborrow, "h.r@L22:dot:",
-        &["h.r's reference is copied", "h.r's immutable borrow ends"], &[]);
+        &["h.r's reference is copied", "h.r stops using its shared reference. r3 still keeps the borrow live."], &[]);
+    check_review_tip(&reborrow, "r3@L22:dot:", &["r3's immutable borrow ends"], &[]);
     check_review_tip(&reborrow, "h.r@L24:dot:branch_join", &["h.r's borrow ended in each branch above"],
         &["still immutably borrowed by h.r"]);
 
@@ -41417,7 +41435,7 @@ fn chain_reference_borrows_end_on_each_path() {
     for (snippet, write, body, joined) in [
         ("edition2024/chain_assigns_ref_603", 6, Some(7), &[9][..]),
         ("edition2024/chain_assigns_ref_after_603", 6, None, &[11][..]),
-        ("match_guard_assigns_ref_603", 7, Some(8), &[11, 14][..]),
+        ("match_guard_assigns_ref_603", 7, Some(8), &[11][..]),
     ] {
         let svg = run_with_local_backend(snippet).timeline_panel_string();
         check_review_tip(&svg, &format!("r>t@L{write}:arrow:static_die"),
@@ -41433,6 +41451,15 @@ fn chain_reference_borrows_end_on_each_path() {
             }
         }
     }
+    // #1884 r48: the None arm runs only when the guard never ran, so r's only
+    // reaching definition is `let mut r = &t`. Borrowck's imaginary match
+    // edges still keep s borrowed there (`drop(s)` before the read is E0505,
+    // after it compiles): s's release has no holder named.
+    let svg = run_with_local_backend("match_guard_assigns_ref_603").timeline_panel_string();
+    check_review_tip(&svg, "r>t@L14:arrow:static_die",
+        &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
+    assert!(tooltip_of_id(&svg, "r>s@L14:arrow:static_die").is_none());
+    assert_eq!(rv_elements(&svg, "s@L14:dot:static_reacquire").len(), 1);
 }
 
 /// #1097 / #1095: when a holder gets a new value whose borrow it now
@@ -44534,11 +44561,17 @@ fn assert_dot_lines_in_order(name: &str, want: &[&str]) {
 /// that arm moves the reference (#1537).
 #[test]
 fn arm_borrow_ends_in_order_1512_1513_1537() {
+    // #1884 r48: `let r = h.r;` is h.r's last use, so h.r stops at the copy
+    // and r gives the reborrow back after `r.len()`, before m's own end.
+    // Rustc rejects `m.push(..)` between the copy and `r.len()` (E0502) and
+    // accepts it after `r.len()` and at the else arm's start.
     assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
-        "h.r no longer borrows the resource m points to",
         "r no longer borrows the resource m points to",
-        "m holds a mutable reference; it can read and write the borrowed resource",
         "m's mutable borrow ends",
+    ]);
+    assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
+        "h.r's reference is copied (not the resource it points to)",
+        "h.r stops using its shared reference. r still keeps the borrow live.",
     ]);
     let stored = run_with_local_backend("param_pushed_into_vec_in_arm_1512").timeline_panel_string();
     for row in ["7", "15"] {
@@ -48183,8 +48216,10 @@ fn closure_capture_ends_follow_their_own_loan_1909() {
 
     // g exists only in the then arm. The other arm calls f on line 11.
     let svg = run_with_local_backend("rv3_issues/1759_closure_moved_in_one_arm").timeline_panel_string();
+    // #1884 r48: the release planner owns this loan (g holds the capture)
+    // and words the lender as a value; the clause stays true for s.
     check_review_tip(&svg, "g>s@L8:arrow:static_die",
-        &["shared borrow affecting s", "no longer restricts access to s", "Ending the borrow doesn't move the resource"], &[]);
+        &["shared borrow affecting s", "no longer restricts access to s", "Ending the borrow doesn't move the"], &[]);
     assert!(tooltip_of_id(&svg, "g>s@L11:arrow:static_die").is_none());
 }
 
