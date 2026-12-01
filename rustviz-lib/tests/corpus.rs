@@ -5842,8 +5842,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // Reassigning `r` ends its borrow of both of longest's
         // arguments and starts a borrow of `c`.
         must_contain: &[
-            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
+            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b. Ending the borrow doesn't move the resource",
             "Immutable borrow from c to r: first's signature gives the reference it returns the same lifetime as its argument",
             "If r holds a shared borrow affecting c, that borrow ends here. It no longer restricts access to c",
         ],
@@ -6176,7 +6177,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "outer_ref_end_in_match_arm",
         must_contain: &[
-            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
@@ -6187,7 +6188,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "outer_ref_end_in_if_arm",
         must_contain: &[
-            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
@@ -6211,7 +6212,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "outer_ref_end_in_nested_if",
         must_contain: &[
-            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
@@ -7509,10 +7510,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // lender stays borrowed by the other reference, so its borrow
         // is returned only at that reference's last use (#291).
         must_contain: &[
-            "r1's immutable borrow ends",
+            // #1966 r52 (b): the holder's end carries the release of its lender as a second sentence (the planner's convention).
+            "r1's immutable borrow ends. The shared borrow of y ends. This borrow no longer restricts access to y.",
             "r2's shared borrow of x ends. This borrow no longer restricts access to x. Ending the borrow doesn't move the resource",
             "r1's shared borrow of y ends. This borrow no longer restricts access to y. Ending the borrow doesn't move the resource",
-            "t's immutable borrow ends",
+            // #1966 r52 (b): `q = t` copies t's reference into q, which keeps a borrowed until its last use; t only stops.
+            "t stops using its shared reference. The shared borrow of a remains live.",
             "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If p holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             "m1's mutable borrow ends",
@@ -9892,7 +9895,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If other.r holds a shared borrow affecting q, that borrow ends here. It no longer restricts access to q",
             // #1884 r48: the release planner proves hold.r's only reaching
             // definition, so the arrow names the borrow exactly.
-            "hold.r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the value",
+            "hold.r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             // The moved-from field returning a borrow it no longer holds.
@@ -11273,10 +11276,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a mutable reference to *m, reborrowed through m, is returned to the caller; the data it points to is not copied",
             "a reference from x is returned to the caller; the data it points to is not copied",
             "a reference from y is returned to the caller; the data it points to is not copied",
-            "m isn't moved in any of the branches above",
-            "k isn't moved in any of the branches above",
+            // #1966 r52 (c): both arms are the fn's tail returns, so the join is the return point, not a continuing path. The arm that doesn't return a tied parameter only stops using it; the caller keeps its borrow.
+            "m stops using its mutable reference. The borrow remains live at this point.",
+            "k stops using its mutable reference. The borrow remains live at this point.",
         ],
         must_not_contain: &[
+            "m's mutable borrow ends",
+            "k's mutable borrow ends",
             "k's mutable reference is moved to the caller",
             "m's mutable reference is moved to the caller",
             "m was moved in at least one branch above",
@@ -11318,8 +11324,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "a mutable reference to *n, reborrowed through n, is returned to the caller; the data it points to is not copied",
             "a mutable reference to *m, reborrowed through m, is returned to the caller; the data it points to is not copied",
-            "m isn't moved in any of the branches above",
-            "n isn't moved in any of the branches above",
+            // #1966 r52 (c): both arms are the fn's tail returns, so the join is the return point, not a continuing path. The arm that doesn't return a tied parameter only stops using it; the caller keeps its borrow.
+            "m stops using its mutable reference. The borrow remains live at this point.",
+            "n stops using its mutable reference. The borrow remains live at this point.",
         ],
         must_not_contain: &[
             "n's mutable reference is moved to the caller",
@@ -13150,7 +13157,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // borrow (#770).
         must_contain: &[
             "x's value is no longer immutably borrowed",
-            "c's immutable borrow ends",
+            // #1966 r52 (b): the holder's end carries the release of its lender as a second sentence (the planner's convention).
+            "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
             "c immutably borrows a value",
             // A bullet of the `x += 1;` dot (after "x's value is copied" and
             // "x is assigned a new value").
@@ -16103,8 +16111,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use.",
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use.",
-            "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the value",
-            "w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the value",
+            "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
+            "w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
             "w's immutable borrow ends. The shared borrow of t ends. This borrow no longer restricts access to t.",
             // #1884 r49: `r = &s[..]` holds s's caller loan through Index's
             // result; the release planner words the referent as "what s points to".
@@ -16744,7 +16752,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // in_branch
             "Immutable borrow from e to o",
             "o immutably borrows a resource",
-            "p's mutable borrow ends",
+            // #1966 r52 (b): the holder's end carries the release of its lender as a second sentence (the planner's convention).
+            "p's mutable borrow ends. The mutable borrow of o ends. This borrow no longer restricts access to o.",
             "If o holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
             // element: no variable to re-point (#897); refs, which holds
             // borrows, takes t1's (#1361).
@@ -22005,7 +22014,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Immutable borrow from s to x.part: x.part is a reference that came with the value moved out of o into x",
             "If q holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "If y.part holds a shared borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
-            "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the value",
+            "If x holds a shared borrow affecting s3, that borrow ends here. It no longer restricts access to s3. Ending the borrow doesn't move the resource",
             "o.inner.r is assigned other.r's immutable reference",
             "If o.inner.r holds a shared borrow affecting t, that borrow ends here. It no longer restricts access to t",
         ],
@@ -22048,7 +22057,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "ra is a shared reference made from a mutable borrow of a resource: ra only gives shared access to it, but the borrow stays mutable while ra is live",
             "ra holds an immutable reference; it can read the borrowed value",
             "b's resource is mutably borrowed; b can't be used until the borrow ends. b stays borrowed while rb is in use",
-            "If rb holds a mutable borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            // #1966 r52 (b): rb's only reaching definition is `&mut b` coerced, so its end names the loan exactly (E0502 on reading b before L24).
+            "rb stops using its shared reference. The original mutable borrow ends here. The mutable borrow of b ends. This borrow no longer restricts access to b.",
             "b's resource is no longer mutably borrowed",
             "rb holds an immutable reference; it can read the borrowed resource",
             "Mutable borrow from c to rc: bump's signature gives the reference it returns the same lifetime as the reference passed as its receiver",
@@ -24659,9 +24669,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // (no arrow), and r gives a back at its last use. It was drawn
         // ending at r's use, after y had gone out of scope.
         must_contain: &[
-            "Copy from y to r",
+            // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
+            "The assignment to r takes place after the branches join. Copy from y to r",
             "y goes out of scope",
-            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
             "r's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
             "If r holds a shared borrow affecting c, that borrow ends here. It no longer restricts access to c",
         ],
@@ -25641,7 +25653,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r5's borrow ended in each branch above",
             "s5's resource is no longer borrowed by r5, but is still immutably borrowed by x5",
             "q7's shared borrow of s7 ends. This borrow no longer restricts access to s7. Ending the borrow doesn't move the resource",
-            "If r8 holds a shared borrow affecting s8, that borrow ends here. It no longer restricts access to s8",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If r8 holds a shared borrow affecting s8, that borrow ends here. It no longer restricts access to s8. Ending the borrow doesn't move the resource",
             "r9's borrow ended in each branch above",
             "s9's resource is no longer borrowed by x9, but is still immutably borrowed by r9",
         ],
@@ -25819,12 +25832,14 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `m = if c { &mut t } else { m }`), with the old loan ended before
         // the conditional and a given back twice.
         must_contain: &[
-            "Immutable borrow from b to best",
-            "Immutable borrow from e to best",
+            // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
+            "The assignment to best takes place after the branches join. Immutable borrow from b to best",
+            "The assignment to best takes place after the branches join. Immutable borrow from e to best",
             "If best holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If best holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "If best holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e",
-            "Mutable borrow from t to m",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If best holds a shared borrow affecting e, that borrow ends here. It no longer restricts access to e. Ending the borrow doesn't move the resource",
+            "The assignment to m takes place after the branches join. Mutable borrow from t to m",
             "If m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "If m holds a mutable borrow affecting t, that borrow ends here. It no longer restricts access to t",
         ],
@@ -26174,7 +26189,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Mutable borrow from p1 to pm: Some's signature gives the value it returns the same lifetime as its argument; pm isn't a reference, but its value holds one",
             "Mutable borrow from p2 to pm: Some's signature gives the value it returns the same lifetime as its argument; pm isn't a reference, but its value holds one",
             "Mutable borrow from p1 to r: r is a reference moved out of pm; pm borrows from p1 and p2, so it may point into either, and both stay borrowed while r is in use",
-            "Immutable borrow from f1 to hold.o: Some's signature gives the value it returns the same lifetime as its argument; hold.o isn't a reference, but its value holds one",
+            // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
+            "The assignment to hold.o takes place after the branches join. Immutable borrow from f1 to hold.o: Some's signature gives the value it returns the same lifetime as its argument; hold.o isn't a reference, but its value holds one",
             "If hold.o holds a shared borrow affecting f1, that borrow ends here. It no longer restricts access to f1",
         ],
         must_not_contain: &[
@@ -26243,8 +26259,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "u's resource is no longer immutably borrowed",
             "Mutable borrow from m1 to r: r is a reference moved out of km; km borrows from m1 and m2, so it may point into either, and both stay borrowed while r is in use",
             "km holds a value that mutably borrows m2's resource (km isn't a reference itself)",
-            "If kr holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If kr holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If kr holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "If kr holds a shared borrow affecting u, that borrow ends here. It no longer restricts access to u. Ending the borrow doesn't move the resource",
             // #1464: on the path where `if let` doesn't match, km's borrow
             // ends there (before: never, and m1 / m2 went State::Invalid).
             "km's mutable borrow ends",
@@ -26426,8 +26443,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // back. main gave back only the last branch's (m2, n2, ..); m1 went
         // State::Invalid (no text to forbid; the invariant check pins it).
         must_contain: &[
-            "If r holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1",
-            "If r holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If r holds a mutable borrow affecting m1, that borrow ends here. It no longer restricts access to m1. Ending the borrow doesn't move the resource",
+            "If r holds a mutable borrow affecting m2, that borrow ends here. It no longer restricts access to m2. Ending the borrow doesn't move the resource",
             "If rs holds a shared borrow affecting n1, that borrow ends here. It no longer restricts access to n1",
             "If rs holds a shared borrow affecting n2, that borrow ends here. It no longer restricts access to n2",
             "If rt holds a mutable borrow affecting t1, that borrow ends here. It no longer restricts access to t1",
@@ -26451,12 +26469,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // main drew both branches borrowing s2 and gave s1 back from the
         // first branch's reference after its scope.
         must_contain: &[
-            "Immutable borrow from s1 to y",
-            "Immutable borrow from s2 to y",
+            // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
+            "The assignment to y takes place after the branches join. Immutable borrow from s1 to y",
+            "The assignment to y takes place after the branches join. Immutable borrow from s2 to y",
             "y holds a value that immutably borrows s1's resource (y isn't a reference itself)",
             "y0 holds a value that immutably borrows s1's resource (y0 isn't a reference itself)",
             "ym holds a value that immutably borrows s1's resource (ym isn't a reference itself)",
-            "Mutable borrow from s1 to yu",
+            "The assignment to yu takes place after the branches join. Mutable borrow from s1 to yu",
             "the reference ru held is moved into yu's value, so yu now holds its borrow",
             "If yu holds a mutable borrow affecting s1, that borrow ends here. It no longer restricts access to s1",
             "If yu holds a mutable borrow affecting s2, that borrow ends here. It no longer restricts access to s2",
@@ -27084,9 +27103,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // one, which ends as a shared one. (The checker's false positive
         // is covered by `corpus_invariants_hold` on this fixture.)
         must_contain: &[
-            "If r holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            // #1966 r52 (b): r is overwritten (L12) before any use, so downgrade's mutable loan ends where it is made (the fixture's own `let r2 = &s;` would be E0502 otherwise); r then holds r2's shared loan.
+            "r's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "r is assigned a copy of r2's reference",
-            "If r holds a borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            "If r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "r's immutable borrow ends",
         ],
         must_not_contain: &[],
@@ -27129,17 +27149,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // `Option<&mut String>` (y, not Copy), where main said y borrowed s2
         // in the branch that borrows s1.
         must_contain: &[
-            "Immutable borrow from a to v",
+            // #1966 r52 (b): the selected branch's value is stored after the join, and the arrow says so first.
+            "The assignment to v takes place after the branches join. Immutable borrow from a to v",
             "v holds a resource that immutably borrows a's resource (v isn't a reference itself)",
             "If v holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If v holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
-            "Immutable borrow from b to w",
+            "The assignment to w takes place after the branches join. Immutable borrow from b to w",
             "If w holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If w holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
             // v's old Vec is still dropped where the new one arrives.
             "v acquires ownership of a new resource; its previous resource is dropped",
             "w acquires ownership of a new resource; its previous resource is dropped",
-            "Mutable borrow from s1 to y: Some's signature gives the value it returns the same lifetime as its argument; y isn't a reference, but its value holds one",
+            "The assignment to y takes place after the branches join. Mutable borrow from s1 to y: Some's signature gives the value it returns the same lifetime as its argument; y isn't a reference, but its value holds one",
             "y holds a value that mutably borrows s1's resource (y isn't a reference itself)",
         ],
         must_not_contain: &[
@@ -27558,9 +27579,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             // #1884 r48: on the `return` path the field's only reaching
             // definition is its struct's initializer.
-            "w.r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
-            "m.m's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
-            "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "w.r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "m.m's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             "h2.r has a separate timeline path for each branch of this conditional",
@@ -27790,8 +27811,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "r6's borrow ended before the branches above, and each borrow a branch gave r6 ended in that branch",
             "r7's borrow ended before the branches above, and each borrow a branch gave r7 ended in that branch",
             "r3 holds an immutable reference; it can read the borrowed resource",
-            "r6's immutable borrow ends",
-            "r7's mutable borrow ends",
+            // #1966 r52 (b): the holder's end carries the release of its lender as a second sentence (the planner's convention).
+            "r6's immutable borrow ends. The shared borrow of s6 ends. This borrow no longer restricts access to s6.",
+            "r7's mutable borrow ends. The mutable borrow of s7 ends. This borrow no longer restricts access to s7.",
         ],
         must_not_contain: &[
             "s7's resource is mutably borrowed; s7 can't be used until the borrow ends",
@@ -28026,9 +28048,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // on the `let`'s row, at `a.len()`'s loan); these are the gives-back.
         name: "repoint_ref_cond_call_loan_1557",
         must_contain: &[
-            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "If r2 holds a shared borrow affecting a2, that borrow ends here. It no longer restricts access to a2",
-            "If r3 holds a shared borrow affecting a3, that borrow ends here. It no longer restricts access to a3",
+            // #1966 r52 (b): the planner's release adds the movement clause; the lender is a String (#484).
+            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
+            "If r2 holds a shared borrow affecting a2, that borrow ends here. It no longer restricts access to a2. Ending the borrow doesn't move the resource",
+            "If r3 holds a shared borrow affecting a3, that borrow ends here. It no longer restricts access to a3. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[],
     },
@@ -48864,7 +48887,8 @@ fn proven_fork_end_keeps_the_borrow_end_teaching_clause_1884() {
     assert!(!ends.is_empty());
     for (_, tip, ..) in ends.iter().filter(|(id, ..)| id.contains(":arrow:mutable_die")) {
         assert!(tip.contains("m's mutable borrow of s2 ends. This borrow no longer restricts access to s2"), "{tip}");
-        assert!(tip.contains("Ending the borrow doesn't move the value"), "{tip}");
+        // s2 is a String, which needs drop: "resource" (#484).
+        assert!(tip.contains("Ending the borrow doesn't move the resource"), "{tip}");
     }
 }
 
@@ -48886,7 +48910,8 @@ fn replacement_in_one_fork_arm_precedes_the_loan_end_1884() {
     assert_eq!(releases.len(), 2, "one end on each arm");
     for (_, tip, ..) in &releases {
         assert!(tip.contains("This borrow no longer restricts access to item"), "{tip}");
-        assert_review_title(tip, &["Ending the borrow doesn't move the value"],
+        // item is an Item(String), which needs drop: "resource" (#484).
+        assert_review_title(tip, &["Ending the borrow doesn't move the resource"],
             &["If original holds", "item is moved"]);
     }
     let [bypass] = rv_elements(&svg, "item@L9:dot:mutable_reacquire").try_into().unwrap_or_else(|dots: Vec<_>| panic!("{dots:?}"));

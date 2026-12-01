@@ -1027,8 +1027,13 @@ impl<'a> ExprVisitor<'a, '_> {
         ExternalEvent::MutableDie { id, slot: id, from, to, static_lender: None,
           still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new() }
       } else {
+        // Another shared loan of the same lender that is still in scope
+        // keeps it borrowed: its lender dot says who (`s5 is no longer
+        // borrowed by r5, but is still immutably borrowed by x5`), not
+        // that the lender is free.
+        let still_borrowed_by = if holder.is_some() { self.co_holders(info, end) } else { Vec::new() };
         ExternalEvent::StaticDie { id, slot: id, from, to, static_lender: None,
-          still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new() }
+          still_borrowed_by, of_ref_var, exhaustion: Vec::new() }
       };
       let at = end.fact.occurrence.at;
       let assignment = self.mir_body[at.block].statements.get(at.statement_index);
@@ -1103,13 +1108,15 @@ impl<'a> ExprVisitor<'a, '_> {
       self.fork_lender(loan)
     };
     if let Some(place) = place {
-      let noun = if matches!(self.release_owners.get(loan.loan),
-          super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)))
-        && to.extract_rap().is_some_and(|rap| !rap.drops_nothing())
-      {
-        "resource"
-      } else {
-        "value"
+      // "resource" only for a lender whose type needs drop (a `String`),
+      // "value" otherwise; a lender behind a reference (`*s`) is a value.
+      let noun = match to {
+        ResourceTy::Value(rap) if !rap.drops_nothing() => "resource",
+        ResourceTy::Value(_) => "value",
+        _ if matches!(self.release_owners.get(loan.loan),
+            super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)))
+          && to.extract_rap().is_some_and(|rap| !rap.drops_nothing()) => "resource",
+        _ => "value",
       };
       let conditional = |rap: &ResourceAccessPoint| {
         if rap.is_ref() && !rap.is_mutref() && kind == "mutable" {
@@ -1168,6 +1175,17 @@ impl<'a> ExprVisitor<'a, '_> {
         _ => format!("{name} stops using its reference here."),
       };
     }
+    // A caller loan of a reference parameter whose lifetime the signature
+    // ties to the result (`fn f<'a>(x: &'a T, ..) -> &'a T`, or an elided
+    // `&self`) never ends in this body: the caller keeps it borrowed while
+    // it uses the result, on every path. The parameter only stops being
+    // used here.
+    let tied = || facts.loans.iter().any(|loan| loan.loan == end.loan && loan.source == "caller")
+      && self.slot_tied_to_result(slot);
+    if end.release && rap.is_ref() && ends.len() == 1 && tied() {
+      let value = if rap.is_mutref() { "its mutable reference" } else { "its shared reference" };
+      return format!("{name} stops using {value}. The borrow remains live at this point.");
+    }
     if end.release {
       match kind {
         Some("shared") if rap.is_ref() => format!("{name}'s immutable borrow ends"),
@@ -1213,6 +1231,48 @@ impl<'a> ExprVisitor<'a, '_> {
         else { "the value carrying this borrow" };
       format!("{name} stops using {value}. {continuing}")
     }
+  }
+
+  /// Whether `slot` is a reference parameter of this fn whose outer
+  /// lifetime appears in the return type (directly, as `&'a T`, or through
+  /// an elided `&self`).
+  fn slot_tied_to_result(&self, slot: &TransientPlace) -> bool {
+    use rustc_middle::ty;
+    let owner = self.mir_body.source.def_id();
+    if !slot.projection.is_empty() || !matches!(self.tcx.def_kind(owner), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn) {
+      return false;
+    }
+    let sig = self.tcx.liberate_late_bound_regions(owner, self.tcx.fn_sig(owner).instantiate_identity().skip_norm_wip());
+    let Some(input) = slot.local.as_usize().checked_sub(1).and_then(|index| sig.inputs().get(index)) else { return false };
+    let ty::Ref(region, ..) = input.kind() else { return false };
+    sig.output().walk().any(|arg| arg.as_region() == Some(*region))
+  }
+
+  /// The holders of the other shared loans of `info`'s lender that are in
+  /// scope across `end`: issued on every path before it, and ending on a
+  /// path after it (before any re-issue). Reborrows of this loan and loans
+  /// it was made through carry the same restriction and are not others.
+  fn co_holders(&self, info: &LoanInfo, end: Boundary<'_>) -> Vec<String> {
+    let body = self.mir_body;
+    let (Some(facts), Some(lender), "shared") = (self.body_facts, info.lender_local, info.kind) else { return Vec::new() };
+    let at = end.fact.occurrence.at;
+    let mut names = Vec::new();
+    for other in facts.loans.iter().filter(|other| other.loan != info.loan && other.kind == "shared"
+      && other.lender_local == Some(lender) && other.lender == info.lender
+      && !other.made_through.contains(&info.loan) && !info.made_through.contains(&other.loan))
+    {
+      let Some(issue) = other.issue.filter(|&issue| super::dominates(body, issue, at) && issue != at) else { continue };
+      let ends: Vec<_> = self.reference_effects.ends(other.loan).filter(|other_end| other_end.release).collect();
+      if ends.iter().any(|other_end| other_end.fact.occurrence == end.fact.occurrence
+        || super::dominates(body, other_end.fact.occurrence.at, at)) { continue; }
+      let from = end.fact.occurrence.successor.unwrap_or(at);
+      if !ends.iter().any(|other_end| reaches_without(body, from, other_end.fact.occurrence.at, issue)) {
+        continue;
+      }
+      let Some(name) = other.direct_holder.as_ref().or(other.holders.first()) else { continue };
+      if !names.contains(name) { names.push(name.clone()); }
+    }
+    names
   }
 
   /// The kind of borrow the drawing gave this holder column (its borrow
@@ -1415,4 +1475,25 @@ impl ExprVisitor<'_, '_> {
         serde_json::to_string(&fact.end_places).expect("places serialize"));
     }
   }
+}
+
+/// Whether `to` can run after `from` without passing `avoid` (a loan's
+/// issue: reaching it again starts a new loan).
+fn reaches_without(body: &rustc_middle::mir::Body<'_>, from: rustc_middle::mir::Location,
+  to: rustc_middle::mir::Location, avoid: rustc_middle::mir::Location) -> bool {
+  let blocks_avoid = |block, start: usize, end: Option<usize>|
+    avoid.block == block && avoid.statement_index >= start && end.is_none_or(|end| avoid.statement_index < end);
+  if from.block == to.block && from.statement_index <= to.statement_index {
+    return !blocks_avoid(from.block, from.statement_index, Some(to.statement_index));
+  }
+  if blocks_avoid(from.block, from.statement_index, None) { return false; }
+  let mut seen = BTreeSet::new();
+  let mut work: Vec<_> = body[from.block].terminator().successors().collect();
+  while let Some(block) = work.pop() {
+    if !seen.insert(block) { continue; }
+    if block == to.block { return !blocks_avoid(block, 0, Some(to.statement_index)); }
+    if blocks_avoid(block, 0, None) { continue; }
+    work.extend(body[block].terminator().successors());
+  }
+  false
 }
