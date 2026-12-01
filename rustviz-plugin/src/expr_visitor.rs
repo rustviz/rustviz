@@ -21,6 +21,87 @@ use crate::facts::value_flow::{Call, CallSlots, OperandEffect, Read, Site, Sourc
 use crate::ref_flow::holder_branch_bodies;
 
 
+/// Mutually exclusive incoming edges are pictured by one arm entrance.
+/// One edge can also release both a reborrow and its caller loan. Keep
+/// each occurrence binding and use one display anchor for the entrance.
+fn align_entry_releases<'tcx>(events: &mut [(usize, ExternalEvent)], layout: &crate::event_order::RowLayout,
+  tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+) {
+  for (_, event) in events {
+    let ExternalEvent::Branch { branches, branch_type, .. } = event else { continue };
+    for (index, arm) in branches.iter_mut().enumerate() {
+      align_entry_releases(&mut arm.e_data, layout, tcx, body, facts);
+      let Some(source) = arm.source else { continue };
+      let entries: BTreeMap<_, _> = arm.e_data.iter().filter_map(|(row, event)| {
+        let id = event.get_id();
+        let &occ = layout.arm_end_occurrences.get(&id)?;
+        (facts.legs.release_boundary(tcx, body, facts, occ)
+          == Some(crate::facts::legs::Boundary::ArmEntry(source))).then_some((id, *row))
+      }).collect();
+      if entries.values().copied().collect::<BTreeSet<_>>().len() > 1 {
+        let entry = branch_type.get_start_end(index).0;
+        for (row, event) in &mut arm.e_data {
+          if entries.contains_key(&event.get_id()) { *row = entry; }
+        }
+        arm.e_data.sort_by_key(|(row, _)| *row);
+        for (row, group) in std::mem::take(&mut arm.line_map) {
+          for arrow in group {
+            let anchor = if entries.contains_key(&arrow.get_id()) { entry } else { row };
+            arm.line_map.entry(anchor).or_default().push(arrow);
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Keep both ends of an aggregate reborrow on the MIR operation they
+/// depict. An arrow into a capture or field spans the operand and store;
+/// a return of its loan is a later operation, even on the same source row.
+fn order_arm_stores(events: &[(usize, ExternalEvent)], layout: &mut crate::event_order::RowLayout, body: &Body<'_>) {
+  use crate::facts::schema::SegmentPoint;
+  use rustc_middle::mir::{Rvalue, StatementKind};
+  for (_, event) in events {
+    let ExternalEvent::Branch { branches, .. } = event else { continue };
+    for arm in branches {
+      order_arm_stores(&arm.e_data, layout, body);
+      for (row, arrows) in &arm.line_map {
+        for arrow in arrows {
+          let (ExternalEvent::StaticBorrow { to, id, .. } | ExternalEvent::MutableBorrow { to, id, .. }) = arrow else { continue };
+          let Some(&(SegmentPoint::After(issue), _)) = layout.mark_points.get(id) else { continue };
+          let Some(&SegmentPoint::After(store)) = layout.direct_receipts.get(id) else { continue };
+          if issue.successor_within_block() != store { continue; }
+          let Some(statement) = body[store.block].statements.get(store.statement_index) else { continue };
+          if !matches!(&statement.kind, StatementKind::Assign(assign) if matches!(assign.1, Rvalue::Aggregate(..))) { continue; }
+          let holder = *to.hash();
+          let returns = arrows.iter().filter(|e| layout.reacquire_holders.get(&e.get_id()).is_some_and(|&(h, _)| h == holder));
+          let mut ends = returns.filter_map(|e| layout.mark_points.get(&e.get_id()).map(|&(p, _)| p));
+          let Some(end @ SegmentPoint::Edge { from, to }) = ends.next() else { continue };
+          if from.block != store.block || to != from.successor_within_block() || from.statement_index < store.statement_index
+            || !ends.all(|p| p == end) { continue; }
+          let rank = |id| {
+            let &(point, _) = layout.mark_points.get(&id)?;
+            match point {
+              p if p == end => Some(from.statement_index),
+              SegmentPoint::After(at) if at == issue || at == store => Some(issue.statement_index),
+              SegmentPoint::Edge { from, to } if from == issue && to == issue.successor_within_block() => Some(issue.statement_index),
+              _ => None,
+            }
+          };
+          if !arrows.iter().all(|e| rank(e.get_id()).is_some()) { continue; }
+          let points: Vec<_> = arm.e_data.iter().filter(|(line, _)| line == row)
+            .filter_map(|(_, e)| Some((e.get_id(), rank(e.get_id())?))).collect();
+          if points.iter().any(|(id, _)| layout.stack_points.contains_key(id)) { continue; }
+          let Some(block_rank) = body.basic_blocks.reverse_postorder().iter().position(|&bb| bb == store.block) else { continue };
+          for (event, index) in points {
+            layout.stack_points.insert(event, (*id, (block_rank, index, 0, 0)));
+          }
+        }
+      }
+    }
+  }
+}
+
 pub(crate) struct Transfer<'a> {
   pub row: usize,
   pub kind: Evt,
@@ -14119,6 +14200,9 @@ pub fn print_out_of_scope(&mut self){
     // release producer owns that boundary as soon as the binding is known.
     self.remove_migrated_ends();
     self.emit_normal_releases(releases);
+    if let Some(facts) = facts {
+      align_entry_releases(self.preprocessed_events, &self.row_layout, self.tcx, self.mir_body, facts);
+    }
     self.place_call_ancestor_ends();
     self.describe_replaced_reborrow_ends();
     self.describe_reference_payload_ends();
@@ -14127,6 +14211,7 @@ pub fn print_out_of_scope(&mut self){
     self.print_out_of_scope();
     if let Some(facts) = facts {
       crate::event_order::order_body(self, facts);
+      order_arm_stores(self.preprocessed_events, &mut self.row_layout, self.mir_body);
     }
     note_later_borrowers_in_arms(self.preprocessed_events, false);
     // (With the retired loans in `borrow_map` meanwhile, under keys of

@@ -477,7 +477,12 @@ fn plan_leg<'a>(
                     }
                 }
             }
-            if let Some(&(point, receipt)) = layout.mark_points.get(&id) {
+            // A borrow into an aggregate field has two MIR points: the
+            // operand reborrow and the store that installs it in the field.
+            let receipt = layout.direct_receipts.get(&id).filter(|_| rap.is_member() && rap.is_ref()
+                && matches!(event, Event::StaticBorrow { .. } | Event::MutableBorrow { .. }))
+                .map(|&point| (point, true));
+            if let Some((point, receipt)) = receipt.or_else(|| layout.mark_points.get(&id).copied()) {
                 if matches!(event, Event::StaticReacquire { .. } | Event::MutableReacquire { .. }) {
                     return_points.insert(point);
                 }
@@ -645,27 +650,30 @@ fn plan_leg<'a>(
             let mark = *transition_marks.get(&first.point)?;
             let y = boundary_y(mark);
             if !(reference_end_marks.contains(&y) || return_points.contains(&first.point))
-                || !in_leg(mark) || y <= start || marks.values().any(|other| boundary_y(*other) < y)
+                || !in_leg(mark) || y <= start
                 || receipt_points.iter().any(|point| transition_marks.get(point).is_some_and(|b| boundary_y(*b) == y))
             {
                 return None;
             }
             let before = DrawCell(first.input?);
             let after = DrawCell(first.output?);
+            if transitions.values().flatten().any(|effect| effect.on_leg && effect.changed
+                && effect.boundary != first.boundary && transition_marks.get(&effect.point)
+                    .is_some_and(|anchor| boundary_y(*anchor) <= y)) { return None; }
             if !entry.output?.same_access(&after) || !before.init().has_value()
-                || reference_end_marks.contains(&y) && before.reference_live() != Some(true)
+                || reference_end_marks.contains(&y) && !return_points.contains(&first.point) && before.reference_live() != Some(true)
                 || !selected.all(|other| transition_marks.get(&other.point).is_some_and(|anchor| boundary_y(*anchor) == y)
                     && other.input.map(DrawCell).is_some_and(|cell| cell.same_access(&before))
                     && other.output.map(DrawCell).is_some_and(|cell| cell.same_access(&after))) {
                 return None;
             }
-            if rv_attrs::line_of(mark.row, &vd.row_lines) == Some(first.row) { return None; }
+
             // On a lender that stays usable, the selected edge already
             // carries the returned access. Only a stopped holder needs
             // its incoming, live reference drawn up to the end mark.
             let approach = if return_points.contains(&first.point) && after.init().has_value()
                 && after.reference_live() != Some(false) { after } else { before };
-            Some((mark, approach, after))
+            Some((mark, first.row, approach, after))
         })();
         for endpoint in scope_marks {
             // A drop or storage end can have its own display row, even
@@ -805,22 +813,65 @@ fn plan_leg<'a>(
             }
             endpoints.push(endpoint);
         }
-        if let Some((mark, before, after)) = entry_release {
+        // A later operand of a short-circuit condition need not run.
+        // Only extend a missing approach for a place already present at
+        // the pictured fork, before the alternative edges are selected.
+        let fork_value = leg.last().and_then(|&arm| table.row_plan_fork(function, place, arm)).map(DrawCell)
+            .filter(|cell| cell.init() == Init::Own && cell.reference_live() != Some(false));
+        // An arm entrance can be pictured above the decision's display
+        // row. Its row exit then repeats the successor observation without
+        // a row input. A bound return on this leg confirms that the
+        // lender was installed before the test and survives the release.
+        if let Some(entry) = endpoints.first().filter(|e| e.boundary.kind == ArmEntry)
+            .and_then(|e| e.output).filter(|cell| cell.init().has_value()
+                && fork_value.is_some_and(|fork| fork.same_place(cell))) {
+            if let Some(first) = endpoints[structural_count..].iter_mut().min_by_key(|e| boundary_y(e.boundary)) {
+                if first.input.is_none() && first.output.is_some_and(|cell| cell.same_access(&entry))
+                    && !marks.values().any(|mark| boundary_y(*mark) < boundary_y(first.boundary))
+                    && return_points.iter().any(|point| {
+                        let SegmentPoint::Edge { from, .. } = *point else { return false };
+                        let Some(before) = at(SegmentPoint::Before(from)) else { return false };
+                        let Some(after) = at(*point) else { return false };
+                        transition_marks.get(point).is_some_and(|mark| boundary_y(*mark) >= boundary_y(first.boundary))
+                            && before.init().has_value() && before.same_place(&entry) && after.same_access(&entry)
+                            && before.loans().len() > after.loans().len()
+                            && after.loans().iter().all(|loan| before.loans().iter().any(|prior| prior.loan == loan.loan))
+                    }) {
+                    first.input = Some(entry);
+                    first.boundary.kind = Continuation;
+                }
+            }
+        }
+        if let Some((mark, edge_row, before, after)) = entry_release {
             let y = boundary_y(mark);
             let previous = endpoints.iter().filter(|e| boundary_y(e.boundary) < y)
                 .max_by_key(|e| boundary_y(e.boundary));
             let marked = endpoints[structural_count..].iter().find(|e| boundary_y(e.boundary) == y);
-            let connected = previous.and_then(|e| e.output).zip(marked.and_then(|e| e.input))
+            // The first row on a compressed decision may have only an exit
+            // snapshot. It repeats the selected edge; its missing input is
+            // not a new receipt of this place.
+            let first_row = endpoints[structural_count..].iter().min_by_key(|e| boundary_y(e.boundary));
+            let missing_approach = first_row.is_some_and(|e| e.input.is_none() &&
+                boundary_y(e.boundary) <= y && e.output.is_some_and(|out| out.same_access(&after)));
+            let connected = !missing_approach && previous.and_then(|e| e.output).zip(marked.and_then(|e| e.input))
                 .is_some_and(|(left, right)| left.same_access(&right) && right.same_access(&before));
-            if !connected && !endpoints[..structural_count].iter().any(|e| {
+            let already_sampled = rv_attrs::line_of(mark.row, &vd.row_lines) == Some(edge_row)
+                || marks.values().any(|other| boundary_y(*other) < y);
+            let stops_reference = before.reference_live() == Some(true) && after.reference_live() == Some(false);
+            let extends_fork = fork_value.is_some_and(|fork| fork.same_place(&before)) && (missing_approach || stops_reference);
+            if !connected && (!already_sampled || extends_fork)
+                && !endpoints[..structural_count].iter().any(|e| {
                 let pos = boundary_y(e.boundary);
-                start < pos && pos <= y
+                start < pos && (pos < y || pos == y && e.boundary.kind != ArmExit)
             }) {
-                // There is no earlier mark between this arm entry and
-                // the release. Row snapshots of the successor already
-                // describe its post-release state. The exact edge gives
-                // the input up to the mark and the output after it.
+                // The successor's snapshots already describe the completed
+                // release. Use the selected edge up to its drawn mark,
+                // including an arm exit that shares the release's row.
                 endpoints[0].output = Some(before);
+                if let Some(exit) = endpoints[..structural_count].iter_mut().find(|e|
+                    e.boundary.kind == ArmExit && boundary_y(e.boundary) == y) {
+                    exit.input = Some(before);
+                }
                 let rows = endpoints.split_off(structural_count);
                 endpoints.extend(rows.into_iter().filter(|e| boundary_y(e.boundary) > y));
                 let storage_ends = history.iter().enumerate().any(|(i, (_, event))|

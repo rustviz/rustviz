@@ -52385,6 +52385,85 @@ fn issue_1966_release_mark_keeps_its_selected_approach() {
     }
 }
 
+// v1 is initialized before first() and remains owned on every way out
+// of the chain. The later tests may release different loans of it.
+fn check_chain_lender_failure_leg(fixture: &str) {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    assert!(drawing.main_segments("v1", "partial_privilege").any(|(_, fork)|
+        drawing.branch_segments("v1").any(|(start, end, _)|
+            common::geometry::near(start, fork) && end.0 > start.0 && end.1 > start.1)),
+        "{fixture}: the failure leg must start at the lender's fork");
+}
+
+#[test]
+fn issue_1966_failure_leg_keeps_initialized_lender() {
+    check_chain_lender_failure_leg("edition2024/let_chain_use_before_end_1424");
+}
+
+#[test]
+fn issue_1966_failure_leg_keeps_lender_after_two_loan_ends() {
+    check_chain_lender_failure_leg("edition2024/two_ends_one_line_still_borrowed_1440");
+}
+
+#[test]
+fn issue_1966_short_circuit_holder_reaches_both_releases() {
+    let svg = run_with_local_backend("edition2024/rv3_1954_short_circuit").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // keep is bound before flag. Failure can skip f() or follow its
+    // return. Neither edge executes black_box(keep) in the success arm.
+    for dot in ["keep@L5:dot:duplicate+static_die", "keep@L6:dot:static_die"] {
+        let marks = rv_elements(&svg, dot);
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{dot}: {marks:?}") };
+        assert!(drawing.branch_segments("keep").any(|(start, end, _)|
+            start.1 < *y && common::geometry::near(end, (*x, *y))), "{dot}: missing incoming reference");
+    }
+}
+
+#[test]
+fn issue_1966_implicit_else_supplies_reborrowed_parameters() {
+    let svg = run_with_local_backend("array_moved_mut_params_one_end_1337").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // MIR moves a into the array but reborrows b and c. On the false
+    // edge each reborrow and its caller loan end at the same boundary.
+    assert!(drawing.branch_segments("a").next().is_none(), "a moved before the decision");
+    for column in ["b", "c"] {
+        let marks = rv_elements(&svg, &format!("{column}@L18:dot:mutable_reacquire+mutable_die"));
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{column}: {marks:?}") };
+        assert!(drawing.branch_segments(column).any(|(start, end, _)|
+            start.1 < *y && common::geometry::near(end, (*x, *y))), "{column}: missing failure leg");
+    }
+}
+
+#[test]
+fn issue_1966_projected_holder_reaches_its_release() {
+    let svg = run_with_local_backend("edition2024/progen_1967_6607_let_chain_projected_release").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let drawing = common::geometry::parse(&doc);
+    // The reborrow operand is r3's last use on this arm. The next
+    // assignment installs that reference in h.r, which outlives r3.
+    let mark = |id| {
+        let marks = rv_elements(&svg, id);
+        let [(_, _, (x, _), (y, _))] = marks.as_slice() else { panic!("{id}: {marks:?}") };
+        (*x, *y)
+    };
+    let receipt = mark("h.r@L13:dot:static_borrow");
+    let release = mark("h.r@L13:dot:static_die");
+    assert!(drawing.main_segments("h.r", "partial_privilege").any(|(start, end)|
+        common::geometry::near(start, receipt) && common::geometry::near(end, release)));
+    let last_use = mark("r3@L13:dot:static_lend+static_die");
+    assert_eq!(last_use.1, receipt.1);
+    assert!(drawing.branch_segments("r3").any(|(_, end, _)| common::geometry::near(end, last_use)));
+    let parent = mark("m@L13:dot:static_reacquire+mutable_die");
+    assert_eq!(parent.1, release.1);
+    for end_mark in [parent, mark("m@L11:dot:static_reacquire+mutable_die")] {
+        assert!(drawing.branch_segments("m").any(|(_, end, _)| common::geometry::near(end, end_mark)));
+    }
+}
+
 #[test]
 fn issue_1966_owned_value_reaches_its_break_drop() {
     let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
