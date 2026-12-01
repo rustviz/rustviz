@@ -175,6 +175,10 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let body_facts = |def_id: rustc_hir::def_id::LocalDefId| {
     crate_facts.bodies.iter().find(|b| b.def_id == def_id.to_def_id())
   };
+  // The single-source drawing model, built in shadow for its census
+  // (`RV3_DRAW_MODEL_CENSUS`); nothing draws from it yet.
+  let draw_model_census = crate::facts::draw_model::census_enabled();
+  let mut draw_models: Vec<crate::facts::draw_model::BodyModel> = Vec::new();
 
   
   
@@ -268,6 +272,10 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
               continue;
             }
 
+            if let Some(facts) = body_facts(local_def_id).filter(|_| draw_model_census) {
+              let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
+              draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function));
+            }
             // Each body's events in a Vec of their own: the passes after the
             // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
             // one they moved an earlier fn's events about (#1532).
@@ -329,6 +337,10 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
           continue;
         }
 
+        if let Some(facts) = body_facts(def_id).filter(|_| draw_model_census) {
+          let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
+          draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function));
+        }
         // Each body's events in a Vec of their own: the passes after the
         // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
         // one they moved an earlier fn's events about (#1532).
@@ -406,7 +418,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   let facts = crate::facts::dump(&crate_facts);
 
   // Pass information to svg-generator
-  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout) {
+  match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout, draw_models) {
     Ok(_) => {}
     Err(e) => {
       eprintln!("{}", e);

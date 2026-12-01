@@ -73,14 +73,7 @@ pub(super) enum OuterRejection {
 /// Returns the holder's root local, whose storage must be live before the
 /// test for the release to be drawn on the conditional's legs.
 pub(super) fn outer_holder(facts: &BodyFacts, place: &crate::facts::EndPlace) -> Option<Local> {
-  let holder = Local::from_usize(place.local);
-  if !place.projection.is_empty() {
-    let slot = crate::facts::TransientPlace { local: holder, projection: place.projection.clone() };
-    return facts.projected_columns.get(&(holder, place.name.clone()))
-      .is_some_and(|places| places.contains(&slot)).then_some(holder);
-  }
-  facts.bindings.locals.get(&holder)?;
-  Some(holder)
+  crate::facts::draw_model::release_holder(facts, place)
 }
 
 /// A call that stores a reference into its mutable receiver
@@ -90,13 +83,7 @@ pub(super) fn outer_holder(facts: &BodyFacts, place: &crate::facts::EndPlace) ->
 pub(super) fn stored_receiver<'f>(body: &Body<'_>, facts: &'f BodyFacts, loan: usize, occurrence: Occurrence)
   -> Option<&'f crate::facts::EndPlace>
 {
-  let at = occurrence.at;
-  if at != body.terminator_loc(at.block) { return None; }
-  let TerminatorKind::Call { target: Some(to), .. } = body[at.block].terminator().kind else { return None };
-  if occurrence.successor != Some(to.start_location()) { return None; }
-  let receiver = facts.call_relationships.call(at)?.holders.as_ref()?.receiver.as_ref()?;
-  receiver.loans.iter().any(|operand| operand.loan == loan && operand.signature_tied
-    && receiver.stored_arguments.contains(&operand.argument)).then_some(&receiver.place)
+  crate::facts::draw_model::stored_receiver(body, facts, loan, occurrence)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,16 +102,7 @@ pub(crate) enum OuterLender {
 pub(super) fn borrowed_place<'tcx>(
   tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, loan: &LoanInfo,
 ) -> Option<Place<'tcx>> {
-  let local = loan.lender_local?;
-  if let Some((_, borrow)) = bwf.borrow_set.location_map().get_index(loan.loan) {
-    let place = borrow.borrowed_place();
-    if place.local == local { return Some(place); }
-  }
-  let at = loan.issue?;
-  let StatementKind::Assign(assign) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
-  let Rvalue::Ref(_, _, place) = assign.1 else { return None };
-  let place = crate::facts::resolve_temp_deref(tcx, body, place);
-  (place.local == local).then_some(place)
+  crate::facts::draw_model::borrowed_place(tcx, body, bwf, loan)
 }
 
 fn outer_lender<'tcx>(
