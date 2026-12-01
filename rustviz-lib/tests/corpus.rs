@@ -48571,10 +48571,16 @@ fn p4_review_try_block_exit_uses_its_residual_conversion() {
 fn p4_review_join_without_a_snapshot_keeps_the_move_explanation() {
     let svg = run_with_local_backend("nested_sibling_exit_1876").timeline_panel_string();
     // The returning arm leaves before the join. On both sibling paths
-    // rustc sees the String consumed and rejects a read after the if.
-    check_review_tip(&svg, "s@L8:dot:branch_join",
-        &["s may have been moved out, so it can't be used here", "No resource is dropped"],
-        &["The conditional above ends here"]);
+    // rustc sees the String consumed and rejects a read after the if
+    // (E0382, "value borrowed here after move", both moves listed). The
+    // join is reached only by moving paths, so s is moved, not maybe moved:
+    // the scope end states it (#1966 round 65, completion-edge joins).
+    check_review_tip(&svg, "s@L8:dot:owner_go_out_of_scope",
+        &["No resource is dropped", "s was moved or dropped in every branch above that reaches this point"],
+        &["s may have been moved out", "The conditional above ends here", "Its resource is dropped"]);
+    check_review_tip(&svg, "s@L12:dot:owner_go_out_of_scope",
+        &["No resource is dropped", "s was moved or dropped in every branch above that reaches this point"],
+        &["isn't moved in any of the branches above", "Its resource is dropped"]);
 }
 
 #[test]

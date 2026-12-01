@@ -8843,6 +8843,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let mut joins = rustc_data_structures::fx::FxIndexMap::default();
     let boundaries = super::control::conditional_joins(tcx, body, &cx.rows, &branch_spans.conditionals,
         &checked, &cx.names.bindings, &switches);
+    // Conditionals the span patterns miss get the join their arms'
+    // completion edges prove. Only those arms' edges (and an implicit
+    // else's test edge) enter it.
+    let completed = super::control::completion_joins(tcx, body, &cx.rows, &branch_spans.conditionals,
+        &checked, &switches, &boundaries);
+    let boundaries: Vec<_> = boundaries.into_iter().chain(completed.iter().map(|&(id, at, _)| (id, at))).collect();
     for (id, at) in boundaries.iter().copied() {
         if !checked.contains(&at.block) { continue; }
         let span = tcx.hir_span(id);
@@ -8855,6 +8861,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         // SimplifyCfg can fold nested joins into the same block. Rustc's
         // completion jumps retain the enclosing expression's SourceInfo.
         // An edge completing only an enclosing expression skips this join.
+        if let Some((_, _, ran)) = completed.iter().find(|(other, ..)| *other == id) {
+            preds.retain(|from| ran.contains(&from.block) || switches.iter()
+                .any(|exit| exit.branch == Some(id) && exit.edge.switch.block == from.block));
+        }
         let block_pred_count = preds.len();
         preds.retain(|&from| {
             let source = body.source_info(from).span;
