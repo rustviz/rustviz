@@ -6176,8 +6176,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "outer_ref_end_in_match_arm",
         must_contain: &[
-            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
-            "r's borrow has ended on this path",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
         // The join used to say only that r isn't moved, and r's column
@@ -6187,8 +6187,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "outer_ref_end_in_if_arm",
         must_contain: &[
-            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
-            "r's borrow has ended on this path",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
         must_not_contain: &["r isn't moved in any of the branches above"],
@@ -6200,10 +6200,10 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // of their own, which says "s is live in a conditional
         // expression" (#1371; it was on each arm's first dot, #702).
         must_contain: &[
-            "r's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "r's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
             "s's resource is no longer mutably borrowed",
             "s has a separate timeline path for each branch of this conditional",
-            "r's borrow has ended on this path",
+            "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
         must_not_contain: &["r isn't moved in any of the branches above"],
@@ -6211,8 +6211,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "outer_ref_end_in_nested_if",
         must_contain: &[
-            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
-            "r's borrow has ended on this path",
+            "r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
+            "r's borrow has ended on this path. Its reference slot is still initialized.",
             "r's borrow ended in each branch above",
         ],
         must_not_contain: &["r isn't moved in any of the branches above"],
@@ -8636,8 +8636,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "dashed_arm_hover",
         must_contain: &[
-            "This segment is for the else branch. The underlined code is not part of that branch.",
-            "This segment is for the _ branch. The underlined code is not part of that branch.",
+            "This segment is for the else branch. The underlined code is not part of that branch. s is the owner of the resource",
+            "This segment is for the _ branch. The underlined code is not part of that branch. t is the owner of the resource",
             "s is the owner of the resource",
             "t is the owner of the resource",
         ],
@@ -13259,7 +13259,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         must_contain: &[
             "s was assigned a value in only some of the branches above, so it can't be used after the branches until it's assigned again. If the branch that ran assigned it, its resource is dropped when s is assigned again.",
             "s acquires ownership of a new resource. Its previous resource is dropped here only if s was assigned in the branch that ran (Rust tracks this with a runtime drop flag).",
-            "s may have no value here: it was assigned in only some of the branches above",
+            "s may have no value here because it hasn't been assigned on every path",
             "s goes out of scope. Its resource is dropped.",
         ],
         must_not_contain: &[
@@ -13450,24 +13450,21 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=",
         ],
     },
-    // #803: `c = &y;` ends c's loan of `x` and its unused new loan of `y`
-    // on one dot; the dot named neither and said "c's immutable borrow
-    // ends" twice. Each now names its lender. A lone end, and ends listed
-    // together (the other arm's dot, or a reference borrowing from two
-    // lenders), keep the plain wording.
+    // #803: `c = &y;` ends the old loan of x and starts an unused loan of y.
+    // The two end occurrences name their own lenders.
     TooltipExpect {
         name: "borrow_end_join_else",
         must_contain: &[
-            "c's immutable borrow of x ends",
-            "c's immutable borrow of y ends",
+            "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
+            "c's immutable borrow ends. The shared borrow of y ends. This borrow no longer restricts access to y.",
         ],
         must_not_contain: &[],
     },
     TooltipExpect {
         name: "borrow_end_two_loans_mut",
         must_contain: &[
-            "c's mutable borrow of a ends",
-            "c's mutable borrow of b ends",
+            "c's mutable borrow ends. The mutable borrow of a ends. This borrow no longer restricts access to a.",
+            "c's mutable borrow ends. The mutable borrow of b ends. This borrow no longer restricts access to b.",
         ],
         must_not_contain: &[],
     },
@@ -13544,7 +13541,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "repoint_match_arms_806",
         must_contain: &[
         "c immutably borrows a value",
-        "c's immutable borrow ends",
+        "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
         "x's value is no longer immutably borrowed",
         "y's value is no longer immutably borrowed",
         "z's value is no longer immutably borrowed",
@@ -13563,7 +13560,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "repoint_if_chain_806",
         must_contain: &[
         "c immutably borrows a value",
-        "c's immutable borrow ends",
+        "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
         "x's value is no longer immutably borrowed",
         "y's value is no longer immutably borrowed",
         "z's value is no longer immutably borrowed",
@@ -13581,7 +13578,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "repoint_match_read_first_806",
         must_contain: &[
         "c immutably borrows a value",
-        "c's immutable borrow ends",
+        "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
         "x's value is no longer immutably borrowed",
         "y's value is no longer immutably borrowed",
         "z's value is no longer immutably borrowed",
@@ -13599,7 +13596,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "repoint_if_chain_read_middle_806",
         must_contain: &[
         "c immutably borrows a value",
-        "c's immutable borrow ends",
+        "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
         "x's value is no longer immutably borrowed",
         "y's value is no longer immutably borrowed",
         "z's value is no longer immutably borrowed",
@@ -13617,7 +13614,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "borrow_made_in_arm_match",
         must_contain: &[
         "c immutably borrows a value",
-        "c's immutable borrow ends",
+        "c's immutable borrow ends. The shared borrow of x ends. This borrow no longer restricts access to x.",
         "x's value is no longer immutably borrowed",
         "y's value is no longer immutably borrowed",
         "z's value is no longer immutably borrowed",
@@ -13717,20 +13714,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "arm_no_events_own_rows_843",
         must_contain: &[
-            "This segment leads into the None branch.",
+            "This segment leads into the None branch. name is the owner of the resource",
             "This segment leads from the None branch to where the branches join.",
-            "This segment leads from the Some branch to where the branches join.",
-            "This segment is for the None branch. The underlined code is not part of that branch.",
+            "This segment leads from the Some branch to where the branches join. name is the owner of the resource",
+            "This segment is for the None branch. The underlined code is not part of that branch. name is the owner of the resource",
         ],
         must_not_contain: &[],
     },
     TooltipExpect {
         name: "else_no_events_own_rows_843",
         must_contain: &[
-            "This segment leads into the else branch.",
+            "This segment leads into the else branch. s is the owner of the resource",
             // The `else` body's own rows keep the ordinary state text.
             "s is the owner of the resource",
-            "This segment is for the else branch. The underlined code is not part of that branch.",
+            "This segment is for the else branch. The underlined code is not part of that branch. s is the owner of the resource",
         ],
         must_not_contain: &[],
     },
@@ -13742,8 +13739,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "match_one_row_arms_845",
         must_contain: &[
             "s is the owner of the resource",
-            "This segment is for the 0 branch. The underlined code is not part of that branch.",
-            "This segment leads from the 1 branch to where the branches join.",
+            "This segment is for the 0 branch. The underlined code is not part of that branch. s is the owner of the resource",
+            "This segment leads from the 1 branch to where the branches join. s is the owner of the resource",
         ],
         must_not_contain: &[],
     },
@@ -16106,9 +16103,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "a has no further use of this reference on this path. The iterator still keeps the collection borrowed. a holds a shared reference, which allows reading its referent while in use.",
             "When the iterator runs out of items, its shared borrow of v ends. This borrow no longer restricts access to v",
             "d has no further use of this reference on this path. The iterator still keeps the collection borrowed. d holds a shared reference, which allows reading its referent while in use.",
-            "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
-            "w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
-            "w's immutable borrow ends",
+            "r's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the value",
+            "w's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the value",
+            "w's immutable borrow ends. The shared borrow of t ends. This borrow no longer restricts access to t.",
             // #1884 r49: `r = &s[..]` holds s's caller loan through Index's
             // result; the release planner words the referent as "what s points to".
             "If r holds a shared borrow affecting what s points to, that borrow ends here. It no longer restricts access to what s points to. Ending the borrow doesn't move the value",
@@ -18910,6 +18907,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // with rustc and a `Drop`-printing type, c = false / true and
         // k = 0, 1, 2 (3 for y).
         must_contain: &[
+            "s may have been moved out, so it can't be used here",
             "s acquires ownership of a new resource. Its previous resource is dropped here only if s still holds it (Rust tracks this with a runtime drop flag): the first time round the loop, only if no branch above moved it; a later time round, only if the time round before left s holding one.",
             "s was moved in at least one branch above, so it can't be used after the branches until it's assigned again. If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again. If a panic unwinds before the assignment, cleanup can drop the resource s still holds.",
             "s goes out of scope. Its resource is dropped.",
@@ -18973,7 +18971,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "=w goes out of scope. No resource is dropped.",
             "=x acquires ownership of a new resource; its previous resource is dropped",
             "s may have no value",
-            "s may have been moved",
+            "s may have been moved after the loop",
         ],
     },
     TooltipExpect {
@@ -20688,18 +20686,18 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "skip line 15",
         ],
     },
-    // #796 near misses: the lender isn't drawn borrowed at the write (its
-    // arm's column shows the borrow ended, or the write follows the last
-    // use), so the write gets no note.
+    // #796: the write in split bypasses c's use. In after_last_use,
+    // the write follows r's last use on every path.
     TooltipExpect {
         name: "dead_loan_write_near_796",
         must_contain: &[
             "x is assigned a new value",
             "a is assigned a new value",
+            "On this path c isn't used again, so c's borrow of x is already over here; x stays borrowed only on the other paths",
         ],
         must_not_contain: &[
-            "On this path",
-            "is already over here",
+            // In after_last_use, the loan can end on every path before the write.
+            "On this path r isn't used again, so r's borrow of a is already over here; a stays borrowed only on the other paths",
         ],
     },
     TooltipExpect {
@@ -23235,10 +23233,9 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m's mutable borrow of f ends. This borrow no longer restricts access to f. Ending the borrow doesn't move the resource",
             "t's shared borrow of h ends. This borrow no longer restricts access to h. Ending the borrow doesn't move the resource",
             "If u holds a shared borrow affecting k, that borrow ends here. It no longer restricts access to k. Ending the borrow doesn't move the resource",
-        ],
-        must_not_contain: &[
             "d has a separate timeline path for each branch of this conditional",
         ],
+        must_not_contain: &[],
     },
     TooltipExpect {
         name: "dead_loan_note_sibling_branch_1153",
@@ -23349,7 +23346,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m goes out of scope. Its resource is dropped here only if m still holds it (Rust tracks this with a runtime drop flag).",
             "p goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
             "k goes out of scope. Its resource is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
-            "If the `?` here returns early, a's resource is dropped if a still holds it (Rust tracks this with a runtime drop flag). If the `?` succeeds, a's resource isn't dropped here.",
+            "If the `?` here returns early, a's resource is dropped if a still holds it (Rust tracks this with a runtime drop flag). If the `?` succeeds, nothing happens to a here.",
             "b goes out of scope. Its resource (including the String it holds) is dropped here only if no branch above moved it (Rust tracks this with a runtime drop flag).",
         ],
         must_not_contain: &[
@@ -23874,7 +23871,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "Copy from y6 to r6",
             "If r6 holds a shared borrow affecting a6, that borrow ends here. It no longer restricts access to a6",
             "If r6 holds a shared borrow affecting b6, that borrow ends here. It no longer restricts access to b6",
-            "Immutable reborrow from x7 to h7.r",
+            "The assignment to h7.r takes place after the branches join. Immutable reborrow from x7 to h7.r",
             // (A field holds one reference: one return names both, #1354.)
             "The reference in h7.r no longer keeps t7 or s7 borrowed. The borrow checker can still restrict both through other references",
             "Copy from x8 to r8",
@@ -25803,7 +25800,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // back at its last use (line 10). w's borrow ends with its scope.
         // (`branch_ref_borrow_ends` checks the lines.)
         must_contain: &[
-            "Mutable reborrow from w to m",
+            "The assignment to m takes place after the branches join. Mutable reborrow from w to m",
             "If m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
             "m's mutable borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource",
         ],
@@ -25879,7 +25876,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // a stays borrowed by z. b used to stay borrowed to the end.
         // (`branch_ref_borrow_ends` checks the lines.)
         must_contain: &[
-            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
+            "If r holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b. Ending the borrow doesn't move the resource",
             "b's resource is no longer immutably borrowed",
             "z's shared borrow of a ends. This borrow no longer restricts access to a. Ending the borrow doesn't move the resource",
         ],
@@ -26269,12 +26266,12 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // before the branch's value was paired with q). The same for a
         // copyable value (`Some(k)`), which goes into n.
         must_contain: &[
-            "Immutable borrow from a to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one",
-            "Immutable borrow from b to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one",
+            "The assignment to q takes place after the branches join. Immutable borrow from a to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one",
+            "The assignment to q takes place after the branches join. Immutable borrow from b to q: Some's signature gives the value it returns the same lifetime as its argument; q isn't a reference, but its value holds one",
             "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If v holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "Copy from k to n",
-            // #1463: q gets each branch's value in that branch.
+            // #1463: each borrow is acquired on its own branch.
             "q has a separate timeline path for each branch of this conditional",
             "v has a separate timeline path for each branch of this conditional",
         ],
@@ -26354,7 +26351,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "m has a separate timeline path for each branch of this conditional",
             "If q holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
             "If m holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
-            "The assignment to w.o takes place after the branches join",
+            "The assignment to w.o takes place after the branches join.",
             "If w.o holds a shared borrow affecting b, that borrow ends here. It no longer restricts access to b",
         ],
         must_not_contain: &[
@@ -27162,17 +27159,16 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // #1452: a call that borrows s8 for itself (`s8.push(..)`,
         // `take(&mut s8)`, `s8 += ..`) on a path where r8's loan is dead but
         // lives on the other path gets the note `let m8 = &mut s8;` gets
-        // (#796). main left it off: the call gives s8 back on its own line,
-        // and the note was shown only while the column is drawn borrowed
-        // after the write. An assignment there (`s8 = ..`, rb) still gets
-        // none, as #796's near misses: its dot shows rb's loan ending.
+        // (#796). The fourth write replaces the whole String. The same
+        // path explanation applies to rb: its only use is in the sibling arm.
         must_contain: &[
             "On this path r8 isn't used again, so r8's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
             "On this path r9 isn't used again, so r9's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
             "On this path ra isn't used again, so ra's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
+            "On this path rb isn't used again, so rb's borrow of s8 is already over here; s8 stays borrowed only on the other paths",
         ],
         must_not_contain: &[
-            "On this path rb",
+            "rb still keeps the borrow live",
         ],
     },
     TooltipExpect {
@@ -27564,7 +27560,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             // definition is its struct's initializer.
             "w.r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
             "m.m's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
-            "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the value",
         ],
         must_not_contain: &[
             "h2.r has a separate timeline path for each branch of this conditional",
@@ -27771,7 +27767,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // which gives it back once). Main gave b back at r's end too.
         name: "reassign_co_lender_shared_1493",
         must_contain: &[
-            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a",
+            "If r holds a shared borrow affecting a, that borrow ends here. It no longer restricts access to a. Ending the borrow doesn't move the resource",
             "x's shared borrow of b ends. This borrow no longer restricts access to b. Ending the borrow doesn't move the resource",
             "x2's shared borrow of b2 ends. This borrow no longer restricts access to b2. Ending the borrow doesn't move the resource",
         ],
@@ -27949,23 +27945,20 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "reborrow_copy_in_match_arm_1527",
-        // #1527: r2 (a copy of r = &*m) ends on the line's row, r on a row
-        // below it: between the two dots m is still shared with r, and r2's
-        // end says so. On main it said only that r2 no longer borrows, and
-        // the arm's states ran back up from r's row (m's dashed rest started
-        // a row below its dot).
-        // (P2-1b review: _r2 is a copy of r, the last holder of their loan
-        // on the `0` path, where r isn't used again: m isn't "still
-        // immutably borrowed by r" after _r2's end; rustc accepts
-        // `m.clear()` right after `let _r2 = r;`.)
+        // At the reborrow m stops being used, while r keeps the loan
+        // live. In the arm that copies r, rustc accepts m.clear()
+        // immediately after the unused copy.
         must_contain: &[
             "_r2 no longer borrows the resource m points to",
             "r no longer borrows the resource m points to",
-            "m's mutable borrow ends",
-            "m's immutable borrow ends",
+            "m stops using its mutable reference. The mutable borrow of s2 remains live.",
+            "m stops using its shared reference. The shared borrow of s remains live.",
             "m's borrow has ended on this path",
         ],
         must_not_contain: &[
+            // m hands the loan on to r at the reborrow.
+            "=m's mutable borrow ends",
+            "=m's immutable borrow ends",
             // (#1527 forbade the plain "=_r2 no longer borrows the resource m
             // points to" line, wanting the false "still … by r" note; the
             // plain line is right, so it is in must_contain above.)
@@ -28195,7 +28188,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         // last use, the copy in r0 can still carry the original loan.
         must_contain: &[
             "r3's mutable borrow ends",
-            "r's shared reference stops being used here. The original mutable borrow continues through another reference.",
+            "r stops using its shared reference made from a mutable borrow. The mutable borrow of s remains live. r0 still keeps the borrow live.",
         ],
         must_not_contain: &[
             "=r3's immutable borrow ends",
@@ -28396,14 +28389,13 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "the value p points to is mutably borrowed by closure f through p",
         ],
     },
-    // #1859 (rv3 P1-5): a line the state table has no cell for (an async
-    // fn's parameter, a temporary, a static) keeps 2.x's title; the first
-    // P1-5 draft titled it "The timeline for s".
+    // The async constructor transfers its argument into the future.
     TooltipExpect {
         name: "approx_async_135",
-        must_contain: &["s is the owner of the resource"],
-        must_not_contain: &["The timeline for"],
+        must_contain: &["s goes out of scope. Its value was moved into the returned future."],
+        must_not_contain: &["The timeline for", "s goes out of scope. Its resource is dropped."],
     },
+    // #1859: the titles explain the value on the temporary and static columns.
     TooltipExpect {
         name: "book/c8_15_vec_for_by_value",
         must_contain: &["(temporary) is the owner of the resource"],
@@ -28411,8 +28403,11 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     },
     TooltipExpect {
         name: "book/x09_static_item",
-        must_contain: &["GREETING holds a copyable value"],
-        must_not_contain: &["The timeline for"],
+        must_contain: &[
+            "GREETING is a static: it lives for the whole program and is never dropped",
+            "GREETING's value is copied",
+        ],
+        must_not_contain: &["The timeline for", "GREETING's resource is moved"],
     },
     // #1859: `i` and `item` are Copy and never moved; the cell at the end
     // of the loop body (their `StorageDead`, which MIR's move data counts
@@ -29308,7 +29303,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
         name: "edition2024/progen_1967_6607_let_chain_projected_release",
         must_contain: &[
             "Immutable reborrow from m to r3",
-            "Immutable reborrow from r3 to h.r",
+            "A shared reborrow through r3 creates the reference stored in h.r. The borrowed place stays where it is.",
             "Move from the value inside o to x2. x2 acquires ownership of the resource.",
         ],
         must_not_contain: &[
@@ -30829,9 +30824,16 @@ fn one_line_arms_review_1871() {
     }
     let maybe: Vec<String> = rv_elements(&tl, "maybe@L27:branch_line").into_iter().map(|e| e.1).collect();
     assert!(maybe.iter().all(|t| !t.contains("contains a reference")) && maybe.iter().any(|t| t.contains("can hold references")), "got {maybe:?}");
-    // The `?` arm's state includes its early return (s dropped there): not
-    // a disagreement with the other arm on the way to the join.
-    assert_eq!(y_of("s@L37:dot:branch_join") - y_of("s@L37:dot:branch"), 60.0, "the conditional with a `?` in an arm is one row");
+    // The residual edge drops s. Both continuing paths still carry
+    // r's borrow to the joined read.
+    let residual = "s@L37:dot:branch_join+owner_drop_if_try_returns";
+    check_review_tip(&tl, residual,
+        &["If the `?` here returns early, s's resource is dropped", "If the `?` succeeds, s's resource isn't dropped here"],
+        &[]);
+    let join = rv_elements(&tl, "s@L37:dot:branch_join").into_iter()
+        .find(|(id, ..)| id == "s@L37:dot:branch_join").expect("normal join");
+    assert!(y_of("s@L37:dot:branch") < y_of(residual) && y_of(residual) < join.3.0);
+    check_review_tip(&tl, "s@L37-38:line:partial_privilege", &["r holds a shared borrow"], &["no longer immutably borrowed"]);
     // `if c { q = r; } else { println!("{}", q); }`: s is lent to r on both
     // arms (and to q too on the first), and q holds s's or t's borrow: the
     // arms differ, each gets a row.
@@ -42437,6 +42439,9 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
     let releases = rv_elements(&tl, "d@L").into_iter()
         .filter(|(id, _, ..)| id.contains(":dot:static_reacquire")).collect::<Vec<_>>();
     assert_eq!(releases.len(), 2, "{releases:?}");
+    // The match forks at its discriminant. The assignment is inside the
+    // selected arm and cannot open a second fork on d.
+    assert!(rv_elements(&tl, "d@L23:dot:branch").is_empty());
     check_review_tip(&tl, "q>d@L23:arrow:static_die", &["q's shared borrow of d ends"], &[]);
     check_review_tip(&tl, "q>d@L26:arrow:static_die",
         &["If q holds a shared borrow affecting d", "no longer restricts access to d", "Ending the borrow doesn't move"],
