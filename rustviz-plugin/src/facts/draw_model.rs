@@ -1311,6 +1311,18 @@ impl BodyModel {
                 if let Some(row) = arm_entry_row(tcx, arm) { arm_rows.push((arm, row)); }
             }
         }
+        // Each branch expression's last row: where its arms meet in the
+        // drawing (the `}` of `let v = if … { … } else { … };`).
+        let mut end_rows: Vec<(rustc_hir::HirId, usize)> = Vec::new();
+        for (branch, _) in &fork_rows {
+            if let rustc_hir::Node::Expr(expr) = tcx.hir_node(*branch) {
+                if matches!(expr.kind, rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal))
+                    && !expr.span.from_expansion()
+                {
+                    end_rows.push((*branch, tcx.sess.source_map().lookup_char_pos(expr.span.hi()).line));
+                }
+            }
+        }
         // Branch rows for the renderer (see `BodyModel::branch_rows`).
         let mut branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)> = BTreeMap::new();
         for (branch, fork) in &fork_rows {
@@ -1318,7 +1330,8 @@ impl BodyModel {
                 .filter(|s| s.boundary == LegBoundary::ArmExit(*arm)).map(|s| s.row).max());
             let loop_end = loop_branches.contains(branch).then(|| samples.iter()
                 .filter(|s| s.leg.iter().any(|a| a.branch == *branch && !continuations.contains(a))).map(|s| s.row).max()).flatten();
-            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end);
+            let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end);
+            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end);
             branch_rows.insert(format!("{:?}", branch.local_id), (Some(*fork), join));
         }
         // Per place: boundaries, intervals per leg, forks, holes.
@@ -1332,7 +1345,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &after_join);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -1341,7 +1354,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &after_join);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -1352,7 +1365,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &after_join);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &after_join);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1408,6 +1421,7 @@ impl BodyModel {
         loop_branches: &[rustc_hir::HirId], resumes: &[(SourceArm, rustc_middle::mir::Location)],
         branch_rows: &BTreeMap<String, (Option<usize>, Option<usize>)>,
         targets: &[(rustc_middle::mir::Location, usize, Vec<SourceArm>, Vec<SegmentPoint>)], arm_rows: &[(SourceArm, usize)],
+        end_rows: &[(rustc_hir::HirId, usize)],
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
@@ -1576,7 +1590,14 @@ impl BodyModel {
             let mir_join_row = joins_at(*branch).and_then(|at| samples.iter()
                 .find(|s| point_locations(s.input).contains(&at) || point_locations(s.output).contains(&at)).map(|s| s.row));
             let _ = mir_join_row; // (tried as a fallback join row: more regressions than fixes; see the report)
-            if let Some(join) = table.join_row(function.body, *branch).filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
+            // (The join is drawn where the branch expression ends, when that
+            // comes before the table's join row.)
+            let end_row = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end);
+            let join_row = match (table.join_row(function.body, *branch), end_row) {
+                (Some(row), Some(end)) => Some(row.min(end)),
+                (row, end) => row.or(end),
+            };
+            if let Some(join) = join_row.filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
                 let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::of(cell.cell).permission())
                     .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)))
                         .map(|cell| Drawn::of(cell.cell).permission()))
