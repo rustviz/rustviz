@@ -405,13 +405,34 @@ fn anchored_row<'a>(
         // a borrow of a field after a borrow of the whole struct returns.
         // Keep the proved interval between the two pictured marks. The
         // unpictured suffix must reach this leg's row exit.
-        if output.is_none() || !same(after.as_ref(), output) { return None; }
+        // A reference's liveness can also end on the row's exit edge after
+        // its last pictured mark: that mark ends it.
+        let exit_edge_end = matches!(transitions.last().map(|t| t.point), Some(SegmentPoint::Edge { .. }))
+            && output.is_none_or(|cell| cell.reference_live() == Some(true))
+            && after.is_some_and(|cell| cell.reference_live() != Some(true))
+            && last.output.is_some_and(|cell| cell.reference_live() == Some(true));
+        if !exit_edge_end && (output.is_none() || !same(after.as_ref(), output)) { return None; }
         *last = Endpoint::row(last.boundary, last.input, after, true);
     }
     let first = result.first()?;
     let last = result.last()?;
-    (input.is_none_or(|input| same(Some(input), first.input.as_ref()))
-        && output.is_none_or(|output| same(Some(output), last.output.as_ref()))).then_some(result)
+    // A reference's liveness can end on the edge out of the row's last
+    // statement (the loan leaves rustc's in-scope set on entry to the next
+    // one). The row's exit snapshot is taken before that edge, so it
+    // still shows the live reference the mark then ends.
+    let ends_on_exit_edge = last.boundary.kind == BoundaryKind::LoanEnd
+        && matches!(transitions.last().map(|t| t.point), Some(SegmentPoint::Edge { .. }));
+    if !input.is_none_or(|input| same(Some(input), first.input.as_ref())) { return None; }
+    match output {
+        Some(output) if !same(Some(output), last.output.as_ref()) => {
+            // The row's exit holds the reference still live (its loans can
+            // already be out of the compiler's region there); the release
+            // mark on the exit edge then ends it.
+            (ends_on_exit_edge && output.reference_live() == Some(true)
+                && last.input.is_some_and(|before| before.same_place(output))).then_some(result)
+        }
+        _ => Some(result),
+    }
 }
 
 // Only one successor of a residual fork reaches its continuation. The
@@ -809,7 +830,12 @@ fn plan_leg<'a>(
                     first.output = None;
                     result.arm_end = Some(first.boundary);
                 }
-                if arm_edge.is_some() || multiple || boundary_y(first.boundary) != boundary_y(boundary) {
+                // A reference whose liveness ends on the row's exit edge:
+                // the row summary would still show it live past its end.
+                let ends_live_reference = first.boundary.kind == LoanEnd
+                    && output.is_some_and(|cell| cell.reference_live() == Some(true))
+                    && first.output.is_some_and(|cell| cell.reference_live() != Some(true));
+                if arm_edge.is_some() || multiple || boundary_y(first.boundary) != boundary_y(boundary) || ends_live_reference {
                     for mut endpoint in anchored {
                         endpoint.source = Some(source);
                         endpoints.push(endpoint);
