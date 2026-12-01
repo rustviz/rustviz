@@ -13718,10 +13718,6 @@ pub fn print_out_of_scope(&mut self){
       let mut unused_field_rows = BTreeSet::new();
       let mut ends = Vec::new();
       for (lender, end, mut loans) in std::mem::take(&mut decided[i]) {
-        if !loans.is_empty() {
-          loans.retain(|&loan| !self.release_owners.releases(loan));
-          if loans.is_empty() { continue; }
-        }
         let unused: Vec<_> = loans.iter().filter_map(|&loan|
           self.unused_shared_field_copy(&from_ro, loan)).collect();
         if !unused.is_empty() {
@@ -13736,6 +13732,12 @@ pub fn print_out_of_scope(&mut self){
                   matches!(e.fact, crate::facts::Fact::BorrowEnd { loan: id, .. } | crate::facts::Fact::HoldEnd { loan: id, .. } if id == *loan)
                     && e.end_places.contains(place)))
           }));
+          if loans.is_empty() { continue; }
+        }
+        // The unused-field mark describes the initialization. The borrow
+        // can still have occurrence-bound releases through the aggregate.
+        if !loans.is_empty() {
+          loans.retain(|&loan| !self.release_owners.releases(loan));
           if loans.is_empty() { continue; }
         }
         let separate = from_ro.holds_borrow() && matches!(end, End::Arrow(_)) && loans.len() > 1

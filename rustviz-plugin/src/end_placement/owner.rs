@@ -2,7 +2,7 @@
 use crate::event_order::DroppedFieldLoan;
 use crate::facts::repoints::ReferenceEffects;
 use crate::facts::legs::Boundary;
-use crate::facts::{BodyFacts, DropRoute, Fact, LoanInfo, Occurrence, SegmentPoint};
+use crate::facts::{BodyFacts, DropRoute, EndPlace, Ev, Fact, LoanInfo, Occurrence, SegmentPoint};
 use rustc_borrowck::consumers::BodyWithBorrowckFacts;
 use rustc_middle::mir::{Body, Local, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -22,7 +22,7 @@ pub(crate) enum Owner {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReleaseClass {
-  OuterReference(OuterLender),
+  OuterReference { lender: OuterLender, holder: OuterHolder },
   Repoint,
   ProjectedDrop,
 }
@@ -43,7 +43,7 @@ pub(super) enum OuterRejection {
   NoIssuedLenderPlace,
   UnsupportedLenderProjection,
   LenderWithoutColumn,
-  NoDirectReferenceHolder,
+  NoDisplayedHolder,
   HolderNotLiveBeforeTest,
 }
 
@@ -54,6 +54,12 @@ pub(crate) enum OuterLender {
   Caller,
   /// A field borrow or reborrow ends on the column for its borrowed MIR place.
   Projected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum OuterHolder {
+  Direct,
+  StoredOrTransferred,
 }
 
 pub(super) fn borrowed_place<'tcx>(
@@ -80,12 +86,58 @@ fn outer_lender<'tcx>(
   if lender.projection.is_empty() && bwf.borrow_set.location_map().get_index(loan.loan).is_some() {
     return Ok(OuterLender::Local);
   }
-  if lender.iter_projections().any(|(base, step)| matches!(step, ProjectionElem::Field(..))
+  if loan.box_payload || lender.iter_projections().any(|(base, step)| matches!(step, ProjectionElem::Field(..))
     || step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_ref())
   {
     return Ok(OuterLender::Projected);
   }
   Err(OuterRejection::UnsupportedLenderProjection)
+}
+
+/// If a normal call return ends a loan passed as a stored operand, the
+/// receiver is the displayed carrier: `if flag { v.push(s.as_str()); }`.
+/// The implicit argument temporary has no column of its own.
+pub(super) fn stored_operand_holder<'a>(
+  body: &Body<'_>, facts: &'a BodyFacts, loan: usize, end: &Ev,
+) -> Option<&'a EndPlace> {
+  let at = end.occurrence.at;
+  if !end.end_places.is_empty() || at != body.terminator_loc(at.block)
+    || !matches!(body[at.block].terminator().kind, TerminatorKind::Call { target: Some(to), .. }
+      if end.occurrence.successor == Some(to.start_location()))
+  {
+    return None;
+  }
+  let receiver = facts.call_relationships.call(at)?.holders.as_ref()?.receiver.as_ref()?;
+  receiver.loans.iter().any(|operand| operand.loan == loan && operand.signature_tied
+    && receiver.stored_arguments.contains(&operand.argument)).then_some(&receiver.place)
+}
+
+/// A stored reference ends at the displayed field or aggregate that carries
+/// it. A transfer can establish that it is an outer borrow even if its final
+/// holder is initialized in the arm.
+///
+/// `let a = Holder { r: &s }; if flag { let b = a; read(b.r); }`
+/// The skipped edge ends the borrow through `a.r`; the call return on the
+/// taken edge ends it through `b.r`.
+fn stored_outer_holder(
+  body: &Body<'_>, facts: &BodyFacts, end: &Ev, place: &EndPlace, receiver: Option<&EndPlace>,
+) -> bool {
+  let root = Local::from_usize(place.local);
+  let reaches = |slot: &EndPlace| end.holder_proofs.iter()
+    .any(|proof| proof.slot == *slot && proof.definition.is_some()) || end.exact_end_places.contains(slot);
+  if place.projection.is_empty() {
+    if !facts.bindings.locals.contains_key(&root) { return false; }
+    if receiver == Some(place) || reaches(place) { return true; }
+    // A whole struct can represent an undisplayed field. Require the
+    // reaching reference to be in that root, rather than attributing a
+    // loan from a lifetime shared by several aggregate values.
+    return body.local_decls[root].ty.ty_adt_def().is_some_and(|adt| adt.is_struct())
+      && end.holder_proofs.iter().any(|proof| proof.slot.local == place.local
+        && !proof.slot.projection.is_empty() && proof.definition.is_some());
+  }
+  facts.projected_columns.get(&(root, place.name.clone()))
+    .is_some_and(|columns| columns.iter().any(|slot| slot.projection == place.projection))
+    && (reaches(place) || receiver == Some(place))
 }
 
 impl Owners {
@@ -199,30 +251,49 @@ impl Owners {
       let eligibility = (|| {
         if !has_switch_boundaries(id) { return Err(OuterRejection::MissingSwitchBoundary); }
         let lender = outer_lender(tcx, body, bwf, facts, loan)?;
-        let mut direct_holder = false;
-        let outer_holder = effects.ends(id).any(|end| {
+        let mut displayed_holder = false;
+        let outer_holder = effects.ends(id).filter_map(|end| {
           let ev = end.fact;
+          let receiver = end.release.then(|| stored_operand_holder(body, facts, id, ev)).flatten();
           let mut arms = crate::facts::location_arms(tcx, body, facts, ev.display_location);
           arms.extend(facts.entered(ev.occurrence.at, ev.occurrence.successor));
           ev.end_places.iter().chain(ev.holder_proofs.iter().filter(|proof| !proof.retains).map(|proof| &proof.slot))
-            .filter(|place| place.projection.is_empty()).any(|place| {
+            .chain(receiver)
+            .filter_map(|place| {
               let holder = Local::from_usize(place.local);
-              if !loan.direct_locals.contains(&holder) || !body.local_decls[holder].ty.is_ref() { return false; }
-              direct_holder = true;
-              arms.iter().filter(|arm| !tcx.hir_span(arm.branch).from_expansion()).any(|arm| {
-                facts.tests_of(arm.branch).into_iter().any(|test| {
-                  body.args_iter().any(|arg| arg == holder)
-                    || storage.get(&holder).is_some_and(|sites| sites.iter().any(|&live| super::dominates(body, live, test)))
-                })
-              })
-            })
-        });
-        if outer_holder { Ok(lender) }
-        else if direct_holder { Err(OuterRejection::HolderNotLiveBeforeTest) }
-        else { Err(OuterRejection::NoDirectReferenceHolder) }
+              let direct_ref = place.projection.is_empty() && body.local_decls[holder].ty.is_ref()
+                && loan.direct_locals.contains(&holder);
+              if !direct_ref && (!end.release || !stored_outer_holder(body, facts, ev, place, receiver)) {
+                return None;
+              }
+              displayed_holder = true;
+              let live_before = |local, test| body.args_iter().any(|arg| arg == local)
+                || storage.get(&local).is_some_and(|sites| sites.iter().any(|&live| super::dominates(body, live, test)));
+              arms.iter().filter(|arm| !tcx.hir_span(arm.branch).from_expansion())
+                .flat_map(|arm| facts.tests_of(arm.branch)).filter_map(|test| {
+                  if live_before(holder, test) {
+                    return Some(if direct_ref { OuterHolder::Direct } else { OuterHolder::StoredOrTransferred });
+                  }
+                  if !end.release { return None; }
+                  let transferred = ev.transfer_paths.iter().any(|path| {
+                    let Some((last, prior)) = path.split_last() else { return false };
+                    last.place == *place && prior.iter().any(|step| {
+                      let root = Local::from_usize(step.place.local);
+                      step.assigned_at.map_or_else(|| body.args_iter().any(|arg| arg == root),
+                        |(block, statement_index)| super::dominates(body,
+                          Location { block: rustc_middle::mir::BasicBlock::from_usize(block), statement_index }, test))
+                    })
+                  });
+                  transferred.then_some(OuterHolder::StoredOrTransferred)
+                }).min()
+            }).min()
+        }).min();
+        if let Some(holder) = outer_holder { Ok(ReleaseClass::OuterReference { lender, holder }) }
+        else if displayed_holder { Err(OuterRejection::HolderNotLiveBeforeTest) }
+        else { Err(OuterRejection::NoDisplayedHolder) }
       })();
       match eligibility {
-        Ok(lender) => { owners.loans.insert(id, Owner::Releases(ReleaseClass::OuterReference(lender))); }
+        Ok(class) => { owners.loans.insert(id, Owner::Releases(class)); }
         Err(reason) if census => { owners.outer_rejections.insert(id, reason); }
         Err(_) => {}
       }
@@ -239,7 +310,16 @@ impl Owners {
   }
 
   pub(super) fn widened_outer(&self, loan: usize) -> bool {
-    matches!(self.get(loan), Owner::Releases(ReleaseClass::OuterReference(OuterLender::Caller | OuterLender::Projected)))
+    matches!(self.get(loan), Owner::Releases(ReleaseClass::OuterReference { lender: OuterLender::Caller | OuterLender::Projected, .. }))
+  }
+
+  pub(super) fn requires_drawn_leg(&self, loan: usize) -> bool {
+    self.widened_outer(loan) || self.has_stored_outer_holder(loan)
+  }
+
+  pub(super) fn has_stored_outer_holder(&self, loan: usize) -> bool {
+    matches!(self.get(loan),
+      Owner::Releases(ReleaseClass::OuterReference { holder: OuterHolder::StoredOrTransferred, .. }))
   }
 
   pub(crate) fn outer_rejection(&self, loan: usize) -> String {

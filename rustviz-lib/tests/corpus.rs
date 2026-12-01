@@ -9890,7 +9890,7 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
             "If c2.r holds a shared borrow affecting g, that borrow ends here. It no longer restricts access to g. Ending the borrow doesn't move the resource",
             "If hold.r holds a shared borrow affecting p, that borrow ends here. It no longer restricts access to p. Ending the borrow doesn't move the resource",
             "If other.r holds a shared borrow affecting q, that borrow ends here. It no longer restricts access to q",
-            "If hold.r holds a shared borrow affecting w, that borrow ends here. It no longer restricts access to w. Ending the borrow doesn't move the resource",
+            "hold.r's shared borrow of w ends. This borrow no longer restricts access to w. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
             // The moved-from field returning a borrow it no longer holds.
@@ -27554,8 +27554,8 @@ const EXPECTED_TOOLTIPS: &[TooltipExpect] = &[
     TooltipExpect {
         name: "struct_update_after_return_1530",
         must_contain: &[
-            "If w.r holds a shared borrow affecting s, that borrow ends here. It no longer restricts access to s",
-            "If m.m holds a mutable borrow affecting s, that borrow ends here. It no longer restricts access to s",
+            "w.r's shared borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
+            "m.m's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
             "p's mutable borrow of s ends. This borrow no longer restricts access to s. Ending the borrow doesn't move the resource",
         ],
         must_not_contain: &[
@@ -36321,7 +36321,8 @@ fn issue_1955_handoff_and_release_tooltips() {
     check_review_tip(&reborrow, "r>tp.0@L16:arrow:static_die",
         &["Ending the borrow doesn't move the resource"], &["Ending the borrow doesn't move the value"]);
     check_review_tip(&reborrow, "h.r@L22:dot:",
-        &["h.r's reference is copied", "h.r's immutable borrow ends"], &[]);
+        &["h.r's reference is copied", "h.r stops using its shared reference", "r3 still keeps the borrow live"],
+        &["h.r's immutable borrow ends", "no longer restricts access"]);
     check_review_tip(&reborrow, "h.r@L24:dot:branch_join", &["h.r's borrow ended in each branch above"],
         &["still immutably borrowed by h.r"]);
 
@@ -37351,7 +37352,10 @@ fn moved_struct_returns_its_borrow_from_the_new_holder() {
         assert_eq!(ends.len(), 1, "{}: {:?}", v, ends);
         assert_eq!(ends[0].1, code_row_y(&code, line), "{}'s borrow should end on the row of `{}`: {:?}", v, line, ends);
     }
-    let mut w: Vec<f64> = end("w", "immutably").into_iter().map(|d| d.1).collect();
+    let mut w: Vec<f64> = dots_where(&svg, |lines| lines.iter().any(|line|
+        line.contains("The shared borrow of w ends. This borrow no longer restricts access to w.")
+            && line.contains("w's resource is no longer immutably borrowed")))
+        .into_iter().map(|d| d.1).collect();
     w.sort_by(f64::total_cmp);
     assert_eq!(w.len(), 2, "w: {:?}", w);
     assert_eq!(w[0], code_row_y(&code, "println!(\"branch {}\", hold.r);"), "w: {:?}", w);
@@ -44534,10 +44538,17 @@ fn assert_dot_lines_in_order(name: &str, want: &[&str]) {
 /// that arm moves the reference (#1537).
 #[test]
 fn arm_borrow_ends_in_order_1512_1513_1537() {
-    assert_dot_lines_in_order("match_binding_end_in_nested_arm_1513", &[
-        "h.r no longer borrows the resource m points to",
+    let field = "match_binding_end_in_nested_arm_1513";
+    let svg = run_with_local_backend(field).timeline_panel_string();
+    // MIR copies h.r into r before len consumes its argument. The copy
+    // keeps the reborrow live through the call, which also ends m's loan.
+    check_review_tip(&svg, "m@L43-44:line:",
+        &["m holds a mutable reference; it can read and write the borrowed resource"], &[]);
+    check_review_tip(&svg, "h.r@L46:dot:",
+        &["h.r's reference is copied", "r still keeps the borrow live"],
+        &["no longer restricts access"]);
+    assert_dot_lines_in_order(field, &[
         "r no longer borrows the resource m points to",
-        "m holds a mutable reference; it can read and write the borrowed resource",
         "m's mutable borrow ends",
     ]);
     let stored = run_with_local_backend("param_pushed_into_vec_in_arm_1512").timeline_panel_string();
@@ -47323,14 +47334,13 @@ fn caught_panic_keeps_the_stored_reference_1884() {
 #[test]
 fn pattern_return_and_empty_arm_end_separately_1884() {
     let svg = run_with_local_backend("rv3_facts_review_1854").timeline_panel_string();
-    assert!(svg.contains("x>s@L183:arrow:static_die"));
+    check_review_tip(&svg, "x@L183:dot:",
+        &["x's immutable borrow ends"], &["s's immutable borrow ends"]);
+    assert!(!svg.contains("x>s@L183:arrow:static_die"));
     // The checked None edge has no payload. Only the caller loan ends there.
     assert!(!svg.contains("o>s@L184:arrow:static_die"));
     assert!(!svg.contains("o>s@L183:arrow:static_die"));
-    for line in [183, 184] {
-        assert!(rv_elements(&svg, &format!("s@L{line}:dot:")).iter()
-            .any(|dot| dot.1.contains("s's immutable borrow ends")));
-    }
+    check_review_tip(&svg, "s@L184:dot:", &["s's immutable borrow ends"], &[]);
 }
 
 /// A lender with a shared and a mutable loan stored in one holder gets

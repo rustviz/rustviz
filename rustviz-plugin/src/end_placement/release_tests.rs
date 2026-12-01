@@ -122,6 +122,38 @@ fn reaching_holder_gets_the_end_after_a_transfer() {
 }
 
 #[test]
+fn moved_aggregate_releases_on_the_reaching_field() {
+  let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/borrow_struct_moved_holder.rs");
+  compile_fixture(fixture, &mut Check { fixture, body: "in_branch", verify: |visitor, facts| {
+    let info = facts.loans.iter().find(|info| info.direct_holders.iter().any(|slot| slot == "other.r")).unwrap();
+    assert!(visitor.release_owners.releases(info.loan), "the stored reference uses Releases");
+    let ends: Vec<_> = visitor.reference_effects.ends(info.loan).filter(|end| end.release).collect();
+    assert_eq!(ends.len(), 2);
+    for end in ends {
+      let occurrence = end.fact.occurrence;
+      let (holder, arm) = if let Some(arm) = facts.entered(occurrence.at, occurrence.successor) {
+        assert_eq!(arm.index, 1, "the skipped arm keeps the original holder");
+        ("other.r", 1)
+      } else {
+        assert!(normal_call_return(visitor.mir_body, occurrence));
+        assert!(end.fact.transfer_paths.iter().any(|path|
+          matches!(path.as_slice(), [from, to] if from.place.name == "other.r" && to.place.name == "hold.r")));
+        ("hold.r", 0)
+      };
+      assert!(end.fact.holder_proofs.iter().any(|proof| proof.slot.name == holder
+        && proof.definition.is_some() && !proof.retains));
+      let marks: Vec<_> = marks(visitor, occurrence).into_iter().filter(|(_, event, _)| {
+        visitor.end_loans[&event.get_id()].contains(&info.loan)
+      }).collect();
+      assert_eq!(marks.len(), 2, "one holder and one lender on the selected edge");
+      assert!(marks.iter().all(|(_, _, path)| path.last().is_some_and(|(_, index)| *index == arm)));
+      assert!(marks.iter().any(|(_, event, _)| matches!(event, ExternalEvent::RefDie { from, .. } if from.name() == holder)));
+      assert!(marks.iter().any(|(_, event, _)| matches!(event, ExternalEvent::StaticDie { to, .. } if to.name() == "w")));
+    }
+  } });
+}
+
+#[test]
 fn alternative_definitions_share_one_holder_mark() {
   check("alternatives", |visitor, facts| {
     let x = release_at(facts, 42, "x");
@@ -201,7 +233,7 @@ fn field_lender_releases_only_the_borrowed_field() {
 }
 
 #[test]
-fn stored_call_tags_the_outer_holder_return() {
+fn stored_call_releases_through_the_receiver_on_return() {
   let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/arm_local_lender_outer_holder_1498.rs");
   compile_fixture(fixture, &mut Check { fixture, body: "match_binding", verify: |visitor, facts| {
     let (call, loan) = facts.call_relationships.calls.iter().find_map(|call| {
@@ -209,14 +241,19 @@ fn stored_call_tags_the_outer_holder_return() {
       let [operand] = receiver.loans.as_slice() else { return None; };
       receiver.stored_arguments.contains(&operand.argument).then_some((call, operand.loan))
     }).expect("the normal push takes a reference derived from the pattern binding");
-    assert!(visitor.reference_effects.ends(loan).any(|end| end.release && end.fact.occurrence.at == call.location));
-    let mut events = Vec::new();
-    templates_in(visitor.preprocessed_events, &mut Vec::new(), None, &mut events);
-    assert!(events.iter().any(|(_, event, path)| {
+    let occurrence = visitor.reference_effects.ends(loan)
+      .find(|end| end.release && end.fact.occurrence.at == call.location).unwrap().fact.occurrence;
+    assert!(normal_call_return(visitor.mir_body, occurrence));
+    assert!(visitor.release_owners.releases(loan), "the receiver's release uses Releases");
+    let ends: Vec<_> = marks(visitor, occurrence).into_iter().filter(|(_, event, _)| {
+      visitor.end_loans[&event.get_id()].contains(&loan)
+    }).collect();
+    assert_eq!(ends.len(), 2, "one receiver and one lender at the return");
+    assert!(ends.iter().any(|(_, event, path)| {
       let (from, to) = endpoints(event);
       from.name() == "vr" && to.name() == "x2" && !path.is_empty()
-        && visitor.end_loans.get(&event.get_id()).is_some_and(|loans| loans == &[loan])
     }));
+    assert!(ends.iter().any(|(_, event, _)| matches!(event, ExternalEvent::RefDie { from, .. } if from.name() == "vr")));
   } });
 }
 

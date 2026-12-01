@@ -99,6 +99,7 @@ type HolderMarks = BTreeMap<HolderKey, (usize, ResourceAccessPoint, ReleaseRule)
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum HolderEvidence {
   Caller,
+  StoredOperand,
   Reaching,
   Ending,
   Wording,
@@ -181,6 +182,7 @@ impl<'a> ExprVisitor<'a, '_> {
     let mut deferred = Vec::new();
     for loan in facts.loans.iter().filter(|loan| self.release_owners.releases(loan.loan)) {
       let widened = self.release_owners.widened_outer(loan.loan);
+      let requires_leg = self.release_owners.requires_drawn_leg(loan.loan);
       let ends: Vec<_> = self.reference_effects.ends(loan.loan).collect();
       // The caller's loan has a holder stop in this body but no lender column.
       let lender = self.release_lender(facts, loan).filter(|to| !matches!(to, ResourceTy::Caller));
@@ -240,7 +242,7 @@ impl<'a> ExprVisitor<'a, '_> {
           let Some(to) = occurrence.successor else { continue };
           if !entry && mapped.is_none() && facts.legs.only_target(occurrence.at) != Some(to) {
             // A switch with another executable successor needs a drawn leg.
-            if widened && (end.release && lender.is_some() || !self.release_holders(facts, end).is_empty())
+            if requires_leg && (end.release && lender.is_some() || !self.release_holders(facts, end).is_empty())
               && facts.legs.executes_edge(occurrence.at, to)
             {
               deferred.push((loan.loan, OuterRejection::MissingReleaseLeg));
@@ -258,7 +260,7 @@ impl<'a> ExprVisitor<'a, '_> {
         {
           // The real edge inherits its incoming arm's choice. Without a
           // displayed leg, an end here would look unconditional.
-          if widened && (end.release && lender.is_some() || !self.release_holders(facts, end).is_empty()) {
+          if requires_leg && (end.release && lender.is_some() || !self.release_holders(facts, end).is_empty()) {
             deferred.push((loan.loan, OuterRejection::MissingReleaseLeg));
             releases.clear();
             break;
@@ -386,6 +388,8 @@ impl<'a> ExprVisitor<'a, '_> {
         }).collect()
     } else { BTreeSet::new() };
     edge.caller_slot.iter().map(|p| (p, HolderEvidence::Caller))
+      .chain(end.release.then(|| super::owner::stored_operand_holder(self.mir_body, facts, end.loan, edge))
+        .flatten().map(|place| (place, HolderEvidence::StoredOperand)))
       .chain(edge.holder_proofs.iter().filter(|proof| !proof.retains).map(|proof| (&proof.slot, HolderEvidence::Reaching)))
       .chain(edge.end_places.iter().map(|place| {
         let receives = end.release && installed.is_some_and(|dest| place.matches(self.tcx, dest));
@@ -398,8 +402,22 @@ impl<'a> ExprVisitor<'a, '_> {
       .filter_map(|(place, evidence)| {
         let slot = transient_place(place);
         if self.writes_back_holder(end, &slot) { return None; }
+        // Borrowck can keep the old loan live through an aggregate after
+        // its field is overwritten. The loan can end on the same edge
+        // as the replacement without ending that field's old value there.
+        if end.release && self.release_owners.has_stored_outer_holder(end.loan)
+          && !slot.projection.is_empty() && evidence != HolderEvidence::StoredOperand
+          && !edge.holder_proofs.iter().any(|proof| !proof.retains && proof.slot == *place)
+          && !edge.exact_end_places.contains(place) && !edge.wording_end_places.contains(place)
+        {
+          return None;
+        }
         let rap = self.release_holder(facts, &slot, place)?;
-        if rap.is_fn() || rap.is_temporary() || !rap.is_ref() && !rap.holds_borrow() { return None; }
+        if rap.is_fn() || rap.is_temporary() || !rap.is_ref() && !rap.holds_borrow() && !rap.is_closure()
+          || self.unused_shared_field_copy(rap, end.loan).is_some()
+        {
+          return None;
+        }
         let evidence = if rap.is_ref() && parent_slots.contains(&slot) { HolderEvidence::ReborrowParent } else { evidence };
         Some((slot, (evidence, rap.clone())))
       }).collect()
@@ -870,8 +888,10 @@ impl<'a> ExprVisitor<'a, '_> {
       self.fork_lender(loan)
     };
     if let Some(place) = place {
-      let noun = if matches!(self.release_owners.get(loan.loan),
-          super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference(OuterLender::Projected)))
+      let stored = self.release_owners.has_stored_outer_holder(loan.loan);
+      let noun = if (stored || holder.is_some_and(|(rap, _)| rap.is_closure())
+        || matches!(self.release_owners.get(loan.loan),
+          super::Owner::Releases(ReleaseClass::Repoint | ReleaseClass::OuterReference { lender: OuterLender::Projected, .. })))
         && to.extract_rap().is_some_and(|rap| !rap.drops_nothing())
       {
         "resource"
@@ -894,11 +914,22 @@ impl<'a> ExprVisitor<'a, '_> {
           format!("{}. Ending the borrow doesn't move the {noun}", conditional(rap))
         },
       );
+      let named = holder.filter(|(_, exact)| *exact).map(|(rap, _)| rap.name().as_str());
+      if stored && rule != ReleaseRule::Reborrow && !self.row_layout.fork_end_cases.contains_key(&id) {
+        let mut dot = super::cases::release_title(None, &place, kind);
+        if matches!(to, ResourceTy::Value(rap) if rap.owner_local() == loan.lender_local && !rap.is_member())
+          && self.body_facts.is_some_and(|facts| facts.usable_after_release.contains(&end.key()))
+        {
+          let adverb = if kind == "mutable" { "mutably" } else { "immutably" };
+          dot.push_str(&format!(" {place}'s {noun} is no longer {adverb} borrowed"));
+        }
+        self.row_layout.aggregate_titles.insert(id, dot);
+      }
       if let Some(&(_, mark)) = self.row_layout.reacquire_holders.get(&id) {
         self.row_layout.holder_handoff_titles.entry(mark).and_modify(|existing| {
           if rule != ReleaseRule::Reborrow {
             let clause = holder.filter(|(_, exact)| !exact).map_or_else(
-              || super::cases::release_title(None, &place, kind),
+              || super::cases::release_title(named.filter(|_| stored), &place, kind),
               |(rap, _)| conditional(rap));
             if !existing.contains(&clause) && (holder.is_some_and(|(_, exact)| !exact)
               || !existing.contains("no longer restricts access")) {
@@ -1089,6 +1120,8 @@ impl ExprVisitor<'_, '_> {
             .and_then(|info| self.release_lender(facts, info));
           match lender {
             Some(ResourceTy::Caller) => "the caller has no column in this body",
+            Some(to) if to.extract_rap().is_some_and(|rap|
+              !self.release_endpoint_in_scope(facts, boundary, rap)) => "the lender is outside its displayed scope",
             Some(_) => "a displayed lender lacks an occurrence-bound mark",
             None => "no displayed lender for the issued MIR place",
           }
