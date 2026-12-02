@@ -706,6 +706,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
         // The single-source renderer: the model's strokes, dots and
         // arrows; the walk's column headers.
         let bottom = single::render(&mut output, visualization_data, &resource_owners_layout, &registry);
+        if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
         render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         let mut output_string = String::new();
@@ -720,6 +721,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
             };
             output_string.push_str(&registry.render("struct_template", &output_data).unwrap());
         }
+        if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING panel done"); }
         return (output_string, width, bottom as i32);
     }
     // Place event dots before the branch bars and arrows, which need
@@ -6043,6 +6045,12 @@ fn arm_parent(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeMap<u64, Time
 /// side (left of a left arm, right of a right arm). The inner side lies
 /// on, or against, the other arm's dashed leg (#1309). `None` elsewhere.
 fn diamond_arm_outer_left(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeMap<u64, TimelineColumnData>, id: usize, x: i64) -> Option<bool> {
+    // (A given arrow's arm dot is off its column's own x: the arm's outer
+    // side is away from the column, clear of its other legs.)
+    if given_arrow(id) {
+        let parent_x = ro_layout.get(hash)?.x_val;
+        return (x != parent_x).then_some(x < parent_x);
+    }
     match arm_parent(hash, vd, ro_layout, id)? {
         (parent_x, true) if x != parent_x => Some(x < parent_x),
         _ => None,
@@ -6075,6 +6083,9 @@ pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 fn given_arrow(id: usize) -> bool {
     id >= GIVEN_ARROW_IDS && ARROW_EVENTS.with(|e| e.get()).is_some()
 }
+
+/// How many probe drawings the given arrows' searches may make per figure.
+const ARROW_PROBES: usize = 300;
 
 /// The given arrows' searches have used their probes (never for the
 /// default).
@@ -6109,14 +6120,19 @@ pub(super) fn render_given_arrows(
     let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
     ARROW_EVENTS.with(|e| e.set(Some(events)));
     ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
-    ARROW_PROBES_LEFT.with(|d| d.set(Some(3000)));
+    // (A probe draws every arrow of the figure: a figure with many arrows
+    // gets fewer probes, so its search costs about what a small one's does.)
+    let budget = (ARROW_PROBES * 100 / events.len().max(100)).max(ARROW_PROBES / 6);
+    ARROW_PROBES_LEFT.with(|d| d.set(Some(budget)));
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
     ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     let painted = dots.lanes.painted_bottom;
+    let t = std::time::Instant::now();
     dots.flush(output, registry);
+    if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING flush {:?} painted {painted}", t.elapsed()); }
     ARROW_EVENTS.with(|e| e.set(None));
     ARROW_LINE_MAP.with(|m| m.set(None));
     ARROW_PROBES_LEFT.with(|d| d.set(None));
@@ -9411,10 +9427,18 @@ fn render_arrows_string_external_events_version(
     let positions = dots.positions.clone();
     dots.lanes.resolve(&positions);
     if timing { eprintln!("RV3_ARROW_TIMING resolve {:?}", t0.elapsed()); }
+    if timing {
+        let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
+        eprintln!("RV3_ARROW_TIMING start: marks {} arcs {} through {} legs {} hops {} end2end {}",
+            marks_on_others(&drawn, &dots.lanes.ends).len(), head_arc_hits(&drawn).count(),
+            through_marks(&drawn, dots, MarkClearance::Shaft).len(), on_legs(&drawn, &dots.legs).len(),
+            drawn.iter().filter(|a| a.track_hops > 0).count(), end_to_end(&drawn, &dots.lanes.ends).len());
+        for (i, j) in marks_on_others(&drawn, &dots.lanes.ends).into_iter().take(4) { eprintln!("RV3_ARROW_TIMING mark {:?} on {:?}", drawn[i].key, drawn[j].key); }
+    }
     untangle(visualization_data, resource_owners_layout, dots, registry);
     if timing { eprintln!("RV3_ARROW_TIMING untangle {:?}", t0.elapsed()); }
     render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry);
-    if timing { eprintln!("RV3_ARROW_TIMING render {:?}", t0.elapsed()); }
+    if timing { eprintln!("RV3_ARROW_TIMING render {:?} probes left {:?}", t0.elapsed(), ARROW_PROBES_LEFT.with(|d| d.get())); }
 }
 
 fn render_all_arrows(
@@ -9501,6 +9525,10 @@ fn untangle(
     // (The first on a tie: no hops weighed.)
     let best = results.into_iter().min_by_key(|(c, _)| *c).map(|(_, s)| s).unwrap_or_else(|| start.clone());
     dots.lanes.set(best);
+    let probes = |stage: &str| if std::env::var_os("RV3_ARROW_TIMING").is_some() {
+        if let Some(n) = ARROW_PROBES_LEFT.with(|d| d.get()) { eprintln!("RV3_ARROW_TIMING after {stage}: {} probes left", n); }
+    };
+    probes("search");
     let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
     let drawn = if needs_route_repair(&drawn, dots) {
         repair_dot_routes(visualization_data, resource_owners_layout, dots, registry, &start, drawn);
@@ -9508,13 +9536,17 @@ fn untangle(
     } else {
         drawn
     };
+    probes("dot routes");
     let drawn = if drawn.iter().any(|a| crosses_branches_off_row(a, dots)) {
         repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Crossings)
     } else {
         drawn
     };
+    probes("crossings");
     let drawn = repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Heads);
+    probes("heads");
     repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Gutter);
+    probes("gutter");
 }
 
 fn repair_dot_routes(

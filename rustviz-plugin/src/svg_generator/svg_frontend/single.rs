@@ -316,6 +316,8 @@ fn model_arrow_events(
     }
     let mut fns = BTreeMap::new();
     functions(&vd.external_events, &mut fns);
+    let next_hash = vd.timelines.keys().copied().chain(fns.values().map(|f| *f.hash())).max().unwrap_or(0) + 1;
+    let mut made: BTreeMap<String, u64> = BTreeMap::new();
     let mut out = Vec::new();
     let mut ends: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut next_id = GIVEN_ARROW_IDS;
@@ -324,17 +326,58 @@ fn model_arrow_events(
             .and_then(|(hash, _)| vd.timelines.get(hash)).map(|t| ResourceTy::Value(t.resource_access_point.clone()));
         let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
         let callee = |name: &str| name.trim_end_matches("()").to_owned();
-        let function = |name: &str| fns.get(&callee(name)).map(|f| ResourceTy::Value(f.clone()));
+        // A call the walk names reuses its `Function` place; one it doesn't
+        // (a call it folds into another event: `s.as_bytes()` stored in
+        // `bytes`, an iterator adapter, an implicit `index`) gets one of
+        // its own, as the walk would make it.
+        // (Only a call: `f()`, or a path the walk names. A temporary, an
+        // operand or a projection of a call's result (`<temp>`,
+        // `(f()_as_Some).0`) isn't one.)
+        let mut function = |name: &str| {
+            // (A call's result comes from its plain name, `String::from`;
+            // an argument goes to `drop()`.)
+            let call = !name.starts_with('<') && !name.starts_with('(') && !name.contains(' ')
+                && (name.ends_with("()") || !name.contains('.'));
+            let name = callee(name);
+            if !call && !fns.contains_key(&name) { return None; }
+            Some(ResourceTy::Value(fns.get(&name).cloned().unwrap_or_else(|| {
+                // (A small hash after every place's: the colour CSS has a
+                // rule per hash up to the largest.)
+                let next = next_hash + made.len() as u64;
+                let hash = *made.entry(name.clone()).or_insert(next);
+                ResourceAccessPoint::Function(crate::svg_generator::data::Function {
+                    mir_result: false, mir_constructor: false, operator: false, call_receiver: None, receiver_has_empty_args: false,
+                    inline_closure: false, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
+                    name, hash, drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None,
+                })
+            })))
+        };
+        // A parameter's value comes from the caller: the default's L into
+        // its first dot.
+        for (name, place) in &body.model.places {
+            let Some(b) = place.boundaries.iter().find(|b| b.structure == "fn_entry" && b.effects.contains(&Fx::Init)) else { continue };
+            let Some(param) = shown(name).and_then(|n| columns.get(&(body.fn_line, n)))
+                .and_then(|(hash, _)| vd.timelines.get(hash)).map(|t| t.resource_access_point.clone()) else { continue };
+            let Some((r, y)) = y_of(b.row) else { continue };
+            let id = next_id;
+            next_id += 1;
+            if let Some(x) = shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y))).and_then(|v| v.first()) {
+                ends.insert((id, *param.hash()), *x);
+            }
+            out.push((r, ExternalEvent::InitRefParam { param, id, own_param: None, in_pattern: None, rest: None }));
+        }
+        if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
+            for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
+        }
         for arrow in &body.model.arrows {
             let (from, to) = match arrow {
                 Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.clone(), to.clone()),
                 Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned()),
                 Arrow::Borrow { lender, holder, .. } => (lender.clone(), holder.clone()),
                 Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), row, .. } => {
-                    // A release starts on its holder only while the holder is live.
-                    let live = shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
-                        .any(|ivs| ivs.iter().filter(|iv| iv.from < *row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))));
-                    if !live { continue; }
+                    // A release starts on its holder only while the holder is
+                    // live (D12: a dead holder's end is stated on the lender's dot).
+                    if !holder_live_at(body, holder, *row) { continue; }
                     (holder.clone(), l.clone())
                 }
                 _ => continue,
@@ -350,9 +393,11 @@ fn model_arrow_events(
             let from_ty = column(&from).or_else(|| function(&from));
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to)) };
             let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
-            if matches!((&from, &to), (ResourceTy::Value(ResourceAccessPoint::Function(_)), ResourceTy::Value(ResourceAccessPoint::Function(_)))) { continue; }
-            // (A column's arrow to itself: a capture or reborrow its dot states.)
-            if from.extract_rap().zip(to.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
+            // (One call's result into another call, `shout(String::from("u"))`,
+            // is drawn too, as the default draws it.)
+            // (A column's arrow to itself: a capture or reborrow its dot
+            // states; a borrow's end on itself is the default's stub.)
+            if !matches!(arrow, Arrow::Release { .. }) && from.extract_rap().zip(to.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
             let to_fn = matches!(to, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             let id = next_id;
             next_id += 1;
@@ -365,7 +410,18 @@ fn model_arrow_events(
             };
             if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
             if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
+            // A value of a `Copy` type is copied, not moved, as the default
+            // words it: a call's `u32` result into `v`, a shared reference
+            // passed on. (MIR moves a call's result into its destination;
+            // the source keeps its value either way.)
+            let copy_type = |ty: &ResourceTy| ty.extract_rap().is_some_and(|rap| !rap.is_fn()
+                && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
+            let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
+                && (copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
             let ev = match arrow {
+                Arrow::Move { .. } | Arrow::Return { .. } if copied => ExternalEvent::Copy {
+                    from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, pointee: None,
+                    id, break_alt: None, of_const: None },
                 Arrow::Move { .. } | Arrow::Return { .. } => ExternalEvent::Move {
                     carried_with: None, from, to, is_partial: false, into_closure: false, loop_head: Default::default(),
                     via_try: None, id, break_alt: None, break_out: false, closure_value: false },
@@ -393,6 +449,24 @@ fn model_arrow_events(
         }
     }
     (out, ends)
+}
+
+/// A holder is live at `row` while its place has a value on some leg
+/// just before it (the rule for a release arrow's start, After round B).
+fn holder_live_at(body: &SingleBody, holder: &str, row: usize) -> bool {
+    shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
+        .any(|ivs| ivs.iter().filter(|iv| iv.from < row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))))
+}
+
+/// The last row before `row` where a holder is used: its last boundary
+/// with an effect (a loan given or taken, a move, a copy), else the end
+/// of its last observation with a value (D12).
+fn holder_last_use(body: &SingleBody, holder: &str, row: usize) -> Option<usize> {
+    let place = body.model.places.get(&shown(holder)?)?;
+    place.boundaries.iter()
+        .filter(|b| b.row < row && b.effects.iter().any(|e| !matches!(e, Fx::BorrowEnd | Fx::HoldEnd | Fx::ScopeEnd | Fx::StorageDead | Fx::Drop)))
+        .map(|b| b.row).max()
+        .or_else(|| place.legs.values().flatten().filter(|iv| iv.to < row && has_value(&iv.state)).map(|iv| iv.to).max())
 }
 
 /// The state that holds on both of two paths: a value on one path only
@@ -726,8 +800,29 @@ impl Ctx<'_> {
                         let kinds = self.released_kinds(b.row, name, true);
                         let mutable = if kinds.len() == 1 { kinds.contains(&true) } else { before.is_some_and(|p| p.mutable) };
                         events.push(if mutable { "mutable_reacquire" } else { "static_reacquire" });
+                        // D12: a loan whose holder is already dead ends here
+                        // with no arrow from the holder; the dot says so,
+                        // and when the holder was last used.
+                        let dead_holder = self.arrows_at(b.row).find_map(|a| match a {
+                            Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. }
+                                if l == name && !holder_live_at(self.body, h, b.row) => Some(h.clone()),
+                            _ => None,
+                        });
                         lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                             else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
+                        // A holder with no column of its own (a call's
+                        // argument): the row it was lent at.
+                        let lent_at = |h: &str| self.body.model.arrows.iter().filter_map(|a| match a {
+                            Arrow::Borrow { lender, holder, row, .. } if lender == name && holder == h && *row <= b.row => Some(*row),
+                            _ => None,
+                        }).max();
+                        if let Some(h) = dead_holder.as_deref() {
+                            if let Some(last) = holder_last_use(self.body, h, b.row) {
+                                lines.push(format!("{n} is no longer borrowed: the borrow ended here (its holder {} was last used at L{last})", styled_name_html(h)));
+                            } else if let Some(lent) = lent_at(h) {
+                                lines.push(format!("{n} is no longer borrowed: the borrow ended here (it was lent to {} at L{lent})", styled_name_html(h)));
+                            }
+                        }
                     }
                 }
                 Fx::Repoint => { events.push("acquire"); lines.push(format!("{n} is given another reference")); }
@@ -893,9 +988,25 @@ fn render_with(
             // A conditional on one row (`if c { break 'blk s; }`) has no
             // rows to draw its arms on: the place isn't divided there.
             .filter(|(key, (fork, join))| (fork != join || arms_after(key, *fork)) && place.arm_forks.contains(join) && acts_in(key)).map(|(key, _)| key).collect();
+        // One lane per drawn leg (summed arm offsets collide: arm 1 of one
+        // branch and arm 0 of it with arm 0 of a nested one both land 44
+        // px out). The legs in label order: a nested arm right after the
+        // arm it's in.
+        let lanes: Vec<Vec<(String, usize)>> = {
+            let mut legs: Vec<Vec<(String, usize)>> = place.legs.keys()
+                .map(|leg| leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect::<Vec<_>>())
+                .filter(|arms| !arms.is_empty()).collect();
+            legs.sort();
+            legs.dedup();
+            legs
+        };
         let x_of = |leg: &str| -> f64 {
-            leg_arms(leg).iter().filter(|(branch, _)| forked.contains(branch))
-                .map(|(_, index)| (*index as f64 + 1.0) * ARM_DX).sum::<f64>() + x0
+            let arms: Vec<(String, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect();
+            if arms.is_empty() { return x0; }
+            match lanes.iter().position(|l| *l == arms) {
+                Some(i) => x0 + (i as f64 + 1.0) * ARM_DX,
+                None => arms.iter().map(|(_, index)| (*index as f64 + 1.0) * ARM_DX).sum::<f64>() + x0,
+            }
         };
         let drawn_leg = |leg: &str| -> String {
             leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch))
@@ -935,7 +1046,10 @@ fn render_with(
             // A drop is a reassignment's only where a new value arrives on
             // the same row; otherwise drop elaboration put it at the end
             // of the place's scope.
-            let reassigned = place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init))
+            // (A value that arrives and leaves on one row, a one-line match
+            // arm's binding, is a life of its own, not a reassignment: the
+            // place held nothing before the row.)
+            let reassigned = before.is_some_and(has_value) && place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init))
                 // or the place still holds a value past the row on this path
                 // or a leg it lies on (`v = (v.1, v.0)`): not its scope's end
                 || place.legs.iter().filter(|(l, _)| { let (c, own) = (canon(l), canon(&b.leg));
@@ -1107,7 +1221,11 @@ fn render_with(
                 if live.windows(2).any(|w| w[0].state != w[1].state) {
                     return live.iter().map(|iv| iv.state.clone()).reduce(merge_paths);
                 }
-                cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, !arm_only.contains(iv), iv.to))
+                // (An arm's interval that goes on past the row counts as the
+                // leg's own here: `arm_only` compares by value, and the leg's
+                // own interval can equal an arm's, `drained` lent to `drain`
+                // over a `for` loop.)
+                cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, iv.to > row || !arm_only.contains(iv), iv.to))
                     .map(|iv| iv.state.clone())
             };
             let had_value_before = |row: usize| place.legs.values().flatten().any(|iv| iv.from < row && has_value(&iv.state));
@@ -1178,6 +1296,10 @@ fn render_with(
                     let entering = entry_fill.as_ref().filter(|(fork, first, _)| *fork <= p && q <= *first).map(|(_, _, cell)| cell.clone());
                     let state = entering.clone().or_else(|| state_at(p))
                         .or_else(|| gives_value.then(|| intervals.iter().find(|iv| iv.from > p).map(|iv| iv.state.clone())).flatten());
+                    if std::env::var("RV3_STATE_DEBUG").is_ok_and(|n| n == *rap.name()) {
+                        eprintln!("RV3_STATE_DEBUG leg {leg:?} piece {p}-{q} entering {} state {:?} intervals {:?}", entering.is_some(), state,
+                            intervals.iter().filter(|iv| iv.from <= q && iv.to >= p).map(|iv| (iv.from, iv.to, iv.state.init, iv.state.shared, iv.state.mutable)).collect::<Vec<_>>());
+                    }
                     let Some(state) = state.filter(has_value) else { continue };
                     // Never through a row the model doesn't observe the place
                     // on this leg: some observation must cover the whole
