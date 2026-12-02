@@ -810,8 +810,18 @@ impl Ctx<'_> {
                         });
                         lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                             else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
-                        if let Some((h, last)) = dead_holder.as_deref().and_then(|h| holder_last_use(self.body, h, b.row).map(|l| (h, l))) {
-                            lines.push(format!("{n} is no longer borrowed: the borrow ended here (its holder {} was last used at L{last})", styled_name_html(h)));
+                        // A holder with no column of its own (a call's
+                        // argument): the row it was lent at.
+                        let lent_at = |h: &str| self.body.model.arrows.iter().filter_map(|a| match a {
+                            Arrow::Borrow { lender, holder, row, .. } if lender == name && holder == h && *row <= b.row => Some(*row),
+                            _ => None,
+                        }).max();
+                        if let Some(h) = dead_holder.as_deref() {
+                            if let Some(last) = holder_last_use(self.body, h, b.row) {
+                                lines.push(format!("{n} is no longer borrowed: the borrow ended here (its holder {} was last used at L{last})", styled_name_html(h)));
+                            } else if let Some(lent) = lent_at(h) {
+                                lines.push(format!("{n} is no longer borrowed: the borrow ended here (it was lent to {} at L{lent})", styled_name_html(h)));
+                            }
                         }
                     }
                 }
