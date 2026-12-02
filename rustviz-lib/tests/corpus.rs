@@ -34670,6 +34670,149 @@ fn corpus_invariants_hold() {
     );
 }
 
+/// SVG elements whose `data-tooltip-text` attribute is present but empty or
+/// whitespace-only, named by `data-rv-id` (or the plain `id`, or the tag).
+fn empty_tooltip_elements(timeline_svg: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(timeline_svg).expect("timeline svg parses");
+    doc.descendants()
+        .filter(|n| n.attribute("data-tooltip-text").is_some_and(|t| t.trim().is_empty()))
+        .map(|n| {
+            n.attribute("data-rv-id")
+                .or_else(|| n.attribute("id"))
+                .unwrap_or_else(|| n.tag_name().name())
+                .to_string()
+        })
+        .collect()
+}
+
+/// `(fixture, element)` pairs allowed to have an empty tooltip in the
+/// default renderer, each with a one-line reason.
+const EMPTY_TOOLTIP_ALLOWLIST: &[(&str, &str)] = &[
+    // (none on this base)
+];
+
+fn empty_tooltip_baseline_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/empty_tooltips_single.tsv")
+}
+
+/// Per-fixture empty-tooltip counts under `RV3_SINGLE=1`, as a TSV of
+/// `fixture<TAB>count` (fixtures with no empty tooltip are omitted).
+fn read_empty_tooltip_baseline() -> BTreeMap<String, usize> {
+    let path = empty_tooltip_baseline_path();
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+    let mut out = BTreeMap::new();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (name, count) = line
+            .split_once('\t')
+            .unwrap_or_else(|| panic!("{}:{}: expected `fixture<TAB>count`", path.display(), i + 1));
+        let count: usize = count
+            .parse()
+            .unwrap_or_else(|e| panic!("{}:{}: bad count {:?}: {}", path.display(), i + 1, count, e));
+        assert!(
+            out.insert(name.to_string(), count).is_none(),
+            "{}:{}: duplicate fixture {:?}",
+            path.display(),
+            i + 1,
+            name
+        );
+    }
+    out
+}
+
+/// Every fixture's timeline, checked for blank hover boxes: an element
+/// with `data-tooltip-text=""` looks hoverable but says nothing, and a
+/// regression here is silent in the SVG (a change once left 14 dots
+/// empty). In the default renderer any such element fails, except the
+/// listed `(fixture, element)` pairs. `RV3_SINGLE=1` is still bringing up
+/// the single-source renderer, so there the per-fixture counts are held
+/// to `empty_tooltips_single.tsv`: a count may go down, not up. The
+/// failure prints the fixture and its element ids. Regenerate the
+/// baseline with `RV3_SINGLE=1 RV_WRITE_EMPTY_TOOLTIP_BASELINE=1` when a
+/// change intentionally alters the drawing.
+#[test]
+fn corpus_has_no_empty_tooltips() {
+    let skipped: Vec<&str> = SKIP_WELL_FORMED.iter().map(|(n, _)| *n).collect();
+    let names: Vec<String> =
+        all_fixtures().into_iter().filter(|n| !skipped.contains(&n.as_str())).collect();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        let ids = empty_tooltip_elements(&rv.timeline_panel_string());
+        counts.insert(name.clone(), ids.len());
+        if !ids.is_empty() {
+            found.insert(name.clone(), ids);
+        }
+    }
+
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        if env::var_os("RV_WRITE_EMPTY_TOOLTIP_BASELINE").is_some_and(|v| v == "1") {
+            let mut text = String::new();
+            for (name, ids) in &found {
+                text.push_str(&format!("{}\t{}\n", name, ids.len()));
+            }
+            let path = empty_tooltip_baseline_path();
+            fs::write(&path, text).unwrap_or_else(|e| panic!("write {}: {}", path.display(), e));
+            eprintln!(
+                "wrote {}: {} fixtures, {} empty tooltips",
+                path.display(),
+                found.len(),
+                counts.values().sum::<usize>()
+            );
+            return;
+        }
+        let baseline = read_empty_tooltip_baseline();
+        let mut regressions = Vec::new();
+        for (name, ids) in &found {
+            let before = baseline.get(name).copied().unwrap_or(0);
+            if ids.len() > before {
+                regressions.push(format!(
+                    "{}: {} -> {} empty tooltips: {}",
+                    name,
+                    before,
+                    ids.len(),
+                    ids.join(", ")
+                ));
+            }
+        }
+        assert!(
+            regressions.is_empty(),
+            "RV3_SINGLE=1 empty-tooltip counts rose above the baseline \
+             (regenerate {} only if the new drawing is correct):\n  {}",
+            empty_tooltip_baseline_path().display(),
+            regressions.join("\n  ")
+        );
+        eprintln!(
+            "RV3_SINGLE=1: {} empty tooltips in {} fixtures (baseline {} in {})",
+            counts.values().sum::<usize>(),
+            found.len(),
+            baseline.values().sum::<usize>(),
+            baseline.len()
+        );
+        return;
+    }
+
+    let mut unexpected = Vec::new();
+    for (name, ids) in &found {
+        for id in ids {
+            if !EMPTY_TOOLTIP_ALLOWLIST.iter().any(|(n, i)| n == name && i == id) {
+                unexpected.push(format!("{}: {}", name, id));
+            }
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "default renderer has empty data-tooltip-text values (add a one-line \
+         EMPTY_TOOLTIP_ALLOWLIST entry only if the blank tooltip is expected):\n  {}",
+        unexpected.join("\n  ")
+    );
+}
+
 #[test]
 fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
