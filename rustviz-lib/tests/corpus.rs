@@ -34670,6 +34670,149 @@ fn corpus_invariants_hold() {
     );
 }
 
+/// SVG elements whose `data-tooltip-text` attribute is present but empty or
+/// whitespace-only, named by `data-rv-id` (or the plain `id`, or the tag).
+fn empty_tooltip_elements(timeline_svg: &str) -> Vec<String> {
+    let doc = roxmltree::Document::parse(timeline_svg).expect("timeline svg parses");
+    doc.descendants()
+        .filter(|n| n.attribute("data-tooltip-text").is_some_and(|t| t.trim().is_empty()))
+        .map(|n| {
+            n.attribute("data-rv-id")
+                .or_else(|| n.attribute("id"))
+                .unwrap_or_else(|| n.tag_name().name())
+                .to_string()
+        })
+        .collect()
+}
+
+/// `(fixture, element)` pairs allowed to have an empty tooltip in the
+/// default renderer, each with a one-line reason.
+const EMPTY_TOOLTIP_ALLOWLIST: &[(&str, &str)] = &[
+    // (none on this base)
+];
+
+fn empty_tooltip_baseline_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/empty_tooltips_single.tsv")
+}
+
+/// Per-fixture empty-tooltip counts under `RV3_SINGLE=1`, as a TSV of
+/// `fixture<TAB>count` (fixtures with no empty tooltip are omitted).
+fn read_empty_tooltip_baseline() -> BTreeMap<String, usize> {
+    let path = empty_tooltip_baseline_path();
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+    let mut out = BTreeMap::new();
+    for (i, line) in text.lines().enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (name, count) = line
+            .split_once('\t')
+            .unwrap_or_else(|| panic!("{}:{}: expected `fixture<TAB>count`", path.display(), i + 1));
+        let count: usize = count
+            .parse()
+            .unwrap_or_else(|e| panic!("{}:{}: bad count {:?}: {}", path.display(), i + 1, count, e));
+        assert!(
+            out.insert(name.to_string(), count).is_none(),
+            "{}:{}: duplicate fixture {:?}",
+            path.display(),
+            i + 1,
+            name
+        );
+    }
+    out
+}
+
+/// Every fixture's timeline, checked for blank hover boxes: an element
+/// with `data-tooltip-text=""` looks hoverable but says nothing, and a
+/// regression here is silent in the SVG (a change once left 14 dots
+/// empty). In the default renderer any such element fails, except the
+/// listed `(fixture, element)` pairs. `RV3_SINGLE=1` is still bringing up
+/// the single-source renderer, so there the per-fixture counts are held
+/// to `empty_tooltips_single.tsv`: a count may go down, not up. The
+/// failure prints the fixture and its element ids. Regenerate the
+/// baseline with `RV3_SINGLE=1 RV_WRITE_EMPTY_TOOLTIP_BASELINE=1` when a
+/// change intentionally alters the drawing.
+#[test]
+fn corpus_has_no_empty_tooltips() {
+    let skipped: Vec<&str> = SKIP_WELL_FORMED.iter().map(|(n, _)| *n).collect();
+    let names: Vec<String> =
+        all_fixtures().into_iter().filter(|n| !skipped.contains(&n.as_str())).collect();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for name in &names {
+        let Ok(rv) = render_cell(name) else { continue };
+        let ids = empty_tooltip_elements(&rv.timeline_panel_string());
+        counts.insert(name.clone(), ids.len());
+        if !ids.is_empty() {
+            found.insert(name.clone(), ids);
+        }
+    }
+
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        if env::var_os("RV_WRITE_EMPTY_TOOLTIP_BASELINE").is_some_and(|v| v == "1") {
+            let mut text = String::new();
+            for (name, ids) in &found {
+                text.push_str(&format!("{}\t{}\n", name, ids.len()));
+            }
+            let path = empty_tooltip_baseline_path();
+            fs::write(&path, text).unwrap_or_else(|e| panic!("write {}: {}", path.display(), e));
+            eprintln!(
+                "wrote {}: {} fixtures, {} empty tooltips",
+                path.display(),
+                found.len(),
+                counts.values().sum::<usize>()
+            );
+            return;
+        }
+        let baseline = read_empty_tooltip_baseline();
+        let mut regressions = Vec::new();
+        for (name, ids) in &found {
+            let before = baseline.get(name).copied().unwrap_or(0);
+            if ids.len() > before {
+                regressions.push(format!(
+                    "{}: {} -> {} empty tooltips: {}",
+                    name,
+                    before,
+                    ids.len(),
+                    ids.join(", ")
+                ));
+            }
+        }
+        assert!(
+            regressions.is_empty(),
+            "RV3_SINGLE=1 empty-tooltip counts rose above the baseline \
+             (regenerate {} only if the new drawing is correct):\n  {}",
+            empty_tooltip_baseline_path().display(),
+            regressions.join("\n  ")
+        );
+        eprintln!(
+            "RV3_SINGLE=1: {} empty tooltips in {} fixtures (baseline {} in {})",
+            counts.values().sum::<usize>(),
+            found.len(),
+            baseline.values().sum::<usize>(),
+            baseline.len()
+        );
+        return;
+    }
+
+    let mut unexpected = Vec::new();
+    for (name, ids) in &found {
+        for id in ids {
+            if !EMPTY_TOOLTIP_ALLOWLIST.iter().any(|(n, i)| n == name && i == id) {
+                unexpected.push(format!("{}: {}", name, id));
+            }
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "default renderer has empty data-tooltip-text values (add a one-line \
+         EMPTY_TOOLTIP_ALLOWLIST entry only if the blank tooltip is expected):\n  {}",
+        unexpected.join("\n  ")
+    );
+}
+
 #[test]
 fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
@@ -54254,4 +54397,208 @@ fn single_exit_path_drop_draws_its_triangle_1966() {
             assert_eq!(dot.attribute("data-rv-drop"), Some("true"), "{fixture} {id}: no drop triangle");
         }
     }
+}
+
+#[test]
+fn missing_transfers_m2_t1_to_t4() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let tip = |svg: &str, id: &str| -> Option<String> {
+        rv_elements(svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t)
+    };
+    // T1: call results flow through reassignment (`s = String::from("c")`),
+    // aggregate payloads (`Some(String::from("Ann"))`), call-into-call
+    // (`Box::new(String::from("a"))`), and pattern payloads (`if let Some(s) = make().pop()`).
+    let svg = run_with_local_backend("loop_struct_line_1031").timeline_panel_string();
+    assert_eq!(tip(&svg, "String::from>s@L27:arrow:move").as_deref(), Some("Move from String::from to s"));
+    let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
+    assert_eq!(tip(&svg, "String::from>name@L8:arrow:move").as_deref(), Some("Move from String::from to name"));
+    assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("Move from String::from to opt"));
+    // T2: projected payload moves (`(name as Some).0 -> n`, `(opt as Some).0 -> s`)
+    // draw from their base column with partial-move wording on the dot.
+    // (intT1b: the titles name no MIR downcast or `[_]` place; a part with
+    // no source form is "partial", as the text port words it.)
+    assert_eq!(tip(&svg, "name>n@L9:arrow:move").as_deref(), Some("Partial move from name to n"));
+    assert_eq!(tip(&svg, "opt>s@L15:arrow:move").as_deref(), Some("Partial move from opt to s"));
+    let dot = tip(&svg, "opt@L15:dot:move").expect("opt payload move dot");
+    assert!(dot.contains("Move from the value inside opt to s"), "{dot}");
+    assert!(!dot.contains("opt's resource is moved to s"), "{dot}");
+    // T1 call-into-call + T1 pattern payload from a call.
+    let svg = run_with_local_backend("box_deref_move_if_no_else_905").timeline_panel_string();
+    assert!(tip(&svg, "String::from>Box::new@L10:arrow:move").is_some_and(|t| t.contains("String::from") && t.contains("Box::new")));
+    let svg = run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string();
+    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move from pop to s"));
+    // T1 soundness: a borrowed temporary (`let r = &String::from("e")`) does NOT move to `r`.
+    let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
+    assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
+    // T2 slice elements + no false acquire-on-move dot (`arr@L9`).
+    let svg = run_with_local_backend("slice_patterns_all_elems_1302").timeline_panel_string();
+    assert_eq!(tip(&svg, "br>b@L36:arrow:move").as_deref(), Some("Partial move from br to b"));
+    let dot = tip(&svg, "arr@L9:dot:move").expect("arr element move dot");
+    assert!(!dot.contains("acquires ownership"), "{dot}");
+    // T2 untracked projected borrow (`o` is `&t`, `(x, _) => ...`).
+    let svg = run_with_local_backend("match_shared_ref_binding_last_use").timeline_panel_string();
+    assert_eq!(tip(&svg, "o>x@L5:arrow:static_borrow").as_deref(), Some("Immutable borrow from o.0 to x"));
+    // T3: returns to the caller, including `<return>`, call-chain reborrows,
+    // and `*b` unboxing (never claiming `b` moved, never claiming ended loans stay borrowed).
+    let svg = run_with_local_backend("branch_value_local_994").timeline_panel_string();
+    assert!(tip(&svg, "v>caller@L14:arrow:move").is_some_and(|t| t.contains("moved to the caller")));
+    let svg = run_with_local_backend("box_contents_returned_1191").timeline_panel_string();
+    let unbox = tip(&svg, "b>caller@L6:arrow:move").expect("unbox *b return arrow");
+    assert_eq!(unbox, "Move from *b to the caller");
+    assert!(!unbox.contains("b's resource is moved"), "{unbox}");
+    let svg = run_with_local_backend("return_call_reborrow").timeline_panel_string();
+    assert!(tip(&svg, "v>caller@L10:arrow:copy").is_some_and(|t| t.contains("mutable reference") && t.contains("returned to the caller")));
+    assert!(tip(&svg, "rows>caller@L30:arrow:copy").is_none(), "inner lifetime return must not claim rows stays borrowed");
+    assert!(tip(&svg, "names>caller@L36:arrow:copy").is_none(), "copied_out return must not claim names stays borrowed");
+    // T4: loans carried by a call result (`as_str`, `downgrade`, `Index::index`),
+    // with exact MIR-proven `via` attribution (`b.iter()` != `a.iter_mut()`).
+    let svg = run_with_local_backend("book/c8_16_as_str").timeline_panel_string();
+    assert_eq!(tip(&svg, "s>t@L3:arrow:static_borrow").as_deref(), Some("Immutable borrow from s to t (via as_str)"));
+    let svg = run_with_local_backend("downgrade_through_call_1510").timeline_panel_string();
+    assert_eq!(tip(&svg, "s>r@L38:arrow:mutable_borrow").as_deref(), Some("Mutable borrow from s to r (via downgrade)"));
+    let svg = run_with_local_backend("element_box_field_borrow_1176").timeline_panel_string();
+    assert!(tip(&svg, "people>first@L8:arrow:static_borrow").is_some());
+    let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    let by = tip(&svg, "b>y@L20:arrow:static_borrow").expect("b.iter() borrow");
+    assert!(by.contains("(via iter)"), "{by}");
+    assert!(!by.contains("iter_mut"), "{by}");
+}
+
+// The compiler witnesses are the closure aggregate's individual operands,
+// three()/swapped()'s field operands, and Box<String>'s Deref coercion.
+// rv3_arrow_operand_provenance also checks the latter two with ptr::eq.
+#[test]
+fn arrow_capture_kind_is_per_operand_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, row) in [("rv3_call_relationships", 21), ("rv3_closure_review", 43), ("rv3_closure_review", 72), ("rv3_arrow_operand_provenance", 15)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let id = format!("held>f@L{row}:arrow:move");
+        assert!(rv_elements(&svg, &id).iter().any(|(i, t, ..)| i == &id && t == "Closure capture (move) from held to f"), "{fixture}: missing {id}");
+        assert!(!svg.contains(&format!("held>f@L{row}:arrow:copy")), "{fixture}: String is not Copy");
+    }
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    for id in ["flag>f@L15:arrow:copy", "other>g@L19:arrow:move", "count>g@L19:arrow:copy"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "missing {id}");
+    }
+}
+
+#[test]
+fn arrow_field_origin_is_not_shared_region_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("field_two_lenders_siblings_1354").timeline_panel_string();
+    for (lender, field) in [("s1", "a"), ("s2", "b"), ("s3", "c")] {
+        for other in ["a", "b", "c"] {
+            let id = format!("{lender}>d.{other}@L33:arrow:static_borrow");
+            let drawn = rv_elements(&svg, &id).iter().any(|(i, ..)| i == &id);
+            assert_eq!(drawn, field == other, "{id}: lifetime restrictions do not establish field origin");
+        }
+    }
+    // A tuple argument's first slot holds one selected branch. Its region
+    // contains both alternatives, but that is not proof of two stores.
+    let svg = run_with_local_backend("rv3_issues/1662_cond_tuple_element_lenders").timeline_panel_string();
+    for id in ["b>w@L8:arrow:static_borrow", "r>w@L8:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).is_empty(), "conditional argument presented as definite: {id}");
+    }
+    let id = "c>w@L8:arrow:static_borrow";
+    assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "unconditional second field must remain");
+    let svg = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
+    for id in ["a>out@L38:arrow:static_borrow", "b>out@L38:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).is_empty(), "conditional projected argument presented as definite: {id}");
+    }
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    for id in ["b>pair.left@L26:arrow:static_borrow", "a>pair.right@L26:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "missing {id}");
+    }
+    for id in ["a>pair.left@L26:arrow:static_borrow", "b>pair.right@L26:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).is_empty(), "false {id}");
+    }
+}
+
+#[test]
+fn arrow_coercion_keeps_typed_pointee_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, expected) in [
+        ("box_deref_call_lender_1505", "b>h@L27:arrow:static_borrow", "Immutable borrow from *b to h (via id)"),
+        ("box_deref_call_lender_1505", "b>f@L28:arrow:static_borrow", "Immutable borrow from *b to f (via first)"),
+        ("rv3_arrow_operand_provenance", "boxed>view@L33:arrow:static_borrow", "Immutable borrow from *boxed to view (via identity)"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tip = rv_elements(&svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t);
+        assert_eq!(tip.as_deref(), Some(expected), "{fixture}: must name the String pointee, not the Box shell");
+    }
+}
+
+#[test]
+fn arrow_explicit_protocol_calls_ignore_whitespace_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // Typed root endpoints retain existing projected-field transfers when
+    // the layout has no separate column for the projected fact column.
+    let svg = run_with_local_backend("deref_destructure_886").timeline_panel_string();
+    for id in ["rp>x@L21:arrow:copy", "rp>y@L21:arrow:copy", "rw>m@L24:arrow:copy", "rw>n@L24:arrow:copy"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "typed root endpoint lost: {id}");
+    }
+    for (fixture, row) in [("inherent_method_receivers", 19), ("return_reborrow_tail_784", 32), ("return_reborrow_tail_784", 39)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let id = format!("self>caller@L{row}:arrow:copy");
+        assert!(rv_elements(&svg, &id).iter().any(|(i, t, ..)| i == &id && t.contains("the data it points to is not copied")),
+            "typed return endpoint lost: {fixture} {id}");
+    }
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    for id in ["Deref::deref>compact@L39:arrow:copy", "Deref::deref>spaced@L40:arrow:copy", "deref>method@L41:arrow:copy"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "written call lost: {id}");
+    }
+}
+
+// intT1b: the transfer round (fix2) folded into the text port + geometry
+// (intT1). Each case is a false sentence one of the bases or the plain
+// merge drew; the witnesses are the MIR noted per case.
+#[test]
+fn transfer_round_merge_interactions_intt1b() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tip = |svg: &str, id: &str| -> Option<String> {
+        rv_elements(svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t)
+    };
+    // The function-exit drop of s and t (MIR bb5/bb6, the `t.len()` row's
+    // successor) is on L16: the `if` arm resumes there while the
+    // `unreachable!()` arm panics. Nothing is dropped on the `else` row.
+    let svg = run_with_local_backend("exit_unreachable_else").timeline_panel_string();
+    for id in ["s@L12:dot:owner_drop_at_reassign", "t@L12:dot:owner_drop_at_reassign"] {
+        assert!(tip(&svg, id).is_none(), "no drop on the else row: {id}");
+    }
+    assert_eq!(tip(&svg, "t@L16:dot:owner_go_out_of_scope").as_deref(), Some("t goes out of scope. Its resource is dropped."));
+    // `read_slot(slot, |s| *s = replacement)` stores the shared loan in the
+    // `&String` slot points to (`*slot`); slot itself stays a mutable
+    // reference. Likewise `self.push(a)` with `self: &mut Store` stores in
+    // `*self`.
+    let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
+    assert_eq!(tip(&svg, "replacement>slot@L50:arrow:static_borrow").as_deref(),
+        Some("Immutable borrow from *replacement to *slot (via read_slot)"));
+    let dot = tip(&svg, "slot@L50:dot:mutable_lend+mutable_die+mutable_reacquire").expect("slot dot");
+    assert!(!dot.contains("slot immutably borrows"), "{dot}");
+    let svg = run_with_local_backend("known_bugs/1732_stored_loan_kinds").timeline_panel_string();
+    assert_eq!(tip(&svg, "a>self@L45:arrow:static_borrow").as_deref(), Some("Immutable borrow from *a to *self (via push)"));
+    let dot = tip(&svg, "self@L45:dot:mutable_lend+mutable_reacquire").expect("self dot");
+    assert!(!dot.contains("self immutably borrows"), "{dot}");
+    // `self.n` (an i32 read through `&self`, MIR `_0 = copy ((*_1).0)`) is
+    // copied to the caller; no reference is returned.
+    let svg = run_with_local_backend("book/c5_10_one_field_getter").timeline_panel_string();
+    let ret = tip(&svg, "self>caller@L7:arrow:copy").expect("return arrow");
+    assert_eq!(ret, "Copy from self.n to the caller");
+    // `&self.x` (MIR `_0 = &((*_1).0)`) returns a reference to the field.
+    let svg = run_with_local_backend("book/c10_02_generic_struct_method").timeline_panel_string();
+    let ret = tip(&svg, "self>caller@L8:arrow:copy").expect("return arrow");
+    assert!(ret.starts_with("a reference to self.x, reborrowed through self"), "{ret}");
+    // `Some(xs[0])` with `xs: [&i32; 2]` returns a reborrow of `*xs[_]`:
+    // the caller borrows what xs[0] points to, not the by-value xs.
+    let svg = run_with_local_backend("rv3_issues/1797_aggregate_arg").timeline_panel_string();
+    for (id, text, ..) in rv_elements(&svg, "xs@L1:dot:") {
+        assert!(!text.contains("xs's value is immutably borrowed by the caller"), "{id}: {text}");
+    }
+    // A guarded arm's payload move (MIR `_x = move ((_1 as Some).0)`) is a
+    // partial move: opt keeps its other parts.
+    let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
+    let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
+    assert_eq!(dot, "Move from the value inside opt to t");
 }

@@ -533,8 +533,8 @@ fn model_arrow_events(
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
-            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?}",
-                body.fn_line, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call); }
+            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} from_call {:?} via {:?} staged_branch_result {}",
+                body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.from_call, rec.via, rec.staged_branch_result); }
         }
         // The calls MIR makes on each row (records at a `Call` terminator).
         let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
@@ -549,15 +549,20 @@ fn model_arrow_events(
                 }
                 _ => None,
             });
-            let result_call = recs.iter().filter(|r| r.edge.is_some()).find_map(|r| r.call.clone());
-            let rec = recs.iter().find(|r| r.call.is_some()).or(recs.first()).copied();
-            let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. }))
-                .and_then(|r| r.place_label.clone())
-                .filter(|label| match arrow {
-                    Arrow::Move { from, .. } | Arrow::Copy { from, .. } => shown(from).as_deref() != Some(label.as_str()),
-                    Arrow::Borrow { lender, .. } => shown(lender).as_deref() != Some(label.as_str()),
-                    _ => false,
-                });
+            // (A call's result exists only where the call returns: a
+            // normal return edge, not `std::process::exit`.)
+            let result_call = recs.iter().filter(|r| r.edge.is_some())
+                .find_map(|r| r.from_call.clone().or_else(|| r.call.clone()));
+            let rec = recs.iter().find(|r| r.from_call.is_some() || r.via.is_some() || r.call.is_some() || r.projected).or(recs.first()).copied();
+            let via = recs.iter().find_map(|r| r.via.clone());
+            // The place the record names, when the column it's drawn on is
+            // another (a pointee `*b` drawn on `b`'s column, a field `p.a`
+            // moved out of `p`), as the source writes it (`self.n`, not
+            // `(*self).n`), compared with the drawn column below. A label
+            // with no source form (`arr[_]`, `(opt as Some).0`) isn't named:
+            // the title says it's part of the column.
+            let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. } | Arrow::Return { .. }))
+                .and_then(|r| r.place_label.as_deref().and_then(source_place_label));
             let to_place = match arrow {
                 Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to.starts_with('*') => Some(to.clone()),
                 _ => None,
@@ -576,42 +581,33 @@ fn model_arrow_events(
                 }
                 _ => continue,
             };
+            // D13: an arrow to or from a call the desugaring makes (the
+            // `for` loop's `into_iter`/`next`, a closure's `Fn*` dispatch,
+            // `?`'s `branch`/`from_residual`, an implicit `index` or `deref`)
+            // is folded into the written construct's mark; a `()` handed
+            // back to the caller isn't drawn.
             let row = arrow_row(arrow);
-            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, &vd.source_lines, row, n).is_some()) { continue; }
+            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) { continue; }
             if is_caller(&to) && column(&from).is_none() && body.model.return_is_unit { continue; }
             // (A projected place with a column of its own, `p.a`, is drawn
-            // from that column.)
+            // from that column; one with no column of its own, `(opt as
+            // Some).0` or `o.0`, from the drawn column of its MIR place.)
             // (A pointee, `*b`, is never its reference's own column.)
             let own_column = |l: &str| !l.starts_with('*') && !l.starts_with('(') && column(l).is_some();
-            // T2: a projected source (`(opt as Some).0`, `arr[0]`, `p.a[0]`) with
-            // no column of its own is drawn from its deepest enclosing column as a
-            // partial move / copy / borrow (never emitting MIR downcast syntax).
-            let projected_base = |place: &str| -> Option<String> {
-                let mut cur = place.trim_start_matches('*');
-                if cur.starts_with('(') {
-                    let close = cur.find(')')?;
-                    let inner = &cur[1..close];
-                    cur = inner.rsplit_once(" as ")?.0.trim_start_matches('*');
-                }
-                loop {
-                    if column(cur).is_some() { return Some(cur.to_owned()); }
-                    let cut = cur.rfind(['.', '['])?;
-                    cur = &cur[..cut];
-                }
-            };
             let mut t2_projected = false;
-            let from = match &named {
+            let from = match rec.filter(|_| named.is_some()).and_then(|r| r.place_label.as_ref()) {
                 Some(l) if own_column(l) => l.clone(),
-                _ if column(&from).is_none() && rec.is_some_and(|r| r.projected) => {
-                    if let Some(base) = projected_base(&from) {
-                        t2_projected = true;
+                _ if column(&from).is_none() => match rec.filter(|r| r.from_call.is_none())
+                    .and_then(|r| r.from_columns.iter().find(|c| column(c).is_some()).cloned()) {
+                    Some(base) => {
+                        t2_projected = rec.is_some_and(|r| r.projected);
                         base
-                    } else {
-                        from
                     }
-                }
+                    None => from,
+                },
                 _ => from,
             };
+            let named = named.filter(|label| !matches!(arrow, Arrow::Release { .. }) && shown(&from).as_deref() != Some(label.as_str()));
             if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
             let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
@@ -620,29 +616,28 @@ fn model_arrow_events(
             let from_ty = column(&from).or_else(|| function(&from, result_call.as_deref(), true));
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false)) };
             let (from_name, to_name) = (from.clone(), to.clone());
-            let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
-            if !matches!(arrow, Arrow::Release { .. }) && from.extract_rap().zip(to.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
-            let to_fn = matches!(to, ResourceTy::Value(ResourceAccessPoint::Function(_)));
-            let id = next_id;
-            next_id += 1;
-            let (fx, tx) = match (from_dots, to_dots) {
-                (Some(a), Some(b)) => a.iter().flat_map(|&p| b.iter().map(move |&q| (p, q))).min_by_key(|(p, q)| (p - q).abs())
-                    .map_or((None, None), |(p, q)| (Some(p), Some(q))),
-                (a, b) => (a.and_then(|v| v.first().copied()), b.and_then(|v| v.first().copied())),
-            };
-            if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
-            if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
-            for (name, rap, x) in [(&from_name, from.extract_rap(), fx), (&to_name, to.extract_rap(), tx)] {
-                if let (Some(n), Some(rap), Some(x)) = (shown(name), rap, x) {
-                    if let Some(&dy) = dot_ys.get(&(body.fn_line, n, y, x)) { end_ys.insert((id, *rap.hash()), dy); }
-                }
-            }
+            let (Some(from_base), Some(to_base)) = (from_ty, to_ty) else { continue };
+            if !matches!(arrow, Arrow::Release { .. }) && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
+            let from_fn = matches!(from_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
+            let to_fn = matches!(to_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
+            // Distinct producer calls into the same outer call on one row
+            // (`one_and_two(true, String::new(), String::new(), String::new())`)
+            // each emit their own arrow.
+            let count = if from_fn && to_fn {
+                let distinct: BTreeSet<&str> = recs.iter()
+                    .filter(|r| r.from_call.is_some() && r.call.is_some())
+                    .filter_map(|r| r.at.as_deref()).collect();
+                distinct.len().max(1)
+            } else { 1 };
             let copy_type = |ty: &ResourceTy| ty.extract_rap().is_some_and(|rap| !rap.is_fn()
                 && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
+            let return_reborrow = matches!(arrow, Arrow::Return { .. }) && rec.is_some_and(|r| matches!(r.transfer, "shared" | "mut"));
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
-                && (rec.is_some_and(|r| r.transfer == "copy") || copy_type(&from)
-                    || matches!(to, ResourceTy::Caller) && body.model.return_is_copy
-                    || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
+                && (return_reborrow
+                    || rec.is_some_and(|r| r.transfer == "copy")
+                    || rec.and_then(|r| r.copy_value).unwrap_or_else(|| copy_type(&from_base)
+                        || matches!(to_base, ResourceTy::Caller) && body.model.return_is_copy
+                        || from_fn && copy_type(&to_base)));
             let staged = recs.iter().any(|r| r.staged_branch_result);
 
             // Pull syntax flags from `body.annotations` (never walk `external_events`).
@@ -673,288 +668,332 @@ fn model_arrow_events(
             };
 
             let is_partial = t2_projected || rec.is_some_and(|r| r.projected && r.place_label.as_deref().is_some_and(|l| l != from_name));
-            let ev = match arrow {
-                Arrow::Move { .. } | Arrow::Return { .. } if copied => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
-                    let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
-                    ExternalEvent::Copy {
-                        from, to, is_partial,
-                        into_closure: has_flag(&anns, "into_closure"),
-                        closure_value: has_flag(&anns, "closure_value"),
-                        into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
-                        pointee: None,
-                        id,
-                        break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
-                        of_const: str_field(&anns, "of_const"),
-                    }
-                }
-                Arrow::Move { .. } | Arrow::Return { .. } => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Move);
-                    let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
-                    let carried_with = str_field(&anns, "carried_with")
-                        .and_then(|s| s.split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned())));
-                    let loop_head = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::LoopHead(h) => Some(h.clone()),
-                        _ => None,
-                    }).unwrap_or_default();
-                    let via_try = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::ViaTry(t) => Some(*t),
-                        _ => None,
-                    });
-                    ExternalEvent::Move {
-                        carried_with, from, to, is_partial,
-                        into_closure: has_flag(&anns, "into_closure"),
-                        loop_head,
-                        via_try,
-                        id,
-                        break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
-                        break_out: has_flag(&anns, "break_out"),
-                        closure_value: has_flag(&anns, "closure_value"),
-                    }
-                }
-                Arrow::Copy { .. } => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
-                    let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
-                    ExternalEvent::Copy {
-                        from, to, is_partial,
-                        into_closure: has_flag(&anns, "into_closure"),
-                        closure_value: has_flag(&anns, "closure_value"),
-                        into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
-                        pointee: None,
-                        id,
-                        break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
-                        of_const: str_field(&anns, "of_const"),
-                    }
-                }
-                Arrow::Borrow { lender, kind, .. } if to_fn && *kind == "mut" => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: true });
-                    let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
-                    let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
-                    let implicit = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::Implicit(imp) => Some(imp.clone()),
-                        _ => None,
-                    }).unwrap_or(crate::svg_generator::data::ImplicitRef::No);
-                    let deep = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::Deep(d) => Some((**d).clone()),
-                        _ => None,
-                    });
-                    let result_keeps_borrow = has_flag(&anns, "result_keeps_borrow");
-                    // A borrow that outlives the call (e.g., `iter_mut` / `deref_mut`
-                    // feeding an iterator or returned ref) does NOT end when the call returns.
-                    let released_later = body.model.arrows.iter().any(|a| matches!(a,
-                        Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. }
-                        if *rr > row && l == &from_name));
-                    let ends_at_call = !result_keeps_borrow && !released_later;
-                    ExternalEvent::PassByMutableReference {
-                        manually_takes: has_flag(&anns, "manually_takes"),
-                        terminal: None, from, to, is_reborrow, ends_at_call,
-                        implicit, stored_in: Default::default(),
-                        result_keeps_borrow,
-                        break_alt: break_alt_of(&anns),
-                        of_ref_var, deep, id,
-                    }
-                }
-                Arrow::Borrow { lender, .. } if to_fn => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: false });
-                    let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
-                    let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
-                    let implicit = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::Implicit(imp) => Some(imp.clone()),
-                        _ => None,
-                    }).unwrap_or(crate::svg_generator::data::ImplicitRef::No);
-                    let deep = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::Deep(d) => Some((**d).clone()),
-                        _ => None,
-                    });
-                    ExternalEvent::PassByStaticReference {
-                        from, to, implicit,
-                        refcell_borrow_mut: has_flag(&anns, "refcell_borrow_mut"),
-                        pointee_interior_mut: has_flag(&anns, "pointee_interior_mut"),
-                        stored_in: Default::default(),
-                        result_keeps_borrow: has_flag(&anns, "result_keeps_borrow"),
-                        break_alt: break_alt_of(&anns),
-                        still_borrowed_by: Vec::new(),
-                        of_ref_var, deep, id,
-                    }
-                }
-                Arrow::Borrow { lender, kind, .. } if *kind == "mut" => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: true });
-                    let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Borrow { mutable: true });
-                    let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
-                    let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
-                    let via = anns.iter().chain(&dst_anns).flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::Via(v) => Some((**v).clone()),
-                        _ => None,
-                    });
-                    ExternalEvent::MutableBorrow {
-                        from, to, is_partial, is_reborrow,
-                        break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
-                        via, id, of_ref_var,
-                    }
-                }
-                Arrow::Borrow { lender, .. } => {
-                    let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: false });
-                    let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Borrow { mutable: false });
-                    let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
-                    let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
-                    let via = anns.iter().chain(&dst_anns).flat_map(|a| &a.ingredients).find_map(|i| match i {
-                        Ingredient::Via(v) => Some((**v).clone()),
-                        _ => None,
-                    });
-                    ExternalEvent::StaticBorrow {
-                        from, to, is_partial, is_reborrow,
-                        break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
-                        via, id, of_ref_var,
-                    }
-                }
-                Arrow::Release { lender, loan, .. } => {
-                    loans.insert(id, vec![*loan]);
-                    let loan_info = vd.state_table.loan(body.function, *loan);
-                    // A loan of the reference column itself (its slot), not of
-                    // what it points to: the model's `Lender::Column`.
-                    let of_ref_var = matches!(lender, Some(Lender::Column(_))) && to.is_ref();
-                    if let Some(info) = loan_info {
-                        if info.runs && info.whole.contains(&to.name()) {
-                            let same_row_lenders: BTreeSet<&str> = body.model.arrows.iter().filter_map(|a| match a {
-                                Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. }
-                                    if *rr == row && h == &from_name => Some(l.as_str()),
-                                _ => None,
-                            }).collect();
-                            let holder_cell = place_cell_before(body, &vd.state_table, &from_name, row);
-                            let multi_source = same_row_lenders.len() > 1
-                                || holder_cell.is_some_and(|c| c.holds.len() > 1)
-                                || (!of_ref_var && holder_cell.is_some_and(|c| c.borrowed_from.len() > 1));
-                            let lender_cell = place_cell_before(body, &vd.state_table, &to.name(), row);
-                            let lender_multi = lender_cell
-                                .and_then(|c| c.holder_sources.get(&from_name))
-                                .is_some_and(|s| s.len() > 1);
-                            let definite = !multi_source && !lender_multi
-                                && info.issued_on.is_none()
-                                && (info.direct_holder.as_deref() == Some(from_name.as_str())
-                                    || info.direct_holders.iter().any(|h| h == &from_name));
-                            named_ends.insert(id, definite);
-                        } else if let Some(proj) = &info.projected {
-                            let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
-                                .map_or(String::new(), |k| format!(" {k}"));
-                            titles.insert(
-                                id,
-                                format!(
-                                    "{}'s{kind} borrow of {} ends",
-                                    styled_name_html(&from.name()),
-                                    crate::svg_generator::hover_messages::projected_place_html(proj),
-                                ),
-                            );
-                        }
-                    }
-                    if body.loan_kinds.get(loan).copied().unwrap_or(false) {
-                        ExternalEvent::MutableDie {
-                            from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new(),
-                        }
-                    } else {
-                        ExternalEvent::StaticDie {
-                            from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new(),
-                        }
-                    }
-                }
-            };
-            // A closure's unique capture (`&uniq`, rustc's kind for a
-            // closure writing through a `&mut` it captures) isn't an
-            // ordinary shared borrow.
-            // Never leak MIR downcast syntax like `(opt as Some).0` into tooltips.
-            let named = named.filter(|l| !own_column(l) && !l.starts_with('(') && !l.contains(" as "));
-            let named = named.or_else(|| to_place.is_some().then(|| ResourceAccessPoint_extract(&ev).0.name()));
-            if unique && staged {
-                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
-                let src = named.unwrap_or_else(|| from_ty.name());
-                let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
-                titles.insert(id, format!(
-                    "This branch's value uniquely captures {}; it is stored in {} after the branches join",
-                    styled_name_html(&src), styled_name_html(&dst)
-                ));
-            } else if unique {
-                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
-                titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
-            } else if staged && matches!(&ev, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. } | ExternalEvent::Move { .. } | ExternalEvent::Copy { .. }) {
-                // D1: this arm writes into a staging value; the visible
-                // destination receives the selected value only at the common
-                // MIR assignment after the branches join.
-                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
-                let src = named.unwrap_or_else(|| from_ty.name());
-                let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
-                let src_html = styled_name_html(&src);
-                let dst_html = styled_name_html(&dst);
-                let what = if to_ty.extract_rap().is_some_and(|r| r.is_ref()) { "reference" } else { "value" };
-                let title = match &ev {
-                    ExternalEvent::MutableBorrow { .. } =>
-                        format!("This branch's {what} mutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
-                    ExternalEvent::StaticBorrow { .. } =>
-                        format!("This branch's {what} immutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
-                    ExternalEvent::Move { .. } | ExternalEvent::Copy { .. } if from_ty.extract_rap().is_some_and(|r| r.is_fn()) =>
-                        format!("The call to {src_html} supplies the branch result. The assignment to {dst_html} takes place after the branches join."),
-                    ExternalEvent::Move { .. } =>
-                        format!("{src_html} is moved into the branch result. The assignment to {dst_html} takes place after the branches join."),
-                    ExternalEvent::Copy { .. } =>
-                        format!("{src_html} is copied into the branch result. The assignment to {dst_html} takes place after the branches join."),
-                    _ => unreachable!(),
+            for _ in 0..count {
+                let (from, to) = (from_base.clone(), to_base.clone());
+                let id = next_id;
+                next_id += 1;
+                // Each column end at its dot on the row: the pair closest
+                // together between two columns, else the column's first.
+                let (fx, tx) = match (from_dots, to_dots) {
+                    (Some(a), Some(b)) => a.iter().flat_map(|&p| b.iter().map(move |&q| (p, q))).min_by_key(|(p, q)| (p - q).abs())
+                        .map_or((None, None), |(p, q)| (Some(p), Some(q))),
+                    (a, b) => (a.and_then(|v| v.first().copied()), b.and_then(|v| v.first().copied())),
                 };
-                titles.insert(id, title);
-            } else if let Some(place) = named {
-                let what = match &ev {
-                    ExternalEvent::Copy { .. } => "Copy",
-                    ExternalEvent::Move { .. } => "Move",
-                    ExternalEvent::MutableBorrow { .. } | ExternalEvent::PassByMutableReference { .. } => "Mutable borrow",
-                    _ => "Immutable borrow",
+                if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
+                if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
+                for (name, rap, x) in [(&from_name, from.extract_rap(), fx), (&to_name, to.extract_rap(), tx)] {
+                    if let (Some(n), Some(rap), Some(x)) = (shown(name), rap, x) {
+                        if let Some(&dy) = dot_ys.get(&(body.fn_line, n, y, x)) { end_ys.insert((id, *rap.hash()), dy); }
+                    }
+                }
+                let ev = match arrow {
+                    Arrow::Move { .. } | Arrow::Return { .. } if copied => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
+                        let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
+                        ExternalEvent::Copy {
+                            from, to, is_partial,
+                            into_closure: has_flag(&anns, "into_closure"),
+                            closure_value: has_flag(&anns, "closure_value"),
+                            into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
+                            pointee: None,
+                            id,
+                            break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
+                            of_const: str_field(&anns, "of_const"),
+                        }
+                    }
+                    Arrow::Move { .. } | Arrow::Return { .. } => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Move);
+                        let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
+                        let carried_with = str_field(&anns, "carried_with")
+                            .and_then(|s| s.split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned())));
+                        let loop_head = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::LoopHead(h) => Some(h.clone()),
+                            _ => None,
+                        }).unwrap_or_default();
+                        let via_try = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::ViaTry(t) => Some(*t),
+                            _ => None,
+                        });
+                        ExternalEvent::Move {
+                            carried_with, from, to, is_partial,
+                            into_closure: has_flag(&anns, "into_closure"),
+                            loop_head,
+                            via_try,
+                            id,
+                            break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
+                            break_out: has_flag(&anns, "break_out"),
+                            closure_value: has_flag(&anns, "closure_value"),
+                        }
+                    }
+                    Arrow::Copy { .. } => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Copy);
+                        let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
+                        ExternalEvent::Copy {
+                            from, to, is_partial,
+                            into_closure: has_flag(&anns, "into_closure"),
+                            closure_value: has_flag(&anns, "closure_value"),
+                            into_ctor: str_field(&anns, "into_ctor").or_else(|| str_field(&dst_anns, "into_ctor")),
+                            pointee: None,
+                            id,
+                            break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
+                            of_const: str_field(&anns, "of_const"),
+                        }
+                    }
+                    Arrow::Borrow { lender, kind, .. } if to_fn && *kind == "mut" => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: true });
+                        let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
+                        let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
+                        let implicit = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Implicit(imp) => Some(imp.clone()),
+                            _ => None,
+                        }).unwrap_or(crate::svg_generator::data::ImplicitRef::No);
+                        let deep = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Deep(d) => Some((**d).clone()),
+                            _ => None,
+                        });
+                        let result_keeps_borrow = has_flag(&anns, "result_keeps_borrow");
+                        // A borrow that outlives the call (e.g., `iter_mut` / `deref_mut`
+                        // feeding an iterator or returned ref) does NOT end when the call returns.
+                        let released_later = body.model.arrows.iter().any(|a| matches!(a,
+                            Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. }
+                            if *rr > row && l == &from_name));
+                        let ends_at_call = !result_keeps_borrow && !released_later;
+                        ExternalEvent::PassByMutableReference {
+                            manually_takes: has_flag(&anns, "manually_takes"),
+                            terminal: None, from, to, is_reborrow, ends_at_call,
+                            implicit, stored_in: Default::default(),
+                            result_keeps_borrow,
+                            break_alt: break_alt_of(&anns),
+                            of_ref_var, deep, id,
+                        }
+                    }
+                    Arrow::Borrow { lender, .. } if to_fn => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: false });
+                        let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
+                        let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
+                        let implicit = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Implicit(imp) => Some(imp.clone()),
+                            _ => None,
+                        }).unwrap_or(crate::svg_generator::data::ImplicitRef::No);
+                        let deep = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Deep(d) => Some((**d).clone()),
+                            _ => None,
+                        });
+                        ExternalEvent::PassByStaticReference {
+                            from, to, implicit,
+                            refcell_borrow_mut: has_flag(&anns, "refcell_borrow_mut"),
+                            pointee_interior_mut: has_flag(&anns, "pointee_interior_mut"),
+                            stored_in: Default::default(),
+                            result_keeps_borrow: has_flag(&anns, "result_keeps_borrow"),
+                            break_alt: break_alt_of(&anns),
+                            still_borrowed_by: Vec::new(),
+                            of_ref_var, deep, id,
+                        }
+                    }
+                    Arrow::Borrow { lender, kind, .. } if *kind == "mut" => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: true });
+                        let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Borrow { mutable: true });
+                        let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
+                        let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
+                        let via = anns.iter().chain(&dst_anns).flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Via(v) => Some((**v).clone()),
+                            _ => None,
+                        });
+                        ExternalEvent::MutableBorrow {
+                            from, to, is_partial, is_reborrow,
+                            break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
+                            via, id, of_ref_var,
+                        }
+                    }
+                    Arrow::Borrow { lender, .. } => {
+                        let anns = matching_anns(src_place.as_deref(), AnnKind::Lend { mutable: false });
+                        let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Borrow { mutable: false });
+                        let is_reborrow = from.is_ref() && (lender.starts_with('*') || rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l.starts_with('*')));
+                        let of_ref_var = from.is_ref() && !is_reborrow && rec.and_then(|r| r.place_label.as_deref()).is_some_and(|l| l == from.name());
+                        let via = anns.iter().chain(&dst_anns).flat_map(|a| &a.ingredients).find_map(|i| match i {
+                            Ingredient::Via(v) => Some((**v).clone()),
+                            _ => None,
+                        });
+                        ExternalEvent::StaticBorrow {
+                            from, to, is_partial, is_reborrow,
+                            break_alt: break_alt_of(&anns).or_else(|| break_alt_of(&dst_anns)),
+                            via, id, of_ref_var,
+                        }
+                    }
+                    Arrow::Release { lender, loan, .. } => {
+                        loans.insert(id, vec![*loan]);
+                        let loan_info = vd.state_table.loan(body.function, *loan);
+                        // A loan of the reference column itself (its slot), not of
+                        // what it points to: the model's `Lender::Column`.
+                        let of_ref_var = matches!(lender, Some(Lender::Column(_))) && to.is_ref();
+                        if let Some(info) = loan_info {
+                            if info.runs && info.whole.contains(&to.name()) {
+                                let same_row_lenders: BTreeSet<&str> = body.model.arrows.iter().filter_map(|a| match a {
+                                    Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l) | Lender::Deref(l)), row: rr, .. }
+                                        if *rr == row && h == &from_name => Some(l.as_str()),
+                                    _ => None,
+                                }).collect();
+                                let holder_cell = place_cell_before(body, &vd.state_table, &from_name, row);
+                                let multi_source = same_row_lenders.len() > 1
+                                    || holder_cell.is_some_and(|c| c.holds.len() > 1)
+                                    || (!of_ref_var && holder_cell.is_some_and(|c| c.borrowed_from.len() > 1));
+                                let lender_cell = place_cell_before(body, &vd.state_table, &to.name(), row);
+                                let lender_multi = lender_cell
+                                    .and_then(|c| c.holder_sources.get(&from_name))
+                                    .is_some_and(|s| s.len() > 1);
+                                let definite = !multi_source && !lender_multi
+                                    && info.issued_on.is_none()
+                                    && (info.direct_holder.as_deref() == Some(from_name.as_str())
+                                        || info.direct_holders.iter().any(|h| h == &from_name));
+                                named_ends.insert(id, definite);
+                            } else if let Some(proj) = &info.projected {
+                                let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
+                                    .map_or(String::new(), |k| format!(" {k}"));
+                                titles.insert(
+                                    id,
+                                    format!(
+                                        "{}'s{kind} borrow of {} ends",
+                                        styled_name_html(&from.name()),
+                                        crate::svg_generator::hover_messages::projected_place_html(proj),
+                                    ),
+                                );
+                            }
+                        }
+                        if body.loan_kinds.get(loan).copied().unwrap_or(false) {
+                            ExternalEvent::MutableDie {
+                                from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new(),
+                            }
+                        } else {
+                            ExternalEvent::StaticDie {
+                                from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var, exhaustion: Vec::new(),
+                            }
+                        }
+                    }
                 };
-                let (_, to_ty) = ResourceAccessPoint_extract(&ev);
-                let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
-                titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
+                // A closure's unique capture (`&uniq`, rustc's kind for a
+                // closure writing through a `&mut` it captures) isn't an
+                // ordinary shared borrow.
+                // Never leak MIR downcast syntax like `(opt as Some).0` into tooltips.
+                let named = named.clone().filter(|l| !own_column(l) && !l.starts_with('(') && !l.contains(" as "));
+                let named = named.or_else(|| to_place.is_some().then(|| ResourceAccessPoint_extract(&ev).0.name()));
+                if unique && staged {
+                    let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let src = named.unwrap_or_else(|| from_ty.name());
+                    let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
+                    titles.insert(id, format!(
+                        "This branch's value uniquely captures {}; it is stored in {} after the branches join",
+                        styled_name_html(&src), styled_name_html(&dst)
+                    ));
+                } else if unique {
+                    let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                    titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
+                } else if staged && matches!(&ev, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. } | ExternalEvent::Move { .. } | ExternalEvent::Copy { .. }) {
+                    // D1: this arm writes into a staging value; the visible
+                    // destination receives the selected value only at the common
+                    // MIR assignment after the branches join.
+                    let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let src = named.unwrap_or_else(|| from_ty.name());
+                    let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
+                    let src_html = styled_name_html(&src);
+                    let dst_html = styled_name_html(&dst);
+                    let what = if to_ty.extract_rap().is_some_and(|r| r.is_ref()) { "reference" } else { "value" };
+                    let title = match &ev {
+                        ExternalEvent::MutableBorrow { .. } =>
+                            format!("This branch's {what} mutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
+                        ExternalEvent::StaticBorrow { .. } =>
+                            format!("This branch's {what} immutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
+                        ExternalEvent::Move { .. } | ExternalEvent::Copy { .. } if from_ty.extract_rap().is_some_and(|r| r.is_fn()) =>
+                            format!("The call to {src_html} supplies the branch result. The assignment to {dst_html} takes place after the branches join."),
+                        ExternalEvent::Move { .. } =>
+                            format!("{src_html} is moved into the branch result. The assignment to {dst_html} takes place after the branches join."),
+                        ExternalEvent::Copy { .. } =>
+                            format!("{src_html} is copied into the branch result. The assignment to {dst_html} takes place after the branches join."),
+                        _ => unreachable!(),
+                    };
+                    titles.insert(id, title);
+                } else if return_reborrow {
+                    let (from_ty, _) = ResourceAccessPoint_extract(&ev);
+                    let kind = if rec.is_some_and(|r| r.transfer == "mut") { "a mutable reference" } else { "a reference" };
+                    let target = styled_name_html(&named.clone().unwrap_or_else(|| from_ty.name()));
+                    let through = styled_name_html(&from_ty.name());
+                    let title = match &via {
+                        Some(v) => format!("{kind} into {target} (from {}), reborrowed through {through}, is returned to the caller; the data it points to is not copied", styled_name_html(v)),
+                        None => format!("{kind} to {target}, reborrowed through {through}, is returned to the caller; the data it points to is not copied"),
+                    };
+                    titles.insert(id, title);
+                } else if let (Arrow::Borrow { .. }, Some(v)) = (arrow, &via) {
+                    let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let what = match &ev {
+                        ExternalEvent::MutableBorrow { .. } | ExternalEvent::PassByMutableReference { .. } => "Mutable borrow",
+                        _ => "Immutable borrow",
+                    };
+                    let source = styled_name_html(&named.clone().unwrap_or_else(|| from_ty.name()));
+                    let to_name = to_place.clone().unwrap_or_else(|| to_ty.name());
+                    titles.insert(id, format!("{what} from {source} to {} (via {})", styled_name_html(&to_name), styled_name_html(v)));
+                } else if let Some(place) = named {
+                    let what = match &ev {
+                        ExternalEvent::Copy { .. } => "Copy",
+                        ExternalEvent::Move { .. } => "Move",
+                        ExternalEvent::MutableBorrow { .. } | ExternalEvent::PassByMutableReference { .. } => "Mutable borrow",
+                        _ => "Immutable borrow",
+                    };
+                    let (_, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
+                    titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
+                }
+                out.push((r, ev));
             }
-            out.push((r, ev));
         }
     }
     ModelArrows { events: out, ends, titles, loans, named_ends, end_ys }
 }
 
-/// D13: a call the compiler's desugaring makes on a source line, not
-/// one the student wrote there (the callee isn't written on the line).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Protocol { ForLoop, Call, Try, Index }
+/// A MIR place label as the student writes it: a field reached through a
+/// reference, `(*self).n`, is `self.n` (auto-deref). A label with a
+/// downcast, `(opt as Some).0`, or an unknown index, `arr[_]`, has no
+/// source form; a pointee keeps its label (`*slots[_]` is not part of
+/// `slots`).
+fn source_place_label(label: &str) -> Option<String> {
+    if label.contains("[_]") { return label.starts_with('*').then(|| label.to_owned()); }
+    let Some(rest) = label.strip_prefix("(*") else { return (!label.starts_with('(')).then(|| label.to_owned()) };
+    let (base, path) = rest.split_once(')')?;
+    (!base.is_empty() && base.chars().all(|c| c.is_alphanumeric() || c == '_') && path.starts_with('.') && !path.contains(['(', ' ']))
+        .then(|| format!("{base}{path}"))
+}
 
-fn protocol(body: &SingleBody, source: &[String], line: usize, callee: &str) -> Option<Protocol> {
+/// D13 presentation of protocol tags established at MIR call occurrences.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Protocol { ForLoop, Call, Try, Index, Deref }
+
+fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
     let callee = callee.trim_end_matches("()");
     let last = callee.rsplit("::").next().unwrap_or(callee);
-    // The model's tag (A's `ArrowRecord::protocol`, from the call's lang
-    // item) decides where there is one: a call on this row to this callee.
-    let tagged = body.model.arrow_records.iter().filter(|r| arrow_row(&r.arrow) == line
-        && r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)));
-    let mut any_call = false;
+    // The model's tag (A's `ArrowRecord::protocol` / `from_protocol`, from the
+    // call's lang item) decides where there is one: a call on this row to this callee.
     let mut tag = None;
-    for r in tagged {
-        any_call = true;
-        tag = tag.or(match r.protocol {
-            Some("for-loop") => Some(Protocol::ForLoop),
-            Some("try") => Some(Protocol::Try),
-            Some("closure-call") => Some(Protocol::Call),
-            _ => None,
-        });
+    for r in body.model.arrow_records.iter().filter(|r| arrow_row(&r.arrow) == line) {
+        if r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
+            tag = tag.or(match r.protocol {
+                Some("for-loop") => Some(Protocol::ForLoop),
+                Some("try") => Some(Protocol::Try),
+                Some("closure-call") => Some(Protocol::Call),
+                Some("deref") => Some(Protocol::Deref),
+                Some("index") => Some(Protocol::Index),
+                _ => None,
+            });
+        }
+        if r.from_call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
+            tag = tag.or(match r.from_protocol {
+                Some("for-loop") => Some(Protocol::ForLoop),
+                Some("try") => Some(Protocol::Try),
+                Some("closure-call") => Some(Protocol::Call),
+                Some("deref") => Some(Protocol::Deref),
+                Some("index") => Some(Protocol::Index),
+                _ => None,
+            });
+        }
     }
-    let text = source.get(line.checked_sub(1)?)?;
-    // (A tagged call the student wrote out, `v.into_iter()`, `f.call(..)`,
-    // stays a call.)
-    if let Some(t) = tag {
-        return (!text.contains(&format!(".{last}(")) && !text.contains(&format!("::{last}("))).then_some(t);
-    }
-    // (Untagged calls aren't folded; an implicit `index` has no tag, so the
-    // source decides it.)
-    if any_call && !matches!(last, "index" | "index_mut") { return None; }
-    let written = text.contains(&format!("{last}("));
-    match last {
-        "into_iter" | "next" if !written && text.contains("for ") => Some(Protocol::ForLoop),
-        "call" | "call_mut" | "call_once" if !text.contains(&format!(".{last}(")) => Some(Protocol::Call),
-        "branch" | "from_residual" if !written && text.contains('?') => Some(Protocol::Try),
-        "index" | "index_mut" if !written => Some(Protocol::Index),
-        _ => None,
-    }
+    tag
 }
 
 /// A holder is live at `row` while its place has a value on some leg
@@ -1345,7 +1384,6 @@ impl titles::ApproxDot for SingleDot {
 struct Ctx<'a> {
     body: &'a SingleBody,
     table: &'a StateTable,
-    source: &'a [String],
     rap: &'a ResourceAccessPoint,
     place: &'a crate::facts::draw_model::PlaceModel,
 }
@@ -1423,7 +1461,7 @@ impl<'a> Ctx<'a> {
         let name = self.rap.name();
         self.arrows_at(row).find_map(|a| match a {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name
-                && !self.body.model.places.contains_key(from) => protocol(self.body, self.source, row, from),
+                && !self.body.model.places.contains_key(from) => protocol(self.body, row, from),
             _ => None,
         })
     }
@@ -1804,7 +1842,14 @@ impl<'a> Ctx<'a> {
                             Why::Moved { to } if !to.is_empty() => Some(to.clone()),
                             _ => None,
                         }))).or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
-                        let folded = to.as_deref().and_then(|to| protocol(self.body, self.source, b.row, to));
+                        let folded = to.as_deref().and_then(|to| protocol(self.body, b.row, to))
+                            .filter(|p| *p != Protocol::Deref);
+                        // (T2: a payload moved out of the place, `(opt as Some).0`,
+                        // and where it went.)
+                        let partial_move = (!has_whole_move_out).then(|| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                            Arrow::Move { from, to, row } if r.projected && *row == b.row && from == name => Some(shown(to)),
+                            _ => None,
+                        })).flatten();
                         let via = to.as_deref().map(|to| format!(" ({})", styled_name_html(to))).unwrap_or_default();
                         let to_caller = to.as_deref() == Some("<return>") || to.as_deref() == Some("the caller");
                         lines.push(match (to.as_deref(), folded) {
@@ -1812,8 +1857,13 @@ impl<'a> Ctx<'a> {
                             (_, Some(Protocol::Try)) => format!("{n}'s {res} is moved into the `?` operator{via}"),
                             (_, Some(Protocol::Call)) => format!("{n} is moved into the call {}{via}: a closure called by value (`FnOnce`) is used up by the call", styled_name_html(&format!("{name}()"))),
                             (_, Some(Protocol::Index)) => format!("{n}'s {res} is moved into the indexing{via}"),
+                            (_, Some(Protocol::Deref)) => unreachable!("filtered above"),
                             _ if self.rap.is_ref() => hm::event_dot_ref_moved(name, to_caller, self.rap.points_to_copy(), self.rap.is_mutref()),
                             (Some("drop") | Some("std::mem::drop"), None) => hm::event_dot_move_to_drop(name, &"drop".to_owned(), self.rap.holds_value(), &self.rap.drop_note()),
+                            (_, None) if !to_caller && partial_move.is_some() => match partial_move.flatten() {
+                                Some(to) => format!("Move from the value inside {n} to {}", styled_name_html(&to)),
+                                None => format!("Part of {n}'s {res} is moved out"),
+                            },
                             (_, None) if to_caller => format!("{n}'s {res} is moved to the caller"),
                             _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                         });
@@ -1896,6 +1946,25 @@ impl<'a> Ctx<'a> {
                             }
                         }
                     }
+                    if lends.is_empty() {
+                        for a in self.arrows_at(b.row) {
+                            if let Arrow::Return { from, .. } = a {
+                                if shown(from).as_deref() == Some(name.as_str()) {
+                                    if let Some((kind, through)) = self.body.model.arrow_records.iter()
+                                        .find(|r| r.arrow == *a && matches!(r.transfer, "shared" | "mut"))
+                                        .map(|r| (r.transfer, r.place_label.as_deref().is_some_and(|l| l.starts_with('*'))))
+                                    {
+                                        // (A reference returned out of what a non-reference
+                                        // holds, `xs[0]` of `[&i32; 2]`, borrows that referent,
+                                        // not this place.)
+                                        if !lends.iter().any(|(_, k, _)| *k == kind) && (self.rap.is_ref() || !through) {
+                                            lends.push(("the caller".to_owned(), kind, through));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // D1: a loan into an arm's value whose destination gets it
                     // only at the join (the model's `staged_branch_result` record).
                     let staged_branch_result = |a: &Arrow| self.body.model.arrow_records.iter().find(|r| r.arrow == *a && r.staged_branch_result);
@@ -1928,7 +1997,7 @@ impl<'a> Ctx<'a> {
                             continue;
                         }
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
-                        if let Some(p) = protocol(self.body, self.source, b.row, &holder).filter(|_| macro_by.is_none()) {
+                        if let Some(p) = protocol(self.body, b.row, &holder).filter(|p| macro_by.is_none() && *p != Protocol::Deref) {
                             let how = if mutable { "mutably" } else { "immutably" };
                             let via = format!(" ({})", styled_name_html(holder.trim_end_matches("()")));
                             let what = match p {
@@ -1936,6 +2005,7 @@ impl<'a> Ctx<'a> {
                                 Protocol::Call => format!("the call {}{via}", styled_name_html(&format!("{name}()"))),
                                 Protocol::Try => format!("the `?` operator{via}"),
                                 Protocol::Index => format!("the indexing{via}"),
+                                Protocol::Deref => unreachable!("filtered above"),
                             };
                             lines.push(if mutable { format!("{n}'s {res} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
                                 else { format!("{n}'s {res} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
@@ -2352,14 +2422,15 @@ fn arrow_row(arrow: &Arrow) -> usize {
     }
 }
 
-/// Renders every column from its model. Returns the lowest painted y.
+/// Renders every column from its model. Returns `(lowest painted y, updated width)`.
 pub(super) fn render(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
     vd: &VisualizationData,
     layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
-) -> i64 {
-    BODIES.with(|cell| render_with(&cell.borrow(), output, vd, layout, registry))
+    width: i32,
+) -> (i64, i32) {
+    BODIES.with(|cell| render_with(&cell.borrow(), output, vd, layout, registry, width))
 }
 
 fn render_with(
@@ -2368,7 +2439,8 @@ fn render_with(
     vd: &VisualizationData,
     layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
-) -> i64 {
+    width: i32,
+) -> (i64, i32) {
     // Source line -> display row (the first row showing it).
     let body_cols = BodyColumns::from_registration(vd);
     let mut display: BTreeMap<usize, usize> = BTreeMap::new();
@@ -2428,7 +2500,7 @@ fn render_with(
                 body.join_states.iter().filter(|((n, _), _)| n == rap.name()).collect::<Vec<_>>(),
                 serde_json::to_string(place).unwrap_or_default());
         }
-        let ctx = Ctx { body, table: &vd.state_table, source: &vd.source_lines, rap, place };
+        let ctx = Ctx { body, table: &vd.state_table, rap, place };
         let part_moved_out = |b: &ModelBoundary| ctx.part_moved_out(b).is_some();
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
@@ -3370,8 +3442,8 @@ fn render_with(
     let arrows = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &dot_ys);
     let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
     let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let painted = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, col_lanes, positions, legs, cols);
-    bottom.max(painted.ceil() as i64)
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, col_lanes, positions, legs, cols, width);
+    (bottom.max(painted.ceil() as i64), width)
 }
 
 #[cfg(test)]
