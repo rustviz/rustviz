@@ -53837,3 +53837,51 @@ fn parameter_field_column_starts_at_the_signature_1966() {
         common::geometry::near(a, entry) && common::geometry::near(b, moved)),
         "self.name's line runs from its signature dot to its move");
 }
+
+#[test]
+fn arrows_follow_the_transfer_mir_makes_t1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let tip = |svg: &str, id: &str| -> Option<String> {
+        rv_elements(svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t)
+    };
+    // A by-value `P` (not Copy) is moved in whole: rustc rejects `fn
+    // f<T: Copy>(_: T) {} f(p)` (E0277) and a use of `p.x` after `takes(p)`
+    // (E0382). Its field `p.x: i32` is not copied on its own: MIR's only
+    // argument is `_1: P`. The caller's arrow goes to `p` alone.
+    let svg = run_with_local_backend("non_copy_struct_move").timeline_panel_string();
+    assert!(tip(&svg, "caller>p@L5:arrow:init_ref_param").is_some(), "the parameter's own arrow");
+    assert!(tip(&svg, "caller>p.x@L5:arrow:init_ref_param").is_none(), "no caller arrow into a field of a moved aggregate");
+    let dot = tip(&svg, "p.x@L5:dot:init_ref_param").expect("p.x's entry dot");
+    assert!(!dot.contains("is a copy of the caller's value"), "{dot}");
+    assert!(dot.contains("comes from the caller as part of p, which is moved in as a whole"), "{dot}");
+    // A Copy aggregate (`value: (bool, bool)`) is copied, so its field is a
+    // copy too (rustc accepts the Copy-bound probe).
+    let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
+    let dot = tip(&svg, "value.0@L149:dot:init_ref_param").expect("value.0's entry dot");
+    assert!(dot.contains("value.0 is a copy of the caller's value"), "{dot}");
+    // D1: `v = if c { let r = &a; vec![r] } else { … }` reborrows `*r` into
+    // the arm's staging Vec (`_27 = &(*_24)`, main bb11[1]); v is assigned
+    // only at the join (`_6 = move _22`, bb19[0]). The arm's arrow and dots
+    // say the branch's value borrows, not v.
+    let svg = run_with_local_backend("assign_branch_vec_holder_1477").timeline_panel_string();
+    let arrow = tip(&svg, "r>v@L15:arrow:static_borrow").expect("the arm's borrow arrow");
+    assert!(!arrow.contains("Immutable borrow from *r to v"), "{arrow}");
+    assert_eq!(arrow, "Immutable borrow from *r into this branch's value. The assignment to v takes place after the branches join.");
+    let holder = tip(&svg, "v@L15:dot:static_borrow").expect("v's arm dot");
+    assert!(!holder.contains("v immutably borrows"), "{holder}");
+    assert!(holder.contains("This branch's value immutably borrows *r; it is stored in v after the branches join."), "{holder}");
+    let lender = tip(&svg, "r@L15:dot:static_lend").expect("r's arm dot");
+    assert!(!lender.contains("borrowed by v"), "{lender}");
+    assert!(lender.contains("borrowed by this branch's value, which is stored in v after the branches join"), "{lender}");
+    // A reborrow through a temporary is named by the binding it copies or
+    // borrows (`_80 = copy _81`, `debug t => _81`; `_4 = &_2`, `debug gx1
+    // => _2`), never by a MIR local.
+    let svg = run_with_local_backend("branch_local_ref_value_1453").timeline_panel_string();
+    let arrow = tip(&svg, "t>x@L62:arrow:static_borrow").expect("the else arm's reborrow");
+    assert!(!arrow.contains("_80"), "{arrow}");
+    assert!(arrow.starts_with("Immutable borrow from *t into this branch's value"), "{arrow}");
+    let svg = run_with_local_backend("coerced_reborrow_end_1369").timeline_panel_string();
+    assert_eq!(tip(&svg, "gx1>s1@L13:arrow:static_borrow").as_deref(), Some("Immutable borrow from *gx1 to s1"));
+}

@@ -360,8 +360,11 @@ fn model_arrow_events(
             })))
         };
         // A parameter's value comes from the caller: the default's L into
-        // its first dot.
+        // its first dot. (Only the argument's own column: a field column
+        // comes with it, moved in with a non-`Copy` aggregate, not passed
+        // or copied on its own.)
         for (name, place) in &body.model.places {
+            if !body.model.params.get(name).is_some_and(|p| p.whole) { continue; }
             let Some(b) = place.boundaries.iter().find(|b| b.structure == "fn_entry" && b.effects.contains(&Fx::Init)) else { continue };
             let Some(param) = shown(name).and_then(|n| columns.get(&(body.fn_line, n)))
                 .and_then(|(hash, _)| vd.timelines.get(hash)).map(|t| t.resource_access_point.clone()) else { continue };
@@ -375,8 +378,8 @@ fn model_arrow_events(
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
-            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?}",
-                body.fn_line, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call); }
+            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} branch_value {}",
+                body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.branch_value); }
         }
         // The calls MIR makes on each row (records at a `Call` terminator).
         let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
@@ -526,6 +529,22 @@ fn model_arrow_events(
             if unique {
                 let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                 titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
+            } else if recs.iter().any(|r| r.branch_value) {
+                // D1: an arm's transfer goes into the arm's value (drawn on
+                // the destination's arm lane); the destination receives it
+                // only where the branches join.
+                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                let source = styled_name_html(&named.clone().unwrap_or_else(|| from_ty.name()));
+                let store = format!("The assignment to {} takes place after the branches join.", styled_name_html(&to_ty.name()));
+                titles.insert(id, match &ev {
+                    ExternalEvent::Move { .. } if from_ty.extract_rap().is_some_and(|rap| rap.is_fn()) =>
+                        format!("The call to {source} supplies this branch's value. {store}"),
+                    ExternalEvent::Move { .. } => format!("{source} is moved into this branch's value. {store}"),
+                    ExternalEvent::Copy { .. } => format!("{source}'s value is copied into this branch's value. {store}"),
+                    ExternalEvent::MutableBorrow { .. } | ExternalEvent::PassByMutableReference { .. } =>
+                        format!("Mutable borrow from {source} into this branch's value. {store}"),
+                    _ => format!("Immutable borrow from {source} into this branch's value. {store}"),
+                });
             } else if let Some(place) = named {
                 let what = match &ev {
                     ExternalEvent::Copy { .. } => "Copy",
@@ -842,8 +861,14 @@ impl Ctx<'_> {
                 Fx::Init if b.structure == "fn_entry" => {
                     events.push("init_ref_param");
                     use crate::svg_generator::hover_messages as hm;
+                    let param = self.body.model.params.get(name);
                     lines.push(if self.rap.is_ref() {
                         hm::event_dot_init_param(name)
+                    } else if let Some(arg) = param.filter(|p| !p.whole && !p.copy && self.rap.is_copy_owner()).map(|p| &p.arg) {
+                        // (A `Copy` field of a non-`Copy` argument comes with
+                        // it: the caller moves the aggregate in, copying no
+                        // field on its own.)
+                        hm::event_dot_param_part_moved_in(name, arg)
                     } else if self.rap.is_copy_owner() {
                         hm::event_dot_copy_init_from_caller(name)
                     } else {
@@ -924,13 +949,31 @@ impl Ctx<'_> {
                             }
                         }
                     }
+                    // D1: a loan into an arm's value whose destination gets it
+                    // only at the join (the model's `branch_value` record).
+                    let branch_value = |a: &Arrow| self.body.model.arrow_records.iter().find(|r| r.arrow == *a && r.branch_value);
+                    // (Every arm's lender, when the arms share the row: `(if c
+                    // { &x } else { &s }, 1)`.)
+                    let mut staged: Vec<String> = Vec::new();
+                    for a in self.arrows_at(b.row) {
+                        if let (Arrow::Borrow { holder, lender, .. }, Some(r)) = (a, branch_value(a)) {
+                            let label = r.place_label.clone().filter(|_| r.projected).unwrap_or_else(|| lender.clone());
+                            if holder == name && !staged.contains(&label) { staged.push(label); }
+                        }
+                    }
                     let hold = self.arrows_at(b.row).find_map(|a| match a {
-                        Arrow::Borrow { holder, kind, .. } if holder == name => Some(*kind),
+                        Arrow::Borrow { holder, kind, .. } if holder == name => Some((*kind, branch_value(a).map(|_| staged.clone()))),
                         _ => None,
                     });
                     for (holder, kind) in lends.iter().cloned() {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                        if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
+                            if shown(lender).as_deref() == Some(name.as_str()) && *h == holder && *k == kind) && branch_value(a).is_some())
+                        {
+                            lines.push(crate::svg_generator::hover_messages::event_dot_lend_to_branch_value(name, &holder, mutable, self.rap.holds_value(), self.rap.is_ref()));
+                            continue;
+                        }
                         // D13: a loan to a desugared call is stated as the
                         // written construct's (the call's own wording isn't).
                         // (A loan a macro takes, `println!` reading `s.v[0]`,
@@ -972,11 +1015,13 @@ impl Ctx<'_> {
                     }
                     if !lends.is_empty() {
                         // (stated above)
-                    } else if let Some(kind) = hold {
+                    } else if let Some((kind, staged)) = hold {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
                         let pointee_value = self.rap.points_to_copy();
-                        lines.push(if mutable {
+                        lines.push(if let Some(lenders) = staged {
+                            crate::svg_generator::hover_messages::event_dot_branch_value_borrows(name, &lenders, mutable)
+                        } else if mutable {
                             crate::svg_generator::hover_messages::event_dot_mut_borrow(name, pointee_value)
                         } else {
                             crate::svg_generator::hover_messages::event_dot_static_borrow(name, pointee_value)

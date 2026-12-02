@@ -376,6 +376,10 @@ pub(crate) struct ArrowRecord {
     /// (`Try::branch`, `FromResidual::from_residual`). Its clause folds into
     /// the loop head's, the written call's or the `?`'s mark.
     pub protocol: Option<&'static str>,
+    /// D1: the destination receives this value only where its branch joins
+    /// (the join's staged result, `JoinChange::staged_result`): the arm's
+    /// transfer goes into the arm's value, not yet into the destination.
+    pub branch_value: bool,
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -460,8 +464,38 @@ pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTre
 }
 
 /// A MIR place in source terms: `*b`, `pair.0`, `list[_]`, `(*v)[_]`.
-pub(crate) fn place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> String {
-    let mut out = facts.bindings.locals.get(&place.local).cloned().unwrap_or_else(|| format!("{:?}", place.local));
+/// A temporary root is named through its only assignment: a whole copy or
+/// move of a local (`_80 = copy _81`, `debug t => _81`: `*_80` is `*t`), or
+/// a borrow of a place the label then dereferences (`_4 = &_2`: `**_4` is
+/// `*gx`). With neither, the place has no source name (no MIR names in
+/// tooltips).
+pub(crate) fn place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, mut place: Place<'tcx>) -> Option<String> {
+    let assigns = |local: Local| body.basic_blocks.iter().flat_map(|data| &data.statements).filter_map(move |st| match &st.kind {
+        StatementKind::Assign(a) if a.0.local == local => Some(a),
+        _ => None,
+    });
+    let mut steps = 0;
+    let mut out = loop {
+        if let Some(name) = facts.bindings.locals.get(&place.local) { break name.clone(); }
+        let root = place.local;
+        steps += 1;
+        if steps > 8 || body.args_iter().any(|a| a == root) { return None; }
+        let mut defs = assigns(root);
+        let (Some(def), None) = (defs.next(), defs.next()) else { return None };
+        if !def.0.projection.is_empty() { return None; }
+        place = match &def.1 {
+            // (A copy names its source only when that holds one value: a
+            // source assigned again could differ from the copy. A parameter
+            // holds the caller's value, with no assignment of its own.)
+            Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p))
+                if p.projection.is_empty() && p.local != root
+                    && assigns(p.local).count() == usize::from(!body.args_iter().any(|a| a == p.local)) =>
+                p.project_deeper(&place.projection, tcx),
+            Rvalue::Ref(_, _, p) if place.projection.first() == Some(&ProjectionElem::Deref) && p.local != root =>
+                p.project_deeper(&place.projection[1..], tcx),
+            _ => return None,
+        };
+    };
     let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
     for elem in place.projection.iter() {
         let base = ty;
@@ -488,7 +522,7 @@ pub(crate) fn place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bo
             _ => {}
         }
     }
-    out
+    Some(out)
 }
 
 /// An arrow between two places, from one fact effect.
@@ -1177,6 +1211,22 @@ pub(crate) struct BodyModel {
     /// loop's last row, or the exit row of the arm that goes on when its
     /// siblings leave (`break`, `return`, `let … else`).
     pub branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)>,
+    /// The parameters' columns, by name: the argument itself or a field
+    /// column of it, and whether the argument's type is `Copy`. The caller
+    /// passes the argument whole: a non-`Copy` aggregate is moved in, and
+    /// its fields come with it, none copied on its own.
+    pub params: BTreeMap<String, ParamPart>,
+}
+
+/// A parameter's column (`BodyModel::params`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ParamPart {
+    /// The argument's column (the parameter's name).
+    pub arg: String,
+    /// The column is the argument itself, not a field column of it.
+    pub whole: bool,
+    /// The argument's type is `Copy`: the caller's value is copied in.
+    pub copy: bool,
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -1362,9 +1412,9 @@ impl BodyModel {
             };
             ArrowRecord {
                 arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
-                place: moved.map(|(p, _)| format!("{p:?}")), place_label: moved.map(|(p, _)| place_label(tcx, body, facts, p)),
+                place: moved.map(|(p, _)| format!("{p:?}")), place_label: moved.and_then(|(p, _)| place_label(tcx, body, facts, p)),
                 projected: moved.is_some_and(|(p, _)| !p.projection.is_empty()),
-                transfer: kind, edge, call: at.and_then(&callee_at), protocol: None,
+                transfer: kind, edge, call: at.and_then(&callee_at), protocol: None, branch_value: false,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -1507,7 +1557,17 @@ impl BodyModel {
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
                 if let Some(a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
-                    arrow_records.push(record(&a, Some(ev.occurrence.at), edge, None));
+                    let mut rec = record(&a, Some(ev.occurrence.at), edge, None);
+                    // D1: inside an arm of a branch whose join stores a staged
+                    // result into the destination, the transfer goes into the
+                    // arm's value; the destination receives it at the join.
+                    let dest = match &ev.fact {
+                        Fact::Move { to, .. } | Fact::Copy { to, .. } | Fact::Borrow { holder: to, .. } => Some(to.as_str()),
+                        _ => None,
+                    };
+                    rec.branch_value = dest.is_some_and(|dest| samples[found[0]].leg.iter().any(|arm| facts.joins.get(&arm.branch)
+                        .and_then(|join| join.changes.get(dest)).is_some_and(|change| change.staged_result)));
+                    arrow_records.push(rec);
                     arrows.push(a);
                 }
             }
@@ -1634,7 +1694,7 @@ impl BodyModel {
                 if defining.is_none() {
                     if let Some(p) = passed {
                         rec.place = Some(format!("{p:?}"));
-                        rec.place_label = Some(place_label(tcx, body, facts, p));
+                        rec.place_label = place_label(tcx, body, facts, p);
                         rec.projected = !p.projection.is_empty();
                     }
                 }
@@ -1660,7 +1720,7 @@ impl BodyModel {
                 rec.call = Some(callee.clone());
                 rec.protocol = protocol;
                 rec.place = Some(format!("{destination:?}"));
-                rec.place_label = Some(place_label(tcx, body, facts, *destination));
+                rec.place_label = place_label(tcx, body, facts, *destination);
                 if call_runs {
                     arrow_records.push(rec);
                     arrows.push(result);
@@ -1700,12 +1760,19 @@ impl BodyModel {
             }
         }
         // Parameters hold their values from the function's first line.
+        let mut params: BTreeMap<String, ParamPart> = BTreeMap::new();
+        let typing_env = body.typing_env(tcx);
         for arg in body.args_iter() {
             if let Some(name) = facts.bindings.locals.get(&arg) {
                 // (Its field columns too: `pair.1` holds its part of the
                 // argument from the first line, and ends with it.)
                 let prefix = format!("{name}.");
                 let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.name.starts_with(&prefix)).map(|c| c.name.clone()).collect();
+                let copy = tcx.type_is_copy_modulo_regions(typing_env, tcx.erase_and_anonymize_regions(body.local_decls[arg].ty));
+                params.insert(name.clone(), ParamPart { arg: name.clone(), whole: true, copy });
+                for field in &fields {
+                    params.entry(field.clone()).or_insert(ParamPart { arg: name.clone(), whole: false, copy });
+                }
                 for place in std::iter::once(name.clone()).chain(fields) {
                     extra.entry(place.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry"));
                     extra.entry(place).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit")));
@@ -2163,7 +2230,7 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
+            places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows, params,
         }
     }
 
