@@ -34759,9 +34759,16 @@ fn single_staged_branch_dots_follow_d1_1966() {
         ("assign_branch_holder_1455", "b@L28:dot:static_lend",
             "b's resource is immutably borrowed by this branch's value, which is stored in v after the branches join",
             "b's resource is immutably borrowed by v"),
-        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+acquire",
+        // (The text port states both sides of a row where m lends and is
+        // given its new reference, so the dot also carries mutable_borrow.)
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+mutable_borrow+acquire",
             "the original reference held in m can't be used to access that data while the borrow is live",
             "m can't be used while the borrow is live"),
+        // MIR: the then arm borrows t, the else arm reborrows *m, and m is
+        // assigned the selected value after the join.
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+mutable_borrow+acquire",
+            "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
+            "m mutably borrows a resource"),
         ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
             "h.0 immutably borrows", "after the branches join"),
         ("rv3_1916_drop_holder_short_circuit_release", "a@L7:dot:static_lend",
@@ -35021,6 +35028,50 @@ fn single_source_text_port_pins_1966() {
                 "{fixture} {var}@{line:?}: contains forbidden {bad:?}\nactual:\n{joined}");
         }
     }
+}
+
+#[test]
+fn loop_passes_exit_paths_and_arm_values_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // Book figures whose lines now start and end at a dot or a join, with
+    // every dot on a line: no invariant findings at all.
+    for name in ["book/c4_07_first_word_loop", "book/c4_09_first_word_str", "book/c9_04_question_option", "book/m_11_unreachable_arm"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+        assert!(findings.is_empty(), "{name}: {findings:?}");
+    }
+    // A `for` loop is drawn as one pass of its body, with no lanes at its
+    // head. rustc: `&mut v` after L11 (in the body) is E0502, the loop's
+    // iterator still borrows v; after L12 (the loop's last line) it
+    // compiles.
+    let svg = run_with_local_backend("for_break_borrow_end").timeline_panel_string();
+    let v = rv_elements(&svg, "v@L");
+    assert!(!v.iter().any(|(id, ..)| id.starts_with("v@L7") && id.contains(":branch_line:")), "lanes at the loop head: {v:?}");
+    assert!(v.iter().any(|(id, ..)| id == "v@L11-12:line:partial_privilege"), "v is still lent at the loop's last line: {v:?}");
+    assert!(v.iter().any(|(id, ..)| id == "v@L12-13:line:full_privilege"), "v is free after the loop: {v:?}");
+    // `return i;` (MIR: StorageDead(i) on the return path at L5): i's scope
+    // ends there on that path only; the line goes on to the end of the
+    // pass.
+    let svg = run_with_local_backend("book/c4_07_first_word_loop").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "i@L5:dot:").unwrap_or_default();
+    assert!(tip.contains("If the function returns through the `return` at L5, i goes out of scope here"), "{tip}");
+    assert!(rv_elements(&svg, "i@L5-6:line:").len() == 1, "i's line goes on past the return");
+    // A `break` ends the pass, not the scope of a variable declared
+    // outside the loop: s is dropped at the end of main (MIR: its drop is
+    // on the function's exit), so no dot at L5 says it goes out of scope.
+    let svg = run_with_local_backend("book/m_10_for_range_break").timeline_panel_string();
+    let s5 = rv_elements(&svg, "s@L5:dot:");
+    assert!(!s5.iter().any(|(_, tip, ..)| tip.contains("goes out of scope")), "{s5:?}");
+    assert!(rv_elements(&svg, "s@L9:dot:owner_go_out_of_scope").len() == 1, "s's scope ends at the end of main");
+    // `let h = if flag { Choice::M(p) } else { Choice::S(&*p) };`: MIR
+    // assigns h in each arm; the arms' lanes meet where h holds the value
+    // of the arm that ran.
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "h@L12:dot:branch_join").unwrap_or_default();
+    assert!(tip.contains("h is bound to a value (in all branches above)"), "{tip}");
+    assert!(!tip.contains("isn't moved"), "{tip}");
 }
 
 #[test]
@@ -54137,4 +54188,70 @@ fn parameter_field_column_starts_at_the_signature_1966() {
     assert!(geometry.main_segments("self.name", "full_privilege").any(|(a, b)|
         common::geometry::near(a, entry) && common::geometry::near(b, moved)),
         "self.name's line runs from its signature dot to its move");
+}
+
+// A reference returned (or downgraded) as a reborrow of itself: the model
+// has a loan from `*s` with s as its holder, but s isn't assigned on that
+// row, so s doesn't hold it. MIR for `fn downgrade(s: &mut String) ->
+// &String { s }` is `_2 = &(*_1); _0 = &(*_2)`: the shared reborrow goes
+// to the return value. (`r = &mut *r;` assigns r, which then does hold
+// the reborrow.)
+#[test]
+fn single_unassigned_self_reborrow_is_not_held_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, forbidden) in [
+        ("downgrade_ends_1414", "s@L17:dot:static_lend+mutable_die", "s immutably borrows a resource"),
+        ("join_after_early_exit", "r@L61:dot:mutable_lend+mutable_die+ref_go_out_of_scope", "r mutably borrows a resource"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_mark_titles(&svg, "dot", id);
+        assert!(!titles.is_empty(), "{fixture}: missing {id}");
+        for title in titles {
+            assert!(!title.contains(forbidden), "{fixture} {id}: forbidden {forbidden:?}, got {title:?}");
+        }
+    }
+    let svg = run_with_local_backend("reslice_in_place_1123").timeline_panel_string();
+    let titles = single_mark_titles(&svg, "dot", "r@L28:dot:mutable_lend+mutable_borrow+mutable_die+acquire");
+    assert!(!titles.is_empty() && titles.iter().all(|t| t.contains("r mutably borrows a value")), "reslice_in_place_1123 r@L28: {titles:?}");
+}
+
+// A write through a reference it already holds (`*slot = &ALT;`, MIR's
+// deref write `(*_1) = ...`) is stated as the write. The text port said
+// "slot mutably borrows a value" there (slot takes no new loan), and the
+// merged renderer left the dot empty.
+#[test]
+fn single_write_through_reference_is_stated_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, must_contain) in [
+        ("p4_indexed_review", "slot@L39:dot:acquire", "the value slot points to is modified through *slot"),
+        ("deref_assign_copy", "r@L6:dot:acquire", "the value r points to is modified through *r"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_mark_titles(&svg, "dot", id);
+        assert!(!titles.is_empty(), "{fixture}: missing {id}");
+        for title in titles {
+            assert!(title.contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {title:?}");
+            assert!(!title.contains("mutably borrows"), "{fixture} {id}: no new loan is taken, got {title:?}");
+        }
+    }
+}
+
+// D10: a drop that runs on a leaving arm's exit path keeps its drop
+// triangle (MIR drops s on the `return` edge at L9, input at L53).
+#[test]
+fn single_exit_path_drop_draws_its_triangle_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id) in [
+        ("arm_value_after_early_exit_1501", "s@L9:dot:static_reacquire+exit_path_drop"),
+        ("arm_join_boundaries_1966", "input@L53:dot:exit_path_drop"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let dots: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-id") == Some(id)).collect();
+        assert!(!dots.is_empty(), "{fixture}: missing {id}");
+        for dot in dots {
+            assert!(dot.attribute("data-tooltip-text").is_some_and(|t| t.contains("is dropped here")), "{fixture} {id}: {:?}", dot.attribute("data-tooltip-text"));
+            assert_eq!(dot.attribute("data-rv-drop"), Some("true"), "{fixture} {id}: no drop triangle");
+        }
+    }
 }

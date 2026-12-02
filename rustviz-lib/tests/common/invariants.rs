@@ -453,6 +453,8 @@ const WHOLE_RESTRICTED: &str = "can't be used as a whole";
 
 fn describes_partial_move(segment: &Seg) -> bool {
     segment.tip.contains(WHOLE_RESTRICTED)
+        // (every field moved out: rustc still calls the whole partially moved)
+        || segment.tip.contains(" is partially moved: ") && segment.tip.contains("nor any of its fields can be used")
         || segment.tip.contains("still owns part of its value")
         || (segment.tip.contains("The pattern moved ") && segment.tip.contains("payload out; nothing is left"))
 }
@@ -465,6 +467,7 @@ fn payload_move(d: &Dot, restricted: bool) -> bool {
         || restricted && d.tip.split(" / ").any(|clause| {
             let clause = clause.trim_start_matches("• ");
             clause.ends_with(" is moved")
+                || clause.starts_with("Part of ") && clause.contains(" is moved")
                 || clause.starts_with("The pattern moves ")
                 || clause.starts_with("Move from the value inside ")
         })
@@ -985,12 +988,15 @@ mod unit {
         let plain = line("p", 1, 155, 215, "full_privilege");
         let partial = plain.replace("/>",
             " data-tooltip-text=\"Part of p was moved out, so p can't be used as a whole\"/>");
+        let all_fields = plain.replace("/>",
+            " data-tooltip-text=\"p is partially moved: p.0 and p.1 were moved out, so neither p nor any of its fields can be used; nothing is left in p to drop\"/>");
         for (event, title) in [
             ("move", "p's resource is moved"),
             ("loop_exit_move", "p may have been moved"),
         ] {
             let mark = dot("p", 1, 155, event, false, title);
             assert!(!invs(&format!("{start}{mark}{partial}")).contains(&"line-after-column-ends"));
+            assert!(!invs(&format!("{start}{mark}{all_fields}")).contains(&"line-after-column-ends"));
             assert!(invs(&format!("{start}{mark}{plain}")).contains(&"line-after-column-ends"));
         }
         let scope = dot("p", 1, 155, "move owner_go_out_of_scope", false,
