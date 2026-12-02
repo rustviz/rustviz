@@ -1019,6 +1019,7 @@ pub(crate) fn lender_columns<'l>(lenders: impl Iterator<Item = &'l str>, column_
 pub(crate) struct AttachCtx {
     pub records: Vec<EffectRec>,
     pub by_location: BTreeMap<rustc_middle::mir::Location, Vec<usize>>,
+    drops: BTreeMap<usize, Vec<(String, Option<Local>, DropEffect)>>,
     /// Locals each location stores into (an assignment, a call's return).
     pub writes: BTreeMap<rustc_middle::mir::Location, BTreeSet<Local>>,
 }
@@ -1151,6 +1152,17 @@ impl EffectKind {
     }
 }
 
+/// The drop attached to this exact MIR sample. Permission changes cannot
+/// distinguish a replacement from cleanup on an exit edge.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct DropEffect {
+    pub how: &'static str,
+    pub at_reassign: bool,
+    /// Drop elaboration guards this whole value or this particular field.
+    pub flag: bool,
+    pub occurrence: Occurrence,
+}
+
 /// A point on one place's leg where a dot belongs: its drawn state changes,
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
@@ -1166,6 +1178,7 @@ pub(crate) struct ModelBoundary {
     #[serde(skip)]
     pub at: Option<rustc_middle::mir::Location>,
     pub effects: BTreeSet<EffectKind>,
+    pub drops: Vec<DropEffect>,
     /// The leg structure the MIR sample sits on (arm entry, exit route, …),
     /// or the structural boundary (fork, join, fn entry and exit, cleanup).
     pub structure: &'static str,
@@ -2127,11 +2140,29 @@ impl BodyModel {
                     _ => Vec::new(),
                 };
                 for &index in found {
+                    if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
+                        for place in &places {
+                            ctx.drops.entry(index).or_default().push((place.clone(), ev.place_local,
+                                DropEffect { how, at_reassign: *at_reassign,
+                                    flag: facts.drop_flags.contains(&ev.location)
+                                        || facts.drop_part_flags.contains(&(ev.location, place.clone())),
+                                    occurrence: ev.occurrence }));
+                        }
+                    }
                     for place in &places {
                         let local = ev.place_local.filter(|_| path_column.as_ref() == Some(place));
                         by_sample.entry(index).or_default().push((place.clone(), kind, local));
                     }
                     for (field, end) in &field_ends {
+                        if *end == EffectKind::Drop {
+                            if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
+                                ctx.drops.entry(index).or_default().push((field.clone(), ev.place_local,
+                                    DropEffect { how, at_reassign: *at_reassign,
+                                        flag: facts.drop_flags.contains(&ev.location)
+                                            || facts.drop_part_flags.contains(&(ev.location, field.clone())),
+                                        occurrence: ev.occurrence }));
+                            }
+                        }
                         by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
                         inherited_ends.insert((index, field.clone()));
                         if *end == EffectKind::Init { reinit_fields.insert((index, field.clone())); }
@@ -3753,11 +3784,14 @@ impl BodyModel {
                     if Permission { reference_live: None, ..a.clone() } == Permission { reference_live: None, ..b.clone() });
                 if !liveness_only { boundary_legs.push(sample_leg.iter().map(|arm| arm.branch).collect()); }
                 let at = point_locations(sample.output).first().copied();
-                boundaries.push(ModelBoundary { row: row, leg: label, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                let drops = ctx.drops.get(&index).into_iter().flatten()
+                    .filter(|(path, local, _)| path == name && local.is_some_and(|l| locals.contains(&l)))
+                    .map(|(_, _, drop)| drop.clone()).collect();
+                boundaries.push(ModelBoundary { row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
-            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::from([effect]), structure });
+            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
         }
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
@@ -3793,7 +3827,7 @@ impl BodyModel {
                 }
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
+                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
@@ -3855,7 +3889,7 @@ impl BodyModel {
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
-                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure });
+                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
                 }
             }
         }
@@ -3935,7 +3969,7 @@ impl BodyModel {
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {
-                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None,
+                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
                     effects: BTreeSet::from([EffectKind::ScopeEnd]), structure: "fn_exit" });
             }
         }
@@ -3995,7 +4029,7 @@ impl BodyModel {
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
                 boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
-                    attachment: Some(Attachment::LivenessEnd), at: None, effects: BTreeSet::new(), structure: "row" });
+                    attachment: Some(Attachment::LivenessEnd), at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "row" });
             }
         }
         let live = live_rows(&per_leg, &join_marks);

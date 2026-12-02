@@ -31720,6 +31720,12 @@ fn render_uncached(name: &str) -> Result<Rustviz, String> {
     // RustViz 3: every render carries the fact layer's output too
     // (`Rustviz::facts`), for the fact pins and the fact oracle.
     env::set_var("RV3_FACTS", "1");
+    // Under the single-source renderer the facts also carry the teaching
+    // contract's records (`corpus_teaching_contract_coverage`); they change
+    // nothing drawn.
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        env::set_var("RV3_CONTRACT", "1");
+    }
     let src = read_corpus(name);
     Rustviz::new(&src).map_err(|e| format!("{} failed: {}", name, e))
 }
@@ -34811,6 +34817,98 @@ fn corpus_has_no_empty_tooltips() {
          EMPTY_TOOLTIP_ALLOWLIST entry only if the blank tooltip is expected):\n  {}",
         unexpected.join("\n  ")
     );
+}
+
+fn contract_baseline_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/contract_coverage_single.tsv")
+}
+
+/// `fixture<TAB>rule<TAB>missing<TAB>forbidden`, fixtures and rules with
+/// neither left out.
+fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
+    let text = fs::read_to_string(contract_baseline_path()).unwrap_or_default();
+    text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).filter_map(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        Some(((f.first()?.to_string(), f.get(1)?.to_string()), (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?)))
+    }).collect()
+}
+
+/// The teaching contract's coverage of the single-source renderer
+/// (`RV3_SINGLE=1` only; the contract is the maintainer's of 12-02). For
+/// every mark drawn, the plugin lists the facts the contract requires and
+/// the claims it forbids, from the drawing model; `common/contract.rs`
+/// reads each tooltip against them and the model-side censuses (every drop
+/// stated, every true transfer drawn or folded). Writes the per-mark report
+/// to `$CARGO_TARGET_TMPDIR/contract-coverage.jsonl` and its summary beside
+/// it (`scripts/contract-coverage.py` reads them), and fails if any
+/// fixture's missing facts or forbidden claims for a rule rise above
+/// `tests/contract_coverage_single.tsv` (counts may only go down).
+/// `RV_WRITE_CONTRACT_BASELINE=1` rewrites the baseline from this run.
+#[test]
+fn corpus_teaching_contract_coverage() {
+    use common::contract::{check, json_line, Tally};
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        eprintln!("corpus_teaching_contract_coverage: skipped (RV3_SINGLE=1 only)");
+        return;
+    }
+    let mut names = property_snippets();
+    let issues = corpus_dir().join("rv3_issues");
+    for entry in fs::read_dir(&issues).unwrap_or_else(|e| panic!("read {:?}: {}", issues, e)) {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            names.push(format!("rv3_issues/{}", path.file_stem().unwrap().to_str().unwrap()));
+        }
+    }
+    if let Ok(only) = env::var("RV_INVARIANTS_ONLY") {
+        let prefixes: Vec<&str> = only.split(',').filter(|p| !p.is_empty()).collect();
+        names.retain(|n| prefixes.iter().any(|p| n.starts_with(p)));
+    }
+    names.sort();
+    names.dedup();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut tally = Tally::default();
+    let mut report = String::new();
+    let mut failed = Vec::new();
+    for name in &names {
+        let rv = match render_cell(name) { Ok(rv) => rv, Err(e) => { failed.push(e); continue } };
+        let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else {
+            failed.push(format!("{name}: the plugin gave no contract records (RV3_CONTRACT)"));
+            continue;
+        };
+        for judged in check(name, &rv.timeline_panel_string(), contract) {
+            tally.add(&judged);
+            report.push_str(&json_line(&judged));
+            report.push('\n');
+        }
+    }
+    let table = tally.table();
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
+    fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
+    eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
+    assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
+    let checked: BTreeSet<&String> = names.iter().collect();
+    let mut baseline = read_contract_baseline();
+    if env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1") {
+        baseline.retain(|(fixture, _), _| !checked.contains(fixture));
+        baseline.extend(tally.per_fixture.iter().map(|(k, v)| (k.clone(), *v)));
+        let mut text = String::from("# fixture\trule\tmissing\tforbidden (corpus_teaching_contract_coverage; counts may only go down)\n");
+        for ((fixture, rule), (missing, forbidden)) in &baseline {
+            text.push_str(&format!("{fixture}\t{rule}\t{missing}\t{forbidden}\n"));
+        }
+        fs::write(contract_baseline_path(), text).unwrap();
+        return;
+    }
+    let mut worse = Vec::new();
+    for ((fixture, rule), &(missing, forbidden)) in &tally.per_fixture {
+        let (m0, f0) = baseline.get(&(fixture.clone(), rule.clone())).copied().unwrap_or((0, 0));
+        if missing > m0 || forbidden > f0 {
+            worse.push(format!("{fixture} {rule}: missing {m0} -> {missing}, forbidden {f0} -> {forbidden}"));
+        }
+    }
+    assert!(worse.is_empty(),
+        "teaching-contract coverage regressed (tests/contract_coverage_single.tsv; see {}):\n{}",
+        out.join("contract-coverage.jsonl").display(), worse.join("\n"));
 }
 
 #[test]
@@ -38754,7 +38852,13 @@ fn inline_exit_drops_are_on_the_return_row() {
         let rv = run_with_local_backend(name);
         let (code, timeline) = (rv.code_panel_string(), rv.timeline_panel_string());
         let y = code_row_y(&code, row);
-        let ok = dots_where(&timeline, |lines| lines.iter().any(|l| l == drop));
+        let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
+        // The single renderer names the actual return cleanup. Keep the
+        // same source-row assertion while checking that exit's drop clause.
+        let (var, _) = drop.split_once(" goes out of scope").unwrap();
+        let exit_drop = format!("{var} goes out of scope here; {var}'s resource is dropped here");
+        let ok = dots_where(&timeline, |lines| lines.iter().any(|l|
+            l == drop || (single && l.contains(&exit_drop))));
         assert!(ok.iter().any(|(_, dy)| *dy == y),
             "{}: no dot on the {:?} row lists {:?}; dots listing it: {:?}",
             name, row, drop, dots_listing_tooltip(&timeline, drop));
@@ -53570,24 +53674,27 @@ fn issue_1966_projected_holder_reaches_its_release() {
 
 #[test]
 fn issue_1966_owned_value_reaches_its_break_drop() {
+    let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
+    let drop = if single { "w's resource is dropped" } else { "Its resource is dropped" };
     let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
     let marks = drawn_clauses(&svg, "w", "22");
-    let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains("Its resource is dropped"))
+    let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains(drop))
         .expect("the String is dropped on the break's cleanup path");
-    assert_review_title(title, &["w goes out of scope", "Its resource is dropped"], &["nothing to drop"]);
+    assert_review_title(title, &["w goes out of scope", drop], &["nothing to drop"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // The initialized String enters its destructor on the break's
     // cleanup path. The loop does not start another iteration.
     assert!(common::geometry::parse(&doc).main_segments("w", "full_privilege")
         .any(|(_, end)| common::geometry::near(end, (f64::from(*x), f64::from(*y)))));
 
+    let drop = if single { "u's resource is dropped" } else { "Its resource is dropped" };
     let svg = run_with_local_backend("exit_borrowed_owner_mut_arm").timeline_panel_string();
     let marks = drawn_clauses(&svg, "u", "21");
-    let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains("Its resource is dropped"))
+    let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains(drop))
         .expect("the String is dropped on return");
     // MIR calls len through r before dropping u. The release and the
     // drop share a mark, so the approach still shows the shared loan.
-    assert_review_title(title, &["Its resource is dropped"], &["nothing to drop"]);
+    assert_review_title(title, &[drop], &["nothing to drop"]);
     assert!(marks.iter().any(|(at_x, at_y, clause)| at_x == x && at_y == y
         && clause.contains("u's resource is no longer immutably borrowed")));
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -54380,13 +54487,12 @@ fn single_write_through_reference_is_stated_1966() {
 }
 
 // D10: a drop that runs on a leaving arm's exit path keeps its drop
-// triangle (MIR drops s on the `return` edge at L9, input at L53).
+// triangle (MIR drops s on the `return` edge at L9).
 #[test]
 fn single_exit_path_drop_draws_its_triangle_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, id) in [
         ("arm_value_after_early_exit_1501", "s@L9:dot:static_reacquire+exit_path_drop"),
-        ("arm_join_boundaries_1966", "input@L53:dot:exit_path_drop"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -54396,6 +54502,107 @@ fn single_exit_path_drop_draws_its_triangle_1966() {
             assert!(dot.attribute("data-tooltip-text").is_some_and(|t| t.contains("is dropped here")), "{fixture} {id}: {:?}", dot.attribute("data-tooltip-text"));
             assert_eq!(dot.attribute("data-rv-drop"), Some("true"), "{fixture} {id}: no drop triangle");
         }
+    }
+    // The other former witness was Option::None, not a resource drop:
+    // MIR selects the None predecessor of this let-else return.
+    let svg = run_with_local_backend("arm_join_boundaries_1966").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let dots: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")
+        && n.attribute("data-rv-var") == Some("input") && n.attribute("data-rv-line") == Some("53")).collect();
+    assert!(!dots.is_empty());
+    assert!(dots.iter().any(|n| n.attribute("data-tooltip-text").is_some_and(|t| t.contains("no payload remains to drop"))));
+    assert!(dots.iter().all(|n| n.attribute("data-rv-drop") != Some("true")));
+}
+
+// The exit's ElaborateDrops edge is not an assignment. In particular p
+// can still be uninitialized at the return, and note survives both `?`
+// successes. The visible-Drop probes and MIR are saved in the worker's
+// ast-exit artifacts; the same-row scope variants print AFTER LOOP, DROP.
+#[test]
+fn single_exit_cleanup_is_not_reassignment() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, variable, row, must_contain) in [
+        ("known_bugs/1585_unused_ref_binding_nested_return", "x3", "16", "x3's resource is dropped here"),
+        ("exit_maybe_init_1436", "p", "88", "if it is initialized"),
+        ("try_in_loop_two_on_a_line", "note", "13", "note's resource is dropped here"),
+        ("rv3_review_value_results", "b", "38", "On the early-return path through the `?` expression at"),
+        // The MIR cleanup block is drawn after the source `?`; preserve
+        // its link to that exit instead of inventing a replacement.
+        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "29", "expression at L28:C22"),
+        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "21", "expression at L20:C22"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, variable, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &[must_contain], &["acquires ownership of a new resource", "Its resource is dropped."]);
+    }
+    // MIR evaluates a? before b?. The first residual drops any Ok
+    // payload still in b; the second has already moved b into Try::branch.
+    let svg = run_with_local_backend("rv3_review_value_results").timeline_panel_string();
+    let text = drawn_clauses(&svg, "b", "38").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &[
+        "expression at L38:C18, b goes out of scope here; any resource",
+        "in its active variant is dropped here",
+        "expression at L38:C22, b goes out of scope here; no resource is dropped because its value was moved out",
+    ], &["b's resource is dropped here"]);
+    // Both successful `?`s continue to the println!, and x3 survives
+    // the fallthrough alternative of the nested if. Exit cleanup must
+    // not cut off the continuing column's live stroke.
+    for (fixture, source) in [
+        ("try_in_loop_two_on_a_line", include_str!("../../rustviz-plugin/tests/try_in_loop_two_on_a_line.rs")),
+        ("known_bugs/1585_unused_ref_binding_nested_return", include_str!("../../rustviz-plugin/tests/known_bugs/1585_unused_ref_binding_nested_return.rs")),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let defects = common::invariants::check(&common::invariants::parse(&svg), source);
+        assert!(defects.iter().all(|(kind, _)| !matches!(*kind,
+            "line-starts-nowhere" | "line-ends-nowhere" | "event-on-dead-column" | "drop-without-value")), "{fixture}: {defects:?}");
+    }
+    // Positive control: replacing a whole struct really replaces its
+    // field resources too. Preserve that teaching clause on the field.
+    let svg = run_with_local_backend("loop_exit_kept_1000").timeline_panel_string();
+    let field = drawn_clauses(&svg, "p.name", "54").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&field, &["acquires ownership of a new resource", "previous resource is dropped"], &["goes out of scope"]);
+    // Preserve the true explanation of what the collection destroys.
+    let svg = run_with_local_backend("try_reassign_1151").timeline_panel_string();
+    let title = drawn_clauses(&svg, "v", "43").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&title, &["including every String it holds"], &[]);
+    // ElaborateDrops always drops field 1 in the first (reachable)
+    // or-pattern alternative. The checked, unreachable alternative must
+    // not invent a runtime flag. Deferred initialization really has one.
+    let svg = run_with_local_backend("known_bugs/1653_or_pattern_unreachable").timeline_panel_string();
+    let field = drawn_clauses(&svg, "loop_pair.1", "52").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&field, &["acquires ownership of a new resource"], &["runtime drop flag"]);
+    let svg = run_with_local_backend("deferred_init_maybe").timeline_panel_string();
+    let title = drawn_clauses(&svg, "s", "16").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&title, &["if it still holds it", "runtime drop flag"], &["only if no branch above moved it"]);
+}
+
+#[test]
+fn single_empty_exit_has_no_payload_drop() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR's None predecessor returns without executing String drop glue.
+    for (fixture, variable, row) in [
+        ("book/c6_08_let_else", "s", "3"),
+        ("let_else_move_reborrowed_param_1537", "o", "5"),
+        ("rv3_issues/1581_letelse_ref_mut_then_if", "opt", "3"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, variable, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &["no payload remains to drop"], &[&format!("{variable}'s resource is dropped"), "Its resource is dropped", "acquires ownership of a new resource"]);
+    }
+}
+
+#[test]
+fn single_exit_scope_uses_mir_local_not_declaration_line() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, exit, end) in [
+        ("exit_outer_scope_same_row", "6", "11"),
+        ("exit_outer_scope_separate_row", "7", "12"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let exit_text = drawn_clauses(&svg, "s", exit).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&exit_text, &[], &["goes out of scope", "is dropped"]);
+        let end_text = drawn_clauses(&svg, "s", end).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&end_text, &["goes out of scope", "resource is dropped"], &[]);
     }
 }
 

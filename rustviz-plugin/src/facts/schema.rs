@@ -1566,6 +1566,9 @@ pub(crate) struct ScopeArray {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ScopeEnd {
+    /// Borrowck MIR effects whose cleanup this record describes, including
+    /// shared cleanup displayed separately from its source exit.
+    pub effect_locations: BTreeSet<Location>,
     pub inputs: BTreeSet<ScopeInput>,
     pub definitely_initialized: bool,
     /// This edge is an alternative to the normal return of a call.
@@ -1588,6 +1591,13 @@ pub(crate) struct ScopeEnd {
     pub flag: bool,
     /// Correlated MIR branches leave the place empty on this exit.
     pub empty_after_refinement: bool,
+    /// Every incoming MIR path selected a fieldless variant, without a
+    /// subsequent replacement. Used by the single-source exit wording.
+    pub fieldless_on_exit: bool,
+    /// Some variants have no droppable payload and the enum has no Drop
+    /// implementation of its own. Whole-slot initialization alone does
+    /// not establish that a resource exists on this exit.
+    pub may_have_empty_variant: bool,
     pub flag_on_some_paths: bool,
     /// Field indices in declaration order within this MIR local.
     pub field_order: Vec<usize>,
@@ -1665,6 +1675,7 @@ impl ScopeEnd {
     pub(crate) fn across(ends: &[&Self]) -> Option<Self> {
         let mut end = (*ends.iter().min_by_key(|e| (e.span, e.boundary, e.row))?).clone();
         end.inputs.extend(ends.iter().flat_map(|end| end.inputs.iter().copied()));
+        end.effect_locations.extend(ends.iter().flat_map(|end| end.effect_locations.iter().copied()));
         end.definitely_initialized = ends.iter().all(|e| e.definitely_initialized);
         let same_site = ends.iter().all(|e| e.site == end.site);
         if !ends.iter().all(|e| e.span == end.span) && !(same_site && end.site.is_some()) { return None; }
@@ -1673,6 +1684,7 @@ impl ScopeEnd {
         if !ends.iter().all(|e| e.partial == end.partial) { end.partial = None; }
         end.flag = ends.iter().all(|e| e.flag);
         end.empty_after_refinement = ends.iter().all(|e| e.empty_after_refinement);
+        end.fieldless_on_exit = ends.iter().all(|e| e.fieldless_on_exit);
         end.flag_on_some_paths = !end.flag && ends.iter().any(|e| e.flag || e.flag_on_some_paths);
         if !ends.iter().all(|e| e.effect == end.effect) {
             end.effect = if end.flag && !ends.iter().any(|e| e.effect == ScopeDrop::ByPath) {
@@ -1713,7 +1725,17 @@ pub(crate) struct ScopeEnds {
 impl ScopeEnds {
     pub(super) fn insert(&mut self, local: rustc_middle::mir::Local, column: &str, end: ScopeEnd) {
         let ends = self.places.entry(local).or_default().entry(column.to_owned()).or_default();
-        if !ends.contains(&end) { ends.push(end); }
+        // Effect identity is additive renderer metadata. Preserve the
+        // existing coalescing of otherwise identical scope descriptions.
+        if let Some(existing) = ends.iter_mut().find(|existing| {
+            let mut candidate = end.clone();
+            candidate.effect_locations = existing.effect_locations.clone();
+            candidate == **existing
+        }) {
+            existing.effect_locations.extend(end.effect_locations);
+        } else {
+            ends.push(end);
+        }
     }
 
     pub(super) fn ends_mut(&mut self) -> impl Iterator<Item = (&String, &mut ScopeEnd)> {

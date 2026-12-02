@@ -1,0 +1,543 @@
+//! The teaching-contract coverage check (cov1), test side.
+//!
+//! The plugin (`RV3_SINGLE=1 RV3_CONTRACT=1`) lists, for every mark the
+//! single-source renderer draws, the facts the teaching contract requires
+//! it to state and the claims it forbids, from the drawing model
+//! (`rustviz-plugin/src/svg_generator/svg_frontend/contract.rs`, in
+//! `facts["contract"]`). This module reads the SVG's tooltips against
+//! those lists. What a tooltip states is read through phrase families,
+//! one per fact key (`states`, `claims`): the renderer doesn't tag its
+//! sentences yet, so this is the one place that reads English. A fact on
+//! a dot also counts when an arrow at the dot, the call icon there or the
+//! stroke that starts there states it (G4).
+//!
+//! `check` gives one `Judged` per mark and per census item; `Tally` sums
+//! them per mark kind (Book figures apart) and per fixture and rule for the
+//! baseline (`contract_coverage_single.tsv`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// One tooltip-bearing element of the timeline.
+#[derive(Clone, Debug)]
+pub struct SvgMark {
+    pub elem: String,
+    pub var: String,
+    pub to: String,
+    pub line: usize,
+    pub line_end: Option<usize>,
+    pub detail: String,
+    pub hash: String,
+    pub leg: Option<String>,
+    pub text: String,
+}
+
+/// A tooltip as a student reads it: no markup, `<br>` as ` | `.
+pub fn clean(t: &str) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut rest = t.replace("<br>", " | ").replace("<br/>", " | ");
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        match rest[i..].find('>') {
+            Some(j) => rest = rest[i + j + 1..].to_owned(),
+            None => { rest = String::new(); }
+        }
+    }
+    out.push_str(&rest);
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+        .split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every element with a tooltip (headers and function columns aside).
+pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
+    let doc = match roxmltree::Document::parse(svg) { Ok(d) => d, Err(_) => return Vec::new() };
+    let mut out = Vec::new();
+    for n in doc.descendants() {
+        let Some(t) = n.attribute("data-tooltip-text") else { continue };
+        let elem = n.attribute("data-rv-kind").unwrap_or("-");
+        if matches!(elem, "header" | "fn" | "code_line") { continue; }
+        out.push(SvgMark {
+            elem: elem.to_owned(),
+            var: n.attribute("data-rv-var").unwrap_or("").to_owned(),
+            to: n.attribute("data-rv-to").unwrap_or("").to_owned(),
+            line: n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0),
+            line_end: n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()),
+            detail: n.attribute("data-rv-event").or(n.attribute("data-rv-state")).unwrap_or("").to_owned(),
+            hash: n.attribute("data-hash").unwrap_or("").to_owned(),
+            leg: n.attribute("data-rv-leg").map(str::to_owned),
+            text: clean(t),
+        });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Phrase families: what a text states (one place for all of them).
+// ---------------------------------------------------------------------------
+
+fn any(lc: &str, words: &[&str]) -> bool {
+    words.iter().any(|w| lc.contains(w))
+}
+
+fn ident(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `name` occurs in `text` as a whole name (not inside another).
+pub fn names(text: &str, name: &str) -> bool {
+    !name.is_empty() && text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].chars().next_back();
+        let after = text[i + name.len()..].chars().next();
+        !before.is_some_and(ident) && !after.is_some_and(|c| ident(c) && !name.ends_with('!'))
+    })
+}
+
+/// "mutable" not as part of "immutable".
+fn says_mutable(lc: &str) -> bool {
+    lc.match_indices("mutabl").any(|(i, _)| !lc[..i].ends_with("im")) || lc.contains("unique")
+}
+
+fn says_shared(lc: &str) -> bool {
+    any(lc, &["immutabl", "shared", "read-only", "read only"])
+}
+
+fn usable(lc: &str, how: &str) -> bool {
+    match how {
+        "full" => any(lc, &["owner", "owns", "holds", "usable", "can be used", "can read", "acquires", "value", "resource"]),
+        "readonly" => any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
+            "can't be changed", "can't be written", "can't be mutated", "cannot be modified"]),
+        "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "not usable",
+            "can't be accessed", "no access"]),
+        "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
+        "maybe" => any(lc, &["may ", "might", "maybe", "some paths", "possibly", "one path", "if ", "depending", "borrow checker"]),
+        _ => false,
+    }
+}
+
+fn dropped(lc: &str, how: &str) -> bool {
+    let drop = any(lc, &["drop", "freed", "deallocat"]);
+    match how {
+        "drops" => drop,
+        "nothing_to_drop" => any(lc, &["nothing is dropped", "nothing to drop", "no resource is dropped", "no value is dropped", "isn't dropped",
+            "not dropped", "drops nothing", "nothing left to drop", "was moved", "already moved", "moved out", "no value to drop",
+            "no resource to drop", "nothing is freed", "has no value", "holds no", "was never"]),
+        "drops_rest" => drop && any(lc, &["rest", "remaining", "other field", "still-owned", "initialized part", "field", "parts", "what's left", "allocation"]),
+        "drops_if_init" => drop && any(lc, &["if ", "only", "still", "whether", "flag", "may", "on the path", "path"]),
+        _ => drop,
+    }
+}
+
+/// Whether `text` states the fact `fact` with `args`.
+pub fn states(fact: &str, args: &[String], text: &str) -> bool {
+    let lc = text.to_lowercase();
+    let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
+    let name = |n: &str| match n {
+        "<caller>" => lc.contains("caller") || lc.contains("return") && !any(&lc, &["isn't returned", "not returned"]),
+        "<static>" => any(&lc, &["literal", "constant", "static", "\""]),
+        "<temporary>" => any(&lc, &["temporar"]),
+        _ => names(text, n) || n.contains("::") && names(text, n.rsplit("::").next().unwrap_or(n)),
+    };
+    match fact {
+        "name" => name(arg(0)),
+        "names_all" => args.iter().all(|a| name(a)),
+        "part" => {
+            let p = arg(0);
+            match p {
+                "<payload>" => any(&lc, &["payload", "inside", "contents", "some(", "ok(", "err(", "field", "value in", "variant"]),
+                _ if p.starts_with('*') => names(text, p) || any(&lc, &["points to", "referent", "pointee", "contents", "through"]),
+                _ => names(text, p) || p.rsplit_once('.').is_some_and(|(_, f)| names(text, f)) || p.split('[').next().is_some_and(|b| b != p && text.contains(&format!("{b}["))),
+            }
+        }
+        "resource" => any(&lc, &["resource", "ownership", "owns", "owner"]),
+        "value" => any(&lc, &["value", "holds", "owns", "owner", "cop", "closure", "reference"]),
+        "reference" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["reference", "borrow", "refers"]),
+        "reference_any" => any(&lc, &["reference", "borrow", "refers"]),
+        "usable" => usable(&lc, arg(0)),
+        "maybe_why" => match arg(0) {
+            "checked" => any(&lc, &["borrow checker", "checked", "imaginary"]),
+            "unassigned" => any(&lc, &["assigned", "uninitiali", "no value", "initialized", "not given", "unset"]),
+            _ => any(&lc, &["moved"]),
+        },
+        "moved" => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
+        "copied" => any(&lc, &["copy", "copied", "copies"]),
+        "result" => any(&lc, &["return", "result", "receives", "move", "cop", "given"]),
+        "moved_or_ref" => any(&lc, &["move", "cop", "reference", "borrow"]),
+        "borrowed" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["borrow", "lend", "lent", "reference", "shared"]),
+        "released" => any(&lc, &["no longer", "ends", "ended", "released", "stops", "is over", "returns", "can be used again", "isn't borrowed"]),
+        "still_borrowed" => any(&lc, &["still", "stays", "remains", "continues", "keeps", "goes on"]),
+        "dropped" => dropped(&lc, arg(0)),
+        "temp_dropped" => any(&lc, &["temporar"]) && any(&lc, &["drop", "freed"]),
+        "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),
+        "exit_path" => any(&lc, &["if the", "on the path", "path", "through the", "early", "exit", "`?`", "break", "return", "continue"]),
+        "path" => names(&lc, &arg(0).to_lowercase()) || any(&lc, &["path", "branch", "arm", "case"]),
+        "write" => {
+            let v = arg(0);
+            (any(&lc, &["through", "points to", "referent"]) || text.contains(&format!("*{v}")))
+                && any(&lc, &["chang", "modif", "writ", "assign", "stor", "updat", "replac", "set ", "increment", "add"])
+        }
+        "new_value" => any(&lc, &["new", "again", "reassign", "assigned", "acquires", "replac", "gets", "receives", "now holds", "another", "now refers"]),
+        "join_why" => any(&lc, &["because", "since", "so ", "branch", "path", "arm", "returned", "either", "both", "whichever", "one of", "if "]),
+        "never_runs" => any(&lc, &["never runs", "never executes", "never run", "unreachable", "can't be reached", "is never reached", "isn't reached",
+            "doesn't run", "never happens", "never reaches", "dead code", "never get", "never returns"]),
+        "one_pass" => any(&lc, &["one pass", "each pass", "every pass", "many times", "each iteration", "per iteration", "every iteration"]),
+        "checked" => match arg(0) {
+            "let_else" => any(&lc, &["only if the pattern matches", "pattern matches", "if the pattern", "doesn't match", "does not match"]),
+            _ => any(&lc, &["borrow checker", "checked", "never runs", "imaginary", "never reaches"]),
+        },
+        "box_freed" => any(&lc, &["allocation", "freed", "heap", "box"]),
+        "pointee" => any(&lc, &["points to", "referent", "pointee", "through"]) || text.contains(&format!("*{}", arg(0))),
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Forbidden claims.
+// ---------------------------------------------------------------------------
+
+/// The text after each whole-name occurrence of `name`, up to the end of
+/// its sentence or clause.
+fn after_name<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
+    let mut out = Vec::new();
+    if name.is_empty() { return out; }
+    for (i, _) in text.match_indices(name) {
+        let before = text[..i].chars().next_back();
+        if before.is_some_and(ident) { continue; }
+        let rest = &text[i + name.len()..];
+        if rest.chars().next().is_some_and(ident) { continue; }
+        let end = rest.find(['.', ';', '|', '(']).unwrap_or(rest.len());
+        out.push(&rest[..end]);
+    }
+    out
+}
+
+/// Whether `text` makes the forbidden claim `fact`: the evidence if so.
+pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
+    let lc = text.to_lowercase();
+    let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
+    let found = |w: &str| lc.contains(w).then(|| w.to_owned());
+    let first = |ws: &[&str]| ws.iter().find_map(|w| found(w));
+    let subject = |starts: &[&str]| after_name(text, arg(0)).into_iter().find_map(|rest| {
+        starts.iter().find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
+    });
+    match fact {
+        "mir_name" => {
+            let words: Vec<&str> = text.split(|c: char| !ident(c)).collect();
+            words.iter().find(|w| (w.starts_with('_') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()))
+                    || (w.starts_with("bb") && w.len() > 2 && w[2..].chars().all(|c| c.is_ascii_digit())))
+                .map(|w| (*w).to_owned())
+                .or_else(|| [" as Some)", " as Ok)", " as Err)", " as None)", "<return>", "<temp>"].iter().find(|p| text.contains(*p)).map(|p| (*p).to_owned()))
+        }
+        "later_row" => {
+            let last: usize = arg(0).parse().unwrap_or(usize::MAX);
+            let mut found = None;
+            for (i, _) in text.match_indices('L') {
+                if text[..i].chars().next_back().is_some_and(ident) { continue; }
+                let digits: String = text[i + 1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                let Ok(n) = digits.parse::<usize>() else { continue };
+                let ctx = text[..i].to_lowercase();
+                // (an exit named as a path condition, or a past row)
+                if n > last && !ctx.ends_with("through the `break` at ") && !ctx.ends_with("through the `return` at ")
+                    && !ctx.ends_with("through the `continue` at ") && !ctx.ends_with("used at ") {
+                    found = Some(format!("L{n}"));
+                }
+            }
+            found
+        }
+        "owner_word" => subject(&[" is the owner", " owns", " is still the owner", " remains the owner", " acquires ownership"]),
+        "resource_word" => subject(&["'s resource", " is the owner of the resource", " owns a resource", " owns the resource",
+            " acquires ownership of a resource", " acquires ownership of the resource", " acquires ownership of a new resource",
+            " goes out of scope. Its resource", "'s previous resource"]),
+        "resource_any" => found("resource"),
+        "copyable_word" => subject(&[" holds a copyable", " is copyable", "'s copyable", " is a copyable", " holds a copy"]),
+        "drop_word" => subject(&[" is dropped", "'s resource is dropped", "'s value is dropped", " goes out of scope. Its resource is dropped",
+            " goes out of scope and is dropped", " goes out of scope. Its value is dropped"]),
+        "reassign_word" => subject(&[" acquires ownership of a new", " gets a new", " is assigned a new", " is reassigned", " is given a new"])
+            .or_else(|| first(&["replacement is stored", "previous resource is dropped", "previous value is dropped", "old value is dropped"])),
+        "prev_dropped" => first(&["previous resource is dropped", "old value is dropped", "old resource is dropped", "previous value is dropped"]),
+        "nothing_above" => first(&["no branch above moved", "nothing above moved", "only if no branch above"]),
+        "not_moved_in_branches" => first(&["isn't moved in any of the branches", "not moved in any of the branches", "wasn't moved in any"]),
+        // (not "Part of p's resource is moved", nor "*b's resource": the
+        // part named)
+        "whole_move" => text.match_indices(arg(0)).filter(|(i, _)| !text[..*i].chars().next_back().is_some_and(|c| ident(c) || c == '*' || c == '.')
+                && !text[*i + arg(0).len()..].chars().next().is_some_and(|c| ident(c) || c == '.' || c == '['))
+            .filter(|(i, _)| !text[..*i].to_lowercase().ends_with("part of "))
+            .find_map(|(i, _)| {
+                let rest = &text[i + arg(0).len()..];
+                ["'s resource is moved", " is moved", "'s value is moved", " moves", " was moved"].iter()
+                    .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
+            }),
+        "moved_as_fact" => (states("moved", &[], text) && !any(&lc, &["never runs", "checked", "imaginary", "would", "never reach"])).then(|| "moved".to_owned()),
+        "borrow_ends" => after_name(text, arg(0)).into_iter().find(|rest| rest.starts_with("'s") && rest.contains("borrow") && rest.contains(" ends"))
+            .map(|rest| format!("{}{}", arg(0), rest)),
+        "hedge" => text.match_indices("f ").find_map(|(i, _)| {
+            let start = text[..i].ends_with('I') || text[..i].ends_with('i');
+            let rest = &text[i + 2..];
+            let word: String = rest.chars().take_while(|c| ident(*c) || *c == '.').collect();
+            (start && !word.is_empty() && rest[word.len()..].starts_with(" holds")).then(|| format!("if {word} holds"))
+        }),
+        "out_of_scope" => subject(&[" goes out of scope"]),
+        "never_assigned" => first(&["never assigned", "never been assigned", "was never given"]),
+        "write_misread" => first(&["(moved from"]).or_else(|| subject(&[" is given a copy", " mutably borrows", " immutably borrows", " is borrowed here"])),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Judging a figure.
+// ---------------------------------------------------------------------------
+
+/// One mark (or census item) judged: which facts it was asked for and
+/// which it didn't state, and which forbidden claims it made.
+#[derive(Clone, Debug)]
+pub struct Judged {
+    pub fixture: String,
+    pub elem: String,
+    pub var: String,
+    pub line: usize,
+    pub line_end: Option<usize>,
+    pub kinds: Vec<String>,
+    pub text: String,
+    /// (rule, kind, fact, args)
+    pub required: Vec<(String, String, String, Vec<String>)>,
+    pub missing: Vec<(String, String, String, Vec<String>)>,
+    pub forbidden: Vec<(String, String, String, String)>,
+    pub info: Vec<String>,
+}
+
+fn req_of(v: &serde_json::Value) -> (String, String, String, Vec<String>) {
+    let s = |k: &str| v[k].as_str().unwrap_or("").to_owned();
+    (s("rule"), s("kind"), s("fact"), v["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect())
+}
+
+/// How a record and an SVG element are matched: the attributes the SVG
+/// carries (a stroke drawn as a group has no `data-hash`, so none is used).
+fn key(elem: &str, var: &str, to: &str, line: usize, end: Option<usize>, detail: &str, leg: Option<&str>) -> String {
+    let to = if matches!(to, "the caller" | "Caller") { "caller" } else { to };
+    match elem {
+        "arrow" => format!("arrow|{var}|{to}|{line}"),
+        "dot" | "stop_bar" | "bracket" => format!("{elem}|{var}|{line}|{}|{detail}", end.map_or(String::new(), |e| e.to_string())),
+        _ => format!("{elem}|{var}|{line}|{}|{detail}|{}", end.map_or(String::new(), |e| e.to_string()), leg.unwrap_or("")),
+    }
+}
+
+/// Judges one figure: its timeline SVG against the plugin's contract
+/// records.
+pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judged> {
+    let marks = svg_marks(svg);
+    let records: Vec<&serde_json::Value> = contract["marks"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
+    let mut by_key: HashMap<String, Vec<&serde_json::Value>> = HashMap::new();
+    for r in &records {
+        let s = |k: &str| r[k].as_str().unwrap_or("").to_owned();
+        let k = key(&s("elem"), &s("var"), &s("to"), r["line"].as_u64().unwrap_or(0) as usize, r["line_end"].as_u64().map(|e| e as usize),
+            &s("detail"), r["leg"].as_str());
+        by_key.entry(k).or_default().push(r);
+    }
+    // The SVG's marks pooled by key: the parts of one stroke, one dot.
+    let mut groups: BTreeMap<String, Vec<&SvgMark>> = BTreeMap::new();
+    for m in marks.iter().filter(|m| m.elem != "call") {
+        groups.entry(key(&m.elem, &m.var, &m.to, m.line, m.line_end, &m.detail, m.leg.as_deref())).or_default().push(m);
+    }
+    let pooled = |ms: &[&SvgMark]| -> String {
+        let mut seen = BTreeSet::new();
+        ms.iter().filter(|m| seen.insert(m.text.clone())).map(|m| m.text.as_str()).collect::<Vec<_>>().join(" || ")
+    };
+    // G4: what an arrow or call icon at a dot, or the stroke that starts
+    // there, states.
+    let neighbours = |var: &str, line: usize| -> String {
+        marks.iter().filter(|n| match n.elem.as_str() {
+            "arrow" => n.line == line && (n.var == var || n.to == var),
+            "call" => n.line == line && n.var == var,
+            "line" | "branch_line" => n.line == line && n.var == var && !n.detail.ends_with("_gray"),
+            _ => false,
+        }).map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ")
+    };
+    let mut out = Vec::new();
+    for (k, ms) in &groups {
+        let m = ms[0];
+        let text = pooled(ms);
+        let Some(recs) = by_key.get(k) else {
+            out.push(Judged {
+                fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
+                kinds: vec!["unmatched".to_owned()], text, required: Vec::new(), missing: Vec::new(), forbidden: Vec::new(), info: Vec::new(),
+            });
+            continue;
+        };
+        let mut kinds: Vec<String> = Vec::new();
+        let mut required = Vec::new();
+        let mut forbid = Vec::new();
+        let mut info = Vec::new();
+        for r in recs {
+            for kd in r["kinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str()) {
+                if !kinds.iter().any(|x| x == kd) { kinds.push(kd.to_owned()); }
+            }
+            for q in r["required"].as_array().into_iter().flatten() { let q = req_of(q); if !required.contains(&q) { required.push(q); } }
+            for q in r["forbidden"].as_array().into_iter().flatten() { let q = req_of(q); if !forbid.contains(&q) { forbid.push(q); } }
+            for i in r["info"].as_array().into_iter().flatten().filter_map(|i| i.as_str()) { info.push(i.to_owned()); }
+        }
+        let around = if m.elem == "dot" {
+            let mut t = neighbours(&m.var, m.line);
+            // (A part's move: its parent's dot and stroke there, too.)
+            // (and the parent's stroke just after it: "p is partly moved")
+            if let Some((parent, _)) = m.var.rsplit_once('.') {
+                let p = marks.iter().filter(|n| n.line == m.line && (n.var == parent && matches!(n.elem.as_str(), "dot" | "line" | "branch_line")
+                        || n.elem == "arrow" && (n.var == parent || n.to == parent))
+                        || n.var == parent && matches!(n.elem.as_str(), "line" | "branch_line") && n.line <= m.line && n.line_end.is_some_and(|e| e > m.line))
+                    .map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
+                t = format!("{t} || {p}");
+            }
+            t
+        } else { String::new() };
+        let with_neighbours = format!("{text} || {around}");
+        let missing: Vec<_> = required.iter().filter(|(_, _, fact, args)| !states(fact, args, &with_neighbours)).cloned().collect();
+        let forbidden: Vec<_> = forbid.iter().filter_map(|(rule, kind, fact, args)| claims(fact, args, &text).map(|e| (rule.clone(), kind.clone(), fact.clone(), e))).collect();
+        out.push(Judged {
+            fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
+            kinds, text, required, missing, forbidden, info,
+        });
+    }
+    // Censuses: a fact some mark must state, a transfer drawn or folded.
+    for c in contract["census"].as_array().into_iter().flatten() {
+        let rule = c["rule"].as_str().unwrap_or("").to_owned();
+        let var = c["var"].as_str().unwrap_or("").to_owned();
+        let lines: Vec<usize> = c["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_u64().map(|l| l as usize)).collect();
+        let line = lines.first().copied().unwrap_or(0);
+        if rule == "CENSUS.TRANSFER" {
+            let status = c["status"].as_str().unwrap_or("").to_owned();
+            let (from, to) = (c["from"].as_str().unwrap_or(""), c["to"].as_str().unwrap_or(""));
+            let kind = "census:transfer".to_owned();
+            let ok = !status.ends_with(" not_drawn") && !status.ends_with(" no_model_arrow");
+            // (A borrow passed to a call is drawn as the call's icon on the
+            // lender's column.)
+            // (The census names a place by its variable; a field's arrow
+            // starts on the field's column.)
+            let root = |v: &str| v.split(['.', '[']).next().unwrap_or(v).to_owned();
+            let drawn_in_svg = !status.ends_with(" drawn") || marks.iter().any(|m| m.line == line && match m.elem.as_str() {
+                "arrow" => root(&m.var) == from || m.var.rsplit("::").next() == Some(from) || root(&m.to) == to || to == "<caller>" && m.to == "caller",
+                "call" => root(&m.var) == from,
+                _ => false,
+            });
+            let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
+            out.push(Judged {
+                fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None, kinds: vec![kind],
+                text: status.clone(), required: vec![req.clone()], missing: if ok && drawn_in_svg { Vec::new() } else { vec![req] },
+                forbidden: Vec::new(), info: if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] } else { Vec::new() },
+            });
+            continue;
+        }
+        let q = req_of(&c["required"]);
+        let fn_line = c["fn_line"].as_u64().unwrap_or(0);
+        // Candidates: the place's marks on those lines (any mark there, for
+        // a temporary or a note), in this body.
+        let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
+            && r["line"].as_u64() == Some(m.line as u64));
+        let cands: Vec<&SvgMark> = marks.iter().filter(|m| (var.is_empty() || m.var == var) && in_body(m)
+            && lines.iter().any(|&l| l >= m.line && l <= m.line_end.unwrap_or(m.line))).collect();
+        let text = cands.iter().map(|m| m.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
+        let stated = states(&q.2, &q.3, &text);
+        out.push(Judged {
+            fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: lines.last().copied().filter(|&l| l != line),
+            kinds: vec![q.1.clone()], text, required: vec![q.clone()], missing: if stated { Vec::new() } else { vec![q] },
+            forbidden: Vec::new(), info: Vec::new(),
+        });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Tallies.
+// ---------------------------------------------------------------------------
+
+#[derive(Default, Clone, Copy)]
+pub struct KindRow {
+    pub marks: usize,
+    pub gap_marks: usize,
+    pub required: usize,
+    pub missing: usize,
+    pub forbidden: usize,
+}
+
+#[derive(Default)]
+pub struct Tally {
+    /// (book?, kind) -> row
+    pub kinds: BTreeMap<(bool, String), KindRow>,
+    /// (book?, rule) -> (required, missing, forbidden)
+    pub rules: BTreeMap<(bool, String), (usize, usize, usize)>,
+    /// (fixture, rule) -> (missing, forbidden), for the baseline.
+    pub per_fixture: BTreeMap<(String, String), (usize, usize)>,
+}
+
+impl Tally {
+    pub fn add(&mut self, j: &Judged) {
+        let book = j.fixture.starts_with("book/");
+        for k in &j.kinds {
+            let row = self.kinds.entry((book, k.clone())).or_default();
+            row.marks += 1;
+            let req: Vec<_> = j.required.iter().filter(|r| r.1 == *k).collect();
+            let miss = j.missing.iter().filter(|r| r.1 == *k).count();
+            row.required += req.len();
+            row.missing += miss;
+            row.forbidden += j.forbidden.iter().filter(|r| r.1 == *k).count();
+            if miss > 0 { row.gap_marks += 1; }
+        }
+        for r in &j.required {
+            let e = self.rules.entry((book, r.0.clone())).or_default();
+            e.0 += 1;
+        }
+        for r in &j.missing {
+            self.rules.entry((book, r.0.clone())).or_default().1 += 1;
+            self.per_fixture.entry((j.fixture.clone(), r.0.clone())).or_default().0 += 1;
+        }
+        for r in &j.forbidden {
+            self.rules.entry((book, r.0.clone())).or_default().2 += 1;
+            self.per_fixture.entry((j.fixture.clone(), r.0.clone())).or_default().1 += 1;
+        }
+    }
+
+    /// The summary table: per mark kind, non-Book and Book.
+    pub fn table(&self) -> String {
+        let mut s = String::new();
+        for book in [false, true] {
+            s.push_str(if book { "\nBook figures\n" } else { "Non-Book figures\n" });
+            s.push_str(&format!("{:<22} {:>7} {:>9} {:>7} {:>9} {:>8} {:>9}\n", "kind", "marks", "gap marks", "rate", "required", "missing", "forbidden"));
+            let mut total = KindRow::default();
+            for ((b, k), r) in &self.kinds {
+                if *b != book { continue; }
+                let rate = if r.marks > 0 { 100.0 * r.gap_marks as f64 / r.marks as f64 } else { 0.0 };
+                s.push_str(&format!("{:<22} {:>7} {:>9} {:>6.1}% {:>9} {:>8} {:>9}\n", k, r.marks, r.gap_marks, rate, r.required, r.missing, r.forbidden));
+                if !k.starts_with("census") && !k.starts_with("note") && k != "unmatched" {
+                    total.marks += r.marks; total.gap_marks += r.gap_marks; total.required += r.required; total.missing += r.missing; total.forbidden += r.forbidden;
+                }
+            }
+            let rate = if total.marks > 0 { 100.0 * total.gap_marks as f64 / total.marks as f64 } else { 0.0 };
+            s.push_str(&format!("{:<22} {:>7} {:>9} {:>6.1}% {:>9} {:>8} {:>9}\n", "(mark kinds)", total.marks, total.gap_marks, rate, total.required, total.missing, total.forbidden));
+        }
+        s.push_str("\nPer rule (non-Book required/missing/forbidden; Book required/missing/forbidden)\n");
+        let rules: BTreeSet<&String> = self.rules.keys().map(|(_, r)| r).collect();
+        for r in rules {
+            let a = self.rules.get(&(false, r.clone())).copied().unwrap_or_default();
+            let b = self.rules.get(&(true, r.clone())).copied().unwrap_or_default();
+            s.push_str(&format!("{:<18} {:>7} {:>7} {:>6}   {:>5} {:>5} {:>4}\n", r, a.0, a.1, a.2, b.0, b.1, b.2));
+        }
+        s.push_str(&format!("\n{}\n", self.summary_line()));
+        s
+    }
+
+    /// One line for the dashboard: missing required facts and forbidden
+    /// claims over every rule (censuses and notes too), all figures, then
+    /// the Book's share. `scripts/contract-coverage.py` prints the same.
+    pub fn summary_line(&self) -> String {
+        let sum = |book: Option<bool>| self.rules.iter().filter(|((b, _), _)| book.is_none_or(|x| x == *b))
+            .fold((0, 0), |(m, f), (_, r)| (m + r.1, f + r.2));
+        let (all, book) = (sum(None), sum(Some(true)));
+        format!("contract-summary: missing {} forbidden {} book-missing {} book-forbidden {}", all.0, all.1, book.0, book.1)
+    }
+}
+
+/// A `Judged` as one JSON line of the report (`scripts/contract-coverage.py`).
+pub fn json_line(j: &Judged) -> String {
+    let reqs = |v: &[(String, String, String, Vec<String>)]| v.iter().map(|(r, k, f, a)| serde_json::json!([r, k, f, a])).collect::<Vec<_>>();
+    serde_json::json!({
+        "fixture": j.fixture, "elem": j.elem, "var": j.var, "line": j.line, "line_end": j.line_end, "kinds": j.kinds,
+        "text": j.text, "required": reqs(&j.required), "missing": reqs(&j.missing),
+        "forbidden": j.forbidden.iter().map(|(r, k, f, e)| serde_json::json!([r, k, f, e])).collect::<Vec<_>>(), "info": j.info,
+    }).to_string()
+}

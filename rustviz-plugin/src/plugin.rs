@@ -301,7 +301,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
                 loop_heads: crate::svg_generator::svg_frontend::timeline_panel::single::loop_heads(tcx, facts),
                 exits: crate::svg_generator::svg_frontend::timeline_panel::single::exit_rows(tcx, local_def_id),
                 exit_scopes: crate::svg_generator::svg_frontend::timeline_panel::single::exit_scopes(tcx, local_def_id),
-                decl_lines: facts.vars.iter().map(|v| (v.local, v.decl_line)).collect(),
+                scope_ends: facts.scope_ends.clone(),
+            exit_positions: crate::svg_generator::svg_frontend::timeline_panel::single::exit_positions(tcx, facts),
+                exit_scope_locals: crate::svg_generator::svg_frontend::timeline_panel::single::exit_scope_locals(tcx, facts, local_def_id),
                 loan_kinds: crate::svg_generator::svg_frontend::timeline_panel::single::loan_kinds(facts),
                 deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
                 boundary_hirs: BTreeMap::new(),
@@ -405,7 +407,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             loop_heads: crate::svg_generator::svg_frontend::timeline_panel::single::loop_heads(tcx, facts),
             exits: crate::svg_generator::svg_frontend::timeline_panel::single::exit_rows(tcx, def_id),
             exit_scopes: crate::svg_generator::svg_frontend::timeline_panel::single::exit_scopes(tcx, def_id),
-            decl_lines: facts.vars.iter().map(|v| (v.local, v.decl_line)).collect(),
+            scope_ends: facts.scope_ends.clone(),
+            exit_positions: crate::svg_generator::svg_frontend::timeline_panel::single::exit_positions(tcx, facts),
+            exit_scope_locals: crate::svg_generator::svg_frontend::timeline_panel::single::exit_scope_locals(tcx, facts, def_id),
             loan_kinds: crate::svg_generator::svg_frontend::timeline_panel::single::loan_kinds(facts),
             deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
             boundary_hirs: BTreeMap::new(),
@@ -501,6 +505,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // Pass information to svg-generator
   if single {
     crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
+    crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
   }
   match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout, draw_models) {
     Ok(_) => {}

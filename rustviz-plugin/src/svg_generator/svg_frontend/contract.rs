@@ -1,0 +1,1090 @@
+//! `RV3_CONTRACT=1` (with `RV3_SINGLE=1`): the teaching-contract coverage
+//! check's model side (cov1). For every mark the single-source renderer
+//! draws, the facts the teaching contract (`docs/rustviz3/teaching-contract.md`
+//! in the maintainer tools, adopted 12-02) requires it to state, and the
+//! claims it forbids, from the drawing model and the fact layer only: the
+//! mark's place, rows and leg, its boundaries' effects, the cells, loans and
+//! `Fact`s there. Never from the renderer's wording. Plus the model-side
+//! censuses (answer 5): every drop is stated somewhere, every true transfer
+//! is drawn or deliberately folded (D13).
+//!
+//! The renderer calls the hooks below as it emits each mark; they change
+//! nothing it draws. The records go to the plugin's fact dump as
+//! `facts["contract"]`; `rustviz-lib/tests/common/contract.rs` reads the
+//! SVG's tooltips against them (phrase families, one per fact key) and
+//! reports per mark kind.
+//!
+//! Each requirement is named after its contract rule (`RULES`). A fact the
+//! model doesn't have (an aggregate's destination, per-leg definite
+//! occupancy) is no requirement: the record says so in `info`.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::*;
+use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, ModelBoundary, Permission};
+use crate::facts::schema::{Fact, LoanInfo};
+use crate::facts::table::Cell;
+
+/// The contract's rules, by id: (id, mark kind, what it asks).
+pub(crate) const RULES: &[(&str, &str, &str)] = &[
+    ("G1", "*", "no MIR names (`_3`, `bb2`, `(o as Some).0`)"),
+    ("G2", "*", "\"resource\" only for a type that needs drop; \"copyable\" only for a Copy type"),
+    ("G3", "*", "say which path a mark is about where its row doesn't show it"),
+    ("G6", "*", "a mark describes its own row and interval, never a later effect"),
+    ("OWN.R1", "stroke:own", "owns a resource or holds a value"),
+    ("OWN.R2", "stroke:own", "what the place can do now (Permission)"),
+    ("OWN.C1", "stroke:own", "borrowed: by whom (one live holder, or D2's region holder)"),
+    ("OWN.C2", "stroke:own", "partly moved: which part left"),
+    ("OWN.C3", "stroke:own", "maybe: why (moved, unassigned, the borrow checker's path)"),
+    ("OWN.C4", "stroke:own", "its value holds references: which places it keeps borrowed"),
+    ("OWN.F1", "stroke:own", "no \"owner\" for a partly moved place"),
+    ("REF.R1", "stroke:ref", "it is a reference, shared or mutable"),
+    ("REF.R2", "stroke:ref", "what it refers to, when the model knows (answer 1)"),
+    ("REF.C1", "stroke:ref", "reborrowed: what it can do now"),
+    ("REF.F1", "stroke:ref", "a reference never owns"),
+    ("LANE.R1", "lane:inactive", "which path the lane is"),
+    ("INIT.R1", "dot:init", "it now owns a resource or holds a value"),
+    ("INIT.R2", "dot:init", "where the value comes from"),
+    ("INIT.C1", "dot:init", "a reference: what it refers to"),
+    ("MOVEIN.R1", "dot:move_in", "it takes ownership"),
+    ("MOVEIN.R2", "dot:move_in", "from which place"),
+    ("MOVEIN.C1", "dot:move_in", "a moved reference names what it refers to"),
+    ("MOVE.R1", "dot:move_out", "the value is moved, not copied"),
+    ("MOVE.R2", "dot:move_out", "what left: which part, for a projection"),
+    ("MOVE.R3", "dot:move_out", "where it went"),
+    ("MOVE.C1", "dot:move_out", "a `&mut` moved: the reference is moved, not what it points to"),
+    ("MOVE.F1", "dot:move_out", "no whole-value move when only a part moved"),
+    ("MOVE.F2", "dot:move_out", "no move stated as fact on a path that never runs"),
+    ("COPY.R1", "dot:copy", "a copy is made"),
+    ("COPY.R2", "dot:copy", "what is copied (`*r` vs the reference)"),
+    ("COPY.R3", "dot:copy", "where to"),
+    ("PART.R1", "dot:partial", "which part left"),
+    ("PART.R2", "dot:partial", "the parent is partly moved"),
+    ("PART.R3", "dot:partial", "where the part went"),
+    ("PART.C1", "dot:partial", "a Box's contents moved: its allocation is freed at its drop"),
+    ("PART.F1", "dot:partial", "no \"x is moved\"/\"x's resource is moved\" for a part"),
+    ("LEND.R1", "dot:borrow", "lender: it is borrowed, shared or mutable"),
+    ("LEND.R2", "dot:borrow", "lender: by whom"),
+    ("LEND.R3", "dot:borrow", "lender: what it can do meanwhile"),
+    ("HOLD.R1", "dot:borrow", "holder: it now holds a reference, shared or mutable"),
+    ("HOLD.R2", "dot:borrow", "holder: to what (the exact lender)"),
+    ("REL.R1", "dot:release", "lender: no longer borrowed by this loan"),
+    ("REL.R2", "dot:release", "lender: whose borrow ended"),
+    ("REL.H1", "dot:release", "holder: its borrow of the lender ends"),
+    ("REL.C1", "dot:release", "still borrowed by another loan"),
+    ("REL.C2", "dot:release", "the reference is passed on (HoldEnd): who keeps it"),
+    ("REL.F1", "dot:release", "no \"If x holds …\" hedge when the model knows"),
+    ("REL.F2", "dot:release", "no \"the borrow ends\" for a reference passed on or returned"),
+    ("WRITE.R1", "dot:write", "the value r points to changes"),
+    ("WRITE.R2", "dot:write", "which place, when the model knows one lender"),
+    ("WRITE.C1", "dot:write", "the old value needs drop: it is dropped and the new one stored"),
+    ("WRITE.F1", "dot:write", "no \"(moved from x)\", \"r borrows\" or \"r is given a copy\" for a write"),
+    ("REASSIGN.R1", "dot:reassign", "it gets a new value"),
+    ("REASSIGN.R2", "dot:reassign", "what happened to the old value"),
+    ("REASSIGN.C1", "dot:reassign", "a reference repointed: what it refers to now"),
+    ("REASSIGN.F1", "dot:*", "no reassignment wording on a row where no assignment runs"),
+    ("REASSIGN.F2", "dot:reassign", "no \"previous resource is dropped\" when nothing is dropped"),
+    ("REASSIGN.F3", "dot:*", "no \"only if no branch above moved it\" (D5)"),
+    ("DROP.R1", "dot:drop", "it goes out of scope"),
+    ("DROP.R2", "dot:drop", "for a type that needs drop: what is dropped"),
+    ("DROP.C1", "dot:drop", "on an exit path: which path (D10)"),
+    ("DROP.F1", "dot:*", "no \"dropped\" for a Copy value or a reference"),
+    ("DROP.F2", "dot:*", "no \"goes out of scope\" where its scope doesn't end"),
+    ("DROP.F3", "dot:*", "no \"never assigned a value\" for a binding that had one"),
+    ("JOIN.R1", "dot:join", "the state after the join"),
+    ("JOIN.R2", "dot:join", "why, when the incoming paths differ"),
+    ("JOIN.F1", "dot:join", "no \"isn't moved in any of the branches above\" when a branch moved it"),
+    ("ARROW.R1", "arrow:*", "the transfer's kind (move, copy, shared/mutable borrow, release)"),
+    ("ARROW.R2", "arrow:*", "its exact source"),
+    ("ARROW.R3", "arrow:*", "its destination"),
+    ("ARROW.F1", "arrow:*", "no \"If x holds …\" hedge on a release the model knows"),
+    ("NOTE.UNREACHABLE", "note:unreachable", "code that never runs says so (answer 4)"),
+    ("NOTE.LOOP", "note:loop", "RustViz draws one pass of the loop"),
+    ("NOTE.CHECKED", "note:checked", "which path the text describes, where that path isn't drawn"),
+    ("CENSUS.DROP", "census:drop", "every drop that drops something is stated on some mark"),
+    ("CENSUS.TRANSFER", "census:transfer", "every true transfer is drawn or deliberately folded (D13)"),
+];
+
+/// One required or forbidden fact: the contract rule, the mark kind it
+/// applies to, the fact key (the test's phrase family) and its arguments
+/// (place names as the drawing shows them, a loan kind, a drop's `how`).
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Req {
+    pub rule: &'static str,
+    pub kind: &'static str,
+    pub fact: &'static str,
+    pub args: Vec<String>,
+}
+
+/// One mark as the SVG shows it (its `data-rv-*` attributes, for the
+/// test to find it) and what the contract asks of it.
+#[derive(Debug, Serialize, Default)]
+pub(crate) struct Mark {
+    pub elem: &'static str,
+    pub var: String,
+    pub to: Option<String>,
+    pub line: usize,
+    pub line_end: Option<usize>,
+    pub detail: String,
+    pub hash: Option<u64>,
+    pub leg: Option<String>,
+    pub fn_line: usize,
+    pub kinds: Vec<&'static str>,
+    pub required: Vec<Req>,
+    pub forbidden: Vec<Req>,
+    /// Requirements the model can't decide yet (the contract's "facts the
+    /// model doesn't have"), for the report.
+    pub info: Vec<String>,
+}
+
+/// A model-side census item (answer 5): a fact some mark must state
+/// (`var`'s marks on `lines`, or any mark on those lines with `var` empty),
+/// or a transfer and whether it is drawn or folded.
+#[derive(Debug, Serialize)]
+pub(crate) struct Census {
+    pub rule: &'static str,
+    pub fn_line: usize,
+    pub var: String,
+    pub lines: Vec<usize>,
+    pub required: Option<Req>,
+    /// For a transfer: its endpoints as the arrow names them, and
+    /// "drawn", "folded:<why>", "not_drawn", "no_model_arrow" or
+    /// "dest_unknown".
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Default, Serialize)]
+pub(crate) struct Output {
+    pub rules: Vec<(&'static str, &'static str, &'static str)>,
+    pub marks: Vec<Mark>,
+    pub census: Vec<Census>,
+}
+
+/// What the fact layer says about one body, beside its model.
+pub(crate) struct BodyIndex {
+    pub def_id: rustc_hir::def_id::DefId,
+    pub vars: Vec<VarLite>,
+    /// Every fact by row.
+    pub facts: BTreeMap<usize, Vec<(Fact, rustc_middle::mir::Location, Vec<String>)>>,
+    pub dead_lines: BTreeSet<usize>,
+    /// Each loop's first and last line.
+    pub loops: Vec<(usize, usize)>,
+    /// Each `let … else`'s line and the places it binds.
+    pub let_else: Vec<(usize, Vec<String>)>,
+    /// Each branch's join: whether only the borrow checker reaches it, and
+    /// each incoming edge's states (`JoinEdge`: runs, place -> state).
+    pub joins: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, (bool, Vec<(bool, BTreeMap<String, &'static str>)>)>,
+}
+
+/// The parts of a `VarInfo` the rules read.
+#[derive(Clone)]
+pub(crate) struct VarLite { pub name: String, pub local: usize, pub copy: bool, pub needs_drop: bool }
+
+thread_local! {
+    static INDEX: RefCell<Vec<BodyIndex>> = const { RefCell::new(Vec::new()) };
+    static OUT: RefCell<Output> = RefCell::new(Output::default());
+}
+
+pub(crate) fn enabled() -> bool {
+    super::enabled() && std::env::var_os("RV3_CONTRACT").is_some_and(|v| v == "1")
+}
+
+/// Indexes the crate's facts for the hooks (called once, before rendering).
+pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::CrateFacts) {
+    if !enabled() { return; }
+    let index = facts.bodies.iter().map(|b| {
+        let mut by_row: BTreeMap<usize, Vec<(Fact, rustc_middle::mir::Location, Vec<String>)>> = BTreeMap::new();
+        for row in &b.rows {
+            // (Unwind drops are never drawn, by design.)
+            for ev in row.facts.iter().filter(|ev| ev.drop_route != crate::facts::schema::DropRoute::Unwind) {
+                by_row.entry(row.line).or_default().push((ev.fact.clone(), ev.occurrence.at, ev.end_places.iter().map(|p| p.name.clone()).collect()));
+            }
+        }
+        let (loops, let_else) = b.def_id.as_local().map(|d| hir_shapes(tcx, d)).unwrap_or_default();
+        BodyIndex {
+            def_id: b.def_id,
+            vars: b.vars.iter().map(|v| VarLite { name: v.name.clone(), local: v.local, copy: v.copy, needs_drop: v.needs_drop }).collect(),
+            facts: by_row,
+            dead_lines: b.dead_lines.clone(),
+            loops,
+            let_else,
+            joins: b.joins.iter().map(|(hir, j)| (*hir, (j.checked_only, j.incoming.iter().map(|e| (e.runs, e.state.clone())).collect()))).collect(),
+        }
+    }).collect();
+    INDEX.with(|cell| *cell.borrow_mut() = index);
+    OUT.with(|cell| *cell.borrow_mut() = Output { rules: RULES.to_vec(), ..Output::default() });
+}
+
+/// The records so far, as JSON (and cleared).
+pub(crate) fn take() -> Option<serde_json::Value> {
+    if !enabled() { return None; }
+    OUT.with(|cell| serde_json::to_value(std::mem::take(&mut *cell.borrow_mut())).ok())
+}
+
+/// Loops' line spans and `let … else` bindings, from the HIR.
+fn hir_shapes(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> (Vec<(usize, usize)>, Vec<(usize, Vec<String>)>) {
+    struct V<'tcx> { tcx: rustc_middle::ty::TyCtxt<'tcx>, loops: Vec<(usize, usize)>, let_else: Vec<(usize, Vec<String>)> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            if let rustc_hir::ExprKind::Loop(..) = e.kind {
+                let sm = self.tcx.sess.source_map();
+                let span = e.span.source_callsite();
+                self.loops.push((sm.lookup_char_pos(span.lo()).line, sm.lookup_char_pos(span.hi()).line));
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+        fn visit_local(&mut self, l: &'tcx rustc_hir::LetStmt<'tcx>) {
+            if l.els.is_some() {
+                let mut names = Vec::new();
+                l.pat.each_binding(|_, _, _, ident| names.push(ident.to_string()));
+                self.let_else.push((self.tcx.sess.source_map().lookup_char_pos(l.span.lo()).line, names));
+            }
+            rustc_hir::intravisit::walk_local(self, l);
+        }
+    }
+    let mut v = V { tcx, loops: Vec::new(), let_else: Vec::new() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    (v.loops, v.let_else)
+}
+
+fn with_index<R>(def_id: rustc_hir::def_id::DefId, f: impl FnOnce(&BodyIndex) -> R) -> Option<R> {
+    INDEX.with(|cell| cell.borrow().iter().find(|b| b.def_id == def_id).map(f))
+}
+
+fn push_mark(mark: Mark) {
+    OUT.with(|cell| cell.borrow_mut().marks.push(mark));
+}
+
+fn push_census(c: Census) {
+    OUT.with(|cell| cell.borrow_mut().census.push(c));
+}
+
+fn req(rule: &'static str, kind: &'static str, fact: &'static str, args: &[&str]) -> Req {
+    Req { rule, kind, fact, args: args.iter().map(|a| (*a).to_owned()).collect() }
+}
+
+// ---------------------------------------------------------------------------
+// Names (G1: as the student wrote them).
+// ---------------------------------------------------------------------------
+
+/// The variable a fact place belongs to: `r` for `*r`, `o` for
+/// `(o as Some).0`, `v` for `v[_]`, `p` for `p.a`.
+pub(crate) fn root_of(path: &str) -> String {
+    let mut p = path.trim_start_matches('*');
+    if let Some(inner) = p.strip_prefix('(') {
+        p = inner.split(" as ").next().unwrap_or(inner).trim_start_matches('*');
+    }
+    p.split(['.', '[', ')']).next().unwrap_or(p).to_owned()
+}
+
+/// How a text names a fact endpoint: a column by its name, a call by its
+/// function (`f` for `f()`, `println!` for `println!()`), the caller.
+/// `None` for an endpoint the program never names (`<temp>`, a MIR local).
+pub(crate) fn endpoint(name: &str) -> Option<String> {
+    let name = name.strip_prefix("closure ").unwrap_or(name);
+    match name {
+        "<return>" | "the caller" | "caller" | "Caller" | "_0" => Some("<caller>".to_owned()),
+        _ if name.starts_with('<') => None,
+        _ if name.starts_with('_') && name[1..].chars().all(|c| c.is_ascii_digit()) => None,
+        _ if name.ends_with("()") => Some(name.trim_end_matches("()").rsplit('.').next().unwrap_or(name).to_owned()),
+        _ => Some(crate::expr_visitor_utils::display_text(&root_of(name)))
+            .filter(|r| !r.is_empty() && !r.contains(['(', ' ', '{', '"'])),
+    }
+}
+
+/// How a text on `line` (its source) should name a fact endpoint, as
+/// written there: `Ok(name)`, or `Err(why)` when the student wrote no
+/// such name: an operator's comparison method (answer 3), a call the
+/// compiler's desugaring makes (`deref`, `into_iter`, `index`, `branch`:
+/// D13), an endpoint the model doesn't name.
+pub(crate) fn said(name: &str, source: &[String], line: usize) -> Result<String, &'static str> {
+    let name = name.strip_prefix("closure ").unwrap_or(name);
+    let Some(shown) = endpoint(name) else { return Err("unnamed") };
+    if !name.ends_with("()") || shown.ends_with('!') { return Ok(shown); }
+    let text = line.checked_sub(1).and_then(|l| source.get(l)).map_or("", String::as_str);
+    let method = shown.rsplit("::").next().unwrap_or(&shown);
+    if text.contains(&format!("{method}(")) || text.contains(&format!("{method}::<")) { return Ok(shown); }
+    if let Some(symbol) = crate::facts::draw_model::operator_symbol(method).filter(|s| text.contains(*s)) { return Ok(symbol.to_owned()); }
+    if matches!(method, "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp" | "cmp") { return Err("operator"); }
+    // (A local closure called by name, `f()` written `f(x)`, is written.)
+    if text.contains(&format!("{shown}(")) { return Ok(shown); }
+    Err("implicit")
+}
+
+/// A place of `column` that is a part of it (a field, a payload, an
+/// element, its pointee), not all of it.
+fn is_part_of(path: &str, column: &str) -> bool {
+    path != column && root_of(path) == root_of(column) && path.len() > column.len()
+        && (path.starts_with(&format!("{column}.")) || path.starts_with(&format!("{column}["))
+            || path.starts_with(&format!("*{column}")) || path.starts_with(&format!("({column} as "))
+            || path.starts_with(&format!("(*{column} as ")))
+}
+
+/// The words a text names a part with: the field path as written
+/// (`p.name`, `*b`, `v[_]` as `v[`), or for an enum payload the payload.
+fn part_words(path: &str) -> String {
+    if path.starts_with('(') && path.contains(" as ") { return "<payload>".to_owned(); }
+    path.split("[_]").next().unwrap_or(path).to_owned()
+}
+
+/// The lender a text names for a loan: its place's variable, the caller,
+/// a constant or a temporary (`LoanInfo.source`).
+fn lender_words(info: &LoanInfo) -> String {
+    match info.source {
+        "caller" => "<caller>".to_owned(),
+        "static" => "<static>".to_owned(),
+        "temporary" => "<temporary>".to_owned(),
+        _ => crate::expr_visitor_utils::display_text(&root_of(&info.lender)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What the drawn place is.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct PlaceKind { reference: bool, mutable_ref: bool, needs_drop: bool, copy: bool, field: bool }
+
+fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
+    let name = ctx.rap.name();
+    let var = with_index(ctx.body.function.body, |ix| ix.vars.iter()
+        .find(|v| v.name == *name && ctx.place.local.is_none_or(|l| l == v.local)).cloned()).flatten();
+    let needs_drop = ctx.table.column_needs_drop(ctx.body.function, name, ctx.place.locals.iter().next().copied())
+        .or(var.as_ref().map(|v| v.needs_drop)).unwrap_or(!ctx.rap.never_drops());
+    PlaceKind {
+        reference: ctx.rap.is_ref(),
+        mutable_ref: ctx.rap.is_mutref(),
+        needs_drop,
+        copy: var.as_ref().map_or(ctx.rap.is_copy_owner(), |v| v.copy),
+        field: name.contains('.'),
+    }
+}
+
+/// The holders a set of loans restricts a place for, as the text names
+/// them (D2's region holder where no variable carries the loan).
+fn holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for lent in &cell.lent {
+        let info = ctx.table.loan(ctx.body.function, lent.loan);
+        if let Some(region) = info.and_then(|i| i.region_holder.as_deref()) {
+            out.insert(crate::expr_visitor_utils::display_text(region));
+        } else if let Some(h) = endpoint(&lent.holder) {
+            out.insert(h);
+        }
+    }
+    out
+}
+
+/// The lenders a cell's value keeps borrowed (`Cell.holds`), as the text
+/// names them.
+fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
+    // (A reborrow's chain, the loans it was made through, is said through
+    // its own lender: `&*r` names r.)
+    let infos: Vec<&LoanInfo> = holds.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
+    let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
+    infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words)
+        .filter(|w| *w != *ctx.rap.name()).collect()
+}
+
+fn usable(p: &Permission) -> &'static str {
+    if p.init == "maybe" { "maybe" }
+    else if p.init == "partly" || p.partial { "partial" }
+    else if p.mutable { "unusable" }
+    else if p.shared { "readonly" }
+    else { "full" }
+}
+
+// ---------------------------------------------------------------------------
+// Strokes and brackets.
+// ---------------------------------------------------------------------------
+
+/// The rules for a stroke (or a reference's bracket) from `row` on `leg`
+/// in the drawn state `state`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stroke(
+    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, state: Option<&Permission>, shown: &State,
+    lines: (usize, usize), hash: u64, inactive_label: Option<&str>,
+) {
+    let name = ctx.rap.name().clone();
+    let k = place_kind(ctx);
+    let mut m = Mark {
+        elem, var: crate::expr_visitor_utils::display_text(&name), line: lines.0, line_end: (lines.1 != lines.0).then_some(lines.1),
+        detail: rv_attrs::state_name(shown), hash: Some(hash), leg: (elem != rv_attrs::BRACKET).then(|| leg.to_owned()),
+        fn_line: ctx.body.fn_line, ..Default::default()
+    };
+    let var = m.var.clone();
+    if let Some(label) = inactive_label {
+        m.kinds.push("lane:inactive");
+        m.required.push(req("LANE.R1", "lane:inactive", "path", &[label]));
+        general_forbidden(&mut m, "lane:inactive", lines.1);
+        push_mark(m);
+        return;
+    }
+    // (A parameter's bracket starts on its signature row, where the place
+    // has no cell yet: its first observed one.)
+    let observed = (row..=row + lines.1.saturating_sub(lines.0)).find_map(|r| ctx.cell_after_at(leg, r));
+    let cell = observed.and_then(|o| o.cell.ok());
+    // (A synthetic cell, a temporary's, has its loans too.)
+    let (holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
+        Some(Ok(c)) => (c.holds.clone(), c.lent.clone()),
+        Some(Err(c)) => (c.holds.iter().copied().collect(), c.lent.clone()),
+        None => (Vec::new(), Vec::new()),
+    };
+    let param = ctx.place.boundaries.iter().any(|b| b.structure == "fn_entry");
+    let Some(state) = state.cloned().or_else(|| observed.map(|o| super::permission_of(o.cell))) else {
+        m.kinds.push(if k.reference { "stroke:ref" } else { "stroke:own" });
+        m.info.push("no cell on the stroke's rows".to_owned());
+        push_mark(m);
+        return;
+    };
+    let state = &state;
+    if k.reference {
+        let kind = "stroke:ref";
+        m.kinds.push(kind);
+        m.required.push(req("REF.R1", kind, "reference", &[if k.mutable_ref { "mut" } else { "shared" }]));
+        let ls = lenders(ctx, &holds);
+        if !ls.is_empty() {
+            let args: Vec<&str> = ls.iter().map(String::as_str).collect();
+            m.required.push(req("REF.R2", kind, "names_all", &args));
+        } else if param {
+            // (A reference parameter refers to the caller's value.)
+            m.required.push(req("REF.R2", kind, "names_all", &["<caller>"]));
+        } else {
+            m.info.push("REF.R2: no loan held here (lender not statically known)".to_owned());
+        }
+        // (A bracket spans a run of strokes; they carry its states.)
+        if !lent.is_empty() && elem != rv_attrs::BRACKET {
+            m.required.push(req("REF.C1", kind, "usable", &[usable(state)]));
+        }
+        if cell.is_some_and(|c| c.reference_type.is_some_and(|t| !t.referent_needs_drop)) {
+            m.forbidden.push(req("G2", kind, "resource_any", &[]));
+        }
+        m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var]));
+        m.forbidden.push(req("DROP.F1", kind, "drop_word", &[&var]));
+    } else {
+        let kind = "stroke:own";
+        m.kinds.push(kind);
+        let u = usable(state);
+        // (A maybe-moved or partly moved stroke states that instead.)
+        if matches!(u, "full" | "readonly" | "unusable") {
+            m.required.push(req("OWN.R1", kind, if k.needs_drop { "resource" } else { "value" }, &[]));
+        }
+        if u != "full" { m.required.push(req("OWN.R2", kind, "usable", &[u])); }
+        if let Some(cell) = cell {
+            if state.shared || state.mutable {
+                let hs = holders(ctx, cell);
+                if hs.len() == 1 {
+                    let h = hs.iter().next().cloned().unwrap_or_default();
+                    m.required.push(req("OWN.C1", kind, "name", &[&h]));
+                }
+            }
+            if let Some(parts) = &cell.parts {
+                if u == "partial" {
+                    for p in &parts.moved { m.required.push(req("OWN.C2", kind, "part", &[&part_words(p)])); }
+                }
+            }
+            if state.init == "maybe" {
+                let why = if cell.borrowck_maybe || cell.cause == Some("imaginary") { "checked" }
+                    else if cell.cause == Some("unassigned") { "unassigned" } else { "moved" };
+                m.required.push(req("OWN.C3", kind, "maybe_why", &[why]));
+            }
+            let ls = lenders(ctx, &cell.holds);
+            if !ls.is_empty() {
+                let args: Vec<&str> = ls.iter().map(String::as_str).collect();
+                m.required.push(req("OWN.C4", kind, "names_all", &args));
+            }
+        }
+        if u == "partial" { m.forbidden.push(req("OWN.F1", kind, "owner_word", &[&var])); }
+        if !k.needs_drop { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
+    }
+    if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
+    let kind = m.kinds[0];
+    general_forbidden(&mut m, kind, lines.1);
+    push_mark(m);
+}
+
+/// G1 and G6, on every mark.
+fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize) {
+    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    m.forbidden.push(req("G6", kind, "later_row", &[&last_line.to_string()]));
+}
+
+// ---------------------------------------------------------------------------
+// Dots.
+// ---------------------------------------------------------------------------
+
+/// The facts on `row` about this dot's place, of the effect kinds its
+/// boundaries draw (`members`' effects; all of them for a dot with none,
+/// a join's or a fork's).
+fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact, Vec<String>)> {
+    let name = ctx.rap.name().clone();
+    let effects: BTreeSet<Fx> = members.iter().flat_map(|b| b.effects.iter().copied()).collect();
+    with_index(ctx.body.function.body, |ix| {
+        ix.facts.get(&row).into_iter().flatten().filter(|(fact, _, ends)| {
+            let mine = |p: &str| p == name || is_part_of(p, &name);
+            // (A field column's value comes, goes and ends with its
+            // variable's: `inherited_end`.)
+            let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
+            let about = match fact {
+                Fact::Init { path, .. } | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => mine(path) || whole(path),
+                Fact::Move { path, to, .. } | Fact::Copy { path, to, .. } => mine(path) || whole(path) || *to == name,
+                Fact::Borrow { lender, holder, .. } => mine(lender) || *holder == name,
+                Fact::BorrowEnd { lender, holder, .. } => mine(lender) || *holder == name || ends.contains(&name),
+                Fact::HoldEnd { holder, .. } | Fact::Repoint { holder, .. } => *holder == name || ends.contains(&name),
+                Fact::TempDrop { .. } => false,
+            };
+            let kind = match fact {
+                Fact::Init { .. } => Fx::Init, Fact::Move { .. } => Fx::Move, Fact::Copy { .. } => Fx::Copy,
+                Fact::Borrow { .. } => Fx::Borrow, Fact::BorrowEnd { .. } => Fx::BorrowEnd, Fact::HoldEnd { .. } => Fx::HoldEnd,
+                Fact::Repoint { .. } => Fx::Repoint, Fact::Drop { .. } => Fx::Drop, Fact::ScopeEnd { .. } => Fx::ScopeEnd,
+                Fact::TempDrop { .. } => Fx::TempDrop,
+            };
+            // (A fork or join with no effect of its own says only the
+            // split or the merge.)
+            let structural = !members.is_empty() && members.iter().all(|b| matches!(b.structure, "fork" | "join"));
+            about && (effects.is_empty() && !structural || effects.contains(&kind))
+        }).map(|(f, _, ends)| (f.clone(), ends.clone())).collect::<Vec<_>>()
+    }).unwrap_or_default()
+}
+
+/// The rules for a dot: its place's facts on its row, classified into the
+/// contract's dot kinds (a dot can be several: a move and a scope end).
+/// (`source`: the body's source lines, for `said` only.)
+#[allow(clippy::too_many_arguments)]
+pub(super) fn dot(
+    ctx: &Ctx<'_>, source: &[String], leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str], members: &[&ModelBoundary],
+) {
+    let name = ctx.rap.name().clone();
+    let var = crate::expr_visitor_utils::display_text(&name);
+    let k = place_kind(ctx);
+    let mut m = Mark {
+        elem: rv_attrs::DOT, var: var.clone(), line, detail: events.join(" "), hash: Some(hash), fn_line: ctx.body.fn_line,
+        ..Default::default()
+    };
+    let facts = row_facts(ctx, row, members);
+    let before = ctx.cell_before_at(leg, row).and_then(|o| o.cell.ok());
+    let after = ctx.cell_after_at(leg, row).and_then(|o| o.cell.ok());
+    let structures: BTreeSet<&str> = members.iter().map(|b| b.structure).collect();
+    let dead = with_index(ctx.body.function.body, |ix| ix.dead_lines.contains(&row)).unwrap_or(false);
+    let exits = ctx.body.exits.get(&row).cloned().unwrap_or_default();
+    let borrows_in = facts.iter().any(|(f, _)| matches!(f, Fact::Borrow { holder, .. } if *holder == name)
+        || matches!(f, Fact::Repoint { holder, .. } if *holder == name));
+    let moved_in: Vec<&String> = facts.iter().filter_map(|(f, _)| match f { Fact::Move { path, to, .. } if *to == name => Some(path), _ => None }).collect();
+    let copied_in: Vec<&String> = facts.iter().filter_map(|(f, _)| match f { Fact::Copy { path, to, .. } if *to == name => Some(path), _ => None }).collect();
+    let mut any_init = false;
+    // (A field column takes part in its variable's init, move and drop.)
+    let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
+    for (fact, ends) in &facts {
+        match fact {
+            Fact::Init { path, from, reassign, .. } if *path == name || whole(path) => {
+                any_init = true;
+                if *reassign {
+                    let kind = "dot:reassign";
+                    m.kinds.push(kind);
+                    m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
+                    let hows: Vec<&'static str> = facts.iter().filter_map(|(f, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if *path == name || is_part_of(path, &name) => Some(*how), _ => None }).collect();
+                    let drop = hows.iter().find(|h| **h != "nothing_to_drop").or(hows.first()).copied();
+                    if k.needs_drop && !k.reference {
+                        match drop {
+                            Some(how) => {
+                                m.required.push(req("REASSIGN.R2", kind, "dropped", &[how]));
+                                if how == "nothing_to_drop" { m.forbidden.push(req("REASSIGN.F2", kind, "prev_dropped", &[])); }
+                            }
+                            None => m.info.push("REASSIGN.R2: no drop fact at the reassignment".to_owned()),
+                        }
+                    }
+                } else if borrows_in {
+                    // The holder's side of the borrow start (below).
+                } else if let Some(src) = moved_in.first() {
+                    let kind = "dot:move_in";
+                    m.kinds.push(kind);
+                    m.required.push(req("MOVEIN.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
+                    match said(src, source, row) {
+                        Ok(e) => m.required.push(req("MOVEIN.R2", kind, "name", &[&e])),
+                        Err(why) => m.info.push(format!("MOVEIN.R2: source {src:?} ({why})")),
+                    }
+                    // (A moved reference names what it refers to.)
+                    if k.reference {
+                        let ls = after.map(|c| lenders(ctx, &c.holds)).unwrap_or_default();
+                        let args: Vec<&str> = ls.iter().map(String::as_str).collect();
+                        if !args.is_empty() { m.required.push(req("MOVEIN.C1", kind, "names_all", &args)); }
+                    }
+                } else {
+                    let kind = "dot:init";
+                    m.kinds.push(kind);
+                    m.required.push(req("INIT.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
+                    let origin = copied_in.first().and_then(|p| said(p, source, row).ok())
+                        .or_else(|| init_source(from).filter(|f| !f.ends_with('!'))
+                            .and_then(|f| if from.ends_with("()") { said(&format!("{f}()"), source, row).ok() } else { Some(f) }));
+                    match origin {
+                        Some(s) => m.required.push(req("INIT.R2", kind, "name", &[&s])),
+                        None => m.info.push(format!("INIT.R2: source {from:?} isn't nameable")),
+                    }
+                    // (A reference: what it refers to, as for a borrow's holder.)
+                    if k.reference {
+                        let ls = after.map(|c| lenders(ctx, &c.holds)).unwrap_or_default();
+                        let args: Vec<&str> = ls.iter().map(String::as_str).collect();
+                        if !args.is_empty() { m.required.push(req("INIT.C1", kind, "names_all", &args)); }
+                    }
+                }
+            }
+            Fact::Move { path, to, .. } if *path == name || is_part_of(path, &name) || whole(path) => {
+                // A field column's own move, or a part of this column: a
+                // partial move. The parent is the column (or the field's
+                // variable). (A field moved with its whole variable isn't.)
+                let part = !whole(path) && (path != &name || k.field);
+                let kind = if part { "dot:partial" } else { "dot:move_out" };
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                let dest_rule = if part {
+                    let parent = if path == &name { name.rsplit_once('.').map_or(name.clone(), |(p, _)| p.to_owned()) } else { name.clone() };
+                    m.required.push(req("PART.R1", kind, "part", &[&part_words(path)]));
+                    m.required.push(req("PART.R2", kind, "usable", &["partial"]));
+                    m.forbidden.push(req("PART.F1", kind, "whole_move", &[&crate::expr_visitor_utils::display_text(&parent)]));
+                    if path.starts_with('*') && ctx.table.is_box(ctx.body.function, &root_of(path)) {
+                        m.required.push(req("PART.C1", kind, "box_freed", &[]));
+                    }
+                    "PART.R3"
+                } else {
+                    m.required.push(req("MOVE.R1", kind, "moved", &[]));
+                    if k.mutable_ref { m.required.push(req("MOVE.C1", kind, "reference", &["mut"])); }
+                    "MOVE.R3"
+                };
+                match said(to, source, row) {
+                    Ok(dest) => m.required.push(req(dest_rule, kind, "name", &[&dest])),
+                    Err(why) => m.info.push(format!("{dest_rule}: destination {to:?} ({why})")),
+                }
+                if dead { m.forbidden.push(req("MOVE.F2", kind, "moved_as_fact", &[])); }
+            }
+            Fact::Copy { path, to, .. } if *path == name || is_part_of(path, &name) => {
+                let kind = "dot:copy";
+                // Copies into an operator or a condition: no required fact
+                // (answer 3, folded by D13).
+                let Ok(dest) = said(to, source, row) else {
+                    if !m.kinds.contains(&"dot:copy_folded") { m.kinds.push("dot:copy_folded"); }
+                    continue;
+                };
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                m.required.push(req("COPY.R1", kind, "copied", &[]));
+                if path.starts_with('*') { m.required.push(req("COPY.R2", kind, "pointee", &[&var])); }
+                else if path != &name { m.required.push(req("COPY.R2", kind, "part", &[&part_words(path)])); }
+                m.required.push(req("COPY.R3", kind, "name", &[&dest]));
+            }
+            Fact::Borrow { lender, holder, kind: lk, loan } => {
+                let kind = "dot:borrow";
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                let lk = if *lk == "mut" { "mut" } else { "shared" };
+                if *holder == name {
+                    m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
+                    let info = ctx.table.loan(ctx.body.function, *loan);
+                    let who = info.map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
+                    if who != var { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
+                } else {
+                    m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
+                    match said(holder, source, row) {
+                        Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
+                        Ok(_) => {}
+                        Err(why) => m.info.push(format!("LEND.R2: holder {holder:?} ({why})")),
+                    }
+                    if lender != &name { m.required.push(req("LEND.R1", kind, "part", &[&part_words(lender)])); }
+                    m.required.push(req("LEND.R3", kind, "usable", &[if lk == "mut" { "unusable" } else { "readonly" }]));
+                }
+            }
+            Fact::BorrowEnd { lender, holder, loan, .. } => {
+                let kind = "dot:release";
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                if *holder == name || ends.contains(&name) {
+                    let who = ctx.table.loan(ctx.body.function, *loan).map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
+                    m.required.push(req("REL.H1", kind, "released", &[]));
+                    // (A parameter's loan is the caller's, outside the drawing.)
+                    if who != var && who != "<caller>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
+                    // (The model knows when the holder can hold this loan only:
+                    // one lender among what it holds, G5.)
+                    if before.is_some_and(|c| c.holds.contains(loan) && lenders(ctx, &c.holds).len() <= 1) { m.forbidden.push(req("REL.F1", kind, "hedge", &[])); }
+                } else {
+                    m.required.push(req("REL.R1", kind, "released", &[]));
+                    if let Ok(h) = said(holder, source, row).map_err(|_| ()).and_then(|h| if h != var { Ok(h) } else { Err(()) }) {
+                        m.required.push(req("REL.R2", kind, "name", &[&h]));
+                    }
+                    if let Some(after) = after.filter(|c| !c.lent.is_empty()) {
+                        m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
+                        for h in holders(ctx, after) { if h != var { m.required.push(req("REL.C1", kind, "name", &[&h])); } }
+                    }
+                }
+            }
+            // A reference given another loan: what it refers to now.
+            Fact::Repoint { holder, new, .. } if *holder == name => {
+                let kind = "dot:reassign";
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
+                let infos: Vec<&LoanInfo> = new.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
+                let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
+                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words).filter(|w| *w != var).collect();
+                let args: Vec<&str> = ls.iter().map(String::as_str).collect();
+                if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
+            }
+            Fact::HoldEnd { holder, .. } if *holder == name => {
+                let kind = "dot:release";
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
+                // (Its reference is copied or moved on, or returned: the
+                // loan goes on in the copy or the caller.)
+                let passed_on = facts.iter().any(|(f, _)| match f {
+                    Fact::Copy { path, .. } | Fact::Move { path, .. } => *path == name,
+                    Fact::Borrow { lender, holder, .. } => holder == "<return>" && (lender == &name || is_part_of(lender, &name)),
+                    _ => false,
+                });
+                if passed_on { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
+            }
+            Fact::Drop { path, how, at_reassign: false, early_exit, .. } if *path == name || whole(path) => {
+                let kind = "dot:drop";
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                m.required.push(req("DROP.R1", kind, "scope_end", &[]));
+                // (Of several drops on the row, one per path, a dot states
+                // the one that drops something; a field is dropped whole
+                // with its variable.)
+                let drops_something = facts.iter().any(|(f, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != "nothing_to_drop"));
+                let how = if whole(path) && *how != "nothing_to_drop" { "drops" } else { how };
+                if k.needs_drop && !k.reference && (how != "nothing_to_drop" || !drops_something) {
+                    m.required.push(req("DROP.R2", kind, "dropped", &[how]));
+                }
+                // D10: an exit path's drop on a line that goes on (the
+                // column isn't divided there), or a row with several exits.
+                let goes_on = ctx.place.legs.values().flatten().any(|iv| iv.to > row && iv.state.has_value());
+                if early_exit.is_some() && leg.is_empty() && goes_on || exits.len() > 1 {
+                    m.required.push(req("DROP.C1", kind, "exit_path", &[]));
+                }
+            }
+            Fact::ScopeEnd { path, .. } if *path == name || whole(path) => {
+                let kind = "dot:drop";
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); m.required.push(req("DROP.R1", kind, "scope_end", &[])); }
+            }
+            _ => {}
+        }
+    }
+    // A parameter's entry: its value comes from the caller.
+    if structures.contains("fn_entry") && !any_init && m.kinds.is_empty() {
+        let kind = "dot:init";
+        m.kinds.push(kind);
+        m.required.push(req("INIT.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
+        m.required.push(req("INIT.R2", kind, "name", &["<caller>"]));
+    }
+    // A write through a reference (MIR's deref write `*r = …`).
+    if k.reference && ctx.body.deref_writes.contains(&(name.clone(), row)) {
+        let kind = "dot:write";
+        m.kinds.retain(|k| *k != "dot:reassign");
+        m.required.retain(|r| r.kind != "dot:reassign");
+        m.kinds.push(kind);
+        m.required.push(req("WRITE.R1", kind, "write", &[&var]));
+        if let Some(cell) = before.or(after) {
+            let ls = lenders(ctx, &cell.holds);
+            if ls.len() == 1 {
+                let l = ls.iter().next().cloned().unwrap_or_default();
+                m.required.push(req("WRITE.R2", kind, "name", &[&l]));
+            }
+        }
+        // (The old value there needs drop: it is dropped and the new one
+        // stored.)
+        let old_dropped = facts.iter().any(|(f, _)| matches!(f, Fact::Drop { path, how, at_reassign: true, .. }
+            if path.starts_with('*') && is_part_of(path, &name) && *how != "nothing_to_drop"));
+        if old_dropped { m.required.push(req("WRITE.C1", kind, "dropped", &["drops"])); }
+        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var]));
+    }
+    // A join of a branch (and the deferred branch value's join).
+    if structures.contains("join") || events.contains(&"branch_join") {
+        let kind = "dot:join";
+        m.kinds.push(kind);
+        let state = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
+            .find_map(|(key, _)| ctx.body.join_states.get(&(name.clone(), key.clone())));
+        if let Some(p) = state.filter(|p| p.has_value()) {
+            let u = usable(p);
+            m.required.push(req("JOIN.R1", kind, if u == "full" { if k.reference { "reference_any" } else if k.needs_drop { "resource" } else { "value" } } else { "usable" }, &[u]));
+        }
+        let moved_in_branch = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
+            .any(|(_, (fork, _))| fork.is_some_and(|f| with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
+                .any(|(fact, _, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name)))).unwrap_or(false)));
+        // The incoming paths differ: the edges' states, or a move in a
+        // branch that the join's state doesn't show (its branch left).
+        let differ = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
+            .filter_map(|(key, _)| ctx.body.branch_hirs.get(key))
+            .filter_map(|hir| with_index(ctx.body.function.body, |ix| ix.joins.get(hir).map(|(_, edges)| {
+                edges.iter().filter_map(|(_, st)| st.get(&name).copied()).collect::<BTreeSet<_>>().len() > 1
+            })).flatten())
+            .any(|d| d) || moved_in_branch && state.is_some_and(|p| p.init == "own");
+        if differ { m.required.push(req("JOIN.R2", kind, "join_why", &[])); }
+        if moved_in_branch { m.forbidden.push(req("JOIN.F1", kind, "not_moved_in_branches", &[])); }
+    }
+    // A scope end with no fact of its own: a parameter's at the return
+    // (MIR has no `StorageDead` for arguments), a shared cleanup.
+    if (structures.contains("fn_exit") || structures.contains("cleanup")) && !m.kinds.contains(&"dot:drop")
+        && events.iter().any(|e| e.ends_with("go_out_of_scope"))
+    {
+        m.kinds.push("dot:drop");
+        m.required.push(req("DROP.R1", "dot:drop", "scope_end", &[]));
+    }
+    if structures.contains("fork") && m.kinds.is_empty() { m.kinds.push("dot:fork"); }
+    if m.kinds.is_empty() { m.kinds.push("dot:other"); }
+    // Forbidden claims every dot is checked for.
+    let kind = m.kinds[0];
+    if !any_init && !facts.iter().any(|(f, _)| matches!(f, Fact::Repoint { .. })) {
+        m.forbidden.push(req("REASSIGN.F1", kind, "reassign_word", &[&var]));
+    }
+    // D5: "only if no branch above moved it" is false where nothing moved
+    // it before, or an assignment after a move can refill it (the drop
+    // flag is set again).
+    let (first_move, refill) = with_index(ctx.body.function.body, |ix| {
+        let first = ix.facts.range(..=row).find(|(_, fs)| fs.iter().any(|(f, _, _)| matches!(f, Fact::Move { path, .. } if *path == name || is_part_of(path, &name))))
+            .map(|(r, _)| *r);
+        let refill = first.is_some_and(|f| ix.facts.range(f..=row).flat_map(|(_, fs)| fs)
+            .any(|(fact, _, _)| matches!(fact, Fact::Init { path, .. } if *path == name)));
+        (first, refill)
+    }).unwrap_or((None, false));
+    if first_move.is_none() || refill { m.forbidden.push(req("REASSIGN.F3", kind, "nothing_above", &[])); }
+    if !k.needs_drop || k.reference { m.forbidden.push(req("DROP.F1", kind, "drop_word", &[&var])); }
+    let ends_here = members.iter().any(|b| b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)))
+        || structures.contains("fn_exit") || structures.contains("cleanup");
+    if !ends_here { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
+    let had_value = with_index(ctx.body.function.body, |ix| ix.facts.range(..row).flat_map(|(_, fs)| fs)
+        .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name))).unwrap_or(false)
+        || ctx.place.boundaries.iter().any(|b| b.row < row && b.structure == "fn_entry");
+    if had_value { m.forbidden.push(req("DROP.F3", kind, "never_assigned", &[])); }
+    if !k.needs_drop && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
+    if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
+    if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
+    general_forbidden(&mut m, kind, line);
+    m.required.sort();
+    m.required.dedup();
+    push_mark(m);
+}
+
+/// The source an `Init`'s `from` names: a call's function, the place a
+/// reference or a copy is made of. A literal or an aggregate names none.
+fn init_source(from: &str) -> Option<String> {
+    let from = from.trim();
+    if let Some(call) = from.strip_suffix("()") {
+        return Some(call.rsplit('.').next().unwrap_or(call).to_owned());
+    }
+    let bare = from.trim_start_matches("&mut ").trim_start_matches('&').trim();
+    (!bare.is_empty() && bare.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.'))
+        .then(|| root_of(bare)).filter(|r| !r.chars().next().is_some_and(|c| c.is_ascii_digit()))
+}
+
+/// A stop bar: an arm that never reaches its join. The contract asks
+/// nothing of it beyond G1/G6.
+pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
+    let var = crate::expr_visitor_utils::display_text(ctx.rap.name());
+    let mut m = Mark { elem: rv_attrs::STOP_BAR, var: var.clone(), line, hash: Some(hash), fn_line: ctx.body.fn_line, ..Default::default() };
+    m.kinds.push("exit_bar");
+    general_forbidden(&mut m, "exit_bar", line);
+    push_mark(m);
+}
+
+// ---------------------------------------------------------------------------
+// Arrows.
+// ---------------------------------------------------------------------------
+
+/// A drawn arrow: the model's `arrow` (with its MIR record) as the arrow
+/// pass draws it, between `from` and `to` as the SVG names them.
+pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, table: &crate::facts::table::StateTable) {
+    let caller = to == "the caller" || matches!(arrow, Arrow::Return { .. });
+    let (kind, fact, args): (&'static str, &'static str, Vec<String>) = match arrow {
+        _ if caller => ("arrow:return", if copied { "copied" } else { "moved_or_ref" }, vec![]),
+        Arrow::Move { .. } if copied => ("arrow:copy", "copied", vec![]),
+        Arrow::Move { .. } => ("arrow:move", "moved", vec![]),
+        Arrow::Copy { .. } => ("arrow:copy", "copied", vec![]),
+        Arrow::Borrow { kind, .. } => ("arrow:borrow", "reference", vec![if *kind == "mut" { "mut".to_owned() } else { "shared".to_owned() }]),
+        Arrow::Release { .. } => ("arrow:release", "released", vec![]),
+        Arrow::Return { .. } => ("arrow:return", "moved_or_ref", vec![]),
+    };
+    let mut m = Mark {
+        elem: rv_attrs::ARROW, var: crate::expr_visitor_utils::display_text(from), to: Some(crate::expr_visitor_utils::display_text(to)),
+        line, fn_line: body.fn_line, ..Default::default()
+    };
+    m.kinds.push(kind);
+    // (A call's result into a variable or back to the caller: what the
+    // call returns is the source; moved or copied says nothing more there.)
+    let from_call = !body.model.places.contains_key(from) && matches!(arrow, Arrow::Move { from: f, .. } | Arrow::Copy { from: f, .. } | Arrow::Return { from: f, .. }
+        if f.ends_with("()") || !body.model.places.contains_key(f.as_str()));
+    if from_call && !matches!(arrow, Arrow::Release { .. } | Arrow::Borrow { .. }) {
+        m.required.push(req("ARROW.R1", kind, "result", &[]));
+    } else {
+        m.required.push(Req { rule: "ARROW.R1", kind, fact, args });
+    }
+    // The exact source: the projected place the record names (`*r`, `p.a`).
+    let source = match rec.and_then(|r| r.place_label.as_deref()).filter(|_| rec.is_some_and(|r| r.projected)) {
+        Some(label) if label.starts_with('*') && matches!(arrow, Arrow::Copy { .. } | Arrow::Move { .. }) => Some(("pointee", label.trim_start_matches('*').to_owned())),
+        _ => None,
+    };
+    match source {
+        Some((fact, arg)) => m.required.push(req("ARROW.R2", kind, fact, &[&arg])),
+        None => if let Some(e) = endpoint(from).filter(|_| !matches!(arrow, Arrow::Release { .. })) { m.required.push(req("ARROW.R2", kind, "name", &[&e])); },
+    }
+    match arrow {
+        Arrow::Release { holder, lender, .. } => {
+            if let Some(h) = holder.as_deref().and_then(endpoint) { m.required.push(req("ARROW.R2", kind, "name", &[&h])); }
+            use crate::facts::draw_model::Lender;
+            let lender = match lender {
+                Some(Lender::Column(c) | Lender::Deref(c)) => endpoint(c),
+                Some(Lender::Caller) => Some("<caller>".to_owned()),
+                _ => None,
+            };
+            if let Some(l) = lender { m.required.push(req("ARROW.R3", kind, "name", &[&l])); }
+            if let Arrow::Release { holder: Some(holder), loan, row, .. } = arrow {
+                // (Known only where the holder can hold this loan alone: one
+                // lender among what it holds, G5.)
+                let held = super::place_cell_before(body, table, holder, *row).is_some_and(|c| c.holds.contains(loan)
+                    && c.holds.iter().filter_map(|&l| table.loan(body.function, l)).map(lender_words).collect::<BTreeSet<_>>().len() <= 1);
+                if held { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
+            }
+        }
+        _ if caller => m.required.push(req("ARROW.R3", kind, "name", &["<caller>"])),
+        _ => if let Some(e) = endpoint(to) { m.required.push(req("ARROW.R3", kind, "name", &[&e])); },
+    }
+    m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
+    push_mark(m);
+}
+
+/// A parameter's entry arrow: its value comes from the caller.
+pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
+    let var = crate::expr_visitor_utils::display_text(param);
+    let mut m = Mark { elem: rv_attrs::ARROW, var: "caller".to_owned(), to: Some(var.clone()), line, fn_line: body.fn_line, ..Default::default() };
+    m.kinds.push("arrow:param");
+    m.required.push(req("ARROW.R2", "arrow:param", "name", &["<caller>"]));
+    m.required.push(req("ARROW.R3", "arrow:param", "name", &[&var]));
+    m.forbidden.push(req("G1", "arrow:param", "mir_name", &[]));
+    push_mark(m);
+}
+
+/// The transfer census for one body: every `Move`, `Copy` and `Borrow`
+/// fact, against the model's arrows and the ones the arrow pass drew
+/// (`drawn`: (row, from, to) of each arrow event, as the facts name them).
+pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<(usize, String, String)>, source: &[String], panel: &dyn Fn(usize) -> Option<usize>) {
+    let Some(rows) = with_index(body.function.body, |ix| ix.facts.iter().map(|(r, fs)| (*r, fs.iter().map(|(f, _, _)| f.clone()).collect::<Vec<_>>())).collect::<Vec<_>>()) else { return };
+    for (row, facts) in rows {
+        for fact in facts {
+            let (from, to, transfer) = match &fact {
+                Fact::Move { path, to, .. } => (path.clone(), to.clone(), "move"),
+                Fact::Copy { path, to, .. } => (path.clone(), to.clone(), "copy"),
+                Fact::Borrow { lender, holder, .. } => (lender.clone(), holder.clone(), "borrow"),
+                _ => continue,
+            };
+            let Some(f) = endpoint(&from) else { continue };
+            let t = endpoint(&to);
+            let written = said(&to, source, row);
+            let status = match (&t, written) {
+                (None, _) if transfer == "copy" => "folded:operand".to_owned(),
+                (None, _) => "dest_unknown".to_owned(),
+                (Some(t), _) if t.ends_with('!') => "folded:macro".to_owned(),
+                (Some(t), _) if *t == f => "folded:self_call".to_owned(),
+                (Some(_), Err(why)) => format!("folded:{why}"),
+                (Some(t), Ok(_)) => {
+                    let matches = |a: &Arrow| {
+                        let (af, at) = match a {
+                            Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.as_str(), to.as_str()),
+                            Arrow::Return { from, .. } => (from.as_str(), "<return>"),
+                            Arrow::Borrow { lender, holder, .. } => (lender.as_str(), holder.as_str()),
+                            Arrow::Release { .. } => return false,
+                        };
+                        super::arrow_row(a) == row && endpoint(af).as_deref() == Some(f.as_str()) && endpoint(at).as_deref() == Some(t.as_str())
+                    };
+                    let model: Vec<&Arrow> = body.model.arrows.iter().filter(|a| matches(a)).collect();
+                    let recs: Vec<&ArrowRecord> = body.model.arrow_records.iter().filter(|r| model.contains(&&r.arrow)).collect();
+                    if model.is_empty() {
+                        if super::protocol(body, row, &to).is_some() || super::protocol(body, row, &from).is_some() { "folded:protocol".to_owned() }
+                        else if t == "<caller>" && body.model.return_is_unit { "folded:unit_return".to_owned() }
+                        else { "no_model_arrow".to_owned() }
+                    } else if drawn.iter().any(|(r, a, b)| *r == row && endpoint(a).as_deref() == Some(f.as_str()) && endpoint(b).as_deref() == Some(t.as_str())) {
+                        "drawn".to_owned()
+                    } else if let Some(p) = recs.iter().find_map(|r| r.protocol) {
+                        format!("folded:{p}")
+                    } else if super::protocol(body, row, &to).is_some() || super::protocol(body, row, &from).is_some() {
+                        "folded:protocol".to_owned()
+                    } else if recs.iter().any(|r| r.staged_branch_result) {
+                        "folded:staged".to_owned()
+                    } else if t == "<caller>" && body.model.return_is_unit {
+                        "folded:unit_return".to_owned()
+                    } else {
+                        "not_drawn".to_owned()
+                    }
+                }
+            };
+            push_census(Census {
+                rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
+                from: Some(f), to: t, status: Some(format!("{transfer} {status}")),
+            });
+        }
+    }
+}
+
+/// The drop census and the note requirements for one body: every drop
+/// that drops something must be stated on its place's marks at its row
+/// (or exit row); a temporary's on that row's marks; each dead region,
+/// loop and `let … else` gets its note (answers 4 and 5).
+pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateTable, panel: &dyn Fn(usize) -> Option<usize>) {
+    let panel_lines = |lines: Vec<usize>| -> Vec<usize> { lines.into_iter().filter_map(panel).collect() };
+    let Some((drops, dead, loops, let_else, checked)) = with_index(body.function.body, |ix| {
+        let checked: Vec<rustc_hir::HirId> = ix.joins.iter().filter(|(_, (only, _))| *only).map(|(hir, _)| *hir).collect();
+        let mut drops = Vec::new();
+        for (row, fs) in &ix.facts {
+            for (f, _, _) in fs {
+                match f {
+                    Fact::Drop { path, how, early_exit, also_on_exits, .. } if *how != "nothing_to_drop" => {
+                        let mut lines = vec![early_exit.unwrap_or(*row), *row];
+                        lines.extend(also_on_exits.iter().copied());
+                        lines.sort_unstable();
+                        lines.dedup();
+                        drops.push((crate::expr_visitor_utils::display_text(path), lines, *how));
+                    }
+                    Fact::TempDrop { remainder, early_exit, .. } if remainder.value != crate::facts::schema::TempValue::Empty => {
+                        drops.push((String::new(), vec![early_exit.unwrap_or(*row)], "temporary"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (drops, ix.dead_lines.clone(), ix.loops.clone(), ix.let_else.clone(), checked)
+    }) else { return };
+    for (var, lines, how) in drops {
+        let fact = if how == "temporary" { "temp_dropped" } else { "dropped" };
+        push_census(Census {
+            rule: "CENSUS.DROP", fn_line: body.fn_line, var, lines: panel_lines(lines), required: Some(req("CENSUS.DROP", "census:drop", fact, &[how])),
+            from: None, to: None, status: None,
+        });
+    }
+    // Dead regions: maximal runs of dead lines.
+    let mut regions: Vec<(usize, usize)> = Vec::new();
+    for l in dead {
+        match regions.last_mut() { Some((_, e)) if *e + 1 == l => *e = l, _ => regions.push((l, l)) }
+    }
+    for (a, b) in regions {
+        push_census(Census {
+            rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a.saturating_sub(1)..=b).collect()),
+            required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
+        });
+    }
+    for (a, b) in loops {
+        push_census(Census {
+            rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a..=b).collect()),
+            required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
+        });
+    }
+    for (line, names) in let_else {
+        for n in names {
+            push_census(Census {
+                rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
+                required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
+            });
+        }
+    }
+    for line in checked.into_iter().filter_map(|hir| table.join_row(body.function.body, hir)) {
+        push_census(Census {
+            rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines: panel_lines(vec![line]),
+            required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
+        });
+    }
+}

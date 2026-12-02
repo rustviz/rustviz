@@ -5885,6 +5885,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 _ => ScopeInput::Unlocated,
             };
             let mut end = ScopeEnd {
+                effect_locations: BTreeSet::from([loc]),
                 inputs: BTreeSet::from([input]),
                 definitely_initialized: state.word() == "own",
                 optional_unwind: rt.unwind_from.is_some_and(|at| matches!(&body[at.block].terminator().kind,
@@ -5892,6 +5893,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         || target.is_some() && !closure_has_no_return(tcx, func))),
                 partial: parts.iter().position(|(l, col, _)| *l == local && col == name).map(|i| parts.swap_remove(i).2),
                 array: None, legs: legs.clone(), span: cx.r.span_of(loc), boundary, row, site, effect: ScopeDrop::Storage, flag: false, flag_on_some_paths: false, empty_after_refinement: false,
+                fieldless_on_exit: site.is_some() && state.may_init && rt.unwind_from.is_none()
+                    && sites.iter().all(|&at| source_slots.fieldless_at(original_location(at), after, *place)),
+                may_have_empty_variant: match place.ty(&body.local_decls, tcx).ty.kind() {
+                    TyKind::Adt(def, args) if def.is_enum() && !def.has_dtor(tcx) => def.variants().iter()
+                        .any(|variant| variant.fields.iter().all(|field| !ty_info(field.ty(tcx, args)).1)),
+                    _ => false,
+                },
                 field_order: place.projection.iter().filter_map(|e| match e {
                     ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
                 }).collect(),
