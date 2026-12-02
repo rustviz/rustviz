@@ -562,7 +562,7 @@ fn model_arrow_events(
             // with no source form (`arr[_]`, `(opt as Some).0`) isn't named:
             // the title says it's part of the column.
             let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. } | Arrow::Return { .. }))
-                .and_then(|r| r.place_label.as_deref().and_then(source_place_label));
+                .and_then(|r| payload_source(body, arrow).or_else(|| r.place_label.as_deref().and_then(source_place_label)));
             let to_place = match arrow {
                 Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to.starts_with('*') => Some(to.clone()),
                 _ => None,
@@ -617,9 +617,13 @@ fn model_arrow_events(
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false)) };
             let (from_name, to_name) = (from.clone(), to.clone());
             let (Some(from_base), Some(to_base)) = (from_ty, to_ty) else { continue };
-            if !matches!(arrow, Arrow::Release { .. }) && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
             let from_fn = matches!(from_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             let to_fn = matches!(to_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
+            // A shared function icon identifies a callee, not an invocation:
+            // `f(f(x))` still transfers between two distinct MIR calls.
+            let distinct_calls = from_fn && to_fn && recs.iter().any(|r| r.consumer.is_some() && r.consumer != r.at);
+            if !matches!(arrow, Arrow::Release { .. }) && !distinct_calls
+                && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
             // Distinct producer calls into the same outer call on one row
             // (`one_and_two(true, String::new(), String::new(), String::new())`)
             // each emit their own arrow.
@@ -959,6 +963,20 @@ fn source_place_label(label: &str) -> Option<String> {
     let (base, path) = rest.split_once(')')?;
     (!base.is_empty() && base.chars().all(|c| c.is_alphanumeric() || c == '_') && path.starts_with('.') && !path.contains(['(', ' ']))
         .then(|| format!("{base}{path}"))
+}
+
+/// One drawn arrow can coalesce alternatives (`A(x) | B(x)`) or several
+/// transfers. Name the payload only when all occurrences agree; otherwise
+/// keep the true generic partial-transfer clause.
+fn payload_source(body: &SingleBody, arrow: &Arrow) -> Option<String> {
+    let labels: BTreeSet<String> = body.model.arrow_records.iter().filter(|r| &r.arrow == arrow)
+        .map(|r| r.payload_label.clone()).collect::<Option<_>>()?;
+    let labels: Vec<_> = labels.into_iter().collect();
+    match labels.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        _ => None,
+    }
 }
 
 /// D13 presentation of protocol tags established at MIR call occurrences.
@@ -1470,7 +1488,7 @@ impl<'a> Ctx<'a> {
     /// (`Attachment::Place`) and that leaves it partly moved: a field or
     /// payload moved out of it (`Some(s) =>`). Gives where that part went,
     /// from the arrow record at the boundary's MIR location, if it names it.
-    fn part_moved_out(&self, b: &ModelBoundary) -> Option<Option<String>> {
+    fn part_moved_out(&self, b: &ModelBoundary) -> Option<(Option<String>, Option<String>)> {
         if !b.effects.is_empty() || b.attachment != Some(crate::facts::draw_model::Attachment::Place) || !b.changed { return None; }
         let ivs = self.place.legs.get(&b.leg)?;
         let before = ivs.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from)?;
@@ -1478,9 +1496,16 @@ impl<'a> Ctx<'a> {
         if before.state.init != "own" || before.state.partial || !after.state.partial || !has_value(&after.state) { return None; }
         let at = b.at.map(|at| format!("{at:?}"));
         Some(self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
-            Arrow::Move { to, .. } if r.projected && r.at == at && at.is_some() => shown(to),
+            Arrow::Move { to, .. } if r.projected && r.at == at && at.is_some() => {
+                // Keep the existing destination clause for parent columns.
+                // Only attach the new exact label when this record identifies
+                // the displayed source column itself.
+                let part = r.from_columns.iter().any(|c| c == self.rap.name()).then(||
+                    payload_source(self.body, &r.arrow).or_else(|| r.place_label.as_deref().and_then(source_place_label))).flatten();
+                Some((part, shown(to)))
+            }
             _ => None,
-        }))
+        }).unwrap_or_default())
     }
 
     fn released_kinds(&self, row: usize, name: &str, lender: bool) -> BTreeSet<bool> {
@@ -1489,16 +1514,20 @@ impl<'a> Ctx<'a> {
 
     /// Projected moves out of `name` on `row` (e.g. `*b`, `arr[0]`, `(opt as Some).0`),
     /// from `Cell::why` (`Why::FieldMoved`) and `ArrowRecord.projected`.
-    fn projected_moves_at(&self, row: usize, after_cell: Option<&crate::facts::table::Cell>) -> Vec<(String, Option<String>)> {
+    fn projected_moves_at(&self, b: &ModelBoundary, after_cell: Option<&crate::facts::table::Cell>) -> Vec<(String, Option<String>)> {
         use crate::facts::table::Why;
+        let row = b.row;
+        let at = b.at.map(|at| format!("{at:?}"));
         let name = self.rap.name();
         let mut out: Vec<(String, Option<String>)> = Vec::new();
         if let Some(cell) = after_cell {
             for w in &cell.why {
                 if let Why::FieldMoved { field, to } = w {
                     let dest = (!to.is_empty()).then(|| to.clone());
-                    if !out.iter().any(|(f, _)| f == field) {
-                        out.push((field.clone(), dest));
+                    let label = self.body.model.arrow_records.iter().filter(|r| r.at == at && at.is_some())
+                        .find(|r| r.place_label.as_ref() == Some(field)).and_then(|r| payload_source(self.body, &r.arrow)).unwrap_or_else(|| field.clone());
+                    if !out.iter().any(|(f, _)| f == &label) {
+                        out.push((label, dest));
                     }
                 }
             }
@@ -1509,6 +1538,7 @@ impl<'a> Ctx<'a> {
         let enum_prefix = format!("({name} as ");
         for rec in &self.body.model.arrow_records {
             if arrow_row(&rec.arrow) != row || !rec.projected { continue; }
+            if rec.payload_label.is_some() && (rec.at != at || at.is_none()) { continue; }
             let Arrow::Move { from, to, .. } = &rec.arrow else { continue };
             let Some(label) = rec.place_label.as_deref() else { continue };
             let is_sub = label == deref_self
@@ -1516,9 +1546,11 @@ impl<'a> Ctx<'a> {
                 || label.starts_with(&idx_prefix)
                 || label.starts_with(&enum_prefix)
                 || shown(from).as_deref() == Some(name.as_str()) && label != name.as_str();
-            if is_sub && !label.starts_with('(') && !out.iter().any(|(f, _)| f == label) {
+            let payload = payload_source(self.body, &rec.arrow);
+            let display = payload.as_deref().unwrap_or(label);
+            if is_sub && !display.starts_with('(') && !out.iter().any(|(f, _)| f == display) {
                 let dest = if to == "_0" || to == "the caller" { Some("<return>".to_owned()) } else { shown(to) };
-                out.push((label.to_owned(), dest));
+                out.push((display.to_owned(), dest));
             }
         }
         out
@@ -1640,7 +1672,7 @@ impl<'a> Ctx<'a> {
                 && self.table.is_box(self.body.function, name)
                 && before.is_some_and(has_value)
                 && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name));
-        let proj_moves = self.projected_moves_at(b.row, after_cell);
+        let proj_moves = self.projected_moves_at(b, after_cell);
         let has_whole_move_out = self.arrows_at(b.row).any(|a| mine(&a))
             || before.is_some_and(has_value) && after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Moved { .. })));
         let has_move_out = has_whole_move_out || !proj_moves.is_empty();
@@ -1823,25 +1855,44 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Move => {
                     events.push(if exit_cond.is_some() { "exit_path_move" } else { "move" });
-                    if !proj_moves.is_empty() && !has_whole_move_out {
+                    // A copied sibling is not a whole-value move. Keep this
+                    // distinction local to the transfer wording: a row's
+                    // coalesced transfers do not decide drops on other exits.
+                    let moves_whole = self.arrows_at(b.row).any(|a|
+                        matches!(a, Arrow::Move { from, .. } | Arrow::Return { from, .. } if from == name)
+                            && !is_projected_move_arrow(a));
+                    if !proj_moves.is_empty() && !moves_whole {
                         for (field, dest) in &proj_moves {
                             let f_html = styled_name_html(field);
+                            let part = format!("Part of {n}'s {res} ({f_html})");
                             let line = match dest.as_deref() {
                                 Some("drop") | Some("std::mem::drop") => hm::event_dot_move_to_drop(field, &"drop".to_owned(), false, ""),
-                                Some("<return>") => format!("{f_html}'s resource is moved to the caller"),
-                                _ => format!("{f_html}'s resource is moved"),
+                                Some("<return>") => format!("{part} is moved to the caller"),
+                                Some(to) => format!("{part} is moved to {}", styled_name_html(to)),
+                                _ => format!("{part} is moved out"),
                             };
                             lines.push(line);
                         }
                     } else {
+                        let exact_transfer = b.at.and_then(|at| {
+                            let at = format!("{at:?}");
+                            self.body.model.arrow_records.iter().find(|r| r.at.as_ref() == Some(&at)
+                                && matches!(&r.arrow, Arrow::Move { from, .. } | Arrow::Return { from, .. } if from == name))
+                        });
+                        let aggregate = exact_transfer.and_then(|r| r.destination_label.clone());
+                        let exact_destination = exact_transfer.and_then(|r| match &r.arrow {
+                            Arrow::Return { .. } => Some("the caller".to_owned()),
+                            Arrow::Move { to, .. } => aggregate.clone().or_else(|| shown(to)),
+                            _ => None,
+                        });
                         let to = self.arrows_at(b.row).filter(mine).find_map(|a| match a {
                             Arrow::Return { .. } => Some("<return>".to_owned()),
                             Arrow::Move { to, .. } => shown(to),
                             _ => None,
                         }).or_else(|| after_cell.and_then(|c| c.why.iter().find_map(|w| match w {
-                            Why::Moved { to } if !to.is_empty() => Some(to.clone()),
+                            Why::Moved { to } => shown(to),
                             _ => None,
-                        }))).or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
+                        }))).or(aggregate).or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
                         let folded = to.as_deref().and_then(|to| protocol(self.body, b.row, to))
                             .filter(|p| *p != Protocol::Deref);
                         // (T2: a payload moved out of the place, `(opt as Some).0`,
@@ -1865,6 +1916,7 @@ impl<'a> Ctx<'a> {
                                 None => format!("Part of {n}'s {res} is moved out"),
                             },
                             (_, None) if to_caller => format!("{n}'s {res} is moved to the caller"),
+                            (_, None) if exact_destination.is_some() => format!("{n}'s {res} is moved to {}", styled_name_html(exact_destination.as_ref().unwrap())),
                             _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                         });
                     }
@@ -1878,6 +1930,9 @@ impl<'a> Ctx<'a> {
                     let proj_copy_label = self.body.model.arrow_records.iter().find_map(|r| {
                         if arrow_row(&r.arrow) != b.row { return None; }
                         let (Arrow::Copy { ref from, .. } | Arrow::Return { ref from, .. }) = r.arrow else { return None };
+                        if r.at == b.at.map(|at| format!("{at:?}")) && b.at.is_some() && r.from_columns.contains(name) {
+                            if let Some(label) = payload_source(self.body, &r.arrow) { return Some(label); }
+                        }
                         if let Some(l) = r.place_label.as_deref().filter(|l| is_proj_of(l)) {
                             return Some(l.to_owned());
                         }
@@ -2346,12 +2401,35 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        if let Some(to) = self.part_moved_out(b) {
+        if let Some((part, to)) = self.part_moved_out(b) {
             events.push("move");
+            let part = part.map(|p| format!("Part of {n}'s {res} ({})", styled_name_html(&p)))
+                .unwrap_or_else(|| format!("Part of {n}'s {res}"));
             lines.push(match to {
-                Some(to) => format!("Part of {n}'s {res} is moved to {}", styled_name_html(&to)),
-                None => format!("Part of {n}'s {res} is moved out"),
+                Some(to) => format!("{part} is moved to {}", styled_name_html(&to)),
+                None => format!("{part} is moved out"),
             });
+        }
+        // An aggregate's fields receive their call results at its MIR store,
+        // even when the calls appear on other rows of a multiline literal.
+        // Anchor to that exact assignment; never search adjacent source rows.
+        if let Some(at) = b.at.map(|at| format!("{at:?}")) {
+            for r in &self.body.model.arrow_records {
+                if r.result_store.as_ref() != Some(&at) || arrow_row(&r.arrow) == b.row { continue; }
+                let Arrow::Move { to, .. } = &r.arrow else { continue };
+                if to != name || r.from_protocol.is_some() || r.staged_branch_result { continue; }
+                if let Some(call) = &r.from_call {
+                    lines.push(format!("{n} receives the value returned by {}", styled_name_html(call)));
+                }
+            }
+            for receipt in &self.body.model.payload_borrows {
+                if receipt.at == at && &receipt.column == name
+                    && self.body.model.payload_borrows.iter().filter(|r| r.column == receipt.column).all(|r| r.label == receipt.label)
+                {
+                    let kind = if receipt.mutable { "mutably" } else { "immutably" };
+                    lines.push(format!("{n} {kind} borrows {}", styled_name_html(&receipt.label)));
+                }
+            }
         }
         if b.selection == Selection::Unexplained && b.effects.is_empty() {
             events.push("unexplained");

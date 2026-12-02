@@ -34304,7 +34304,12 @@ fn scrutinee_move_is_on_the_parent_column() {
         let rv = run_with_local_backend(name);
         let timeline = rv.timeline_panel_string();
         let parent = dots_with_tooltip(&timeline, born);
-        let moved = dots_with_tooltip(&timeline, &format!("{}'s resource is moved", var));
+        let moved_text = format!("{}'s resource is moved", var);
+        let moved = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // The move now also names its MIR destination. Keep checking
+            // the same move's placement before either branch.
+            dots_where(&timeline, |lines| lines.iter().any(|l| l == &moved_text || l.starts_with(&format!("{moved_text} to "))))
+        } else { dots_with_tooltip(&timeline, &moved_text) };
         assert_eq!((parent.len(), moved.len()), (1, 1), "{}: dots {:?} {:?}", name, parent, moved);
         assert_eq!(parent[0].0, moved[0].0,
             "{}: the move at {:?} is not on {}'s own column x={}", name, moved[0], var, parent[0].0);
@@ -35114,7 +35119,7 @@ fn single_source_text_port_pins_1966() {
             &["arr is partially moved: arr[0] was moved out", "arr[1] is still in it", "Partial move from arr to a"],
             &["arr acquires ownership"]),
         ("box_payload_whole_move_898", "b1", Some(13),
-            &["*b1's resource is moved", "b1's contents were moved out"],
+            &["Part of b1's resource (*b1) is moved to x", "b1's contents were moved out"],
             &["b1 acquires ownership"]),
         // Cell.parts on partial struct move & partial scope drop
         ("box_partial_move_match_892", "b2", Some(19),
@@ -43449,7 +43454,13 @@ fn a_struct_s_fields_move_on_its_row() {
     let name = "field_moves_with_struct_1283";
     let rv = run_with_local_backend(name);
     let tl = rv.timeline_panel_string();
-    let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
+    let ys = |text: &str| -> Vec<f64> {
+        let dots = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // Naming a destination does not change this geometry pin.
+            dots_where(&tl, |lines| lines.iter().any(|l| l == text || l.starts_with(&format!("{text} to "))))
+        } else { dots_listing_tooltip(&tl, text) };
+        dots.into_iter().map(|(_, y)| y).collect()
+    };
     for (whole, parts, n) in [
         ("t", &["t.name", "t.inner", "t.inner.name"][..], 4),
         ("q", &["q.name"][..], 1),
@@ -54417,12 +54428,12 @@ fn missing_transfers_m2_t1_to_t4() {
     assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("Move from String::from to opt"));
     // T2: projected payload moves (`(name as Some).0 -> n`, `(opt as Some).0 -> s`)
     // draw from their base column with partial-move wording on the dot.
-    // (intT1b: the titles name no MIR downcast or `[_]` place; a part with
-    // no source form is "partial", as the text port words it.)
-    assert_eq!(tip(&svg, "name>n@L9:arrow:move").as_deref(), Some("Partial move from name to n"));
-    assert_eq!(tip(&svg, "opt>s@L15:arrow:move").as_deref(), Some("Partial move from opt to s"));
+    // The typed Downcast + Field identifies Some's payload without
+    // leaking the printed MIR projection into the title.
+    assert_eq!(tip(&svg, "name>n@L9:arrow:move").as_deref(), Some("Move from the Some payload of name to n"));
+    assert_eq!(tip(&svg, "opt>s@L15:arrow:move").as_deref(), Some("Move from the Some payload of opt to s"));
     let dot = tip(&svg, "opt@L15:dot:move").expect("opt payload move dot");
-    assert!(dot.contains("Move from the value inside opt to s"), "{dot}");
+    assert!(dot.contains("Part of opt's resource (the Some payload of opt) is moved to s"), "{dot}");
     assert!(!dot.contains("opt's resource is moved to s"), "{dot}");
     // T1 call-into-call + T1 pattern payload from a call.
     let svg = run_with_local_backend("box_deref_move_if_no_else_905").timeline_panel_string();
@@ -54600,5 +54611,103 @@ fn transfer_round_merge_interactions_intt1b() {
     // partial move: opt keeps its other parts.
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
-    assert_eq!(dot, "Move from the value inside opt to t");
+    assert_eq!(dot, "Part of opt's resource (the Some payload of opt) is moved to t");
+}
+
+// Origin pins: borrowck MIR assigns the aggregate only after evaluating its
+// field calls, transfers the inner result as an outer-call operand, and uses
+// Downcast + Field for the exact payload. These assert those compiler facts,
+// not a spelling inferred from the previous drawing.
+fn origin_tip(fixture: &str, id: &str) -> String {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    rv_elements(&svg, id).into_iter().find(|(i, ..)| i == id)
+        .map(|(_, t, ..)| t).unwrap_or_else(|| panic!("{fixture}: missing {id}"))
+}
+
+#[test]
+fn value_origins_multiline_field_receipts() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR: the String::from result temporaries are moved into the named
+    // User fields at the aggregate assignment (L14 / L10), after the calls.
+    for (fixture, id, producer) in [
+        ("book/c5_01_struct_field_read", "user1.username@L14:dot:acquire", "String::from"),
+        ("book/c5_01_struct_field_read", "user1.email@L14:dot:acquire", "String::from"),
+        ("book/c5_02_struct_field_assign", "user1.username@L10:dot:acquire", "String::from"),
+        ("rv3_value_origins", "p.left@L19:dot:acquire", "identity"),
+        ("rv3_value_origins", "p.right@L19:dot:acquire", "String::from"),
+    ] {
+        let tip = origin_tip(fixture, id);
+        assert!(tip.contains(&format!("receives the value returned by {producer}")), "{fixture}: {tip}");
+        assert!(tip.contains("acquires ownership"), "keep the true acquisition clause: {tip}");
+        assert!(!tip.contains("copy of"), "String is moved, not copied: {tip}");
+    }
+}
+
+#[test]
+fn value_origins_nested_same_function_calls() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // Two different MIR Call terminators have the same DefId. The inner
+    // add returns i32 (Copy); identity returns String (not Copy).
+    for (fixture, id, producer, consumer) in [
+        ("book/x13_nested_same_fn_call", "add>add@L6:arrow:copy", "add", "add"),
+        ("rv3_value_origins", "identity>identity@L30:arrow:move", "identity", "identity"),
+    ] {
+        let tip = origin_tip(fixture, id);
+        assert!(tip.contains(&format!("{producer}() returns")) && tip.contains(&format!("passed to {consumer}")), "{tip}");
+        assert!(!tip.contains("Partial"), "the whole call result is passed: {tip}");
+    }
+}
+
+#[test]
+fn value_origins_exact_variant_payloads() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR moves ((_opt as Some).0), and for match &opt makes
+    // s = &(((*_match_ref) as Some).0). No whole Option move occurs.
+    for fixture in ["book/c6_04_match_moves_string", "book/x16_match_arm_block_body"] {
+        let tip = origin_tip(fixture, "opt>s@L4:arrow:move");
+        assert!(tip.contains("the Some payload of opt") && tip.contains("to s"), "{tip}");
+        assert!(!tip.contains("Partial move from opt"), "name the exact payload: {tip}");
+    }
+    let tip = origin_tip("book/c6_05_match_on_ref", "s@L4:dot:acquire+static_lend+static_reacquire+ref_go_out_of_scope");
+    assert!(tip.contains("immutably borrows the Some payload of opt"), "{tip}");
+    assert!(!tip.contains("acquires ownership"), "a reference does not own the payload: {tip}");
+    let tip = origin_tip("rv3_value_origins", "pair@L35:dot:move");
+    for part in ["field 0 of the Pair payload of pair", "field 1 of the Pair payload of pair"] {
+        assert!(tip.contains(part), "both MIR payload operands must be named: {tip}");
+    }
+    let tip = origin_tip("rv3_value_origins", "message@L24:dot:move+duplicate");
+    assert!(tip.contains("field body of the Write payload of message"), "{tip}");
+    assert!(tip.contains("field code of the Write payload of message's value is copied"), "{tip}");
+    assert!(!tip.contains("message's resource is moved"), "copying code must not turn the payload move into a whole move: {tip}");
+    // ElaborateDrops: on this let-else's return edge p is None, so no
+    // String destructor runs. Refining the mixed payload move/copy must
+    // not introduce a drop claim on that other exit.
+    let tip = origin_tip("known_bugs/1594_let_else_one_line_binds_at_join", "p@L41:dot:move+duplicate");
+    assert!(tip.contains("field 0 of the Some payload of p"), "{tip}");
+    assert!(!tip.contains("resource is dropped"), "the None exit holds no String: {tip}");
+    // Both MIR predecessors assign the same binding, from different enum
+    // variants. The coalesced arrow must not pick just the first variant.
+    let tip = origin_tip("rv3_value_origins", "choice>value@L46:arrow:copy");
+    assert!(tip.contains("Partial copy from choice to value"), "{tip}");
+    assert!(!tip.contains("Left payload") && !tip.contains("Right payload"), "no arbitrary variant on a coalesced arrow: {tip}");
+}
+
+#[test]
+fn value_origins_aggregate_move_destinations() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR: _argument = (move _a, move _b), then consume(move _argument).
+    // a/b first move into the tuple, which is the written call argument.
+    for id in ["a@L29:dot:move", "b@L29:dot:move"] {
+        let tip = origin_tip("rv3_value_origins", id);
+        assert!(tip.contains("is moved to a tuple"), "{tip}");
+        assert!(!tip.contains("copied"), "String is not Copy: {tip}");
+    }
+    let tip = origin_tip("rv3_value_origins", "p.right@L22:dot:move");
+    assert!(tip.contains("moved to") && tip.contains("a Write value"), "{tip}");
+    // The tuple argument to FnOnce::call_once is compiler protocol, not
+    // a tuple literal in f(arg). D13 must continue to fold it.
+    let svg = run_with_local_backend("rv3_value_origins").timeline_panel_string();
+    for (_, tip, ..) in rv_elements(&svg, "arg@L40:dot:") {
+        assert!(!tip.contains("tuple"), "do not expose the Fn* argument tuple: {tip}");
+    }
 }

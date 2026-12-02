@@ -359,6 +359,14 @@ pub(crate) struct ArrowRecord {
     pub place: Option<String>,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
     pub place_label: Option<String>,
+    /// A typed enum projection in teaching language. The MIR spelling in
+    /// `place_label` remains the identity used by the model.
+    pub payload_label: Option<String>,
+    /// The assignment which installs a call result in its destination.
+    /// In a multiline literal this differs from the producer's location.
+    pub result_store: Option<String>,
+    /// A destination with no column, such as an aggregate literal.
+    pub destination_label: Option<String>,
     /// Whether the transferred place is a projection of its local (a field,
     /// a pointee, an element), not the whole column.
     pub projected: bool,
@@ -375,6 +383,9 @@ pub(crate) struct ArrowRecord {
     /// T1: the producer callee when this arrow's source is a call's return
     /// value (only set when that call has a normal return edge).
     pub from_call: Option<String>,
+    /// The consuming call occurrence for a call-result argument. Two calls
+    /// of the same function must not collapse to one invocation.
+    pub consumer: Option<String>,
     /// D13: the desugared protocol of `from_call`, when `from_call` is set.
     pub from_protocol: Option<&'static str>,
     /// D13: the desugared protocol this transfer belongs to, when the call is
@@ -577,6 +588,85 @@ pub(crate) fn resolved_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, f
         }
     }
     Some((out, !place.projection.is_empty()))
+}
+
+/// Name enum payloads from the typed projection, including nested and
+/// multi-field variants. No parsing of a printed MIR place is involved.
+fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+    let place = super::resolve_temp_deref(tcx, body, place);
+    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
+    let mut label = facts.bindings.locals.get(&place.local)?.clone();
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
+    let mut prose = false;
+    for elem in place.projection.iter() {
+        let base = ty;
+        ty = base.projection_ty(tcx, elem);
+        match elem {
+            ProjectionElem::Downcast(..) => {}
+            ProjectionElem::Field(field, _) => {
+                if let Some(variant) = base.variant_index {
+                    let variant = base.ty.ty_adt_def()?.variant(variant);
+                    let payload = format!("the {} payload of {label}", variant.name);
+                    label = if variant.fields.len() == 1 { payload }
+                        else { format!("field {} of {payload}", variant.fields[field].name) };
+                    prose = true;
+                } else {
+                    let field = match base.ty.kind() {
+                        rustc_middle::ty::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
+                        _ => field.index().to_string(),
+                    };
+                    label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };
+                }
+            }
+            ProjectionElem::Deref => label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") },
+            // An unknown element is not an exact payload location.
+            _ => return None,
+        }
+    }
+    Some(label)
+}
+
+/// A literal is a real destination even when MIR stages it in an unnamed
+/// local. Keep the aggregate's type and the caller destination when known.
+fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<String> {
+    if is_macro_expansion(body.source_info(at).span) { return None; }
+    let StatementKind::Assign(mut assign) = body[at.block].statements.get(at.statement_index)?.kind.clone() else { return None };
+    let mut seen = BTreeSet::new();
+    // MIR evaluates aggregate operands into temporaries before assembling
+    // them. Follow only a single-definition temporary and its unique value
+    // consumer, stopping at any named binding or ambiguous use.
+    while !matches!(assign.1, Rvalue::Aggregate(..)) {
+        let local = assign.0.as_local()?;
+        if facts.bindings.locals.contains_key(&local) || !seen.insert(local) || single_temp_def(body, local).is_none() { return None; }
+        let mut consumers = body.basic_blocks.iter().filter(|data| !data.is_cleanup)
+            .flat_map(|data| &data.statements).filter_map(|stmt| match &stmt.kind {
+                StatementKind::Assign(a) if match &a.1 {
+                    Rvalue::Use(op) => op.place() == Some(Place::from(local)),
+                    Rvalue::Aggregate(_, ops) => ops.iter().any(|op| op.place() == Some(Place::from(local))),
+                    _ => false,
+                } => Some(a),
+                _ => None,
+            });
+        let next = consumers.next()?;
+        if consumers.next().is_some() { return None; }
+        assign = next.clone();
+    }
+    let Rvalue::Aggregate(kind, _) = &assign.1 else { unreachable!() };
+    // Fn* dispatch packages written arguments in a compiler-created tuple.
+    // D13 folds that protocol; it is not a tuple literal the student wrote.
+    if matches!(**kind, rustc_middle::mir::AggregateKind::Tuple)
+        && body.basic_blocks.iter_enumerated().any(|(bb, data)| match &data.terminator().kind {
+            TerminatorKind::Call { args, .. } => args.iter().any(|a| a.node.place() == Some(assign.0))
+                && occurrence_protocol(tcx, body, body.terminator_loc(bb)) == Some("closure-call"),
+            _ => false,
+        }) { return None; }
+    let what = match **kind {
+        rustc_middle::mir::AggregateKind::Tuple => "a tuple".to_owned(),
+        rustc_middle::mir::AggregateKind::Array(_) => "an array".to_owned(),
+        rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => format!("a {} value", tcx.adt_def(def).variant(variant).name),
+        _ => return None,
+    };
+    Some(if assign.0.local == rustc_middle::mir::RETURN_PLACE { format!("{what} returned to the caller") } else { what })
 }
 
 /// An arrow between two places, from one fact effect.
@@ -1259,6 +1349,16 @@ pub(crate) struct ModelWrite {
     pub replacing_how: Option<&'static str>,
 }
 
+/// A pattern binding borrows a projected payload at this assignment. Its
+/// parent loan may have started at the match head; that is a different effect.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct PayloadBorrow {
+    pub at: String,
+    pub column: String,
+    pub label: String,
+    pub mutable: bool,
+}
+
 /// A compiler temporary tracked as a model place (`BodyFacts::temps` and
 /// `Fact::TempDrop`), linking `Lender::Temporary(local)` to its synthetic place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1323,6 +1423,7 @@ pub(crate) struct BodyModel {
     pub return_is_copy: bool,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
+    pub payload_borrows: Vec<PayloadBorrow>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
 }
@@ -2003,9 +2104,16 @@ impl BodyModel {
             ArrowRecord {
                 arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                // A call may have several operands. Its individual argument
+                // records below supply the operand; the first argument alone
+                // cannot identify a fact's payload.
+                payload_label: moved.filter(|_| at.is_some_and(|at| at.statement_index < body[at.block].statements.len()))
+                    .and_then(|(p, _)| payload_label(tcx, body, facts, p)),
+                result_store: None,
+                destination_label: at.and_then(|at| aggregate_destination(tcx, body, facts, at)),
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
-                transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, from_protocol: None,
+                transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false,
             }
         };
@@ -2210,6 +2318,8 @@ impl BodyModel {
                         let resolved = resolved_place_label(tcx, body, facts, place);
                         rec.place = Some(format!("{place:?}"));
                         rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                        rec.payload_label = (ev.occurrence.at.statement_index < body[ev.occurrence.at.block].statements.len())
+                            .then(|| payload_label(tcx, body, facts, place)).flatten();
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, place);
                         rec.transfer = forced_transfer.unwrap_or(transfer);
@@ -2273,6 +2383,7 @@ impl BodyModel {
         // Explicit writes from `facts.writes`, plus MIR indirect writes
         // through `&mut` references, carried into the model.
         let mut writes: Vec<ModelWrite> = Vec::new();
+        let mut payload_borrows = Vec::new();
         for group in facts.writes.values() {
             for w in group {
                 if !w.runs { continue; }
@@ -2296,6 +2407,20 @@ impl BodyModel {
                 let StatementKind::Assign(assign) = &stmt.kind else { continue };
                 let at = rustc_middle::mir::Location { block, statement_index };
                 ctx.writes.entry(at).or_default().insert(assign.0.local);
+                if runs.contains(&block) {
+                    if let Rvalue::Ref(_, kind, source) = assign.1 {
+                        if !matches!(kind, rustc_middle::mir::BorrowKind::Fake(_)) {
+                            if let Some((column, label)) = column_of_place(tcx, facts, assign.0)
+                                .zip(payload_label(tcx, body, facts, source))
+                            {
+                                payload_borrows.push(PayloadBorrow {
+                                    at: format!("{at:?}"), column, label,
+                                    mutable: matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }),
+                                });
+                            }
+                        }
+                    }
+                }
                 // Every operand and store of a drawn place is an effect on
                 // its column (round C1): the facts record some of these only
                 // for whole named places.
@@ -2378,6 +2503,7 @@ impl BodyModel {
                         rec.place = origin.place.map(|p| format!("{p:?}"));
                         rec.from_columns = origin.place.map_or_else(Vec::new, |p| source_columns(tcx, facts, p));
                         rec.place_label = origin.place_label;
+                        rec.payload_label = origin.place.and_then(|p| payload_label(tcx, body, facts, p));
                         rec.projected = origin.projected;
                         rec.via = origin.via;
                         rec.copy_value = origin.copy_value;
@@ -2446,6 +2572,7 @@ impl BodyModel {
                             rec.place = Some(format!("{p:?}"));
                             let resolved = resolved_place_label(tcx, body, facts, p);
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                            rec.payload_label = payload_label(tcx, body, facts, p);
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             rec.copy_value = Some(tcx.type_is_copy_modulo_regions(typing_env, tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)));
                         }
@@ -2493,6 +2620,10 @@ impl BodyModel {
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(callee.clone());
                                     rec.from_call = Some(callee.clone());
+                                    // Reference results can be projected/reborrowed on
+                                    // their way to the binding; don't describe those
+                                    // as receipt of the whole producer result.
+                                    if !ret_ty.is_ref() { rec.result_store = Some(format!("{store_at:?}")); }
                                     rec.from_protocol = protocol;
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
@@ -2517,6 +2648,7 @@ impl BodyModel {
                                     let mut rec = record(&result, None, edge.clone(), Some(if ret_copy { "copy" } else { "move" }));
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(consumer_callee);
+                                    rec.consumer = Some(format!("{consumer_at:?}"));
                                     rec.from_call = Some(callee.clone());
                                     rec.from_protocol = protocol;
                                     rec.protocol = consumer_proto;
@@ -3470,7 +3602,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, params, writes, temporaries,
+            return_is_unit, return_is_copy, params, writes, payload_borrows, temporaries,
         }
     }
 
