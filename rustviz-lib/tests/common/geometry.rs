@@ -753,7 +753,7 @@ fn within(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
 }
 
 /// How far `c` is from the segment p–q.
-fn off_piece(c: (f64, f64), p: (f64, f64), q: (f64, f64)) -> f64 {
+pub(super) fn off_piece(c: (f64, f64), p: (f64, f64), q: (f64, f64)) -> f64 {
     let l = len(p, q);
     let t = if l < 1e-9 { 0.0 } else { (((c.0 - p.0) * (q.0 - p.0) + (c.1 - p.1) * (q.1 - p.1)) / (l * l)).clamp(0.0, 1.0) };
     len(c, (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t))
