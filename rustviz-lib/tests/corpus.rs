@@ -54602,3 +54602,75 @@ fn transfer_round_merge_interactions_intt1b() {
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
 }
+
+/// The three Book programs' MIR assigns `r1 = &s`, `y = &x`, and
+/// `r = &mut n`. These are referents, not reference-slot restrictions.
+#[test]
+fn reference_lender_titles_book_pins() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut missing = Vec::new();
+    for (fixture, var, must_contain) in [
+        ("book/c4_06_nll_shared_then_mut", "r1", "r1 is a shared reference to s"),
+        ("book/c15_03_ref_deref", "y", "y is a shared reference to x"),
+        ("book/x08_mut_ref_deref_compound_main", "r", "r is a mutable reference to n"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, &format!("{var}@"));
+        for kind in [":line:", ":bracket:"] {
+            if !marks.iter().any(|(id, text, ..)| id.contains(kind) && text.contains(must_contain)) {
+                missing.push(format!("{fixture} {kind} must_contain {must_contain:?}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
+fn reference_lender_titles_preserve_uncertainty() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR assigns each arm's reference to `choice`. The returned reference
+    // from unknown is promoted &123; the signature's lifetime tie to a
+    // cannot justify saying indirect refers to a. The child borrows *parent,
+    // not parent's reference slot. Repointing r does not repoint its earlier
+    // loan; a bracket covering both assignments must describe alternatives.
+    let svg = run_with_local_backend("rv3_reference_lender_titles").timeline_panel_string();
+    let tips = |var: &str| rv_elements(&svg, &format!("{var}@")).into_iter()
+        .filter(|(id, ..)| id.contains(":line:") || id.contains(":bracket:"))
+        .map(|(_, text, ..)| text).collect::<Vec<_>>();
+    assert!(tips("p").iter().any(|t| t.contains("p is a shared reference to the caller's value (initially *p)")));
+    assert!(tips("choice").iter().any(|t| t.contains("choice can refer to a or b")));
+    assert!(!tips("choice").iter().any(|t| t.contains("choice is a shared reference to a")));
+    assert!(!tips("indirect").iter().any(|t| t.contains("reference to a") || t.contains("can refer to a")));
+    for (id, text, ..) in rv_elements(&svg, "redirected@") {
+        if id.starts_with("redirected@L30-") || id.contains(":bracket:") {
+            assert!(!text.contains("reference to a") && !text.contains("can refer to a"), "{id}: {text}");
+        }
+    }
+    assert!(tips("child").iter().any(|t| t.contains("child is a mutable reference to *parent")));
+    assert!(!tips("child").iter().any(|t| t.contains("child is a mutable reference to value")));
+    let brackets = rv_elements(&svg, "r@").into_iter().filter(|(id, ..)| id.contains(":bracket:")).collect::<Vec<_>>();
+    assert!(brackets.iter().any(|(_, t, ..)| t.contains("r can refer to a or b")), "{brackets:?}");
+}
+
+#[test]
+fn reference_lender_titles_do_not_widen_projections() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // rustc MIR: r = &((*temp).a), y = &(((*r) as Some).0),
+    // and x = &((t.0 as Some).0) or &((t.1 as Some).0).
+    // A base-column loan or a permission-equal arm is insufficient evidence
+    // for naming the reference's referent. Keep the exact payload or omit it.
+    for (fixture, var, wrong) in [
+        ("rv3_issues/1748_field_through_temp_ref", "r", "reference to p"),
+        ("rv3_issues/1712_two_letelse_one_line", "y", "reference to *r"),
+        ("or_pattern_let_else_ref_different_places", "x", "reference to t.1"),
+        ("or_pattern_while_let_ref_different_places", "x", "reference to t.1"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for (id, text, ..) in rv_elements(&svg, &format!("{var}@")) {
+            assert!(!text.ends_with(wrong), "{fixture} {id}: {text}");
+            if var == "x" && (id.contains(":line:") || id.contains(":bracket:")) && text.contains("reference to") {
+                panic!("{fixture} {id}: both payloads are possible, {text}");
+            }
+        }
+    }
+}

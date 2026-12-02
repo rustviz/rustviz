@@ -151,6 +151,68 @@ pub(crate) fn has_partial_move(cell: &Cell) -> bool {
         || cell.parts.as_ref().is_some_and(|p| !p.moved.is_empty() || !p.maybe.is_empty())
 }
 
+/// Lenders of the reference value, as opposed to loans restricting its slot.
+/// Keep the complete possible set and discard reborrow ancestors. A call's
+/// lifetime tie alone does not identify the returned place (it may be a
+/// projection or a different reference), so it cannot support a referent claim.
+/// An unresolved member makes the entire set unknown: never name a subset.
+pub(crate) fn reference_lenders(
+    rap: &ResourceAccessPoint,
+    table: &StateTable,
+    function: FunctionStart,
+    cell: &Cell,
+    columns: &impl ColumnIndex,
+) -> Option<BTreeSet<String>> {
+    if !rap.is_ref() || cell.init != Init::Own
+        || rap.ref_local().is_some_and(|local| cell.local != Some(local))
+        || cell.reference_live() != Some(true)
+    {
+        return None;
+    }
+    let loans: Vec<_> = cell.holds.iter().map(|&id| table.loan(function, id)).collect::<Option<_>>()?;
+    let ancestors: BTreeSet<_> = loans.iter().flat_map(|loan| &loan.made_through).collect();
+    let mut labels = BTreeSet::new();
+    for loan in loans.iter().filter(|loan| !ancestors.contains(&loan.loan)) {
+        let direct = cell.local.is_some_and(|local| loan.direct_locals.contains(&local))
+            || loan.direct_holders.iter().any(|holder| holder == rap.name());
+        if !direct || loan.region_holder.as_ref() == Some(rap.name())
+            || loan.via_call.iter().any(|holder| holder == rap.name())
+        {
+            return None;
+        }
+        // `direct_holders` can include a value reached through an unnamed
+        // intermediate reference. Only a complete MIR store proves that its
+        // referent is this loan's exact place (rather than a field within it).
+        let incoming_parameter = loan.source == "caller" && loan.lender_local == cell.local;
+        if !incoming_parameter && !loan.holder_stores.iter().any(|store|
+            store.complete && Some(store.place.local) == cell.local.map(|local| local.index())
+                && store.place.name == *rap.name())
+        {
+            return None;
+        }
+        let label = if loan.source == "caller" {
+            format!("the caller's value (initially {})", styled_name_html(&loan.lender))
+        } else if let Some(payload) = &loan.payload {
+            hover_messages::projected_place_html(payload)
+        } else {
+            display_loan_sources(table, function, rap.name(), &BTreeSet::from([loan.loan]), columns)
+                .into_iter().next().flatten()?
+        };
+        labels.insert(label);
+    }
+    (!labels.is_empty()).then_some(labels)
+}
+
+pub(crate) fn reference_lender_title(rap: &ResourceAccessPoint, lenders: &BTreeSet<String>) -> String {
+    let name = styled_name_html(rap.name());
+    if lenders.len() == 1 {
+        let kind = if rap.is_mutref() { "mutable" } else { "shared" };
+        format!("{name} is a {kind} reference to {}", lenders.first().unwrap())
+    } else {
+        format!("{name} can refer to {}", lenders.iter().cloned().collect::<Vec<_>>().join(" or "))
+    }
+}
+
 /// Render a snapshot cell into its `(State, title)` pair.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn planned_segment<'a>(

@@ -1242,6 +1242,58 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
     }
 }
 
+/// Lender claims require an exact model observation. Permission equality
+/// cannot identify a loan: two arms may have the same rights but different
+/// referents. Only explicit same-leg carried rows inherit an observation.
+fn reference_lenders_at(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    leg: &str,
+    row: usize,
+    columns: &BodyColumns<'_>,
+) -> Option<BTreeSet<String>> {
+    if !rap.is_ref() { return None; }
+    // A trunk row uses the table's merged post-row state, not an individual
+    // arm with the same permissions. The equal floor forbids borrowing a
+    // neighbouring row's state. Arm strokes use their exact model cell below.
+    if leg.is_empty() {
+        if let Some(cell) = table.cell(body.function, rap.name(), row, row) {
+            return titles::reference_lenders(rap, table, body.function, &cell, columns);
+        }
+    }
+    let key = (leg.to_owned(), row);
+    let cref = place.cell_after.get(&key).or_else(|| {
+        let from = place.carried.get(leg)?.iter().find(|carried| carried.row == row)?.from;
+        place.cell_after.get(&(leg.to_owned(), from))
+    });
+    let Some(cref) = cref else {
+        // A signature is a model boundary even when no MIR sample runs on
+        // that row. Only the incoming parameter itself has this caller loan.
+        let mut boundaries = place.boundaries.iter().filter(|b| b.row == row && b.leg == leg).peekable();
+        if boundaries.peek().is_none() || !boundaries.all(|b| b.structure == "fn_entry") { return None; }
+        let loan = table.incoming_reference_loan(body.function, rap.ref_local()?)?;
+        return Some(BTreeSet::from([format!("the caller's value (initially {})", styled_name_html(&loan.lender))]));
+    };
+    let col = RowPlanColumn {
+        name: rap.name(),
+        local: place.locals.iter().copied().next().filter(|_| place.locals.len() == 1),
+        locals: (!place.locals.is_empty()).then_some(&place.locals),
+        synthetic: None,
+    };
+    let cell = resolve_cell(table, body.function, col, *cref)?.cell.ok()?;
+    // A row can collapse several MIR alternatives into one drawn leg.
+    // If its holder origins include another loan, this individual snapshot
+    // does not establish the whole set. Do not turn it into a definite claim.
+    if place.holder_sources.get(&row).and_then(|sources| sources.get(rap.name()))
+        .is_some_and(|sources| sources.iter().any(|id| !cell.holds.contains(id)))
+    {
+        return None;
+    }
+    titles::reference_lenders(rap, table, body.function, cell, columns)
+}
+
 /// Cell-driven stroke title via the shared `titles::planned_segment` path.
 #[allow(clippy::too_many_arguments)]
 fn stroke_title(
@@ -1296,6 +1348,10 @@ fn stroke_title(
         .unwrap_or_else(|| fallback_permission_title(rap, state))
     } else {
         fallback_permission_title(rap, state)
+    };
+    let title = match reference_lenders_at(body, table, place, rap, leg, row, columns) {
+        Some(lenders) => format!("{title}. {}", titles::reference_lender_title(rap, &lenders)),
+        None => title,
     };
     if table.segment_never_runs(body.function, row) {
         titles::unreachable_title(true, &title)
@@ -2876,7 +2932,7 @@ fn render_with(
             let (Some(fork), Some(join)) = body.branches.get(&branch).copied()? else { return None };
             Some((parent, fork, join))
         }).collect();
-        let mut trunk_runs: Vec<(usize, i64, usize, i64, State)> = Vec::new();
+        let mut trunk_runs: Vec<(usize, i64, usize, i64, State, Option<BTreeSet<String>>)> = Vec::new();
         // The rows each drawn leg's strokes cover, for the inactive arm
         // segments below.
         let mut drawn_spans: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
@@ -3152,7 +3208,11 @@ fn render_with(
                     let mut top = y1;
                     let seg_title = || stroke_title(body, vd, &body_cols, place, rap, &leg, p, state, &shown_state, &drawn_leg, entering.is_some(), gives_value);
                     if x1 != x {
-                        let title = label.as_deref().map_or_else(&seg_title, crate::svg_generator::hover_messages::state_arm_split);
+                        let title = label.as_deref().map_or_else(&seg_title, |label| {
+                            let path = crate::svg_generator::hover_messages::state_arm_split(label);
+                            reference_lenders_at(body, &vd.state_table, place, rap, &leg, p, &body_cols)
+                                .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
+                        });
                         parts.push((x1, y1, x, (y1 + half).min(y2), title, state.clone()));
                         top = (y1 + half).min(y2);
                     }
@@ -3169,7 +3229,11 @@ fn render_with(
                         let title = match label.as_deref() {
                             // (with the state the dot left, where it changed)
                             Some(label) if out != *state => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), out_title()),
-                            Some(label) => crate::svg_generator::hover_messages::state_arm_join(label),
+                            Some(label) => {
+                                let path = crate::svg_generator::hover_messages::state_arm_join(label);
+                                reference_lenders_at(body, &vd.state_table, place, rap, &leg, p, &body_cols)
+                                    .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
+                            },
                             None => out_title(),
                         };
                         parts.push((x, bottom_y, x2, y2, title, out));
@@ -3190,7 +3254,8 @@ fn render_with(
                     }
                     drawn_spans.entry(leg.clone()).or_default().push((p, q));
                     if leg.is_empty() && rap.is_ref() {
-                        trunk_runs.push((r1, y1, r2, y2, shown_state.clone()));
+                        let lenders = reference_lenders_at(body, &vd.state_table, place, rap, &leg, p, &body_cols);
+                        trunk_runs.push((r1, y1, r2, y2, shown_state.clone(), lenders));
                     }
                 }
             }
@@ -3213,7 +3278,11 @@ fn render_with(
             let label = body.arm_labels.get(&branch).and_then(|l| l.get(leg_arms(leg).last().map_or(0, |(_, i)| *i)).cloned());
             let title = label.as_deref().map_or_else(
                 || stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &entry, &shown_state, &drawn_leg, false, false),
-                crate::svg_generator::hover_messages::state_arm_split,
+                |label| {
+                    let path = crate::svg_generator::hover_messages::state_arm_split(label);
+                    reference_lenders_at(body, &vd.state_table, place, rap, &parent, fork, &body_cols)
+                        .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
+                },
             );
             let rv_of = |part: Option<&'static str>| {
                 let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&shown_state).var(rap.name()).rows(r1, r1);
@@ -3352,19 +3421,27 @@ fn render_with(
             }
         }
         // A reference's bracket spans each run of its live trunk strokes.
-        let mut run: Option<(usize, i64, usize, i64, State)> = None;
-        let flush = |run: Option<(usize, i64, usize, i64, State)>, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>| {
-            let Some((r1, y1, r2, y2, state)) = run else { return };
+        let mut run: Option<(usize, i64, usize, i64, State, Option<BTreeSet<String>>)> = None;
+        let flush = |run: Option<(usize, i64, usize, i64, State, Option<BTreeSet<String>>)>, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>| {
+            let Some((r1, y1, r2, y2, state, lenders)) = run else { return };
             if y2 - y1 < LINE_SPACE as i64 { return; }
             let mut pieces = Vec::new();
-            append_reference_bracket(output, registry, &mut pieces, vd, &[], rap, data, (r1, r2), (y1, y2), &state);
+            append_reference_bracket(output, registry, &mut pieces, vd, &[], rap, data, (r1, r2), (y1, y2), &state,
+                lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref());
         };
-        for (r1, y1, r2, y2, state) in std::mem::take(&mut trunk_runs) {
+        for (r1, y1, r2, y2, state, lenders) in std::mem::take(&mut trunk_runs) {
             match &mut run {
-                Some((_, _, end_r, end_y, st)) if *end_y == y1 && std::mem::discriminant(st) == std::mem::discriminant(&state) => {
+                Some((_, _, end_r, end_y, st, sources)) if *end_y == y1 && std::mem::discriminant(st) == std::mem::discriminant(&state) => {
                     *end_r = r2; *end_y = y2;
+                    // A bracket describes its entire run, including repoints.
+                    // Unknown on any interval means unknown for the span.
+                    if let (Some(all), Some(more)) = (sources.as_mut(), lenders) {
+                        all.extend(more);
+                    } else {
+                        *sources = None;
+                    }
                 }
-                _ => { flush(run.take(), output); run = Some((r1, y1, r2, y2, state)); }
+                _ => { flush(run.take(), output); run = Some((r1, y1, r2, y2, state, lenders)); }
             }
         }
         flush(run.take(), output);

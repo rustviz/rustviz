@@ -1510,6 +1510,15 @@ impl StateTable {
         self.bodies.get(&function.body)?.loans.get(&loan)
     }
 
+    /// The incoming reference parameter's loan, keyed by its MIR local.
+    /// Its signature boundary can precede the drawing model's first cell.
+    pub(crate) fn incoming_reference_loan(&self, function: FunctionStart, local: rustc_middle::mir::Local) -> Option<&LoanInfo> {
+        let mut loans = self.bodies.get(&function.body)?.loans.values()
+            .filter(|loan| loan.source == "caller" && loan.lender_local == Some(local));
+        let loan = loans.next()?;
+        loans.next().is_none().then_some(loan)
+    }
+
     pub fn kept_through_drop(&self, function: FunctionStart, loan: usize, holder: &str) -> bool {
         self.bodies.get(&function.body).and_then(|b| b.drop_holders.get(&loan)).is_some_and(|places| places.contains(holder))
     }

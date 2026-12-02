@@ -11812,7 +11812,7 @@ fn render_ref_line(
         if !rap.is_ref() { continue; }
         let append = |from: Boundary, to: Boundary, state: &State, output: &mut _, brackets: &mut _| {
             append_reference_bracket(output, registry, brackets, vd, &timeline.history, rap, &columns[&hash],
-                (from.row, to.row), (boundary_y(from), boundary_y(to)), state);
+                (from.row, to.row), (boundary_y(from), boundary_y(to)), state, None);
         };
         let mut open: Option<(Boundary, Boundary, State)> = None;
         for interval in &plan.intervals {
@@ -11845,6 +11845,7 @@ fn append_reference_bracket(
     (start, end): (usize, usize),
     (y1, y2): (i64, i64),
     state: &State,
+    lender_title: Option<&str>,
 ) {
     let dy = (y2 - y1) / 5;
     let x = column.x_val;
@@ -11856,6 +11857,7 @@ fn append_reference_bracket(
     } else {
         hover_messages::ref_line_holds_immutable_reference(&styled)
     };
+    let title = lender_title.map_or_else(|| title.clone(), |lender| format!("{title}. {lender}"));
     let title = if let_else_segment(vd, rap, history, start, end) { format!("{LET_ELSE_SUCCESS_TOOLTIP}{title}") } else { title };
     let title = match unreachable_binding(vd, rap) {
         Some(checked) => unreachable_title(checked, &title),
