@@ -1167,6 +1167,8 @@ pub(crate) struct DropEffect {
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ModelBoundary {
+    #[serde(skip)]
+    pub branch: Option<rustc_hir::HirId>,
     pub row: usize,
     pub leg: String,
     pub changed: bool,
@@ -1204,6 +1206,10 @@ pub(crate) struct PlaceModel {
     /// Last observed `CellRef` per `(leg, row)` (the state after `row`).
     #[serde(skip)]
     pub cell_after: BTreeMap<(String, usize), CellRef>,
+    /// Compiler joins at each drawn seam, including undivided places.
+    /// Several nested joins may share a row; retain every identity.
+    #[serde(skip)]
+    pub join_cells: BTreeMap<(String, usize), Vec<rustc_hir::HirId>>,
     /// First observed input `SegmentPoint` per `(leg, row)` (the state before `row`).
     #[serde(skip)]
     pub cell_before: BTreeMap<(String, usize), SegmentPoint>,
@@ -3533,6 +3539,7 @@ impl BodyModel {
         // Each point's MIR location (parallel to `per_leg`).
         let mut per_leg_at: BTreeMap<String, Vec<Option<rustc_middle::mir::Location>>> = BTreeMap::new();
         let mut cell_after: BTreeMap<(String, usize), CellRef> = BTreeMap::new();
+        let mut join_cells: BTreeMap<(String, usize), Vec<rustc_hir::HirId>> = BTreeMap::new();
         let mut cell_before: BTreeMap<(String, usize), SegmentPoint> = BTreeMap::new();
         let mut boundary_legs: Vec<Vec<rustc_hir::HirId>> = Vec::new();
         // Rows where a leg takes a joined state (a join, a loop exit, a break
@@ -3787,11 +3794,11 @@ impl BodyModel {
                 let drops = ctx.drops.get(&index).into_iter().flatten()
                     .filter(|(path, local, _)| path == name && local.is_some_and(|l| locals.contains(&l)))
                     .map(|(_, _, drop)| drop.clone()).collect();
-                boundaries.push(ModelBoundary { row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                boundaries.push(ModelBoundary { branch: None, row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
-            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
+            boundaries.push(ModelBoundary { branch: None, row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
         }
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
@@ -3827,7 +3834,7 @@ impl BodyModel {
                 }
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
+                boundaries.push(ModelBoundary { branch: None, row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
@@ -3849,6 +3856,13 @@ impl BodyModel {
                 (Some(row), Some(end)) => Some(row.min(end)),
                 (row, end) => row.or(end),
             };
+            // A resumed/undivided arm can suppress the geometric join
+            // seam, but not the compiler join's explanation on its stroke.
+            if let Some(join) = join_row {
+                for (_, parent) in parents.iter().filter(|(b, _)| b == branch) {
+                    join_cells.entry((parent.clone(), join)).or_default().push(*branch);
+                }
+            }
             if let Some(join) = join_row.filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
                 let join_ref = table.row_plan_join(function, column, *branch).map(|_| CellRef::Join(*branch))
                     .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)).map(|_| CellRef::Point(SegmentPoint::Before(at)))));
@@ -3889,7 +3903,7 @@ impl BodyModel {
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
-                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
+                    boundaries.push(ModelBoundary { branch: Some(*branch), row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
                 }
             }
         }
@@ -3969,7 +3983,7 @@ impl BodyModel {
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {
-                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
+                boundaries.push(ModelBoundary { branch: None, row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
                     effects: BTreeSet::from([EffectKind::ScopeEnd]), structure: "fn_exit" });
             }
         }
@@ -4028,7 +4042,7 @@ impl BodyModel {
                 if r1 >= r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
-                boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
+                boundaries.push(ModelBoundary { branch: None, row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
                     attachment: Some(Attachment::LivenessEnd), at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "row" });
             }
         }
@@ -4042,7 +4056,7 @@ impl BodyModel {
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources }
     }
 }
 

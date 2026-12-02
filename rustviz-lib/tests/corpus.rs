@@ -35311,7 +35311,10 @@ fn loop_passes_exit_paths_and_arm_values_1966() {
     // of the arm that ran.
     let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
     let tip = tooltip_of_id(&svg, "h@L12:dot:branch_join").unwrap_or_default();
-    assert!(tip.contains("h is bound to a value (in all branches above)"), "{tip}");
+    let wanted = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        "On every path that reaches this point, h holds a value"
+    } else { "h is bound to a value (in all branches above)" };
+    assert!(tip.contains(wanted), "{tip}");
     assert!(!tip.contains("isn't moved"), "{tip}");
 }
 
@@ -53104,7 +53107,10 @@ fn issue_1969_initialized_box_allocation() {
 fn issue_1969_reference_holder_with_drop_glue() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00030").timeline_panel_string();
     // rustc gives vr the type Vec<&str>, which needs drop.
-    check_review_tip(&svg, "vr@L28:dot:", &["vr holds a resource that immutably borrows s's resource"],
+    let wanted = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        "vr holds a resource that immutably borrows s ("
+    } else { "vr holds a resource that immutably borrows s's resource" };
+    check_review_tip(&svg, "vr@L28:dot:", &[wanted],
         &["vr holds a value"]);
     check_review_tip(&svg, "vr@L28-30:line:", &["vr holds a resource that borrows from s"], &["vr holds a value"]);
 }
@@ -53257,7 +53263,10 @@ fn issue_1966_guard_failure_uses_the_wildcard_exit() {
     let svg = run_with_local_backend("match_guard_let_chain").timeline_panel_string();
     let marks = rv_elements(&svg, "s@L11:dot:branch_join");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
-    assert_review_title(title, &["s isn't moved in any of the branches above"], &["may have been moved"]);
+    let wanted = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        "On every path that reaches this point, s holds a resource"
+    } else { "s isn't moved in any of the branches above" };
+    assert_review_title(title, &[wanted], &["may have been moved"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // A failed guard reaches the wildcard. Its println returns with
     // s still initialized on that arm's own incoming edge to the join.
@@ -54808,4 +54817,101 @@ fn transfer_round_merge_interactions_intt1b() {
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
+}
+
+// G2/JOIN.F1: these fixtures are checked independently with rustc's MIR
+// and needs_drop probes (see the worker report), not with plugin output.
+#[test]
+fn single_g2_nodrop_owners_and_referents() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("approx_runtime_borrow_685").timeline_panel_string();
+    for (name, row) in [("m", "14"), ("l", "16")] {
+        let text = drawn_clauses(&svg, name, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &["value"], &["resource", "copyable"]);
+    }
+    let svg = run_with_local_backend("closure_capture_through_ref").timeline_panel_string();
+    let text = drawn_clauses(&svg, "p", "17").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["borrow"], &["resource"]);
+    // take_gen moves the &mut String on one incoming path. References
+    // have no drop glue and never destroy the String they point to.
+    let svg = run_with_local_backend("mut_ref_moved_in_arm_1416").timeline_panel_string();
+    let text = tooltip_of_id(&svg, "m@L48:dot:branch_join").unwrap();
+    assert_review_title(&text, &["moved", "can't be used"], &["resource", "dropped"]);
+    // MIR unsizes &&String to &dyn Debug. Its erased pointee can be a
+    // reference, so the trait-object type alone proves no resource.
+    let svg = run_with_local_backend("dyn_unsize_ref_var_947").timeline_panel_string();
+    let text = tooltip_of_id(&svg, "dd@L11:dot:").unwrap();
+    assert_review_title(&text, &["borrows a value"], &["resource"]);
+}
+
+#[test]
+fn single_g2_book_capture_of_integer_is_a_value() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // inc captures &mut i32; neither the closure nor its referent needs drop.
+    let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
+    let text = drawn_clauses(&svg, "inc", "3").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["mutably borrows a value", "count", "captures"], &["resource"]);
+}
+
+#[test]
+fn single_g2_book_generic_parameter_is_type_neutral() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // The same show<T> accepts i32 and String. needs_drop<T> is a
+    // conservative compiler query, not proof that every T has a destructor.
+    let svg = run_with_local_backend("book/c10_08_generic_by_value").timeline_panel_string();
+    for row in ["3", "4", "5"] {
+        let text = drawn_clauses(&svg, "t", row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &["value"], &["resource", "copyable"]);
+    }
+    // A concrete String still owns a resource; preserve that teaching clause.
+    let text = drawn_clauses(&svg, "s", "8").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["resource"], &[]);
+}
+
+#[test]
+fn single_join_book_returning_move_explains_continuation() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR: the true edge moves s to _0 and returns; the false edge
+    // reaches bb2 with s initialized and later drops it.
+    let svg = run_with_local_backend("book/m_08_early_return_string").timeline_panel_string();
+    let text = rv_elements(&svg, "s@L4-").into_iter().map(|(_, t, _, _)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["resource", "branch that moved s returned"], &["isn't moved in any"]);
+    // The wildcard arm panics: preserve the explanation that it never
+    // contributes a value, even though it contains no move of s.
+    let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
+    let text = tooltip_of_id(&svg, "s@L7:dot:branch_join").unwrap();
+    assert_review_title(&text, &["every path that reaches", "branch exits without reaching this join"], &["in all branches above"]);
+}
+
+#[test]
+fn single_join_does_not_deny_moves_on_leaving_paths() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, name, row) in [
+        ("block_break_local_1288", "a", "42"),
+        ("break_out_after_move_1156", "k", "14"),
+        ("break_field_out_1280", "m.name", "51"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, name, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &["path"], &["isn't moved in any of the branches above"]);
+    }
+}
+
+#[test]
+fn single_join_replacement_and_definite_initialization_use_inputs() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR has an assignment after the move in replaced's true arm.
+    // initialized's returning edge contributes no value at its join.
+    let svg = run_with_local_backend("join_type_wording").timeline_panel_string();
+    let text = drawn_clauses(&svg, "s", "6").into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["assignment provides a replacement"], &["isn't moved in any"]);
+    let text = rv_elements(&svg, "s@L16-").into_iter().map(|(_, t, _, _)| t).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["every path that reaches this point"], &["in all branches above"]);
+    // Fruit is non-Copy but has no drop glue. MIR assigns y on both
+    // arms; changing its noun must retain the reassignment explanation.
+    let svg = run_with_local_backend("basic_match").timeline_panel_string();
+    for id in ["y@L11:dot:", "y@L14:dot:"] {
+        let text = tooltip_of_id(&svg, id).unwrap();
+        assert_review_title(&text, &["assigned a new value"], &["resource", "copyable"]);
+    }
 }

@@ -2213,6 +2213,20 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let ty = tcx.erase_and_anonymize_regions(ty);
         (tcx.type_is_copy_modulo_regions(typing_env, ty), ty.needs_drop(tcx, typing_env), ty)
     };
+    // `needs_drop(T)` is conservative: an unconstrained T may be i32.
+    // A nominal destructor (Box/Vec included) is a proof even with type
+    // parameters. An erased trait object can also contain a no-drop value
+    // (for example &String coerced to dyn Debug), so keep it neutral too.
+    let resource_type = |ty: rustc_middle::ty::Ty<'tcx>| {
+        let ty = tcx.erase_and_anonymize_regions(ty);
+        let unknown = rustc_middle::ty::TypeVisitableExt::has_non_region_param(&ty)
+            || ty.walk().any(|arg| arg.as_type().is_some_and(|t| matches!(t.kind(), TyKind::Dynamic(..) | TyKind::Alias(..))));
+        ty.needs_drop(tcx, typing_env) && (!unknown || super::value_flow::always_needs_drop(tcx, ty, typing_env))
+    };
+    let referent_resource = |ty: rustc_middle::ty::Ty<'tcx>| match ty.kind() {
+        TyKind::Ref(_, referent, _) => Some(resource_type(*referent)),
+        _ => None,
+    };
     let kind_of = |ty: rustc_middle::ty::Ty<'tcx>| match ty.kind() {
         TyKind::Ref(_, _, rustc_middle::mir::Mutability::Mut) => "mut_ref",
         TyKind::Ref(..) => "shared_ref",
@@ -2469,7 +2483,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         } else {
             "field"
         };
-        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
+        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, resource: resource_type(mp.place.ty(&body.local_decls, tcx).ty), referent_resource: referent_resource(mp.place.ty(&body.local_decls, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -2564,7 +2578,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // name; each keeps its own places.)
             if !column_info.iter().any(|c| c.name == n) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, resource: resource_type(fty), referent_resource: referent_resource(fty), is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a
@@ -9111,6 +9125,57 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             }
             JoinEdge { from, runs: executable, arm: input_arms.get(&from).copied(), state: edge_state, synthetic }
         }).collect();
+        // The continuation's predecessors cannot tell us what happened
+        // on a returning arm. Associate moves through rustc's source scope,
+        // then prove with the normal MIR CFG that their path cannot reach
+        // this join. No source-row or variable-name matching decides it.
+        let mut diverging = Vec::new();
+        for (bb, data) in body.basic_blocks.iter_enumerated() {
+            if data.is_cleanup || !executes_at(bb) { continue; }
+            for statement_index in 0..=data.statements.len() {
+                let loc = Location { block: bb, statement_index };
+                if region.contains_key(&loc) || (move_data.loc_map[loc].is_empty() && statement_index != data.statements.len())
+                    || data.statements.get(statement_index).is_some_and(|s|
+                        matches!(s.kind, StatementKind::StorageLive(_) | StatementKind::StorageDead(_)))
+                    || !super::control::enclosing_arms(tcx, body.location_to_hir_id(loc), false)
+                        .iter().any(|arm| arm.branch == id) { continue; }
+                let moved: BTreeSet<_> = columns.iter().chain(&synth).filter(|(_, place, name)| {
+                    state.locals.get(name) == Some(&Some(place.local)) && move_data.loc_map[loc].iter().any(|m| {
+                        let source = move_data.move_paths[move_data.moves[*m].path].place;
+                        source.local == place.local && place.projection.starts_with(source.projection)
+                    })
+                }).map(|(_, _, name)| name.clone()).collect();
+                let mut work = vec![loc];
+                let mut seen = BTreeSet::new();
+                let mut reaches = false;
+                let mut returns = false;
+                let mut other_end = false;
+                while let Some(next) = work.pop() {
+                    if next == at { reaches = true; break; }
+                    if !seen.insert(next) { continue; }
+                    // Reaching the function's Return after breaking out
+                    // of a loop does not make this a returning branch.
+                    // The compiler source scope identifies that transfer;
+                    // it only weakens the label, never decides reachability.
+                    let hir = body.location_to_hir_id(next);
+                    other_end |= std::iter::once((hir, tcx.hir_node(hir))).chain(tcx.hir_parent_iter(hir))
+                        .take_while(|(parent, _)| *parent != id)
+                        .any(|(_, node)| matches!(node, rustc_hir::Node::Expr(e)
+                            if matches!(e.kind, ExprKind::Break(..) | ExprKind::Continue(_))));
+                    let successors = cx.r.real_succs(next);
+                    if successors.is_empty() {
+                        if matches!(body[next.block].terminator().kind, TerminatorKind::Return) {
+                            returns = true;
+                        } else { other_end = true; }
+                    }
+                    // A backedge is not evidence that the arm returns.
+                    other_end |= successors.iter().any(|to| body.basic_blocks.dominators().dominates(to.block, next.block)
+                        && (to.block != next.block || to.statement_index <= next.statement_index));
+                    work.extend(successors);
+                }
+                if !reaches { diverging.push(JoinDiverging { from: loc, moved, returns: returns && !other_end }); }
+            }
+        }
         for (_, place, name) in columns.iter().chain(&synth) {
             if state.locals.get(name) != Some(&Some(place.local)) { continue; }
             let affects = |path: MovePathIndex| {
@@ -9228,7 +9293,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let continuation_row = span.contains(source).then(|| {
             tcx.sess.source_map().lookup_char_pos(source.lo()).line
         });
-        joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, checked_only, empty_at_runtime, changes, assignments, unchanged_shared_refs, dead_implicit_else });
+        joins.insert(id, Join { at, continuation_row, state, incoming: edge_states, diverging, checked_only, empty_at_runtime, changes, assignments, unchanged_shared_refs, dead_implicit_else });
     }
     // Keep the same compiler coordinates for owners, fields and references.
     let mut points = BTreeSet::from([SegmentPoint::Before(Location::START)]);

@@ -741,6 +741,9 @@ pub struct Join {
     pub state: State,
     /// Checked incoming edges, including any edges that cannot execute.
     pub incoming: Vec<JoinEdge>,
+    /// Moves on executable arms with no normal CFG route to this join.
+    /// Kept apart from incoming edges: these paths contribute no join state.
+    pub diverging: Vec<JoinDiverging>,
     #[serde(skip)]
     pub checked_only: bool,
     /// A checked-only join flows straight to an executable continuation
@@ -780,6 +783,14 @@ pub struct JoinEdge {
     pub state: BTreeMap<String, &'static str>,
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,
+}
+
+#[derive(Serialize)]
+pub struct JoinDiverging {
+    #[serde(serialize_with = "location")]
+    pub from: Location,
+    pub moved: BTreeSet<String>,
+    pub returns: bool,
 }
 
 impl Join {
@@ -938,6 +949,10 @@ pub struct ColumnInfo {
     pub kind: &'static str,
     pub copy: bool,
     pub needs_drop: bool,
+    /// Wording proof, distinct from conservative generic drop glue.
+    pub resource: bool,
+    /// The referent's wording proof for a reference column.
+    pub referent_resource: Option<bool>,
     /// It has fields this body can't name (private to another module):
     /// they have no columns, so its field columns aren't all of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

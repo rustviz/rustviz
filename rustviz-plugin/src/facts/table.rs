@@ -287,6 +287,14 @@ impl<'a> DrawKey<'a> {
     }
 }
 
+/// MIR type facts used by the single renderer's sentence templates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ColumnType {
+    pub copy: bool,
+    pub resource: bool,
+    pub referent_resource: Option<bool>,
+}
+
 /// Ownership at a conditional's continuation, paired with what the
 /// executable incoming paths did inside the conditional.
 #[derive(Clone, Debug)]
@@ -303,6 +311,9 @@ pub struct JoinCell {
     /// All executable predecessors have the same initialization state.
     /// A checked-only join or a missing input supplies no runtime proof.
     pub runtime_init: Option<Init>,
+    /// Whether a move on an arm that cannot reach this join returns.
+    pub leaving_moves: Vec<bool>,
+    pub has_leaving_paths: bool,
 }
 
 type Cells = BTreeMap<String, Cell>;
@@ -552,6 +563,8 @@ struct BodyTable {
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<String>>,
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
     column_drop_glue: BTreeMap<String, BTreeMap<Local, bool>>,
+    column_types: BTreeMap<String, BTreeMap<Local, ColumnType>>,
+    assignments: BTreeMap<Location, BTreeSet<String>>,
     boxes: BTreeSet<String>,
     uniform_option_refs: BTreeMap<String, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
@@ -1708,6 +1721,25 @@ impl StateTable {
         self.bodies.get(&function.body).is_some_and(|b| b.boxes.contains(column))
     }
 
+    pub(crate) fn column_type(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<ColumnType> {
+        let types = self.bodies.get(&function.body)?.column_types.get(column)?;
+        if let Some(local) = local { return types.get(&local).copied(); }
+        agreed(types.values().copied())
+    }
+
+    /// Whole-place writes at this compiler location. A write to a parent
+    /// initializes its fields, but a field write does not replace its parent.
+    pub(crate) fn assigned_at(&self, function: FunctionStart, column: &str, at: Location) -> bool {
+        let Some(body) = self.bodies.get(&function.body) else { return false };
+        let Some(writes) = body.assignments.get(&at) else { return false };
+        let mut name = column;
+        loop {
+            if writes.contains(name) { return true; }
+            let Some(parent) = body.parents.get(name) else { return false };
+            name = parent;
+        }
+    }
+
     pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
         let types = self.bodies.get(&function.body)?.column_drop_glue.get(column)?;
         if let Some(local) = local {
@@ -1860,6 +1892,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         columns.iter().filter(|c| path.starts_with(&format!("{}.", c))).cloned().collect()
     };
     let mut moved_places = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut assignments = BTreeMap::<_, BTreeSet<_>>::new();
     let mut rows = BTreeMap::new();
     let leg_cells = |states: &[(Vec<SourceArm>, State)]| {
         states.iter().map(|(path, state)| (path.clone(), (cells_of(state), state.synthetic.clone()))).collect()
@@ -1897,7 +1930,10 @@ fn body_table(b: &BodyFacts) -> BodyTable {
                         add(&c, Why::FieldMoved { field: path.clone(), to: to.clone() });
                     }
                 }
-                Fact::Init { path, reassign, maybe_had, from } => add(path, Why::Assigned { reassign: *reassign, maybe_had: *maybe_had, none: from == "Option::None" }),
+                Fact::Init { path, reassign, maybe_had, from } => {
+                    assignments.entry(ev.location).or_default().insert(path.clone());
+                    add(path, Why::Assigned { reassign: *reassign, maybe_had: *maybe_had, none: from == "Option::None" });
+                }
                 Fact::Drop { path, how, early_exit, at_reassign, .. } if ev.drop_route != DropRoute::Unwind => add(path, Why::Dropped {
                     local: ev.place_local, how, early_exit: *early_exit, at_reassign: *at_reassign, route: ev.drop_route, flag: b.drop_flags.contains(&ev.location) || b.drop_part_flags.contains(&(ev.location, path.clone())),
                     whole_flag: b.drop_flags.contains(&ev.location),
@@ -1921,6 +1957,12 @@ fn body_table(b: &BodyFacts) -> BodyTable {
     let mut column_drop_glue = BTreeMap::<_, BTreeMap<_, _>>::new();
     for c in &b.columns {
         column_drop_glue.entry(c.name.clone()).or_default().insert(c.local, c.needs_drop);
+    }
+    let mut column_types = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for c in &b.columns {
+        column_types.entry(c.name.clone()).or_default().insert(c.local, ColumnType {
+            copy: c.copy, resource: c.resource, referent_resource: c.referent_resource,
+        });
     }
     let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.name.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
@@ -2029,7 +2071,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
-        array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
+        array_lengths, column_drop_glue, column_types, assignments, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone() }
 }
 
@@ -2043,7 +2085,8 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
             let checked_path_owns = join.incoming.iter().any(|edge| !edge.runs && edge.state.get(&name) == Some(&"own"));
             let runtime_init = agreed(join.incoming.iter().filter(|edge| edge.runs)
                 .map(|edge| edge.state.get(&name).and_then(|state| Init::parse(state)))).flatten();
-            (name, JoinCell { branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns, runtime_init })
+            let leaving_moves = join.diverging.iter().filter(|edge| edge.moved.contains(&name)).map(|edge| edge.returns).collect();
+            (name, JoinCell { leaving_moves, has_leaving_paths: !join.diverging.is_empty(), branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns, runtime_init })
         }).collect();
         (id, places)
     }).collect();
@@ -2079,7 +2122,7 @@ mod tests {
     }
 
     fn col(name: &str) -> ColumnInfo {
-        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, is_box: false, array_len: None, hidden_fields: false }
+        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, resource: true, referent_resource: None, is_box: false, array_len: None, hidden_fields: false }
     }
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {

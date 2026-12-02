@@ -32,6 +32,8 @@ pub(crate) fn unreachable_title(checked: bool, title: &str) -> String {
 
 /// Column metadata lookup within a compiler body (no timeline history).
 pub(crate) trait ColumnIndex {
+    /// The single renderer has already supplied MIR type wording flags.
+    fn mir_type_words(&self) -> bool { false }
     fn column_in_body(&self, body: DefId, name: &str) -> Option<&ResourceAccessPoint>;
     fn other_column_in_body(&self, body: DefId, name: &str, exclude_hash: u64) -> Option<&ResourceAccessPoint>;
     fn has_mutref_in_body(&self, body: DefId, name: &str) -> bool;
@@ -86,8 +88,6 @@ impl<'a> SideFacts<'a> {
 pub(crate) fn model_owner_fallback_title(
     rap: &ResourceAccessPoint,
     state: &State,
-    table: &StateTable,
-    function: FunctionStart,
     closure_move_captures: usize,
     cell: Option<&Cell>,
 ) -> String {
@@ -105,20 +105,19 @@ pub(crate) fn model_owner_fallback_title(
     if rap.is_closure() {
         if let State::FullPrivilege { .. } = state {
             if closure_move_captures > 0 {
-                return hover_messages::state_closure_full_privilege_with_resource(
-                    rap.name(),
-                    closure_move_captures,
-                );
+                // Capturing a value by move says nothing about drop glue
+                // (a closure may capture a RefCell<i32> or an i32).
+                let n = styled_name_html(rap.name());
+                let what = if rap.holds_value() { "value" } else { "resource" };
+                return format!("{n} holds a closure {what} with {closure_move_captures} captured value{} by value",
+                    if closure_move_captures == 1 { "" } else { "s" });
             }
             return hover_messages::state_closure_full_privilege_no_resource(rap.name());
         }
     }
     if rap.holds_borrow() {
         if let State::FullPrivilege { .. } = state {
-            let local = cell.and_then(|c| c.local).or_else(|| rap.owner_local());
-            let holds_value = table
-                .column_needs_drop(function, rap.name(), local)
-                .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop);
+            let holds_value = rap.holds_value();
             if let Some(copy) = cell.and_then(Cell::option_ref_copy) {
                 return hover_messages::state_value_holds_loans(rap.name(), copy, &[], false, holds_value);
             }
@@ -358,6 +357,7 @@ pub(crate) fn owner_value_title(
         );
     }
     let holds_value = || {
+        if columns.mir_type_words() { return rap.holds_value(); }
         table
             .column_needs_drop(fn_line, name, cell.local)
             .or_else(|| table.column_needs_drop(fn_line, name, rap.owner_local()))
@@ -1054,7 +1054,8 @@ pub(crate) fn reference_segment(
         }
     };
     let readable = || {
-        let value = kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop);
+        let value = if columns.mir_type_words() { rap.points_to_copy() }
+            else { kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop) };
         if mutable {
             hover_messages::state_mut_ref_full_privilege(name, value)
         } else {
@@ -1197,7 +1198,7 @@ pub(crate) fn reference_segment(
             LentPlace::RefBinding
         } else {
             LentPlace::ThroughRef {
-                pointee_copy: !kind.referent_needs_drop,
+                pointee_copy: if columns.mir_type_words() { rap.points_to_copy() } else { !kind.referent_needs_drop },
                 binding_borrowed: extra_binding,
             }
         };
@@ -1313,7 +1314,7 @@ pub(crate) fn reference_segment(
         let title = if may_lend {
             format!("{held}. The borrow checker allows only shared access through {styled} while the borrow may be live")
         } else {
-            hover_messages::state_mut_ref_partial_privilege(name, !kind.referent_needs_drop)
+            hover_messages::state_mut_ref_partial_privilege(name, if columns.mir_type_words() { rap.points_to_copy() } else { !kind.referent_needs_drop })
         };
         return (partial, title);
     }
