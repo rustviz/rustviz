@@ -962,6 +962,14 @@ fn render_with(
                     // An observation that ended by `row` doesn't go on while
                     // the place is on one of the leg's arms.
                     .filter(|iv| iv.to > row || !elsewhere(row)).collect();
+                // D11: where the observations covering the row disagree, the
+                // model's live leg decides (the renderer doesn't rank legs).
+                let going_on: Vec<&Permission> = cands.iter().filter(|iv| iv.to > row).map(|iv| &iv.state).collect();
+                if going_on.windows(2).any(|w| w[0] != w[1]) {
+                    if let Some(live) = place.live.get(&row).filter(|live| drawn_leg(&live.leg) == leg) {
+                        return live.state.clone();
+                    }
+                }
                 // Where nothing observed goes on past a join row, the line
                 // after it shows the join cell (the merged state), not a
                 // point observed within the row.
