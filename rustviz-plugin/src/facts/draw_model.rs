@@ -1789,8 +1789,14 @@ impl BodyModel {
         // samples before the end of the loop's body sit on that end row.
         let body_end = |arm: &SourceArm| samples.iter()
             .filter(|s| s.leg.iter().any(|a| a.branch == arm.branch && a != arm)).map(|s| s.row).max();
+        // (Not the loop's body arm: a `return` inside the body makes it a
+        // path to the function's exit too, but its rows run inside the loop,
+        // before the other arms' last row.)
+        let head_of = |arm: &SourceArm| fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
+        let runs_inside = |arm: &SourceArm, end: usize| head_of(arm).is_some_and(|head| samples.iter()
+            .any(|s| s.leg.contains(arm) && s.row > head && s.row < end));
         let ends: Vec<(SourceArm, usize)> = continuations.iter().filter(|arm| loop_branches.contains(&arm.branch))
-            .filter_map(|arm| Some((*arm, body_end(arm)?))).collect();
+            .filter_map(|arm| Some((*arm, body_end(arm)?))).filter(|(arm, end)| !runs_inside(arm, *end)).collect();
         // An arm-entry sample is the switch edge into the arm: drawn on the
         // arm's entry row, not on its first statement.
         let entry_row = |sample: &Sample| match sample.boundary {
