@@ -40,7 +40,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::geometry::{branch_group_lines, is_branch_group};
+use super::geometry::{branch_group_lines, is_branch_group, off_piece};
 
 /// Violations main has today: (snippet, invariant, issue). Snippet names
 /// are file stems, with `edition2024/`, `book/` or `known_bugs/` before
@@ -345,10 +345,27 @@ pub fn parse(svg: &str) -> Fig {
 
 /// How a column's segment meets a dot at (x, y): (reaches it, continues
 /// from it). A dot's circle has radius 5 and a hollow segment's two sides
-/// sit 1.75 px either side of the centre, so ends within 4.6 px count.
+/// sit 1.75 px either side of the centre, so ends within 4.6 px count
+/// for the usual tall approaches and departures. Also count an arm's
+/// exact center-line contact, including on a gray inactive stroke.
 fn meets(seg: &Seg, x: f64, y: f64) -> (bool, bool) {
     const TOL: f64 = 4.6;
     let (mut reach, mut cont) = (false, false);
+    if !seg.main && !seg.hash.is_empty() {
+        let center = match seg.lines.as_slice() {
+            &[(x1, y1, x2, y2)] => Some(((x1, y1), (x2, y2))),
+            &[(x1, y1, x2, y2), (x3, y3, x4, y4)] => {
+                Some((((x1 + x3) / 2.0, (y1 + y3) / 2.0), ((x2 + x4) / 2.0, (y2 + y4) / 2.0)))
+            }
+            _ => None,
+        };
+        if let Some((from, to)) = center.filter(|&(from, to)| {
+            from.1 != to.1 && off_piece((x, y), from, to) <= 0.5
+        }) {
+            reach = from.1.min(to.1) < y;
+            cont = from.1.max(to.1) > y;
+        }
+    }
     for &(x1, y1, x2, y2) in &seg.lines {
         let (x1, y1, x2, y2) = if y1 > y2 { (x2, y2, x1, y1) } else { (x1, y1, x2, y2) };
         if (x1 - x2).abs() < 0.01 && (x1 - x).abs() <= TOL && y1 + 2.0 < y && y < y2 - 2.0 {
@@ -540,15 +557,14 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
     for ds in dots_of.values_mut() {
         ds.sort_by(|a, b| a.y.total_cmp(&b.y));
     }
-    let meets_col = |d: &Dot, solid_only: bool| {
+    let meets_col = |d: &Dot| {
         let (mut r, mut c) = (false, false);
         for s in live.get(d.hash.as_str()).into_iter().flatten() {
-            if solid_only && s.gray() {
-                continue;
-            }
             let (a, b) = meets(s, d.x, d.y);
+            // Gray padding draws an approach along that arm. It carries no
+            // claim that the dot's value remains usable after the event.
             r |= a;
-            c |= b;
+            c |= b && !s.gray();
         }
         (r, c)
     };
@@ -562,16 +578,14 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
         && !p.tip.starts_with("The pattern moves part of ")
         && !says_maybe_moved(p) && !CONDITIONAL_MOVE_PHRASES.iter().any(|c| p.tip.contains(c));
     for d in &fig.dots {
-        let (reached, _) = meets_col(d, false);
-        // A conditional's other arms (dashed) don't carry this path's value on.
-        let (_, continues) = meets_col(d, true);
+        let (reached, continues) = meets_col(d);
         let inits = d.has_any(INIT);
         let split_or_join = d.has_any(&["branch", "branch_join"]);
         let earlier: Vec<&&Dot> = dots_of[d.hash.as_str()].iter().filter(|p| p.y < d.y).collect();
         // A join that some arm reaches holding the value but no line leaves:
         // other arms (that reach it) don't hold it, so it may hold one or not.
         let maybe = earlier.iter().any(|p| p.has_any(MAYBE_EVENTS) || says_maybe_moved(p)
-            || (p.has("branch_join") && meets_col(p, false).0 && !meets_col(p, true).1));
+            || (p.has("branch_join") && meets_col(p) == (true, false)));
 
         if !reached && !inits && !split_or_join && !skip {
             // `for x in r` (r a `&mut`) moves r into the loop's iterator,
@@ -923,6 +937,43 @@ mod unit {
             assert_eq!(invs(&body(&another_column)), [invariant], "{event}, other column");
         }
         assert!(connected.is_empty(), "{connected:?}");
+    }
+
+    #[test]
+    fn a_release_needs_contact_with_its_arm_lane() {
+        // In aggregate_hold_end_1941::alternatives the else edge ends
+        // the shared loan of a before a.clear(). Use that release with
+        // reduced SVGs for an interior contact and a short approach.
+        let release = dot("a", 1, 155, "static_reacquire", false, "release");
+        let scope_end = dot("a", 1, 215, "owner_go_out_of_scope", false, "scope end");
+        let arm = |x1, y1, x2, y2, hash, state| format!(
+            r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" data-hash="{hash}"
+                data-rv-id="arm/line" data-rv-kind="branch_line" data-rv-part="line"
+                data-rv-var="a" data-rv-state="{state}"/>{release}{scope_end}"#
+        );
+        let gray = "partial_privilege_gray";
+        let hollow = format!(
+            r#"<g data-rv-id="arm" data-rv-kind="branch_line" data-rv-state="{gray}" data-rv-var="a">
+                <line class="hollow" data-hash="1" x1="46.25" y1="125" x2="90.25" y2="185"/>
+                <line class="hollow" data-hash="1" x1="49.75" y1="125" x2="93.75" y2="185"/>
+            </g>{release}{scope_end}"#
+        );
+        // A nearby diagonal, a sibling lane, another column, or an
+        // uninitialized stroke cannot be the incoming line for the dot.
+        for body in [
+            arm(48.75, 125, 92.75, 185, 1, gray),
+            arm(92.0, 125, 92.0, 185, 1, gray),
+            arm(48.0, 125, 92.0, 185, 2, gray),
+            arm(48.0, 125, 92.0, 185, 1, "partial_privilege_uninit"),
+            arm(70.0, 155, 92.0, 185, 1, gray),
+        ] {
+            assert_eq!(invs(&body), ["event-on-dead-column"]);
+        }
+        assert_eq!([
+            invs(&arm(48.0, 125, 92.0, 185, 1, gray)),
+            invs(&arm(66.0, 154, 70.0, 155, 1, "partial_privilege")),
+            invs(&hollow),
+        ], [Vec::<&str>::new(), Vec::new(), Vec::new()]);
     }
 
     #[test]
