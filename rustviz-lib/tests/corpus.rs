@@ -53885,3 +53885,74 @@ fn arrows_follow_the_transfer_mir_makes_t1() {
     let svg = run_with_local_backend("coerced_reborrow_end_1369").timeline_panel_string();
     assert_eq!(tip(&svg, "gx1>s1@L13:arrow:static_borrow").as_deref(), Some("Immutable borrow from *gx1 to s1"));
 }
+
+#[test]
+fn transfers_reach_where_mir_stores_them_m2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let tip = |svg: &str, id: &str| -> Option<String> {
+        rv_elements(svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t)
+    };
+    let arrow = |fixture: &str, id: &str| -> String {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        tip(&svg, id).unwrap_or_else(|| panic!("{fixture}: no {id}"))
+    };
+    // T1: a call's result MIR stages in a temporary goes where it is then
+    // stored. `s = String::from("b")` is `_5 = String::from(..)`, `drop(s)`,
+    // `s = move _5`; `Some(String::from("Ann"))` is `_2 = String::from(..)`,
+    // `name = Some(move _2)`.
+    assert_eq!(arrow("loop_struct_line_1031", "String::from>s@L27:arrow:move"), "Move from String::from to s");
+    assert_eq!(arrow("if_let_binding_move", "String::from>name@L8:arrow:move"), "Move from String::from to name");
+    // A `Copy` payload taken out of a call's result (`x = copy ((_3 as
+    // Some).0)`): x gets the value inside the Some, not the Option.
+    assert_eq!(arrow("rv3_issues/1782_iflet_brace_own_line", "first>x@L4:arrow:copy"),
+        "Copy of the value inside the Some that first() returns to x");
+    // One call's result passed to another (`_2 = split(move _3)`, `_3 =
+    // String::from(..)`); a method chain's receiver (`v.iter().map(..)`) is
+    // the chain as written, not drawn.
+    assert_eq!(arrow("geometry_1907/rv3_1907_1127_39_arrow_along_leg", "String::from>split@L7:arrow:move"),
+        "The value String::from() returns is passed to split");
+    let svg = run_with_local_backend("book/c13_06_iter_map_collect").timeline_panel_string();
+    assert!(tip(&svg, "iter>map@L3:arrow:move").is_none() && tip(&svg, "map>collect@L3:arrow:move").is_none(), "receiver chains fold");
+    // T2: a move out of a slice pattern's element (`a = move _1[0 of 3]`)
+    // takes part of tri: a later use of tri is E0382 ("partially moved").
+    assert_eq!(arrow("slice_patterns_all_elems_1302", "tri>a@L15:arrow:move"), "Partial move from tri to a");
+    // T3: the facts name `_0` `<return>` (`_0 = move _3`): the value goes to
+    // the caller. A pointee handed back (`_0 = copy (*_1)`, `m: &mut i32`)
+    // is a copy of what m points to, not m's reference moved. A closure
+    // returned with its by-value capture (`_0 = {closure} { .., label: move
+    // _2 }`, label: String) moves label (a later use of label is E0382),
+    // whatever the signature's text says.
+    assert_eq!(arrow("branch_value_local_994", "v>caller@L14:arrow:move"), "v's resource is moved to the caller");
+    let returned = arrow("return_deref_copy_param", "m>caller@L7:arrow:copy");
+    assert!(!returned.contains("reference is moved"), "{returned}");
+    assert_eq!(returned, "a copy of the value m points to is returned to the caller");
+    let label = arrow("closure_return_move", "label>caller@L12:arrow:move");
+    assert!(!label.contains("copied"), "{label}");
+    assert_eq!(label, "label's resource is moved to the caller");
+    // A reborrow stored into `_0` (`_2 = &mut (*_1)`, `_0 = &mut (*_2)`).
+    assert_eq!(arrow("issue_1909_reborrow_return", "s>caller@L2:arrow:copy"),
+        "a mutable reference to *s, reborrowed through s, is returned to the caller; the data it points to is not copied");
+    // T4: the loan a call's result carries: `third = v.get(2)` holds `&v`'s
+    // loan (borrowck's regions; `v.push(..)` before `third`'s use is E0502).
+    assert_eq!(arrow("holder_iter_get", "v>third@L4:arrow:static_borrow"), "Immutable borrow from v to third");
+    // Holder resolution: `let (a, b) = (&x, &x)` stages both loans in a
+    // tuple (`_4 = (move _5, move _6)`, `_3 = copy (_4.1)`): b holds one
+    // (`x.push(..)` before b's use is E0502).
+    assert_eq!(arrow("two_refs_tuple", "x>b@L7:arrow:static_borrow"), "Immutable borrow from x to b");
+    // A staged part's name is no place: `p` goes into a tuple a `_` drops,
+    // and `(m1, m2) = (m2, m1)` reborrows through temporaries.
+    let svg = run_with_local_backend("value_not_resource_1163").timeline_panel_string();
+    let p = tip(&svg, "p@L35:dot:move").expect("p's move dot");
+    assert!(!p.contains("a.0.1"), "{p}");
+    let svg = run_with_local_backend("destructure_cycle_1343").timeline_panel_string();
+    let m1 = tip(&svg, "m1@L21:dot:move+mutable_die+acquire").expect("m1's dot");
+    assert!(!m1.contains("m1.1"), "{m1}");
+    // A plain value that isn't `Copy` (`RefCell<i32>`) is moved in, not
+    // copied: `fn f<T: Copy>(_: T) {} f(RefCell::new(1))` is E0277.
+    let svg = run_with_local_backend("approx_runtime_borrow_685").timeline_panel_string();
+    let cell = tip(&svg, "cell@L11:dot:acquire").expect("cell's dot");
+    assert!(!cell.contains("is given a copy of"), "{cell}");
+    assert_eq!(cell, "cell acquires ownership of a value");
+}

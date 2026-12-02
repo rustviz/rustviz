@@ -705,7 +705,13 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     if single::enabled() {
         // The single-source renderer: the model's strokes, dots and
         // arrows; the walk's column headers.
-        let bottom = single::render(&mut output, visualization_data, &resource_owners_layout, &registry);
+        let (bottom, call_results) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry);
+        // (A call's result passed to another call: the model's arrows
+        // between two functions, drawn as the default draws them.)
+        let mut painted = bottom as f64;
+        let arrows: Vec<(usize, &ExternalEvent)> = call_results.iter().map(|(row, ev)| (*row, ev)).collect();
+        let width = render_call_results(&mut output, &mut painted, &registry, width, &arrows);
+        let bottom = bottom.max(painted.ceil() as i64);
         if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
         render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
@@ -8466,13 +8472,26 @@ fn render_argument_results(
     }
     let mut arrows = Vec::new();
     arrows_with_rows(&visualization_data.external_events, &mut arrows);
+    arrows.retain(|(_, event)| results.contains(&event.get_id()));
+    render_call_results(output, &mut dots.lanes.painted_bottom, registry, width, &arrows)
+}
+
+/// The marks of `render_argument_results` for given call-to-call
+/// transfers (a row and a function-to-function event each): a
+/// producer's logo, a short arrow and the consumer's logo, right of the
+/// timelines. Also drawn for the single-source renderer's model arrows,
+/// which have no column endpoint either. Returns the panel's new width.
+fn render_call_results(
+    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
+    painted_bottom: &mut f64,
+    registry: &Handlebars,
+    width: i32,
+    arrows: &[(usize, &ExternalEvent)],
+) -> i32 {
     let mut per_row = BTreeMap::<usize, i64>::new();
     let out = &mut output.get_mut(&-1).unwrap().0;
     const SPACING: i64 = 82;
-    for (row, event) in arrows {
-        if !results.contains(&event.get_id()) {
-            continue;
-        }
+    for &(row, event) in arrows {
         let (from, to) = ResourceAccessPoint_extract(event);
         let (ResourceTy::Value(ResourceAccessPoint::Function(from)), ResourceTy::Value(ResourceAccessPoint::Function(to))) =
             (from, to) else { continue };
@@ -8504,7 +8523,7 @@ fn render_argument_results(
         for logo in [producer, consumer] {
             out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
         }
-        dots.lanes.painted_bottom = dots.lanes.painted_bottom.max((y + 7) as f64);
+        *painted_bottom = painted_bottom.max((y + 7) as f64);
     }
     width + (per_row.values().copied().max().unwrap_or(0) * SPACING) as i32
 }

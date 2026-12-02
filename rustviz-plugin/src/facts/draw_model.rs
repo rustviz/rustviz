@@ -364,7 +364,8 @@ pub(crate) struct ArrowRecord {
     pub projected: bool,
     /// "move" | "copy" | "shared" | "mut" | "unique" (a closure's unique
     /// capture) | "capture" (a closure aggregate's operand) | "release" |
-    /// "return".
+    /// "return" (a return whose MIR operand isn't known). A `Return` takes
+    /// its operand's kind: "copy", "move", or a reborrow's "shared"/"mut".
     pub transfer: &'static str,
     /// The edge out of the location when it has one (`bb3[5] -> bb4[0]`).
     pub edge: Option<String>,
@@ -380,6 +381,290 @@ pub(crate) struct ArrowRecord {
     /// (the join's staged result, `JoinChange::staged_result`): the arm's
     /// transfer goes into the arm's value, not yet into the destination.
     pub branch_value: bool,
+    /// T1: the call whose result the transferred value is, when MIR holds
+    /// that result in a temporary first (`f(g())`, `if let Some(s) =
+    /// v.pop()`): its callee, and the part taken, `Some("Some")` for a
+    /// variant's payload (`(_3 as Some).0`), `Some("")` for another part,
+    /// `None` for the whole result (`call_source`).
+    pub source_call: Option<(String, Option<String>)>,
+    /// T2: the drawn column a projected source lies in, when the source
+    /// isn't a column itself (`(opt as Some).0` is part of `opt`, `br[1]`
+    /// of `br`): the transfer takes part of that column's value. Never
+    /// through a pointer (`*r`, `(*b).f`): that is what the column points
+    /// to, not part of it (`projected_column`).
+    pub from_column: Option<String>,
+    /// T1: the destination takes this call's result only inside a value
+    /// built around it: the constructor (`Some` for `name =
+    /// Some(String::from(..))`), "" for a tuple or an array. The
+    /// destination isn't given the result itself.
+    pub into_part: Option<String>,
+    /// T4: the call whose result carries this loan to the holder (`as_str`
+    /// for `t = s.as_str()`): the holder isn't the borrow's own
+    /// destination; the call's signature ties its result to the argument.
+    pub via_call: Option<String>,
+    /// Holder resolution: the destination is where MIR stores the value
+    /// after staging it in a temporary (`staged_store`), not the name the
+    /// facts gave the temporary's part.
+    pub staged_store: bool,
+    /// The transferred value is the receiver of the method call it goes
+    /// to, as written (`v.iter()` in `v.iter().map(f)`): a chain, not an
+    /// argument the student passes.
+    pub receiver: bool,
+}
+
+/// T2: the drawn column a transferred place is part of (`ArrowRecord::
+/// from_column`): the deepest column containing it, when the place goes
+/// further than that column only through fields, variants and elements.
+/// `None` for the column itself, a temporary, or a place behind a pointer.
+pub(crate) fn projected_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+    let root = facts.bindings.locals.get(&place.local)?;
+    // (A union's fields overlap: reading one isn't taking a part.)
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
+    for elem in place.projection.iter() {
+        if ty.ty.is_union() { return None; }
+        ty = ty.projection_ty(tcx, elem);
+    }
+    let slot = TransientPlace::new(tcx, place);
+    let (depth, column) = facts.projected_columns.iter().filter(|((local, _), _)| *local == place.local)
+        .flat_map(|((_, column), places)| places.iter().filter(|p| slot.projection.starts_with(&p.projection))
+            .map(move |p| (p.projection.len(), column)))
+        .max_by_key(|(len, _)| *len)
+        .map_or((0, root), |(len, column)| (len, column));
+    let rest = &slot.projection[depth..];
+    (!rest.is_empty() && !rest.contains(&EndProjection::Deref)).then(|| column.clone())
+}
+
+/// T1: the drawn column a value stored into `place` goes to: the deepest
+/// column containing it (`t.1`, or `name` for `(name as Some).0`), or `*r`
+/// for a store through the reference `r` itself; and whether the value is
+/// only part of what the column then holds (`name`'s `Some`). `None` for a
+/// temporary or a place further behind a pointer.
+pub(crate) fn end_place_column(facts: &BodyFacts, place: &EndPlace) -> Option<(String, bool)> {
+    let local = Local::from_usize(place.local);
+    let root = facts.bindings.locals.get(&local)?;
+    let (depth, column) = facts.projected_columns.iter().filter(|((l, _), _)| *l == local)
+        .flat_map(|((_, column), places)| places.iter().filter(|p| place.projection.starts_with(&p.projection))
+            .map(move |p| (p.projection.len(), column)))
+        .max_by_key(|(len, _)| *len)
+        .map_or((0, root), |(len, column)| (len, column));
+    match &place.projection[depth..] {
+        rest if !rest.contains(&EndProjection::Deref) => Some((column.clone(), !rest.is_empty())),
+        [EndProjection::Deref] if depth == 0 => Some((format!("*{root}"), false)),
+        _ => None,
+    }
+}
+
+/// T3: whether the value an assignment stores reaches `_0` with no branch
+/// on the way: the statement writes `_0`, or a temporary that MIR then moves
+/// on (whole, or as an aggregate's operand) along blocks with one successor
+/// each, until a store into `_0`. A call that takes the temporary, or a
+/// branch first, means the value may not be what is returned.
+pub(crate) fn returned_straight(body: &Body<'_>, at: rustc_middle::mir::Location) -> bool {
+    use rustc_middle::mir::{Operand, RETURN_PLACE};
+    let Some(StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) else { return false };
+    let mut value = assign.0;
+    let (mut block, mut index) = (at.block, at.statement_index + 1);
+    for _ in 0..64 {
+        if value.local == RETURN_PLACE && value.projection.is_empty() { return true; }
+        if !value.projection.is_empty() { return false; }
+        let data = &body.basic_blocks[block];
+        let moved = |op: &Operand<'_>| matches!(op, Operand::Move(p) | Operand::Copy(p) if p.as_local() == Some(value.local));
+        let mut next = None;
+        for st in &data.statements[index.min(data.statements.len())..] {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            let takes = match &a.1 {
+                Rvalue::Use(op) => moved(op),
+                Rvalue::Aggregate(kind, ops) => !matches!(**kind, rustc_middle::mir::AggregateKind::Closure(..)) && ops.iter().any(moved),
+                // (a reborrow through it, `_0 = &mut (*_2)`)
+                Rvalue::Ref(_, _, p) => p.local == value.local && p.projection.first() == Some(&ProjectionElem::Deref),
+                _ => false,
+            };
+            if takes { next = Some(a.0); break; }
+            if a.0.local == value.local { return false; }
+        }
+        if let Some(n) = next {
+            // (Keep scanning the same block after the store.)
+            let pos = data.statements.iter().position(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0 == n)).unwrap_or(0);
+            value = n;
+            index = pos + 1;
+            continue;
+        }
+        let mentions = match &data.terminator().kind {
+            TerminatorKind::Call { args, destination, .. } => destination.local == value.local
+                || args.iter().any(|a| a.node.place().is_some_and(|p| p.local == value.local)),
+            TerminatorKind::Drop { place, .. } => place.local == value.local,
+            TerminatorKind::Goto { .. } | TerminatorKind::Assert { .. } | TerminatorKind::FalseUnwind { .. } => false,
+            _ => return false,
+        };
+        if mentions { return false; }
+        let [succ] = super::rows::real_successor_blocks(body, block)[..] else { return false };
+        (block, index) = (succ, 0);
+    }
+    false
+}
+
+/// D1 for a staged value: whether it passes, on its way from the statement
+/// or call at `from` to the store at `arrival`, a block that more than one
+/// block runs into (a branch's join): the store then takes the selected
+/// branch's value, and `from` only supplies this branch's.
+pub(crate) fn crosses_join(body: &Body<'_>, from: rustc_middle::mir::Location, arrival: rustc_middle::mir::Location) -> bool {
+    use rustc_middle::mir::BasicBlock;
+    if from.block == arrival.block { return false; }
+    let runs_into = |b: BasicBlock| body.basic_blocks.indices()
+        .filter(|&p| !body.basic_blocks[p].is_cleanup && super::rows::real_successor_blocks(body, p).contains(&b)).count();
+    let [mut block] = super::rows::real_successor_blocks(body, from.block)[..] else { return false };
+    let mut joined = false;
+    for _ in 0..64 {
+        joined |= runs_into(block) > 1;
+        if block == arrival.block { return joined; }
+        let [next] = super::rows::real_successor_blocks(body, block)[..] else { return false };
+        block = next;
+    }
+    false
+}
+
+/// The constructor an assignment at `at` builds (`Some`, a struct's name),
+/// "" for a tuple, an array or anything else.
+pub(crate) fn aggregate_name(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location) -> String {
+    match body.basic_blocks[at.block].statements.get(at.statement_index).map(|st| &st.kind) {
+        Some(StatementKind::Assign(a)) => match &a.1 {
+            Rvalue::Aggregate(kind, _) => match **kind {
+                rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => tcx.adt_def(def).variant(variant).name.to_string(),
+                _ => String::new(),
+            },
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+/// The operand of the assignment at `at` that a move, copy or borrow fact
+/// transfers: the borrowed place, or the one operand from the fact's own
+/// variable (`s` in `((s, p), q)`).
+pub(crate) fn staged_operand<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, at: rustc_middle::mir::Location, fact: &Fact) -> Option<Place<'tcx>> {
+    let StatementKind::Assign(assign) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+    let path = match fact {
+        Fact::Borrow { .. } => return match &assign.1 { Rvalue::Ref(_, _, p) => Some(*p), _ => None },
+        Fact::Move { path, .. } | Fact::Copy { path, .. } => path,
+        _ => return None,
+    };
+    let ops: Vec<Place<'tcx>> = match &assign.1 {
+        Rvalue::Use(op) => op.place().into_iter().collect(),
+        Rvalue::Aggregate(_, ops) => ops.iter().filter_map(|op| op.place()).collect(),
+        _ => Vec::new(),
+    };
+    let mut from = ops.into_iter().filter(|p| place_label(tcx, body, facts, *p).as_deref() == Some(path.as_str())
+        || facts.bindings.locals.get(&p.local).is_some_and(|name| name == path) && p.projection.is_empty());
+    match (from.next(), from.next()) { (Some(p), None) => Some(p), _ => None }
+}
+
+/// Holder resolution: where MIR stores the value an assignment at `at`
+/// takes from `operand` when the assignment writes a temporary (a tuple or
+/// a variant built to be destructured, a branch's staged value). The value
+/// is followed by place, projection and all, through each later move of
+/// the temporary (or of the part holding it) into the next aggregate or
+/// binding, along blocks with one successor each: `((s, p), q)` puts `s`
+/// in `a` for `let ((a, _), _) = ..`, and `p` nowhere (`_` drops it).
+/// `None` when the value reaches no binding or `_0`, or the temporary is
+/// borrowed or used another way first.
+pub(crate) fn staged_store<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, at: rustc_middle::mir::Location, operand: Place<'tcx>,
+) -> Option<(Place<'tcx>, rustc_middle::mir::Location)> {
+    let StatementKind::Assign(assign) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+    let named = |p: Place<'tcx>| facts.bindings.locals.contains_key(&p.local) || p.local == rustc_middle::mir::RETURN_PLACE;
+    let mut value = match &assign.1 {
+        Rvalue::Use(op) if op.place() == Some(operand) => assign.0,
+        Rvalue::Ref(_, _, p) if *p == operand => assign.0,
+        Rvalue::Aggregate(kind, ops) => {
+            let mut found = ops.iter_enumerated().filter(|(_, op)| op.place() == Some(operand));
+            let (Some((field, _)), None) = (found.next(), found.next()) else { return None };
+            super::direct_holders::operand_place(tcx, body, assign.0, kind, field)?
+        }
+        _ => return None,
+    };
+    if named(value) { return Some((value, at)); }
+    let (mut block, mut index) = (at.block, at.statement_index + 1);
+    for _ in 0..64 {
+        let data = &body.basic_blocks[block];
+        for (i, st) in data.statements.iter().enumerate().skip(index) {
+            let here = rustc_middle::mir::Location { block, statement_index: i };
+            match &st.kind {
+                StatementKind::StorageDead(local) if *local == value.local => return None,
+                StatementKind::Assign(a) => {
+                    if matches!(a.1, Rvalue::Ref(_, _, p) | Rvalue::RawPtr(_, p) if p.local == value.local) { return None; }
+                    // (By field and variant index: a field's type in MIR has
+                    // other region variables than the declared one.)
+                    let suffix = |src: Place<'tcx>| (src.local == value.local
+                        && TransientPlace::new(tcx, value).projection.starts_with(&TransientPlace::new(tcx, src).projection))
+                        .then(|| &value.projection.as_slice()[src.projection.len()..]);
+                    let next = match &a.1 {
+                        Rvalue::Use(op) => op.place().and_then(suffix).map(|rest| a.0.project_deeper(rest, tcx)),
+                        Rvalue::Aggregate(kind, ops) => {
+                            let mut parts = ops.iter_enumerated().filter_map(|(field, op)| Some((field, suffix(op.place()?)?)));
+                            match (parts.next(), parts.next()) {
+                                (Some((field, rest)), None) => super::direct_holders::operand_place(tcx, body, a.0, kind, field)
+                                    .map(|p| p.project_deeper(rest, tcx)),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(next) = next {
+                        if named(next) { return Some((next, here)); }
+                        value = next;
+                    } else if a.0.local == value.local {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        match &data.terminator().kind {
+            TerminatorKind::Goto { .. } | TerminatorKind::Assert { .. } | TerminatorKind::FalseUnwind { .. } => {}
+            TerminatorKind::Drop { place, .. } if place.local != value.local => {}
+            TerminatorKind::Call { args, destination, .. } if destination.local != value.local
+                && args.iter().all(|a| a.node.place().is_none_or(|p| p.local != value.local)) => {}
+            _ => return None,
+        }
+        let [next] = super::rows::real_successor_blocks(body, block)[..] else { return None };
+        (block, index) = (next, 0);
+    }
+    None
+}
+
+/// Whether the call at `at` is a method call whose receiver, as written,
+/// is the call that produces `local` (`v.iter()` in `v.iter().map(f)`).
+pub(crate) fn is_receiver(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location, local: Local) -> bool {
+    let rustc_hir::Node::Expr(call) = tcx.hir_node(body.location_to_hir_id(at)) else { return false };
+    let rustc_hir::ExprKind::MethodCall(_, receiver, ..) = call.kind else { return false };
+    body.basic_blocks.iter().any(|data| matches!(&data.terminator().kind,
+        TerminatorKind::Call { destination, .. } if destination.local == local
+            && receiver.span.source_callsite().contains(data.terminator().source_info.span.source_callsite())))
+}
+
+/// T1: the call a temporary's value comes from (`ArrowRecord::
+/// source_call`): a temporary MIR writes only as a call's destination,
+/// with the part of the result `place` takes.
+pub(crate) fn call_source<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<(String, Option<String>)> {
+    let local = place.local;
+    if facts.bindings.locals.contains_key(&local) || local == rustc_middle::mir::RETURN_PLACE || body.args_iter().any(|a| a == local) {
+        return None;
+    }
+    let assigned = body.basic_blocks.iter().flat_map(|data| &data.statements)
+        .any(|st| matches!(&st.kind, StatementKind::Assign(a) if a.0.local == local));
+    if assigned { return None; }
+    let mut calls = body.basic_blocks.iter().filter(|data| !data.is_cleanup).filter_map(|data| match &data.terminator().kind {
+        TerminatorKind::Call { func, destination, fn_span, .. } if destination.local == local =>
+            Some(destination.projection.is_empty().then(|| callee_name(tcx, func, *fn_span)).flatten()),
+        _ => None,
+    });
+    let (Some(Some(callee)), None) = (calls.next(), calls.next()) else { return None };
+    let part = match place.projection.as_slice() {
+        [] => None,
+        [ProjectionElem::Downcast(Some(variant), _), ProjectionElem::Field(..)] => Some(variant.to_string()),
+        _ => Some(String::new()),
+    };
+    Some((callee, part))
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -553,8 +838,10 @@ pub(crate) fn arrow(fact: &Fact, row: usize, holder: impl Fn() -> Option<String>
     })
 }
 
+/// (T3) The facts name `_0` `<return>` when a value is stored into it
+/// through a temporary or an aggregate (`dest_name`: `Some(s)`, `(a, b)`).
 fn is_return(to: &str) -> bool {
-    to == "_0" || to == "return" || to == "the caller"
+    to == "_0" || to == "return" || to == "the caller" || to == "<return>"
 }
 
 /// What a released loan restricted, as the drawing names it.
@@ -1216,6 +1503,11 @@ pub(crate) struct BodyModel {
     /// passes the argument whole: a non-`Copy` aggregate is moved in, and
     /// its fields come with it, none copied on its own.
     pub params: BTreeMap<String, ParamPart>,
+    /// The function returns `()` (D13: a `()` handed back carries nothing).
+    pub return_unit: bool,
+    /// The function's result type is `Copy`: a call's result it hands back
+    /// is copied to the caller (MIR's `_0` type, not the signature's text).
+    pub return_copy: bool,
 }
 
 /// A parameter's column (`BodyModel::params`).
@@ -1404,7 +1696,9 @@ impl BodyModel {
             let moved = at.and_then(|at| transfer_at(body, at));
             let kind = match arrow {
                 Arrow::Release { .. } => "release",
-                Arrow::Return { .. } => "return",
+                // (A returned value keeps how MIR hands it over: copied,
+                // moved, or reborrowed with its loan's kind.)
+                Arrow::Return { .. } => moved.map(|(_, k)| k).filter(|k| matches!(*k, "shared" | "mut" | "copy" | "move")).unwrap_or("return"),
                 _ => transfer.or(moved.map(|(_, k)| k)).unwrap_or(match arrow {
                     Arrow::Move { .. } => "move", Arrow::Copy { .. } => "copy",
                     Arrow::Borrow { kind, .. } => if *kind == "mut" { "mut" } else { "shared" }, _ => "move",
@@ -1415,6 +1709,9 @@ impl BodyModel {
                 place: moved.map(|(p, _)| format!("{p:?}")), place_label: moved.and_then(|(p, _)| place_label(tcx, body, facts, p)),
                 projected: moved.is_some_and(|(p, _)| !p.projection.is_empty()),
                 transfer: kind, edge, call: at.and_then(&callee_at), protocol: None, branch_value: false,
+                source_call: moved.and_then(|(p, _)| call_source(tcx, body, facts, p)),
+                from_column: moved.and_then(|(p, _)| projected_column(tcx, body, facts, p)),
+                into_part: None, via_call: None, staged_store: false, receiver: false,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -1555,9 +1852,60 @@ impl BodyModel {
                 };
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
-                if let Some(a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
+                // (T3: a value staged in a temporary on its way into `_0`
+                // reaches the caller only when nothing can branch off first:
+                // `Some((r, gate?))` returns `r` only when `gate?` goes on.)
+                let staged_return = match &ev.fact {
+                    Fact::Move { to, .. } | Fact::Copy { to, .. } | Fact::Borrow { holder: to, .. } => to == "<return>",
+                    _ => false,
+                };
+                let returns = !staged_return || returned_straight(body, ev.occurrence.at);
+                if let Some(mut a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block))
+                    .filter(|a| returns || !matches!(a, Arrow::Return { .. }))
+                {
+                    // Holder resolution: a value the facts follow into a
+                    // temporary's part by name (`a.0.0` for `let ((a, _), _) =
+                    // ((s, p), q)`, `a.1` for the `b` of `let (a, b) = if ..`)
+                    // goes where MIR then stores it (`staged_store`); nowhere,
+                    // if a `_` drops it.
+                    let mut staged: Option<(Option<String>, rustc_middle::mir::Location)> = None;
+                    if let Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } = &mut a {
+                        let at = ev.occurrence.at;
+                        let into_temp = match body[at.block].statements.get(at.statement_index).map(|st| &st.kind) {
+                            Some(StatementKind::Assign(assign)) => !facts.bindings.locals.contains_key(&assign.0.local)
+                                && assign.0.local != rustc_middle::mir::RETURN_PLACE,
+                            _ => false,
+                        };
+                        if into_temp && column_of(facts, to).is_some_and(|c| c != *to) {
+                            let store = staged_operand(tcx, body, facts, at, &ev.fact).and_then(|operand| staged_store(tcx, body, facts, at, operand))
+                                .and_then(|(place, arrival)| Some((end_place_column(facts, &EndPlace::new(tcx, place, String::new()))?, arrival)));
+                            // (Only where the value arrives on this row, or as a
+                            // branch's value stored after the join (D1): a
+                            // store on a later row, `Wrapper(v) =>` under
+                            // `match Wrapper(w)`, would put the arrow where
+                            // the destination doesn't hold it yet.)
+                            let arrives = |arrival: rustc_middle::mir::Location| crosses_join(body, at, arrival)
+                                || sample_of.get(&SegmentPoint::After(arrival)).map(|found| samples[found[0]].row)
+                                    .unwrap_or_else(|| line_of(body.source_info(arrival).span)) == row;
+                            match store {
+                                Some(((column, part), arrival)) if arrives(arrival) => {
+                                    *to = column;
+                                    staged = Some((part.then(|| aggregate_name(tcx, body, arrival)), arrival));
+                                }
+                                // (Stored on another row, or reaching no
+                                // binding: a `_` drops it, or a temporary is
+                                // reborrowed, `(m1, m2) = (m2, m1)`. The
+                                // part's name is no place: say less.)
+                                _ => *to = "<temp>".to_owned(),
+                            }
+                        }
+                    }
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, None);
+                    if let Some((part, _)) = &staged {
+                        rec.into_part.clone_from(part);
+                        rec.staged_store = true;
+                    }
                     // D1: inside an arm of a branch whose join stores a staged
                     // result into the destination, the transfer goes into the
                     // arm's value; the destination receives it at the join.
@@ -1566,7 +1914,21 @@ impl BodyModel {
                         _ => None,
                     };
                     rec.branch_value = dest.is_some_and(|dest| samples[found[0]].leg.iter().any(|arm| facts.joins.get(&arm.branch)
-                        .and_then(|join| join.changes.get(dest)).is_some_and(|change| change.staged_result)));
+                        .and_then(|join| join.changes.get(dest)).is_some_and(|change| change.staged_result)))
+                        || staged.is_some_and(|(_, arrival)| crosses_join(body, ev.occurrence.at, arrival));
+                    // T3: a reborrow stored into `_0` (`&*s` returned, `_0 =
+                    // &(*_1)`) is also handed to the caller: a new reference
+                    // into what the lender's reference points to. (The borrow
+                    // stays, for the lender's dot.)
+                    if let Fact::Borrow { lender, holder, .. } = &ev.fact {
+                        if is_return(holder) && returns {
+                            let returned = Arrow::Return { from: lender.clone(), row };
+                            let mut ret = record(&returned, Some(ev.occurrence.at), rec.edge.clone(), None);
+                            ret.branch_value = rec.branch_value;
+                            arrow_records.push(ret);
+                            arrows.push(returned);
+                        }
+                    }
                     arrow_records.push(rec);
                     arrows.push(a);
                 }
@@ -1641,6 +2003,20 @@ impl BodyModel {
                 } else {
                     found.extend(place_columns(tcx, facts, &synthetic_locals, &statics, lhs).into_iter().map(|c| (c, "Init")));
                 }
+                // T1: a `Copy` payload taken out of a call's result held in a
+                // temporary (`if let Some(x) = v.first()`: `x = copy ((_3 as
+                // Some).0)`). The facts record copies of user places only.
+                if let (Rvalue::Use(rustc_middle::mir::Operand::Copy(p)), Some(to)) = (&assign.1, facts.bindings.locals.get(&lhs.local).filter(|_| lhs.projection.is_empty())) {
+                    if let Some((callee, Some(part))) = call_source(tcx, body, facts, *p).filter(|(_, part)| part.as_ref().is_some_and(|v| !v.is_empty())) {
+                        if runs.contains(&block) {
+                            let copied = Arrow::Copy { from: callee.clone(), to: to.clone(), row };
+                            let mut rec = record(&copied, Some(at), None, Some("copy"));
+                            rec.source_call = Some((callee, Some(part)));
+                            arrow_records.push(rec);
+                            arrows.push(copied);
+                        }
+                    }
+                }
                 if found.is_empty() { continue; }
                 let (hir, ancestors) = label_of(at);
                 let index = ctx.records.len();
@@ -1696,6 +2072,10 @@ impl BodyModel {
                         rec.place = Some(format!("{p:?}"));
                         rec.place_label = place_label(tcx, body, facts, p);
                         rec.projected = !p.projection.is_empty();
+                        // (T1: another call's result passed on, `f(g())`.)
+                        rec.source_call = call_source(tcx, body, facts, p);
+                        rec.from_column = projected_column(tcx, body, facts, p);
+                        rec.receiver = rec.source_call.is_some() && is_receiver(tcx, body, at, p.local);
                     }
                 }
                 if call_runs {
@@ -1708,6 +2088,27 @@ impl BodyModel {
             // in, or to the caller (`Move from String::from to s`).
             let dest = if destination.local == rustc_middle::mir::RETURN_PLACE { Some("the caller".to_owned()) }
                 else if destination.projection.is_empty() { facts.bindings.locals.get(&destination.local).cloned() } else { None };
+            // T1: a result MIR stages in a temporary goes where the facts'
+            // result store takes it (`CallHolders::result`, following the
+            // staging moves): a reassignment after the old value's drop
+            // (`s = String::from(..)`), an aggregate's field (`Some(..)`).
+            let result_store = facts.call_relationships.call(at).and_then(|call| call.holders.as_ref()?.result.as_ref())
+                .filter(|_| dest.is_none() && destination.projection.is_empty());
+            let stored = result_store.and_then(|result| Some((end_place_column(facts, &result.destination)?, result.arrival)));
+            // (The constructor whose value holds the result, when the
+            // column takes it only inside one: `Some` for `name =
+            // Some(String::from(..))`, "" for a tuple or an array.)
+            let into_part = stored.as_ref().filter(|((_, part), _)| *part).map(|(_, arrival)| aggregate_name(tcx, body, *arrival));
+            let arrival = stored.as_ref().map(|(_, arrival)| *arrival);
+            // (Drawn where the value arrives, unless it is a branch's value
+            // stored after the join (D1): a store on another row would put
+            // the arrow where the destination doesn't hold it.)
+            let arrives_here = |arrival: rustc_middle::mir::Location| crosses_join(body, at, arrival)
+                || sample_of.get(&SegmentPoint::After(arrival)).map(|found| samples[found[0]].row)
+                    .unwrap_or_else(|| line_of(body.source_info(arrival).span)) == row;
+            let stored = stored.filter(|(_, arrival)| arrives_here(*arrival));
+            let arrival = arrival.filter(|a| arrives_here(*a));
+            let dest = dest.or(stored.map(|((column, _), _)| column));
             // D13: a `()` result carries nothing: no result arrow.
             let unit_result = destination.ty(body, tcx).ty.is_unit();
             if let Some(dest) = dest.filter(|_| !unit_result) {
@@ -1715,17 +2116,69 @@ impl BodyModel {
                 let mut rec = record(&result, None, match &data.terminator().kind {
                     TerminatorKind::Call { target: Some(t), .. } => Some(format!("{at:?} -> {:?}", t.start_location())),
                     _ => None,
-                }, Some(if destination.local == rustc_middle::mir::RETURN_PLACE { "return" } else { "move" }));
+                }, Some(if destination.local == rustc_middle::mir::RETURN_PLACE { "return" }
+                    // (A `Copy` result, `n = v.len()`, is copied wherever it goes.)
+                    else if tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(destination.ty(body, tcx).ty)) { "copy" }
+                    else { "move" }));
                 rec.at = Some(format!("{at:?}"));
                 rec.call = Some(callee.clone());
                 rec.protocol = protocol;
                 rec.place = Some(format!("{destination:?}"));
                 rec.place_label = place_label(tcx, body, facts, *destination);
+                rec.into_part = into_part.clone();
+                // (D1: a staged result stored where its branch joins goes
+                // into the arm's value first.)
+                rec.branch_value = arrival.is_some_and(|arrival| crosses_join(body, at, arrival));
                 if call_runs {
                     arrow_records.push(rec);
                     arrows.push(result);
                 }
                 push_effect(&mut effects, ModelEffect { place: dest, kind: "Init", row, hir: hir.clone(), ancestors: ancestors.clone() });
+            }
+            // T4: a loan the call's result carries (`t = s.as_str()`, whose
+            // signature ties the result to `&s`): the column the result is
+            // stored in holds it after the call, as borrowck's regions say
+            // (`CallHolderResult::slots`: the loans in each column's own
+            // type), for a loan the arguments carried in. Only where one such
+            // loan reaches the column: with two (`pick(&a, &b)`) it may point
+            // into either, which a plain borrow arrow would not say.
+            let carried_result = facts.call_relationships.call(at).and_then(|call| call.holders.as_ref()?.result.as_ref()).filter(|_| call_runs)
+                .filter(|result| result.arrival == at || arrives_here(result.arrival));
+            for (slot, loans) in carried_result.iter().flat_map(|result| result.slots.iter()
+                .map(|slot| (slot, slot.loans.intersection(&result.argument_loans).copied().collect::<BTreeSet<usize>>())))
+            {
+                // (The deepest column holding the loan: `h.r`, not `h` too.)
+                let deeper = |loan: &usize| carried_result.into_iter().flat_map(|r| &r.slots).any(|other| other.place.local == slot.place.local
+                    && other.place.projection.len() > slot.place.projection.len()
+                    && other.place.projection.starts_with(&slot.place.projection) && other.loans.contains(loan));
+                let loans: Vec<usize> = loans.into_iter().filter(|loan| !deeper(loan)).collect();
+                let [loan] = loans.as_slice() else { continue };
+                let Some(info) = facts.loans.iter().find(|info| info.loan == *loan && matches!(info.source, "borrow" | "untracked")
+                    && matches!(info.kind, "shared" | "mut")) else { continue };
+                let Some((holder, false)) = end_place_column(facts, &slot.place) else { continue };
+                // (A closure the call hands back keeps its captures' loans:
+                // that is the closure's capture, not a borrow by the holder.)
+                let holder_ty = body.local_decls[Local::from_usize(slot.place.local)].ty;
+                if holder_ty.walk().any(|arg| arg.as_type().is_some_and(|t| t.is_closure())) { continue; }
+                let arrow = Arrow::Borrow { lender: info.lender.clone(), holder: holder.clone(), kind: info.kind, row };
+                if arrows.contains(&arrow) { continue; }
+                let mut rec = record(&arrow, None, match &data.terminator().kind {
+                    TerminatorKind::Call { target: Some(t), .. } => Some(format!("{at:?} -> {:?}", t.start_location())),
+                    _ => None,
+                }, Some(info.kind));
+                rec.at = Some(format!("{at:?}"));
+                rec.call = Some(callee.clone());
+                rec.protocol = protocol;
+                rec.via_call = Some(callee.clone());
+                if let Some(p) = borrowed_place(tcx, body, bwf, info) {
+                    rec.place = Some(format!("{p:?}"));
+                    rec.place_label = place_label(tcx, body, facts, p);
+                    rec.projected = !p.projection.is_empty();
+                    rec.from_column = projected_column(tcx, body, facts, p);
+                }
+                rec.branch_value = carried_result.is_some_and(|result| crosses_join(body, at, result.arrival));
+                arrow_records.push(rec);
+                arrows.push(arrow);
             }
             // The call's own endpoint: the function the value comes from or goes to.
             push_effect(&mut effects, ModelEffect { place: callee.clone(), kind: "Move", row, hir: hir.clone(), ancestors: ancestors.clone() });
@@ -1779,6 +2232,13 @@ impl BodyModel {
                 }
             }
         }
+        // The function's result type (`_0`): what a call's result handed
+        // back to the caller is. (An opaque `impl Trait` isn't known to be
+        // `Copy` here.)
+        let return_ty = body.local_decls[rustc_middle::mir::RETURN_PLACE].ty;
+        let return_unit = return_ty.is_unit();
+        let return_copy = !rustc_middle::ty::TypeVisitableExt::has_opaque_types(&return_ty)
+            && tcx.type_is_copy_modulo_regions(typing_env, tcx.erase_and_anonymize_regions(return_ty));
         // A loop's arm that continues after it to the function's end is its
         // parent leg going on, not an arm of its own: every arm on the leg
         // of the function's last exit (code after a joined branch runs on
@@ -2231,6 +2691,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows, params,
+            return_unit, return_copy,
         }
     }
 
