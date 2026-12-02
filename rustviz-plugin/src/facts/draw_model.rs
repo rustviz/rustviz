@@ -396,6 +396,22 @@ pub(crate) struct ArrowRecord {
     /// at the common MIR assignment after the branches join (`Join::changes`'s
     /// `result_store`).
     pub staged_branch_result: bool,
+    /// Exact sampled CFG leg of a release, before any drawing folds.
+    pub release_leg: Option<String>,
+    pub release_condition: Option<String>,
+    pub release_holder_proven: bool,
+    /// Other restrictions on the lender at this exact end's successor.
+    pub release_remaining: Vec<usize>,
+    /// Holder liveness ends independently of the loan's NLL restriction.
+    pub hold_end: bool,
+    /// Samples of this exact occurrence, shared with ModelBoundary::sample.
+    pub release_samples: Vec<usize>,
+    pub release_columns: Vec<String>,
+    /// Candidates proven at this occurrence, never pooled by display row.
+    pub release_holders: Vec<String>,
+    /// Named successor slots whose origins still contain this loan.
+    pub continuing_holders: Vec<String>,
+    pub continuing_iterator: bool,
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -1155,6 +1171,8 @@ impl EffectKind {
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ModelBoundary {
+    /// Exact MIR sample, including its CFG edge; None for structural marks.
+    pub sample: Option<usize>,
     pub row: usize,
     pub leg: String,
     pub changed: bool,
@@ -1289,6 +1307,18 @@ pub(crate) struct Coverage {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct ReleaseNote {
+    pub body: String,
+    pub at: Option<String>,
+    pub edge: Option<String>,
+    pub arrow: Arrow,
+    pub leg: String,
+    pub condition: String,
+    pub holder_proven: bool,
+    pub samples: Vec<usize>,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
     pub function: String,
     pub first_line: usize,
@@ -1302,6 +1332,8 @@ pub(crate) struct BodyModel {
     pub arrows: Vec<Arrow>,
     /// One occurrence record per arrow emitted (`ArrowRecord`).
     pub arrow_records: Vec<ArrowRecord>,
+    /// Ends on a different path from the holder's drawn continuation (D10/D12).
+    pub release_notes: Vec<ReleaseNote>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -1321,6 +1353,7 @@ pub(crate) struct BodyModel {
     pub return_is_unit: bool,
     /// Whether the body's MIR return type is `Copy`.
     pub return_is_copy: bool,
+    pub return_is_ref: bool,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
@@ -1338,6 +1371,50 @@ pub(crate) struct ParamPart {
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
     leg.iter().map(|arm| format!("{:?}.{}", arm.branch.local_id, arm.index)).collect::<Vec<_>>().join("/")
+}
+
+/// Qualify an edge using compiler control identity, never source text.
+fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location, leg: &[SourceArm]) -> String {
+    let hir = body.location_to_hir_id(at);
+    let mut child = hir;
+    let mut guard = None;
+    for (parent, node) in tcx.hir_parent_iter(hir) {
+        match node {
+            rustc_hir::Node::Arm(arm) if arm.guard.is_some_and(|g| g.hir_id == child) => guard = Some(parent),
+            rustc_hir::Node::Expr(expr) => {
+                if let rustc_hir::ExprKind::Match(_, arms, _) = expr.kind {
+                    if let Some(index) = arms.iter().position(|arm| Some(arm.hir_id) == guard) {
+                        if leg.iter().any(|selected| selected.branch == parent && selected.index != index) {
+                            return "If this match guard fails".to_owned();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        child = parent;
+    }
+    if is_macro_expansion(body.source_info(at).span) {
+        "On an alternative path inside this macro invocation".to_owned()
+    } else {
+        "On an alternative control-flow path from this row".to_owned()
+    }
+}
+
+/// Use the same model leg for a boundary and the release that explains it.
+fn canonical_sample_leg(
+    sample: &Sample, index: usize, continuations: &[SourceArm],
+    resumes: &[(SourceArm, rustc_middle::mir::Location)], exit_paths: &BTreeMap<usize, SourceArm>,
+    nesting: &[(rustc_hir::HirId, usize)],
+    after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
+) -> Vec<SourceArm> {
+    let at = point_locations(sample.output).first().copied();
+    let mut leg: Vec<_> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
+        && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
+    if let Some(arm) = exit_paths.get(&index).filter(|arm| !continuations.contains(arm)) { leg.push(*arm); }
+    leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
+        arm.branch.local_id.as_usize(), arm.index));
+    leg
 }
 
 /// The sample point a fact effect occupies: its edge when it has a
@@ -1962,6 +2039,7 @@ impl BodyModel {
         let mut coverage = Coverage::default();
         let mut arrows = Vec::new();
         let mut arrow_records: Vec<ArrowRecord> = Vec::new();
+        let mut release_samples = BTreeMap::new();
         let mut record_locs: Vec<Option<rustc_middle::mir::Location>> = Vec::new();
         // Blocks that run (arrj1's checked-only transfers): from the start,
         // without borrowck's imaginary edges (`FalseEdge`, `FalseUnwind`),
@@ -1971,7 +2049,7 @@ impl BodyModel {
         let ret_ty = tcx.erase_and_anonymize_regions(body.return_ty());
         let return_is_unit = ret_ty.is_unit();
         let return_is_copy = tcx.type_is_copy_modulo_regions(typing_env, ret_ty);
-        let mut release_candidates: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
+
         let body_name = tcx.def_path_str(function.body);
         let callee_at = |at: rustc_middle::mir::Location| -> Option<String> {
             let data = body.basic_blocks.get(at.block)?;
@@ -2006,7 +2084,7 @@ impl BodyModel {
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, from_protocol: None,
-                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false,
+                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false, release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -2148,12 +2226,7 @@ impl BodyModel {
                     if let Some(place) = stored_receiver(body, facts, loan, ev.occurrence) {
                         if !candidates.contains(&place.name) { candidates.push(place.name.clone()); }
                     }
-                    if !candidates.is_empty() {
-                        let entry = release_candidates.entry((loan, row)).or_default();
-                        for c in &candidates {
-                            if !entry.contains(c) { entry.push(c.clone()); }
-                        }
-                    }
+
                 }
                 let holder = || candidates.first().cloned();
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
@@ -2205,6 +2278,32 @@ impl BodyModel {
                     }
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, forced_transfer);
+                    if matches!(a, Arrow::Release { .. }) {
+                        rec.hold_end = matches!(ev.fact, Fact::HoldEnd { .. });
+                        rec.release_samples = found.clone();
+                        rec.release_columns = places.clone();
+                        rec.release_holders = candidates.clone();
+                        rec.continuing_holders = ev.continuing_places.iter()
+                            .filter(|p| release_holder(facts, p).is_some()).map(|p| p.name.clone()).collect();
+                        rec.continuing_iterator = ev.continuing_iterator.is_some();
+                        release_samples.insert(arrow_records.len(), found[0]);
+                        let sample = &samples[found[0]];
+                        rec.release_leg = Some(leg_label(&sample.leg));
+                        rec.release_condition = Some(release_condition(tcx, body, ev.occurrence.at, &sample.leg));
+                        if let Arrow::Release { holder: Some(holder), .. } = &a {
+                            rec.release_holder_proven = ev.end_places.iter().any(|slot| &slot.name == holder
+                                && ev.holder_proofs.iter().any(|proof| proof.slot == *slot && !proof.retains));
+                        }
+                        if let Arrow::Release { lender: Some(Lender::Column(name)), loan, .. } = &a {
+                            let local = facts.loans.iter().find(|info| info.loan == *loan).and_then(|info| info.lender_local);
+                            let column = RowPlanColumn { name, local, locals: None, synthetic: None };
+                            if let Some(observed) = table.row_plan_cell(function, column, point) {
+                                if let Ok(cell) = observed.cell {
+                                    rec.release_remaining = cell.lent.iter().filter(|lent| lent.loan != *loan).map(|lent| lent.loan).collect();
+                                }
+                            }
+                        }
+                    }
                     if let Some((place, transfer)) = fact_transfer(tcx, body, facts, ev)
                         .filter(|_| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. })) {
                         let resolved = resolved_place_label(tcx, body, facts, place);
@@ -3389,6 +3488,57 @@ impl BodyModel {
             });
             if staged { rec.staged_branch_result = true; }
         }
+        for (&record, &sample) in &release_samples {
+            arrow_records[record].release_leg = Some(leg_label(&canonical_sample_leg(
+                &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join)));
+        }
+        // A release on an alternative CFG successor must not act on the
+        // holder's selected continuation. Preserve it as an explicitly
+        // conditioned lender note, instead of connecting to any same-row dot.
+        let mut release_notes = Vec::new();
+        let mut off_path = BTreeSet::new();
+        for (index, rec) in arrow_records.iter().enumerate() {
+            let Arrow::Release { holder, lender, row, .. } = &rec.arrow else { continue };
+            // D10 folds into a displayed lender. Holder-only HoldEnd facts
+            // keep their own explanation; they do not claim a loan release.
+            let Some(Lender::Column(_) | Lender::Deref(_)) = lender else { continue };
+            let column = holder.as_ref().or_else(|| match lender {
+                Some(Lender::Column(name) | Lender::Deref(name)) => Some(name),
+                _ => None,
+            });
+            let Some(leg) = &rec.release_leg else { continue };
+            let Some(place) = column.and_then(|name| places.get(name)) else { continue };
+            let Some(live) = place.live.get(row) else { continue };
+            // Canonical drawing legs can fold macro-internal branches. The
+            // selected cell still identifies its exact MIR sample: retain
+            // those raw edge choices when deciding whether an end belongs to it.
+            let raw_different_arm = release_samples.get(&index).is_some_and(|&release| {
+                let Some(CellRef::Point(point)) = place.cell_after.get(&(live.leg.clone(), *row)) else { return false };
+                sample_of.get(point).filter(|found| !found.is_empty()).is_some_and(|found| found.iter().all(|&selected|
+                    samples[release].leg.iter().any(|arm| samples[selected].leg.iter()
+                        .any(|other| arm.branch == other.branch && arm.index != other.index))))
+            });
+            let different_arm = leg.split('/').filter_map(|part| part.rsplit_once('.')).any(|(branch, arm)|
+                live.leg.split('/').filter_map(|part| part.rsplit_once('.')).any(|(b, a)| b == branch && a != arm));
+            // An undivided continuation (e.g. an assertion macro) also must
+            // not perform an end confined to one of its internal arms.
+            let continuing_trunk = !leg.is_empty() && live.leg.is_empty()
+                && live.state.as_ref().is_some_and(|state| state.reference_live == Some(true)
+                    || holder.is_none() && (state.shared || state.mutable));
+            if !raw_different_arm && !different_arm && !continuing_trunk { continue; }
+            release_notes.push(ReleaseNote { body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
+                arrow: rec.arrow.clone(), leg: leg.clone(),
+                condition: rec.release_condition.clone().expect("release occurrence condition"),
+                holder_proven: rec.release_holder_proven, samples: rec.release_samples.clone() });
+            off_path.insert(index);
+        }
+        // Keep other occurrences of the same arrow, even when drawing folds
+        // give the successful and alternative successors the same leg label.
+        let folded_arrows: BTreeSet<_> = off_path.iter().map(|&i| arrow_records[i].arrow.clone()).collect();
+        let mut index = 0;
+        arrow_records.retain(|_| { let keep = !off_path.contains(&index); index += 1; keep });
+        arrows.retain(|arrow| !folded_arrows.contains(arrow)
+            || arrow_records.iter().any(|rec| rec.arrow == *arrow));
         // An arrow endpoint lies on its place's live interval: if the primary
         // release holder isn't live at its row, check any other end_place
         // candidate (e.g. a live stored reference `vr` when the earlier ref
@@ -3396,41 +3546,22 @@ impl BodyModel {
         // anonymous reacquire (D12).
         let is_holder_live = |h: &str, row: usize| places.get(h).is_some_and(|place: &PlaceModel| place.legs.values().flatten()
             .any(|iv| iv.from <= row && row <= iv.to && live_value(&iv.state)));
-        let resolve_live_holder = |holder: &mut Option<String>, loan: usize, row: usize| {
-            if holder.as_deref().is_some_and(|h| is_holder_live(h, row)) { return; }
-            *holder = release_candidates.get(&(loan, row))
-                .and_then(|cands| cands.iter().find(|h| is_holder_live(h, row)).cloned());
-        };
-        for arrow in &mut arrows {
-            if let Arrow::Release { holder, loan, row, .. } = arrow {
-                resolve_live_holder(holder, *loan, *row);
+        for rec in &mut arrow_records {
+            if let Arrow::Release { holder, row, .. } = &mut rec.arrow {
+                if !holder.as_deref().is_some_and(|h| is_holder_live(h, *row)) {
+                    *holder = rec.release_holders.iter().find(|h| is_holder_live(h, *row)).cloned();
+                }
             }
         }
+        // One drawing per equal arrow, but keep every occurrence and loan
+        // behind it. A shared display row is not a loan or holder identity.
+        arrows = arrow_records.iter().map(|r| r.arrow.clone()).collect();
         arrows.sort();
         arrows.dedup();
-        // (arrj1) One release per holder, lender and row: two loans ending
-        // together on one holder (a struct built from two borrowed
-        // arguments, its unread sibling field's loan attributed to the
-        // displayed field) are one release on the drawing, not two.
-        let mut seen_releases: BTreeSet<(Option<String>, Option<Lender>, usize)> = BTreeSet::new();
-        let mut kept_loans: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut seen_releases = BTreeSet::new();
         arrows.retain(|a| match a {
-            Arrow::Release { holder: Some(h), lender, loan, row } => {
-                let keep = seen_releases.insert((Some(h.clone()), lender.clone(), *row));
-                if keep { kept_loans.insert((*loan, *row)); }
-                keep
-            }
-            _ => true,
-        });
-        // (The records name the arrows as drawn: apply the same live-holder
-        // resolution before filtering by `kept_loans`.)
-        for rec in &mut arrow_records {
-            if let Arrow::Release { holder, loan, row, .. } = &mut rec.arrow {
-                resolve_live_holder(holder, *loan, *row);
-            }
-        }
-        arrow_records.retain(|r| match &r.arrow {
-            Arrow::Release { holder: Some(_), loan, row, .. } => kept_loans.contains(&(*loan, *row)),
+            Arrow::Release { holder: Some(h), lender, row, .. } =>
+                seen_releases.insert((h.clone(), lender.clone(), *row)),
             _ => true,
         });
         arrow_records.sort();
@@ -3440,6 +3571,9 @@ impl BodyModel {
         if std::env::var_os("RV3_ARROW_DUMP").is_some() {
             for rec in &arrow_records {
                 if let Ok(json) = serde_json::to_string(rec) { eprintln!("ARROW {json}"); }
+            }
+            for note in &release_notes {
+                if let Ok(json) = serde_json::to_string(note) { eprintln!("RELEASE_NOTE {json}"); }
             }
         }
         // Boundaries the model adds with no fact of their own: the storage
@@ -3469,8 +3603,8 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, params, writes, temporaries,
+            places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, temporaries,
         }
     }
 
@@ -3560,20 +3694,7 @@ impl BodyModel {
             let row = drawn_row(sample);
             // The leg as the place's timeline sees it: a loop's arm that
             // continues after it is its parent leg's continuation.
-            let at = point_locations(sample.output).first().copied();
-            let mut sample_leg: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
-                && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
-            // (An arm's exit path before the join runs on the arm.)
-            if let Some(arm) = exit_paths.get(&index).filter(|arm| !continuations.contains(arm)) { sample_leg.push(*arm); }
-            // One canonical order, outer branch first by HIR nesting, so the
-            // same set of arms is always the same leg (`53.0/46.1` and
-            // `46.1/53.0` were two legs).
-            // (Legs through loops too: `102.0/95.1` and `95.1/102.0` were
-            // one path drawn as two, the live leg picking the wrong one.)
-            {
-                sample_leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
-                    arm.branch.local_id.as_usize(), arm.index));
-            }
+            let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join);
 
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);
@@ -3753,11 +3874,11 @@ impl BodyModel {
                     if Permission { reference_live: None, ..a.clone() } == Permission { reference_live: None, ..b.clone() });
                 if !liveness_only { boundary_legs.push(sample_leg.iter().map(|arm| arm.branch).collect()); }
                 let at = point_locations(sample.output).first().copied();
-                boundaries.push(ModelBoundary { row: row, leg: label, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                boundaries.push(ModelBoundary { sample: Some(index), row: row, leg: label, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
-            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::from([effect]), structure });
+            boundaries.push(ModelBoundary { sample: None, row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::from([effect]), structure });
         }
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
@@ -3793,7 +3914,7 @@ impl BodyModel {
                 }
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
+                boundaries.push(ModelBoundary { sample: None, row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
@@ -3855,7 +3976,7 @@ impl BodyModel {
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
-                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure });
+                    boundaries.push(ModelBoundary { sample: None, row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure });
                 }
             }
         }
@@ -3935,7 +4056,7 @@ impl BodyModel {
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {
-                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None,
+                boundaries.push(ModelBoundary { sample: None, row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None,
                     effects: BTreeSet::from([EffectKind::ScopeEnd]), structure: "fn_exit" });
             }
         }
@@ -3994,7 +4115,7 @@ impl BodyModel {
                 if r1 >= r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
-                boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
+                boundaries.push(ModelBoundary { sample: None, row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
                     attachment: Some(Attachment::LivenessEnd), at: None, effects: BTreeSet::new(), structure: "row" });
             }
         }

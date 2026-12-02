@@ -54602,3 +54602,120 @@ fn transfer_round_merge_interactions_intt1b() {
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
 }
+
+/// Release occurrences belong to their selected CFG successor. rustc rejects
+/// a lender write before each successful-arm use (E0506, or E0502 for words),
+/// and accepts it after that use. In the Book case the early loan-0 end is
+/// on assert_eq!'s failure edge, not the successful path to the second assert.
+#[test]
+fn single_release_stays_on_its_cfg_successor() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, holder, lender, row, last, kind) in [
+        ("match_ref_guard_unused", "s", "o", 5, 6, "static_die"),
+        ("match_ref_mut_guard_last_use", "s", "o", 5, 6, "mutable_die"),
+        ("match_guard_let_chain", "w", "words", 7, 8, "static_die"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let false_arrow = format!("{holder}>{lender}@L{row}:arrow:{kind}");
+        assert!(single_mark_titles(&svg, "arrow", &false_arrow).is_empty(), "{fixture}: {false_arrow}");
+        check_review_tip(&svg, &format!("{lender}@L{row}:dot:"),
+            &["If this match guard fails", "borrow of", "ends"],
+            &[&format!("{lender}'s resource is no longer immutably borrowed")]);
+        let borrow = if kind == "mutable_die" { "mutable" } else { "immutable" };
+        check_review_tip(&svg, &format!("{holder}@L{last}:dot:"),
+            &[&format!("{holder}'s {borrow} borrow ends")], &[]);
+        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[],
+            &[&format!("{holder}'s {borrow} borrow ends")]);
+    }
+    // Distinct MIR successors can fold to the same displayed leg. Ending
+    // one occurrence must preserve the release on the successful successor.
+    let svg = run_with_local_backend("borrow_end_same_display_successors_1869").timeline_panel_string();
+    assert!(!single_mark_titles(&svg, "arrow", "r>n@L14:arrow:static_die").is_empty());
+    check_review_tip(&svg, "n@L14:dot:",
+        &["n's value is no longer immutably borrowed", "On an alternative path inside this macro invocation"], &[]);
+}
+
+#[test]
+fn single_book_assert_failure_does_not_end_the_successful_borrow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c15_03_ref_deref").timeline_panel_string();
+    assert!(single_mark_titles(&svg, "arrow", "y>x@L4:arrow:static_die").is_empty());
+    check_review_tip(&svg, "x@L4:dot:",
+        &["On an alternative path inside this macro invocation", "y's shared borrow of x ends",
+          "another loan of x is still live"], &["x's value is no longer immutably borrowed"]);
+    // On success the final end is an anonymous lender reacquisition; the
+    // holder-named occurrence belongs to the assertion's failure path.
+    check_review_tip(&svg, "x@L5:dot:", &["x's value is no longer immutably borrowed"], &[]);
+    check_review_tip(&svg, "y@L3:dot:", &["y immutably borrows"], &["borrow ends"]);
+    let before = rv_elements(&svg, "y@L4:dot:");
+    assert!(before.iter().all(|(_, tip, ..)| !tip.contains("y's immutable borrow ends")), "{before:?}");
+}
+
+/// The returned value in MIR is a reference, including reborrows of a
+/// parameter's field. Mutating the caller's lender before using that result
+/// gives E0502 (E0506 for Point::x); after its last use the write compiles.
+#[test]
+fn single_returned_references_keep_the_callers_borrow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, holder, row) in [
+        ("book/c10_01_largest_generic", "largest", 8),
+        ("book/c10_02_generic_struct_method", "self", 8),
+        ("book/c10_06_longest", "x", 2),
+        ("book/c10_07_longest_inner_scope", "x", 2),
+        ("book/c4_09_first_word_str", "s", 8),
+        ("book/c15_04_mybox_deref_coercion", "self", 8),
+        ("book/m_13_return_ref_from_vec", "v", 2),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, &format!("{holder}>caller@L{row}:arrow:"),
+            &["reference", "returned to the caller", "data it points to is not copied", "borrow continues"], &[]);
+        let dots = rv_elements(&svg, &format!("{holder}@L{row}:dot:"));
+        assert!(dots.iter().all(|(_, tip, ..)| !tip.contains(&format!("{holder}'s immutable borrow ends"))), "{fixture}: {dots:?}");
+    }
+    // A returned aggregate can contain a reference too. MIR builds
+    // `_2 = &(*_1)` then `Holder { r: move _2, n: const 0 }`;
+    // it never copies the String.
+    let svg = run_with_local_backend("edition2024/progen_1968_6607_projected_copy_release").timeline_panel_string();
+    check_review_tip(&svg, "s>caller@L7:arrow:",
+        &["reference", "data it points to is not copied"], &["Copy from *s"]);
+}
+
+/// NLL keeps each loan live after its current holder's last use: through a
+/// returned reference, an iterator or an aggregate payload moved to another
+/// holder. Paired rustc lender-write probes give E0502/E0499 before the later
+/// use and compile after it. HoldEnd is not BorrowEnd.
+#[test]
+fn single_reference_handoffs_are_not_loan_ends() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, holder, row) in [
+        ("book/c10_01_largest_generic", "largest", 8),
+        ("book/c10_02_generic_struct_method", "self", 8),
+        ("book/c4_07_first_word_loop", "bytes", 3),
+        ("book/c9_04_question_option", "v", 2),
+        ("holder_moved_borrow_1198_1199", "o", 13),
+        ("iter_mut_holder_1399", "o", 69),
+        ("same_name_bindings_1400", "p", 61),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"),
+            &["stops using this reference"],
+            &[&format!("{holder}'s immutable borrow ends"), &format!("{holder}'s mutable borrow ends")]);
+    }
+}
+
+#[test]
+fn single_other_loans_and_iterator_continuations_still_restrict_the_lender() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // E0502 for list.push before only_borrows(), accepted after the call.
+    let svg = run_with_local_backend("book/c13_12_closure_borrow_then_use").timeline_panel_string();
+    check_review_tip(&svg, "list@L4:dot:", &["another loan of list is still live"],
+        &["list's resource is no longer immutably borrowed"]);
+    check_review_tip(&svg, "list@L5:dot:", &["no longer immutably borrowed"], &[]);
+    // The loan-0 end on the first assert's failure path cannot release the
+    // success path's iterator. v1.push before the second next gives E0502.
+    let svg = run_with_local_backend("book/c13_10_iter_next").timeline_panel_string();
+    assert!(single_mark_titles(&svg, "arrow", "v1_iter>v1@L4:arrow:static_die").is_empty());
+    check_review_tip(&svg, "v1@L4:dot:", &["On an alternative path inside this macro invocation"],
+        &["v1's resource is no longer immutably borrowed"]);
+    check_review_tip(&svg, "v1@L5:dot:", &["no longer immutably borrowed"], &[]);
+}
