@@ -3157,7 +3157,7 @@ fn render_with(
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
             let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
-            panel.dots.push_str(&render_stop_bar(rap, hash, r, x_of(leg), y as f64, &title));
+            panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, x_of(leg), y as f64, &title));
             bottom = bottom.max(y);
         }
         // The inactive stretches of each arm of a forked branch: between
