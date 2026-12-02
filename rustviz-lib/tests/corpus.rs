@@ -34671,6 +34671,58 @@ fn corpus_invariants_hold() {
 }
 
 #[test]
+fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // Rustc moves s into id at L9 and ends r's mutable loan at the
+    // other fixture's push. brk drops b on both normal return paths.
+    for (name, var, mark) in [
+        ("arm_call_no_blank_row", "s", "s@L9:dot:move"),
+        ("arm_call_borrow_end_no_blank_row", "s", "s@L9:dot:mutable_reacquire"),
+        ("breakless_loop_return_1041", "b", "b@L49:dot:owner_go_out_of_scope#2"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let dot = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(mark))
+            .and_then(|node| node.descendants().find(|child| child.has_tag_name("circle")))
+            .unwrap_or_else(|| panic!("{name}: no circle for {mark}"));
+        let coord = |axis| dot.attribute(axis).unwrap().parse::<f64>().unwrap();
+        let (x, y) = (coord("cx"), coord("cy"));
+        let geo = common::geometry::parse(&doc);
+        assert!(geo.branch_segments(var).any(|(from, to, _)| {
+            from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0
+        }), "{name}: no incoming arm stroke for {mark}");
+        let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+        assert!(!findings.iter().any(|(check, detail)| {
+            matches!(*check, "event-on-dead-column" | "drop-without-value")
+                && detail.starts_with(&format!("{mark}:"))
+        }), "{name}: {mark} has an incoming arm stroke");
+    }
+}
+
+#[test]
+fn returns_do_not_use_same_named_columns_from_another_body_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // The releases from h.r in these functions follow mutable inputs to
+    // pick. The same-named fields in the earlier longest cases are shared.
+    let name = "known_bugs/1604_field_two_lender_repoint";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+    for mark in [
+        "h.r>s@L64:arrow:mutable_die", "h.r>t@L64:arrow:mutable_die",
+        "h.r>s@L73:arrow:mutable_die", "h.r>t@L73:arrow:mutable_die",
+    ] {
+        assert_eq!(rv_elements(&svg, mark).len(), 1, "{mark}");
+        assert!(!findings.iter().any(|(check, detail)| {
+            *check == "borrow-kind-mismatch" && detail.starts_with(&format!("{mark}:"))
+        }), "{mark} compared with a different body's loan");
+    }
+}
+
+#[test]
 fn payload_moves_leave_a_restricted_column_1966() {
     // rustc moves (opt as Some).0 in the Book match and
     // ((w.e) as Both).0 in enum_payload. The latter still drops field 1.
