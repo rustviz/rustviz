@@ -1185,11 +1185,70 @@ fn render_with(
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
         // A branch forks this place only where an effect (not just the end
-        // of a reference's liveness on an arm that leaves) acts on it
-        // inside the branch: m167's undivided columns, After round B.
-        let acts_in = |key: &String| place.boundaries.iter().any(|b| !b.effects.is_empty()
-            && !matches!(b.structure, "fork" | "join")
-            && leg_arms(&b.leg).iter().any(|(branch, _)| branch == key));
+        // of a reference's liveness on an arm that leaves, or a cleanup on
+        // the branch's join row itself) acts on it inside the branch:
+        // m167's undivided columns, After round B.
+        let acts_in = |key: &String| {
+            let (fork, join) = body.branches.get(key).copied().unwrap_or((None, None));
+            let past_join = |row: usize| join.is_some_and(|j| fork.is_some_and(|f| f < j) && row >= j);
+            place.boundaries.iter().any(|b| (!b.effects.is_empty() || b.selection.is_dot())
+                && !matches!(b.structure, "fork" | "join")
+                && !(b.structure == "cleanup" && past_join(b.row))
+                && !past_join(b.row)
+                && leg_arms(&b.leg).iter().any(|(branch, _)| branch == key))
+            || place.boundaries.iter().any(|b| !b.effects.is_empty()
+                && !matches!(b.structure, "fork" | "join" | "cleanup")
+                && leg_arms(&b.leg).iter().any(|(branch, _)| branch == key))
+        };
+        // Whether `place` already holds a value entering branch `key` at `f`.
+        let has_at_fork = |key: &String, f: usize| {
+            place.legs.iter().any(|(l, ivs)| !leg_arms(l).iter().any(|(b, _)| b == key)
+                && ivs.iter().any(|iv| iv.from <= f && iv.to >= f && has_value(&iv.state)))
+            || place.boundaries.iter().any(|b| b.structure == "fn_entry" && b.row <= f && b.effects.contains(&Fx::Init)
+                && !place.boundaries.iter().any(|o| o.row >= b.row && o.row < f
+                    && !leg_arms(&o.leg).iter().any(|(br, _)| br == key)
+                    && o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Drop | Fx::ScopeEnd))))
+        };
+        // Distinct arms of `key` in which `place` holds a value inside the branch.
+        let live_arm_count = |key: &String, fork: Option<usize>, join: Option<usize>| -> usize {
+            let mut arms: BTreeSet<usize> = BTreeSet::new();
+            for (l, ivs) in &place.legs {
+                for (b, i) in leg_arms(l) {
+                    if b == *key && ivs.iter().any(|iv| has_value(&iv.state)
+                        && fork.is_none_or(|f| iv.to > f || (iv.from == f && iv.to == f))
+                        && join.is_none_or(|j| fork.is_none_or(|f| f == j) || iv.from < j))
+                    {
+                        arms.insert(i);
+                    }
+                }
+            }
+            arms.len()
+        };
+        // Distinct arms of `key` in which `place` is explicitly initialized
+        // (`Fx::Init`, or for a field, starts holding a value strictly after
+        // `fork` inside `fork..join`), distinguishing branch-initialized places
+        // (`let x = if ... { ... } else { ... }`) from `if let` chain bindings
+        // that only initialize on one arm and drop on the other.
+        let init_arm_count = |key: &String, fork: usize, join: usize| -> usize {
+            let mut arms: BTreeSet<usize> = BTreeSet::new();
+            for b in &place.boundaries {
+                if b.effects.contains(&Fx::Init) && b.row >= fork && b.row < join {
+                    for (br, i) in leg_arms(&b.leg) {
+                        if br == *key { arms.insert(i); }
+                    }
+                }
+            }
+            if rap.name().contains('.') && arms.len() < 2 {
+                for (l, ivs) in &place.legs {
+                    for (br, i) in leg_arms(l) {
+                        if br == *key && ivs.iter().any(|iv| iv.from > fork && iv.from < join && has_value(&iv.state)) {
+                            arms.insert(i);
+                        }
+                    }
+                }
+            }
+            arms.len()
+        };
         // A branch whose arms observe rows after its fork (a `match` in a
         // `let`, whose model join is the `let` row) isn't on one row.
         // Every arm does; an arm that leaves on the fork row (`if c {
@@ -1202,21 +1261,53 @@ fn render_with(
         let forked: BTreeSet<&String> = body.branches.iter()
             // A conditional on one row (`if c { break 'blk s; }`) has no
             // rows to draw its arms on: the place isn't divided there.
-            .filter(|(key, (fork, join))| (fork != join || arms_after(key, *fork)) && place.arm_forks.contains(join) && acts_in(key)).map(|(key, _)| key).collect();
+            // A place only forks at a branch it exists at on entry (or is
+            // initialized in >= 2 arms of, e.g. `let x = if ... { ... } else { ... }`),
+            // never at an earlier `join == None` branch (`?`, early `break`)
+            // before the place is declared.
+            .filter(|(key, (fork, join))| {
+                let multi_row = fork != join || arms_after(key, *fork);
+                if !multi_row { return false; }
+                let on_entry = fork.is_some_and(|f| has_at_fork(key, f));
+                let live_arms = live_arm_count(key, *fork, *join);
+                if place.arm_forks.contains(join) && acts_in(key) && (fork.is_none() || on_entry || live_arms >= 2) {
+                    return true;
+                }
+                // Branch-initialized place (`let h = if c { ... } else { ... };`):
+                // `draw_model`'s `arm_forks` requires `on_entry`, so fork here
+                // when >= 2 arms explicitly initialize the place inside `fork..join`.
+                !on_entry && fork.zip(*join).is_some_and(|(f, j)| f < j && init_arm_count(key, f, j) >= 2)
+            }).map(|(key, _)| key).collect();
+        // Keep only forked arms, dropping any ancestor arm whose branch
+        // already joined before a later arm in the same leg began (e.g. a
+        // sequential `if` after a dead-else `if true` or `let ... else { return; }`).
+        let drawn_arms = |leg: &str| -> Vec<(String, usize)> {
+            let arms: Vec<(String, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect();
+            let mut out = Vec::with_capacity(arms.len());
+            for (idx, (b, i)) in arms.iter().enumerate() {
+                let joined_before_later = body.branches.get(b).copied().is_some_and(|(fa, ja)| {
+                    fa.zip(ja).is_some_and(|(fa, ja)| fa < ja && arms[idx + 1..].iter().any(|(b2, _)| {
+                        body.branches.get(b2).copied().and_then(|(fb, _)| fb).is_some_and(|fb| ja <= fb)
+                    }))
+                });
+                if !joined_before_later { out.push((b.clone(), *i)); }
+            }
+            out
+        };
         // One lane per drawn leg (summed arm offsets collide: arm 1 of one
         // branch and arm 0 of it with arm 0 of a nested one both land 44
         // px out). The legs in label order: a nested arm right after the
         // arm it's in.
         let lanes: Vec<Vec<(String, usize)>> = {
             let mut legs: Vec<Vec<(String, usize)>> = place.legs.keys()
-                .map(|leg| leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect::<Vec<_>>())
+                .map(|leg| drawn_arms(leg))
                 .filter(|arms| !arms.is_empty()).collect();
             legs.sort();
             legs.dedup();
             legs
         };
         let x_of = |leg: &str| -> f64 {
-            let arms: Vec<(String, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect();
+            let arms: Vec<(String, usize)> = drawn_arms(leg);
             if arms.is_empty() { return x0; }
             match lanes.iter().position(|l| *l == arms) {
                 Some(i) => x0 + (i as f64 + 1.0) * ARM_DX,
@@ -1225,7 +1316,7 @@ fn render_with(
         };
         col_lanes.entry(hash).or_default().extend((0..=lanes.len()).map(|i| (x0 + i as f64 * ARM_DX) as i64));
         let drawn_leg = |leg: &str| -> String {
-            leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch))
+            drawn_arms(leg).into_iter()
                 .map(|(b, i)| format!("{b}.{i}")).collect::<Vec<_>>().join("/")
         };
         // Dots: every boundary the selection rule draws, and the
@@ -1246,6 +1337,8 @@ fn render_with(
                 .flat_map(|(_, ivs)| ivs).collect();
             let before = path.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| iv.from)
                 .or_else(|| enclosing.iter().filter(|iv| iv.from < b.row).max_by_key(|iv| (iv.from, iv.to)))
+                .or_else(|| place.boundaries.iter().any(|o| o.structure == "fn_entry" && o.row < b.row && o.effects.contains(&Fx::Init))
+                    .then(|| path.iter().find(|iv| iv.from == b.row)).flatten())
                 .map(|iv| &iv.state);
             // The place keeps a value on this leg past the row (a point
             // observed after it), not just at the row itself.
@@ -1323,11 +1416,66 @@ fn render_with(
                 .filter_map(|row| intervals.iter().filter(|iv| iv.from == *row).last().cloned()));
             let mut intervals = intervals.clone();
             if drawn != *leg {
-                // An undivided arm that leaves (its exit row) says nothing
-                // past the exit on the line that goes on.
+                // An undivided arm that leaves early (its exit row, while
+                // another leg collapsing to the same drawn leg goes on past
+                // that exit) says nothing past the exit on the line that goes
+                // on; intervals strictly before the exit still describe the
+                // path up to the exit.
+                let mut is_early_exit = false;
                 if let Some(exit) = place.boundaries.iter().filter(|b| b.leg == *leg && b.structure == "fn_exit").map(|b| b.row).min() {
-                    for iv in &mut intervals { iv.to = iv.to.min(exit.max(iv.from)); }
-                    leaving.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
+                    if place.legs.iter().any(|(l, ivs)| *l != *leg && drawn_leg(l) == drawn
+                        && ivs.iter().any(|iv| has_value(&iv.state) && iv.to > exit))
+                    {
+                        is_early_exit = true;
+                        for iv in &mut intervals { iv.to = iv.to.min(exit.max(iv.from)); }
+                        leaving.entry(drawn.clone()).or_default().extend(intervals.iter().filter(|iv| iv.to >= exit).cloned());
+                    }
+                }
+                // An undivided arm that reaches its branch's join with a value
+                // (not leaving early, and not an arm-local binding whose scope
+                // ends inside the arm) carries its last state across the gap
+                // between its last observed row and either the next live
+                // sibling arm or the join row itself (closing braces / empty
+                // arms between the arm body and the join), provided the join
+                // isn't `maybe` and nothing inside the gap moves/drops the
+                // place or opens a nested branch.
+                if !is_early_exit {
+                    if let Some((branch, idx)) = leg_arms(leg).into_iter().rev().find(|(b, _)| !forked.contains(b)) {
+                        if let Some((Some(f), Some(j))) = body.branches.get(&branch).copied() {
+                            let join_st = body.join_states.get(&(rap.name().clone(), branch.clone()));
+                            let join_ok = join_st.is_some_and(|p| has_value(p) && p.init != "maybe")
+                                || (join_st.is_none() && place.legs.iter().any(|(l2, ivs)| drawn_leg(l2) == drawn && ivs.iter().any(|iv| iv.from >= j && has_value(&iv.state) && iv.state.init != "maybe")));
+                            if f < j && join_ok {
+                                if let Some(last) = intervals.last_mut() {
+                                    let arm_ended = place.boundaries.iter().any(|b| b.leg == *leg && b.row == last.to
+                                        && b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop | Fx::Move)));
+                                    if has_value(&last.state) && last.to < j && !arm_ended {
+                                        let sibling_active = |iv: &Interval<Permission>| has_value(&iv.state) || iv.state.init == "moved";
+                                        let sibling_covers_past = place.legs.iter()
+                                            .filter(|(l2, _)| leg_arms(l2).iter().any(|(b2, k)| *b2 == branch && *k != idx))
+                                            .flat_map(|(_, ivs)| ivs.iter())
+                                            .any(|iv| sibling_active(iv) && iv.from <= last.to && iv.to > last.to);
+                                        if !sibling_covers_past {
+                                            let next_sibling = place.legs.iter()
+                                                .filter(|(l2, _)| leg_arms(l2).iter().any(|(b2, k)| *b2 == branch && *k != idx))
+                                                .flat_map(|(_, ivs)| ivs.iter())
+                                                .filter(|iv| sibling_active(iv) && iv.from > last.to && iv.from < j)
+                                                .map(|iv| iv.from)
+                                                .min();
+                                            let target = next_sibling.unwrap_or(j);
+                                            let moved_in_gap = place.legs.values().flatten().any(|iv|
+                                                iv.state.init == "moved" && iv.from >= last.to && iv.from < target)
+                                                || place.boundaries.iter().any(|b| b.row > last.to && b.row < target
+                                                    && b.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Drop | Fx::ScopeEnd)))
+                                                || body.branches.iter().any(|(b2, &(bf, _))| *b2 != branch
+                                                    && bf.is_some_and(|r| r >= last.to && r < target));
+                                            if target > last.to && !moved_in_gap { last.to = target; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 merged.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
                 merged_src.entry(drawn.clone()).or_default().extend(intervals.iter().map(|iv| (leg.clone(), iv.clone())));
@@ -1359,6 +1507,81 @@ fn render_with(
                 }
             }
         }
+        // An arm whose MIR blocks continue past its branch's join (because the
+        // sibling arm diverged, broke, returned, or was constant-folded away)
+        // belongs back on its parent leg from the join on:
+        // - where the parent has a join dot at `join` and no live observations
+        //   past `join`, transfer the arm's post-join intervals and dots onto
+        //   the parent so the line rejoins at `join` and continues on the
+        //   parent column;
+        // - where the parent already covers every post-join observation of the
+        //   arm with the exact same state (so none of the arm's strokes past
+        //   the join are drawn), move its post-join dots onto the parent too
+        //   so they stay on the drawn line (never when the arm diverges from
+        //   the parent past the join, e.g. a loop body moving the place after
+        //   a `break`).
+        let arm_leg_keys: Vec<String> = by_leg.keys().filter(|l| !l.is_empty()).cloned().collect();
+        for leg in arm_leg_keys {
+            let Some((branch, _)) = leg_arms(&leg).pop() else { continue };
+            let Some((_, Some(join))) = body.branches.get(&branch).copied() else { continue };
+            let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
+            let parent_live_past = by_leg.get(&parent).is_some_and(|ivs| ivs.iter().any(|iv| iv.to > join && has_value(&iv.state)));
+            if !parent_live_past && at.contains_key(&(parent.clone(), join)) {
+                let mut post_ivs: Vec<Interval<Permission>> = Vec::new();
+                if let Some(ivs) = by_leg.get_mut(&leg) {
+                    for iv in ivs.iter_mut() {
+                        if iv.to > join {
+                            post_ivs.push(Interval { from: iv.from.max(join), to: iv.to, state: iv.state.clone() });
+                            iv.to = iv.to.min(join);
+                        }
+                    }
+                    ivs.retain(|iv| iv.from < join || (iv.from == join && iv.to == join));
+                }
+                if !post_ivs.is_empty() {
+                    by_leg.entry(parent.clone()).or_default().extend(post_ivs);
+                }
+                if let Some(evs) = evidenced.get_mut(&leg) {
+                    let post_evs: Vec<_> = evs.iter().filter(|iv| iv.from > join).cloned().collect();
+                    evs.retain(|iv| iv.from <= join);
+                    evidenced.entry(parent.clone()).or_default().extend(post_evs);
+                }
+                let move_rows: Vec<usize> = at.keys().filter(|(l, r)| *l == leg && *r > join).map(|(_, r)| *r).collect();
+                for r in move_rows {
+                    if let Some((events, lines, drop)) = at.remove(&(leg.clone(), r)) {
+                        let entry = at.entry((parent.clone(), r)).or_default();
+                        for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
+                        for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
+                        entry.2 |= drop;
+                    }
+                }
+            } else if parent_live_past {
+                let parent_ivs = by_leg.get(&parent).cloned().unwrap_or_default();
+                let own_ivs = by_leg.get(&leg).cloned().unwrap_or_default();
+                let post_own: Vec<&Interval<Permission>> = own_ivs.iter().filter(|iv| iv.to > join).collect();
+                let arm_ends_while_parent_lives = place.boundaries.iter().any(|b| b.row > join && drawn_leg(&b.leg) == leg
+                    && b.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Drop | Fx::ScopeEnd))
+                    && parent_ivs.iter().any(|piv| piv.from <= b.row && piv.to > b.row && has_value(&piv.state)));
+                let all_post_match = !post_own.is_empty() && !arm_ends_while_parent_lives && post_own.iter().all(|oiv| {
+                    let p = oiv.from.max(join);
+                    has_value(&oiv.state) && if oiv.to > p {
+                        parent_ivs.iter().any(|piv| piv.from <= p && piv.to >= oiv.to && piv.state == oiv.state)
+                    } else {
+                        parent_ivs.iter().any(|piv| piv.from <= p && piv.to >= p && has_value(&piv.state))
+                    }
+                });
+                if all_post_match {
+                    let move_rows: Vec<usize> = at.keys().filter(|(l, r)| *l == leg && *r > join).map(|(_, r)| *r).collect();
+                    for r in move_rows {
+                        if let Some((events, lines, drop)) = at.remove(&(leg.clone(), r)) {
+                            let entry = at.entry((parent.clone(), r)).or_default();
+                            for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
+                            for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
+                            entry.2 |= drop;
+                        }
+                    }
+                }
+            }
+        }
         let regions: Vec<(String, usize, usize)> = by_leg.keys().filter_map(|leg| {
             let (branch, _) = leg_arms(leg).pop()?;
             let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
@@ -1369,6 +1592,7 @@ fn render_with(
         // The rows each drawn leg's strokes cover, for the inactive arm
         // segments below.
         let mut drawn_spans: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut slanted_to_join: BTreeSet<(String, usize)> = BTreeSet::new();
         let all_legs = by_leg.clone();
         for (leg, mut intervals) in by_leg {
             intervals.sort_by_key(|iv| (iv.from, iv.to));
@@ -1378,6 +1602,13 @@ fn render_with(
             if let Some((fork, join)) = arm {
                 anchors.extend(fork);
                 anchors.extend(join);
+            }
+            // A parent leg whose branch-initialized arms join at `join` needs
+            // `join` as an anchor so its post-join stroke starts there.
+            for (parent, _fork, join) in &regions {
+                if *parent == leg && intervals.iter().any(|iv| iv.from <= *join && iv.to > *join && has_value(&iv.state)) {
+                    anchors.insert(*join);
+                }
             }
             // The state after `row` on this drawn leg. An interval merged in
             // from an undivided arm counts only while that arm is still
@@ -1439,18 +1670,24 @@ fn render_with(
                 // observation goes on past the row, the leg the branch left
                 // isn't drawn over the arm's rows from before the fork (its
                 // own observations inside, a guard's code, still count).
+                // For a reference, an undivided arm whose local liveness is
+                // false cannot hide an enclosing live interval on the trunk.
                 let fork_in = ranges.iter().filter(|&&(f, j)| f <= row && row < j).map(|&(f, _)| f).max();
                 let cands: Vec<&Interval<Permission>> = match fork_in {
-                    Some(f) if cands.iter().any(|iv| arm_only.contains(iv) && iv.to > row) =>
+                    Some(f) if cands.iter().any(|iv| arm_only.contains(iv) && iv.to > row && (!rap.is_ref() || has_value(&iv.state))) =>
                         cands.into_iter().filter(|iv| arm_only.contains(iv) || iv.from > f).collect(),
                     _ => cands,
                 };
                 // D11: where the observations covering the row disagree, the
-                // model's live leg decides (the renderer doesn't rank legs).
+                // model's live leg decides (the renderer doesn't rank legs),
+                // except that a reference still live on another undivided path
+                // isn't killed by a sub-path whose local liveness ended.
                 let going_on: Vec<&Permission> = cands.iter().filter(|iv| iv.to > row).map(|iv| &iv.state).collect();
                 if going_on.windows(2).any(|w| w[0] != w[1]) {
                     if let Some(live) = place.live.get(&row).filter(|live| drawn_leg(&live.leg) == leg) {
-                        return live.state.clone();
+                        if !(rap.is_ref() && live.state.as_ref().is_some_and(|s| !has_value(s)) && going_on.iter().any(|s| has_value(s))) {
+                            return live.state.clone();
+                        }
                     }
                 }
                 // Where nothing observed goes on past a join row, the line
@@ -1522,8 +1759,14 @@ fn render_with(
                 .map(|b| b.row).collect()).unwrap_or_default();
             let entry_fill: Option<(usize, usize, Permission)> = arm.and_then(|(fork, _)| {
                 let fork = fork?;
+                let parent_leg = leg.rsplit_once('/').map_or("", |(p, _)| p);
+                let parent_live_at_fork = all_legs.get(parent_leg).is_some_and(|pivs|
+                    pivs.iter().any(|piv| piv.from <= fork && piv.to >= fork && has_value(&piv.state)));
+                if !parent_live_at_fork { return None; }
                 let first = intervals.iter().filter(|iv| iv.from > fork && has_value(&iv.state)).min_by_key(|iv| iv.from)?;
                 if intervals.iter().any(|iv| iv.from <= fork && iv.to > fork) { return None; }
+                if at.get(&(leg.clone(), first.from)).is_some_and(|(evs, _, _)|
+                    evs.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) { return None; }
                 let (branch, index) = leg_arms(&leg).pop()?;
                 // (Any leg through a sibling arm of the branch that the
                 // model observes from the fork on: an `if`'s implicit
@@ -1533,12 +1776,34 @@ fn render_with(
                     && ivs.iter().any(|iv| iv.from >= fork && iv.from < first.from));
                 (!sibling_runs).then(|| (fork, first.from, first.state.clone()))
             });
+            let leg_continues_past_join = arm.and_then(|(_, j)| j).is_some_and(|j| {
+                let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
+                intervals.iter().any(|iv| iv.to > j && has_value(&iv.state) && !all_legs.get(&parent).is_some_and(|pivs|
+                    pivs.iter().any(|piv| piv.from <= iv.from.max(j) && piv.to >= iv.to && has_value(&piv.state) && piv.state == iv.state)))
+            });
             for pair in anchors.windows(2) {
                 let (a, b) = (pair[0], pair[1]);
                 // The parent leg doesn't run through an arm region of its own.
                 if regions.iter().any(|(parent, fork, join)| *parent == leg && a >= *fork && b <= *join) { continue; }
+                let a_gives_value = at.get(&(leg.clone(), a)).is_some_and(|(events, _, _)|
+                    events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
+                let b_gives_value = at.get(&(leg.clone(), b)).is_some_and(|(events, _, _)|
+                    events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
+                // An initialized place cannot revert to `"unassigned"` (such
+                // observations inside `(a, b)` come from a pre-break loop
+                // back-edge after `let x = loop { ... break val; };`): keep
+                // `a..b` uncut when only `"unassigned"` intervals lie inside
+                // and `b` holds a value without re-initialization.
+                let only_unassigned_between = a_gives_value && !b_gives_value
+                    && intervals.iter().any(|iv| iv.from <= b && iv.to >= b && has_value(&iv.state))
+                    && intervals.iter().filter(|iv| iv.from < b && iv.to > a && !(iv.from == a && iv.to == a))
+                        .all(|iv| iv.state.init == "unassigned")
+                    && !place.boundaries.iter().any(|bd| drawn_leg(&bd.leg) == leg && bd.row > a && bd.row < b
+                        && bd.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)));
                 let mut cuts: Vec<usize> = vec![a];
-                cuts.extend(intervals.iter().flat_map(|iv| [iv.from, iv.to]).filter(|&r| r > a && r < b));
+                if !only_unassigned_between {
+                    cuts.extend(intervals.iter().flat_map(|iv| [iv.from, iv.to]).filter(|&r| r > a && r < b));
+                }
                 cuts.sort_unstable();
                 cuts.dedup();
                 cuts.push(b);
@@ -1563,32 +1828,72 @@ fn render_with(
                     // line with the first state the leg observes after it.
                     let gives_value = at.get(&(leg.clone(), p)).is_some_and(|(events, _, _)|
                         events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
+                    let q_gives_value = at.get(&(leg.clone(), q)).is_some_and(|(events, _, _)|
+                        events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
                     let entering = entry_fill.as_ref().filter(|(fork, first, _)| *fork <= p && q <= *first).map(|(_, _, cell)| cell.clone());
-                    let state = entering.clone().or_else(|| state_at(p))
-                        .or_else(|| gives_value.then(|| intervals.iter().find(|iv| iv.from > p).map(|iv| iv.state.clone())).flatten());
+                    let state = entering.clone()
+                        .or_else(|| state_at(p).filter(|s| !gives_value || has_value(s)))
+                        .or_else(|| gives_value.then(|| intervals.iter()
+                            .filter(|iv| iv.from > p && has_value(&iv.state))
+                            .min_by_key(|iv| (arm_leaves.contains(iv), iv.from))
+                            .map(|iv| iv.state.clone())).flatten());
+                    // A reference live before `p` and still live at/after `q`
+                    // on the same drawn leg with no intervening init/move
+                    // cannot die on a non-reading sub-path in between and
+                    // resurrect without reassignment.
+                    let raw_covered = intervals.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state) && !arm_leaves.contains(iv))
+                        || gives_value && intervals.iter().any(|iv| iv.from <= q && iv.to >= q && has_value(&iv.state));
+                    let ref_bridged = if rap.is_ref() && (!state.as_ref().is_some_and(has_value) || !raw_covered) {
+                        let prev_live = intervals.iter().filter(|iv| iv.to <= p && has_value(&iv.state)).max_by_key(|iv| iv.to);
+                        let next_live = intervals.iter().filter(|iv| iv.from >= q && has_value(&iv.state)).min_by_key(|iv| iv.from);
+                        match (prev_live, next_live) {
+                            (Some(prev), Some(next)) if !place.boundaries.iter().any(|bd| drawn_leg(&bd.leg) == leg
+                                && bd.row > prev.to && bd.row <= next.from
+                                && bd.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::ScopeEnd | Fx::StorageDead))) =>
+                            {
+                                Some(prev.state.clone())
+                            }
+                            _ => None,
+                        }
+                    } else { None };
+                    let state = state.filter(has_value).or_else(|| ref_bridged.clone());
                     if std::env::var("RV3_STATE_DEBUG").is_ok_and(|n| n == *rap.name()) {
-                        eprintln!("RV3_STATE_DEBUG leg {leg:?} piece {p}-{q} entering {} state {:?} intervals {:?}", entering.is_some(), state,
-                            intervals.iter().filter(|iv| iv.from <= q && iv.to >= p).map(|iv| (iv.from, iv.to, iv.state.init, iv.state.shared, iv.state.mutable)).collect::<Vec<_>>());
+                        eprintln!("RV3_STATE_DEBUG leg {leg:?} piece {p}-{q} entering {} bridged {} state {:?} intervals {:?}", entering.is_some(), ref_bridged.is_some(), state,
+                            intervals.iter().filter(|iv| iv.from <= q && iv.to >= p).map(|iv| (iv.from, iv.to, iv.state.init, iv.state.shared, iv.state.mutable, iv.state.reference_live)).collect::<Vec<_>>());
                     }
-                    let Some(state) = state.filter(has_value) else { continue };
+                    let Some(state) = state else { continue };
                     // Never through a row the model doesn't observe the place
                     // on this leg: some observation must cover the whole
                     // piece (a dot that gives the value starts one).
-                    let covered = intervals.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state) && !arm_leaves.contains(iv))
-                        || gives_value && intervals.iter().any(|iv| iv.from <= q && iv.to >= q && has_value(&iv.state));
-                    // (and never through a range the model marks unobserved)
+                    let covered = raw_covered || ref_bridged.is_some();
+                    // (and never through a range the model marks unobserved,
+                    // except where `gives_value` initialized the place on row
+                    // `p` alongside a loop-back-edge cleanup on the same row
+                    // and the place is live at `q` without re-initialization)
                     let unobserved = place.unobserved.iter().filter(|(l, _)| drawn_leg(l) == leg)
-                        .flat_map(|(_, ranges)| ranges).any(|&(from, to)| from < q && p < to);
+                        .flat_map(|(_, ranges)| ranges)
+                        .any(|&(from, to)| from < q && p < to && !(gives_value && !q_gives_value && from == p && to == q));
                     if (!covered || unobserved) && entering.is_none() { continue; }
                     if sibling_rows.iter().any(|&r| p < r && r < q || r == p && arm.is_some_and(|(fork, _)| fork != Some(p))) { continue; }
                     let state = &state;
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
                     // An arm's ends at its fork and join are slanted back to
-                    // the leg it leaves.
-                    let parent_x = x_of(leg.rsplit_once('/').map_or("", |(p, _)| p));
-                    let x1 = if arm.is_some_and(|(fork, _)| fork == Some(p)) { parent_x } else { x };
-                    let x2 = if arm.is_some_and(|(_, join)| join == Some(q)) { parent_x } else { x };
+                    // the leg it leaves — unless the parent has no value/dot
+                    // at the fork, the arm ends at a scope-end/move dot at the
+                    // join, or the arm continues on its own lane past the join.
+                    let parent_leg = leg.rsplit_once('/').map_or("", |(p, _)| p);
+                    let parent_x = x_of(parent_leg);
+                    let at_fork = arm.is_some_and(|(fork, _)| fork == Some(p));
+                    let parent_at_fork = at_fork && (at.contains_key(&(parent_leg.to_owned(), p))
+                        || all_legs.get(parent_leg).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= p && iv.to >= p && has_value(&iv.state))));
+                    let at_join = arm.is_some_and(|(_, join)| join == Some(q));
+                    let arm_ends_at_join = at_join && at.get(&(leg.clone(), q)).is_some_and(|(events, _, _)|
+                        events.iter().any(|e| e.ends_with("go_out_of_scope") || *e == "move")
+                        && !events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
+                    let x1 = if parent_at_fork { parent_x } else { x };
+                    let x2 = if at_join && !arm_ends_at_join && !leg_continues_past_join { parent_x } else { x };
+                    if x2 != x { slanted_to_join.insert((leg.clone(), q)); }
                     bottom = bottom.max(y2);
                     let shown_state = state_of(rap, state);
                     let kind = if leg.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
@@ -1612,8 +1917,11 @@ fn render_with(
                         let title = label.as_deref().map_or_else(|| line_title(rap, state, had_value_before(p)), crate::svg_generator::hover_messages::state_arm_split);
                         parts.push((x1, y1, x, (y1 + half).min(y2), title));
                         top = (y1 + half).min(y2);
+                    } else if at_fork && at.contains_key(&(leg.clone(), p)) {
+                        // The arm's dot on its fork row sits at `y1 + half`.
+                        top = (y1 + half).min(y2);
                     }
-                    let bottom_y = if x2 != x { (y2 - half).max(top) } else { y2 };
+                    let bottom_y = if x2 != x || arm_ends_at_join { (y2 - half).max(top) } else { y2 };
                     if bottom_y > top { parts.push((x, top, x, bottom_y, line_title(rap, state, had_value_before(p)))); }
                     if x2 != x {
                         let title = label.as_deref().map_or_else(|| line_title(rap, state, had_value_before(p)), crate::svg_generator::hover_messages::state_arm_join);
@@ -1714,15 +2022,21 @@ fn render_with(
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
                     // Slanted in from the parent at the fork, out to it at
                     // the join, vertical on the arm's column between.
+                    // If the arm continues on its own lane past the join, keep
+                    // it on `x` at the join rather than slanting away from it.
+                    let continues_at_join = q == join && drawn_spans.get(&leg).is_some_and(|spans| spans.iter().any(|&(a, _)| a == join));
                     let half = (LINE_SPACE / 3).min((y2 - y1) / 2);
                     let top = if p == fork { y1 + half } else { y1 };
-                    let low = if q == join { y2 - half } else { y2 };
+                    let low = if q == join && !continues_at_join { y2 - half } else { y2 };
                     let mut segments = Vec::new();
                     // (An arm entered on a dot of its own already has its
                     // entry slant, in the state it entered with.)
                     if p == fork && !entry_slants.contains(&leg) { segments.push((parent_x, y1, x, top)); }
                     if low > top { segments.push((x, top, x, low)); }
-                    if q == join { segments.push((x, low, parent_x, y2)); }
+                    if q == join && !continues_at_join {
+                        segments.push((x, low, parent_x, y2));
+                        slanted_to_join.insert((leg.clone(), join));
+                    }
                     for (sx, sy, ex, ey) in segments {
                         strokes.push(((sx, sy as f64), (ex, ey as f64)));
                         let rv_of = |part: Option<&'static str>| {
@@ -1756,6 +2070,99 @@ fn render_with(
             }
         }
         flush(run.take(), output);
+        // Where a reference's live stroke ends because rustc's NLL liveness
+        // turned `reference_live` to `Some(false)` on that row (D9) and no dot
+        // was emitted there (e.g. a parameter or local reference whose last
+        // use ends its borrow with no separate effect boundary, or a release
+        // downgraded to `DeadHolderRelease` on the same row), emit the borrow-
+        // end dot on that row so the line ends on an explicit event.
+        if rap.is_ref() {
+            for (leg, spans) in &drawn_spans {
+                for &(_, q) in spans {
+                    if spans.iter().any(|&(p2, _)| p2 == q) { continue; }
+                    if slanted_to_join.contains(&(leg.clone(), q)) { continue; }
+                    if regions.iter().any(|(parent, fork, _)| parent == leg && *fork == q) { continue; }
+                    if drawn_spans.iter().any(|(l2, s2)| *l2 != *leg
+                        && (leg.is_empty() || l2.starts_with(&format!("{leg}/")))
+                        && s2.iter().any(|&(p2, _)| p2 == q))
+                    {
+                        continue;
+                    }
+                    if at.contains_key(&(leg.clone(), q)) { continue; }
+                    let liveness_ended = all_legs.get(leg).is_some_and(|ivs|
+                        ivs.iter().any(|iv| iv.from == q && iv.state.reference_live == Some(false)));
+                    if liveness_ended {
+                        use crate::svg_generator::hover_messages as hm;
+                        let kinds = ctx.released_kinds(q, rap.name(), false);
+                        let borrowed_mut = body.model.arrows.iter().rev().find_map(|a| match a {
+                            Arrow::Borrow { row, holder, kind, .. } if *row <= q && holder == rap.name() => Some(*kind == "mut"),
+                            _ => None,
+                        });
+                        let mutable = if kinds.len() == 1 {
+                            kinds.contains(&true)
+                        } else if let Some(m) = borrowed_mut {
+                            m
+                        } else {
+                            matches!(rap, ResourceAccessPoint::MutRef(_))
+                        };
+                        let ev = if mutable { "mutable_die" } else { "static_die" };
+                        let line = if mutable { hm::event_dot_mut_return(rap.name()) } else { hm::event_dot_static_return(rap.name()) };
+                        at.insert((leg.clone(), q), (vec![ev], vec![line], false));
+                    }
+                }
+            }
+        }
+        // Any parent row that forked arms slant back into needs a join dot
+        // (e.g. a branch-initialized place where `draw_model` omitted the
+        // structural join boundary because `on_entry` was false).
+        for (leg, join) in &slanted_to_join {
+            let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
+            if !at.contains_key(&(parent.clone(), *join)) {
+                at.insert((parent, *join), (vec!["branch_join"], vec!["The conditional above ends here".to_owned()], false));
+            }
+        }
+        // Seam transitions where a path-merge (`break` from a labeled block or
+        // loop, or a loop back-edge) starts a `maybe` stroke or ends a live
+        // stroke into a `"moved"` state with no structural fork/join dot on
+        // that row.
+        let had_value_before_any = |row: usize| place.legs.values().flatten().any(|iv| iv.from < row && has_value(&iv.state));
+        let n_html = styled_name_html(rap.name());
+        for (leg, spans) in &drawn_spans {
+            for &(p, q) in spans {
+                // Case A: a `maybe` stroke begins at `p` with no incoming stroke
+                // or dot on this leg (e.g. labeled-block `break` rejoining after
+                // a move on the fallthrough path).
+                if !spans.iter().any(|&(_, q2)| q2 == p)
+                    && !at.contains_key(&(leg.clone(), p))
+                    && !slanted_to_join.iter().any(|(l, j)| *j == p && l.rsplit_once('/').map_or("", |(par, _)| par) == leg)
+                    && all_legs.get(leg).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= p && iv.to >= q && iv.state.init == "maybe"))
+                {
+                    let (ev, line) = if had_value_before_any(p) {
+                        ("loop_exit_move", format!("{n_html} may have been moved on a path reaching here, so {n_html} can't be used"))
+                    } else {
+                        ("loop_maybe_init", format!("{n_html} may not have been initialized on a path reaching here, so {n_html} can't be used"))
+                    };
+                    at.insert((leg.clone(), p), (vec![ev], vec![line], false));
+                }
+                // Case B: a live stroke ends at `q` on a `Seam` boundary where
+                // the model observes `"moved"` after `q` (e.g. a loop body
+                // re-initializing a place before its back-edge while every
+                // `break` out of the loop came after a move).
+                if !spans.iter().any(|&(p2, _)| p2 == q)
+                    && !at.contains_key(&(leg.clone(), q))
+                    && !slanted_to_join.contains(&(leg.clone(), q))
+                    && !regions.iter().any(|(parent, fork, _)| parent == leg && *fork == q)
+                    && !drawn_spans.iter().any(|(l2, s2)| *l2 != *leg
+                        && (leg.is_empty() || l2.starts_with(&format!("{leg}/")))
+                        && s2.iter().any(|&(p2, _)| p2 == q))
+                    && place.boundaries.iter().any(|b| b.row == q && matches!(b.selection, Selection::Seam) && drawn_leg(&b.leg) == *leg)
+                    && all_legs.get(leg).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= q && iv.to > q && iv.state.init == "moved"))
+                {
+                    let line = format!("{n_html} was moved on every path that leaves here, so {n_html} can't be used after it");
+                    at.insert((leg.clone(), q), (vec!["loop_exit_move"], vec![line], false));
+                }
+            }
+        }
         let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
         for ((leg, row), (mut events, mut lines, drop)) in at {
             let x = x_of(&leg) as i64;
