@@ -34723,6 +34723,104 @@ fn returns_do_not_use_same_named_columns_from_another_body_1966() {
 }
 
 #[test]
+fn single_source_text_port_pins_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let plain = |raw: &str| -> String {
+        let mut out = String::with_capacity(raw.len());
+        let mut in_tag = false;
+        for ch in raw.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => out.push(ch),
+                _ => {}
+            }
+        }
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    };
+    let tips_at = |svg: &str, var: &str, line: Option<usize>| -> Vec<String> {
+        let doc = roxmltree::Document::parse(svg).unwrap();
+        let mut out = Vec::new();
+        for node in doc.descendants() {
+            if node.attribute("data-rv-var") != Some(var) { continue; }
+            let Some(tip) = node.attribute("data-tooltip-text") else { continue };
+            if let Some(target) = line {
+                let start: usize = node.attribute("data-rv-line").and_then(|s| s.parse().ok()).unwrap_or(0);
+                let end: usize = node.attribute("data-rv-line-end").and_then(|s| s.parse().ok()).unwrap_or(start);
+                if !(start..=end).contains(&target) { continue; }
+            }
+            out.push(plain(tip));
+        }
+        out
+    };
+    let cases: &[(&str, &str, Option<usize>, &[&str], &[&str])] = &[
+        // Acquire-on-move false teaching on projected moves (slice pattern & Box deref)
+        ("slice_patterns_all_elems_1302", "arr", Some(9),
+            &["arr is partially moved: arr[0] was moved out", "arr[1] is still in it", "Partial move from arr to a"],
+            &["arr acquires ownership"]),
+        ("box_payload_whole_move_898", "b1", Some(13),
+            &["*b1's resource is moved", "b1's contents were moved out"],
+            &["b1 acquires ownership"]),
+        // Cell.parts on partial struct move & partial scope drop
+        ("box_partial_move_match_892", "b2", Some(19),
+            &["b2 is partially moved: b2.0 was moved out", "b2 still owns b2.1"],
+            &["Part of b2 was moved out"]),
+        // holder_type & holder scope-end drop wording
+        ("known_bugs/1823_shared_ref_of_mut_siblings", "v8", Some(93),
+            &["v8 holds a resource that borrows from a8"],
+            &["v8 is the owner of the resource"]),
+        ("known_bugs/1823_shared_ref_of_mut_siblings", "v8", Some(99),
+            &["Its resource is dropped, but not the data it borrowed."],
+            &[]),
+        // may_lend on conditional mutable borrow
+        ("rv3_owner_lines_1852", "x", Some(45),
+            &["x may be mutably borrowed here", "The borrow checker tracks borrowed data from x and y through s"],
+            &["x's resource is mutably borrowed, so it cannot access the resource"]),
+        // borrowck_maybe on unreachable-path move
+        ("or_pattern_different_places", "t.1", Some(5),
+            &["t.1 still holds its value at runtime.", "The borrow checker considers a move on an unreachable path"],
+            &["t.1 may have been moved out, so it can't be used here"]),
+        // Unassigned cause (deletes had_value heuristic that claimed "moved out")
+        ("maybe_moved_returned_1037", "w", Some(74),
+            &["w may have no value here because it hasn't been assigned on every path"],
+            &["w may have been moved out"]),
+        // Release loan title (passes loan id beside end_loans, no hedge fallback) + through-ref lend
+        ("whole_struct_borrow_fields_1130_1193", "q", Some(21),
+            &["q's shared borrow of p ends.", "Ending the borrow doesn't move the resource", "the resource q points to is immutably borrowed by show"],
+            &["If q holds a borrow affecting p", "q's resource is immutably borrowed"]),
+        // Loop one-pass ApproxNote + owner_loan_title stays-borrowed
+        ("loop_var_name_reuse", "q", Some(52),
+            &["q stays borrowed while it1 is in use"],
+            &[]),
+        ("loop_var_name_reuse", "it1", Some(52),
+            &["(RustViz draws one pass through this loop"],
+            &[]),
+        // Audit fixes: projected copy out isn't assignment; deref write through &mut isn't acquiring ownership
+        ("p4_direct_holders", "slots", Some(90),
+            &["slots[_]'s value is copied"],
+            &["slots is assigned a new value"]),
+        ("rv3_issues/1626_let_else_repoint_return", "r", Some(9),
+            &["the resource r points to is modified through *r"],
+            &["r acquires ownership"]),
+    ];
+    for &(fixture, var, line, must, must_not) in cases {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = tips_at(&svg, var, line);
+        let joined = tips.join("\n");
+        for needle in must {
+            assert!(joined.contains(needle),
+                "{fixture} {var}@{line:?}: missing expected {needle:?}\nactual:\n{joined}");
+        }
+        for bad in must_not {
+            assert!(!joined.contains(bad),
+                "{fixture} {var}@{line:?}: contains forbidden {bad:?}\nactual:\n{joined}");
+        }
+    }
+}
+
+#[test]
 fn payload_moves_leave_a_restricted_column_1966() {
     // rustc moves (opt as Some).0 in the Book match and
     // ((w.e) as Both).0 in enum_payload. The latter still drops field 1.

@@ -22,7 +22,7 @@ use rustc_hir::HirId;
 use rustc_utils::BodyExt;
 
 use crate::facts::schema::{BodyFacts, Fact};
-use crate::svg_generator::data::{ExternalEvent, ImplicitRef, LoopHead, ResourceAccessPoint, ResourceTy};
+use crate::svg_generator::data::{BorrowVia, BreakAlt, DeepPlace, ExternalEvent, ImplicitRef, LoopHead, ResourceAccessPoint, ResourceTy, TryMove};
 
 /// What a fact effect does to one place, as the drawing tells it apart.
 /// Mutability is part of the kind where the walk's wording depends on it.
@@ -93,8 +93,23 @@ pub enum Ingredient {
     /// A syntax flag of the event and its value, as the walk recorded it
     /// (`implicit: Self_`, `into_closure`, `via: first_word`, ...).
     Syntax { field: &'static str, value: String },
+    /// Structured borrow-via-call signature tie (`StaticBorrow`/`MutableBorrow`).
+    Via(Box<BorrowVia>),
+    /// Structured implicit reference kind (`PassByStaticReference`/`PassByMutableReference`).
+    Implicit(ImplicitRef),
+    /// Structured deep deref place (`PassBy*`).
+    Deep(Box<DeepPlace>),
+    /// Structured `for`-loop head transfer (`Move`).
+    LoopHead(LoopHead),
+    /// Structured `?`-operator move kind (`Move`).
+    ViaTry(TryMove),
+    /// Structured `break` alternative (`Move`/`Copy`/`Borrow`/`PassBy*`).
+    BreakAlt(Box<BreakAlt>),
     /// A whole note the walk adds (it has no fact effect of its own).
     Note(String),
+    /// The note's full walk event, so the single-source renderer can render
+    /// the note sentence directly without reading walk `external_events`.
+    NoteEvent(Box<ExternalEvent>),
 }
 
 impl std::fmt::Display for Ingredient {
@@ -103,7 +118,17 @@ impl std::fmt::Display for Ingredient {
             Ingredient::Callee(name) => write!(f, "callee={name}"),
             Ingredient::Macro(name) => write!(f, "macro={name}"),
             Ingredient::Syntax { field, value } => write!(f, "{field}={value}"),
+            Ingredient::Via(via) => write!(f, "via={}", via.func),
+            Ingredient::Implicit(imp) => write!(f, "implicit={imp:?}"),
+            Ingredient::Deep(deep) => write!(f, "deep={deep:?}"),
+            Ingredient::LoopHead(head) => write!(f, "loop_head={head:?}"),
+            Ingredient::ViaTry(via_try) => write!(f, "via_try={via_try:?}"),
+            Ingredient::BreakAlt(alt) => write!(f, "break_alt={alt:?}"),
             Ingredient::Note(text) => write!(f, "note={text}"),
+            Ingredient::NoteEvent(ev) => {
+                let text = format!("{ev:?}");
+                write!(f, "note={}", text.split_once(" {").map_or(text.as_str(), |(name, _)| name))
+            }
         }
     }
 }
@@ -237,12 +262,31 @@ pub fn ingredients_of(event: &ExternalEvent) -> Vec<Ingredient> {
     let mut out = Vec::new();
     let mut flag = |field: &'static str, on: bool| if on { out.push(Ingredient::Syntax { field, value: "true".into() }) };
     match event {
-        E::Copy { into_closure, closure_value, .. } => { flag("into_closure", *into_closure); flag("closure_value", *closure_value); }
-        E::Move { into_closure, closure_value, break_out, .. } => {
-            flag("into_closure", *into_closure); flag("closure_value", *closure_value); flag("break_out", *break_out);
+        E::Copy { into_closure, closure_value, break_alt, .. } => {
+            flag("into_closure", *into_closure);
+            flag("closure_value", *closure_value);
+            if let Some(alt) = break_alt { out.push(Ingredient::BreakAlt(Box::new(alt.clone()))); }
         }
-        E::PassByStaticReference { refcell_borrow_mut, .. } => flag("refcell_borrow_mut", *refcell_borrow_mut),
-        E::PassByMutableReference { manually_takes, .. } => flag("manually_takes", *manually_takes),
+        E::Move { into_closure, closure_value, break_out, break_alt, .. } => {
+            flag("into_closure", *into_closure);
+            flag("closure_value", *closure_value);
+            flag("break_out", *break_out);
+            if let Some(alt) = break_alt { out.push(Ingredient::BreakAlt(Box::new(alt.clone()))); }
+        }
+        E::PassByStaticReference { refcell_borrow_mut, pointee_interior_mut, result_keeps_borrow, break_alt, .. } => {
+            flag("refcell_borrow_mut", *refcell_borrow_mut);
+            flag("pointee_interior_mut", *pointee_interior_mut);
+            flag("result_keeps_borrow", *result_keeps_borrow);
+            if let Some(alt) = break_alt { out.push(Ingredient::BreakAlt(Box::new(alt.clone()))); }
+        }
+        E::PassByMutableReference { manually_takes, result_keeps_borrow, break_alt, .. } => {
+            flag("manually_takes", *manually_takes);
+            flag("result_keeps_borrow", *result_keeps_borrow);
+            if let Some(alt) = break_alt { out.push(Ingredient::BreakAlt(Box::new(alt.clone()))); }
+        }
+        E::StaticBorrow { break_alt, .. } | E::MutableBorrow { break_alt, .. } => {
+            if let Some(alt) = break_alt { out.push(Ingredient::BreakAlt(Box::new(alt.clone()))); }
+        }
         E::TemporaryDrop { literal, .. } => flag("literal", *literal),
         _ => {}
     }
@@ -256,14 +300,15 @@ pub fn ingredients_of(event: &ExternalEvent) -> Vec<Ingredient> {
         }
         E::Move { carried_with, loop_head, via_try, .. } => {
             value("carried_with", carried_with.as_ref().map(|(a, b)| format!("{a}:{b}")));
-            value("loop_head", (*loop_head != LoopHead::No).then(|| format!("{loop_head:?}")));
-            value("via_try", via_try.as_ref().map(|t| format!("{t:?}")));
+            if *loop_head != LoopHead::No { out.push(Ingredient::LoopHead(loop_head.clone())); }
+            if let Some(t) = via_try { out.push(Ingredient::ViaTry(*t)); }
         }
-        E::StaticBorrow { via, .. } | E::MutableBorrow { via, .. } =>
-            value("via", via.as_ref().map(|v| v.func.clone())),
+        E::StaticBorrow { via, .. } | E::MutableBorrow { via, .. } => {
+            if let Some(v) = via { out.push(Ingredient::Via(Box::new(v.clone()))); }
+        }
         E::PassByStaticReference { implicit, deep, .. } | E::PassByMutableReference { implicit, deep, .. } => {
-            value("implicit", (*implicit != ImplicitRef::No).then(|| format!("{implicit:?}")));
-            value("deep", deep.as_ref().map(|d| format!("{d:?}")));
+            if *implicit != ImplicitRef::No { out.push(Ingredient::Implicit(implicit.clone())); }
+            if let Some(d) = deep { out.push(Ingredient::Deep(Box::new(d.clone()))); }
         }
         E::TemporaryDrop { ty, when, .. } => {
             value("ty", ty.clone());
@@ -277,6 +322,7 @@ pub fn ingredients_of(event: &ExternalEvent) -> Vec<Ingredient> {
     {
         let text = format!("{event:?}");
         out.push(Ingredient::Note(text.split_once(" {").map_or(text.as_str(), |(name, _)| name).to_string()));
+        out.push(Ingredient::NoteEvent(Box::new(event.clone())));
     }
     let callee = match event {
         E::Copy { to, .. } | E::Move { to, .. } | E::PassByStaticReference { to, .. }

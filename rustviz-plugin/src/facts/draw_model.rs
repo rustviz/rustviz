@@ -1082,12 +1082,29 @@ pub(crate) struct ModelBoundary {
     pub structure: &'static str,
 }
 
+/// Where a model observation's full `StateTable` cell lives (an observed
+/// `SegmentPoint`, or a branch's `Join` snapshot).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CellRef {
+    Point(SegmentPoint),
+    Join(rustc_hir::HirId),
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct PlaceModel {
     pub name: String,
     /// The MIR local the place is (its root, for a field column), when the
     /// place is one binding's: same-name bindings are different places.
     pub local: Option<usize>,
+    /// The MIR locals represented by this place (used to query `StateTable`).
+    #[serde(skip)]
+    pub locals: BTreeSet<Local>,
+    /// Last observed `CellRef` per `(leg, row)` (the state after `row`).
+    #[serde(skip)]
+    pub cell_after: BTreeMap<(String, usize), CellRef>,
+    /// First observed input `SegmentPoint` per `(leg, row)` (the state before `row`).
+    #[serde(skip)]
+    pub cell_before: BTreeMap<(String, usize), SegmentPoint>,
     /// Per leg (`leg_label`), its intervals in leg order.
     pub legs: BTreeMap<String, Vec<Interval<Permission>>>,
     /// How many samples the selection rule put in each class.
@@ -2194,6 +2211,8 @@ impl BodyModel {
         let mut per_leg: BTreeMap<String, Vec<(usize, Option<Permission>)>> = BTreeMap::new();
         // Each point's MIR location (parallel to `per_leg`).
         let mut per_leg_at: BTreeMap<String, Vec<Option<rustc_middle::mir::Location>>> = BTreeMap::new();
+        let mut cell_after: BTreeMap<(String, usize), CellRef> = BTreeMap::new();
+        let mut cell_before: BTreeMap<(String, usize), SegmentPoint> = BTreeMap::new();
         let mut boundary_legs: Vec<Vec<rustc_hir::HirId>> = Vec::new();
         // Rows where a leg takes a joined state (a join, a loop exit, a break
         // target, a resumed arm's exit): there the leg the branch left is live.
@@ -2334,9 +2353,18 @@ impl BodyModel {
                 for r in arrival.into_iter().flatten() {
                     points.push((r, before.clone()));
                     per_leg_at.entry(label.clone()).or_default().push(at_in);
+                    if input.is_some() {
+                        cell_after.entry((label.clone(), r)).or_insert(CellRef::Point(sample.input));
+                    }
                     carried.entry(label.clone()).or_default().push(Carried { row: r, from: from.unwrap_or(row), at: at_in.map(|l| format!("{l:?}")),
                         to: if first { "arm entry" } else { "effect" } });
                 }
+            }
+            if input.is_some() {
+                cell_before.entry((label.clone(), row)).or_insert(sample.input);
+            }
+            if output.is_some() {
+                cell_after.insert((label.clone(), row), CellRef::Point(sample.output));
             }
             per_leg.entry(label.clone()).or_default().push((row, after.clone()));
             per_leg_at.entry(label.clone()).or_default().push(point_locations(sample.output).first().copied());
@@ -2464,6 +2492,8 @@ impl BodyModel {
                     points.insert(at, (*row, exit_state));
                     locations.insert(at.min(locations.len()), point_locations(*point).first().copied());
                 }
+                cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
+                cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
                 boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
@@ -2487,6 +2517,8 @@ impl BodyModel {
                 (row, end) => row.or(end),
             };
             if let Some(join) = join_row.filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
+                let join_ref = table.row_plan_join(function, column, *branch).map(|_| CellRef::Join(*branch))
+                    .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)).map(|_| CellRef::Point(SegmentPoint::Before(at)))));
                 let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::of(cell.cell).permission())
                     .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)))
                         .map(|cell| Drawn::of(cell.cell).permission()))
@@ -2502,6 +2534,9 @@ impl BodyModel {
                         .unwrap_or(points.len());
                     points.insert(at, (join, joined.clone()));
                     locations.insert(at, join_at);
+                    if let Some(cref) = join_ref {
+                        cell_after.entry((parent.clone(), join)).or_insert(cref);
+                    }
                     join_marks.push((join, parent.clone()));
                 }
             }
@@ -2540,6 +2575,9 @@ impl BodyModel {
                 .or_else(|| merge_permissions(&incoming.iter()
                     .filter_map(|&p| table.row_plan_cell(function, column, p).map(|c| Drawn::of(c.cell).permission())).collect::<Vec<_>>()));
             if merged.is_none() { continue; }
+            if table.row_plan_cell(function, column, SegmentPoint::Before(*to)).is_some() {
+                cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(SegmentPoint::Before(*to)));
+            }
             loop_exits.push((leg_label(&leg), *row, merged, at));
         }
         for (parent, row, state, exit_at) in loop_exits {
@@ -2564,10 +2602,11 @@ impl BodyModel {
             let Some(label) = per_leg.iter().filter(|(_, p)| spans(p)).map(|(l, _)| l.clone())
                 .max_by_key(|l| if l.is_empty() { 0 } else { l.split('/').count() }) else { continue };
             let points = per_leg.get_mut(&label).expect("leg");
-            let locations = per_leg_at.entry(label).or_default();
+            let locations = per_leg_at.entry(label.clone()).or_default();
             let at = (0..points.len()).find(|&i| points[i].0 > row).unwrap_or(points.len());
             points.insert(at, (row, cell));
             locations.insert(at.min(locations.len()), point_locations(point).first().copied());
+            cell_after.entry((label, row)).or_insert(CellRef::Point(point));
         }
         if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) {
             for (label, points) in &per_leg {
@@ -2670,7 +2709,7 @@ impl BodyModel {
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried }
     }
 }
 
