@@ -107,6 +107,12 @@ pub(crate) fn inherited_end(effects: BTreeSet<EffectKind>, had_value: Option<boo
     effects.into_iter().filter(|k| *k != EffectKind::Drop || had_value != Some(false)).collect()
 }
 
+/// Whether a span comes from a macro's expansion (not a desugaring such as
+/// `for`, `?` or `.await`, whose branches are the code's own).
+pub(crate) fn is_macro_expansion(span: rustc_span::Span) -> bool {
+    matches!(span.ctxt().outer_expn_data().kind, rustc_span::hygiene::ExpnKind::Macro(..))
+}
+
 /// Whether a leg's path ends at `row`: no deeper leg (one through a further
 /// arm, such as a `?`'s continuing arm) goes on from it at or after `row`.
 pub(crate) fn path_ends<S>(per_leg: &BTreeMap<String, Vec<(usize, Option<S>)>>, label: &str, row: usize) -> bool {
@@ -1438,6 +1444,32 @@ impl BodyModel {
             }
             false
         };
+        // A branch a macro expands to (`assert_eq!`'s `match` and `if`) is
+        // no conditional in the code a student reads: its arms that go on
+        // are the leg it left going on, as a loop's are. (Its arms that
+        // leave, a `panic!`, stay legs of their own and end.)
+        // (An arm goes on when its path can still reach the function's
+        // `return`; a `panic!` arm's can't: it diverges.)
+        let reaches_return = |from: rustc_middle::mir::BasicBlock| {
+            let (mut seen, mut queue) = (BTreeSet::new(), vec![from]);
+            while let Some(b) = queue.pop() {
+                if body.basic_blocks[b].is_cleanup || !seen.insert(b) { continue; }
+                if matches!(body.basic_blocks[b].terminator().kind, TerminatorKind::Return) { return true; }
+                queue.extend(body.basic_blocks[b].terminator().successors());
+            }
+            false
+        };
+        let mut macro_arms: Vec<SourceArm> = Vec::new();
+        for sample in samples {
+            for arm in &sample.leg {
+                if continuations.contains(arm) || macro_arms.contains(arm) || !is_macro_expansion(tcx.hir_span(arm.branch)) { continue; }
+                macro_arms.push(*arm);
+                let block = samples.iter().filter(|s| s.leg.contains(arm))
+                    .find_map(|s| point_locations(s.output).last().map(|l| l.block));
+                if block.is_some_and(&reaches_return) { continuations.push(*arm); }
+            }
+        }
+        leaving_arms.retain(|arm| !continuations.contains(arm));
         let returning_arms: Vec<SourceArm> = leaving_arms.iter().copied().filter(|arm| samples.iter()
             .filter(|s| s.leg.contains(arm)).filter_map(|s| match s.output { SegmentPoint::Edge { to, .. } => Some(to.block), _ => None })
             .last().is_some_and(&leads_to_return)).collect();
