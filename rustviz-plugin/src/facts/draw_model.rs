@@ -370,6 +370,28 @@ pub(crate) struct ArrowRecord {
     pub edge: Option<String>,
     /// The callee, only when the location is a `Call` terminator.
     pub call: Option<String>,
+    /// D13: the desugared protocol this transfer belongs to, when the call is
+    /// one the student didn't write: "for-loop" (`IntoIterator::into_iter`,
+    /// `Iterator::next`), "closure-call" (`Fn*` dispatch), "try"
+    /// (`Try::branch`, `FromResidual::from_residual`). Its clause folds into
+    /// the loop head's, the written call's or the `?`'s mark.
+    pub protocol: Option<&'static str>,
+}
+
+/// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
+pub(crate) fn call_protocol<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Operand<'tcx>) -> Option<&'static str> {
+    use rustc_hir::LangItem;
+    let (def_id, _) = func.const_fn_def()?;
+    if tcx.is_lang_item(def_id, LangItem::IntoIterIntoIter) || tcx.is_lang_item(def_id, LangItem::IteratorNext) {
+        return Some("for-loop");
+    }
+    if tcx.is_lang_item(def_id, LangItem::TryTraitBranch) || tcx.is_lang_item(def_id, LangItem::TryTraitFromResidual)
+        || tcx.is_lang_item(def_id, LangItem::TryTraitFromOutput)
+    {
+        return Some("try");
+    }
+    let trait_id = tcx.trait_of_assoc(def_id)?;
+    [LangItem::Fn, LangItem::FnMut, LangItem::FnOnce].into_iter().any(|item| tcx.is_lang_item(trait_id, item)).then_some("closure-call")
 }
 
 /// The place a MIR location transfers, and how: an assignment's operand or
@@ -402,6 +424,39 @@ pub(crate) fn transfer_at<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Locati
         TerminatorKind::Call { args, .. } => args.iter().find_map(|a| operand(&a.node)),
         _ => None,
     }
+}
+
+/// The blocks that run at runtime: reachable from the start without
+/// borrowck's imaginary edges, taking only the matching target of a switch
+/// whose operand its block sets to a constant (`if true`), no cleanup.
+pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
+    use rustc_middle::mir::{Operand, START_BLOCK};
+    let constant_of = |data: &rustc_middle::mir::BasicBlockData<'tcx>, op: &Operand<'tcx>| -> Option<u128> {
+        let c = match op {
+            Operand::Constant(c) => c.clone(),
+            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => data.statements.iter().rev().find_map(|st| match &st.kind {
+                StatementKind::Assign(a) if a.0 == *p => match &a.1 { Rvalue::Use(Operand::Constant(c)) => Some(c.clone()), _ => None },
+                _ => None,
+            })?,
+            _ => return None,
+        };
+        c.const_.try_eval_bits(tcx, body.typing_env(tcx))
+    };
+    let (mut seen, mut queue) = (BTreeSet::new(), vec![START_BLOCK]);
+    while let Some(b) = queue.pop() {
+        let data = &body.basic_blocks[b];
+        if data.is_cleanup || !seen.insert(b) { continue; }
+        match &data.terminator().kind {
+            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => queue.push(*real_target),
+            TerminatorKind::SwitchInt { discr, targets } => match constant_of(data, discr) {
+                Some(value) => queue.push(targets.target_for_value(value)),
+                None => queue.extend(targets.all_targets().iter().copied()),
+            },
+            TerminatorKind::Unreachable => {}
+            other => queue.extend(other.successors()),
+        }
+    }
+    seen
 }
 
 /// A MIR place in source terms: `*b`, `pair.0`, `list[_]`, `(*v)[_]`.
@@ -534,10 +589,21 @@ pub(crate) fn borrowed_place<'tcx>(
 /// lender's own column, or `*r` for a reborrow through the reference `r`.
 pub(crate) fn release_lender<'tcx>(
     tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, loan: &LoanInfo,
+    released_at: rustc_middle::mir::Location,
 ) -> Option<Lender> {
     if loan.source == "caller" { return Some(Lender::Caller); }
     let local = loan.lender_local?;
     let borrowed = borrowed_place(tcx, body, bwf, loan);
+    // (arrj1) A loan of what a reference points to, released after that
+    // reference was given another one: the reference no longer names the
+    // borrowed data, so "the data behind r" would name the wrong thing.
+    // The release is stated without a lender.
+    let deref_at = borrowed.and_then(|p| p.projection.iter().position(|e| e == ProjectionElem::Deref));
+    if deref_at.is_some() {
+        let prefix_local = local;
+        let repointed = loan.issue.is_some_and(|issue| assigned_between(body, prefix_local, issue, released_at));
+        if repointed { return None; }
+    }
     if let Some(slot) = borrowed.map(|place| TransientPlace::new(tcx, place)) {
         let mut projected: Vec<(usize, Lender)> = facts.projected_columns.iter().filter(|((root, _), _)| *root == local)
             .flat_map(|((_, column), places)| places.iter().filter_map(|place| {
@@ -564,6 +630,45 @@ pub(crate) fn release_lender<'tcx>(
         if !place.projection.is_empty() { return None; }
     }
     Some(Lender::Column(name.clone()))
+}
+
+/// Whether `local` is assigned (as a whole) somewhere on a path from `from`
+/// to `to`.
+pub(crate) fn assigned_between(body: &Body<'_>, local: Local, from: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> bool {
+    let reaches = |a: rustc_middle::mir::Location, b: rustc_middle::mir::Location| {
+        if a.block == b.block && a.statement_index <= b.statement_index { return true; }
+        let (mut seen, mut queue) = (BTreeSet::new(), body.basic_blocks[a.block].terminator().successors().collect::<Vec<_>>());
+        while let Some(x) = queue.pop() {
+            if x == b.block { return true; }
+            if body.basic_blocks[x].is_cleanup || !seen.insert(x) { continue; }
+            queue.extend(body.basic_blocks[x].terminator().successors());
+        }
+        false
+    };
+    // (A new reference derived from the old one, `r = &mut *r` or
+    // `r = r`, points to the same data: no repoint.)
+    let derived = |rvalue: &Rvalue<'_>| {
+        let from_local = |op: &rustc_middle::mir::Operand<'_>| match op {
+            rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p) => Some(p.local),
+            _ => None,
+        };
+        let refers = |l: Local| l == local || body.basic_blocks.iter().flat_map(|d| d.statements.iter()).any(|st| matches!(&st.kind,
+            StatementKind::Assign(a) if a.0.local == l && a.0.projection.is_empty() && match &a.1 {
+                Rvalue::Ref(_, _, p) => p.local == local,
+                Rvalue::Use(op) => from_local(op) == Some(local),
+                _ => false,
+            }));
+        match rvalue {
+            Rvalue::Ref(_, _, p) => p.local == local,
+            Rvalue::Use(op) => from_local(op).is_some_and(refers),
+            _ => false,
+        }
+    };
+    body.basic_blocks.iter_enumerated().any(|(block, data)| data.statements.iter().enumerate().any(|(i, st)| {
+        let at = rustc_middle::mir::Location { block, statement_index: i };
+        matches!(&st.kind, StatementKind::Assign(a) if a.0.local == local && a.0.projection.is_empty() && !derived(&a.1))
+            && at != from && reaches(from, at) && reaches(at, to)
+    }))
 }
 
 /// Why a changed sample counts as a fact effect on a place it isn't
@@ -1215,6 +1320,9 @@ impl BodyModel {
             .filter(|edge| edge.runs).filter_map(move |edge| Some((SourceArm { branch, index: edge.arm? }, edge.state.clone())))).collect();
         // Field ends inherited from their struct's drop or storage end.
         let mut inherited_ends: BTreeSet<(usize, String)> = BTreeSet::new();
+        // Field columns given a value by their parent's new whole value, at
+        // that sample (the model's state there is "own").
+        let mut reinit_fields: BTreeSet<(usize, String)> = BTreeSet::new();
         // Effects with no sample of their own, at a row: a shared cleanup's
         // inputs (`LegMap::cleanup`, an early exit's drops and storage ends),
         // a parameter's value on entry, and every place still held at a
@@ -1229,6 +1337,10 @@ impl BodyModel {
         let mut coverage = Coverage::default();
         let mut arrows = Vec::new();
         let mut arrow_records: Vec<ArrowRecord> = Vec::new();
+        // Blocks that run (arrj1's checked-only transfers): from the start,
+        // without borrowck's imaginary edges (`FalseEdge`, `FalseUnwind`),
+        // a switch on a constant only to its taken target, no cleanup.
+        let runs = running_blocks(tcx, body);
         let body_name = tcx.def_path_str(function.body);
         let callee_at = |at: rustc_middle::mir::Location| -> Option<String> {
             let data = body.basic_blocks.get(at.block)?;
@@ -1252,7 +1364,7 @@ impl BodyModel {
                 arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")), place_label: moved.map(|(p, _)| place_label(tcx, body, facts, p)),
                 projected: moved.is_some_and(|(p, _)| !p.projection.is_empty()),
-                transfer: kind, edge, call: at.and_then(&callee_at),
+                transfer: kind, edge, call: at.and_then(&callee_at), protocol: None,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -1348,9 +1460,22 @@ impl BodyModel {
                 // (only where the field still holds a value: the selection
                 // rule needs a change or a value).
                 let field_ends: Vec<(String, EffectKind)> = match (&ev.fact, &path_column) {
-                    // (Inheriting a whole move onto the fields was tried: the
-                    // table's field cells don't take a reassigned parent's new
-                    // value, so the fields showed moved after `p.f = …`.)
+                    // (A whole move moves its fields with it: `r` returned
+                    // takes `r.0` and `r.1` along.)
+                    (Fact::Move { path, .. }, Some(parent)) if path.trim_start_matches('*') == parent => {
+                        let prefix = format!("{parent}.");
+                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
+                            .map(|c| (c.name.clone(), EffectKind::Move)).collect()
+                    }
+                    // (A new whole value gives its fields new values: the
+                    // table's field cells don't take it, `p.taken = Guard(…)`
+                    // leaves `p.taken.0` moved there; `reinit_fields` sets
+                    // them.)
+                    (Fact::Init { path, .. }, Some(parent)) if path.trim_start_matches('*') == parent => {
+                        let prefix = format!("{parent}.");
+                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
+                            .map(|c| (c.name.clone(), EffectKind::Init)).collect()
+                    }
                     (Fact::Drop { .. }, Some(parent)) => {
                         let prefix = format!("{parent}.");
                         facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
@@ -1366,6 +1491,7 @@ impl BodyModel {
                     for (field, end) in &field_ends {
                         by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
                         inherited_ends.insert((index, field.clone()));
+                        if *end == EffectKind::Init { reinit_fields.insert((index, field.clone())); }
                     }
                 }
                 let row = samples[found[0]].row;
@@ -1378,8 +1504,8 @@ impl BodyModel {
                         })
                 };
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
-                    .and_then(|info| release_lender(tcx, body, bwf, facts, info));
-                if let Some(a) = arrow(&ev.fact, row, holder, lender) {
+                    .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
+                if let Some(a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     arrow_records.push(record(&a, Some(ev.occurrence.at), edge, None));
                     arrows.push(a);
@@ -1473,6 +1599,10 @@ impl BodyModel {
                 .unwrap_or_else(|| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
             let (hir, ancestors) = label_of(at);
             let to = format!("{callee}()");
+            // (A call that never runs, reached only through an imaginary
+            // edge, moves nothing at runtime: no arrows for it.)
+            let call_runs = runs.contains(&block);
+            let protocol = call_protocol(tcx, func);
             for arg in args.iter() {
                 let Some((name, how)) = operand_name(tcx, body, facts, &arg.node) else { continue };
                 let (arrow, kind) = match how {
@@ -1500,6 +1630,7 @@ impl BodyModel {
                 let mut rec = record(&arrow, defining.or(Some(at)), edge, None);
                 rec.at = Some(format!("{at:?}"));
                 rec.call = Some(callee.clone());
+                rec.protocol = protocol;
                 if defining.is_none() {
                     if let Some(p) = passed {
                         rec.place = Some(format!("{p:?}"));
@@ -1507,15 +1638,19 @@ impl BodyModel {
                         rec.projected = !p.projection.is_empty();
                     }
                 }
-                arrow_records.push(rec);
-                arrows.push(arrow);
+                if call_runs {
+                    arrow_records.push(rec);
+                    arrows.push(arrow);
+                }
                 push_effect(&mut effects, ModelEffect { place: name, kind, row, hir: hir.clone(), ancestors: ancestors.clone() });
             }
             // The value the call returns goes to the variable it is stored
             // in, or to the caller (`Move from String::from to s`).
             let dest = if destination.local == rustc_middle::mir::RETURN_PLACE { Some("the caller".to_owned()) }
                 else if destination.projection.is_empty() { facts.bindings.locals.get(&destination.local).cloned() } else { None };
-            if let Some(dest) = dest {
+            // D13: a `()` result carries nothing: no result arrow.
+            let unit_result = destination.ty(body, tcx).ty.is_unit();
+            if let Some(dest) = dest.filter(|_| !unit_result) {
                 let result = Arrow::Move { from: callee.clone(), to: dest.clone(), row };
                 let mut rec = record(&result, None, match &data.terminator().kind {
                     TerminatorKind::Call { target: Some(t), .. } => Some(format!("{at:?} -> {:?}", t.start_location())),
@@ -1523,10 +1658,13 @@ impl BodyModel {
                 }, Some(if destination.local == rustc_middle::mir::RETURN_PLACE { "return" } else { "move" }));
                 rec.at = Some(format!("{at:?}"));
                 rec.call = Some(callee.clone());
+                rec.protocol = protocol;
                 rec.place = Some(format!("{destination:?}"));
                 rec.place_label = Some(place_label(tcx, body, facts, *destination));
-                arrow_records.push(rec);
-                arrows.push(result);
+                if call_runs {
+                    arrow_records.push(rec);
+                    arrows.push(result);
+                }
                 push_effect(&mut effects, ModelEffect { place: dest, kind: "Init", row, hir: hir.clone(), ancestors: ancestors.clone() });
             }
             // The call's own endpoint: the function the value comes from or goes to.
@@ -1930,7 +2068,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &reinit_fields);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -1939,7 +2077,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &reinit_fields);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -1950,7 +2088,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &reinit_fields);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1965,6 +2103,24 @@ impl BodyModel {
         }
         arrows.sort();
         arrows.dedup();
+        // (arrj1) One release per holder, lender and row: two loans ending
+        // together on one holder (a struct built from two borrowed
+        // arguments, its unread sibling field's loan attributed to the
+        // displayed field) are one release on the drawing, not two.
+        let mut seen_releases: BTreeSet<(Option<String>, Option<Lender>, usize)> = BTreeSet::new();
+        let mut kept_loans: BTreeSet<(usize, usize)> = BTreeSet::new();
+        arrows.retain(|a| match a {
+            Arrow::Release { holder: Some(h), lender, loan, row } => {
+                let keep = seen_releases.insert((Some(h.clone()), lender.clone(), *row));
+                if keep { kept_loans.insert((*loan, *row)); }
+                keep
+            }
+            _ => true,
+        });
+        arrow_records.retain(|r| match &r.arrow {
+            Arrow::Release { holder: Some(_), loan, row, .. } => kept_loans.contains(&(*loan, *row)),
+            _ => true,
+        });
         // (The records name the arrows as drawn: the same holder rule.)
         for rec in &mut arrow_records {
             if let Arrow::Release { holder, row, .. } = &mut rec.arrow {
@@ -2028,6 +2184,7 @@ impl BodyModel {
         dead_points: &[(usize, SegmentPoint)], exit_storage_ends: &[(SourceArm, Vec<Local>)],
         exit_paths: &BTreeMap<usize, SourceArm>, inherited_ends: &BTreeSet<(usize, String)>,
         join_edges: &[(SourceArm, BTreeMap<String, &'static str>)], arm_ends: &[(SourceArm, usize)],
+        reinit_fields: &BTreeSet<(usize, String)>,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
         let mut selections: BTreeMap<Selection, usize> = BTreeMap::new();
@@ -2041,6 +2198,7 @@ impl BodyModel {
         // Rows where a leg takes a joined state (a join, a loop exit, a break
         // target, a resumed arm's exit): there the leg the branch left is live.
         let mut join_marks: Vec<(usize, String)> = Vec::new();
+        let mut reinit_legs: BTreeSet<String> = BTreeSet::new();
         let mut carried: BTreeMap<String, Vec<Carried>> = BTreeMap::new();
         // Loop exits: (leg the loop leaves, row, state, location).
         let mut loop_exits: Vec<(String, usize, Option<Permission>, Option<rustc_middle::mir::Location>)> = Vec::new();
@@ -2121,7 +2279,17 @@ impl BodyModel {
             let output = table.row_plan_cell(function, column, sample.output);
             let label = leg_label(&sample_leg);
             let (drawn_in, drawn_out) = (input.map(|i| Drawn::of(i.cell)), output.map(|o| Drawn::of(o.cell)));
-            let (before, after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
+            let (before, mut after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
+            // (Until something acts on the field again: the table's later
+            // cells keep the stale state too.)
+            let acts_here = by_sample.get(&index).into_iter().flatten().any(|(place, kind, _)| place == name && *kind != EffectKind::Init);
+            if acts_here || after.as_ref().is_some_and(Permission::has_value) { reinit_legs.remove(&label); }
+            let was_active = reinit_legs.contains(&label);
+            if reinit_fields.contains(&(index, name.to_owned())) { reinit_legs.insert(label.clone()); }
+            let stale = |state: &mut Permission| if matches!(state.init, "moved" | "maybe" | "partly") { state.init = "own"; state.partial = false; };
+            let mut before = before;
+            if was_active { if let Some(b) = before.as_mut() { stale(b); } }
+            if reinit_legs.contains(&label) { if let Some(a) = after.as_mut() { stale(a); } }
             // (Dropping parent-leg samples inside a branch's MIR region was
             // tried: more false strokes, see the report.)
             let _ = (regions, dominates);
@@ -2274,9 +2442,23 @@ impl BodyModel {
                 // reaches its exit on an earlier row than the leg's last.)
                 let points = per_leg.entry(leg_label(&leg)).or_default();
                 let at = points.iter().position(|(r, _)| r > row).unwrap_or(points.len());
-                points.insert(at, (*row, Some(Drawn::of(cell.cell).permission())));
+                let exit_state = Some(Drawn::of(cell.cell).permission());
+                // (The neighbour rule at the exit: the line arrives on the
+                // exit row in the state it last had, then ends there; an
+                // unused reference parameter's line reaches its scope end.)
+                let arrival = at.checked_sub(1).and_then(|i| points.get(i)).filter(|(r, st)| *r < *row && st.is_some() && *st != exit_state)
+                    .map(|(_, st)| st.clone());
                 let locations = per_leg_at.entry(leg_label(&leg)).or_default();
-                locations.insert(at.min(locations.len()), point_locations(*point).first().copied());
+                if let Some(state) = arrival {
+                    points.insert(at, (*row, state));
+                    locations.insert(at.min(locations.len()), point_locations(*point).first().copied());
+                    carried.entry(leg_label(&leg)).or_default().push(Carried { row: *row, from: points[at.saturating_sub(1)].0, at: None, to: "exit" });
+                    points.insert(at + 1, (*row, exit_state));
+                    locations.insert((at + 1).min(locations.len()), point_locations(*point).first().copied());
+                } else {
+                    points.insert(at, (*row, exit_state));
+                    locations.insert(at.min(locations.len()), point_locations(*point).first().copied());
+                }
                 boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
@@ -2459,6 +2641,19 @@ impl BodyModel {
             per_leg.get_mut(&label).expect("leg").push((join, Some(state)));
             per_leg_at.entry(label.clone()).or_default().push(at);
             carried.entry(label.clone()).or_default().push(Carried { row: join, from: last_row, at: at.map(|l| format!("{l:?}")), to: "join" });
+        }
+        // D9 between samples: a reference whose liveness ends with no sample
+        // of its own (no use after its last row, `&mut self` never used)
+        // ends its line on its last live row, with that end as a dot.
+        for (label, points) in &per_leg {
+            for pair in points.windows(2) {
+                let ((r1, Some(a)), (r2, Some(b))) = (&pair[0], &pair[1]) else { continue };
+                if r1 >= r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
+                if Permission { reference_live: None, ..a.clone() } != Permission { reference_live: None, ..b.clone() } { continue; }
+                if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
+                boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
+                    attachment: Some(Attachment::LivenessEnd), at: None, effects: BTreeSet::new(), structure: "row" });
+            }
         }
         let live = live_rows(&per_leg, &join_marks);
         let mut unobserved_rows = BTreeMap::new();
