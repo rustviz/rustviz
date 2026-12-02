@@ -485,7 +485,8 @@ fn model_arrow_events(
             let copy_type = |ty: &ResourceTy| ty.extract_rap().is_some_and(|rap| !rap.is_fn()
                 && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
-                && (rec.is_some_and(|r| r.transfer == "copy") || copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
+                && (rec.is_some_and(|r| r.transfer == "copy") || copy_type(&from)
+                    || matches!(to, ResourceTy::Caller) && returns_copy(&vd.source_lines, body.fn_line) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
             let ev = match arrow {
                 Arrow::Move { .. } | Arrow::Return { .. } if copied => ExternalEvent::Copy {
                     from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, pointee: None,
@@ -566,6 +567,20 @@ fn returns_unit(source: &[String], fn_line: usize) -> bool {
         if text.contains('{') { break; }
     }
     !header.is_empty() && !header.split('{').next().unwrap_or("").contains("->")
+}
+
+/// A function whose signature returns a `Copy` type the source names
+/// outright (a primitive scalar or a shared reference): a call's result it
+/// hands back is copied to the caller, as the default words it.
+fn returns_copy(source: &[String], fn_line: usize) -> bool {
+    let mut header = String::new();
+    for text in source.iter().skip(fn_line.saturating_sub(1)).take(12) {
+        header.push_str(text);
+        if text.contains('{') { break; }
+    }
+    let Some(ret) = header.split('{').next().and_then(|h| h.rsplit_once("->")).map(|(_, r)| r.split(" where").next().unwrap_or("").trim().to_owned()) else { return false };
+    const SCALARS: [&str; 17] = ["usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "f32", "f64", "bool", "char", "()"];
+    SCALARS.contains(&ret.as_str()) || ret.starts_with('&') && !ret.starts_with("&mut")
 }
 
 /// A holder is live at `row` while its place has a value on some leg
@@ -891,7 +906,10 @@ impl Ctx<'_> {
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
                         // D13: a loan to a desugared call is stated as the
                         // written construct's (the call's own wording isn't).
-                        if let Some(p) = protocol(self.source, b.row, &holder) {
+                        // (A loan a macro takes, `println!` reading `s.v[0]`,
+                        // stays the macro's: that's what was written.)
+                        let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
+                        if let Some(p) = protocol(self.source, b.row, &holder).filter(|_| macro_by.is_none()) {
                             let how = if mutable { "mutably" } else { "immutably" };
                             let via = format!(" ({})", styled_name_html(holder.trim_end_matches("()")));
                             let what = match p {

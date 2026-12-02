@@ -6068,6 +6068,16 @@ fn diamond_arm_outer_left(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeM
     }
 }
 
+/// A given arrow's logo moved out past the column's other lanes within its
+/// reach on that side (a head or logo beside a sibling arm's lane lies
+/// along it): how many px further out (0 for the default's arrows).
+fn given_lane_extension(hash: &u64, id: usize, x: i64, right: bool, reach: i64) -> i64 {
+    if !given_arrow(id) { return 0; }
+    ARROW_LANES.with(|l| l.borrow().get(hash).and_then(|lanes| lanes.iter()
+        .filter(|&&lx| if right { lx > x && lx - x <= reach } else { lx < x && x - lx <= reach })
+        .map(|&lx| (lx - x).abs()).max()).map_or(0, |far| (far + 12 - reach).max(0)))
+}
+
 thread_local! {
     /// The arrows the arrow pass draws instead of the walk's
     /// `external_events`: the single-source renderer's model arrows
@@ -8168,10 +8178,11 @@ fn render_generic_arrow(
                 dots.lanes.logo_rows.insert(key, y1);
             }
             let flip = dots.lanes.flipped.contains(&key) != prefer_left;
+            let ext = given_lane_extension(to_variable.hash(), external_event.get_id(), x1, !flip, arrow_length + clearance);
             let (x2, logo_x) = if flip {
-                (x1 - arrow_length, x1 - arrow_length - 12)
+                (x1 - arrow_length - ext, x1 - arrow_length - 12 - ext)
             } else {
-                (x1 + arrow_length + clearance, x1 + arrow_length + clearance + 3)
+                (x1 + arrow_length + clearance + ext, x1 + arrow_length + clearance + 3 + ext)
             };
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
@@ -8292,10 +8303,11 @@ fn render_generic_arrow(
                 dots.lanes.logo_rows.insert(key, y1);
             }
             let flip = dots.lanes.flipped.contains(&key) != prefer_right;
+            let ext = given_lane_extension(from_variable.hash(), external_event.get_id(), cx, flip, 5 + arrow_length);
             let (x1, x2, logo_x) = if flip {
-                (cx + 5 + arrow_length, cx + 5, cx + 5 + arrow_length + 5)
+                (cx + 5 + arrow_length + ext, cx + 5, cx + 5 + arrow_length + 5 + ext)
             } else {
-                (cx - 5 - arrow_length, cx - 5, cx - 5 - arrow_length - 10)
+                (cx - 5 - arrow_length - ext, cx - 5, cx - 5 - arrow_length - 10 - ext)
             };
             // (Or half a row off its dot, the arrow to it slanting:
             // `untangle`.)
