@@ -113,6 +113,33 @@ pub(crate) fn is_macro_expansion(span: rustc_span::Span) -> bool {
     matches!(span.ctxt().outer_expn_data().kind, rustc_span::hygiene::ExpnKind::Macro(..))
 }
 
+/// A leg's points without the states that hold only between two points of
+/// the same row (a two-phase borrow's reservation before its activation,
+/// `drained.drain(..)`): the line after the row shows the state the row
+/// leaves, and the row's first state is where the line arrives.
+/// (A state between two equal ones stays: `s = …` drops the old value and
+/// takes the new one on one row, and the drop is the row's own event.)
+pub(crate) fn without_row_transients<S: Clone + PartialEq>(points: &[(usize, Option<S>)]) -> Vec<(usize, Option<S>)> {
+    // Runs of equal states within one row; an interior run whose
+    // neighbours differ is dropped.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for i in 0..points.len() {
+        match runs.last_mut() {
+            Some((_, end)) if points[*end].0 == points[i].0 && points[*end].1 == points[i].1 => *end = i,
+            _ => runs.push((i, i)),
+        }
+    }
+    let mut keep = vec![true; points.len()];
+    for k in 1..runs.len().saturating_sub(1) {
+        let (prev, run, next) = (runs[k - 1], runs[k], runs[k + 1]);
+        let row = points[run.0].0;
+        if points[prev.1].0 == row && points[next.0].0 == row && points[prev.1].1 != points[next.0].1 {
+            for flag in &mut keep[run.0..=run.1] { *flag = false; }
+        }
+    }
+    points.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p.clone()).collect()
+}
+
 /// Whether a leg's path ends at `row`: no deeper leg (one through a further
 /// arm, such as a `?`'s continuing arm) goes on from it at or after `row`.
 pub(crate) fn path_ends<S>(per_leg: &BTreeMap<String, Vec<(usize, Option<S>)>>, label: &str, row: usize) -> bool {
@@ -883,6 +910,20 @@ pub(crate) struct PlaceModel {
     /// table has none (loops, branches whose other arms leave), for a
     /// renderer that takes its branch rows from the model.
     pub arm_forks: Vec<Option<usize>>,
+    /// Display rows carried along a leg with no MIR cell of their own (the
+    /// same-leg propagation rule): per leg, each carried row and the row of
+    /// the MIR cell (on that leg) whose state it carries.
+    pub carried: BTreeMap<String, Vec<Carried>>,
+}
+
+/// A row a leg's state is carried to: from the MIR cell at `from` on the
+/// same leg (`at`, its location), to the next effect, join or fork row.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Carried {
+    pub row: usize,
+    pub from: usize,
+    pub at: Option<String>,
+    pub to: &'static str,
 }
 
 /// A fact effect the model does not place, and why.
@@ -1776,6 +1817,7 @@ impl BodyModel {
         // Rows where a leg takes a joined state (a join, a loop exit, a break
         // target, a resumed arm's exit): there the leg the branch left is live.
         let mut join_marks: Vec<(usize, String)> = Vec::new();
+        let mut carried: BTreeMap<String, Vec<Carried>> = BTreeMap::new();
         // Loop exits: (leg the loop leaves, row, state, location).
         let mut loop_exits: Vec<(String, usize, Option<Permission>, Option<rustc_middle::mir::Location>)> = Vec::new();
         // The legs each branch leaves (a nested branch leaves its arm).
@@ -1859,6 +1901,39 @@ impl BodyModel {
             // (Dropping parent-leg samples inside a branch's MIR region was
             // tried: more false strokes, see the report.)
             let _ = (regions, dominates);
+            // No-MIR rows (the neighbour rule): nothing runs on this leg
+            // between its previous point and this row, so the line arrives
+            // here in the state it had (the sample's input). An arm's first
+            // point arrives from its fork row in the state it entered with.
+            // (Only where no deeper leg runs in between: rows a nested
+            // branch's arms run aren't this leg's to carry.)
+            let deeper = format!("{label}/");
+            let nested_between = |from: usize, to: usize| per_leg.iter()
+                .any(|(l, ps)| (label.is_empty() && !l.is_empty() || l.starts_with(&deeper)) && ps.iter().any(|(r, _)| *r > from && *r < to));
+            let nested_fork = |from: usize| nested_between(from, row);
+            let nested_effect = per_leg.get(&label).and_then(|ps| ps.last()).is_some_and(|(r, _)| nested_between(*r, row));
+            {
+                let at_in = point_locations(sample.input).first().copied();
+                let fork_ok = sample_leg.last().and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
+                    .filter(|fork| !nested_fork(*fork));
+                let points = per_leg.entry(label.clone()).or_default();
+                let arrival = match points.last() {
+                    Some((r, state)) if *r < row && state.is_some() && *state == before && before != after && !nested_effect => Some(vec![row]),
+                    // (An arm's first point arriving from its fork row was
+                    // tried: B's renderer then draws the leg the branch left
+                    // over the arms' rows, +3 false claims.)
+                    None => None.filter(|_: &Vec<usize>| fork_ok.is_some()),
+                    _ => None,
+                };
+                let from = points.last().map(|(r, _)| *r);
+                let first = points.is_empty();
+                for r in arrival.into_iter().flatten() {
+                    points.push((r, before.clone()));
+                    per_leg_at.entry(label.clone()).or_default().push(at_in);
+                    carried.entry(label.clone()).or_default().push(Carried { row: r, from: from.unwrap_or(row), at: at_in.map(|l| format!("{l:?}")),
+                        to: if first { "arm entry" } else { "effect" } });
+                }
+            }
             per_leg.entry(label.clone()).or_default().push((row, after.clone()));
             per_leg_at.entry(label.clone()).or_default().push(point_locations(sample.output).first().copied());
             // A branch whose other arms leave: the arm that goes on hands its
@@ -1959,8 +2034,13 @@ impl BodyModel {
                     leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
                         arm.branch.local_id.as_usize(), arm.index));
                 }
-                per_leg.entry(leg_label(&leg)).or_default().push((*row, Some(Drawn::of(cell.cell).permission())));
-                per_leg_at.entry(leg_label(&leg)).or_default().push(point_locations(*point).first().copied());
+                // (In row order: a path that leaves early, a `break 'outer`,
+                // reaches its exit on an earlier row than the leg's last.)
+                let points = per_leg.entry(leg_label(&leg)).or_default();
+                let at = points.iter().position(|(r, _)| r > row).unwrap_or(points.len());
+                points.insert(at, (*row, Some(Drawn::of(cell.cell).permission())));
+                let locations = per_leg_at.entry(leg_label(&leg)).or_default();
+                locations.insert(at.min(locations.len()), point_locations(*point).first().copied());
                 boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
@@ -2110,11 +2190,11 @@ impl BodyModel {
             let gaps = unobserved(&points, Permission::has_value);
             if !gaps.is_empty() { unobserved_rows.insert(label.clone(), gaps); }
             holes.extend(self::holes(&points, Permission::has_value));
-            legs.insert(label, intervals(&points));
+            legs.insert(label, intervals(&without_row_transients(&points)));
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried }
     }
 }
 
@@ -2413,6 +2493,16 @@ mod tests {
         // Partly moved on one path: the whole can't be used after the join.
         assert_eq!(merge_permissions(&[own.clone(), perm("partly", false, None)]).map(|p| p.init), Some("partly"));
         assert_eq!(merge_permissions(&[]), None);
+    }
+
+    #[test]
+    fn a_rows_transient_states_are_no_interval() {
+        // A two-phase borrow: reserved (shared) then activated (mutable) on L18.
+        let points = vec![(17, Some("own")), (18, Some("own")), (18, Some("shared")), (18, Some("mut")), (20, Some("mut"))];
+        assert_eq!(without_row_transients(&points), vec![(17, Some("own")), (18, Some("own")), (18, Some("mut")), (20, Some("mut"))]);
+        // A drop and a new value on one row: the drop stays.
+        let points = vec![(36, Some("own")), (37, Some("own")), (37, Some("moved")), (37, Some("moved")), (37, Some("own")), (37, Some("own"))];
+        assert_eq!(without_row_transients(&points), points);
     }
 
     #[test]
