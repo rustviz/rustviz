@@ -2395,7 +2395,12 @@ impl BodyModel {
             // A storage end of an empty slot is no effect a student sees
             // (EmptyStorage); any other fact is.
             let effects = if inherited_ends.contains(&(index, name.to_owned())) {
-                inherited_end(effects, before.as_ref().map(Permission::has_value))
+                // (A move inherited from the parent only on a field the
+                // drawing shows, one with a dot of its own: otherwise its
+                // column has no line for the move to end.)
+                let shown = boundaries.iter().any(|b: &ModelBoundary| b.selection.is_dot() && !b.effects.is_empty());
+                inherited_end(effects, before.as_ref().map(Permission::has_value)).into_iter()
+                    .filter(|k| *k != EffectKind::Move || shown).collect()
             } else { effects };
             let holds_value = before.as_ref().is_some_and(Permission::has_value) || after.as_ref().is_some_and(Permission::has_value);
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
@@ -2649,7 +2654,7 @@ impl BodyModel {
             for pair in points.windows(2) {
                 let ((r1, Some(a)), (r2, Some(b))) = (&pair[0], &pair[1]) else { continue };
                 if r1 >= r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
-                if Permission { reference_live: None, ..a.clone() } != Permission { reference_live: None, ..b.clone() } { continue; }
+                if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
                 boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
                     attachment: Some(Attachment::LivenessEnd), at: None, effects: BTreeSet::new(), structure: "row" });
