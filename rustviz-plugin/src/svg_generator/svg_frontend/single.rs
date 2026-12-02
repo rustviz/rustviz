@@ -988,7 +988,9 @@ fn render_with(
                 let Some((_, Some(join))) = body.branches.get(&branch).copied() else { continue };
                 let Some(state) = body.join_states.get(&(rap.name().clone(), branch.clone())) else { continue };
                 let drawn = drawn_leg(leg);
-                let parent = drawn.split('/').filter(|c| !c.starts_with(&format!("{branch}."))).collect::<Vec<_>>().join("/");
+                // (The leg the branch leaves: the arms before its own, not
+                // the arms nested in it, such as a `?` inside an `if` arm.)
+                let parent = drawn.split('/').take_while(|c| !c.starts_with(&format!("{branch}."))).collect::<Vec<_>>().join("/");
                 let target = by_leg.entry(parent).or_default();
                 if !target.iter().any(|iv| iv.from == join) {
                     target.push(Interval { from: join, to: join, state: state.clone() });
