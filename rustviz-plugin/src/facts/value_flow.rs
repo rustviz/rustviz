@@ -12,6 +12,7 @@ use rustc_middle::mir::{
 };
 use rustc_middle::ty::{Ty, TyCtxt, TypingEnv};
 use rustc_span::{sym, Span};
+use rustc_utils::BodyExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +173,11 @@ impl Operands {
 
 #[derive(Default)]
 pub(crate) struct ValueFlow {
+    /// Stores through references, identified by MIR occurrence and typed place.
+    pub reference_writes: Vec<ReferenceWrite>,
+    /// A whole destination supplied by one Copy operand (not an aggregate operand).
+    pub whole_copies: BTreeSet<(Location, Local, String)>,
+    pub aggregate_copies: BTreeSet<(Location, Local, String)>,
     operands: Operands,
     // Only argument drawing can use operands on borrowck-only paths.
     imaginary: Operands,
@@ -180,6 +186,21 @@ pub(crate) struct ValueFlow {
     results: BTreeMap<Location, BTreeSet<Destination>>,
     try_outputs: BTreeMap<Location, BTreeSet<Destination>>,
     try_returns: HashMap<Span, Vec<Option<Vec<ReturnPart>>>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ReferenceWrite {
+    pub site: Site,
+    /// Simple MIR staging reads that feed this store before a replacement drop.
+    pub inputs: BTreeSet<Location>,
+    pub local: Local,
+    pub column: String,
+    pub reference: String,
+    pub place: String,
+    pub referent: Option<String>,
+    pub whole_referent: bool,
+    pub update: bool,
+    pub drops_old: bool,
 }
 
 impl ValueFlow {
@@ -522,6 +543,48 @@ pub(super) fn collect<'tcx>(
     flow
 }
 
+/// Resolve a reference at this store, not from all assignments sharing a
+/// source name or lifetime. Every normal reaching definition must agree.
+/// Address-taken reference slots and cycles are deliberately inconclusive.
+fn write_referent<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, at: Location,
+    runs: &BTreeSet<BasicBlock>, budget: &mut usize,
+) -> Option<Place<'tcx>> {
+    if place.projection.first() != Some(&ProjectionElem::Deref) || !body.local_decls[place.local].ty.is_ref() {
+        return Some(place);
+    }
+    if *budget == 0 { return None; }
+    *budget -= 1;
+    if body.basic_blocks.iter().flat_map(|bb| &bb.statements).any(|st| matches!(&st.kind,
+        StatementKind::Assign(a) if matches!(a.1,
+            Rvalue::Ref(_, BorrowKind::Mut { .. }, p) | Rvalue::RawPtr(_, p)
+            if p.as_local() == Some(place.local)))) { return None; }
+    for (i, st) in body[at.block].statements[..at.statement_index].iter().enumerate().rev() {
+        let StatementKind::Assign(a) = &st.kind else { continue };
+        if a.0.local != place.local || a.0.is_indirect() { continue; }
+        if a.0.as_local().is_none() { return None; }
+        let source = match a.1 {
+            Rvalue::Ref(_, _, p) => p.project_deeper(&place.projection[1..], tcx),
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => p.project_deeper(place.projection.as_slice(), tcx),
+            _ => return None,
+        };
+        return write_referent(tcx, body, source, Location { block: at.block, statement_index: i }, runs, budget);
+    }
+    let mut predecessors = super::rows::real_predecessors(body, at.block).into_iter()
+        .filter(|bb| runs.contains(bb) && !body[*bb].is_cleanup);
+    let Some(first) = predecessors.next() else { return Some(place) };
+    let mut resolve = |block| {
+        if matches!(body[block].terminator().kind,
+            TerminatorKind::Call { destination, .. } if destination.local == place.local) { return None; }
+        write_referent(tcx, body, place, body.terminator_loc(block), runs, budget)
+    };
+    let source = resolve(first)?;
+    for block in predecessors {
+        if !super::places::same_place(source, resolve(block)?) { return None; }
+    }
+    Some(source)
+}
+
 fn collect_blocks<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
@@ -705,6 +768,52 @@ fn collect_blocks<'tcx>(
             downcast: projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))),
         })
     };
+    let reference_write = |destination: Place<'tcx>, at| {
+        let written = source(destination, at)?;
+        if written.raw_pointer { return None; }
+        let reference = written.through?;
+        let (normalized, indexed, _, _, _) = normalize(destination, at);
+        // IndexMut's result denotes one element; normalization names its
+        // receiver. Do not invent suffixes for more complex projections.
+        if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
+        let place = if indexed { format!("{reference}[_]") } else { written.label };
+        let resolved = write_referent(tcx, body, normalized, at, blocks, &mut 128).unwrap_or(normalized);
+        let referent = (resolved != normalized && names.through(tcx, body, resolved).is_none())
+            .then(|| names.name(tcx, body, resolved)).flatten()
+            .map(|name| if indexed { format!("{name}[_]") } else { name });
+        // Syntax supplies only assignment-vs-update wording. The written
+        // place, reference, row and old-value drop all come from MIR.
+        let id = body.location_to_hir_id(at);
+        let update = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
+            let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
+            match expr.kind {
+                rustc_hir::ExprKind::AssignOp(..) => Some(true),
+                rustc_hir::ExprKind::Assign(..) | rustc_hir::ExprKind::Closure(..) => Some(false),
+                _ => None,
+            }
+        }).unwrap_or(false);
+        let drops_old = written.needs_drop && body.basic_blocks.iter().any(|bb| {
+            !bb.is_cleanup && matches!(bb.terminator().kind,
+                TerminatorKind::Drop { place, target, .. }
+                if super::places::same_place(place, destination)
+                    && super::places::replacement_store(body, place, target) == Some(at))
+        });
+        let mut inputs = BTreeSet::from([at]);
+        let mut input_at = at;
+        while let Some(StatementKind::Assign(a)) = body[input_at.block].statements.get(input_at.statement_index).map(|st| &st.kind) {
+            let input = match &a.1 {
+                Rvalue::Use(op) => op.place(),
+                Rvalue::Ref(_, _, p) if p.is_indirect() => Some(*p),
+                _ => None,
+            };
+            let Some(local) = input.filter(|p| names.root(*p).is_none()).map(|p| p.local) else { break };
+            let Some([(defined, Rvalue::Use(_) | Rvalue::Ref(..))]) = definitions.get(&local).map(Vec::as_slice) else { break };
+            if !dominates(*defined, input_at) || !inputs.insert(*defined) { break; }
+            input_at = *defined;
+        }
+        Some(ReferenceWrite { site: site(at, 0), inputs, local: written.local, column: written.column,
+            reference, place, referent, whole_referent: normalized.projection.as_slice() == [ProjectionElem::Deref], update, drops_old })
+    };
     let continuation_bindings: BTreeSet<_> = definitions.iter().filter_map(|(&local, defs)| {
         let [(_, Rvalue::Use(op))] = defs.as_slice() else { return None };
         let from = op.place()?;
@@ -768,6 +877,17 @@ fn collect_blocks<'tcx>(
             };
             let at = Location { block: bb, statement_index };
             let span = span_at(at);
+            out.reference_writes.extend(reference_write(a.0, at));
+            if matches!(a.1, Rvalue::Use(Operand::Copy(_))) {
+                if let Some(name) = names.name(tcx, body, a.0) {
+                    out.whole_copies.insert((at, a.0.local, name));
+                }
+            }
+            if matches!(&a.1, Rvalue::Aggregate(_, operands) if operands.iter().any(|op| matches!(op, Operand::Copy(_)))) {
+                if let Some(name) = names.name(tcx, body, a.0) {
+                    out.aggregate_copies.insert((at, a.0.local, name));
+                }
+            }
             let target = Target::Store(a.0);
             match &a.1 {
                 Rvalue::Use(op) | Rvalue::Cast(_, op, _) => {
@@ -833,6 +953,7 @@ fn collect_blocks<'tcx>(
         let TerminatorKind::Call { func, args, destination, target, .. } = &term.kind else {
             continue;
         };
+        out.reference_writes.extend(reference_write(*destination, body.terminator_loc(bb)));
         let at = body.terminator_loc(bb);
         let ty = destination.ty(&body.local_decls, tcx).ty;
         let func = match *func.ty(&body.local_decls, tcx).kind() {
@@ -1039,6 +1160,16 @@ fn collect_blocks<'tcx>(
         found
     };
     for (span, mut read, targets) in staged {
+        if matches!(read.effect, OperandEffect::Copy(_)) {
+            for destination in trace(read.site.at, None, targets.clone(), false, true) {
+                if let Destination::Binding(local, parts, _) = destination {
+                    if let Some(name) = names.locals.get(&local) {
+                        let copies = if parts.is_empty() { &mut out.whole_copies } else { &mut out.aggregate_copies };
+                        copies.insert((read.site.at, local, name.clone()));
+                    }
+                }
+            }
+        }
         read.destinations = trace(read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), false);
         out.operands.reads.entry(span).or_default().push(read);
     }

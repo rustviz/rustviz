@@ -35012,7 +35012,7 @@ fn single_source_text_port_pins_1966() {
             &["slots[_]'s value is copied"],
             &["slots is assigned a new value"]),
         ("rv3_issues/1626_let_else_repoint_return", "r", Some(9),
-            &["the resource r points to is modified through *r"],
+            &["*r is assigned a new value through r, changing a", "old value is dropped and the new one stored there"],
             &["r acquires ownership"]),
     ];
     for &(fixture, var, line, must, must_not) in cases {
@@ -54223,8 +54223,8 @@ fn single_unassigned_self_reborrow_is_not_held_1966() {
 fn single_write_through_reference_is_stated_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, id, must_contain) in [
-        ("p4_indexed_review", "slot@L39:dot:acquire", "the value slot points to is modified through *slot"),
-        ("deref_assign_copy", "r@L6:dot:acquire", "the value r points to is modified through *r"),
+        ("p4_indexed_review", "slot@L39:dot:acquire+write_through_ref", "*slot is assigned a new value through slot"),
+        ("deref_assign_copy", "r@L6:dot:acquire+write_through_ref", "*r is assigned a new value through r, changing x"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let titles = single_mark_titles(&svg, "dot", id);
@@ -54254,4 +54254,70 @@ fn single_exit_path_drop_draws_its_triangle_1966() {
             assert_eq!(dot.attribute("data-rv-drop"), Some("true"), "{fixture} {id}: no drop triangle");
         }
     }
+}
+
+// Copy is a property of the MIR destination type, not of one operand of
+// an aggregate. The Packet/User witnesses fail require_copy::<T> with E0277.
+// Reference stores compile to (*r) = ...; String stores have a Drop before
+// that store, whereas integer assignments/updates have no destructor.
+#[test]
+fn single_copy_and_write_contract_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let cases: &[(&str, &str, usize, &[&str], &[&str])] = &[
+        ("book/c5_04_struct_update", "user2", 16,
+            &["A value is copied for a component of user2"], &["user2 is bound to a copyable value", "user2 is assigned a copy of user1"]),
+        ("copy_write_contract_1966", "new", 8,
+            &["A value is copied for a component of new"], &["new is bound to a copyable value", "new is assigned a copy of old"]),
+        ("deref_assign_copy", "r", 6,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy", "r mutably borrows"]),
+        ("deref_assign_copy", "r", 7,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy"]),
+        ("deref_assign_wording", "r", 15,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy"]),
+        ("deref_assign_wording", "r", 18,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy"]),
+        ("index_assign_through_ref", "xs", 8,
+            &["xs[_] is assigned a new value through xs"], &["xs is given a copy"]),
+        ("book/x08_mut_ref_deref_compound_main", "r", 4,
+            &["n is modified through r"], &["old value is dropped"]),
+        ("book/c8_05_vec_for_mut", "i", 4,
+            &["v[_] is modified through i"], &["old value is dropped"]),
+        ("p4_indexed_review", "alias", 48,
+            &["*alias is assigned a new value through alias, changing p"], &["alias is borrowed here"]),
+        ("dead_loan_write_796", "p", 56,
+            &["m is modified through p"], &["old value is dropped"]),
+        ("deref_assign_wording", "ra", 25,
+            &["*ra is assigned a new value through ra, changing a", "old value is dropped"], &["ra's mutable reference is moved"]),
+        ("copy_write_contract_1966", "slot", 15,
+            &["*slot is assigned a new value through slot, changing text", "old value is dropped and the new one stored there"], &["(moved from"]),
+        ("copy_write_contract_1966", "xs", 18,
+            &["xs[_] is assigned a new value through xs", "old value is dropped and the new one stored there"], &["(moved from"]),
+        ("copy_write_contract_1966", "item", 28,
+            &["The value at *item is modified through item"], &["values[_] is modified through item"]),
+        ("edition2024/closure_keeps_param_borrow_1419", "c", 27,
+            &["c is bound to a copyable value", "A value is copied for a component of c"], &[]),
+    ];
+    let mut failures = Vec::new();
+    for &(fixture, var, line, must_contain, must_not_contain) in cases {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let mut text = String::new();
+        for node in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) == Some(line)) {
+            if let Some(title) = node.attribute("data-tooltip-text") {
+                let mut tag = false;
+                for c in title.chars() {
+                    match c { '<' => tag = true, '>' => tag = false, _ if !tag => text.push(c), _ => {} }
+                }
+            }
+        }
+        for expected in must_contain {
+            if !text.contains(expected) { failures.push(format!("{fixture} {var}@{line}: missing {expected:?}: {text:?}")); }
+        }
+        for forbidden in must_not_contain {
+            if text.contains(forbidden) { failures.push(format!("{fixture} {var}@{line}: forbidden {forbidden:?}: {text:?}")); }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -2563,6 +2563,24 @@ pub fn event_dot_copyable_assign(my_name: &String) -> String {
     format!("{0} is assigned a new value", styled_name_html(my_name))
 }
 
+/// A MIR store through a reference changes the referent, not its holder.
+pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::ReferenceWrite, conditional: bool) -> String {
+    let place = styled_name_html(&write.place);
+    let reference = styled_name_html(&write.reference);
+    let target = write.referent.as_ref().map(|name| styled_name_html(name));
+    let mut text = if write.update {
+        format!("{} is modified through {reference} (at {place})",
+            target.unwrap_or_else(|| format!("The value at {place}")))
+    } else {
+        let target = target.map(|name| format!(", changing {name}")).unwrap_or_default();
+        format!("{place} is assigned a new value through {reference}{target}")
+    };
+    if write.drops_old {
+        text.push_str("; the old value is dropped and the new one stored there");
+    }
+    if conditional { format!("When this assignment runs, {text}") } else { text }
+}
+
 pub fn event_dot_copyable_assign_copy(my_name: &String, from_name: &String) -> String {
     format!(
         "{0} is assigned a copy of {1}",

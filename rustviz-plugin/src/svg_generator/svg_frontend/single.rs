@@ -62,37 +62,60 @@ pub(crate) struct SingleBody {
     /// Each loan's kind (mutable?), by loan id, from its `Borrow` fact: a
     /// release's kind is its loan's.
     pub loan_kinds: BTreeMap<usize, bool>,
-    /// `(place, row)` pairs where MIR writes through a dereference (`*b = ...`,
-    /// `*r = ...`), from `StatementKind::Assign` / `TerminatorKind::Call`.
+    pub writes: Vec<(crate::facts::value_flow::ReferenceWrite, String)>,
+    pub column_types: BTreeMap<(rustc_middle::mir::Local, String), (bool, bool)>,
+    pub whole_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
+    pub aggregate_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
+    /// Box writes retain the existing Box replacement wording.
     pub deref_writes: BTreeSet<(String, usize)>,
 }
 
-/// MIR dereference writes (`*p = ...`), by `(binding name, source line)`.
-pub(crate) fn deref_writes(
-    tcx: rustc_middle::ty::TyCtxt<'_>,
-    body: &rustc_middle::mir::Body<'_>,
-    facts: &crate::facts::BodyFacts,
-) -> BTreeSet<(String, usize)> {
-    use rustc_middle::mir::{ProjectionElem, StatementKind, TerminatorKind};
-    let mut out = BTreeSet::new();
-    let sm = tcx.sess.source_map();
-    for data in body.basic_blocks.iter() {
-        for stmt in &data.statements {
-            if let StatementKind::Assign(assign) = &stmt.kind {
-                let place = assign.0;
-                if matches!(place.projection.first(), Some(ProjectionElem::Deref)) {
-                    if let Some(name) = facts.bindings.locals.get(&place.local) {
-                        let line = sm.lookup_char_pos(stmt.source_info.span.source_callsite().lo()).line;
-                        out.insert((name.clone(), line));
-                    }
+pub(crate) fn reference_writes(
+    tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts,
+) -> Vec<(crate::facts::value_flow::ReferenceWrite, String)> {
+    facts.value_flow.reference_writes.iter().map(|write| {
+        let mut write = write.clone();
+        // A standard mutable traversal's item is an element of its
+        // collection, provided the reference slot hasn't been repointed.
+        if write.referent.is_none() && write.whole_referent {
+            let definitions = body.basic_blocks.iter().flat_map(|bb| &bb.statements).filter(|st|
+                matches!(&st.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.as_local() == Some(write.local))).count();
+            let address_taken = body.basic_blocks.iter().flat_map(|bb| &bb.statements).any(|st| matches!(&st.kind,
+                rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1,
+                    rustc_middle::mir::Rvalue::Ref(_, rustc_middle::mir::BorrowKind::Mut { .. }, p)
+                    | rustc_middle::mir::Rvalue::RawPtr(_, p) if p.as_local() == Some(write.local))));
+            if definitions == 1 && !address_taken {
+                let mut heads = facts.iterators.iter().filter(|it| it.borrows_collection && it.collection && !it.moves_references
+                        && it.opaque_item_loans.is_empty())
+                    .filter(|it| it.bindings.iter().any(|b| b.local == write.local && b.part.as_deref() == Some("")
+                        && body.local_decls[b.local].ty.ref_mutability().is_some_and(|m| m.is_mut())))
+                    .filter_map(|it| it.head.as_ref().filter(|h| h.access == crate::facts::IteratorInput::Mutable));
+                if let Some(head) = heads.next().filter(|_| heads.next().is_none()) {
+                    write.referent = Some(format!("{}[_]", head.place.name));
                 }
             }
         }
-        if let TerminatorKind::Call { destination, .. } = &data.terminator().kind {
-            if matches!(destination.projection.first(), Some(ProjectionElem::Deref)) {
-                if let Some(name) = facts.bindings.locals.get(&destination.local) {
-                    let line = sm.lookup_char_pos(data.terminator().source_info.span.source_callsite().lo()).line;
-                    out.insert((name.clone(), line));
+        let leg = crate::facts::draw_model::leg_label(&crate::facts::location_arms(tcx, body, facts, write.site.at));
+        (write, leg)
+    }).collect()
+}
+
+/// Box payload writes are distinct from writes through references.
+pub(crate) fn deref_writes(
+    tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts,
+) -> BTreeSet<(String, usize)> {
+    use rustc_middle::mir::{ProjectionElem, StatementKind, TerminatorKind};
+    let mut out = BTreeSet::new();
+    for data in body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
+        let destinations = data.statements.iter().filter_map(|stmt| match &stmt.kind {
+            StatementKind::Assign(a) => Some((a.0, stmt.source_info.span)), _ => None,
+        }).chain(match &data.terminator().kind {
+            TerminatorKind::Call { destination, .. } => Some((*destination, data.terminator().source_info.span)), _ => None,
+        });
+        for (place, span) in destinations {
+            if body.local_decls[place.local].ty.is_box() && place.projection.first() == Some(&ProjectionElem::Deref) {
+                if let Some(name) = facts.bindings.locals.get(&place.local) {
+                    out.insert((name.clone(), tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line));
                 }
             }
         }
@@ -1502,6 +1525,17 @@ impl<'a> Ctx<'a> {
         use crate::svg_generator::hover_messages as hm;
 
         let name = self.rap.name();
+        let column_types: Vec<_> = self.place.locals.iter().filter_map(|local|
+            self.body.column_types.get(&(*local, name.clone()))).collect();
+        let destination_copy = !column_types.is_empty() && column_types.iter().all(|t| t.0);
+        let reference_store = self.body.writes.iter().any(|(w, _)|
+            Some(w.site.at) == b.at && w.column == *name && self.place.locals.contains(&w.local));
+        let reference_receipt = b.at.is_some_and(|at| self.body.writes.iter().any(|(w, _)|
+            w.inputs.contains(&at) && w.column == *name && self.place.locals.contains(&w.local)));
+        let whole_copy = b.at.is_some_and(|at| self.place.locals.iter().any(|local|
+            self.body.whole_copies.contains(&(at, *local, name.clone()))));
+        let component_copy = b.at.is_some_and(|at| self.place.locals.iter().any(|local|
+            self.body.aggregate_copies.contains(&(at, *local, name.clone()))));
         let n = styled_name_html(name);
         let res = noun(self.rap);
         let mut events = Vec::new();
@@ -1549,7 +1583,7 @@ impl<'a> Ctx<'a> {
                     } else if cell.init == Init::Own && !titles::has_partial_move(cell) {
                         if before.is_some_and(has_value) {
                             hm::event_dot_branch_merge_unchanged(name)
-                        } else if self.rap.is_copy_owner() || self.rap.is_plain_value() {
+                        } else if destination_copy || self.rap.is_plain_value() {
                             hm::event_dot_branch_merge_bound_copy(name, &[], false)
                         } else {
                             hm::event_dot_branch_merge_bound(name, &[], false)
@@ -1658,7 +1692,7 @@ impl<'a> Ctx<'a> {
                     events.push("init_ref_param");
                     lines.push(if self.rap.is_ref() {
                         hm::event_dot_ref_init_from_caller(name, self.rap.is_mutref())
-                    } else if self.rap.is_copy_owner() {
+                    } else if destination_copy {
                         hm::event_dot_copy_init_from_caller(name)
                     } else if self.rap.is_plain_value() {
                         hm::event_dot_owner_init_from_caller_value(name)
@@ -1703,6 +1737,7 @@ impl<'a> Ctx<'a> {
                     }
                     lines.push(hm::event_dot_closure_bind_with_captures(name, &captures));
                 }
+                Fx::Init if reference_store => { events.push("acquire"); }
                 Fx::Init if self.rap.is_ref() => {
                     events.push("acquire");
                     if !b.effects.contains(&Fx::Borrow) && (!reassigned_val || !before.is_some_and(has_value)) {
@@ -1730,14 +1765,14 @@ impl<'a> Ctx<'a> {
                     if !described {
                         lines.push(if self.rap.is_plain_value() {
                             hm::event_dot_acquire_value(name)
-                        } else if self.rap.is_copy_owner() {
+                        } else if destination_copy {
                             hm::event_dot_acquire_copyable(name)
                         } else {
                             hm::event_dot_acquire(name)
                         });
                     }
                 }
-                Fx::Init if self.rap.is_copy_owner() || self.rap.is_plain_value() => {
+                Fx::Init if destination_copy || self.rap.is_plain_value() => {
                     events.push("acquire");
                     let from = self.arrows_at(b.row).find_map(|a| match a {
                         Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name => {
@@ -1748,7 +1783,7 @@ impl<'a> Ctx<'a> {
                     });
                     if reassigned_val && before.is_some_and(has_value) {
                         lines.push(match from {
-                            Some(f) if self.rap.is_copy_owner() => hm::event_dot_copyable_assign_copy(name, &f),
+                            Some(f) if destination_copy && whole_copy => hm::event_dot_copyable_assign_copy(name, &f),
                             _ => hm::event_dot_copyable_assign(name),
                         });
                     } else if self.rap.is_plain_value() {
@@ -1783,6 +1818,9 @@ impl<'a> Ctx<'a> {
                     events.push("acquire");
                     lines.push(hm::event_dot_acquire(name));
                 }
+                // A receipt attached to a reference store changes its
+                // referent. It does not move the reference itself.
+                Fx::Move if reference_receipt => {}
                 Fx::Move => {
                     events.push(if exit_cond.is_some() { "exit_path_move" } else { "move" });
                     if !proj_moves.is_empty() && !has_whole_move_out {
@@ -1854,6 +1892,10 @@ impl<'a> Ctx<'a> {
                             lines.push(hm::event_dot_copy_to(name));
                         }
                     } else if incoming_copy {
+                        // A propagated Copy effect alone does not identify
+                        // a value arriving in this column (e.g. a pattern's
+                        // discriminant read). Retain only certified receipts.
+                        if !destination_copy && !whole_copy && !component_copy { continue; }
                         events.push("copy");
                         let from = self.arrows_at(b.row).find_map(|a| match a {
                             Arrow::Copy { from, to, .. } if to == name => {
@@ -1862,13 +1904,24 @@ impl<'a> Ctx<'a> {
                             }
                             _ => None,
                         });
-                        if reassigned_val && before.is_some_and(has_value) {
-                            lines.push(match from {
-                                Some(f) => hm::event_dot_copyable_assign_copy(name, &f),
-                                None => hm::event_dot_copyable_assign(name),
-                            });
+                        if component_copy {
+                            if destination_copy && !(reassigned_val && before.is_some_and(has_value)) {
+                                lines.push(hm::event_dot_acquire_copyable(name));
+                            }
+                            lines.push(format!("A value is copied for a component of {n}"));
+                        } else if destination_copy {
+                            if reassigned_val && before.is_some_and(has_value) {
+                                lines.push(match from {
+                                    Some(f) if whole_copy => hm::event_dot_copyable_assign_copy(name, &f),
+                                    _ => hm::event_dot_copyable_assign(name),
+                                });
+                            } else {
+                                lines.push(hm::event_dot_acquire_copyable(name));
+                            }
                         } else {
-                            lines.push(hm::event_dot_acquire_copyable(name));
+                            // MIR can use Copy while transferring a reference
+                            // that isn't language-level Copy. State the receipt.
+                            lines.push(format!("{n} is given a value"));
                         }
                     }
                 }
@@ -1995,7 +2048,7 @@ impl<'a> Ctx<'a> {
                         } else {
                             hm::event_dot_static_borrow(name, pointee_value)
                         });
-                    } else if lends.is_empty() && before.is_some_and(has_value) {
+                    } else if !reference_receipt && lends.is_empty() && before.is_some_and(has_value) {
                         let exclusive = after_cell.is_some_and(|c| c.lent.iter().any(|l| matches!(l.kind, "mut" | "unique")));
                         let is_part = after_cell.is_some_and(|c| {
                             !c.lent.is_empty() && c.lent.iter().all(|l| {
@@ -2124,14 +2177,7 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Repoint => { events.push("acquire"); lines.push(format!("{n} is given another reference")); }
                 Fx::Drop if !reassigned_val || moved_here || deref_write_here || !before.is_some_and(has_value) || events.contains(&"move") => {}
-                Fx::Drop if self.rap.is_ref() => {
-                    // A reference never owns a resource; a drop on a reference column
-                    // with a deref write (`*r = ...`) drops and replaces the pointee.
-                    if self.body.deref_writes.contains(&(name.clone(), b.row)) {
-                        events.push("write_through_ref");
-                        lines.push(hm::event_dot_write_through_deref(name, &format!("*{name}"), self.rap.points_to_copy()));
-                    }
-                }
+                Fx::Drop if self.rap.is_ref() => {}
                 Fx::Drop => {
                     let is_box = self.table.is_box(self.body.function, name);
                     let box_deref_overwrite = is_box
@@ -2629,14 +2675,22 @@ fn render_with(
             for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
             entry.2 |= draw_drop;
         }
-        // A reference written through (`*slot = &ALT;`, MIR's deref write)
-        // whose dot states nothing else: the write, not a new loan.
-        if rap.is_ref() {
-            for ((_, row), entry) in at.iter_mut() {
-                if entry.1.is_empty() && entry.0.contains(&"acquire") && body.deref_writes.contains(&(rap.name().clone(), *row)) {
-                    entry.1.push(crate::svg_generator::hover_messages::event_dot_write_through_deref(
-                        rap.name(), &format!("*{}", rap.name()), rap.points_to_copy()));
-                }
+        // Every MIR reference store gets its own clause, including Copy
+        // stores and compound updates whose only old mark was a read.
+        for (write, leg) in body.writes.iter().filter(|(w, _)|
+            w.column == *rap.name() && place.locals.contains(&w.local)) {
+            // Use the model's path at the exact store occurrence. Its leg
+            // may have been canonicalized differently from the source arm.
+            let mut sites: BTreeSet<_> = place.boundaries.iter().filter(|b| b.at == Some(write.site.at))
+                .map(|b| (b.leg.as_str(), b.row)).collect();
+            if sites.is_empty() { sites.insert((leg.as_str(), write.site.row)); }
+            for (leg, row) in sites {
+                let drawn = drawn_leg(&relabel(leg, row));
+                let conditional = leg_arms(leg).iter().any(|(branch, _)| !body.loop_heads.contains_key(branch));
+                let entry = at.entry((drawn, row)).or_default();
+                let text = crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional);
+                if !entry.0.contains(&"write_through_ref") { entry.0.push("write_through_ref"); }
+                if !entry.1.contains(&text) { entry.1.push(text); }
             }
         }
         // The join of a branch whose arms give the place its value: where
