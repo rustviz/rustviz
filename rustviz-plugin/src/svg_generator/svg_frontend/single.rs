@@ -440,7 +440,7 @@ fn model_arrow_events(
             // into the written construct's mark (the column's dot says it);
             // a `()` handed back to the caller isn't drawn.
             let row = arrow_row(arrow);
-            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(&vd.source_lines, row, n).is_some()) { continue; }
+            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, &vd.source_lines, row, n).is_some()) { continue; }
             if is_caller(&to) && column(&from).is_none() && returns_unit(&vd.source_lines, body.fn_line) { continue; }
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column.)
@@ -548,10 +548,33 @@ fn model_arrow_events(
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Protocol { ForLoop, Call, Try, Index }
 
-fn protocol(source: &[String], line: usize, callee: &str) -> Option<Protocol> {
+fn protocol(body: &SingleBody, source: &[String], line: usize, callee: &str) -> Option<Protocol> {
     let callee = callee.trim_end_matches("()");
     let last = callee.rsplit("::").next().unwrap_or(callee);
+    // The model's tag (A's `ArrowRecord::protocol`, from the call's lang
+    // item) decides where there is one: a call on this row to this callee.
+    let tagged = body.model.arrow_records.iter().filter(|r| arrow_row(&r.arrow) == line
+        && r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)));
+    let mut any_call = false;
+    let mut tag = None;
+    for r in tagged {
+        any_call = true;
+        tag = tag.or(match r.protocol {
+            Some("for-loop") => Some(Protocol::ForLoop),
+            Some("try") => Some(Protocol::Try),
+            Some("closure-call") => Some(Protocol::Call),
+            _ => None,
+        });
+    }
     let text = source.get(line.checked_sub(1)?)?;
+    // (A tagged call the student wrote out, `v.into_iter()`, `f.call(..)`,
+    // stays a call.)
+    if let Some(t) = tag {
+        return (!text.contains(&format!(".{last}(")) && !text.contains(&format!("::{last}("))).then_some(t);
+    }
+    // (Untagged calls aren't folded; an implicit `index` has no tag, so the
+    // source decides it.)
+    if any_call && !matches!(last, "index" | "index_mut") { return None; }
     let written = text.contains(&format!("{last}("));
     match last {
         "into_iter" | "next" if !written && text.contains("for ") => Some(Protocol::ForLoop),
@@ -734,7 +757,7 @@ impl Ctx<'_> {
         let name = self.rap.name();
         self.arrows_at(row).find_map(|a| match a {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name
-                && !self.body.model.places.contains_key(from) => protocol(self.source, row, from),
+                && !self.body.model.places.contains_key(from) => protocol(self.body, self.source, row, from),
             _ => None,
         })
     }
@@ -866,7 +889,7 @@ impl Ctx<'_> {
                         Arrow::Move { to, .. } => shown(to),
                         _ => None,
                     }).or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
-                    let folded = to.as_deref().and_then(|to| protocol(self.source, b.row, to));
+                    let folded = to.as_deref().and_then(|to| protocol(self.body, self.source, b.row, to));
                     // (the desugared callee stays named, in parentheses)
                     let via = to.as_deref().map(|to| format!(" ({})", styled_name_html(to))).unwrap_or_default();
                     lines.push(match (to.clone(), folded) {
@@ -913,7 +936,7 @@ impl Ctx<'_> {
                         // (A loan a macro takes, `println!` reading `s.v[0]`,
                         // stays the macro's: that's what was written.)
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
-                        if let Some(p) = protocol(self.source, b.row, &holder).filter(|_| macro_by.is_none()) {
+                        if let Some(p) = protocol(self.body, self.source, b.row, &holder).filter(|_| macro_by.is_none()) {
                             let how = if mutable { "mutably" } else { "immutably" };
                             let via = format!(" ({})", styled_name_html(holder.trim_end_matches("()")));
                             let what = match p {
@@ -1521,6 +1544,13 @@ fn render_with(
                 cuts.push(b);
                 for piece in cuts.windows(2) {
                     let (p, q) = (piece[0], piece[1]);
+                    // Past its branch's join an arm's path is the leg the
+                    // branch left: where that leg's own line covers the rows,
+                    // the arm's lane isn't drawn there a second time.
+                    if arm.is_some_and(|(_, join)| join.is_some_and(|j| p >= j)) {
+                        let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
+                        if all_legs.get(&parent).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state))) { continue; }
+                    }
                     // A line doesn't go on from a dot that ends its scope
                     // (unless the same dot gives it a new value).
                     if at.get(&(leg.clone(), p)).is_some_and(|(events, _, _)| events.iter().any(|e| e.ends_with("go_out_of_scope"))
