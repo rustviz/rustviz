@@ -235,6 +235,53 @@ impl<'tcx> HolderPath<'_, 'tcx> {
         selected.all(|(variant, _)| def.variant(variant).fields.is_empty()).then_some(input)
     }
 
+    /// Prove that all incoming paths selected a fieldless variant and
+    /// did not replace it before this point. This also handles a borrowed
+    /// pattern payload, for which MoveData need not contain a downcast.
+    /// Calls and writes through aliases stop the proof rather than guess.
+    pub fn fieldless_at(&self, at: Location, after: bool, place: Place<'tcx>) -> bool {
+        let ty = place.ty(&self.body.local_decls, self.tcx).ty;
+        let Some(def) = ty.ty_adt_def().filter(|def| def.is_enum() && !def.has_dtor(self.tcx)) else { return false };
+        if !def.variants().iter().any(|v| v.fields.is_empty()) { return false; }
+        let mut work = vec![(at, after, None)];
+        let mut seen = BTreeSet::new();
+        let mut proved = false;
+        while let Some((at, after, successor)) = work.pop() {
+            if !seen.insert((at, after, successor)) { return false; }
+            if let Some(to) = successor {
+                if self.fieldless_operand(at, to) == Some(place) {
+                    proved = true;
+                    continue;
+                }
+                let allowed = match &self.body[at.block].terminator().kind {
+                    TerminatorKind::Goto { target } => *target == to.block,
+                    TerminatorKind::SwitchInt { targets, .. } => targets.all_targets().contains(&to.block),
+                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target == to.block,
+                    _ => false,
+                };
+                if !allowed { return false; }
+            }
+            let block = &self.body[at.block];
+            let count = (at.statement_index + usize::from(after)).min(block.statements.len());
+            if block.statements[..count].iter().any(|statement| match &statement.kind {
+                StatementKind::Assign(a) => a.0.local == place.local || a.0.is_indirect(),
+                StatementKind::SetDiscriminant { place: p, .. } => p.local == place.local || p.is_indirect(),
+                StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => *local == place.local,
+                _ => false,
+            }) { return false; }
+            let before = work.len();
+            work.extend(self.body.basic_blocks.predecessors()[at.block].iter()
+                .filter(|bb| self.runs.contains(bb) && !self.body[**bb].is_cleanup)
+                .filter(|&&bb| match self.body[bb].terminator().kind {
+                    TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => real_target == at.block,
+                    _ => true,
+                })
+                .map(|&bb| (self.body.terminator_loc(bb), false, Some(at.block.start_location()))));
+            if work.len() == before { return false; }
+        }
+        proved
+    }
+
     pub fn call_args(&self, at: Location) -> impl Iterator<Item = Place<'tcx>> + '_ {
         let bb = &self.body[at.block];
         let args = match &bb.terminator().kind {

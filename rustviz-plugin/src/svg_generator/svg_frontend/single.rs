@@ -57,8 +57,10 @@ pub(crate) struct SingleBody {
     /// The lines of the loop or block each `break` or `continue` on a
     /// source line leaves (its target expression's first and last line).
     pub exit_scopes: BTreeMap<usize, Vec<(usize, usize)>>,
-    /// Each user variable's declaration line, by MIR local.
-    pub decl_lines: BTreeMap<usize, usize>,
+    /// Storage/drop boundaries keyed by MIR local and projection.
+    pub scope_ends: crate::facts::ScopeEnds,
+    pub exit_positions: BTreeMap<rustc_span::Span, (usize, usize)>,
+    pub exit_scope_locals: BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>>,
     /// Each loan's kind (mutable?), by loan id, from its `Borrow` fact: a
     /// release's kind is its loan's.
     pub loan_kinds: BTreeMap<usize, bool>,
@@ -98,6 +100,18 @@ pub(crate) fn deref_writes(
         }
     }
     out
+}
+
+/// Source positions label exact MIR cleanup sites; they do not decide
+/// which local an exit ends. Columns distinguish two `?`s on one row.
+pub(crate) fn exit_positions(
+    tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts,
+) -> BTreeMap<rustc_span::Span, (usize, usize)> {
+    facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name))
+        .filter_map(|end| end.site).map(|site| {
+            let pos = tcx.sess.source_map().lookup_char_pos(site.source_callsite().lo());
+            (site, (pos.line, pos.col.0 + 1))
+        }).collect()
 }
 
 /// Each loan's kind (mutable?) by loan id, from the body's `Borrow` facts.
@@ -180,6 +194,46 @@ pub(crate) fn exit_scopes(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span:
     let mut v = V { tcx, out: BTreeMap::new() };
     rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
     v.out
+}
+
+/// A break/continue ends only locals whose rustc variable scope is
+/// inside its resolved target. Shared MIR cleanup can also include an
+/// outer local dropped later after the target, so cleanup alone does not
+/// prove that the jump leaves that local's scope.
+pub(crate) fn exit_scope_locals(
+    tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts,
+    def_id: rustc_span::def_id::LocalDefId,
+) -> BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>> {
+    struct V<'a, 'tcx> {
+        tcx: rustc_middle::ty::TyCtxt<'tcx>,
+        scopes: BTreeMap<rustc_middle::mir::Local, rustc_hir::HirId>,
+        out: &'a mut BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>>,
+    }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'_, 'tcx> {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            if let rustc_hir::ExprKind::Break(dest, _) | rustc_hir::ExprKind::Continue(dest) = e.kind {
+                if let Ok(target) = dest.target_id {
+                    let locals = self.scopes.iter().filter(|(_, scope)| **scope == target
+                        || self.tcx.hir_parent_iter(**scope).any(|(id, _)| id == target))
+                        .map(|(local, _)| *local).collect();
+                    self.out.insert(e.span.source_callsite().with_parent(None), locals);
+                }
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let tree = tcx.region_scope_tree(def_id);
+    let mut scopes = BTreeMap::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the declaration map is inverted into a sorted map keyed by MIR local")]
+    for (&id, &local) in &facts.bindings.declarations {
+        if let Some(scope) = tree.var_scope(id.local_id).and_then(|scope| scope.hir_id(tree)) {
+            scopes.insert(local, scope);
+        }
+    }
+    let mut out = BTreeMap::new();
+    let mut v = V { tcx, scopes, out: &mut out };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
+    out
 }
 
 /// The permission a cell shows (`draw_model`'s rule, which is private).
@@ -1494,6 +1548,7 @@ impl<'a> Ctx<'a> {
         starts: bool,
         before: Option<&Permission>,
         continues: bool,
+        continues_on_drawing: bool,
         reassigned: bool,
         joined_own: bool,
         leaves_undivided: bool,
@@ -2123,7 +2178,7 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Fx::Repoint => { events.push("acquire"); lines.push(format!("{n} is given another reference")); }
-                Fx::Drop if !reassigned_val || moved_here || deref_write_here || !before.is_some_and(has_value) || events.contains(&"move") => {}
+                Fx::Drop if !b.drops.iter().any(|d| d.at_reassign) || moved_here || deref_write_here || !before.is_some_and(has_value) || events.contains(&"move") => {}
                 Fx::Drop if self.rap.is_ref() => {
                     // A reference never owns a resource; a drop on a reference column
                     // with a deref write (`*r = ...`) drops and replaces the pointee.
@@ -2151,9 +2206,8 @@ impl<'a> Ctx<'a> {
                         lines.push(hm::event_dot_owner_drop_at_reassign_box_contents_moved(name));
                     } else {
                         events.push("owner_drop_at_reassign");
-                        let local = self.place.locals.iter().copied().next().filter(|_| self.place.locals.len() == 1)
-                            .or_else(|| self.rap.owner_local());
-                        let how = self.table.reassignment_drop(self.body.function, name, b.row, local);
+                        let how = b.drops.iter().find(|d| d.at_reassign).map(|d| d.how);
+                        let flagged = b.drops.iter().any(|d| d.at_reassign && d.flag);
                         let box_emptied = before_cell.is_some_and(|c| {
                             c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}")))
                         });
@@ -2163,13 +2217,15 @@ impl<'a> Ctx<'a> {
                             lines.push(hm::event_dot_owner_drop_at_reassign_box_contents_moved(name));
                             if can_draw_drop { draw_drop = true; }
                         } else if partly || how == Some("drops_rest") {
-                            let flag = if before_cell.is_some_and(|c| c.may) {
+                            let flag = if flagged {
                                 " A runtime drop flag tracks which parts still need to be dropped."
                             } else { "" };
                             lines.push(format!("{n} acquires ownership of a new resource. Rust drops the initialized parts of its previous value.{flag}"));
                             if can_draw_drop { draw_drop = true; }
                         } else if how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe") {
-                            lines.push(hm::event_dot_owner_drop_at_reassign_maybe_moved(name, &self.rap.drop_note(), false));
+                            let mut text = hm::event_dot_owner_drop_at_reassign_if_initialized(name, &self.rap.drop_note());
+                            if flagged { text.push_str(" Rust tracks this with a runtime drop flag."); }
+                            lines.push(text);
                             if can_draw_drop { draw_drop = true; }
                         } else if how != Some("nothing_to_drop") {
                             lines.push(hm::event_dot_owner_drop_at_reassign(name, &self.rap.drop_note()));
@@ -2185,15 +2241,27 @@ impl<'a> Ctx<'a> {
         let early_exit = continues && (b.structure == "fn_exit" || b.effects.contains(&Fx::ScopeEnd))
             && !b.effects.contains(&Fx::StorageDead)
             || leaves_undivided;
-        // A `break` or `continue` out of a loop or block the place isn't
-        // declared in ends the leg's path, not the place's scope: the place
-        // lives on where the loop or block goes on.
-        let breaks_past_decl = breaks_only(self.body, b.row)
-            && self.place.local.and_then(|l| self.body.decl_lines.get(&l)).is_some_and(|decl| self.body.exit_scopes.get(&b.row)
-                .is_some_and(|scopes| !scopes.is_empty() && scopes.iter().all(|&(lo, hi)| *decl < lo || *decl > hi)));
-        let path_end_only = b.structure == "fn_exit" && b.effects.is_empty() && breaks_past_decl;
-        let ends = !early_exit && !path_end_only && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
-            || b.effects.contains(&Fx::Drop) && !reassigned_val);
+        // Scope identity comes from the fact layer's MIR local and cleanup
+        // edges. A declaration sharing a source row with a loop is still
+        // outside that loop; source-line containment proves nothing.
+        let scope_ends: Vec<_> = self.place.locals.iter().flat_map(|&local|
+            self.body.scope_ends.for_place(local, name)).filter(|end| end.row == b.row
+                || b.drops.iter().any(|drop| !drop.at_reassign && end.effect_locations.contains(&drop.occurrence.at))).collect();
+        let exit_ends: Vec<_> = scope_ends.iter().copied().filter(|end| {
+            let Some(site) = end.site else { return false };
+            !end.optional_unwind
+                && (end.inputs.iter().any(|input| matches!(input, crate::facts::ScopeInput::Exit(_)))
+                    || self.body.exit_scope_locals.contains_key(&site.source_callsite().with_parent(None)))
+                && !(end.unassigned && !end.has_value)
+                && self.body.exit_scope_locals.get(&site.source_callsite().with_parent(None))
+                    .is_none_or(|locals| !locals.is_disjoint(&self.place.locals))
+        }).collect();
+        let on_exit_row = self.body.exits.contains_key(&b.row);
+        let path_end_only = b.structure == "fn_exit" && b.effects.is_empty()
+            && on_exit_row && exit_ends.is_empty();
+        let ends = !early_exit && !path_end_only && exit_ends.is_empty()
+            && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
+                || b.effects.contains(&Fx::Drop) && !reassigned_val);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
             let had_own_whole = before.is_some_and(|p| p.init == "own" && !p.partial) || before.is_none() && starts;
             let dropped_fact = b.effects.contains(&Fx::Drop) && !moved_here;
@@ -2293,39 +2361,87 @@ impl<'a> Ctx<'a> {
                     .then(|| line[..1].to_ascii_lowercase() + &line[1..]);
                 *line = format!("{cond}, {}", lower.unwrap_or_else(|| line.clone()));
             }
-            if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "own" && !p.partial) {
-                let part_moved = self.body.model.places.iter().any(|(other, place)| other.starts_with(&format!("{name}."))
-                    && place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Move)));
-                events.push("exit_path_drop");
-                // (a drop that runs on that path: its triangle, as for any drop)
-                draw_drop = true;
-                lines.push(if part_moved { format!("{cond}, the rest of {n} is dropped here") }
-                    else { format!("{cond}, {n}'s {res} is dropped here") });
-            } else if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "maybe") {
-                // (moved out above on some paths only: a drop flag decides)
-                events.push("exit_path_drop");
-                lines.push(format!("{cond}, {n} goes out of scope here. Its {res} is dropped only if it wasn't moved out above (a drop flag decides)"));
-            } else if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "moved") {
-                events.push("exit_path_scope_end");
-                lines.push(format!("{cond}, {n} goes out of scope here. No {res} is dropped: it was moved out above"));
-            } else if before.is_some_and(|p| p.init != "unassigned") && (b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead)) && !b.effects.contains(&Fx::Drop)
-                // (or the exit itself, where it leaves the place's scope: a
-                // `return`, or a `break` out of the loop it is declared in;
-                // a drop on the same path states it already, unless the
-                // value was moved out there first)
-                || b.structure == "fn_exit" && b.effects.is_empty() && !breaks_past_decl && {
-                    let here = |fx: Fx| self.place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.effects.contains(&fx));
-                    !here(Fx::Drop) || here(Fx::Move)
-                }) {
-                // (no destructor runs: the scope end alone, D9; not for a
-                // binding the exit leaves before it gets a value, `let x =
-                // f()?;`)
-                events.push("exit_path_scope_end");
-                lines.push(format!("{cond}, {n} goes out of scope here"));
+        }
+        // Each exit has its own elaborated drop input. In particular, a
+        // None edge has no payload, and two `?` operators on one row can
+        // leave different resources to destroy. Do not use the merged
+        // before-row permission to claim an unconditional destructor.
+        if !exit_ends.is_empty() && (b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
+            || b.structure == "fn_exit") {
+            for end in &exit_ends {
+                let (text, drops) = exit_scope_title(self.rap, end);
+                let cond = match self.body.exits.get(&end.row).map(Vec::as_slice) {
+                    Some([Exit::Try]) => match end.site.and_then(|site| self.body.exit_positions.get(&site)) {
+                        Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}"),
+                        None => "On an early-return path through `?` here".to_owned(),
+                    },
+                    Some([exit]) => exit.condition(end.row),
+                    _ => "On this exit path".to_owned(),
+                };
+                let text = format!("{cond}, {text}");
+                if !lines.contains(&text) { lines.push(text); }
+                events.push(if !early_exit && !continues_on_drawing {
+                    if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" }
+                } else if drops { "exit_path_drop" } else { "exit_path_scope_end" });
+                // A shared cleanup can also anchor a later model row.
+                // Its repeated explanation is not another destruction:
+                // keep the triangle on the source exit's own mark.
+                draw_drop |= end.row == b.row && drops && b.effects.contains(&Fx::Drop) && !moved_here
+                    && before.is_some_and(|p| p.init == "own" && !p.partial);
             }
+        }
+        if exit_ends.is_empty() && self.body.exits.get(&b.row).is_some_and(|exits|
+            exits.as_slice() == [Exit::Return])
+            && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead)))
+            && before.is_some_and(|p| p.init != "unassigned")
+        {
+            let cond = Exit::Return.condition(b.row);
+            lines.push(format!("{cond}, {n} goes out of scope here"));
+            events.push(if early_exit || continues_on_drawing { "exit_path_scope_end" }
+                else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
         }
         (events, lines, draw_drop)
     }
+}
+
+/// Describe the value on this cleanup edge, after drop elaboration.
+fn exit_scope_title(rap: &ResourceAccessPoint, end: &crate::facts::ScopeEnd) -> (String, bool) {
+    use crate::facts::ScopeDrop;
+    let n = styled_name_html(rap.name());
+    let scope = format!("{n} goes out of scope here");
+    if rap.is_ref() || rap.drops_nothing() {
+        return (scope, false);
+    }
+    if end.fieldless_on_exit {
+        return (format!("{scope}; no payload remains to drop (the selected variant has no fields)"), false);
+    }
+    if end.empty_after_refinement {
+        return (format!("{scope}; no initialized resource remains to drop on this path"), false);
+    }
+    if matches!(end.effect, ScopeDrop::Remaining | ScopeDrop::Empty) {
+        if let Some(partial) = &end.partial {
+            let mut text = crate::svg_generator::hover_messages::event_dot_partial_scope_drop(
+                rap.name(), partial, false, end.box_contents_need_drop.is_some());
+            if end.effect == ScopeDrop::Empty && end.has_value {
+                text = format!("{scope}; no payload remains to drop. {text}");
+            }
+            return (text, end.effect.runs());
+        }
+    }
+    let note = rap.drop_note();
+    let (holds, rest) = crate::svg_generator::hover_messages::split_drop_note(&note);
+    let detail = match end.effect {
+        ScopeDrop::Whole if end.may_have_empty_variant => format!("{scope}; any resource{holds} in its active variant is dropped here{rest}"),
+        ScopeDrop::Whole => format!("{scope}; {n}'s resource{holds} is dropped here{rest}"),
+        ScopeDrop::Conditional => format!("{scope}; {n}'s resource{holds} is dropped here if it is initialized (a runtime drop flag decides){rest}"),
+        ScopeDrop::Remaining => format!("{scope}; the initialized parts of {n}'s resource{holds} are dropped here{rest}"),
+        ScopeDrop::ByPath => format!("{scope}; any resource{holds} still held by {n} is dropped here{rest}"),
+        ScopeDrop::Empty if end.unassigned => format!("{scope}; no resource is dropped because it has no initialized value"),
+        ScopeDrop::Empty if end.moved => format!("{scope}; no resource is dropped because its value was moved out"),
+        ScopeDrop::Empty => format!("{scope}; no payload remains to drop"),
+        ScopeDrop::Storage | ScopeDrop::ExitStorage => scope,
+    };
+    (detail, end.effect.runs())
 }
 
 /// Whether every way out written on `row` leaves the code from `row` back
@@ -2337,13 +2453,6 @@ fn leaves_past(body: &SingleBody, row: usize, from: usize) -> bool {
     let leaves_fn = body.exits.get(&row).is_some_and(|e| e.iter().any(|e| matches!(e, Exit::Return | Exit::Try)));
     // (a row with both kinds leaves past `from` only if each does)
     breaks.iter().all(|&(lo, _)| lo <= from) && (leaves_fn || !breaks.is_empty() || body.exits.get(&row).is_none_or(|e| e.is_empty()))
-}
-
-/// Whether the ways out written on `row` are all `break`s or `continue`s
-/// (none leaves the function).
-fn breaks_only(body: &SingleBody, row: usize) -> bool {
-    body.exits.get(&row).is_some_and(|exits| !exits.is_empty()
-        && exits.iter().all(|e| matches!(e, Exit::BreakLoop | Exit::BreakBlock | Exit::Continue)))
 }
 
 fn arrow_row(arrow: &Arrow) -> usize {
@@ -2608,7 +2717,15 @@ fn render_with(
             let joined_own = b.structure == "join" && body.branches.iter().filter(|(_, (_, join))| *join == Some(b.row))
                 .filter_map(|(key, _)| body.join_states.get(&(rap.name().clone(), key.clone())))
                 .any(|p| p.init == "own" && !p.partial);
-            let (events, lines, draw_drop) = ctx.dot(b, starts, before, continues, reassigned, joined_own, leaves_undivided);
+            // Several MIR paths can share one drawn leg. A cleanup on
+            // one leaving path must not terminate that leg's continuing
+            // path (including a successful `?` or the next loop step).
+            let boundary_leg = drawn_leg(&relabel(&b.leg, b.row));
+            let continues_on_drawing = place.legs.iter().any(|(leg, ivs)| ivs.iter().any(|iv|
+                iv.to > b.row && has_value(&iv.state)
+                    && drawn_leg(&relabel(leg, iv.from)) == boundary_leg));
+            let (events, lines, draw_drop) = ctx.dot(b, starts, before, continues, continues_on_drawing,
+                reassigned, joined_own, leaves_undivided);
             if events.is_empty() { continue; }
             let leg = if matches!(b.structure, "fork" | "join") {
                 // The leg the forked branch at this row leaves.
