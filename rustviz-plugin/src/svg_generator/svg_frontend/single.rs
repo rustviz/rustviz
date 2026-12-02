@@ -378,23 +378,45 @@ fn model_arrow_events(
             for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?}",
                 body.fn_line, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call); }
         }
+        // The calls MIR makes on each row (records at a `Call` terminator).
+        let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
+            .filter_map(|r| Some((arrow_row(&r.arrow), r.call.as_deref()?.rsplit("::").next()?.to_owned()))).collect();
         for arrow in &body.model.arrows {
             // The arrow's MIR occurrences (A's records, arrj1): the one at a
             // call names the callee; the transferred place and its
             // projection label the arrow.
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
-            let record_call = recs.iter().find_map(|r| r.call.clone());
+            // (A loan made for a call's argument, `three(&mut x)`, is
+            // recorded at its `&mut x`: the call on its row takes it.)
+            let record_call = recs.iter().find_map(|r| r.call.clone()).or_else(|| match arrow {
+                Arrow::Borrow { holder, row, .. } if holder.ends_with("()") => {
+                    let callee = holder.trim_end_matches("()");
+                    let last = callee.rsplit("::").next().unwrap_or(callee).to_owned();
+                    row_calls.contains(&(*row, last)).then(|| callee.to_owned())
+                }
+                _ => None,
+            });
+            // (A call's result exists only where the call returns: a
+            // normal return edge, not `std::process::exit`.)
+            let result_call = recs.iter().filter(|r| r.edge.is_some()).find_map(|r| r.call.clone());
             let rec = recs.iter().find(|r| r.call.is_some()).or(recs.first()).copied();
             // The place the record names, when the column it's drawn on is
             // another (a pointee `*b` drawn on `b`'s column, a field `p.a`
             // moved out of `p`).
             let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. }))
                 .and_then(|r| r.place_label.clone())
+                // (compared with the column the endpoint is drawn on)
                 .filter(|label| match arrow {
-                    Arrow::Move { from, .. } | Arrow::Copy { from, .. } => label != from,
-                    Arrow::Borrow { lender, .. } => label != lender,
+                    Arrow::Move { from, .. } | Arrow::Copy { from, .. } => shown(from).as_deref() != Some(label.as_str()),
+                    Arrow::Borrow { lender, .. } => shown(lender).as_deref() != Some(label.as_str()),
                     _ => false,
                 });
+            // A holder that is a pointee (`*b = &x` stores into what b points to).
+            let to_place = match arrow {
+                Arrow::Move { to, .. } | Arrow::Copy { to, .. } | Arrow::Borrow { holder: to, .. } if to.starts_with('*') => Some(to.clone()),
+                _ => None,
+            };
+
             let unique = rec.is_some_and(|r| r.transfer == "unique") || matches!(arrow, Arrow::Borrow { kind: "unique", .. });
             let (from, to) = match arrow {
                 Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.clone(), to.clone()),
@@ -410,7 +432,9 @@ fn model_arrow_events(
             };
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column.)
-            let from = match &named { Some(l) if column(l).is_some() => l.clone(), _ => from };
+            // (A pointee, `*b`, is never its reference's own column.)
+            let own_column = |l: &str| !l.starts_with('*') && !l.starts_with('(') && column(l).is_some();
+            let from = match &named { Some(l) if own_column(l) => l.clone(), _ => from };
             // A macro's borrow or move is stated on the column's dot.
             if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
             let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
@@ -419,7 +443,7 @@ fn model_arrow_events(
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
-            let from_ty = column(&from).or_else(|| function(&from, record_call.as_deref()));
+            let from_ty = column(&from).or_else(|| function(&from, result_call.as_deref()));
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref())) };
             let (from_name, to_name) = (from.clone(), to.clone());
             let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
@@ -484,7 +508,8 @@ fn model_arrow_events(
             // A closure's unique capture (`&uniq`, rustc's kind for a
             // closure writing through a `&mut` it captures) isn't an
             // ordinary shared borrow.
-            let named = named.filter(|l| column(l).is_none());
+            let named = named.filter(|l| !own_column(l));
+            let named = named.or_else(|| to_place.is_some().then(|| ResourceAccessPoint_extract(&ev).0.name()));
             if unique {
                 let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                 titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
@@ -496,7 +521,7 @@ fn model_arrow_events(
                     _ => "Immutable borrow",
                 };
                 let (_, to_ty) = ResourceAccessPoint_extract(&ev);
-                let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_ty.name() };
+                let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
                 titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
             }
             out.push((r, ev));
@@ -828,10 +853,14 @@ impl Ctx<'_> {
                         } else {
                             crate::svg_generator::hover_messages::event_dot_static_borrow(name, pointee_value)
                         });
-                    } else {
+                    } else if before.is_some_and(has_value) {
                         events.push("static_lend");
                         lines.push(format!("{n} is borrowed here"));
                     }
+                    // (A loan held by a part of a value not built yet,
+                    // `multiple.0.0` in `let multiple = Some((&*q, ..))`,
+                    // isn't a loan of the place: no dot on a row its line
+                    // doesn't cover.)
                 }
                 Fx::BorrowEnd | Fx::HoldEnd => {
                     let holder_side = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Release { holder: Some(h), .. } if h == name));
