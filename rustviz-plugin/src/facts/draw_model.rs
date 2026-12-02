@@ -23,6 +23,9 @@ use rustc_utils::BodyExt;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "transfers.rs"]
+pub(crate) mod transfers;
+
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
 // ---------------------------------------------------------------------------
@@ -1132,7 +1135,7 @@ impl Permission {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop }
+pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop, ValueTransfer }
 
 impl EffectKind {
     fn of(fact: &Fact) -> Self {
@@ -1302,6 +1305,8 @@ pub(crate) struct BodyModel {
     pub arrows: Vec<Arrow>,
     /// One occurrence record per arrow emitted (`ArrowRecord`).
     pub arrow_records: Vec<ArrowRecord>,
+    /// Exact source/receiver clauses keyed by MIR local and occurrence.
+    pub transfers: Vec<transfers::Transfer>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -1932,6 +1937,7 @@ impl BodyModel {
         // Fact effects, with the samples they occupy.
         // (Each effect's place name, kind, and MIR local when the fact names it.)
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
+        let transfers = transfers::collect(tcx, body, facts);
         // Each drawn arm's executable edge into its conditional's join, with
         // the init state of every column on it (`Join::incoming`).
         let mut arm_ends: Vec<(SourceArm, usize)> = Vec::new();
@@ -2225,6 +2231,25 @@ impl BodyModel {
                     arrow_records.push(rec);
                     record_locs.push(Some(ev.occurrence.at));
                     arrows.push(a);
+                }
+            }
+        }
+        // A transferred projected operand acts on its actual source column
+        // even when its exact subplace has no column. This explanatory effect
+        // does not turn a field transfer into a whole-owner move. Attach by
+        // occurrence, so two field reads on one row both survive.
+        for transfer in transfers.iter().filter(|t| t.source_side) {
+            if let Some(found) = sample_of.get(&SegmentPoint::After(transfer.at)) {
+                let kind = EffectKind::ValueTransfer;
+                for &index in found {
+                    // An existing effect already supplies the boundary. In
+                    // particular, keep terminal moves as moves: an extra
+                    // explanatory effect would make the renderer treat them
+                    // as continuing through a branch join.
+                    if by_sample.get(&index).into_iter().flatten().any(|(column, effect, local)|
+                        column == &transfer.column && local.is_none_or(|l| l == transfer.local)
+                            && !matches!(effect, EffectKind::StorageDead | EffectKind::ScopeEnd)) { continue; }
+                    by_sample.entry(index).or_default().push((transfer.column.clone(), kind, Some(transfer.local)));
                 }
             }
         }
@@ -3471,6 +3496,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, params, writes, temporaries,
+            transfers,
         }
     }
 

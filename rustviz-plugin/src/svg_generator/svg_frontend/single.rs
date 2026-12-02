@@ -453,6 +453,27 @@ struct ModelArrows {
     end_ys: BTreeMap<(usize, u64), i64>,
 }
 
+/// One sentence template for both a transfer dot and its return arrow.
+fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
+    let source = styled_name_html(&transfer.source);
+    let destination = styled_name_html(&transfer.destination);
+    let mut text = match transfer.how {
+        "constant" if transfer.alternative => format!("{destination} can be initialized with the constant {source}"),
+        "constant" => format!("{destination} is initialized with the constant {source}"),
+        "copy" => format!("Copy from {source} to {destination}"),
+        _ => format!("Move from {source} to {destination}"),
+    };
+    if transfer.alternative && transfer.how != "constant" { text.push_str(" is possible here"); }
+    if transfer.reference { text.push_str(". The reference itself is transferred; the data it points to is not copied"); }
+    if let Some(cond) = exit { text = format!("{cond}: {text}"); }
+    else if !leg.is_empty() {
+        let labels: Vec<_> = leg_arms(leg).into_iter().filter_map(|(branch, arm)|
+            body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
+        if !labels.is_empty() { text = format!("On the {} path: {text}", styled_name_html(&labels.join(" / "))); }
+    }
+    text
+}
+
 /// The model's arrows as the walk's event kinds, for the default's
 /// arrow pass (`render_given_arrows`): column to column a move, copy,
 /// borrow or borrow end; to or from a call, the call's function (the
@@ -539,6 +560,7 @@ fn model_arrow_events(
         // The calls MIR makes on each row (records at a `Call` terminator).
         let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
             .filter_map(|r| Some((arrow_row(&r.arrow), r.call.as_deref()?.rsplit("::").next()?.to_owned()))).collect();
+        let mut return_titles: BTreeMap<(usize, u64, bool), usize> = BTreeMap::new();
         for arrow in &body.model.arrows {
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
             let record_call = recs.iter().find_map(|r| r.call.clone()).or_else(|| match arrow {
@@ -940,6 +962,33 @@ fn model_arrow_events(
                     let (_, to_ty) = ResourceAccessPoint_extract(&ev);
                     let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
                     titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
+                }
+                if matches!(arrow, Arrow::Return { .. }) {
+                    let (from, _) = ResourceAccessPoint_extract(&ev);
+                    let mut clauses = Vec::new();
+                    for transfer in body.model.transfers.iter().filter(|t| t.returned && t.column == from.name()) {
+                        if !recs.iter().any(|r| r.at.as_deref() == Some(format!("{:?}", transfer.at).as_str())) { continue; }
+                        let Some(boundary) = body.model.places.get(&transfer.column).and_then(|p|
+                            p.boundaries.iter().find(|b| b.at == Some(transfer.at))) else { continue; };
+                        let text = transfer_title(body, transfer, &boundary.leg, None);
+                        if !clauses.contains(&text) { clauses.push(text); }
+                    }
+                    if !clauses.is_empty() { titles.insert(id, clauses.join("; ")); }
+                }
+                // Several projected returns can share a drawn source column
+                // and row. Give that endpoint one arrow with every clause;
+                // stacking identical shafts would hide both arrowheads.
+                if matches!(arrow, Arrow::Return { .. }) {
+                    let (from, _) = ResourceAccessPoint_extract(&ev);
+                    if let Some((rap, title)) = from.extract_rap().zip(titles.get(&id).cloned()) {
+                        let key = (r, *rap.hash(), copied);
+                        if let Some(previous) = return_titles.get(&key) {
+                            let text = titles.get_mut(previous).expect("recorded return title");
+                            if *text != title { text.push_str("; "); text.push_str(&title); }
+                            continue;
+                        }
+                        return_titles.insert(key, id);
+                    }
                 }
                 out.push((r, ev));
             }
@@ -1869,6 +1918,12 @@ impl<'a> Ctx<'a> {
                         });
                     }
                 }
+                Fx::Copy if self.body.model.transfers.iter().any(|t| t.source_side && t.how == "copy"
+                    && b.at == Some(t.at) && self.place.locals.contains(&t.local) && t.column == *name) => {
+                    // The exact source/component clause below replaces the
+                    // generic whole-column copy sentence, especially for *r.f.
+                    events.push("duplicate");
+                }
                 Fx::Copy => {
                     let is_proj_of = |label: &str| {
                         label == format!("*{name}")
@@ -2248,6 +2303,7 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Fx::ScopeEnd | Fx::StorageDead => {}
+                Fx::ValueTransfer => { events.push("value_transfer"); }
                 Fx::TempDrop => { events.push("temporary_drop"); lines.push("The temporary value is dropped here".to_owned()); }
             }
         }
@@ -2393,6 +2449,14 @@ impl<'a> Ctx<'a> {
                 events.push("exit_path_scope_end");
                 lines.push(format!("{cond}, {n} goes out of scope here"));
             }
+        }
+        // A transfer's own MIR occurrence determines the dot receiving its
+        // clause. Do not borrow a same-row sibling's source or destination.
+        for transfer in &self.body.model.transfers {
+            if b.at != Some(transfer.at) || !self.place.locals.contains(&transfer.local)
+                || transfer.column != *name { continue; }
+            let text = transfer_title(self.body, transfer, &b.leg, exit_cond.as_deref());
+            if !lines.contains(&text) { lines.push(text); }
         }
         (events, lines, draw_drop)
     }

@@ -35151,8 +35151,9 @@ fn single_source_text_port_pins_1966() {
             &["(RustViz draws one pass through this loop"],
             &[]),
         // Audit fixes: projected copy out isn't assignment; deref write through &mut isn't acquiring ownership
+        // MIR copies slots[0]: &String into r, not the String it points to.
         ("p4_direct_holders", "slots", Some(90),
-            &["slots[_]'s value is copied"],
+            &["Copy from slots[0] to r", "The reference itself is transferred; the data it points to is not copied"],
             &["slots is assigned a new value"]),
         ("rv3_issues/1626_let_else_repoint_return", "r", Some(9),
             &["the resource r points to is modified through *r"],
@@ -54585,7 +54586,7 @@ fn transfer_round_merge_interactions_intt1b() {
     // copied to the caller; no reference is returned.
     let svg = run_with_local_backend("book/c5_10_one_field_getter").timeline_panel_string();
     let ret = tip(&svg, "self>caller@L7:arrow:copy").expect("return arrow");
-    assert_eq!(ret, "Copy from self.n to the caller");
+    assert_eq!(ret, "Copy from (*self).n to the caller");
     // `&self.x` (MIR `_0 = &((*_1).0)`) returns a reference to the field.
     let svg = run_with_local_backend("book/c10_02_generic_struct_method").timeline_panel_string();
     let ret = tip(&svg, "self>caller@L8:arrow:copy").expect("return arrow");
@@ -54601,4 +54602,66 @@ fn transfer_round_merge_interactions_intt1b() {
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
+}
+
+// The witnesses here are borrowck MIR, not legacy SVG sentences:
+// Index::index(&v, 0) is dereferenced into first; a discriminant-success
+// block copies the Some payload; the named const operand initializes x;
+// Try::branch's Continue payload initializes n only on the successful path.
+#[test]
+fn single_copy_sources_name_elements_payloads_and_constants() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, source) in [
+        ("book/c8_07_vec_index_copy", "first@L3:dot:", "Copy from v[0] to first"),
+        ("book/c6_06_if_let_copy", "max@L3:dot:", "Copy from the Some payload of config_max to max"),
+        ("book/c6_06_if_let_copy", "config_max@L3:dot:", "Copy from the Some payload of config_max to max"),
+        ("book/m_18_const", "x@L4:dot:", "x is initialized with the constant MAX_POINTS"),
+        ("book/c9_07_question_result_string", "n@L2:dot:", "the Ok payload of the value returned by parse() on the successful `?` path"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[source], &["is a copy of v", "the Continue payload", "copy of config_max"]);
+    }
+    // bb3 and bb4 copy different tuple fields into the same x local, then
+    // join. The combined receipt must not imply that both copies run.
+    let svg = run_with_local_backend("or_pattern_different_places_copy").timeline_panel_string();
+    check_review_tip(&svg, "x@L4:dot:", &["Copy from t.0 to x is possible here", "Copy from t.1 to x is possible here"], &[]);
+}
+
+// MIR stages each operand independently, then constructs the returned
+// aggregate: fields copies (*p).left/right into tuple fields 0/1; returned
+// moves text into Owned.text and copies count into Owned.count. The whole
+// Owned value is not a copy, and no reference/referent move is invented.
+#[test]
+fn single_returns_name_exact_sources_and_result_components() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("copy_sources_and_returns").timeline_panel_string();
+    for (id, required, forbidden) in [
+        ("p@L6:dot:", "Copy from (*p).left to field 0 of the return value for the caller", "p's resource is moved"),
+        ("p@L6:dot:", "Copy from (*p).right to field 1 of the return value for the caller", "Copy from p to the caller"),
+        ("text@L10:dot:", "Move from text to field text of the return value for the caller", "text is copied"),
+        ("count@L10:dot:", "Copy from count to field count of the return value for the caller", "count's resource"),
+        ("n@L14:dot:", "Copy from the Ok payload of r on the successful `?` path to n", "Copy from r to n"),
+        ("n@L15:dot:", "Copy from n to the Ok payload of the return value for the caller", "n's resource"),
+        ("first@L27:dot:", "Copy from values[0] to first", "Copy from values to first"),
+        ("item@L29:dot:", "Copy from tuple.0 to item", "Copy from tuple to item"),
+        ("picked@L31:dot:", "Copy from the Some payload of option to picked", "Copy from option to picked"),
+    ] {
+        check_review_tip(&svg, id, &[required], &[forbidden]);
+    }
+    check_review_tip(&svg, "n@L46:dot:", &["n is initialized with the constant SIZE"], &[]);
+    // The inherited return fact still treats this cast as a direct copy;
+    // do not strengthen it with a new provenance claim (follow-up).
+    for (_, text, ..) in rv_elements(&svg, "n@L41:dot:") {
+        assert!(!text.contains("Copy from n to the caller"), "a cast changes the value: {text}");
+    }
+    let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus("copy_sources_and_returns"));
+    assert!(!findings.iter().any(|(kind, _)| matches!(*kind, "arrows-overlap" | "heads-or-logos-overlap")), "{findings:?}");
+    let svg = run_with_local_backend("book/c5_10_one_field_getter").timeline_panel_string();
+    check_review_tip(&svg, "self@L7:dot:", &["Copy from (*self).n to the caller"], &["Copy from self to the caller"]);
+    // A returned field's explanatory source must not turn its terminating
+    // move into a continuing branch (q.name is moved on the returning arm).
+    let svg = run_with_local_backend("early_return_field_1141").timeline_panel_string();
+    for (_, text, ..) in rv_elements(&svg, "q.name@L18:dot:") {
+        assert!(!text.contains("isn't moved in any of the branches"), "{text}");
+    }
 }

@@ -179,6 +179,12 @@ impl Operands {
 
 #[derive(Default)]
 pub(crate) struct ValueFlow {
+    /// Executable operand transfers with exact binding/return component paths.
+    /// Unlike the expression adapter, these proofs stop at value-changing casts.
+    pub(crate) transfers: Vec<(Read, Vec<ResultDestination>)>,
+    /// MIR locals extracting the Continue payload of Try::branch, including
+    /// rustc's synthetic debug binding; they are transport, not source names.
+    pub(crate) continuation_bindings: BTreeSet<Local>,
     operands: Operands,
     // Only argument drawing can use operands on borrowck-only paths.
     imaginary: Operands,
@@ -731,6 +737,7 @@ fn collect_blocks<'tcx>(
             && projection_prefix(from.projection.as_slice(), payload.projection.as_slice()).is_some())
             .then_some(local)
     }).collect();
+    out.continuation_bindings = continuation_bindings.clone();
     let mut uses: BTreeMap<Local, Vec<Use<'tcx>>> = BTreeMap::new();
     let mut staged = Vec::new();
     let mut results = Vec::new();
@@ -1003,7 +1010,7 @@ fn collect_blocks<'tcx>(
     };
     // Follow only uses of this subplace, or an operand containing it. Keep
     // the suffix when the operand is staged in another aggregate.
-    let trace = |start: Location, next: Option<BasicBlock>, targets: Vec<Target<'tcx>>, borrow: bool, bindings: bool| {
+    let trace = |start: Location, next: Option<BasicBlock>, targets: Vec<Target<'tcx>>, borrow: bool, bindings: bool, value_only: bool| {
         let mut found = BTreeSet::new();
         let mut seen = std::collections::HashSet::new();
         let mut pending: Vec<_> = targets.into_iter().map(|target| (start, next, target)).collect();
@@ -1034,6 +1041,10 @@ fn collect_blocks<'tcx>(
                 continue;
             }
             for usage in uses.get(&place.local).into_iter().flatten() {
+                // A cast may change the value. Its input is useful to the old
+                // expression/call adapter, but is not the returned value itself.
+                if value_only && body[usage.at.block].statements.get(usage.at.statement_index)
+                    .is_some_and(|st| matches!(&st.kind, StatementKind::Assign(a) if matches!(a.1, Rvalue::Cast(..)))) { continue; }
                 let Some(rest) = projection_prefix(place.projection.as_slice(), usage.from.projection.as_slice()) else { continue };
                 if !reaches_use(at, next, place, usage.at) {
                     continue;
@@ -1057,14 +1068,21 @@ fn collect_blocks<'tcx>(
         found
     };
     for (span, mut read, targets) in staged {
-        read.destinations = trace(read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), false);
+        let destinations = trace(read.site.at, None, targets.clone(), matches!(read.effect, OperandEffect::Borrow { .. }), true, true)
+            .into_iter().filter_map(|d| match d {
+                Destination::Binding(local, path, at) => Some(ResultDestination::Binding(local, path, at)),
+                Destination::Return(path) => Some(ResultDestination::Return(path)),
+                _ => None,
+            }).collect::<Vec<_>>();
+        if runs && !destinations.is_empty() { out.transfers.push((read.clone(), destinations)); }
+        read.destinations = trace(read.site.at, None, targets, matches!(read.effect, OperandEffect::Borrow { .. }), false, false);
         out.operands.reads.entry(span).or_default().push(read);
     }
     for (at, next, place) in results {
-        out.results.insert(at, trace(at, Some(next), vec![Target::Store(place)], false, true));
+        out.results.insert(at, trace(at, Some(next), vec![Target::Store(place)], false, true, false));
     }
     for (span, at, next, place) in try_results {
-        let destinations = trace(at, Some(next), vec![Target::Store(place)], false, true);
+        let destinations = trace(at, Some(next), vec![Target::Store(place)], false, true, false);
         out.try_returns.entry(span).or_default().push(returned_part(&destinations).map(<[_]>::to_vec));
         out.try_outputs.insert(at, destinations);
     }
