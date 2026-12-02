@@ -1170,8 +1170,16 @@ impl BodyModel {
                 match sample_of.get(&SegmentPoint::Before(at)) {
                     Some(found) => {
                         coverage.placed += 1;
+                        // (The storage of the local's field columns ends
+                        // with it: `copy.0` ends where `copy` does.)
+                        let prefix = format!("{name}.");
+                        let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == local && c.name.starts_with(&prefix))
+                            .map(|c| c.name.clone()).collect();
                         for &index in found {
                             by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead, Some(local)));
+                            for field in &fields {
+                                by_sample.entry(index).or_default().push((field.clone(), EffectKind::StorageDead, Some(local)));
+                            }
                         }
                     }
                     None => coverage.unplaced.push(Unplaced {
