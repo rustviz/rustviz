@@ -1186,10 +1186,22 @@ pub(crate) struct BodyModel {
     /// loop's last row, or the exit row of the arm that goes on when its
     /// siblings leave (`break`, `return`, `let … else`).
     pub branch_rows: BTreeMap<String, (Option<usize>, Option<usize>)>,
+    /// Parameter columns and their whole MIR argument's Copy classification.
+    /// Fields arrive with that argument, never as separate caller transfers.
+    pub params: BTreeMap<String, ParamPart>,
     /// Whether the body's MIR return type is `()`.
     pub return_is_unit: bool,
     /// Whether the body's MIR return type is `Copy`.
     pub return_is_copy: bool,
+}
+
+/// A column belonging to a MIR argument, either the whole or a field.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ParamPart {
+    pub arg: String,
+    pub whole: bool,
+    /// Copy-ness of the whole argument, not the field's type.
+    pub copy: bool,
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -1719,17 +1731,20 @@ impl BodyModel {
             }
         }
         // Parameters hold their values from the function's first line.
+        let mut params = BTreeMap::new();
         for arg in body.args_iter() {
             if let Some(name) = facts.bindings.locals.get(&arg) {
                 // Only the root MIR parameter gets `fn_entry` (the caller's
                 // L-arrow). Its projected field columns (`pair.1`, `p.x`) are
                 // initialized as parts of that aggregate (`fn_entry_field`),
                 // never as separate copies or parameters from the caller.
+                let copy = tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(body.local_decls[arg].ty));
+                params.insert(name.clone(), ParamPart { arg: name.clone(), whole: true, copy });
                 extra.entry(name.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry"));
                 extra.entry(name.clone()).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit")));
-                let prefix = format!("{name}.");
-                let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.name.starts_with(&prefix)).map(|c| c.name.clone()).collect();
+                let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.kind == "field").map(|c| c.name.clone()).collect();
                 for field in fields {
+                    params.entry(field.clone()).or_insert(ParamPart { arg: name.clone(), whole: false, copy });
                     extra.entry(field.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry_field"));
                     extra.entry(field).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit")));
                 }
@@ -2290,7 +2305,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy,
+            return_is_unit, return_is_copy, params,
         }
     }
 

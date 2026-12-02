@@ -863,6 +863,21 @@ impl Ctx<'_> {
                         hm::event_dot_owner_init_from_caller(name)
                     });
                 }
+                Fx::Init if b.structure == "fn_entry_field" => {
+                    events.push("acquire");
+                    use crate::svg_generator::hover_messages as hm;
+                    let param = self.body.model.params.get(name);
+                    lines.push(if self.rap.is_ref() {
+                        hm::event_dot_ref_init_from_caller(name, matches!(self.rap, ResourceAccessPoint::MutRef(_)))
+                    } else if let Some(part) = param.filter(|p| !p.whole && !p.copy) {
+                        hm::event_dot_param_part_moved_in(name, &part.arg)
+                    } else if param.is_some_and(|p| p.copy) {
+                        hm::event_dot_copy_init_from_caller(name)
+                    } else {
+                        // No argument classification: retain only the known origin.
+                        format!("{n} comes from the caller")
+                    });
+                }
                 Fx::Init if !self.rap.is_ref() && !self.rap.holds_value() && !self.arrows_at(b.row).any(|a| matches!(a,
                     Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name)) => {
                     events.push("acquire");
@@ -937,13 +952,31 @@ impl Ctx<'_> {
                             }
                         }
                     }
+                    // D1: a loan into an arm's value whose destination gets it
+                    // only at the join (the model's `staged_branch_result` record).
+                    let staged_branch_result = |a: &Arrow| self.body.model.arrow_records.iter().find(|r| r.arrow == *a && r.staged_branch_result);
+                    // (Every arm's lender, when the arms share the row: `(if c
+                    // { &x } else { &s }, 1)`.)
+                    let mut staged: Vec<String> = Vec::new();
+                    for a in self.arrows_at(b.row) {
+                        if let (Arrow::Borrow { holder, lender, .. }, Some(r)) = (a, staged_branch_result(a)) {
+                            let label = r.place_label.clone().filter(|_| r.projected).unwrap_or_else(|| lender.clone());
+                            if holder == name && !staged.contains(&label) { staged.push(label); }
+                        }
+                    }
                     let hold = self.arrows_at(b.row).find_map(|a| match a {
-                        Arrow::Borrow { holder, kind, .. } if holder == name => Some(*kind),
+                        Arrow::Borrow { holder, kind, .. } if holder == name => Some((*kind, staged_branch_result(a).map(|_| staged.clone()))),
                         _ => None,
                     });
                     for (holder, kind) in lends.iter().cloned() {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                        if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
+                            if shown(lender).as_deref() == Some(name.as_str()) && *h == holder && *k == kind) && staged_branch_result(a).is_some())
+                        {
+                            lines.push(crate::svg_generator::hover_messages::event_dot_lend_to_branch_value(name, &holder, mutable, self.rap.holds_value(), self.rap.is_ref()));
+                            continue;
+                        }
                         // D13: a loan to a desugared call is stated as the
                         // written construct's (the call's own wording isn't).
                         // (A loan a macro takes, `println!` reading `s.v[0]`,
@@ -985,11 +1018,13 @@ impl Ctx<'_> {
                     }
                     if !lends.is_empty() {
                         // (stated above)
-                    } else if let Some(kind) = hold {
+                    } else if let Some((kind, staged)) = hold {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
                         let pointee_value = self.rap.points_to_copy();
-                        lines.push(if mutable {
+                        lines.push(if let Some(lenders) = staged {
+                            crate::svg_generator::hover_messages::event_dot_branch_value_borrows(name, &lenders, mutable)
+                        } else if mutable {
                             crate::svg_generator::hover_messages::event_dot_mut_borrow(name, pointee_value)
                         } else {
                             crate::svg_generator::hover_messages::event_dot_static_borrow(name, pointee_value)

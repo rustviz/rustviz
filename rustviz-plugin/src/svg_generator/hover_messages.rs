@@ -435,6 +435,12 @@ pub fn event_dot_unbound_param_init(my_name: &String, fn_name: &String) -> Strin
     )
 }
 
+// A field of a moved aggregate arrives with the whole MIR argument.
+// Even a Copy field is not separately copied by the caller.
+pub fn event_dot_param_part_moved_in(my_name: &String, arg: &String) -> String {
+    format!("{0} comes from the caller as part of {1}, which is moved in as a whole", styled_name_html(my_name), styled_name_html(arg))
+}
+
 pub fn event_dot_owner_init_from_caller(my_name: &String) -> String {
     let my_name_fmt = styled_name_html(my_name);
     format!("{0} acquires ownership from the caller", my_name_fmt)
@@ -2027,6 +2033,32 @@ pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_o
 // o<--*   the star event (&mut)
 // |
 //
+// D1: the arm's temporary borrows now; the named destination receives
+// its value only at the join. Keep the lender's live-loan restriction.
+pub fn event_dot_lend_to_branch_value(my_name: &String, dest: &String, mutable: bool, holds_value: bool, is_ref: bool) -> String {
+    let n = styled_name_html(my_name);
+    let (how, rule) = if mutable { ("mutably", "can't be used") } else { ("immutably", "is read-only") };
+    let dest = styled_name_html(dest);
+    match (is_ref, mutable) {
+        (true, false) => format!("The data behind {n} is {how} borrowed by this branch's value, which is stored in {dest} after the branches join"),
+        (true, true) => format!("The data behind {n} is {how} borrowed by this branch's value, which is stored in {dest} after the branches join; the original reference held in {n} can't be used to access that data while the borrow is live"),
+        (false, _) => format!("{n}'s {} is {how} borrowed by this branch's value, which is stored in {dest} after the branches join; {n} {rule} while the borrow is live",
+            held(holds_value)),
+    }
+}
+
+// D1: the arm's dot on the destination's lane, where the arm's value takes
+// a loan of a lender (its place as MIR borrows it, `a`, `*r`). Arms on one
+// row share the dot: the selected arm's value borrows one of theirs.
+pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable: bool) -> String {
+    let how = if mutable { "mutably" } else { "immutably" };
+    let names: Vec<String> = lenders.iter().map(|l| styled_name_html(l)).collect();
+    match names.as_slice() {
+        [one] => format!("This branch's value {how} borrows {one}; it is stored in {} after the branches join.", styled_name_html(dest)),
+        _ => format!("The selected branch's value {how} borrows {}; it is stored in {} after the branches join.", names.join(" or "), styled_name_html(dest)),
+    }
+}
+
 // Source-side dot at the start of a mutable borrow. The freeze
 // note is the pedagogical payload — `&mut T` is exclusive, so X
 // is unusable (not just read-only) while the loan is live. Same

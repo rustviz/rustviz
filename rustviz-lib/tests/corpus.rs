@@ -34723,6 +34723,10 @@ fn returns_do_not_use_same_named_columns_from_another_body_1966() {
 }
 
 fn single_arrow_titles(svg: &str, id: &str) -> Vec<String> {
+    single_mark_titles(svg, "arrow", id)
+}
+
+fn single_mark_titles(svg: &str, kind: &str, id: &str) -> Vec<String> {
     let strip_html = |s: &str| -> String {
         let (mut out, mut in_tag) = (String::new(), false);
         for ch in s.chars() {
@@ -34737,9 +34741,77 @@ fn single_arrow_titles(svg: &str, id: &str) -> Vec<String> {
     };
     let doc = roxmltree::Document::parse(svg).unwrap();
     doc.descendants()
-        .filter(|n| n.attribute("data-rv-kind") == Some("arrow") && n.attribute("data-rv-id") == Some(id))
+        .filter(|n| n.attribute("data-rv-kind") == Some(kind) && n.attribute("data-rv-id") == Some(id))
         .map(|n| strip_html(n.attribute("data-tooltip-text").unwrap_or("")))
         .collect()
+}
+
+// MIR witnesses: assign_branch_holder_1455 stores the arm's vec into a
+// temporary before assigning v at the join. In rv3_1916's condition, h is
+// assigned before switching on d; that loan must keep the direct wording.
+#[test]
+fn single_staged_branch_dots_follow_d1_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, must_contain, must_not_contain) in [
+        ("assign_branch_holder_1455", "v@L28:dot:static_borrow",
+            "This branch's value immutably borrows b; it is stored in v after the branches join",
+            "v immutably borrows a resource"),
+        ("assign_branch_holder_1455", "b@L28:dot:static_lend",
+            "b's resource is immutably borrowed by this branch's value, which is stored in v after the branches join",
+            "b's resource is immutably borrowed by v"),
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+acquire",
+            "the original reference held in m can't be used to access that data while the borrow is live",
+            "m can't be used while the borrow is live"),
+        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
+            "h.0 immutably borrows", "after the branches join"),
+        ("rv3_1916_drop_holder_short_circuit_release", "a@L7:dot:static_lend",
+            "a's resource is immutably borrowed", "after the branches join"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_mark_titles(&svg, "dot", id);
+        assert!(!titles.is_empty(), "{fixture}: missing {id}");
+        for title in titles {
+            assert!(title.contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {title:?}");
+            assert!(!title.contains(must_not_contain), "{fixture} {id}: forbidden {must_not_contain:?}, got {title:?}");
+        }
+    }
+}
+
+#[test]
+fn single_parameter_field_entry_clauses_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // rustc: P is not Copy (E0277), and takes(p) moves the entire P
+    // (E0382 on caller reuse). Holder::consume's MIR argument is Holder,
+    // whose r field has type &String, a shared borrow from the caller.
+    for (fixture, prefix, must_contain, must_not_contain) in [
+        ("struct_ref_field_param_moved_1506", "self.r@L12:dot:",
+            "self.r is an immutable borrow from the caller",
+            "self.r acquires ownership"),
+        ("for_head_moved_1129_1164", "h.hr@L33:dot:",
+            "h.hr is a mutable borrow from the caller",
+            "h.hr acquires ownership"),
+        ("non_copy_struct_move", "p.x@L5:dot:",
+            "p.x comes from the caller as part of p, which is moved in as a whole",
+            "p.x is a copy of the caller's value"),
+        ("aggregate_hold_end_1941", "value.0@L149:dot:",
+            "value.0 is a copy of the caller's value",
+            "which is moved in as a whole"),
+        ("book/c5_07_method_self_consume", "self.name@L6:dot:",
+            "self.name comes from the caller as part of self, which is moved in as a whole",
+            "self.name is a copy of the caller's value"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let ids: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-rv-id"))
+            .filter(|id| id.starts_with(prefix)).collect();
+        assert!(!ids.is_empty(), "{fixture}: missing {prefix}");
+        for id in ids {
+            for title in single_mark_titles(&svg, "dot", id) {
+                assert!(title.contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {title:?}");
+                assert!(!title.contains(must_not_contain), "{fixture} {id}: forbidden {must_not_contain:?}, got {title:?}");
+            }
+        }
+    }
 }
 
 #[test]
