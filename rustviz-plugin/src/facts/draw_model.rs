@@ -1919,10 +1919,12 @@ impl BodyModel {
                 let points = per_leg.entry(label.clone()).or_default();
                 let arrival = match points.last() {
                     Some((r, state)) if *r < row && state.is_some() && *state == before && before != after && !nested_effect => Some(vec![row]),
-                    // (An arm's first point arriving from its fork row was
-                    // tried: B's renderer then draws the leg the branch left
-                    // over the arms' rows, +3 false claims.)
-                    None => None.filter(|_: &Vec<usize>| fork_ok.is_some()),
+                    // An arm's first point arrives from its fork row when it
+                    // is an effect (its state changes there). (For every arm,
+                    // B's renderer drew the leg the branch left over the
+                    // arms' rows: +3 false claims.)
+                    None => fork_ok.filter(|fork| *fork < row && before.as_ref().is_some_and(Permission::has_value) && before != after)
+                        .map(|fork| vec![fork, row]),
                     _ => None,
                 };
                 let from = points.last().map(|(r, _)| *r);
