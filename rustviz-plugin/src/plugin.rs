@@ -501,6 +501,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
   // Pass information to svg-generator
   if single {
     crate::svg_generator::svg_frontend::timeline_panel::single::set_bodies(single_bodies);
+    crate::svg_generator::svg_frontend::timeline_panel::single::contract::set_facts(tcx, &crate_facts);
   }
   match testing_helper.generate_vis(line_map2, pre_events, & mut a_line_map, num_raps, columns.start_lines, columns.shadow_notes, binding_columns, moves_out_first, hidden_source_lines, approx_notes, args.write_to_cwd, facts, state_table, row_layout, draw_models) {
     Ok(_) => {}

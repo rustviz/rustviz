@@ -280,6 +280,12 @@ impl RV1Helper {
     if !draw_models.is_empty() {
       crate::facts::draw_model::census(&draw_models, &rv.timeline_panel, &synthetic_places);
     }
+    // RV3_CONTRACT: the coverage check's records, beside the facts.
+    let mut facts = facts;
+    if let (Some(contract), Some(serde_json::Value::Object(f))) =
+      (crate::svg_generator::svg_frontend::timeline_panel::single::contract::take(), facts.as_mut()) {
+      f.insert("contract".to_owned(), contract);
+    }
 
     if write_to_cwd { // write the SVG files
       self.source_path.pop(); // just write to inside cwd

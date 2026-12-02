@@ -31720,6 +31720,12 @@ fn render_uncached(name: &str) -> Result<Rustviz, String> {
     // RustViz 3: every render carries the fact layer's output too
     // (`Rustviz::facts`), for the fact pins and the fact oracle.
     env::set_var("RV3_FACTS", "1");
+    // Under the single-source renderer the facts also carry the teaching
+    // contract's records (`corpus_teaching_contract_coverage`); they change
+    // nothing drawn.
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        env::set_var("RV3_CONTRACT", "1");
+    }
     let src = read_corpus(name);
     Rustviz::new(&src).map_err(|e| format!("{} failed: {}", name, e))
 }
@@ -34668,6 +34674,98 @@ fn corpus_invariants_hold() {
          entry with its number); a GONE one was fixed (delete its entry).\n{}\nSnippets the plugin failed on: {:#?}",
         diff, failed
     );
+}
+
+fn contract_baseline_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/contract_coverage_single.tsv")
+}
+
+/// `fixture<TAB>rule<TAB>missing<TAB>forbidden`, fixtures and rules with
+/// neither left out.
+fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
+    let text = fs::read_to_string(contract_baseline_path()).unwrap_or_default();
+    text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).filter_map(|l| {
+        let f: Vec<&str> = l.split('\t').collect();
+        Some(((f.first()?.to_string(), f.get(1)?.to_string()), (f.get(2)?.parse().ok()?, f.get(3)?.parse().ok()?)))
+    }).collect()
+}
+
+/// The teaching contract's coverage of the single-source renderer
+/// (`RV3_SINGLE=1` only; the contract is the maintainer's of 12-02). For
+/// every mark drawn, the plugin lists the facts the contract requires and
+/// the claims it forbids, from the drawing model; `common/contract.rs`
+/// reads each tooltip against them and the model-side censuses (every drop
+/// stated, every true transfer drawn or folded). Writes the per-mark report
+/// to `$CARGO_TARGET_TMPDIR/contract-coverage.jsonl` and its summary beside
+/// it (`scripts/contract-coverage.py` reads them), and fails if any
+/// fixture's missing facts or forbidden claims for a rule rise above
+/// `tests/contract_coverage_single.tsv` (counts may only go down).
+/// `RV_WRITE_CONTRACT_BASELINE=1` rewrites the baseline from this run.
+#[test]
+fn corpus_teaching_contract_coverage() {
+    use common::contract::{check, json_line, Tally};
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        eprintln!("corpus_teaching_contract_coverage: skipped (RV3_SINGLE=1 only)");
+        return;
+    }
+    let mut names = property_snippets();
+    let issues = corpus_dir().join("rv3_issues");
+    for entry in fs::read_dir(&issues).unwrap_or_else(|e| panic!("read {:?}: {}", issues, e)) {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            names.push(format!("rv3_issues/{}", path.file_stem().unwrap().to_str().unwrap()));
+        }
+    }
+    if let Ok(only) = env::var("RV_INVARIANTS_ONLY") {
+        let prefixes: Vec<&str> = only.split(',').filter(|p| !p.is_empty()).collect();
+        names.retain(|n| prefixes.iter().any(|p| n.starts_with(p)));
+    }
+    names.sort();
+    names.dedup();
+    prerender(names.iter().map(|n| n.as_str()));
+    let mut tally = Tally::default();
+    let mut report = String::new();
+    let mut failed = Vec::new();
+    for name in &names {
+        let rv = match render_cell(name) { Ok(rv) => rv, Err(e) => { failed.push(e); continue } };
+        let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else {
+            failed.push(format!("{name}: the plugin gave no contract records (RV3_CONTRACT)"));
+            continue;
+        };
+        for judged in check(name, &rv.timeline_panel_string(), contract) {
+            tally.add(&judged);
+            report.push_str(&json_line(&judged));
+            report.push('\n');
+        }
+    }
+    let table = tally.table();
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    fs::write(out.join("contract-coverage.jsonl"), &report).unwrap();
+    fs::write(out.join("contract-coverage-summary.txt"), &table).unwrap();
+    eprintln!("{table}\nreport: {}", out.join("contract-coverage.jsonl").display());
+    assert!(failed.is_empty(), "snippets the plugin failed on: {failed:#?}");
+    let checked: BTreeSet<&String> = names.iter().collect();
+    let mut baseline = read_contract_baseline();
+    if env::var("RV_WRITE_CONTRACT_BASELINE").is_ok_and(|v| v == "1") {
+        baseline.retain(|(fixture, _), _| !checked.contains(fixture));
+        baseline.extend(tally.per_fixture.iter().map(|(k, v)| (k.clone(), *v)));
+        let mut text = String::from("# fixture\trule\tmissing\tforbidden (corpus_teaching_contract_coverage; counts may only go down)\n");
+        for ((fixture, rule), (missing, forbidden)) in &baseline {
+            text.push_str(&format!("{fixture}\t{rule}\t{missing}\t{forbidden}\n"));
+        }
+        fs::write(contract_baseline_path(), text).unwrap();
+        return;
+    }
+    let mut worse = Vec::new();
+    for ((fixture, rule), &(missing, forbidden)) in &tally.per_fixture {
+        let (m0, f0) = baseline.get(&(fixture.clone(), rule.clone())).copied().unwrap_or((0, 0));
+        if missing > m0 || forbidden > f0 {
+            worse.push(format!("{fixture} {rule}: missing {m0} -> {missing}, forbidden {f0} -> {forbidden}"));
+        }
+    }
+    assert!(worse.is_empty(),
+        "teaching-contract coverage regressed (tests/contract_coverage_single.tsv; see {}):\n{}",
+        out.join("contract-coverage.jsonl").display(), worse.join("\n"));
 }
 
 #[test]

@@ -23,6 +23,10 @@ use crate::facts::draw_model::{Arrow, BodyModel, CellRef, EffectKind as Fx, Inte
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use super::titles::{self, ColumnIndex, SideFacts};
 
+/// The teaching-contract coverage check's model side (`RV3_CONTRACT=1`).
+#[path = "contract.rs"]
+pub(crate) mod contract;
+
 /// One function's model with what the renderer needs beside it: the
 /// fork and join rows of each branch (by the leg label's branch key) and
 /// the walk's annotations for the body.
@@ -529,6 +533,7 @@ fn model_arrow_events(
             if let Some(x) = shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y))).and_then(|v| v.first()) {
                 ends.insert((id, *param.hash()), *x);
             }
+            if contract::enabled() { contract::param_arrow(body, &param.name(), rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(b.row)); }
             out.push((r, ExternalEvent::InitRefParam { param, id, own_param: None, in_pattern: None, rest: None }));
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
@@ -539,6 +544,8 @@ fn model_arrow_events(
         // The calls MIR makes on each row (records at a `Call` terminator).
         let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
             .filter_map(|r| Some((arrow_row(&r.arrow), r.call.as_deref()?.rsplit("::").next()?.to_owned()))).collect();
+        // (RV3_CONTRACT: the arrows drawn, by row and fact endpoints.)
+        let mut drawn: BTreeSet<(usize, String, String)> = BTreeSet::new();
         for arrow in &body.model.arrows {
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
             let record_call = recs.iter().find_map(|r| r.call.clone()).or_else(|| match arrow {
@@ -909,7 +916,19 @@ fn model_arrow_events(
                 let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
                 titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
             }
+            if contract::enabled() {
+                let (f, t) = ResourceAccessPoint_extract(&ev);
+                let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
+                contract::arrow(body, arrow, rec, &f.name(), &t.name(), line, copied, &vd.state_table);
+                drawn.insert((row, from_name.clone(), to_name.clone()));
+            }
             out.push((r, ev));
+        }
+        if contract::enabled() {
+            // (Source rows as the code panel numbers them, as marks are.)
+            let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
+            contract::transfers(body, &drawn, &vd.source_lines, &panel);
+            contract::body_census(body, &vd.state_table, &panel);
         }
     }
     ModelArrows { events: out, ends, titles, loans, named_ends, end_ys }
@@ -2557,6 +2576,9 @@ fn render_with(
         // structural ones, merged per (drawn leg, row). A fork or join
         // dot sits on the leg the branch leaves.
         let mut at: BTreeMap<(String, usize), (Vec<&'static str>, Vec<String>, bool)> = BTreeMap::new();
+        // (RV3_CONTRACT: each dot's boundaries, for the coverage check.)
+        let recording = contract::enabled();
+        let mut members: BTreeMap<(String, usize), Vec<&ModelBoundary>> = BTreeMap::new();
         for b in &place.boundaries {
             if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup") { continue; }
             // The model can name one path with its arms in either order
@@ -2624,6 +2646,7 @@ fn render_with(
                     None => continue,
                 }
             } else { drawn_leg(&relabel(&b.leg, b.row)) };
+            if recording { members.entry((leg.clone(), b.row)).or_default().push(b); }
             let entry = at.entry((leg, b.row)).or_default();
             for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
             for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
@@ -3104,6 +3127,10 @@ fn render_with(
                     }
                     for (x1, y1, x2, y2, title, part_state) in parts {
                         let shown_part = state_of(rap, &part_state);
+                        if recording {
+                            let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
+                            contract::stroke(&ctx, kind, &leg, p, Some(&part_state), &shown_part, lines, hash, None);
+                        }
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                         let mut line = VerticalLineData {
                             line_class: String::new(), hash, x1, x2, y1, y2,
@@ -3153,6 +3180,10 @@ fn render_with(
                 line_class: String::new(), hash, x1: px, x2: x, y1, y2, title, opacity: 1.0, dasharray: "none".to_owned(),
                 rv: format!(" data-rv-leg=\"{leg}\"{}", rv_of(None)),
             };
+            if recording {
+                let l = rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(fork);
+                contract::stroke(&ctx, rv_attrs::BRANCH_LINE, leg, fork, Some(&entry), &shown_state, (l, l), hash, None);
+            }
             append_arm_line(&shown_state, &mut line, rap, data, output, registry, leg, &rv_of);
             entry_slants.insert(leg.clone());
         }
@@ -3172,6 +3203,7 @@ fn render_with(
             let Some((r, y)) = y_of(row) else { continue };
             let other = body.exits.get(&row).is_none_or(|e| e.is_empty());
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
+            if recording { contract::stop_bar(&ctx, rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row), hash); }
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
             let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
             panel.dots.push_str(&render_stop_bar(rap, hash, r, x_of(leg), y as f64, &title));
@@ -3246,6 +3278,11 @@ fn render_with(
                     let others = drawn_spans.iter().any(|(l, spans)| *l != leg
                         && leg_arms(l).iter().any(|(b, _)| b == *key)
                         && spans.iter().any(|&(a, b)| a < q && b > p));
+                    if recording {
+                        let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
+                        let inactive = (!label.is_empty()).then_some(label.as_str());
+                        contract::stroke(&ctx, rv_attrs::BRANCH_LINE, &leg, p, Some(&entry), &gray, lines, hash, inactive);
+                    }
                     let title = if label.is_empty() {
                         let entry_state = state_of(rap, &entry);
                         stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &entry, &entry_state, &drawn_leg, false, false)
@@ -3285,6 +3322,11 @@ fn render_with(
             let Some((r1, y1, r2, y2, state)) = run else { return };
             if y2 - y1 < LINE_SPACE as i64 { return; }
             let mut pieces = Vec::new();
+            if recording {
+                let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(r1), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(r2));
+                let rows = (source_line(r1), source_line(r2));
+                contract::stroke(&ctx, rv_attrs::BRACKET, "", rows.0, None, &state, lines, hash, None);
+            }
             append_reference_bracket(output, registry, &mut pieces, vd, &[], rap, data, (r1, r2), (y1, y2), &state);
         };
         for (r1, y1, r2, y2, state) in std::mem::take(&mut trunk_runs) {
@@ -3309,6 +3351,10 @@ fn render_with(
                 }
             }
             let Some((r, row_y)) = y_of(row) else { continue };
+            if recording {
+                let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
+                contract::dot(&ctx, &leg, row, line, hash, &events, members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
+            }
             // An arm's dot on its fork row sits at the top of the arm's lane
             // (the end of the slant from the fork), on its join row at the
             // bottom (where the slant to the join starts).
