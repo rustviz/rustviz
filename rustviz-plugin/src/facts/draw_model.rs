@@ -1845,7 +1845,9 @@ impl BodyModel {
             }
             if selection == Selection::Effect && !effects.is_empty()
                 && effects.iter().all(|k| matches!(k, EffectKind::BorrowEnd | EffectKind::HoldEnd))
-                && before.as_ref().is_some_and(|b| before == after && !live_value(b))
+                // (Or a place with no cell on either side: its storage has
+                // ended, it has no line to put the dot on.)
+                && (before.as_ref().is_some_and(|b| before == after && !live_value(b)) || before.is_none() && after.is_none())
             {
                 selection = Selection::DeadHolderRelease;
             }
