@@ -288,10 +288,6 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
               for (key, (_, join)) in &model.branch_rows {
                 if let Some(row) = branches.get_mut(key) { if row.1.is_none() { row.1 = *join; } }
               }
-              let ret_ty = body.return_ty();
-              let env = body.typing_env(tcx);
-              let return_is_unit = ret_ty.is_unit();
-              let return_is_copy = tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(ret_ty));
               let branch_hirs = facts.switches.iter()
                 .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
                 .collect();
@@ -304,8 +300,6 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
                 arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
                 exits: crate::svg_generator::svg_frontend::timeline_panel::single::exit_rows(tcx, local_def_id),
                 loan_kinds: crate::svg_generator::svg_frontend::timeline_panel::single::loan_kinds(facts),
-                return_is_copy,
-                return_is_unit,
                 deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
                 boundary_hirs: BTreeMap::new(),
                 join_states: BTreeMap::new(),
@@ -395,10 +389,6 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
           for (key, (_, join)) in &model.branch_rows {
             if let Some(row) = branches.get_mut(key) { if row.1.is_none() { row.1 = *join; } }
           }
-          let ret_ty = body.return_ty();
-          let env = body.typing_env(tcx);
-          let return_is_unit = ret_ty.is_unit();
-          let return_is_copy = tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(ret_ty));
           let branch_hirs = facts.switches.iter()
             .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
             .collect();
@@ -411,8 +401,6 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
             exits: crate::svg_generator::svg_frontend::timeline_panel::single::exit_rows(tcx, def_id),
             loan_kinds: crate::svg_generator::svg_frontend::timeline_panel::single::loan_kinds(facts),
-            return_is_copy,
-            return_is_unit,
             deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
             boundary_hirs: BTreeMap::new(),
             join_states: BTreeMap::new(),

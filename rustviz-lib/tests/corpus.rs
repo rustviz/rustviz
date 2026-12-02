@@ -34722,6 +34722,209 @@ fn returns_do_not_use_same_named_columns_from_another_body_1966() {
     }
 }
 
+fn single_arrow_titles(svg: &str, id: &str) -> Vec<String> {
+    single_mark_titles(svg, "arrow", id)
+}
+
+fn single_mark_titles(svg: &str, kind: &str, id: &str) -> Vec<String> {
+    let strip_html = |s: &str| -> String {
+        let (mut out, mut in_tag) = (String::new(), false);
+        for ch in s.chars() {
+            match ch {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if !in_tag => out.push(ch),
+                _ => {}
+            }
+        }
+        out
+    };
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    doc.descendants()
+        .filter(|n| n.attribute("data-rv-kind") == Some(kind) && n.attribute("data-rv-id") == Some(id))
+        .map(|n| strip_html(n.attribute("data-tooltip-text").unwrap_or("")))
+        .collect()
+}
+
+// MIR witnesses: assign_branch_holder_1455 stores the arm's vec into a
+// temporary before assigning v at the join. In rv3_1916's condition, h is
+// assigned before switching on d; that loan must keep the direct wording.
+#[test]
+fn single_staged_branch_dots_follow_d1_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, must_contain, must_not_contain) in [
+        ("assign_branch_holder_1455", "v@L28:dot:static_borrow",
+            "This branch's value immutably borrows b; it is stored in v after the branches join",
+            "v immutably borrows a resource"),
+        ("assign_branch_holder_1455", "b@L28:dot:static_lend",
+            "b's resource is immutably borrowed by this branch's value, which is stored in v after the branches join",
+            "b's resource is immutably borrowed by v"),
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+acquire",
+            "the original reference held in m can't be used to access that data while the borrow is live",
+            "m can't be used while the borrow is live"),
+        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
+            "h.0 immutably borrows", "after the branches join"),
+        ("rv3_1916_drop_holder_short_circuit_release", "a@L7:dot:static_lend",
+            "a's resource is immutably borrowed", "after the branches join"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_mark_titles(&svg, "dot", id);
+        assert!(!titles.is_empty(), "{fixture}: missing {id}");
+        for title in titles {
+            assert!(title.contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {title:?}");
+            assert!(!title.contains(must_not_contain), "{fixture} {id}: forbidden {must_not_contain:?}, got {title:?}");
+        }
+    }
+}
+
+#[test]
+fn single_parameter_field_entry_clauses_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // rustc: P is not Copy (E0277), and takes(p) moves the entire P
+    // (E0382 on caller reuse). Holder::consume's MIR argument is Holder,
+    // whose r field has type &String, a shared borrow from the caller.
+    for (fixture, prefix, must_contain, must_not_contain) in [
+        ("struct_ref_field_param_moved_1506", "self.r@L12:dot:",
+            "self.r is an immutable borrow from the caller",
+            "self.r acquires ownership"),
+        ("for_head_moved_1129_1164", "h.hr@L33:dot:",
+            "h.hr is a mutable borrow from the caller",
+            "h.hr acquires ownership"),
+        ("non_copy_struct_move", "p.x@L5:dot:",
+            "p.x comes from the caller as part of p, which is moved in as a whole",
+            "p.x is a copy of the caller's value"),
+        ("aggregate_hold_end_1941", "value.0@L149:dot:",
+            "value.0 is a copy of the caller's value",
+            "which is moved in as a whole"),
+        ("book/c5_07_method_self_consume", "self.name@L6:dot:",
+            "self.name comes from the caller as part of self, which is moved in as a whole",
+            "self.name is a copy of the caller's value"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let ids: Vec<_> = doc.descendants().filter_map(|n| n.attribute("data-rv-id"))
+            .filter(|id| id.starts_with(prefix)).collect();
+        assert!(!ids.is_empty(), "{fixture}: missing {prefix}");
+        for id in ids {
+            for title in single_mark_titles(&svg, "dot", id) {
+                assert!(title.contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {title:?}");
+                assert!(!title.contains(must_not_contain), "{fixture} {id}: forbidden {must_not_contain:?}, got {title:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn single_param_fields_not_copied_from_caller_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // Non-Copy aggregate parameters move as a whole; projected fields do not
+    // receive separate "is a copy of the caller's value" arrows (rustc witness:
+    // Copy bound fails with E0277; caller use after call fails with E0382).
+    for (fixture, root_id, field_id) in [
+        ("non_copy_struct_move", "caller>p@L5:arrow:init_ref_param", "caller>p.x@L5:arrow:init_ref_param"),
+        ("copy_scope_end_uniform", "caller>pair@L8:arrow:init_ref_param", "caller>pair.1@L8:arrow:init_ref_param"),
+        ("nested_fields_params_patterns", "caller>r@L20:arrow:init_ref_param", "caller>r.tl.x@L20:arrow:init_ref_param"),
+        ("tuple_through_calls", "caller>p@L10:arrow:init_ref_param", "caller>p.1@L10:arrow:init_ref_param"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let root_titles = single_arrow_titles(&svg, root_id);
+        assert_eq!(root_titles.len(), 1, "{fixture}: missing root param arrow {root_id}");
+        assert!(!root_titles[0].contains("is a copy of the caller's value"),
+            "{fixture}: non-Copy root param arrow must not claim copy: {:?}", root_titles);
+        assert!(single_arrow_titles(&svg, field_id).is_empty(),
+            "{fixture}: projected field must not get its own caller init arrow {field_id}");
+    }
+}
+
+#[test]
+fn single_staged_branch_arrows_follow_d1_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // D1 staged branch results: MIR borrows into a staging temporary in the
+    // arm and assigns the visible binding only at `result_store` after the
+    // branches join. Direct arm init (`let h2 = if ...`) and a direct
+    // assignment inside a short-circuit condition (`{ h = H(&a); d }`) must
+    // NOT be labeled as staged.
+    for (fixture, id, must_contain, must_not) in [
+        ("assign_branch_holder_1455", "r>v@L26:arrow:static_borrow",
+            "This branch's value immutably borrows *r; it is stored in v after the branches join",
+            "Immutable borrow from *r to v"),
+        ("assign_branch_holder_1455", "b>v@L28:arrow:static_borrow",
+            "This branch's value immutably borrows b; it is stored in v after the branches join",
+            "Immutable borrow from b to v"),
+        ("assign_branch_reborrow_holder_1482", "r>v@L18:arrow:mutable_borrow",
+            "This branch's value mutably borrows *r; it is stored in v after the branches join",
+            "Mutable borrow from *r to v"),
+        ("rv3_issues/1677_drop_holder_reassign_if", "r>h.0@L12:arrow:static_borrow",
+            "This branch's reference immutably borrows *r; it is stored in h.0 after the branches join",
+            "Immutable borrow from *r to h.0"),
+        ("assign_branch_struct_fields_1483", "r>h.0@L26:arrow:static_borrow",
+            "This branch's reference immutably borrows *r; it is stored in h.0 after the branches join",
+            "Immutable borrow from *r to h.0"),
+        ("assign_branch_struct_fields_1483", "r>h2.0@L46:arrow:static_borrow",
+            "Immutable borrow from *r to h2.0",
+            "after the branches join"),
+        ("rv3_1916_drop_holder_short_circuit_release", "a>h.0@L7:arrow:static_borrow",
+            "Immutable borrow from a to h.0",
+            "after the branches join"),
+        ("rv3_1916_drop_holder_short_circuit_release", "a>h.0@L9:arrow:static_borrow",
+            "This branch's reference immutably borrows a; it is stored in h.0 after the branches join",
+            "Immutable borrow from a to h.0"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_arrow_titles(&svg, id);
+        assert_eq!(titles.len(), 1, "{fixture}: expected 1 arrow for {id}, got {titles:?}");
+        assert!(titles[0].contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {:?}", titles[0]);
+        assert!(!titles[0].contains(must_not), "{fixture} {id}: forbidden {must_not:?} in {:?}", titles[0]);
+    }
+}
+
+#[test]
+fn single_ref_slot_release_arrows_distinguish_slot_from_pointee_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // Releasing a borrow of a reference slot (`&r` / `&mut r`, MIR
+    // `Lender::Column`) names the reference slot, not "the data behind r";
+    // a reborrow (`&*r`, MIR `Lender::Deref`) names "the data behind r".
+    for (fixture, id, must_contain, must_not) in [
+        ("advanced_deref", "z>y@L7:arrow:mutable_die", "the reference slot y", "the data behind y"),
+        ("closure_captures_ref_var_1180", "show>r@L8:arrow:static_die", "the reference slot r", "the data behind r"),
+        ("closure_captures_ref_var_1180", "len>r@L10:arrow:static_die", "the data behind r", "the reference slot r"),
+        ("known_bugs/1638_chain_ref_scrutinee", "link>reference@L7:arrow:mutable_die", "the reference slot reference", "the data behind reference"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_arrow_titles(&svg, id);
+        assert_eq!(titles.len(), 1, "{fixture}: expected 1 arrow for {id}, got {titles:?}");
+        assert!(titles[0].contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {:?}", titles[0]);
+        assert!(!titles[0].contains(must_not), "{fixture} {id}: forbidden {must_not:?} in {:?}", titles[0]);
+    }
+}
+
+#[test]
+fn single_arrow_labels_never_leak_mir_locals_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // Temporary derefs in arrow place labels resolve to user bindings;
+    // raw MIR local names (`*_9`, `**_4`, `*_7`) never appear in tooltips.
+    for (fixture, id, must_contain, must_not) in [
+        ("arm_binding_value_1327", "d2>r2@L17:arrow:static_borrow", "Immutable borrow from *d2 to r2", "*_9"),
+        ("branch_local_ref_value_1453", "r>y@L17:arrow:static_borrow", "Immutable borrow from *r to y", "*_7"),
+        ("coerced_reborrow_end_1369", "gx1>s1@L13:arrow:static_borrow", "Immutable borrow from *gx1 to s1", "**_4"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles = single_arrow_titles(&svg, id);
+        assert!(titles.iter().any(|t| t.contains(must_contain)),
+            "{fixture} {id}: expected {must_contain:?} in {titles:?}");
+        assert!(!titles.iter().any(|t| t.contains(must_not)),
+            "{fixture} {id}: MIR name {must_not:?} leaked in {titles:?}");
+    }
+}
+
 #[test]
 fn single_source_text_port_pins_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {

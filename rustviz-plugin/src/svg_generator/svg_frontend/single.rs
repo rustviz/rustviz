@@ -50,9 +50,6 @@ pub(crate) struct SingleBody {
     /// Each loan's kind (mutable?), by loan id, from its `Borrow` fact: a
     /// release's kind is its loan's.
     pub loan_kinds: BTreeMap<usize, bool>,
-    /// MIR return type facts (replaces source-text signature heuristics).
-    pub return_is_copy: bool,
-    pub return_is_unit: bool,
     /// `(place, row)` pairs where MIR writes through a dereference (`*b = ...`,
     /// `*r = ...`), from `StatementKind::Assign` / `TerminatorKind::Call`.
     pub deref_writes: BTreeSet<(String, usize)>,
@@ -525,7 +522,10 @@ fn model_arrow_events(
             };
             let row = arrow_row(arrow);
             if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, &vd.source_lines, row, n).is_some()) { continue; }
-            if is_caller(&to) && column(&from).is_none() && body.return_is_unit { continue; }
+            if is_caller(&to) && column(&from).is_none() && body.model.return_is_unit { continue; }
+            // (A projected place with a column of its own, `p.a`, is drawn
+            // from that column.)
+            // (A pointee, `*b`, is never its reference's own column.)
             let own_column = |l: &str| !l.starts_with('*') && !l.starts_with('(') && column(l).is_some();
             // T2: a projected source (`(opt as Some).0`, `arr[0]`, `p.a[0]`) with
             // no column of its own is drawn from its deepest enclosing column as a
@@ -585,7 +585,9 @@ fn model_arrow_events(
                 && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
                 && (rec.is_some_and(|r| r.transfer == "copy") || copy_type(&from)
-                    || matches!(to, ResourceTy::Caller) && body.return_is_copy || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
+                    || matches!(to, ResourceTy::Caller) && body.model.return_is_copy
+                    || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
+            let staged = recs.iter().any(|r| r.staged_branch_result);
 
             // Pull syntax flags from `body.annotations` (never walk `external_events`).
             let target_callee = to_fn.then(|| callee(&to_name));
@@ -752,9 +754,9 @@ fn model_arrow_events(
                 Arrow::Release { lender, loan, .. } => {
                     loans.insert(id, vec![*loan]);
                     let loan_info = vd.state_table.loan(body.function, *loan);
-                    let of_ref_var = matches!(lender, Some(Lender::Column(_)))
-                        && to.is_ref()
-                        && loan_info.is_some_and(|l| l.through.is_none() && l.lender == to.name());
+                    // A loan of the reference column itself (its slot), not of
+                    // what it points to: the model's `Lender::Column`.
+                    let of_ref_var = matches!(lender, Some(Lender::Column(_))) && to.is_ref();
                     if let Some(info) = loan_info {
                         if info.runs && info.whole.contains(&to.name()) {
                             let same_row_lenders: BTreeSet<&str> = body.model.arrows.iter().filter_map(|a| match a {
@@ -805,9 +807,41 @@ fn model_arrow_events(
             // Never leak MIR downcast syntax like `(opt as Some).0` into tooltips.
             let named = named.filter(|l| !own_column(l) && !l.starts_with('(') && !l.contains(" as "));
             let named = named.or_else(|| to_place.is_some().then(|| ResourceAccessPoint_extract(&ev).0.name()));
-            if unique {
+            if unique && staged {
+                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                let src = named.unwrap_or_else(|| from_ty.name());
+                let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
+                titles.insert(id, format!(
+                    "This branch's value uniquely captures {}; it is stored in {} after the branches join",
+                    styled_name_html(&src), styled_name_html(&dst)
+                ));
+            } else if unique {
                 let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                 titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
+            } else if staged && matches!(&ev, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. } | ExternalEvent::Move { .. } | ExternalEvent::Copy { .. }) {
+                // D1: this arm writes into a staging value; the visible
+                // destination receives the selected value only at the common
+                // MIR assignment after the branches join.
+                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                let src = named.unwrap_or_else(|| from_ty.name());
+                let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
+                let src_html = styled_name_html(&src);
+                let dst_html = styled_name_html(&dst);
+                let what = if to_ty.extract_rap().is_some_and(|r| r.is_ref()) { "reference" } else { "value" };
+                let title = match &ev {
+                    ExternalEvent::MutableBorrow { .. } =>
+                        format!("This branch's {what} mutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
+                    ExternalEvent::StaticBorrow { .. } =>
+                        format!("This branch's {what} immutably borrows {src_html}; it is stored in {dst_html} after the branches join"),
+                    ExternalEvent::Move { .. } | ExternalEvent::Copy { .. } if from_ty.extract_rap().is_some_and(|r| r.is_fn()) =>
+                        format!("The call to {src_html} supplies the branch result. The assignment to {dst_html} takes place after the branches join."),
+                    ExternalEvent::Move { .. } =>
+                        format!("{src_html} is moved into the branch result. The assignment to {dst_html} takes place after the branches join."),
+                    ExternalEvent::Copy { .. } =>
+                        format!("{src_html} is copied into the branch result. The assignment to {dst_html} takes place after the branches join."),
+                    _ => unreachable!(),
+                };
+                titles.insert(id, title);
             } else if let Some(place) = named {
                 let what = match &ev {
                     ExternalEvent::Copy { .. } => "Copy",
@@ -1551,6 +1585,20 @@ impl<'a> Ctx<'a> {
                         hm::event_dot_owner_init_from_caller(name)
                     });
                 }
+                Fx::Init if b.structure == "fn_entry_field" => {
+                    events.push("acquire");
+                    let param = self.body.model.params.get(name);
+                    lines.push(if self.rap.is_ref() {
+                        hm::event_dot_ref_init_from_caller(name, self.rap.is_mutref())
+                    } else if let Some(part) = param.filter(|p| !p.whole && !p.copy) {
+                        hm::event_dot_param_part_moved_in(name, &part.arg)
+                    } else if param.is_some_and(|p| p.copy) {
+                        hm::event_dot_copy_init_from_caller(name)
+                    } else {
+                        // No argument classification: retain only the known origin.
+                        format!("{n} comes from the caller")
+                    });
+                }
                 Fx::Init if self.rap.is_closure() => {
                     events.push("acquire");
                     let mut captures: Vec<(String, &'static str)> = Vec::new();
@@ -1767,13 +1815,31 @@ impl<'a> Ctx<'a> {
                             }
                         }
                     }
+                    // D1: a loan into an arm's value whose destination gets it
+                    // only at the join (the model's `staged_branch_result` record).
+                    let staged_branch_result = |a: &Arrow| self.body.model.arrow_records.iter().find(|r| r.arrow == *a && r.staged_branch_result);
+                    // (Every arm's lender, when the arms share the row: `(if c
+                    // { &x } else { &s }, 1)`.)
+                    let mut staged: Vec<String> = Vec::new();
+                    for a in self.arrows_at(b.row) {
+                        if let (Arrow::Borrow { holder, lender, .. }, Some(r)) = (a, staged_branch_result(a)) {
+                            let label = r.place_label.clone().filter(|_| r.projected).unwrap_or_else(|| lender.clone());
+                            if holder == name && !staged.contains(&label) { staged.push(label); }
+                        }
+                    }
                     let hold = self.arrows_at(b.row).find_map(|a| match a {
-                        Arrow::Borrow { holder, kind, .. } if holder == name => Some(*kind),
+                        Arrow::Borrow { holder, kind, .. } if holder == name => Some((*kind, staged_branch_result(a).map(|_| staged.clone()))),
                         _ => None,
                     });
                     for (holder, kind, through) in lends.iter().cloned() {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                        if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
+                            if shown(lender).as_deref() == Some(name.as_str()) && *h == holder && *k == kind) && staged_branch_result(a).is_some())
+                        {
+                            lines.push(hm::event_dot_lend_to_branch_value(name, &holder, mutable, self.rap.holds_value(), self.rap.is_ref()));
+                            continue;
+                        }
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
                         if let Some(p) = protocol(self.body, self.source, b.row, &holder).filter(|_| macro_by.is_none()) {
                             let how = if mutable { "mutably" } else { "immutably" };
@@ -1831,11 +1897,13 @@ impl<'a> Ctx<'a> {
                             }
                         }
                     }
-                    if let Some(kind) = hold {
+                    if let Some((kind, staged)) = hold {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
                         let pointee_value = self.rap.points_to_copy();
-                        lines.push(if mutable {
+                        lines.push(if let Some(lenders) = staged {
+                            hm::event_dot_branch_value_borrows(name, &lenders, mutable)
+                        } else if mutable {
                             hm::event_dot_mut_borrow(name, pointee_value)
                         } else {
                             hm::event_dot_static_borrow(name, pointee_value)
@@ -2270,7 +2338,7 @@ fn render_with(
         // dot sits on the leg the branch leaves.
         let mut at: BTreeMap<(String, usize), (Vec<&'static str>, Vec<String>, bool)> = BTreeMap::new();
         for b in &place.boundaries {
-            if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_exit" | "cleanup") { continue; }
+            if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup") { continue; }
             // The model can name one path with its arms in either order
             // ("65.0/58.1", "58.1/65.0"): read the boundary's path from both.
             let canon = |l: &str| { let mut c: Vec<String> = l.split('/').filter(|c| !c.is_empty()).map(str::to_owned).collect(); c.sort_unstable(); c };
