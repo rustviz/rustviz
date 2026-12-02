@@ -12,8 +12,8 @@
 //!
 //! A column is its `data-hash`. Its segments are the `line` and
 //! `branch_line` elements, each reduced to its centre line: a hollow
-//! segment's two sides (`side1` / `side2`, or a main column's two
-//! `<line>`s) are averaged, the bevels and hover polygons ignored.
+//! segment's two sides (separate `side1` / `side2` parts or two
+//! `<line>`s in one group) are averaged, the bevels and hover polygons ignored.
 //! Positions are compared to `TOL` px: the plugin computes every shared
 //! point with the same arithmetic, so a real joint matches far closer.
 
@@ -292,6 +292,29 @@ fn mid(p: (f64, f64), q: (f64, f64)) -> (f64, f64) {
     ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0)
 }
 
+pub(super) fn is_branch_group(n: roxmltree::Node<'_, '_>) -> bool {
+    n.has_tag_name("g")
+        && n.attribute("data-rv-kind") == Some("branch_line")
+        && n.attribute("data-rv-id").is_some()
+        && n.attribute("data-rv-part").is_none()
+}
+
+/// A grouped arm owns its painted lines even when their generated ids
+/// differ from the group's id and from each other.
+pub(super) fn branch_group_lines<'a, 'input>(
+    n: roxmltree::Node<'a, 'input>,
+) -> Option<(&'a str, Vec<roxmltree::Node<'a, 'input>>)> {
+    let lines: Vec<_> = n.children().filter(|line| line.has_tag_name("line")).collect();
+    let hash = lines.first()?.attribute("data-hash").filter(|h| !h.is_empty())?;
+    let valid = match lines.as_slice() {
+        [line] => line.attribute("class") == Some("lent"),
+        [a, b] => a.attribute("class") == Some("hollow") && b.attribute("class") == Some("hollow")
+            && b.attribute("data-hash") == Some(hash),
+        _ => false,
+    };
+    (valid && n.attribute("data-hash").is_none_or(|own| own == hash)).then_some((hash, lines))
+}
+
 /// The points of `points="x y x y"` (or `x,y x,y`).
 fn points(s: &str) -> Vec<(f64, f64)> {
     let n: Vec<f64> = s.split(|c: char| c == ',' || c.is_whitespace())
@@ -411,7 +434,24 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                 });
             }
             "branch_line" => {
-                let Some(part @ ("line" | "side1" | "side2")) = n.attribute("data-rv-part") else { continue };
+                if n.parent().is_some_and(is_branch_group) {
+                    continue;
+                }
+                let (part, points, hash) = if is_branch_group(n) {
+                    let Some((stroke_hash, lines)) = branch_group_lines(n) else { continue };
+                    let points = match lines.as_slice() {
+                        [line] => ends(*line),
+                        [a, b] => {
+                            let (a, b) = (ends(*a), ends(*b));
+                            (mid(a.0, b.0), mid(a.1, b.1))
+                        }
+                        _ => unreachable!("a grouped arm has one lent line or two hollow sides"),
+                    };
+                    ("line", points, stroke_hash.to_owned())
+                } else {
+                    let Some(part @ ("line" | "side1" | "side2")) = n.attribute("data-rv-part") else { continue };
+                    (part, ends(n), hash)
+                };
                 let order = arms.len();
                 let e = arms.entry(base.clone()).or_insert_with(|| (order, Seg {
                     id: base, var: a("data-rv-var"), hash, main: false, cell: a("data-rv-cell"),
@@ -421,7 +461,7 @@ pub fn parse(doc: &roxmltree::Document) -> Geo {
                     arm_rows: n.parent().and_then(|g| g.attribute("data-arm-rows")).map(str::to_owned),
                     state: a("data-rv-state"), a: (0.0, 0.0), b: (0.0, 0.0),
                 }, BTreeMap::new()));
-                e.2.insert(part.to_owned(), ends(n));
+                e.2.insert(part.to_owned(), points);
             }
             "bracket" if claims_reference => {
                 if let Some((start, end)) = n.attribute("data-rv-reference-span").and_then(|span| span.split_once(':')) {
@@ -514,6 +554,20 @@ impl Geo {
         let dot = |var: &str, point| self.dots.iter()
             .find(|d| d.var == var && d.line == a.line && len((d.x, d.y), point) <= ARROW_REACH);
         dot(&a.var, a.pieces.first()?.0).zip(dot(&a.to, a.head?))
+    }
+
+    /// The drawn columns at the arrow ends, when each end reaches a
+    /// unique dot. A label can appear on several different columns.
+    pub(super) fn arrow_column_hashes(&self, id: &str) -> Option<(&str, &str)> {
+        let arrow = self.arrows.iter().find(|arrow| arrow.id == id)?;
+        let hash = |var: &str, end: Pt| {
+            let mut dots = self.dots.iter().filter(|d| {
+                d.var == var && d.line == arrow.line && len((d.x, d.y), end) <= ARROW_REACH
+            });
+            let dot = dots.next()?;
+            (dots.next().is_none() && !dot.hash.is_empty()).then_some(dot.hash.as_str())
+        };
+        hash(&arrow.var, arrow.pieces.first()?.0).zip(hash(&arrow.to, arrow.head?))
     }
 
     /// Straight shaft pieces and hop chords must stay on the event row.
@@ -1202,6 +1256,29 @@ mod unit {
         format!("{}{}<polygon data-hash=\"{var}\" points=\"0,0 1,1 2,2\" data-rv-id=\"{id}\" data-rv-kind=\"branch_line\" data-rv-var=\"{var}\"/>",
                 side(1.0, "side1"), side(-1.0, "side2"))
     }
+
+    #[test]
+    fn a_grouped_arm_anchors_the_segment_it_actually_touches() {
+        let trunk = line("s", 70.0, 95.0, 155.0);
+        let begin = dot("s", 70.0, 95.0, "acquire");
+        let end = dot("s", 92.0, 185.0, "move");
+        let branch = |strokes: &str| format!(
+            r#"{trunk}{begin}{end}
+            <g data-rv-id="arm" data-rv-kind="branch_line" data-rv-var="s">
+                {strokes}<polygon points="68,155 72,155 94,185 90,185"/>
+            </g>"#
+        );
+        let strokes = r#"
+            <line class="hollow" data-hash="s" x1="68.6" x2="90.6" y1="156" y2="186"
+                data-rv-kind="branch_line" data-rv-id="arm#2/side1" data-rv-part="side1"/>
+            <line class="hollow" data-hash="s" x1="71.4" x2="93.4" y1="154" y2="184"
+                data-rv-kind="branch_line" data-rv-id="arm#3/side2" data-rv-part="side2"/>"#;
+        assert!(invs(&branch(strokes)).is_empty());
+        assert_eq!(invs(&branch("")), ["line-ends-nowhere"]);
+        let gap = strokes.replace("y1=\"156\"", "y1=\"163\"").replace("y1=\"154\"", "y1=\"161\"");
+        assert_eq!(invs(&branch(&gap)), ["line-ends-nowhere", "line-starts-nowhere"]);
+    }
+
     fn arrow(id: &str, var: &str, to: &str, pts: &str, head: &str) -> String {
         format!("<g data-rv-id=\"{id}\" data-rv-kind=\"arrow\" data-rv-var=\"{var}\" data-rv-to=\"{to}\" \
                  data-rv-line=\"1\" data-tooltip-text=\"{id}\"><polyline class=\"arrow-shaft\" points=\"{pts}\"/>\

@@ -40,6 +40,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::geometry::{branch_group_lines, is_branch_group};
+
 /// Violations main has today: (snippet, invariant, issue). Snippet names
 /// are file stems, with `edition2024/`, `book/` or `known_bugs/` before
 /// the ones in those directories. One entry covers every violation of
@@ -206,6 +208,31 @@ struct Arrow {
     event: String,
     line: u32,
     tip: String,
+    columns: Option<(String, String)>,
+}
+
+#[derive(Clone, Copy)]
+struct ArrowColumn<'a> {
+    name: &'a str,
+    hash: Option<&'a str>,
+}
+
+impl ArrowColumn<'_> {
+    /// Reject a proven difference in column identity. Some arrows
+    /// connect to a call logo or have no uniquely attached dot.
+    fn matches(self, other: Self) -> bool {
+        self.name == other.name && self.hash.zip(other.hash).is_none_or(|(a, b)| a == b)
+    }
+}
+
+impl Arrow {
+    fn from_column(&self) -> ArrowColumn<'_> {
+        ArrowColumn { name: &self.var, hash: self.columns.as_ref().map(|(a, _)| a.as_str()) }
+    }
+
+    fn to_column(&self) -> ArrowColumn<'_> {
+        ArrowColumn { name: &self.to, hash: self.columns.as_ref().map(|(_, b)| b.as_str()) }
+    }
 }
 
 #[derive(Default)]
@@ -278,23 +305,31 @@ pub fn parse(svg: &str) -> Fig {
                 });
             }
             kind @ ("line" | "branch_line") => {
-                // A conditional's arm segment is drawn by its parts; its
-                // hover polygon (no part) and bevels carry no line.
-                if kind == "branch_line" && !matches!(part, Some("line" | "side1" | "side2")) {
-                    continue;
-                }
-                let lines = n.descendants().filter(|c| c.has_tag_name("line"))
-                    .map(|l| (num(l, "x1"), num(l, "y1"), num(l, "x2"), num(l, "y2")))
-                    .collect();
+                let (hash, strokes) = if is_branch_group(n) {
+                    let Some((hash, strokes)) = branch_group_lines(n) else { continue };
+                    (hash.to_owned(), strokes)
+                } else {
+                    // A branch's hover polygon and bevels carry no segment.
+                    if kind == "branch_line" && (n.parent().is_some_and(is_branch_group)
+                        || !matches!(part, Some("line" | "side1" | "side2"))) {
+                        continue;
+                    }
+                    (hash, n.descendants().filter(|c| c.has_tag_name("line")).collect())
+                };
+                let lines = strokes.into_iter().map(|l| (num(l, "x1"), num(l, "y1"), num(l, "x2"), num(l, "y2"))).collect();
                 fig.segs.push(Seg { id, var, hash, main: kind == "line", state: a("data-rv-state"), tip: plain(&a("data-tooltip-text")), lines });
             }
-            "arrow" => fig.arrows.push(Arrow {
-                id, var,
-                to: a("data-rv-to"),
-                event: a("data-rv-event"),
-                line: a("data-rv-line").parse().unwrap_or(0),
-                tip: plain(&a("data-tooltip-text")),
-            }),
+            "arrow" => {
+                let columns = fig.geo.arrow_column_hashes(&id).map(|(a, b)| (a.to_owned(), b.to_owned()));
+                fig.arrows.push(Arrow {
+                    id, var,
+                    to: a("data-rv-to"),
+                    event: a("data-rv-event"),
+                    line: a("data-rv-line").parse().unwrap_or(0),
+                    tip: plain(&a("data-tooltip-text")),
+                    columns,
+                });
+            }
             "header" => {
                 fig.header_x.entry(hash).or_insert(num(n, "x"));
                 fig.header_vars.insert(var);
@@ -706,7 +741,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             .collect();
         let shared = a.event == "static_die";
         // (The loans it holds since it was last re-pointed by a copy.)
-        let kinds = loan_kinds_into(&arrows, &fig.header_vars, holder, lender, a.line, 0);
+        let kinds = loan_kinds_into(&arrows, &fig.header_vars, a.from_column(), a.to_column(), a.line, 0);
         if !kinds.is_empty() && !kinds.contains(if shared { "static" } else { "mutable" }) {
             out.push(("borrow-kind-mismatch", format!("{}: {}", a.id, a.tip)));
         }
@@ -749,20 +784,27 @@ fn repoints(c: &Arrow, holder: &str, headers: &HashSet<String>) -> bool {
 /// holds at `line`: those of the borrow arrows from `lender` into it after
 /// it was last re-pointed by a copy (`r = r2;`), or else, of that copy's
 /// source then (#1521). Empty when none is drawn.
-fn loan_kinds_into(arrows: &[&Arrow], headers: &HashSet<String>, holder: &str, lender: &str, line: u32, depth: u32) -> BTreeSet<&'static str> {
+fn loan_kinds_into(
+    arrows: &[&Arrow], headers: &HashSet<String>,
+    holder: ArrowColumn<'_>, lender: ArrowColumn<'_>, line: u32, depth: u32,
+) -> BTreeSet<&'static str> {
+    let copies_into_holder = |c: &Arrow| repoints(c, holder.name, headers) && holder.matches(c.to_column());
     let repoint = arrows.iter()
-        .filter(|c| repoints(c, holder, headers) && c.var != lender && c.line <= line)
+        .filter(|c| copies_into_holder(c))
+        .filter(|c| !lender.matches(c.from_column()) && c.line <= line)
         .map(|c| c.line)
         .max();
     let kinds: BTreeSet<&'static str> = arrows.iter()
         .filter(|b| matches!(b.event.as_str(), "static_borrow" | "mutable_borrow")
-            && b.var == lender && b.to == holder && b.line <= line && repoint.is_none_or(|r| b.line >= r))
+            && lender.matches(b.from_column()) && holder.matches(b.to_column())
+            && b.line <= line && repoint.is_none_or(|r| b.line >= r))
         .map(|b| if b.event == "static_borrow" { "static" } else { "mutable" })
         .collect();
     match repoint {
         Some(r) if kinds.is_empty() && depth < 8 => arrows.iter()
-            .filter(|c| repoints(c, holder, headers) && c.line == r)
-            .flat_map(|c| loan_kinds_into(arrows, headers, &c.var, lender, r, depth + 1))
+            .filter(|c| copies_into_holder(c))
+            .filter(|c| c.line == r)
+            .flat_map(|c| loan_kinds_into(arrows, headers, c.from_column(), lender, r, depth + 1))
             .collect(),
         _ => kinds,
     }
@@ -857,6 +899,33 @@ mod unit {
     }
 
     #[test]
+    fn grouped_arm_marks_require_a_painted_approach_on_the_column() {
+        // The existing arm-call fixtures witness the move and mutable
+        // borrow end. In breakless_loop_return_1041, brk drops b on exit.
+        let hollow = r#"<line class="hollow" data-hash="1" x1="68.25" x2="68.25" y1="95" y2="155"/>
+            <line class="hollow" data-hash="1" x1="71.75" x2="71.75" y1="95" y2="155"/>"#;
+        let lent = r#"<line class="lent" data-hash="1" x1="70" x2="70" y1="95" y2="155"/>"#;
+        let mut connected = Vec::new();
+        for (state, stroke, event, drop, invariant) in [
+            ("full_privilege", hollow, "move", false, "event-on-dead-column"),
+            ("revoked_privilege", lent, "mutable_reacquire owner_go_out_of_scope", false, "event-on-dead-column"),
+            ("full_privilege", hollow, "owner_go_out_of_scope", true, "drop-without-value"),
+        ] {
+            let mark = dot("s", 1, 155, event, drop, event);
+            let body = |stroke: &str| format!(
+                r#"<g data-rv-id="arm" data-rv-kind="branch_line" data-rv-var="s" data-rv-state="{state}">
+                    {stroke}<polygon data-hash="1" points="68,95 72,95 72,155 68,155"/>
+                </g>{mark}"#
+            );
+            connected.extend(invs(&body(stroke)).into_iter().map(|kind| (event, kind)));
+            assert_eq!(invs(&body("")), [invariant], "{event}, hover polygon alone");
+            let another_column = stroke.replace("data-hash=\"1\"", "data-hash=\"2\"");
+            assert_eq!(invs(&body(&another_column)), [invariant], "{event}, other column");
+        }
+        assert!(connected.is_empty(), "{connected:?}");
+    }
+
+    #[test]
     fn a_payload_move_allows_only_a_restricted_continuation() {
         let start = [
             header("p", 1), line("p", 1, 95, 155, "full_privilege"),
@@ -907,6 +976,34 @@ mod unit {
         format!("<g data-rv-id=\"{from}>{to}@L{line}:arrow:{ev}\" data-rv-kind=\"arrow\" data-rv-var=\"{from}\" \
                  data-rv-to=\"{to}\" data-rv-event=\"{ev}\" data-rv-line=\"{line}\" data-tooltip-text=\"{tip}\"/>")
     }
+
+    #[test]
+    fn a_return_uses_the_columns_its_arrow_reaches() {
+        // Separate function bodies can draw the same labels. The first
+        // body's shared borrow says nothing about the second body's return.
+        let mark = |var, hash, x, y, row, event| dot(var, hash, y, event, false, event)
+            .replace("cx=\"70\"", &format!("cx=\"{x}\" data-rv-line=\"{row}\""));
+        let routed = |from, to, event, row, x1, x2, y| arrow(from, to, event, row).replace("/>", &format!(
+            r#"><polyline class="arrow-shaft" points="{x1},{y} {x2},{y}"/>
+            <polygon class="arrow-head" points="{x2},{} {x2},{y} {x2},{}"/></g>"#, y - 3, y + 3,
+        ));
+        let body = |first_lender, first_holder| [
+            mark("s", first_lender, 70, 95, 1, "acquire"),
+            mark("r", first_holder, 140, 95, 1, "static_borrow"),
+            routed("s", "r", "static_borrow", 1, 75, 135, 95),
+            mark("s", 3, 70, 155, 3, "acquire mutable_reacquire"),
+            mark("r", 4, 140, 155, 3, "acquire mutable_die"),
+            routed("r", "s", "mutable_die", 3, 135, 75, 155),
+        ].concat();
+        let arrow_mismatch = |body: &str| {
+            check(&parse(&svg(body, "")), "").into_iter().any(|(kind, detail)| {
+                kind == "borrow-kind-mismatch" && detail.starts_with("r>s@L3:arrow:mutable_die:")
+            })
+        };
+        assert!(!arrow_mismatch(&body(1, 2)));
+        assert!(arrow_mismatch(&body(3, 4)));
+    }
+
     fn bracket(var: &str, hash: u32) -> String {
         format!("<path data-hash=\"{hash}\" data-rv-id=\"{var}:bracket\" data-rv-kind=\"bracket\" data-rv-var=\"{var}\"/>")
     }
