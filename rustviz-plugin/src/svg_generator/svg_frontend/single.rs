@@ -338,14 +338,15 @@ fn model_arrow_events(
         // (Only a call: `f()`, or a path the walk names. A temporary, an
         // operand or a projection of a call's result (`<temp>`,
         // `(f()_as_Some).0`) isn't one.)
-        let mut function = |name: &str| {
+        let mut function = |name: &str, record_call: Option<&str>| {
             // (A call's result comes from its plain name, `String::from`;
             // an argument goes to `drop()`.)
-            // (Never a projected place: `list[_]`, `(*r).f`, `p.0`.)
+            // Only the callee of the arrow's MIR occurrence (its record's
+            // `Call` terminator): never a projected place (`list[_]`), a
+            // staging copy before the call, or a closure named as a call.
             let name = callee(name);
-            let call = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '!' | '<' | '>'))
-                && !name.starts_with('<');
-            if !call { return None; }
+            let last = |s: &str| s.rsplit("::").next().unwrap_or(s).to_owned();
+            if !record_call.is_some_and(|c| last(c) == last(&name)) { return None; }
             Some(ResourceTy::Value(fns.get(&name).cloned().unwrap_or_else(|| {
                 // (A small hash after every place's: the colour CSS has a
                 // rule per hash up to the largest.)
@@ -374,33 +375,27 @@ fn model_arrow_events(
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
+            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?}",
+                body.fn_line, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call); }
         }
-        // A transfer of a pointee (`*b`, `*r`): MIR moves or copies what
-        // the column points to, not the column. When the model also has
-        // the same transfer from the column itself on the row, that one is
-        // the pointee's twin and isn't drawn again.
-        let deref_twin = |arrow: &Arrow| match arrow {
-            Arrow::Move { from, to, row } | Arrow::Copy { from, to, row } if !from.starts_with('*') => body.model.arrows.iter().any(|a| match a {
-                Arrow::Move { from: f, to: t, row: r } | Arrow::Copy { from: f, to: t, row: r } => r == row && t == to && f.trim_start_matches('*') == from && f.starts_with('*'),
-                _ => false,
-            }),
-            _ => false,
-        };
         for arrow in &body.model.arrows {
-            if deref_twin(arrow) { continue; }
-            // (One arrow per transfer: `*s` and `s` lent to one call on a
-            // row are one loan as drawn, from the column.)
-            if let Arrow::Borrow { lender, holder, kind, row } = arrow {
-                if lender.starts_with('*') && body.model.arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender: l, holder: h, kind: k, row: r }
-                    if l == lender.trim_start_matches('*') && h == holder && k == kind && r == row)) { continue; }
-            }
+            // The arrow's MIR occurrences (A's records, arrj1): the one at a
+            // call names the callee; the transferred place and its
+            // projection label the arrow.
+            let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
+            let record_call = recs.iter().find_map(|r| r.call.clone());
+            let rec = recs.iter().find(|r| r.call.is_some()).or(recs.first()).copied();
             // The place the record names, when the column it's drawn on is
-            // another (a pointee, `*b`, drawn on `b`'s column).
-            let named = match arrow {
-                Arrow::Move { from, .. } | Arrow::Copy { from, .. } | Arrow::Return { from, .. } if from.starts_with('*') => Some(from.clone()),
-                Arrow::Borrow { lender, .. } if lender.starts_with('*') => Some(lender.clone()),
-                _ => None,
-            };
+            // another (a pointee `*b` drawn on `b`'s column, a field `p.a`
+            // moved out of `p`).
+            let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. }))
+                .and_then(|r| r.place_label.clone())
+                .filter(|label| match arrow {
+                    Arrow::Move { from, .. } | Arrow::Copy { from, .. } => label != from,
+                    Arrow::Borrow { lender, .. } => label != lender,
+                    _ => false,
+                });
+            let unique = rec.is_some_and(|r| r.transfer == "unique") || matches!(arrow, Arrow::Borrow { kind: "unique", .. });
             let (from, to) = match arrow {
                 Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.clone(), to.clone()),
                 Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned()),
@@ -413,6 +408,9 @@ fn model_arrow_events(
                 }
                 _ => continue,
             };
+            // (A projected place with a column of its own, `p.a`, is drawn
+            // from that column.)
+            let from = match &named { Some(l) if column(l).is_some() => l.clone(), _ => from };
             // A macro's borrow or move is stated on the column's dot.
             if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
             let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
@@ -421,8 +419,8 @@ fn model_arrow_events(
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
-            let from_ty = column(&from).or_else(|| function(&from));
-            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to)) };
+            let from_ty = column(&from).or_else(|| function(&from, record_call.as_deref()));
+            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref())) };
             let (from_name, to_name) = (from.clone(), to.clone());
             let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
             // (One call's result into another call, `shout(String::from("u"))`,
@@ -455,7 +453,7 @@ fn model_arrow_events(
             let copy_type = |ty: &ResourceTy| ty.extract_rap().is_some_and(|rap| !rap.is_fn()
                 && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
-                && (copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
+                && (rec.is_some_and(|r| r.transfer == "copy") || copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
             let ev = match arrow {
                 Arrow::Move { .. } | Arrow::Return { .. } if copied => ExternalEvent::Copy {
                     from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, pointee: None,
@@ -486,7 +484,8 @@ fn model_arrow_events(
             // A closure's unique capture (`&uniq`, rustc's kind for a
             // closure writing through a `&mut` it captures) isn't an
             // ordinary shared borrow.
-            if matches!(arrow, Arrow::Borrow { kind: "unique", .. }) {
+            let named = named.filter(|l| column(l).is_none());
+            if unique {
                 let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                 titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
             } else if let Some(place) = named {
