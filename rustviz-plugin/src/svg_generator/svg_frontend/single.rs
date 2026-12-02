@@ -1133,6 +1133,15 @@ fn render_with(
             // fork and the arm's first observed row, as for an `if` arm)
             // holds its first observed cell from the fork on: the arm cell
             // at its entry.
+            // The rows a sibling arm of this arm's branch runs (where the
+            // model has a boundary on a leg through it): this arm doesn't
+            // run them, whatever span its observations claim (an `if`'s
+            // implicit `else` observed from before the fork to the join),
+            // so it isn't drawn there (the inactive segments are).
+            let sibling_rows: BTreeSet<usize> = leg_arms(&leg).pop().map(|(branch, index)| place.boundaries.iter()
+                .filter(|b| !matches!(b.structure, "fork" | "join")
+                    && leg_arms(&b.leg).iter().any(|(br, i)| *br == branch && *i != index))
+                .map(|b| b.row).collect()).unwrap_or_default();
             let entry_fill: Option<(usize, usize, Permission)> = arm.and_then(|(fork, _)| {
                 let fork = fork?;
                 let first = intervals.iter().filter(|iv| iv.from > fork && has_value(&iv.state)).min_by_key(|iv| iv.from)?;
@@ -1179,6 +1188,7 @@ fn render_with(
                     let unobserved = place.unobserved.iter().filter(|(l, _)| drawn_leg(l) == leg)
                         .flat_map(|(_, ranges)| ranges).any(|&(from, to)| from < q && p < to);
                     if (!covered || unobserved) && entering.is_none() { continue; }
+                    if sibling_rows.iter().any(|&r| p < r && r < q || r == p && arm.is_some_and(|(fork, _)| fork != Some(p))) { continue; }
                     let state = &state;
                     let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
                     if y2 <= y1 { continue; }
