@@ -375,10 +375,9 @@ fn model_arrow_events(
                 Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned()),
                 Arrow::Borrow { lender, holder, .. } => (lender.clone(), holder.clone()),
                 Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), row, .. } => {
-                    // A release starts on its holder only while the holder is live.
-                    let live = shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
-                        .any(|ivs| ivs.iter().filter(|iv| iv.from < *row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))));
-                    if !live { continue; }
+                    // A release starts on its holder only while the holder is
+                    // live (D12: a dead holder's end is stated on the lender's dot).
+                    if !holder_live_at(body, holder, *row) { continue; }
                     (holder.clone(), l.clone())
                 }
                 _ => continue,
@@ -411,7 +410,18 @@ fn model_arrow_events(
             };
             if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
             if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
+            // A value of a `Copy` type is copied, not moved, as the default
+            // words it: a call's `u32` result into `v`, a shared reference
+            // passed on. (MIR moves a call's result into its destination;
+            // the source keeps its value either way.)
+            let copy_type = |ty: &ResourceTy| ty.extract_rap().is_some_and(|rap| !rap.is_fn()
+                && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
+            let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
+                && (copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
             let ev = match arrow {
+                Arrow::Move { .. } | Arrow::Return { .. } if copied => ExternalEvent::Copy {
+                    from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, pointee: None,
+                    id, break_alt: None, of_const: None },
                 Arrow::Move { .. } | Arrow::Return { .. } => ExternalEvent::Move {
                     carried_with: None, from, to, is_partial: false, into_closure: false, loop_head: Default::default(),
                     via_try: None, id, break_alt: None, break_out: false, closure_value: false },
@@ -439,6 +449,24 @@ fn model_arrow_events(
         }
     }
     (out, ends)
+}
+
+/// A holder is live at `row` while its place has a value on some leg
+/// just before it (the rule for a release arrow's start, After round B).
+fn holder_live_at(body: &SingleBody, holder: &str, row: usize) -> bool {
+    shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
+        .any(|ivs| ivs.iter().filter(|iv| iv.from < row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))))
+}
+
+/// The last row before `row` where a holder is used: its last boundary
+/// with an effect (a loan given or taken, a move, a copy), else the end
+/// of its last observation with a value (D12).
+fn holder_last_use(body: &SingleBody, holder: &str, row: usize) -> Option<usize> {
+    let place = body.model.places.get(&shown(holder)?)?;
+    place.boundaries.iter()
+        .filter(|b| b.row < row && b.effects.iter().any(|e| !matches!(e, Fx::BorrowEnd | Fx::HoldEnd | Fx::ScopeEnd | Fx::StorageDead | Fx::Drop)))
+        .map(|b| b.row).max()
+        .or_else(|| place.legs.values().flatten().filter(|iv| iv.to < row && has_value(&iv.state)).map(|iv| iv.to).max())
 }
 
 /// The state that holds on both of two paths: a value on one path only
@@ -772,8 +800,19 @@ impl Ctx<'_> {
                         let kinds = self.released_kinds(b.row, name, true);
                         let mutable = if kinds.len() == 1 { kinds.contains(&true) } else { before.is_some_and(|p| p.mutable) };
                         events.push(if mutable { "mutable_reacquire" } else { "static_reacquire" });
+                        // D12: a loan whose holder is already dead ends here
+                        // with no arrow from the holder; the dot says so,
+                        // and when the holder was last used.
+                        let dead_holder = self.arrows_at(b.row).find_map(|a| match a {
+                            Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. }
+                                if l == name && !holder_live_at(self.body, h, b.row) => Some(h.clone()),
+                            _ => None,
+                        });
                         lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                             else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
+                        if let Some((h, last)) = dead_holder.as_deref().and_then(|h| holder_last_use(self.body, h, b.row).map(|l| (h, l))) {
+                            lines.push(format!("{n} is no longer borrowed: the borrow ended here (its holder {} was last used at L{last})", styled_name_html(h)));
+                        }
                     }
                 }
                 Fx::Repoint => { events.push("acquire"); lines.push(format!("{n} is given another reference")); }
@@ -1172,7 +1211,11 @@ fn render_with(
                 if live.windows(2).any(|w| w[0].state != w[1].state) {
                     return live.iter().map(|iv| iv.state.clone()).reduce(merge_paths);
                 }
-                cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, !arm_only.contains(iv), iv.to))
+                // (An arm's interval that goes on past the row counts as the
+                // leg's own here: `arm_only` compares by value, and the leg's
+                // own interval can equal an arm's, `drained` lent to `drain`
+                // over a `for` loop.)
+                cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, iv.to > row || !arm_only.contains(iv), iv.to))
                     .map(|iv| iv.state.clone())
             };
             let had_value_before = |row: usize| place.legs.values().flatten().any(|iv| iv.from < row && has_value(&iv.state));
@@ -1243,6 +1286,10 @@ fn render_with(
                     let entering = entry_fill.as_ref().filter(|(fork, first, _)| *fork <= p && q <= *first).map(|(_, _, cell)| cell.clone());
                     let state = entering.clone().or_else(|| state_at(p))
                         .or_else(|| gives_value.then(|| intervals.iter().find(|iv| iv.from > p).map(|iv| iv.state.clone())).flatten());
+                    if std::env::var("RV3_STATE_DEBUG").is_ok_and(|n| n == *rap.name()) {
+                        eprintln!("RV3_STATE_DEBUG leg {leg:?} piece {p}-{q} entering {} state {:?} intervals {:?}", entering.is_some(), state,
+                            intervals.iter().filter(|iv| iv.from <= q && iv.to >= p).map(|iv| (iv.from, iv.to, iv.state.init, iv.state.shared, iv.state.mutable)).collect::<Vec<_>>());
+                    }
                     let Some(state) = state.filter(has_value) else { continue };
                     // Never through a row the model doesn't observe the place
                     // on this leg: some observation must cover the whole

@@ -6045,6 +6045,12 @@ fn arm_parent(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeMap<u64, Time
 /// side (left of a left arm, right of a right arm). The inner side lies
 /// on, or against, the other arm's dashed leg (#1309). `None` elsewhere.
 fn diamond_arm_outer_left(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeMap<u64, TimelineColumnData>, id: usize, x: i64) -> Option<bool> {
+    // (A given arrow's arm dot is off its column's own x: the arm's outer
+    // side is away from the column, clear of its other legs.)
+    if given_arrow(id) {
+        let parent_x = ro_layout.get(hash)?.x_val;
+        return (x != parent_x).then_some(x < parent_x);
+    }
     match arm_parent(hash, vd, ro_layout, id)? {
         (parent_x, true) if x != parent_x => Some(x < parent_x),
         _ => None,
