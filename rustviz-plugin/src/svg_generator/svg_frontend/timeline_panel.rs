@@ -6066,6 +6066,12 @@ thread_local! {
     /// (route repairs and the untangling search keep what they have once
     /// it runs out): a count, so the drawing is deterministic.
     static ARROW_PROBES_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// A given arrow's title from its model record, where the event kind's
+    /// own wording would name another place (a pointee, `*b`).
+    static ARROW_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// A given arrow's end on a dot that isn't on its row's line (an arm's
+    /// dot at the top or bottom of its lane): that dot's y.
+    static ARROW_END_YS: std::cell::RefCell<BTreeMap<(usize, u64), i64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Where the given arrows' ends are drawn: the column at the x of its
     /// dot on that row (an arm's dot is off the column's own x), by
     /// (event id, column hash).
@@ -6110,6 +6116,8 @@ pub(super) fn render_given_arrows(
     registry: &Handlebars,
     events: Vec<(usize, ExternalEvent)>,
     ends: BTreeMap<(usize, u64), i64>,
+    titles: BTreeMap<usize, String>,
+    end_ys: BTreeMap<(usize, u64), i64>,
     positions: DotPositions,
     legs: Vec<Piece>,
     cols: Vec<Piece>,
@@ -6127,6 +6135,8 @@ pub(super) fn render_given_arrows(
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
     ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
+    ARROW_TITLES.with(|t| *t.borrow_mut() = titles);
+    ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     let painted = dots.lanes.painted_bottom;
@@ -6137,6 +6147,8 @@ pub(super) fn render_given_arrows(
     ARROW_LINE_MAP.with(|m| m.set(None));
     ARROW_PROBES_LEFT.with(|d| d.set(None));
     ARROW_ENDS.with(|e| e.set(None));
+    ARROW_TITLES.with(|t| t.borrow_mut().clear());
+    ARROW_END_YS.with(|t| t.borrow_mut().clear());
     painted
 }
 
@@ -8019,6 +8031,9 @@ fn render_generic_arrow(
             }
             _ => {}
         }
+    }
+    if given_arrow(id) {
+        if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&id).cloned()) { title = given; }
     }
     if layout.unique_closure_captures.contains(&id) && !layout.aggregate_titles.contains_key(&id) {
         title = hover_messages::unique_closure_capture(from, to);
@@ -12713,7 +12728,7 @@ pub(crate) fn event_anchor(history: &[(usize, Event)], i: usize, kind: BoundaryK
 /// branches), for the arrows and call icons that meet that event's dot.
 /// The line's row when the column has no such event.
 fn column_event_y(vd: &VisualizationData, hash: &u64, id: usize, line: usize) -> i64 {
-    if given_arrow(id) { return get_y_axis_pos(line); }
+    if given_arrow(id) { return ARROW_END_YS.with(|t| t.borrow().get(&(id, *hash)).copied()).unwrap_or_else(|| get_y_axis_pos(line)); }
     fn find(history: &[(usize, Event)], id: usize) -> Option<i64> {
         history.iter().enumerate().find_map(|(i, (_, ev))| match ev {
             Event::Branch { branch_history, .. } =>
