@@ -334,7 +334,10 @@ fn model_arrow_events(
         // operand or a projection of a call's result (`<temp>`,
         // `(f()_as_Some).0`) isn't one.)
         let mut function = |name: &str| {
-            let call = name.ends_with("()") && !name.starts_with('<') && !name.starts_with('(');
+            // (A call's result comes from its plain name, `String::from`;
+            // an argument goes to `drop()`.)
+            let call = !name.starts_with('<') && !name.starts_with('(') && !name.contains(' ')
+                && (name.ends_with("()") || !name.contains('.'));
             let name = callee(name);
             if !call && !fns.contains_key(&name) { return None; }
             Some(ResourceTy::Value(fns.get(&name).cloned().unwrap_or_else(|| {
