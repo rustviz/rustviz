@@ -1549,7 +1549,10 @@ fn render_with(
                     // the arm's lane isn't drawn there a second time.
                     if arm.is_some_and(|(_, join)| join.is_some_and(|j| p >= j)) {
                         let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
-                        if all_legs.get(&parent).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state))) { continue; }
+                        // (only where both say the same: where they differ,
+                        // a loop's back edge, the arm's own state stays)
+                        if all_legs.get(&parent).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state)
+                            && intervals.iter().any(|own| own.from <= p && own.to >= q && own.state == iv.state))) { continue; }
                     }
                     // A line doesn't go on from a dot that ends its scope
                     // (unless the same dot gives it a new value).
