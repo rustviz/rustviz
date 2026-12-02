@@ -425,7 +425,11 @@ fn model_arrow_events(
                 Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), row, .. } => {
                     // A release starts on its holder only while the holder is
                     // live (D12: a dead holder's end is stated on the lender's dot).
-                    if !holder_live_at(body, holder, *row) { continue; }
+                    // (A loan taken and released on one row, `match &t { s =>
+                    // println!("{}", s) }`: the holder is live within the row.)
+                    let one_row = body.model.arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender: ln, holder: h, row: r, .. }
+                        if h == holder && r == row && shown(ln).as_deref() == Some(l.as_str())));
+                    if !holder_live_at(body, holder, *row) && !one_row { continue; }
                     (holder.clone(), l.clone())
                 }
                 _ => continue,
@@ -989,7 +993,9 @@ impl Ctx<'_> {
                         // and when the holder was last used.
                         let dead_holder = self.arrows_at(b.row).find_map(|a| match a {
                             Arrow::Release { holder: Some(h), lender: Some(Lender::Column(l) | Lender::Deref(l)), .. }
-                                if l == name && !holder_live_at(self.body, h, b.row) => Some(h.clone()),
+                                if l == name && !holder_live_at(self.body, h, b.row)
+                                    // (a loan taken and released on one row is drawn as an arrow)
+                                    && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender: ln, holder: hh, .. } if hh == h && shown(ln).as_deref() == Some(name.as_str()))) => Some(h.clone()),
                             _ => None,
                         });
                         lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
