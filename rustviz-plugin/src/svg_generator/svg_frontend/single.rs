@@ -291,6 +291,92 @@ fn released_loan_kinds(arrows: &[Arrow], loans: &BTreeMap<usize, bool>, row: usi
     }).collect()
 }
 
+/// The model's arrows as the walk's event kinds, for the default's
+/// arrow pass (`render_given_arrows`): column to column a move, copy,
+/// borrow or borrow end; to or from a call, the call's function (the
+/// walk's own `Function` place for it); to the caller, `Caller`. Each
+/// gets an id no walk event has. Rows are display rows.
+fn model_arrow_events(
+    bodies: &[SingleBody], vd: &VisualizationData, columns: &BTreeMap<(usize, String), (u64, f64)>,
+    y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
+) -> Vec<(usize, ExternalEvent)> {
+    fn functions(events: &[(usize, ExternalEvent)], out: &mut BTreeMap<String, ResourceAccessPoint>) {
+        for (_, ev) in events {
+            if let ExternalEvent::Branch { branches, .. } = ev {
+                for branch in branches { functions(&branch.e_data, out); }
+            }
+            let (from, to) = ResourceAccessPoint_extract(ev);
+            for ty in [from, to] {
+                if let Some(rap @ ResourceAccessPoint::Function(_)) = ty.extract_rap() {
+                    out.entry(rap.name().clone()).or_insert_with(|| rap.clone());
+                }
+            }
+        }
+    }
+    let mut fns = BTreeMap::new();
+    functions(&vd.external_events, &mut fns);
+    let mut out = Vec::new();
+    let mut next_id = GIVEN_ARROW_IDS;
+    for body in bodies {
+        let column = |name: &str| shown(name).and_then(|n| columns.get(&(body.fn_line, n)))
+            .and_then(|(hash, _)| vd.timelines.get(hash)).map(|t| ResourceTy::Value(t.resource_access_point.clone()));
+        let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
+        let callee = |name: &str| name.trim_end_matches("()").to_owned();
+        let function = |name: &str| fns.get(&callee(name)).map(|f| ResourceTy::Value(f.clone()));
+        for arrow in &body.model.arrows {
+            let (from, to) = match arrow {
+                Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.clone(), to.clone()),
+                Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned()),
+                Arrow::Borrow { lender, holder, .. } => (lender.clone(), holder.clone()),
+                Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), row, .. } => {
+                    // A release starts on its holder only while the holder is live.
+                    let live = shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
+                        .any(|ivs| ivs.iter().filter(|iv| iv.from < *row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))));
+                    if !live { continue; }
+                    (holder.clone(), l.clone())
+                }
+                _ => continue,
+            };
+            // A macro's borrow or move is stated on the column's dot.
+            if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
+            let Some((r, _)) = y_of(arrow_row(arrow)) else { continue };
+            let from_ty = column(&from).or_else(|| function(&from));
+            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to)) };
+            let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
+            if matches!((&from, &to), (ResourceTy::Value(ResourceAccessPoint::Function(_)), ResourceTy::Value(ResourceAccessPoint::Function(_)))) { continue; }
+            let to_fn = matches!(to, ResourceTy::Value(ResourceAccessPoint::Function(_)));
+            let id = next_id;
+            next_id += 1;
+            let ev = match arrow {
+                Arrow::Move { .. } | Arrow::Return { .. } => ExternalEvent::Move {
+                    carried_with: None, from, to, is_partial: false, into_closure: false, loop_head: Default::default(),
+                    via_try: None, id, break_alt: None, break_out: false, closure_value: false },
+                Arrow::Copy { .. } => ExternalEvent::Copy {
+                    from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, pointee: None,
+                    id, break_alt: None, of_const: None },
+                Arrow::Borrow { kind, .. } if to_fn && *kind == "mut" => ExternalEvent::PassByMutableReference {
+                    manually_takes: false, terminal: None, from, to, is_reborrow: false, ends_at_call: true,
+                    implicit: crate::svg_generator::data::ImplicitRef::No, stored_in: Default::default(), result_keeps_borrow: false, break_alt: None,
+                    of_ref_var: false, deep: None, id },
+                Arrow::Borrow { .. } if to_fn => ExternalEvent::PassByStaticReference {
+                    from, to, implicit: crate::svg_generator::data::ImplicitRef::No, refcell_borrow_mut: false, pointee_interior_mut: false,
+                    stored_in: Default::default(), result_keeps_borrow: false, break_alt: None, still_borrowed_by: Vec::new(),
+                    of_ref_var: false, deep: None, id },
+                Arrow::Borrow { kind, .. } if *kind == "mut" => ExternalEvent::MutableBorrow {
+                    from, to, is_partial: false, is_reborrow: false, break_alt: None, via: None, id, of_ref_var: false },
+                Arrow::Borrow { .. } => ExternalEvent::StaticBorrow {
+                    from, to, is_partial: false, is_reborrow: false, break_alt: None, via: None, id, of_ref_var: false },
+                Arrow::Release { loan, .. } if body.loan_kinds.get(loan).copied().unwrap_or(false) => ExternalEvent::MutableDie {
+                    from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() },
+                Arrow::Release { .. } => ExternalEvent::StaticDie {
+                    from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() },
+            };
+            out.push((r, ev));
+        }
+    }
+    out
+}
+
 /// The state that holds on both of two paths: a value on one path only
 /// is a `maybe`, a part moved on either is a partial move, a loan on
 /// either restricts the place.
@@ -723,6 +809,9 @@ fn render_with(
     // dots (an arrow endpoint is a boundary of its place).
     let mut col_dots: BTreeMap<(usize, String, i64), Vec<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
+    // The column strokes drawn (centre lines), for the arrow pass's
+    // clearance: slanted legs and vertical stretches.
+    let mut strokes: Vec<((f64, f64), (f64, f64))> = Vec::new();
     // `fn_start_lines` are rows after the layout's inserted blank rows;
     // the models know source lines.
     let source_line = |row: usize| vd.row_lines.get(row).copied().flatten().unwrap_or(row);
@@ -1106,6 +1195,7 @@ fn render_with(
                         parts.push((x, bottom_y, x2, y2, title));
                     }
                     for (x1, y1, x2, y2, title) in parts {
+                        strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                         let mut line = VerticalLineData {
                             line_class: String::new(), hash, x1, x2, y1, y2,
                             title, opacity: 1.0, dasharray: "none".to_owned(),
@@ -1177,6 +1267,7 @@ fn render_with(
                     if low > top { segments.push((x, top, x, low)); }
                     if q == join { segments.push((x, low, parent_x, y2)); }
                     for (sx, sy, ex, ey) in segments {
+                        strokes.push(((sx, sy as f64), (ex, ey as f64)));
                         let rv_of = |part: Option<&'static str>| {
                             let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&gray).var(rap.name()).rows(r1, r2);
                             match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
@@ -1245,6 +1336,18 @@ fn render_with(
     // Arrows from one column on one row fan out: each later one meets its
     // logo or caller hook one lane further out (a minimal lane rule; the
     // default's ArrowLanes routing isn't ported yet).
+    // The default's arrow pass (lanes, logo lanes, clearance and route
+    // repair: `render_arrows_string_external_events_version`), run on the
+    // model's arrows as the walk's event kinds, against these dots and
+    // strokes.
+    {
+        let events = model_arrow_events(bodies, vd, &columns, &|row| y_of(row));
+        let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
+        let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
+        let painted = render_given_arrows(output, vd, layout, registry, events, positions, legs, cols);
+        return bottom.max(painted.ceil() as i64);
+    }
+    #[allow(unreachable_code)]
     let mut lanes: BTreeMap<(usize, usize, i64), f64> = BTreeMap::new();
     let mut over: BTreeMap<(usize, usize), f64> = BTreeMap::new();
     for body in bodies {

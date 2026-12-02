@@ -6034,6 +6034,7 @@ fn arm_parent(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeMap<u64, Time
             _ => None,
         })
     }
+    if given_arrow(id) { return None; }
     walk(&ro_layout[hash], &vd.timelines.get(hash)?.history, vd.row_layout.arrow_mark(id, *hash))?.ok()
 }
 
@@ -6048,9 +6049,67 @@ fn diamond_arm_outer_left(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeM
     }
 }
 
+thread_local! {
+    /// The arrows the arrow pass draws instead of the walk's
+    /// `external_events`: the single-source renderer's model arrows
+    /// (`single::render`). Unset for the default renderer.
+    static ARROW_EVENTS: std::cell::Cell<Option<&'static [(usize, ExternalEvent)]>> = const { std::cell::Cell::new(None) };
+    /// Their rows' events (the walk's `event_line_map` for them).
+    static ARROW_LINE_MAP: std::cell::Cell<Option<&'static BTreeMap<usize, Vec<ExternalEvent>>>> = const { std::cell::Cell::new(None) };
+}
+
+/// The first id of the given arrows' events: no walk event has one this
+/// large.
+pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
+
+/// An event of the given arrows (`render_given_arrows`): no walk history
+/// holds it, so the lookups by id needn't search.
+fn given_arrow(id: usize) -> bool {
+    id >= GIVEN_ARROW_IDS && ARROW_EVENTS.with(|e| e.get()).is_some()
+}
+
+/// The events the arrow pass draws (see `ARROW_EVENTS`).
+fn arrow_events(vd: &VisualizationData) -> &[(usize, ExternalEvent)] {
+    ARROW_EVENTS.with(|e| e.get()).unwrap_or(&vd.external_events)
+}
+
+/// Runs the default's arrow pass (lanes, logo lanes, clearance, route
+/// repair) on `events` instead of the walk's, against the given dots and
+/// column strokes, for the single-source renderer. Returns the painted
+/// bottom.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_given_arrows(
+    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
+    vd: &VisualizationData,
+    layout: &BTreeMap<u64, TimelineColumnData>,
+    registry: &Handlebars,
+    events: Vec<(usize, ExternalEvent)>,
+    positions: DotPositions,
+    legs: Vec<Piece>,
+    cols: Vec<Piece>,
+) -> f64 {
+    let mut line_map: BTreeMap<usize, Vec<ExternalEvent>> = BTreeMap::new();
+    for (row, ev) in &events { line_map.entry(*row).or_default().push(ev.clone()); }
+    let line_map: &'static BTreeMap<usize, Vec<ExternalEvent>> = Box::leak(Box::new(line_map));
+    let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
+    ARROW_EVENTS.with(|e| e.set(Some(events)));
+    ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
+    let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
+    render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
+    let painted = dots.lanes.painted_bottom;
+    dots.flush(output, registry);
+    ARROW_EVENTS.with(|e| e.set(None));
+    ARROW_LINE_MAP.with(|m| m.set(None));
+    painted
+}
+
 fn fetch_timeline<'a>(hash: &u64, vd: &'a VisualizationData, ro_layout: & 'a BTreeMap<u64, TimelineColumnData>, id: usize) -> & 'a TimelineColumnData {
+    if given_arrow(id) { return &ro_layout[hash]; }
     match traverse_timeline2(&ro_layout[hash], &vd.timelines[hash].history, vd.row_layout.arrow_mark(id, *hash)) {
         Some(t) => t,
+        // (The single-source renderer's arrows have no walk event: the
+        // column's own layout.)
+        None if ARROW_EVENTS.with(|e| e.get()).is_some() => &ro_layout[hash],
         None => panic!("internal state: no layout column for the timeline of event {}", id)
     }
 }
@@ -6084,9 +6143,13 @@ fn fetch_line_map<'a>(
     vd: &'a VisualizationData,
     id: usize 
 ) -> & 'a BTreeMap<usize, Vec<ExternalEvent>> {
-    match traverse_events2(&vd.external_events, &vd.event_line_map, id) {
+    let found = if given_arrow(id) { None } else { traverse_events2(&vd.external_events, &vd.event_line_map, id) };
+    match found {
         Some(t) => t,
-        None => panic!("internal state: no line map for event {}", id)
+        None => match ARROW_LINE_MAP.with(|m| m.get()) {
+            Some(map) => map,
+            None => panic!("internal state: no line map for event {}", id),
+        },
     }
 }
 
@@ -7709,7 +7772,7 @@ fn returns_chain_on_row(vd: &VisualizationData, row: usize, ev: &ExternalEvent) 
     let (ExternalEvent::StaticDie { from, .. } | ExternalEvent::MutableDie { from, .. }) = ev else { return false };
     let Some(src) = from.extract_rap() else { return false };
     let mut all = Vec::new();
-    arrows_with_rows(&vd.external_events, &mut all);
+    arrows_with_rows(arrow_events(vd), &mut all);
     all.into_iter().any(|(l, other)| {
         let (ExternalEvent::StaticDie { from: of, to: ot, .. } | ExternalEvent::MutableDie { from: of, to: ot, .. }) = other else { return false };
         let (Some(of_rap), Some(ot_rap)) = (of.extract_rap(), ot.extract_rap()) else { return false };
@@ -7733,7 +7796,7 @@ fn return_overlaps_borrow_on_row(vd: &VisualizationData, row: usize, ev: &Extern
     let (ExternalEvent::StaticDie { from, to, .. } | ExternalEvent::MutableDie { from, to, .. }) = ev else { return false };
     let (Some(src), Some(dst)) = (from.extract_rap(), to.extract_rap()) else { return false };
     let mut all = Vec::new();
-    arrows_with_rows(&vd.external_events, &mut all);
+    arrows_with_rows(arrow_events(vd), &mut all);
     all.into_iter().any(|(l, other)| {
         let (ExternalEvent::StaticBorrow { from: of, to: ot, .. } | ExternalEvent::MutableBorrow { from: of, to: ot, .. }) = other else { return false };
         let (Some(of_rap), Some(ot_rap)) = (of.extract_rap(), ot.extract_rap()) else { return false };
@@ -9299,7 +9362,7 @@ fn render_arrows_string_external_events_version(
     registry: &Handlebars
 ){
     let mut all = Vec::new();
-    arrows_with_rows(&visualization_data.external_events, &mut all);
+    arrows_with_rows(arrow_events(visualization_data), &mut all);
     for (row, ev) in all {
         // The arrows that draw a call icon (see `render_arrow`).
         if let ExternalEvent::PassByStaticReference { from, to, .. } | ExternalEvent::PassByMutableReference { from, to, .. } = ev {
@@ -9332,7 +9395,7 @@ fn render_all_arrows(
     dots: &mut DotLayer,
     registry: &Handlebars
 ) {
-    for (line_number, external_event) in &visualization_data.external_events {
+    for (line_number, external_event) in arrow_events(visualization_data) {
         match external_event {
             // events that should be skipped (we don't render arrows for them)
             ExternalEvent::Bind {..} | ExternalEvent::GoOutOfScope {..}
@@ -9491,7 +9554,9 @@ fn untangle_search(
     let ys = (dots.positions.iter().map(|&(_, y)| y).min().unwrap_or(0), dot_ys.chain(drawn_ys).max().unwrap_or(0));
     let mut cost = untangle_cost(&drawn, dots, clearance);
     // Every drawing tried costs a pass over the arrows.
-    let mut budget: usize = 4000;
+    // (The single-source renderer's pass gets a smaller search: its
+    // figures are rendered for the checks, not yet for readers.)
+    let mut budget: usize = if ARROW_EVENTS.with(|e| e.get()).is_some() { 400 } else { 4000 };
     let eval = |dots: &mut DotLayer, s: &LaneSettings, budget: &mut usize| {
         *budget = budget.saturating_sub(1);
         dots.lanes.set(s.clone());
@@ -12586,6 +12651,7 @@ pub(crate) fn event_anchor(history: &[(usize, Event)], i: usize, kind: BoundaryK
 /// branches), for the arrows and call icons that meet that event's dot.
 /// The line's row when the column has no such event.
 fn column_event_y(vd: &VisualizationData, hash: &u64, id: usize, line: usize) -> i64 {
+    if given_arrow(id) { return get_y_axis_pos(line); }
     fn find(history: &[(usize, Event)], id: usize) -> Option<i64> {
         history.iter().enumerate().find_map(|(i, (_, ev))| match ev {
             Event::Branch { branch_history, .. } =>
