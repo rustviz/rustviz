@@ -706,6 +706,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
         // The single-source renderer: the model's strokes, dots and
         // arrows; the walk's column headers.
         let bottom = single::render(&mut output, visualization_data, &resource_owners_layout, &registry);
+        if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
         render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         let mut output_string = String::new();
@@ -720,6 +721,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
             };
             output_string.push_str(&registry.render("struct_template", &output_data).unwrap());
         }
+        if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING panel done"); }
         return (output_string, width, bottom as i32);
     }
     // Place event dots before the branch bars and arrows, which need
@@ -6112,14 +6114,19 @@ pub(super) fn render_given_arrows(
     let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
     ARROW_EVENTS.with(|e| e.set(Some(events)));
     ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
-    ARROW_PROBES_LEFT.with(|d| d.set(Some(ARROW_PROBES)));
+    // (A probe draws every arrow of the figure: a figure with many arrows
+    // gets fewer probes, so its search costs about what a small one's does.)
+    let budget = (ARROW_PROBES * 100 / events.len().max(100)).max(ARROW_PROBES / 6);
+    ARROW_PROBES_LEFT.with(|d| d.set(Some(budget)));
     let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
         .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
     ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     let painted = dots.lanes.painted_bottom;
+    let t = std::time::Instant::now();
     dots.flush(output, registry);
+    if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING flush {:?} painted {painted}", t.elapsed()); }
     ARROW_EVENTS.with(|e| e.set(None));
     ARROW_LINE_MAP.with(|m| m.set(None));
     ARROW_PROBES_LEFT.with(|d| d.set(None));
@@ -9425,7 +9432,7 @@ fn render_arrows_string_external_events_version(
     untangle(visualization_data, resource_owners_layout, dots, registry);
     if timing { eprintln!("RV3_ARROW_TIMING untangle {:?}", t0.elapsed()); }
     render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry);
-    if timing { eprintln!("RV3_ARROW_TIMING render {:?} probes used {}", t0.elapsed(), ARROW_PROBES - ARROW_PROBES_LEFT.with(|d| d.get()).unwrap_or(ARROW_PROBES)); }
+    if timing { eprintln!("RV3_ARROW_TIMING render {:?} probes left {:?}", t0.elapsed(), ARROW_PROBES_LEFT.with(|d| d.get())); }
 }
 
 fn render_all_arrows(
