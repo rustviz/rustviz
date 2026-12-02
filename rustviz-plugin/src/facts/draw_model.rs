@@ -2115,8 +2115,17 @@ impl BodyModel {
             let nested_effect = per_leg.get(&label).and_then(|ps| ps.last()).is_some_and(|(r, _)| nested_between(*r, row));
             {
                 let at_in = point_locations(sample.input).first().copied();
+                // (And only when the leg it left had that state at the fork
+                // and kept it to this row: a borrow between the fork row and
+                // the arm's first sample is the parent's, `v.first()` before
+                // a `let … else`.)
+                let parent = leg_label(&sample_leg[..sample_leg.len().saturating_sub(1)]);
+                let parent_keeps = |fork: usize| per_leg.get(&parent).is_some_and(|ps| {
+                    ps.iter().filter(|(r, _)| *r <= fork).last().is_some_and(|(_, st)| *st == before)
+                        && ps.iter().filter(|(r, _)| *r > fork && *r <= row).all(|(_, st)| *st == before)
+                });
                 let fork_ok = sample_leg.last().and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
-                    .filter(|fork| !nested_fork(*fork));
+                    .filter(|fork| !nested_fork(*fork) && parent_keeps(*fork));
                 let points = per_leg.entry(label.clone()).or_default();
                 let arrival = match points.last() {
                     Some((r, state)) if *r < row && state.is_some() && *state == before && before != after && !nested_effect => Some(vec![row]),
