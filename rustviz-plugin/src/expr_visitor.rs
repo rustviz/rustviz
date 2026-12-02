@@ -384,6 +384,8 @@ pub struct BodyRaps {
   top_level_places: BTreeMap<(Local, String), usize>,
   /// Root local of the current struct declaration for each shared field group.
   struct_locals: HashMap<u64, Local>,
+  /// Each registered column's name, by hash (`shared_columns`).
+  column_names: BTreeMap<u64, String>,
   pub bindings: std::rc::Rc<crate::facts::BodyBindings>,
 }
 
@@ -427,6 +429,14 @@ impl BodyRaps {
 
   pub(crate) fn local(&self, column: &str) -> Option<Local> {
     self.active.get(column).copied()
+  }
+
+  /// The registered columns that draw several MIR locals (same-name
+  /// bindings in disjoint scopes share one), by column name with those
+  /// locals: the single-source model builds a place for exactly each.
+  pub(crate) fn shared_columns(&self, column_locals: &BTreeMap<u64, BTreeSet<Local>>) -> Vec<(String, BTreeSet<Local>)> {
+    column_locals.iter().filter(|(_, locals)| locals.len() > 1)
+      .filter_map(|(hash, locals)| Some((self.column_names.get(hash)?.clone(), locals.clone()))).collect()
   }
 
   fn root_local(&self, column: &str) -> Option<Local> {
@@ -2184,6 +2194,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     if let Some(owner) = r.scope_local() {
       let hash = self.raps.columns.get(&key).map_or(*r.hash(), |previous| *previous.rap.hash());
       self.row_layout.column_locals.entry(hash).or_default().insert(owner);
+      self.raps.column_names.insert(hash, key.clone());
       if is_global { self.raps.top_level_places.insert((owner, key.clone()), scope); }
       if let Some(previous) = self.raps.columns.get(&key).filter(|rd| rd.rap.is_member()) {
         if let Some(old) = previous.rap.scope_local().filter(|&old| old != owner) {

@@ -277,41 +277,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 
             if let Some(facts) = body_facts(local_def_id).filter(|_| draw_model_census) {
               let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
-              draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function));
-            }
-            if let Some(facts) = body_facts(local_def_id).filter(|_| single) {
-              let function = crate::facts::table::FunctionStart { body: local_def_id.to_def_id(), line: fn_start_line };
-              let model = crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function);
-              // Join rows the state table lacks (loops, branches whose other
-              // arms leave) come from the model.
-              let mut branches = crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, local_def_id.to_def_id());
-              for (key, (_, join)) in &model.branch_rows {
-                if let Some(row) = branches.get_mut(key) { if row.1.is_none() { row.1 = *join; } }
-              }
-              let branch_hirs = facts.switches.iter()
-                .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
-                .collect();
-              single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
-                fn_line: fn_start_line,
-                function,
-                model,
-                branches,
-                branch_hirs,
-                arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
-                loop_heads: crate::svg_generator::svg_frontend::timeline_panel::single::loop_heads(tcx, facts),
-                exits: crate::svg_generator::svg_frontend::timeline_panel::single::exit_rows(tcx, local_def_id),
-                exit_scopes: crate::svg_generator::svg_frontend::timeline_panel::single::exit_scopes(tcx, local_def_id),
-                decl_lines: facts.vars.iter().map(|v| (v.local, v.decl_line)).collect(),
-                loan_kinds: crate::svg_generator::svg_frontend::timeline_panel::single::loan_kinds(facts),
-                deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
-                boundary_hirs: BTreeMap::new(),
-                join_states: BTreeMap::new(),
-                annotations: Vec::new(),
-              });
-              if let Some(b) = single_bodies.last_mut() {
-                b.boundary_hirs = crate::svg_generator::svg_frontend::timeline_panel::single::boundary_hirs(tcx, body, &b.model);
-                b.join_states = crate::svg_generator::svg_frontend::timeline_panel::single::join_states(facts, &state_table, function);
-              }
+              draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function, &[]));
             }
             // Each body's events in a Vec of their own: the passes after the
             // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
@@ -324,10 +290,12 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             );
             visitor.facts = body_facts(local_def_id);
             visitor.visit_body(hir_body);
-            if single {
-              if let Some(b) = single_bodies.iter_mut().rev().find(|b| b.fn_line == fn_start_line) {
-                b.annotations = visitor.annotations.iter().cloned().collect();
-              }
+            if let Some(facts) = body_facts(local_def_id).filter(|_| single) {
+              // (After the walk: the model binds the columns it registered.)
+              let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
+              let annotations = visitor.annotations.iter().cloned().collect();
+              single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+                tcx, body, bwf, facts, &state_table, local_def_id, fn_start_line, &shared, annotations));
             }
             visitor.emit_borrow_ends();
             visitor.mark_temp_moves(0);
@@ -381,41 +349,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
 
         if let Some(facts) = body_facts(def_id).filter(|_| draw_model_census) {
           let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
-          draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function));
-        }
-        if let Some(facts) = body_facts(def_id).filter(|_| single) {
-          let function = crate::facts::table::FunctionStart { body: def_id.to_def_id(), line: fn_start_line };
-          let model = crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function);
-          // Join rows the state table lacks (loops, branches whose other
-          // arms leave) come from the model.
-          let mut branches = crate::svg_generator::svg_frontend::timeline_panel::single::branch_rows(tcx, body, facts, &state_table, def_id.to_def_id());
-          for (key, (_, join)) in &model.branch_rows {
-            if let Some(row) = branches.get_mut(key) { if row.1.is_none() { row.1 = *join; } }
-          }
-          let branch_hirs = facts.switches.iter()
-            .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
-            .collect();
-          single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
-            fn_line: fn_start_line,
-            function,
-            model,
-            branches,
-            branch_hirs,
-            arm_labels: crate::svg_generator::svg_frontend::timeline_panel::single::arm_labels(tcx, facts),
-            loop_heads: crate::svg_generator::svg_frontend::timeline_panel::single::loop_heads(tcx, facts),
-            exits: crate::svg_generator::svg_frontend::timeline_panel::single::exit_rows(tcx, def_id),
-            exit_scopes: crate::svg_generator::svg_frontend::timeline_panel::single::exit_scopes(tcx, def_id),
-            decl_lines: facts.vars.iter().map(|v| (v.local, v.decl_line)).collect(),
-            loan_kinds: crate::svg_generator::svg_frontend::timeline_panel::single::loan_kinds(facts),
-            deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
-            boundary_hirs: BTreeMap::new(),
-            join_states: BTreeMap::new(),
-            annotations: Vec::new(),
-          });
-          if let Some(b) = single_bodies.last_mut() {
-            b.boundary_hirs = crate::svg_generator::svg_frontend::timeline_panel::single::boundary_hirs(tcx, body, &b.model);
-            b.join_states = crate::svg_generator::svg_frontend::timeline_panel::single::join_states(facts, &state_table, function);
-          }
+          draw_models.push(crate::facts::draw_model::BodyModel::build(tcx, body, bwf, facts, &state_table, function, &[]));
         }
         // Each body's events in a Vec of their own: the passes after the
         // visit (`emit_borrow_ends`) walk the whole Vec, and on the shared
@@ -428,10 +362,12 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
         );
         visitor.facts = body_facts(def_id);
         visitor.visit_body(hir_body);
-        if single {
-          if let Some(b) = single_bodies.iter_mut().rev().find(|b| b.fn_line == fn_start_line) {
-            b.annotations = visitor.annotations.iter().cloned().collect();
-          }
+        if let Some(facts) = body_facts(def_id).filter(|_| single) {
+          // (After the walk: the model binds the columns it registered.)
+          let shared = visitor.raps.shared_columns(&visitor.row_layout.column_locals);
+          let annotations = visitor.annotations.iter().cloned().collect();
+          single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
+            tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, annotations));
         }
         visitor.emit_borrow_ends();
         visitor.mark_temp_moves(0);
