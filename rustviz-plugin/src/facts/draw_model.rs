@@ -104,7 +104,14 @@ pub(crate) fn unobserved<S>(points: &[(usize, Option<S>)], has_value: impl Fn(&S
 /// (Stating the end only on fields with dots of their own was tried: the
 /// fields' lines then ended unstated, +173 column-ends keys.)
 pub(crate) fn inherited_end(effects: BTreeSet<EffectKind>, had_value: Option<bool>) -> BTreeSet<EffectKind> {
-    effects.into_iter().filter(|k| *k != EffectKind::Drop || had_value != Some(false)).collect()
+    effects.into_iter().filter(|k| !matches!(k, EffectKind::Drop | EffectKind::Move) || had_value != Some(false)).collect()
+}
+
+/// The join-carry and fork-arrival rules for every arm (`RV3_ARM_CARRY`):
+/// off until the renderer draws only the legs covering each row (B's cover
+/// map); with the parent drawn over arm rows they add false claims.
+pub(crate) fn join_carry_enabled() -> bool {
+    std::env::var_os("RV3_ARM_CARRY").is_some()
 }
 
 /// Whether a span comes from a macro's expansion (not a desugaring such as
@@ -334,6 +341,99 @@ pub(crate) fn select(
         (false, _, _) if key_changed => Selection::SamePermission,
         _ => Selection::Unchanged,
     }
+}
+
+/// One arrow's MIR occurrence (the arrow audit, arrj1): the body and
+/// location it comes from, the place MIR actually transfers there (with its
+/// projection: a field, a pointee, an element), the transfer kind, the
+/// runtime edge, and the callee when the location is a real call. A
+/// renderer labels the arrow from this: the projected place, the true kind,
+/// and a function endpoint only where `call` names one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct ArrowRecord {
+    pub arrow: Arrow,
+    pub body: String,
+    /// The MIR location (`bb3[4]`).
+    pub at: Option<String>,
+    /// The transferred place as MIR names it (`(*_1)[_3]`).
+    pub place: Option<String>,
+    /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
+    pub place_label: Option<String>,
+    /// Whether the transferred place is a projection of its local (a field,
+    /// a pointee, an element), not the whole column.
+    pub projected: bool,
+    /// "move" | "copy" | "shared" | "mut" | "unique" (a closure's unique
+    /// capture) | "capture" (a closure aggregate's operand) | "release" |
+    /// "return".
+    pub transfer: &'static str,
+    /// The edge out of the location when it has one (`bb3[5] -> bb4[0]`).
+    pub edge: Option<String>,
+    /// The callee, only when the location is a `Call` terminator.
+    pub call: Option<String>,
+}
+
+/// The place a MIR location transfers, and how: an assignment's operand or
+/// borrowed place, a closure aggregate's capture, or a call's first
+/// argument.
+pub(crate) fn transfer_at<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<(Place<'tcx>, &'static str)> {
+    use rustc_middle::mir::{AggregateKind, BorrowKind, MutBorrowKind, Operand};
+    let data = body.basic_blocks.get(at.block)?;
+    let operand = |op: &Operand<'tcx>| match op {
+        Operand::Move(p) => Some((*p, "move")),
+        Operand::Copy(p) => Some((*p, "copy")),
+        _ => None,
+    };
+    if let Some(stmt) = data.statements.get(at.statement_index) {
+        let StatementKind::Assign(assign) = &stmt.kind else { return None };
+        return match &assign.1 {
+            Rvalue::Use(op) => operand(op),
+            Rvalue::Ref(_, kind, p) => Some((*p, match kind {
+                BorrowKind::Shared => "shared",
+                BorrowKind::Mut { kind: MutBorrowKind::ClosureCapture } => "unique",
+                BorrowKind::Mut { .. } => "mut",
+                BorrowKind::Fake(_) => return None,
+            })),
+            Rvalue::Aggregate(kind, ops) if matches!(**kind, AggregateKind::Closure(..)) =>
+                ops.iter().find_map(operand).map(|(p, _)| (p, "capture")),
+            _ => None,
+        };
+    }
+    match &data.terminator().kind {
+        TerminatorKind::Call { args, .. } => args.iter().find_map(|a| operand(&a.node)),
+        _ => None,
+    }
+}
+
+/// A MIR place in source terms: `*b`, `pair.0`, `list[_]`, `(*v)[_]`.
+pub(crate) fn place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> String {
+    let mut out = facts.bindings.locals.get(&place.local).cloned().unwrap_or_else(|| format!("{:?}", place.local));
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
+    for elem in place.projection.iter() {
+        let base = ty;
+        ty = base.projection_ty(tcx, elem);
+        match elem {
+            ProjectionElem::Deref => out = format!("*{out}"),
+            ProjectionElem::Field(field, _) => {
+                if out.starts_with('*') { out = format!("({out})"); }
+                // (A struct's field by name, a tuple's by index.)
+                let named = match base.ty.kind() {
+                    rustc_middle::ty::Adt(adt, _) => {
+                        let variant = base.variant_index.unwrap_or(rustc_abi::FIRST_VARIANT);
+                        adt.variants().get(variant).and_then(|v| v.fields.get(field)).map(|f| f.name.to_string())
+                    }
+                    _ => None,
+                };
+                out = format!("{out}.{}", named.unwrap_or_else(|| field.index().to_string()));
+            }
+            ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. } => {
+                if out.starts_with('*') { out = format!("({out})"); }
+                out = format!("{out}[_]");
+            }
+            ProjectionElem::Downcast(Some(variant), _) => out = format!("({out} as {variant})"),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// An arrow between two places, from one fact effect.
@@ -822,8 +922,10 @@ impl Drawn {
     pub(crate) fn permission(&self) -> Permission {
         Permission {
             init: self.init, partial: self.partial,
-            shared: self.lent.iter().any(|(_, kind)| *kind != "mut"),
-            mutable: self.lent.iter().any(|(_, kind)| *kind == "mut"),
+            // (A closure's unique capture, `kind == "unique"`, excludes every
+            // other use as a mutable loan does: rustc's E0501.)
+            shared: self.lent.iter().any(|(_, kind)| *kind == "shared"),
+            mutable: self.lent.iter().any(|(_, kind)| matches!(*kind, "mut" | "unique")),
             reference_live: self.reference_live,
         }
     }
@@ -956,6 +1058,8 @@ pub(crate) struct BodyModel {
     /// when several bindings share it).
     pub places_by_local: BTreeMap<String, PlaceModel>,
     pub arrows: Vec<Arrow>,
+    /// One occurrence record per arrow emitted (`ArrowRecord`).
+    pub arrow_records: Vec<ArrowRecord>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -1082,6 +1186,10 @@ impl BodyModel {
         // Fact effects, with the samples they occupy.
         // (Each effect's place name, kind, and MIR local when the fact names it.)
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
+        // Each drawn arm's executable edge into its conditional's join, with
+        // the init state of every column on it (`Join::incoming`).
+        let join_edges: Vec<(SourceArm, BTreeMap<String, &'static str>)> = facts.joins.iter().flat_map(|(&branch, join)| join.incoming.iter()
+            .filter(|edge| edge.runs).filter_map(move |edge| Some((SourceArm { branch, index: edge.arm? }, edge.state.clone())))).collect();
         // Field ends inherited from their struct's drop or storage end.
         let mut inherited_ends: BTreeSet<(usize, String)> = BTreeSet::new();
         // Effects with no sample of their own, at a row: a shared cleanup's
@@ -1097,6 +1205,33 @@ impl BodyModel {
         };
         let mut coverage = Coverage::default();
         let mut arrows = Vec::new();
+        let mut arrow_records: Vec<ArrowRecord> = Vec::new();
+        let body_name = tcx.def_path_str(function.body);
+        let callee_at = |at: rustc_middle::mir::Location| -> Option<String> {
+            let data = body.basic_blocks.get(at.block)?;
+            if at.statement_index != data.statements.len() { return None; }
+            match &data.terminator().kind {
+                TerminatorKind::Call { func, fn_span, .. } => callee_name(tcx, func, *fn_span),
+                _ => None,
+            }
+        };
+        let record = |arrow: &Arrow, at: Option<rustc_middle::mir::Location>, edge: Option<String>, transfer: Option<&'static str>| -> ArrowRecord {
+            let moved = at.and_then(|at| transfer_at(body, at));
+            let kind = match arrow {
+                Arrow::Release { .. } => "release",
+                Arrow::Return { .. } => "return",
+                _ => transfer.or(moved.map(|(_, k)| k)).unwrap_or(match arrow {
+                    Arrow::Move { .. } => "move", Arrow::Copy { .. } => "copy",
+                    Arrow::Borrow { kind, .. } => if *kind == "mut" { "mut" } else { "shared" }, _ => "move",
+                }),
+            };
+            ArrowRecord {
+                arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
+                place: moved.map(|(p, _)| format!("{p:?}")), place_label: moved.map(|(p, _)| place_label(tcx, body, facts, p)),
+                projected: moved.is_some_and(|(p, _)| !p.projection.is_empty()),
+                transfer: kind, edge, call: at.and_then(&callee_at),
+            }
+        };
         // For the attachment rules: every drawable fact effect, by the MIR
         // locations of its occurrence (instruction, successor, exit).
         let mut ctx = AttachCtx::default();
@@ -1190,6 +1325,9 @@ impl BodyModel {
                 // (only where the field still holds a value: the selection
                 // rule needs a change or a value).
                 let field_ends: Vec<(String, EffectKind)> = match (&ev.fact, &path_column) {
+                    // (Inheriting a whole move onto the fields was tried: the
+                    // table's field cells don't take a reassigned parent's new
+                    // value, so the fields showed moved after `p.f = …`.)
                     (Fact::Drop { .. }, Some(parent)) => {
                         let prefix = format!("{parent}.");
                         facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
@@ -1218,7 +1356,11 @@ impl BodyModel {
                 };
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info));
-                arrows.extend(arrow(&ev.fact, row, holder, lender));
+                if let Some(a) = arrow(&ev.fact, row, holder, lender) {
+                    let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
+                    arrow_records.push(record(&a, Some(ev.occurrence.at), edge, None));
+                    arrows.push(a);
+                }
             }
         }
         // A column's storage ending is an effect on it too (`StorageDead`,
@@ -1316,6 +1458,33 @@ impl BodyModel {
                     "LendMut" => (Arrow::Borrow { lender: name.clone(), holder: to.clone(), kind: "mut", row }, "Lend"),
                     _ => (Arrow::Borrow { lender: name.clone(), holder: to.clone(), kind: "shared", row }, "Lend"),
                 };
+                // (The operand as MIR passes it: a temporary's defining
+                // borrow or move names the projected place, `*b`, `v[_]`.)
+                let passed = match &arg.node {
+                    rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p) => Some(*p),
+                    _ => None,
+                };
+                let defining = passed.filter(|p| p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local)).and_then(|p| {
+                    body.basic_blocks.iter_enumerated().find_map(|(block, data)| data.statements.iter().enumerate().find_map(|(i, st)| match &st.kind {
+                        StatementKind::Assign(a) if a.0.local == p.local && a.0.projection.is_empty() => Some(rustc_middle::mir::Location { block, statement_index: i }),
+                        _ => None,
+                    }))
+                });
+                let edge = match &data.terminator().kind {
+                    TerminatorKind::Call { target: Some(t), .. } => Some(format!("{at:?} -> {:?}", t.start_location())),
+                    _ => None,
+                };
+                let mut rec = record(&arrow, defining.or(Some(at)), edge, None);
+                rec.at = Some(format!("{at:?}"));
+                rec.call = Some(callee.clone());
+                if defining.is_none() {
+                    if let Some(p) = passed {
+                        rec.place = Some(format!("{p:?}"));
+                        rec.place_label = Some(place_label(tcx, body, facts, p));
+                        rec.projected = !p.projection.is_empty();
+                    }
+                }
+                arrow_records.push(rec);
                 arrows.push(arrow);
                 push_effect(&mut effects, ModelEffect { place: name, kind, row, hir: hir.clone(), ancestors: ancestors.clone() });
             }
@@ -1324,7 +1493,17 @@ impl BodyModel {
             let dest = if destination.local == rustc_middle::mir::RETURN_PLACE { Some("the caller".to_owned()) }
                 else if destination.projection.is_empty() { facts.bindings.locals.get(&destination.local).cloned() } else { None };
             if let Some(dest) = dest {
-                arrows.push(Arrow::Move { from: callee.clone(), to: dest.clone(), row });
+                let result = Arrow::Move { from: callee.clone(), to: dest.clone(), row };
+                let mut rec = record(&result, None, match &data.terminator().kind {
+                    TerminatorKind::Call { target: Some(t), .. } => Some(format!("{at:?} -> {:?}", t.start_location())),
+                    _ => None,
+                }, Some(if destination.local == rustc_middle::mir::RETURN_PLACE { "return" } else { "move" }));
+                rec.at = Some(format!("{at:?}"));
+                rec.call = Some(callee.clone());
+                rec.place = Some(format!("{destination:?}"));
+                rec.place_label = Some(place_label(tcx, body, facts, *destination));
+                arrow_records.push(rec);
+                arrows.push(result);
                 push_effect(&mut effects, ModelEffect { place: dest, kind: "Init", row, hir: hir.clone(), ancestors: ancestors.clone() });
             }
             // The call's own endpoint: the function the value comes from or goes to.
@@ -1362,8 +1541,14 @@ impl BodyModel {
         // Parameters hold their values from the function's first line.
         for arg in body.args_iter() {
             if let Some(name) = facts.bindings.locals.get(&arg) {
-                extra.entry(name.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry"));
-                extra.entry(name.clone()).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit")));
+                // (Its field columns too: `pair.1` holds its part of the
+                // argument from the first line, and ends with it.)
+                let prefix = format!("{name}.");
+                let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.name.starts_with(&prefix)).map(|c| c.name.clone()).collect();
+                for place in std::iter::once(name.clone()).chain(fields) {
+                    extra.entry(place.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry"));
+                    extra.entry(place).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit")));
+                }
             }
         }
         // A loop's arm that continues after it to the function's end is its
@@ -1722,7 +1907,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -1731,7 +1916,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -1742,7 +1927,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1757,6 +1942,21 @@ impl BodyModel {
         }
         arrows.sort();
         arrows.dedup();
+        // (The records name the arrows as drawn: the same holder rule.)
+        for rec in &mut arrow_records {
+            if let Arrow::Release { holder, row, .. } = &mut rec.arrow {
+                let live = holder.as_ref().and_then(|h| places.get(h)).is_some_and(|place: &PlaceModel| place.legs.values().flatten()
+                    .any(|iv| iv.from <= *row && *row <= iv.to && live_value(&iv.state)));
+                if !live { *holder = None; }
+            }
+        }
+        arrow_records.sort();
+        arrow_records.dedup();
+        if std::env::var_os("RV3_ARROW_DUMP").is_some() {
+            for rec in &arrow_records {
+                if let Ok(json) = serde_json::to_string(rec) { eprintln!("ARROW {json}"); }
+            }
+        }
         // Boundaries the model adds with no fact of their own: the storage
         // end and function exit that end a place (D9: a Copy value's or a
         // reference's scope end, with no drop), a receipt, a liveness end.
@@ -1784,7 +1984,7 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, coverage, fn_line: function.line, effects, branch_rows,
+            places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
         }
     }
 
@@ -1804,6 +2004,7 @@ impl BodyModel {
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
         dead_points: &[(usize, SegmentPoint)], exit_storage_ends: &[(SourceArm, Vec<Local>)],
         exit_paths: &BTreeMap<usize, SourceArm>, inherited_ends: &BTreeSet<(usize, String)>,
+        join_edges: &[(SourceArm, BTreeMap<String, &'static str>)],
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
         let mut selections: BTreeMap<Selection, usize> = BTreeMap::new();
@@ -1923,7 +2124,8 @@ impl BodyModel {
                     // is an effect (its state changes there). (For every arm,
                     // B's renderer drew the leg the branch left over the
                     // arms' rows: +3 false claims.)
-                    None => fork_ok.filter(|fork| *fork < row && before.as_ref().is_some_and(Permission::has_value) && before != after)
+                    None => fork_ok.filter(|fork| *fork < row && before.as_ref().is_some_and(Permission::has_value)
+                            && (before != after || join_carry_enabled()))
                         .map(|fork| vec![fork, row]),
                     _ => None,
                 };
@@ -2186,6 +2388,30 @@ impl BodyModel {
         // (Not across a row that never runs.)
         let dead_rows: Vec<usize> = dead_points.iter().map(|(row, _)| *row).collect();
         for points in per_leg.values_mut() { fill_unobserved(points, Permission::has_value, &dead_rows); }
+        // Same-leg propagation to the join: an arm whose last point comes
+        // before the row its branch joins on holds that state to the join,
+        // when its own edge into the join (`Join::incoming`) agrees on what
+        // the place holds. (Carrying the last point without that check drew
+        // moved values as held: 4 → 39 false claims in ssE4m.)
+        let labels: Vec<String> = if join_carry_enabled() { per_leg.keys().cloned().collect() } else { Vec::new() };
+        for label in labels {
+            let Some((parent, last_arm)) = label.rsplit_once('/').map(|(p, a)| (p.to_owned(), a.to_owned()))
+                .or_else(|| (!label.is_empty()).then(|| (String::new(), label.clone()))) else { continue };
+            if boundaries.iter().any(|b: &ModelBoundary| b.leg == label && b.structure == "fn_exit") { continue; }
+            let points = &per_leg[&label];
+            let Some(&(last_row, ref state)) = points.iter().max_by_key(|(r, _)| *r) else { continue };
+            let Some(state) = state.clone().filter(Permission::has_value) else { continue };
+            let edges: Vec<&'static str> = join_edges.iter().filter(|(arm, _)| leg_label(&[*arm]) == last_arm)
+                .filter_map(|(_, cells)| cells.get(name).copied()).collect();
+            if edges.is_empty() || edges.iter().any(|init| *init != state.init) { continue; }
+            let Some(join) = join_marks.iter().filter(|(r, l)| *l == parent && *r > last_row).map(|(r, _)| *r).min() else { continue };
+            let deeper = format!("{label}/");
+            if per_leg.iter().any(|(l, ps)| l.starts_with(&deeper) && ps.iter().any(|(r, _)| *r > last_row && *r < join)) { continue; }
+            let at = per_leg_at.get(&label).and_then(|l| l.last().copied().flatten());
+            per_leg.get_mut(&label).expect("leg").push((join, Some(state)));
+            per_leg_at.entry(label.clone()).or_default().push(at);
+            carried.entry(label.clone()).or_default().push(Carried { row: join, from: last_row, at: at.map(|l| format!("{l:?}")), to: "join" });
+        }
         let live = live_rows(&per_leg, &join_marks);
         let mut unobserved_rows = BTreeMap::new();
         for (label, points) in per_leg {
@@ -2498,6 +2724,14 @@ mod tests {
     }
 
     #[test]
+    fn a_closures_unique_capture_is_an_exclusive_loan() {
+        let p = drawn("own", &[(1, "unique")], None, &[]).permission();
+        assert!(p.mutable && !p.shared);
+        let p = drawn("own", &[(1, "shared")], None, &[]).permission();
+        assert!(p.shared && !p.mutable);
+    }
+
+    #[test]
     fn a_rows_transient_states_are_no_interval() {
         // A two-phase borrow: reserved (shared) then activated (mutable) on L18.
         let points = vec![(17, Some("own")), (18, Some("own")), (18, Some("shared")), (18, Some("mut")), (20, Some("mut"))];
@@ -2514,6 +2748,8 @@ mod tests {
         assert_eq!(inherited_end(ends.clone(), None), ends);
         // Moved out before the struct's drop: not dropped with it.
         assert_eq!(inherited_end(ends, Some(false)), BTreeSet::from([EffectKind::StorageDead]));
+        // Nor moved with the struct.
+        assert!(inherited_end(BTreeSet::from([EffectKind::Move]), Some(false)).is_empty());
     }
 
     #[test]
