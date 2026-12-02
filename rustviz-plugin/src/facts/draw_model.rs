@@ -1127,10 +1127,25 @@ impl BodyModel {
                     | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => column_of(facts, path.trim_start_matches('*')),
                     _ => None,
                 };
+                // A struct's drop ends its field columns too: a field that
+                // needs drop is dropped with it, any other goes out of scope
+                // (only where the field still holds a value: the selection
+                // rule needs a change or a value).
+                let field_ends: Vec<(String, EffectKind)> = match (&ev.fact, &path_column) {
+                    (Fact::Drop { .. }, Some(parent)) => {
+                        let prefix = format!("{parent}.");
+                        facts.columns.iter().filter(|c| c.name.starts_with(&prefix) && Some(c.local) == ev.place_local)
+                            .map(|c| (c.name.clone(), if c.needs_drop { EffectKind::Drop } else { EffectKind::StorageDead })).collect()
+                    }
+                    _ => Vec::new(),
+                };
                 for &index in found {
                     for place in &places {
                         let local = ev.place_local.filter(|_| path_column.as_ref() == Some(place));
                         by_sample.entry(index).or_default().push((place.clone(), kind, local));
+                    }
+                    for (field, end) in &field_ends {
+                        by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
                     }
                 }
                 let row = samples[found[0]].row;
@@ -1763,9 +1778,9 @@ impl BodyModel {
             // One canonical order, outer branch first by HIR nesting, so the
             // same set of arms is always the same leg (`53.0/46.1` and
             // `46.1/53.0` were two legs).
-            // (A leg through a loop keeps the facts' order: the loop's arms
-            // are re-entered on every pass.)
-            if !sample_leg.iter().any(|arm| loop_branches.contains(&arm.branch)) {
+            // (Legs through loops too: `102.0/95.1` and `95.1/102.0` were
+            // one path drawn as two, the live leg picking the wrong one.)
+            {
                 sample_leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
                     arm.branch.local_id.as_usize(), arm.index));
             }
@@ -1844,6 +1859,10 @@ impl BodyModel {
             }
             // A storage end of an empty slot is no effect a student sees
             // (EmptyStorage); any other fact is.
+            // (A drop acts on a value: a field moved out before its struct
+            // is dropped isn't dropped with it.)
+            let effects: BTreeSet<EffectKind> = if !before.as_ref().is_some_and(|b| !b.has_value()) { effects }
+                else { effects.into_iter().filter(|k| *k != EffectKind::Drop).collect() };
             let holds_value = before.as_ref().is_some_and(Permission::has_value) || after.as_ref().is_some_and(Permission::has_value);
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
             let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
@@ -1880,8 +1899,8 @@ impl BodyModel {
                 let at = point_locations(*point).first().copied();
                 let mut leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
                     && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
-                // (The samples' canonical order, outside loops.)
-                if !leg.iter().any(|arm| loop_branches.contains(&arm.branch)) {
+                // (The samples' canonical order.)
+                {
                     leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
                         arm.branch.local_id.as_usize(), arm.index));
                 }
@@ -1954,8 +1973,8 @@ impl BodyModel {
             // (At the target the resumed arm is over: the leg is its parent's.)
             let mut leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
                 && !resumes.iter().any(|(r, _)| r == arm)).collect();
-            // (The samples' canonical order, outside loops.)
-            if !leg.iter().any(|arm| loop_branches.contains(&arm.branch)) {
+            // (The samples' canonical order.)
+            {
                 leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
                     arm.branch.local_id.as_usize(), arm.index));
             }
