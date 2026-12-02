@@ -107,11 +107,11 @@ pub(crate) fn inherited_end(effects: BTreeSet<EffectKind>, had_value: Option<boo
     effects.into_iter().filter(|k| !matches!(k, EffectKind::Drop | EffectKind::Move) || had_value != Some(false)).collect()
 }
 
-/// The join-carry and fork-arrival rules for every arm (`RV3_ARM_CARRY`):
-/// off until the renderer draws only the legs covering each row (B's cover
-/// map); with the parent drawn over arm rows they add false claims.
+/// The join-carry and fork-arrival rules for every arm. On with the cover-map
+/// renderer (ssE5r: 0 false claims, kcls2 model defects 144 → 134);
+/// `RV3_NO_ARM_CARRY` turns them off for comparison.
 pub(crate) fn join_carry_enabled() -> bool {
-    std::env::var_os("RV3_ARM_CARRY").is_some()
+    std::env::var_os("RV3_NO_ARM_CARRY").is_none()
 }
 
 /// Whether a span comes from a macro's expansion (not a desugaring such as
@@ -1148,6 +1148,22 @@ pub(crate) fn arm_entry_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
     (!span.from_expansion()).then(|| tcx.sess.source_map().lookup_char_pos(span.lo()).line)
 }
 
+/// An arm's last source row: its block's closing brace (`} else {` for an
+/// `if`'s first arm), a match arm's body end, a `let … else` block's end.
+pub(crate) fn arm_end_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
+    use rustc_hir::{ExprKind, Node};
+    let span = match tcx.hir_node(arm.branch) {
+        Node::Expr(expr) => match expr.kind {
+            ExprKind::If(_, then, els) => if arm.index == 0 { Some(then.span) } else { els.map(|e| e.span) },
+            ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.get(arm.index).map(|a| a.body.span),
+            _ => None,
+        },
+        Node::LetStmt(stmt) => if arm.index == 0 { stmt.els.map(|e| e.span) } else { None },
+        _ => None,
+    }?;
+    (!span.from_expansion()).then(|| tcx.sess.source_map().lookup_char_pos(span.hi()).line)
+}
+
 /// The key of a place in `BodyModel::places_by_local`: its column name and
 /// its MIR local.
 pub(crate) fn place_key(name: &str, local: Local) -> String {
@@ -1188,6 +1204,13 @@ impl BodyModel {
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
         // Each drawn arm's executable edge into its conditional's join, with
         // the init state of every column on it (`Join::incoming`).
+        let mut arm_ends: Vec<(SourceArm, usize)> = Vec::new();
+        for sample in samples {
+            for arm in &sample.leg {
+                if arm_ends.iter().any(|(a, _)| a == arm) { continue; }
+                if let Some(end) = arm_end_row(tcx, *arm) { arm_ends.push((*arm, end)); }
+            }
+        }
         let join_edges: Vec<(SourceArm, BTreeMap<String, &'static str>)> = facts.joins.iter().flat_map(|(&branch, join)| join.incoming.iter()
             .filter(|edge| edge.runs).filter_map(move |edge| Some((SourceArm { branch, index: edge.arm? }, edge.state.clone())))).collect();
         // Field ends inherited from their struct's drop or storage end.
@@ -1907,7 +1930,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -1916,7 +1939,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -1927,7 +1950,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -2004,7 +2027,7 @@ impl BodyModel {
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
         dead_points: &[(usize, SegmentPoint)], exit_storage_ends: &[(SourceArm, Vec<Local>)],
         exit_paths: &BTreeMap<usize, SourceArm>, inherited_ends: &BTreeSet<(usize, String)>,
-        join_edges: &[(SourceArm, BTreeMap<String, &'static str>)],
+        join_edges: &[(SourceArm, BTreeMap<String, &'static str>)], arm_ends: &[(SourceArm, usize)],
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
         let mut selections: BTreeMap<Selection, usize> = BTreeMap::new();
@@ -2414,8 +2437,24 @@ impl BodyModel {
                 .filter_map(|(_, cells)| cells.get(name).copied()).collect();
             if edges.is_empty() || edges.iter().any(|init| *init != state.init) { continue; }
             let Some(join) = join_marks.iter().filter(|(r, l)| *l == parent && *r > last_row).map(|(r, _)| *r).min() else { continue };
+            // (Not an arm of a branch inside a loop: its path goes back to the
+            // loop's head, and the row after it is the loop's, not the arm's.)
+            if branches.iter().any(|(b, arms)| loop_branches.contains(b) && arms.iter().any(|a| leg_label(&[*a]) == last_arm)) { continue; }
+            // (To the arm's own last row at most: its closing brace, not
+            // through a sibling's rows, even a sibling that never runs.)
+            let end = arm_ends.iter().find(|(a, _)| leg_label(&[*a]) == last_arm).map(|(_, e)| *e);
+            let join = end.map_or(join, |e| e.min(join));
+            if join <= last_row { continue; }
+            // (Not over a nested branch that starts at or after the leg's last
+            // point: its arms own those rows, even one that never runs.)
             let deeper = format!("{label}/");
-            if per_leg.iter().any(|(l, ps)| l.starts_with(&deeper) && ps.iter().any(|(r, _)| *r > last_row && *r < join)) { continue; }
+            if per_leg.iter().any(|(l, ps)| l.starts_with(&deeper) && ps.iter().any(|(r, _)| *r >= last_row && *r < join)) { continue; }
+            // (Nor across a sibling arm's rows: an `if` arm ends at
+            // `} else {`, and the `else` arm's rows aren't its to claim.)
+            let branch = last_arm.split('.').next().unwrap_or_default().to_owned();
+            let sibling = |l: &str| l != label && l.rsplit_once('/').map_or((String::new(), l.to_owned()), |(p, a)| (p.to_owned(), a.to_owned()))
+                .1.split('.').next() == Some(branch.as_str());
+            if per_leg.iter().any(|(l, ps)| sibling(l) && ps.iter().any(|(r, _)| *r >= last_row && *r < join)) { continue; }
             let at = per_leg_at.get(&label).and_then(|l| l.last().copied().flatten());
             per_leg.get_mut(&label).expect("leg").push((join, Some(state)));
             per_leg_at.entry(label.clone()).or_default().push(at);
