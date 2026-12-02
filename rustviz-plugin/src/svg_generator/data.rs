@@ -2864,7 +2864,6 @@ pub struct BranchData {
   pub imaginary: Option<crate::facts::ImaginaryEdgeId>,
   pub t_data: TimelineColumnData,
   pub e_data: Vec<(usize, Event)>,
-  pub width: usize,
   pub exit_state: Option<State>,
   // See ExtBranchData::diverges.
   pub diverges: bool,
@@ -5262,7 +5261,7 @@ impl Visualizable for VisualizationData {
                             is_struct_group: false,
                             is_member: false, 
                             owner: 0
-                          }, e_data: new_b_history, width: 0, exit_state: None, diverges: b.diverges, entry_state: None,
+                          }, e_data: new_b_history, exit_state: None, diverges: b.diverges, entry_state: None,
                             exits: b.exits.clone(), break_jump: b.break_jump });
                     }
 
@@ -5539,7 +5538,7 @@ impl Visualizable for VisualizationData {
                             is_struct_group: false,
                             is_member: false, 
                             owner: 0
-                        }, e_data: b_history, width: 0, exit_state: None, diverges: branch.diverges, entry_state: None,
+                        }, e_data: b_history, exit_state: None, diverges: branch.diverges, entry_state: None,
                             exits: branch.exits.clone(), break_jump: branch.break_jump });
                     }
                     maybe_append_event(self, &is.clone(), Event::Branch { 
