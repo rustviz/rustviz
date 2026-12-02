@@ -53950,3 +53950,88 @@ fn missing_transfers_m2_t1_to_t4() {
     assert!(by.contains("(via iter)"), "{by}");
     assert!(!by.contains("iter_mut"), "{by}");
 }
+
+// The compiler witnesses are the closure aggregate's individual operands,
+// three()/swapped()'s field operands, and Box<String>'s Deref coercion.
+// rv3_arrow_operand_provenance also checks the latter two with ptr::eq.
+#[test]
+fn arrow_capture_kind_is_per_operand_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, row) in [("rv3_call_relationships", 21), ("rv3_closure_review", 43), ("rv3_closure_review", 72), ("rv3_arrow_operand_provenance", 15)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let id = format!("held>f@L{row}:arrow:move");
+        assert!(rv_elements(&svg, &id).iter().any(|(i, t, ..)| i == &id && t == "Closure capture (move) from held to f"), "{fixture}: missing {id}");
+        assert!(!svg.contains(&format!("held>f@L{row}:arrow:copy")), "{fixture}: String is not Copy");
+    }
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    for id in ["flag>f@L15:arrow:copy", "other>g@L19:arrow:move", "count>g@L19:arrow:copy"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "missing {id}");
+    }
+}
+
+#[test]
+fn arrow_field_origin_is_not_shared_region_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("field_two_lenders_siblings_1354").timeline_panel_string();
+    for (lender, field) in [("s1", "a"), ("s2", "b"), ("s3", "c")] {
+        for other in ["a", "b", "c"] {
+            let id = format!("{lender}>d.{other}@L33:arrow:static_borrow");
+            let drawn = rv_elements(&svg, &id).iter().any(|(i, ..)| i == &id);
+            assert_eq!(drawn, field == other, "{id}: lifetime restrictions do not establish field origin");
+        }
+    }
+    // A tuple argument's first slot holds one selected branch. Its region
+    // contains both alternatives, but that is not proof of two stores.
+    let svg = run_with_local_backend("rv3_issues/1662_cond_tuple_element_lenders").timeline_panel_string();
+    for id in ["b>w@L8:arrow:static_borrow", "r>w@L8:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).is_empty(), "conditional argument presented as definite: {id}");
+    }
+    let id = "c>w@L8:arrow:static_borrow";
+    assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "unconditional second field must remain");
+    let svg = run_with_local_backend("known_bugs/projected_receiver_loans_1898").timeline_panel_string();
+    for id in ["a>out@L38:arrow:static_borrow", "b>out@L38:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).is_empty(), "conditional projected argument presented as definite: {id}");
+    }
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    for id in ["b>pair.left@L26:arrow:static_borrow", "a>pair.right@L26:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "missing {id}");
+    }
+    for id in ["a>pair.left@L26:arrow:static_borrow", "b>pair.right@L26:arrow:static_borrow"] {
+        assert!(rv_elements(&svg, id).is_empty(), "false {id}");
+    }
+}
+
+#[test]
+fn arrow_coercion_keeps_typed_pointee_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, expected) in [
+        ("box_deref_call_lender_1505", "b>h@L27:arrow:static_borrow", "Immutable borrow from *b to h (via id)"),
+        ("box_deref_call_lender_1505", "b>f@L28:arrow:static_borrow", "Immutable borrow from *b to f (via first)"),
+        ("rv3_arrow_operand_provenance", "boxed>view@L33:arrow:static_borrow", "Immutable borrow from *boxed to view (via identity)"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tip = rv_elements(&svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t);
+        assert_eq!(tip.as_deref(), Some(expected), "{fixture}: must name the String pointee, not the Box shell");
+    }
+}
+
+#[test]
+fn arrow_explicit_protocol_calls_ignore_whitespace_fix2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // Typed root endpoints retain existing projected-field transfers when
+    // the layout has no separate column for the projected fact column.
+    let svg = run_with_local_backend("deref_destructure_886").timeline_panel_string();
+    for id in ["rp>x@L21:arrow:copy", "rp>y@L21:arrow:copy", "rw>m@L24:arrow:copy", "rw>n@L24:arrow:copy"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "typed root endpoint lost: {id}");
+    }
+    for (fixture, row) in [("inherent_method_receivers", 19), ("return_reborrow_tail_784", 32), ("return_reborrow_tail_784", 39)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let id = format!("self>caller@L{row}:arrow:copy");
+        assert!(rv_elements(&svg, &id).iter().any(|(i, t, ..)| i == &id && t.contains("the data it points to is not copied")),
+            "typed return endpoint lost: {fixture} {id}");
+    }
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    for id in ["Deref::deref>compact@L39:arrow:copy", "Deref::deref>spaced@L40:arrow:copy", "deref>method@L41:arrow:copy"] {
+        assert!(rv_elements(&svg, id).iter().any(|(i, ..)| i == id), "written call lost: {id}");
+    }
+}

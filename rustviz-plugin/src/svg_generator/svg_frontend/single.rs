@@ -445,25 +445,17 @@ fn model_arrow_events(
             // is folded into the written construct's mark; a `()` handed
             // back to the caller isn't drawn.
             let row = arrow_row(arrow);
-            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, &vd.source_lines, row, n).is_some()) { continue; }
+            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) { continue; }
             if is_caller(&to) && column(&from).is_none() && body.model.return_unit { continue; }
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column; a projected place like `o.0` with no column
             // of its own falls back to its base drawn column `o`.)
             // (A pointee, `*b`, is never its reference's own column.)
             let own_column = |l: &str| !l.starts_with('*') && !l.starts_with('(') && column(l).is_some();
-            let base_column = |name: &str| -> Option<String> {
-                if name.ends_with("()") { return None; }
-                let mut cur = shown(name)?;
-                loop {
-                    if columns.contains_key(&(body.fn_line, cur.clone())) { return Some(cur); }
-                    let cut = cur.rfind(['.', '['])?;
-                    cur.truncate(cut);
-                }
-            };
             let from = match &named {
                 Some(l) if own_column(l) => l.clone(),
-                _ if column(&from).is_none() => base_column(&from).unwrap_or(from),
+                _ if column(&from).is_none() => rec.filter(|r| r.from_call.is_none())
+                    .and_then(|r| r.from_columns.iter().find(|c| column(c).is_some()).cloned()).unwrap_or(from),
                 _ => from,
             };
             // A macro's borrow or move is stated on the column's dot.
@@ -611,21 +603,18 @@ fn model_arrow_events(
     (out, ends, titles, end_ys)
 }
 
-/// D13: a call the compiler's desugaring makes on a source line, not
-/// one the student wrote there (the callee isn't written on the line).
+/// D13 presentation of protocol tags established at MIR call occurrences.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Protocol { ForLoop, Call, Try, Index, Deref }
 
-fn protocol(body: &SingleBody, source: &[String], line: usize, callee: &str) -> Option<Protocol> {
+fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
     let callee = callee.trim_end_matches("()");
     let last = callee.rsplit("::").next().unwrap_or(callee);
     // The model's tag (A's `ArrowRecord::protocol` / `from_protocol`, from the
     // call's lang item) decides where there is one: a call on this row to this callee.
-    let mut any_call = false;
     let mut tag = None;
     for r in body.model.arrow_records.iter().filter(|r| arrow_row(&r.arrow) == line) {
         if r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
-            any_call = true;
             tag = tag.or(match r.protocol {
                 Some("for-loop") => Some(Protocol::ForLoop),
                 Some("try") => Some(Protocol::Try),
@@ -636,7 +625,6 @@ fn protocol(body: &SingleBody, source: &[String], line: usize, callee: &str) -> 
             });
         }
         if r.from_call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
-            any_call = true;
             tag = tag.or(match r.from_protocol {
                 Some("for-loop") => Some(Protocol::ForLoop),
                 Some("try") => Some(Protocol::Try),
@@ -647,24 +635,7 @@ fn protocol(body: &SingleBody, source: &[String], line: usize, callee: &str) -> 
             });
         }
     }
-    let text = source.get(line.checked_sub(1)?)?;
-    // (A tagged call the student wrote out, `v.into_iter()`, `f.call(..)`,
-    // `x.deref()`, stays a call.)
-    if let Some(t) = tag {
-        return (!text.contains(&format!(".{last}(")) && !text.contains(&format!("::{last}("))).then_some(t);
-    }
-    // (Untagged calls aren't folded; an implicit `index` or `deref` has no
-    // tag when reached without a call record, so the source decides it.)
-    if any_call && !matches!(last, "index" | "index_mut" | "deref" | "deref_mut") { return None; }
-    let written = text.contains(&format!("{last}("));
-    match last {
-        "into_iter" | "next" if !written && text.contains("for ") => Some(Protocol::ForLoop),
-        "call" | "call_mut" | "call_once" if !text.contains(&format!(".{last}(")) => Some(Protocol::Call),
-        "branch" | "from_residual" if !written && text.contains('?') => Some(Protocol::Try),
-        "index" | "index_mut" if !written => Some(Protocol::Index),
-        "deref" | "deref_mut" if !written => Some(Protocol::Deref),
-        _ => None,
-    }
+    tag
 }
 
 /// A holder is live at `row` while its place has a value on some leg
@@ -766,7 +737,6 @@ fn shown(name: &str) -> Option<String> {
 
 struct Ctx<'a> {
     body: &'a SingleBody,
-    source: &'a [String],
     rap: &'a ResourceAccessPoint,
     place: &'a crate::facts::draw_model::PlaceModel,
 }
@@ -814,7 +784,7 @@ impl Ctx<'_> {
         let name = self.rap.name();
         self.arrows_at(row).find_map(|a| match a {
             Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name
-                && !self.body.model.places.contains_key(from) => protocol(self.body, self.source, row, from),
+                && !self.body.model.places.contains_key(from) => protocol(self.body, row, from),
             _ => None,
         })
     }
@@ -952,7 +922,7 @@ impl Ctx<'_> {
                         Arrow::Move { to, .. } => shown(to),
                         _ => None,
                     }).or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
-                    let folded = to.as_deref().and_then(|to| protocol(self.body, self.source, b.row, to))
+                    let folded = to.as_deref().and_then(|to| protocol(self.body, b.row, to))
                         .filter(|p| *p != Protocol::Deref);
                     let partial_move = self.body.model.arrow_records.iter().any(|r| {
                         r.projected && matches!(&r.arrow, Arrow::Move { from, row, .. } if *row == b.row && from == name)
@@ -1039,7 +1009,7 @@ impl Ctx<'_> {
                         // (A loan a macro takes, `println!` reading `s.v[0]`,
                         // stays the macro's: that's what was written.)
                         let macro_by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).filter(|(c, _)| c.ends_with('!'));
-                        if let Some(p) = protocol(self.body, self.source, b.row, &holder).filter(|p| macro_by.is_none() && *p != Protocol::Deref) {
+                        if let Some(p) = protocol(self.body, b.row, &holder).filter(|p| macro_by.is_none() && *p != Protocol::Deref) {
                             let how = if mutable { "mutably" } else { "immutably" };
                             let via = format!(" ({})", styled_name_html(holder.trim_end_matches("()")));
                             let what = match p {
@@ -1289,7 +1259,7 @@ fn render_with(
                 body.join_states.iter().filter(|((n, _), _)| n == rap.name()).collect::<Vec<_>>(),
                 serde_json::to_string(place).unwrap_or_default());
         }
-        let ctx = Ctx { body, source: &vd.source_lines, rap, place };
+        let ctx = Ctx { body, rap, place };
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
         // A branch forks this place only where an effect (not just the end

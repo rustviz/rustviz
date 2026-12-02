@@ -542,6 +542,20 @@ fn may_write<'tcx>(place: Place<'tcx>, exposed: Place<'tcx>, address: bool) -> b
     }
 }
 
+/// Value origins of a particular result projection in a direct local callee.
+/// Unlike region membership this follows the aggregate's own field operands.
+pub(super) fn result_slot_sources<'tcx>(
+    tcx: TyCtxt<'tcx>, func: &Operand<'tcx>, path: &[Projection],
+) -> Option<BTreeSet<ReturnSource>> {
+    let (def, _) = func.const_fn_def()?;
+    if tcx.trait_of_assoc(def).is_some() { return None; }
+    let local = def.as_local()?;
+    tcx.hir_maybe_body_owned_by(local)?;
+    let callee = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, local).body;
+    let result = project(tcx, callee, Place::from(RETURN_PLACE), path)?;
+    return_sources(tcx, callee, &normal_blocks(callee), None, result)
+}
+
 /// Trace the value at each normal return back to a reaching definition.
 /// Keep the place suffix while following temporaries and reborrows. An
 /// unknown path remains in the result alongside any known alternatives.
