@@ -53885,3 +53885,68 @@ fn arrows_follow_the_transfer_mir_makes_t1() {
     let svg = run_with_local_backend("coerced_reborrow_end_1369").timeline_panel_string();
     assert_eq!(tip(&svg, "gx1>s1@L13:arrow:static_borrow").as_deref(), Some("Immutable borrow from *gx1 to s1"));
 }
+
+#[test]
+fn missing_transfers_m2_t1_to_t4() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    let tip = |svg: &str, id: &str| -> Option<String> {
+        rv_elements(svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t)
+    };
+    // T1: call results flow through reassignment (`s = String::from("c")`),
+    // aggregate payloads (`Some(String::from("Ann"))`), call-into-call
+    // (`Box::new(String::from("a"))`), and pattern payloads (`if let Some(s) = make().pop()`).
+    let svg = run_with_local_backend("loop_struct_line_1031").timeline_panel_string();
+    assert_eq!(tip(&svg, "String::from>s@L27:arrow:move").as_deref(), Some("Move from String::from to s"));
+    let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
+    assert_eq!(tip(&svg, "String::from>name@L8:arrow:move").as_deref(), Some("Move from String::from to name"));
+    assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("Move from String::from to opt"));
+    // T2: projected payload moves (`(name as Some).0 -> n`, `(opt as Some).0 -> s`)
+    // draw from their base column with partial-move wording on the dot.
+    assert_eq!(tip(&svg, "name>n@L9:arrow:move").as_deref(), Some("Move from (name as Some).0 to n"));
+    assert_eq!(tip(&svg, "opt>s@L15:arrow:move").as_deref(), Some("Move from (opt as Some).0 to s"));
+    let dot = tip(&svg, "opt@L15:dot:move").expect("opt payload move dot");
+    assert!(dot.contains("Move from the value inside opt to s"), "{dot}");
+    assert!(!dot.contains("opt's resource is moved to s"), "{dot}");
+    // T1 call-into-call + T1 pattern payload from a call.
+    let svg = run_with_local_backend("box_deref_move_if_no_else_905").timeline_panel_string();
+    assert!(tip(&svg, "String::from>Box::new@L10:arrow:move").is_some_and(|t| t.contains("String::from") && t.contains("Box::new")));
+    let svg = run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string();
+    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move from pop to s"));
+    // T1 soundness: a borrowed temporary (`let r = &String::from("e")`) does NOT move to `r`.
+    let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
+    assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
+    // T2 slice elements + no false acquire-on-move dot (`arr@L9`).
+    let svg = run_with_local_backend("slice_patterns_all_elems_1302").timeline_panel_string();
+    assert_eq!(tip(&svg, "br>b@L36:arrow:move").as_deref(), Some("Move from br[_] to b"));
+    let dot = tip(&svg, "arr@L9:dot:move").expect("arr element move dot");
+    assert!(!dot.contains("acquires ownership"), "{dot}");
+    // T2 untracked projected borrow (`o` is `&t`, `(x, _) => ...`).
+    let svg = run_with_local_backend("match_shared_ref_binding_last_use").timeline_panel_string();
+    assert_eq!(tip(&svg, "o>x@L5:arrow:static_borrow").as_deref(), Some("Immutable borrow from (*o).0 to x"));
+    // T3: returns to the caller, including `<return>`, call-chain reborrows,
+    // and `*b` unboxing (never claiming `b` moved, never claiming ended loans stay borrowed).
+    let svg = run_with_local_backend("branch_value_local_994").timeline_panel_string();
+    assert!(tip(&svg, "v>caller@L14:arrow:move").is_some_and(|t| t.contains("moved to the caller")));
+    let svg = run_with_local_backend("box_contents_returned_1191").timeline_panel_string();
+    let unbox = tip(&svg, "b>caller@L6:arrow:move").expect("unbox *b return arrow");
+    assert_eq!(unbox, "Move from *b to the caller");
+    assert!(!unbox.contains("b's resource is moved"), "{unbox}");
+    let svg = run_with_local_backend("return_call_reborrow").timeline_panel_string();
+    assert!(tip(&svg, "v>caller@L10:arrow:copy").is_some_and(|t| t.contains("mutable reference") && t.contains("returned to the caller")));
+    assert!(tip(&svg, "rows>caller@L30:arrow:copy").is_none(), "inner lifetime return must not claim rows stays borrowed");
+    assert!(tip(&svg, "names>caller@L36:arrow:copy").is_none(), "copied_out return must not claim names stays borrowed");
+    // T4: loans carried by a call result (`as_str`, `downgrade`, `Index::index`),
+    // with exact MIR-proven `via` attribution (`b.iter()` != `a.iter_mut()`).
+    let svg = run_with_local_backend("book/c8_16_as_str").timeline_panel_string();
+    assert_eq!(tip(&svg, "s>t@L3:arrow:static_borrow").as_deref(), Some("Immutable borrow from s to t (via as_str)"));
+    let svg = run_with_local_backend("downgrade_through_call_1510").timeline_panel_string();
+    assert_eq!(tip(&svg, "s>r@L38:arrow:mutable_borrow").as_deref(), Some("Mutable borrow from s to r (via downgrade)"));
+    let svg = run_with_local_backend("element_box_field_borrow_1176").timeline_panel_string();
+    assert!(tip(&svg, "people>first@L8:arrow:static_borrow").is_some());
+    let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    let by = tip(&svg, "b>y@L20:arrow:static_borrow").expect("b.iter() borrow");
+    assert!(by.contains("(via iter)"), "{by}");
+    assert!(!by.contains("iter_mut"), "{by}");
+}

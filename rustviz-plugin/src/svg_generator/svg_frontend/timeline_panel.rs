@@ -705,7 +705,7 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
     if single::enabled() {
         // The single-source renderer: the model's strokes, dots and
         // arrows; the walk's column headers.
-        let bottom = single::render(&mut output, visualization_data, &resource_owners_layout, &registry);
+        let (bottom, width) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry, width);
         if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
         render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
@@ -6146,7 +6146,8 @@ pub(super) fn render_given_arrows(
     positions: DotPositions,
     legs: Vec<Piece>,
     cols: Vec<Piece>,
-) -> f64 {
+    width: i32,
+) -> (f64, i32) {
     let mut line_map: BTreeMap<usize, Vec<ExternalEvent>> = BTreeMap::new();
     for (row, ev) in &events { line_map.entry(*row).or_default().push(ev.clone()); }
     let line_map: &'static BTreeMap<usize, Vec<ExternalEvent>> = Box::leak(Box::new(line_map));
@@ -6165,6 +6166,46 @@ pub(super) fn render_given_arrows(
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
+    // Call-into-call transfers (`String::from -> Box::new`) have no column
+    // endpoint; draw them alongside the timelines just like `render_argument_results`.
+    let mut per_row = BTreeMap::<usize, i64>::new();
+    const SPACING: i64 = 82;
+    let out = &mut output.get_mut(&-1).unwrap().0;
+    for &(row, ref event) in events {
+        let (from, to) = ResourceAccessPoint_extract(event);
+        let (ResourceTy::Value(ResourceAccessPoint::Function(from)), ResourceTy::Value(ResourceAccessPoint::Function(to))) =
+            (from, to) else { continue };
+        let slot = per_row.entry(row).or_default();
+        let x = i64::from(width) + 10 + *slot * SPACING;
+        *slot += 1;
+        let y = get_y_axis_pos(row) as i64;
+        let destination = styled_name_html(&to.name);
+        let title = if from.result_try.is_some() {
+            hover_messages::callable_result(&destination, from, None)
+        } else {
+            let value = hover_messages::function_result_value(from);
+            format!("The {} is passed to {destination}", value.trim_start_matches("the "))
+        };
+        let kind = rv_attrs::external_event_name(event);
+        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
+        let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
+        let head = format!("{},{} {},{y} {},{}", x + 38, y - 5, x + 48, x + 38, y + 5);
+        out.arrows.push_str(&format!(
+            "<g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{}><polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{shaft}\" style=\"fill: none;\"/><polygon points=\"{head}\" class=\"arrow-head\"/></g>\n",
+            rv(rv_attrs::ARROW),
+        ));
+        let producer = FunctionLogoData {
+            x, y: y + 5, hash: from.hash, title: hover_messages::function_logo_title(from), rv: rv(rv_attrs::FN),
+        };
+        let consumer = FunctionLogoData {
+            x: x + 58, y: y + 5, hash: to.hash, title: hover_messages::function_logo_title(to), rv: rv(rv_attrs::FN),
+        };
+        for logo in [producer, consumer] {
+            out.dots.push_str(&registry.render("function_logo_template", &logo).unwrap());
+        }
+        dots.lanes.painted_bottom = dots.lanes.painted_bottom.max((y + 7) as f64);
+    }
+    let width = width + (per_row.values().copied().max().unwrap_or(0) * SPACING) as i32;
     let painted = dots.lanes.painted_bottom;
     let t = std::time::Instant::now();
     dots.flush(output, registry);
@@ -6176,7 +6217,7 @@ pub(super) fn render_given_arrows(
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
     ARROW_LANES.with(|t| t.borrow_mut().clear());
-    painted
+    (painted, width)
 }
 
 fn fetch_timeline<'a>(hash: &u64, vd: &'a VisualizationData, ro_layout: & 'a BTreeMap<u64, TimelineColumnData>, id: usize) -> & 'a TimelineColumnData {
@@ -8704,6 +8745,7 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
             if let Some(alt) = alt { title.push_str(&hover_messages::break_alt_if_suffix(alt)); }
             title
         };
+        let title = ARROW_TITLES.with(|t| t.borrow().get(id).cloned()).unwrap_or(title);
         let rv = Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))
             .var(rap.name()).to("caller").row(*line_number).attrs();
         dots.lanes.capture(Drawn {

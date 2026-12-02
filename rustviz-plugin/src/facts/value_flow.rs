@@ -67,6 +67,13 @@ pub(crate) enum ReturnPart {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ResultDestination {
+    Argument(Location, usize, Option<usize>),
+    Binding(Local, Vec<ReturnPart>, Location),
+    Return(Vec<ReturnPart>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Destination {
     Constructor(Location, usize),
     Argument(Location, usize, Option<usize>),
@@ -269,6 +276,17 @@ impl ValueFlow {
             Destination::Binding(binding, path, _) => Some((*binding, path.as_slice())),
             _ => None,
         }))
+    }
+
+    /// All traced destinations of a call's return value (bindings, outer call
+    /// arguments, and function returns), ignoring synthetic constructor markers.
+    pub(crate) fn call_result_destinations(&self, at: Location) -> Vec<ResultDestination> {
+        self.results.get(&at).into_iter().flatten().filter_map(|destination| match destination {
+            Destination::Binding(local, path, store) => Some(ResultDestination::Binding(*local, path.clone(), *store)),
+            Destination::Argument(call, arg, field) => Some(ResultDestination::Argument(*call, *arg, *field)),
+            Destination::Return(path) => Some(ResultDestination::Return(path.clone())),
+            Destination::Constructor(..) => None,
+        }).collect()
     }
 
     /// A call may return into a temporary and only later install the
