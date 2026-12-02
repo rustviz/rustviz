@@ -33387,11 +33387,16 @@ fn a_borrow_end_lands_in_the_arm_that_declares_its_reference() {
 
 /// The y ranges of the column lines whose tooltip is exactly `text`.
 fn state_lines_with_tooltip(svg: &str, text: &str) -> Vec<(f64, f64)> {
+    state_lines_where(svg, |tip| tip == text)
+}
+
+/// The y ranges of the column lines whose single tooltip satisfies `pred`.
+fn state_lines_where(svg: &str, pred: impl Fn(&str) -> bool) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     for (i, _) in svg.match_indices("<g class=\"tooltip-trigger\" data-tooltip-text=\"") {
         let group = &svg[i..i + svg[i..].find("</g>").unwrap_or(svg.len() - i)];
         let open = &group[..group.find('>').unwrap_or(group.len()) + 1];
-        if timeline_tooltips(open) != [text] {
+        if !matches!(timeline_tooltips(open).as_slice(), [tip] if pred(tip)) {
             continue;
         }
         for l in start_tags(group, "line") {
@@ -35001,13 +35006,15 @@ fn single_staged_branch_dots_follow_d1_1966() {
             "b's resource is immutably borrowed by this branch's value, which is stored in v after the branches join",
             "b's resource is immutably borrowed by v"),
         // (The text port states both sides of a row where m lends and is
-        // given its new reference, so the dot also carries mutable_borrow.)
-        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+mutable_borrow+acquire",
+        // given its new reference, so the dot also carries mutable_borrow.
+        // ast-guard drops the m>s release arrow at L23, which is false on
+        // the else path, so mutable_die is no longer the dot's first event.)
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+mutable_die+acquire",
             "the original reference held in m can't be used to access that data while the borrow is live",
             "m can't be used while the borrow is live"),
         // MIR: the then arm borrows t, the else arm reborrows *m, and m is
         // assigned the selected value after the join.
-        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_die+mutable_lend+mutable_borrow+acquire",
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+mutable_die+acquire",
             "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
             "m mutably borrows a resource"),
         ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
@@ -35142,7 +35149,6 @@ fn single_ref_slot_release_arrows_distinguish_slot_from_pointee_1966() {
         ("advanced_deref", "z>y@L7:arrow:mutable_die", "the reference slot y", "the data behind y"),
         ("closure_captures_ref_var_1180", "show>r@L8:arrow:static_die", "the reference slot r", "the data behind r"),
         ("closure_captures_ref_var_1180", "len>r@L10:arrow:static_die", "the data behind r", "the reference slot r"),
-        ("known_bugs/1638_chain_ref_scrutinee", "link>reference@L7:arrow:mutable_die", "the reference slot reference", "the data behind reference"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let titles = single_arrow_titles(&svg, id);
@@ -35150,6 +35156,16 @@ fn single_ref_slot_release_arrows_distinguish_slot_from_pointee_1966() {
         assert!(titles[0].contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {:?}", titles[0]);
         assert!(!titles[0].contains(must_not), "{fixture} {id}: forbidden {must_not:?} in {:?}", titles[0]);
     }
+    // `if let link = &mut reference && check`: link's borrow of the slot
+    // ends at L7 only on the path where `check` is false (ast-guard states
+    // it as a conditioned note on the lender, not an arrow from link). The
+    // statement still names the slot, not the data behind it.
+    let fixture = "known_bugs/1638_chain_ref_scrutinee";
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let titles = single_mark_titles(&svg, "dot", "reference@L7:dot:conditional_release");
+    assert_eq!(titles.len(), 1, "{fixture}: expected 1 conditional release on reference at L7, got {titles:?}");
+    assert!(titles[0].contains("link's mutable borrow of reference ends"), "{fixture}: got {:?}", titles[0]);
+    assert!(!titles[0].contains("the data behind reference"), "{fixture}: got {:?}", titles[0]);
 }
 
 #[test]
@@ -35241,19 +35257,23 @@ fn single_source_text_port_pins_1966() {
         ("whole_struct_borrow_fields_1130_1193", "q", Some(21),
             &["q's shared borrow of p ends.", "Ending the borrow doesn't move the resource", "the resource q points to is immutably borrowed by show"],
             &["If q holds a borrow affecting p", "q's resource is immutably borrowed"]),
-        // Loop one-pass ApproxNote + owner_loan_title stays-borrowed
+        // Loop one-pass ApproxNote + owner_loan_title stays-borrowed. it1's
+        // borrow of q ends only when the loop exits (next returns None), so
+        // it1's dot doesn't say it ends; q's conditioned release note does,
+        // and carries the one-pass note (ast-guard).
         ("loop_var_name_reuse", "q", Some(52),
-            &["q stays borrowed while it1 is in use"],
+            &["q stays borrowed while it1 is in use", "the shared borrow of q ends",
+              "(RustViz draws one pass through this loop"],
             &[]),
         ("loop_var_name_reuse", "it1", Some(52),
-            &["(RustViz draws one pass through this loop"],
-            &[]),
+            &[],
+            &["it1's immutable borrow ends"]),
         // Audit fixes: projected copy out isn't assignment; deref write through &mut isn't acquiring ownership
         ("p4_direct_holders", "slots", Some(90),
             &["slots[_]'s value is copied"],
             &["slots is assigned a new value"]),
         ("rv3_issues/1626_let_else_repoint_return", "r", Some(9),
-            &["the resource r points to is modified through *r"],
+            &["*r is assigned a new value through r, changing a", "old value is dropped and the new one stored there"],
             &["r acquires ownership"]),
     ];
     for &(fixture, var, line, must, must_not) in cases {
@@ -43678,7 +43698,13 @@ fn a_reference_field_assigned_with_its_struct_keeps_its_line() {
     let (timeline, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let assign = code_row_y(&code, "o.inner = other;");
     let used = code_row_y(&code, "println!(\"{} {}\", o.inner.r, o.n);");
-    let lines = state_lines_with_tooltip(&timeline, "o.inner.r holds an immutable reference; it can read the borrowed resource");
+    // (The stroke may go on to name its referent. KNOWN WRONG on the
+    // ast-lender merge: after `o.inner = other;` that clause reads "o.inner.r
+    // can refer to s or t", but only t's reference is stored there. The
+    // borrow checker counts both loans because O has one lifetime; the
+    // referent is only t. Reported in cx-rv3-intT1d's report, not pinned.)
+    let lines = state_lines_where(&timeline,
+        |tip| tip.starts_with("o.inner.r holds an immutable reference; it can read the borrowed resource"));
     assert!(
         lines.iter().any(|(y1, y2)| *y1 <= assign + 1.0 && *y2 >= used - 1.0),
         "{name}: no line of o.inner.r from `o.inner = other;` (y={assign}) to its use (y={used}): {lines:?}"
@@ -54473,8 +54499,8 @@ fn single_unassigned_self_reborrow_is_not_held_1966() {
 fn single_write_through_reference_is_stated_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, id, must_contain) in [
-        ("p4_indexed_review", "slot@L39:dot:acquire", "the value slot points to is modified through *slot"),
-        ("deref_assign_copy", "r@L6:dot:acquire", "the value r points to is modified through *r"),
+        ("p4_indexed_review", "slot@L39:dot:acquire+write_through_ref", "*slot is assigned a new value through slot"),
+        ("deref_assign_copy", "r@L6:dot:acquire+write_through_ref", "*r is assigned a new value through r, changing x"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let titles = single_mark_titles(&svg, "dot", id);
@@ -54808,4 +54834,208 @@ fn transfer_round_merge_interactions_intt1b() {
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
+}
+
+/// Release occurrences belong to their selected CFG successor. rustc rejects
+/// a lender write before each successful-arm use (E0506, or E0502 for words),
+/// and accepts it after that use. In the Book case the early loan-0 end is
+/// on assert_eq!'s failure edge, not the successful path to the second assert.
+#[test]
+fn single_release_stays_on_its_cfg_successor() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, holder, lender, row, last, kind) in [
+        ("match_ref_guard_unused", "s", "o", 5, 6, "static_die"),
+        ("match_ref_mut_guard_last_use", "s", "o", 5, 6, "mutable_die"),
+        ("match_guard_let_chain", "w", "words", 7, 8, "static_die"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let false_arrow = format!("{holder}>{lender}@L{row}:arrow:{kind}");
+        assert!(single_mark_titles(&svg, "arrow", &false_arrow).is_empty(), "{fixture}: {false_arrow}");
+        check_review_tip(&svg, &format!("{lender}@L{row}:dot:"),
+            &["If this match guard fails", "borrow of", "ends"],
+            &[&format!("{lender}'s resource is no longer immutably borrowed")]);
+        let borrow = if kind == "mutable_die" { "mutable" } else { "immutable" };
+        check_review_tip(&svg, &format!("{holder}@L{last}:dot:"),
+            &[&format!("{holder}'s {borrow} borrow ends")], &[]);
+        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[],
+            &[&format!("{holder}'s {borrow} borrow ends")]);
+    }
+    // Distinct MIR successors can fold to the same displayed leg. Ending
+    // one occurrence must preserve the release on the successful successor.
+    let svg = run_with_local_backend("borrow_end_same_display_successors_1869").timeline_panel_string();
+    assert!(!single_mark_titles(&svg, "arrow", "r>n@L14:arrow:static_die").is_empty());
+    check_review_tip(&svg, "n@L14:dot:",
+        &["n's value is no longer immutably borrowed", "On an alternative path inside this macro invocation"], &[]);
+}
+
+#[test]
+fn single_book_assert_failure_does_not_end_the_successful_borrow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c15_03_ref_deref").timeline_panel_string();
+    assert!(single_mark_titles(&svg, "arrow", "y>x@L4:arrow:static_die").is_empty());
+    check_review_tip(&svg, "x@L4:dot:",
+        &["On an alternative path inside this macro invocation", "y's shared borrow of x ends",
+          "another loan of x is still live"], &["x's value is no longer immutably borrowed"]);
+    // On success the final end is an anonymous lender reacquisition; the
+    // holder-named occurrence belongs to the assertion's failure path.
+    check_review_tip(&svg, "x@L5:dot:", &["x's value is no longer immutably borrowed"], &[]);
+    check_review_tip(&svg, "y@L3:dot:", &["y immutably borrows"], &["borrow ends"]);
+    let before = rv_elements(&svg, "y@L4:dot:");
+    assert!(before.iter().all(|(_, tip, ..)| !tip.contains("y's immutable borrow ends")), "{before:?}");
+}
+
+// Copy is a property of the MIR destination type, not of one operand of
+// an aggregate. The Packet/User witnesses fail require_copy::<T> with E0277.
+// Reference stores compile to (*r) = ...; String stores have a Drop before
+// that store, whereas integer assignments/updates have no destructor.
+#[test]
+fn single_copy_and_write_contract_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let cases: &[(&str, &str, usize, &[&str], &[&str])] = &[
+        ("book/c5_04_struct_update", "user2", 16,
+            &["A value is copied for a component of user2"], &["user2 is bound to a copyable value", "user2 is assigned a copy of user1"]),
+        ("copy_write_contract_1966", "new", 8,
+            &["A value is copied for a component of new"], &["new is bound to a copyable value", "new is assigned a copy of old"]),
+        ("deref_assign_copy", "r", 6,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy", "r mutably borrows"]),
+        ("deref_assign_copy", "r", 7,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy"]),
+        ("deref_assign_wording", "r", 15,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy"]),
+        ("deref_assign_wording", "r", 18,
+            &["*r is assigned a new value through r, changing x"], &["r is given a copy"]),
+        ("index_assign_through_ref", "xs", 8,
+            &["xs[_] is assigned a new value through xs"], &["xs is given a copy"]),
+        ("book/x08_mut_ref_deref_compound_main", "r", 4,
+            &["n is modified through r"], &["old value is dropped"]),
+        ("book/c8_05_vec_for_mut", "i", 4,
+            &["v[_] is modified through i"], &["old value is dropped"]),
+        ("p4_indexed_review", "alias", 48,
+            &["*alias is assigned a new value through alias, changing p"], &["alias is borrowed here"]),
+        ("dead_loan_write_796", "p", 56,
+            &["m is modified through p"], &["old value is dropped"]),
+        ("deref_assign_wording", "ra", 25,
+            &["*ra is assigned a new value through ra, changing a", "old value is dropped"], &["ra's mutable reference is moved"]),
+        ("copy_write_contract_1966", "slot", 15,
+            &["*slot is assigned a new value through slot, changing text", "old value is dropped and the new one stored there"], &["(moved from"]),
+        ("copy_write_contract_1966", "xs", 18,
+            &["xs[_] is assigned a new value through xs", "old value is dropped and the new one stored there"], &["(moved from"]),
+        ("copy_write_contract_1966", "item", 28,
+            &["The value at *item is modified through item"], &["values[_] is modified through item"]),
+        ("edition2024/closure_keeps_param_borrow_1419", "c", 27,
+            &["c is bound to a copyable value", "A value is copied for a component of c"], &[]),
+    ];
+    let mut failures = Vec::new();
+    for &(fixture, var, line, must_contain, must_not_contain) in cases {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let mut text = String::new();
+        for node in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot")
+            && n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-line").and_then(|s| s.parse::<usize>().ok()) == Some(line)) {
+            if let Some(title) = node.attribute("data-tooltip-text") {
+                let mut tag = false;
+                for c in title.chars() {
+                    match c { '<' => tag = true, '>' => tag = false, _ if !tag => text.push(c), _ => {} }
+                }
+            }
+        }
+        for expected in must_contain {
+            if !text.contains(expected) { failures.push(format!("{fixture} {var}@{line}: missing {expected:?}: {text:?}")); }
+        }
+        for forbidden in must_not_contain {
+            if text.contains(forbidden) { failures.push(format!("{fixture} {var}@{line}: forbidden {forbidden:?}: {text:?}")); }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The three Book programs' MIR assigns `r1 = &s`, `y = &x`, and
+/// `r = &mut n`. These are referents, not reference-slot restrictions.
+#[test]
+fn reference_lender_titles_book_pins() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut missing = Vec::new();
+    for (fixture, var, must_contain) in [
+        ("book/c4_06_nll_shared_then_mut", "r1", "r1 is a shared reference to s"),
+        ("book/c15_03_ref_deref", "y", "y is a shared reference to x"),
+        ("book/x08_mut_ref_deref_compound_main", "r", "r is a mutable reference to n"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, &format!("{var}@"));
+        for kind in [":line:", ":bracket:"] {
+            if !marks.iter().any(|(id, text, ..)| id.contains(kind) && text.contains(must_contain)) {
+                missing.push(format!("{fixture} {kind} must_contain {must_contain:?}"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
+fn reference_lender_titles_preserve_uncertainty() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR assigns each arm's reference to `choice`. The returned reference
+    // from unknown is promoted &123; the signature's lifetime tie to a
+    // cannot justify saying indirect refers to a. The child borrows *parent,
+    // not parent's reference slot. Repointing r does not repoint its earlier
+    // loan; a bracket covering both assignments must describe alternatives.
+    let svg = run_with_local_backend("rv3_reference_lender_titles").timeline_panel_string();
+    let tips = |var: &str| rv_elements(&svg, &format!("{var}@")).into_iter()
+        .filter(|(id, ..)| id.contains(":line:") || id.contains(":bracket:"))
+        .map(|(_, text, ..)| text).collect::<Vec<_>>();
+    assert!(tips("p").iter().any(|t| t.contains("p is a shared reference to the caller's value (initially *p)")));
+    assert!(tips("choice").iter().any(|t| t.contains("choice can refer to a or b")));
+    assert!(!tips("choice").iter().any(|t| t.contains("choice is a shared reference to a")));
+    assert!(!tips("indirect").iter().any(|t| t.contains("reference to a") || t.contains("can refer to a")));
+    for (id, text, ..) in rv_elements(&svg, "redirected@") {
+        if id.starts_with("redirected@L30-") || id.contains(":bracket:") {
+            assert!(!text.contains("reference to a") && !text.contains("can refer to a"), "{id}: {text}");
+        }
+    }
+    assert!(tips("child").iter().any(|t| t.contains("child is a mutable reference to *parent")));
+    assert!(!tips("child").iter().any(|t| t.contains("child is a mutable reference to value")));
+    let brackets = rv_elements(&svg, "r@").into_iter().filter(|(id, ..)| id.contains(":bracket:")).collect::<Vec<_>>();
+    assert!(brackets.iter().any(|(_, t, ..)| t.contains("r can refer to a or b")), "{brackets:?}");
+}
+
+#[test]
+fn reference_lender_titles_do_not_widen_projections() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // rustc MIR: r = &((*temp).a), y = &(((*r) as Some).0),
+    // and x = &((t.0 as Some).0) or &((t.1 as Some).0).
+    // A base-column loan or a permission-equal arm is insufficient evidence
+    // for naming the reference's referent. Keep the exact payload or omit it.
+    for (fixture, var, wrong) in [
+        ("rv3_issues/1748_field_through_temp_ref", "r", "reference to p"),
+        ("rv3_issues/1712_two_letelse_one_line", "y", "reference to *r"),
+        ("or_pattern_let_else_ref_different_places", "x", "reference to t.1"),
+        ("or_pattern_while_let_ref_different_places", "x", "reference to t.1"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for (id, text, ..) in rv_elements(&svg, &format!("{var}@")) {
+            assert!(!text.ends_with(wrong), "{fixture} {id}: {text}");
+            if var == "x" && (id.contains(":line:") || id.contains(":bracket:")) && text.contains("reference to") {
+                panic!("{fixture} {id}: both payloads are possible, {text}");
+            }
+        }
+    }
+}
+
+/// The teaching-contract check reads ast-copy's write-through clauses as
+/// writes, not as the reference itself being reassigned: `*r is assigned
+/// a new value through r` is true where MIR stores through `r`, while
+/// `r is assigned a new value` there would claim r got a new reference.
+/// And the old "bound to a copyable value" wording counts as a copyable
+/// claim (it was false for `User`, a struct with String fields).
+#[test]
+fn contract_check_reads_write_and_copy_wording_intt1d() {
+    use common::contract::claims;
+    let args = |v: &str| vec![v.to_owned()];
+    assert_eq!(claims("reassign_self", &args("r"), "*r is assigned a new value through r, changing x"), None);
+    assert_eq!(claims("reassign_self", &args("r"), "field_ref.text is assigned a new value through r; the old value is dropped"), None);
+    assert!(claims("reassign_self", &args("r"), "r is assigned a new value").is_some());
+    assert!(claims("reassign_word", &args("r"), "r is assigned a new value").is_some());
+    assert!(claims("copyable_word", &args("user2"), "user2 is bound to a copyable value").is_some());
+    assert_eq!(claims("copyable_word", &args("user2"), "A value is copied for a component of user2"), None);
 }

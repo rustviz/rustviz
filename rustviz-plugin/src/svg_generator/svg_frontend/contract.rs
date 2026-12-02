@@ -773,8 +773,11 @@ pub(super) fn dot(
         m.required.push(req("INIT.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
         m.required.push(req("INIT.R2", kind, "name", &["<caller>"]));
     }
-    // A write through a reference (MIR's deref write `*r = …`).
-    if k.reference && ctx.body.deref_writes.contains(&(name.clone(), row)) {
+    // A write through a reference (MIR's store `(*r) = …`, from the value
+    // flow's reference writes).
+    let ref_write = k.reference && ctx.body.writes.iter()
+        .any(|(w, _)| w.column == name && w.site.row == row && ctx.place.locals.contains(&w.local));
+    if ref_write {
         let kind = "dot:write";
         m.kinds.retain(|k| *k != "dot:reassign");
         m.required.retain(|r| r.kind != "dot:reassign");
@@ -830,8 +833,10 @@ pub(super) fn dot(
     if m.kinds.is_empty() { m.kinds.push("dot:other"); }
     // Forbidden claims every dot is checked for.
     let kind = m.kinds[0];
+    // (On a write through r an assignment does run, to the referent: only
+    // a claim that r itself gets a new value is false there.)
     if !any_init && !facts.iter().any(|(f, _)| matches!(f, Fact::Repoint { .. })) {
-        m.forbidden.push(req("REASSIGN.F1", kind, "reassign_word", &[&var]));
+        m.forbidden.push(req("REASSIGN.F1", kind, if ref_write { "reassign_self" } else { "reassign_word" }, &[&var]));
     }
     // D5: "only if no branch above moved it" is false where nothing moved
     // it before, or an assignment after a move can refill it (the drop

@@ -396,6 +396,12 @@ pub(crate) struct ArrowRecord {
     /// at the common MIR assignment after the branches join (`Join::changes`'s
     /// `result_store`).
     pub staged_branch_result: bool,
+    /// Exact sampled CFG leg of a release, before any drawing folds.
+    pub release_leg: Option<String>,
+    pub release_condition: Option<String>,
+    pub release_holder_proven: bool,
+    /// Other restrictions on the lender at this exact end's successor.
+    pub release_remaining: Vec<usize>,
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -1302,6 +1308,17 @@ pub(crate) struct Coverage {
 }
 
 #[derive(Debug, Serialize)]
+pub(crate) struct ReleaseNote {
+    pub body: String,
+    pub at: Option<String>,
+    pub edge: Option<String>,
+    pub arrow: Arrow,
+    pub leg: String,
+    pub condition: String,
+    pub holder_proven: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
     pub function: String,
     pub first_line: usize,
@@ -1315,6 +1332,8 @@ pub(crate) struct BodyModel {
     pub arrows: Vec<Arrow>,
     /// One occurrence record per arrow emitted (`ArrowRecord`).
     pub arrow_records: Vec<ArrowRecord>,
+    /// Ends on a different path from the holder's drawn continuation (D10/D12).
+    pub release_notes: Vec<ReleaseNote>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -1351,6 +1370,50 @@ pub(crate) struct ParamPart {
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
     leg.iter().map(|arm| format!("{:?}.{}", arm.branch.local_id, arm.index)).collect::<Vec<_>>().join("/")
+}
+
+/// Qualify an edge using compiler control identity, never source text.
+fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location, leg: &[SourceArm]) -> String {
+    let hir = body.location_to_hir_id(at);
+    let mut child = hir;
+    let mut guard = None;
+    for (parent, node) in tcx.hir_parent_iter(hir) {
+        match node {
+            rustc_hir::Node::Arm(arm) if arm.guard.is_some_and(|g| g.hir_id == child) => guard = Some(parent),
+            rustc_hir::Node::Expr(expr) => {
+                if let rustc_hir::ExprKind::Match(_, arms, _) = expr.kind {
+                    if let Some(index) = arms.iter().position(|arm| Some(arm.hir_id) == guard) {
+                        if leg.iter().any(|selected| selected.branch == parent && selected.index != index) {
+                            return "If this match guard fails".to_owned();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        child = parent;
+    }
+    if is_macro_expansion(body.source_info(at).span) {
+        "On an alternative path inside this macro invocation".to_owned()
+    } else {
+        "On an alternative control-flow path from this row".to_owned()
+    }
+}
+
+/// Use the same model leg for a boundary and the release that explains it.
+fn canonical_sample_leg(
+    sample: &Sample, index: usize, continuations: &[SourceArm],
+    resumes: &[(SourceArm, rustc_middle::mir::Location)], exit_paths: &BTreeMap<usize, SourceArm>,
+    nesting: &[(rustc_hir::HirId, usize)],
+    after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
+) -> Vec<SourceArm> {
+    let at = point_locations(sample.output).first().copied();
+    let mut leg: Vec<_> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
+        && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
+    if let Some(arm) = exit_paths.get(&index).filter(|arm| !continuations.contains(arm)) { leg.push(*arm); }
+    leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
+        arm.branch.local_id.as_usize(), arm.index));
+    leg
 }
 
 /// The sample point a fact effect occupies: its edge when it has a
@@ -1975,6 +2038,7 @@ impl BodyModel {
         let mut coverage = Coverage::default();
         let mut arrows = Vec::new();
         let mut arrow_records: Vec<ArrowRecord> = Vec::new();
+        let mut release_samples = BTreeMap::new();
         let mut record_locs: Vec<Option<rustc_middle::mir::Location>> = Vec::new();
         // Blocks that run (arrj1's checked-only transfers): from the start,
         // without borrowck's imaginary edges (`FalseEdge`, `FalseUnwind`),
@@ -2020,6 +2084,7 @@ impl BodyModel {
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, from_protocol: None,
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false,
+                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -2252,6 +2317,25 @@ impl BodyModel {
                     }
                     if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
                         rec.copy_value = Some(true);
+                    }
+                    if matches!(a, Arrow::Release { .. }) {
+                        release_samples.insert(arrow_records.len(), found[0]);
+                        let sample = &samples[found[0]];
+                        rec.release_leg = Some(leg_label(&sample.leg));
+                        rec.release_condition = Some(release_condition(tcx, body, ev.occurrence.at, &sample.leg));
+                        if let Arrow::Release { holder: Some(holder), .. } = &a {
+                            rec.release_holder_proven = ev.end_places.iter().any(|slot| &slot.name == holder
+                                && ev.holder_proofs.iter().any(|proof| proof.slot == *slot && !proof.retains));
+                        }
+                        if let Arrow::Release { lender: Some(Lender::Column(name)), loan, .. } = &a {
+                            let local = facts.loans.iter().find(|info| info.loan == *loan).and_then(|info| info.lender_local);
+                            let column = RowPlanColumn { name, local, locals: None, synthetic: None };
+                            if let Some(observed) = table.row_plan_cell(function, column, point) {
+                                if let Ok(cell) = observed.cell {
+                                    rec.release_remaining = cell.lent.iter().filter(|lent| lent.loan != *loan).map(|lent| lent.loan).collect();
+                                }
+                            }
+                        }
                     }
                     arrow_records.push(rec);
                     record_locs.push(Some(ev.occurrence.at));
@@ -3420,6 +3504,57 @@ impl BodyModel {
             });
             if staged { rec.staged_branch_result = true; }
         }
+        for (&record, &sample) in &release_samples {
+            arrow_records[record].release_leg = Some(leg_label(&canonical_sample_leg(
+                &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join)));
+        }
+        // A release on an alternative CFG successor must not act on the
+        // holder's selected continuation. Preserve it as an explicitly
+        // conditioned lender note, instead of connecting to any same-row dot.
+        let mut release_notes = Vec::new();
+        let mut off_path = BTreeSet::new();
+        for (index, rec) in arrow_records.iter().enumerate() {
+            let Arrow::Release { holder, lender, row, .. } = &rec.arrow else { continue };
+            // D10 folds into a displayed lender. Holder-only HoldEnd facts
+            // keep their own explanation; they do not claim a loan release.
+            let Some(Lender::Column(_) | Lender::Deref(_)) = lender else { continue };
+            let column = holder.as_ref().or_else(|| match lender {
+                Some(Lender::Column(name) | Lender::Deref(name)) => Some(name),
+                _ => None,
+            });
+            let Some(leg) = &rec.release_leg else { continue };
+            let Some(place) = column.and_then(|name| places.get(name)) else { continue };
+            let Some(live) = place.live.get(row) else { continue };
+            // Canonical drawing legs can fold macro-internal branches. The
+            // selected cell still identifies its exact MIR sample: retain
+            // those raw edge choices when deciding whether an end belongs to it.
+            let raw_different_arm = release_samples.get(&index).is_some_and(|&release| {
+                let Some(CellRef::Point(point)) = place.cell_after.get(&(live.leg.clone(), *row)) else { return false };
+                sample_of.get(point).filter(|found| !found.is_empty()).is_some_and(|found| found.iter().all(|&selected|
+                    samples[release].leg.iter().any(|arm| samples[selected].leg.iter()
+                        .any(|other| arm.branch == other.branch && arm.index != other.index))))
+            });
+            let different_arm = leg.split('/').filter_map(|part| part.rsplit_once('.')).any(|(branch, arm)|
+                live.leg.split('/').filter_map(|part| part.rsplit_once('.')).any(|(b, a)| b == branch && a != arm));
+            // An undivided continuation (e.g. an assertion macro) also must
+            // not perform an end confined to one of its internal arms.
+            let continuing_trunk = !leg.is_empty() && live.leg.is_empty()
+                && live.state.as_ref().is_some_and(|state| state.reference_live == Some(true)
+                    || holder.is_none() && (state.shared || state.mutable));
+            if !raw_different_arm && !different_arm && !continuing_trunk { continue; }
+            release_notes.push(ReleaseNote { body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
+                arrow: rec.arrow.clone(), leg: leg.clone(),
+                condition: rec.release_condition.clone().expect("release occurrence condition"),
+                holder_proven: rec.release_holder_proven });
+            off_path.insert(index);
+        }
+        // Keep other occurrences of the same arrow, even when drawing folds
+        // give the successful and alternative successors the same leg label.
+        let folded_arrows: BTreeSet<_> = off_path.iter().map(|&i| arrow_records[i].arrow.clone()).collect();
+        let mut index = 0;
+        arrow_records.retain(|_| { let keep = !off_path.contains(&index); index += 1; keep });
+        arrows.retain(|arrow| !folded_arrows.contains(arrow)
+            || arrow_records.iter().any(|rec| rec.arrow == *arrow));
         // An arrow endpoint lies on its place's live interval: if the primary
         // release holder isn't live at its row, check any other end_place
         // candidate (e.g. a live stored reference `vr` when the earlier ref
@@ -3472,6 +3607,9 @@ impl BodyModel {
             for rec in &arrow_records {
                 if let Ok(json) = serde_json::to_string(rec) { eprintln!("ARROW {json}"); }
             }
+            for note in &release_notes {
+                if let Ok(json) = serde_json::to_string(note) { eprintln!("RELEASE_NOTE {json}"); }
+            }
         }
         // Boundaries the model adds with no fact of their own: the storage
         // end and function exit that end a place (D9: a Copy value's or a
@@ -3500,7 +3638,7 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
+            places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, params, writes, temporaries,
         }
     }
@@ -3591,20 +3729,7 @@ impl BodyModel {
             let row = drawn_row(sample);
             // The leg as the place's timeline sees it: a loop's arm that
             // continues after it is its parent leg's continuation.
-            let at = point_locations(sample.output).first().copied();
-            let mut sample_leg: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
-                && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
-            // (An arm's exit path before the join runs on the arm.)
-            if let Some(arm) = exit_paths.get(&index).filter(|arm| !continuations.contains(arm)) { sample_leg.push(*arm); }
-            // One canonical order, outer branch first by HIR nesting, so the
-            // same set of arms is always the same leg (`53.0/46.1` and
-            // `46.1/53.0` were two legs).
-            // (Legs through loops too: `102.0/95.1` and `95.1/102.0` were
-            // one path drawn as two, the live leg picking the wrong one.)
-            {
-                sample_leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
-                    arm.branch.local_id.as_usize(), arm.index));
-            }
+            let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join);
 
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);

@@ -247,11 +247,19 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             " acquires ownership of a resource", " acquires ownership of the resource", " acquires ownership of a new resource",
             " goes out of scope. Its resource", "'s previous resource"]),
         "resource_any" => found("resource"),
-        "copyable_word" => subject(&[" holds a copyable", " is copyable", "'s copyable", " is a copyable", " holds a copy"]),
+        "copyable_word" => subject(&[" holds a copyable", " is bound to a copyable", " is copyable", "'s copyable", " is a copyable", " holds a copy"]),
         "drop_word" => subject(&[" is dropped", "'s resource is dropped", "'s value is dropped", " goes out of scope. Its resource is dropped",
             " goes out of scope and is dropped", " goes out of scope. Its value is dropped"]),
         "reassign_word" => subject(&[" acquires ownership of a new", " gets a new", " is assigned a new", " is reassigned", " is given a new"])
             .or_else(|| first(&["replacement is stored", "previous resource is dropped", "previous value is dropped", "old value is dropped"])),
+        // (`r` itself as the subject: not `*r` or a field `x.r`.)
+        "reassign_self" => text.match_indices(arg(0)).filter(|(i, _)| !text[..*i].chars().next_back().is_some_and(|c| ident(c) || c == '*' || c == '.')
+                && !text[*i + arg(0).len()..].chars().next().is_some_and(|c| ident(c) || c == '.' || c == '['))
+            .find_map(|(i, _)| {
+                let rest = &text[i + arg(0).len()..];
+                [" acquires ownership of a new", " gets a new", " is assigned a new", " is reassigned", " is given a new"].iter()
+                    .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
+            }),
         "prev_dropped" => first(&["previous resource is dropped", "old value is dropped", "old resource is dropped", "previous value is dropped"]),
         "nothing_above" => first(&["no branch above moved", "nothing above moved", "only if no branch above"]),
         "not_moved_in_branches" => first(&["isn't moved in any of the branches", "not moved in any of the branches", "wasn't moved in any"]),
