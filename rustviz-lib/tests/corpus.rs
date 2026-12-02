@@ -54602,3 +54602,94 @@ fn transfer_round_merge_interactions_intt1b() {
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
 }
+
+// Teaching-contract capture/guard/Box pins. The witnesses are the closure
+// aggregate's typed upvars, FnOnce's return-place move, the RefMut DerefMut
+// write followed by its ElaborateDrops terminator, and Box's drop glue.
+// These exercise the single-source renderer; the default remains unchanged.
+fn capture_contract_dot(fixture: &str, column: &str, row: usize) -> String {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let prefix = format!("{column}@L{row}:dot:");
+    let titles: Vec<_> = rv_elements(&svg, &prefix).into_iter()
+        .filter(|(id, ..)| id.starts_with(&prefix)).map(|(_, title, ..)| title).collect();
+    assert!(!titles.is_empty(), "{fixture}: missing {prefix}");
+    titles.join(" | ")
+}
+
+#[test]
+fn single_capture_contract_noun() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let title = capture_contract_dot("book/c13_03_fnmut_counter", "inc", 3);
+    assert_review_title(&title, &["captures a mutable reference to count"], &["borrows a resource"]);
+}
+
+#[test]
+fn single_capture_contract_destination() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let title = capture_contract_dot("book/c13_04_thread_spawn_move", "list", 5);
+    assert_review_title(&title, &["moved into the closure passed to", "thread::spawn"], &["copied"]);
+}
+
+#[test]
+fn single_capture_contract_result() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let title = capture_contract_dot("book/c13_02_fnonce_move_return", "f", 4);
+    assert_review_title(&title, &["s, which f captured,", "moved out of the closure as the call's result"], &["s is dropped"]);
+    // g owns captured `owned`, but only borrows `s`. Dropping the capture
+    // reference does not drop s or make the String a value without drop glue.
+    let title = capture_contract_dot("rv3_issues/1759_closure_moved_in_one_arm", "g", 8);
+    assert_review_title(&title, &["owned, which g captured, is dropped during the call"], &["s, which g captured,", "nothing to drop"]);
+}
+
+#[test]
+fn single_capture_contract_write() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let title = capture_contract_dot("book/c13_11_sort_by_key_fnmut", "num_sort_operations", 5);
+    assert_review_title(&title, &["assignment in the closure body", "writes through the closure's captured reference to num_sort_operations"], &["num_sort_operations is given a copy"]);
+}
+
+#[test]
+fn single_capture_contract_guard() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, column, row) in [("book/c15_08_rc_refcell", "value", 7), ("refcell_deref_assign_op", "c", 5)] {
+        let title = capture_contract_dot(fixture, column, row);
+        assert_review_title(&title, &["assignment changes the value", "RefMut guard's mutable reference", "temporary RefMut guard", "is dropped here, releasing its runtime mutable borrow"], &["previous resource is dropped"]);
+    }
+}
+
+#[test]
+fn single_capture_contract_box() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let title = capture_contract_dot("book/c15_01_box_deref", "y", 6);
+    assert_review_title(&title, &["resource is dropped", "heap allocation, if it has one, is freed here"], &[]);
+    let title = capture_contract_dot("box_whole_move", "b", 5);
+    assert_review_title(&title, &["No resource is dropped"], &["is freed", "Its resource is dropped"]);
+}
+
+#[test]
+fn single_capture_contract_moved_binding() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let title = capture_contract_dot("book/x17_match_arm_fn_call_body", "s", 8);
+    assert_review_title(&title, &["acquires ownership", "resource is moved", "No resource is dropped"], &["never assigned a value"]);
+}
+
+#[test]
+fn single_capture_contract_unique_reference() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // rustc E0501 when r is read before f's last call: the unique capture
+    // borrows r itself, and lets the closure write through r to n.
+    let svg = run_with_local_backend("known_bugs/1627_closure_unique_capture").timeline_panel_string();
+    let titles = timeline_tooltips(&svg).join(" | ");
+    assert_review_title(&titles, &["r is uniquely borrowed by the closure", "write through its captured reference to r", "r is captured by a unique immutable borrow"], &["r's resource", "r is read-only"]);
+}
+
+#[test]
+fn single_capture_contract_owned_body_write() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // The executable fixture pins the distinction: r's referent changes,
+    // while the closure changes its captured copy of owned, leaving owned=1.
+    let title = capture_contract_dot("rv3_capture_body_writes", "owned", 12);
+    assert_review_title(&title, &["changes the closure's captured owned"], &["reference to owned"]);
+    let title = capture_contract_dot("rv3_capture_body_writes", "r", 7);
+    assert_review_title(&title, &["value reached through the closure's captured r", "capture itself is not reassigned"], &["changes the closure's captured r", "captured reference to r"]);
+}

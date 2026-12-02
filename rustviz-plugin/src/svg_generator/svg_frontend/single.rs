@@ -65,6 +65,7 @@ pub(crate) struct SingleBody {
     /// `(place, row)` pairs where MIR writes through a dereference (`*b = ...`,
     /// `*r = ...`), from `StatementKind::Assign` / `TerminatorKind::Call`.
     pub deref_writes: BTreeSet<(String, usize)>,
+    pub teaching: crate::facts::teaching::TeachingEffects,
 }
 
 /// MIR dereference writes (`*p = ...`), by `(binding name, source line)`.
@@ -195,8 +196,8 @@ fn permission_of(cell: crate::facts::table::RowCell<'_>) -> Permission {
     };
     Permission {
         init, partial,
-        shared: lent.iter().any(|l| l.kind != "mut"),
-        mutable: lent.iter().any(|l| l.kind == "mut"),
+        shared: lent.iter().any(|l| !matches!(l.kind, "mut" | "unique")),
+        mutable: lent.iter().any(|l| matches!(l.kind, "mut" | "unique")),
         reference_live,
     }
 }
@@ -1260,7 +1261,12 @@ fn stroke_title(
 ) -> String {
     let table = &vd.state_table;
     let obs = stroke_cell(body, table, place, rap, leg, row, state, drawn_leg, entering, gives_value);
-    let title = if let Some(obs) = obs {
+    let unique_capture = rap.is_ref() && state.mutable
+        && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| loan.kind == "unique"));
+    let title = if unique_capture {
+        let n = styled_name_html(rap.name());
+        format!("{n} is uniquely borrowed by the closure. The closure can write through its captured reference to {n}; other code cannot use {n} while this borrow is live")
+    } else if let Some(obs) = obs {
         let unreached = vd
             .approx_notes
             .iter()
@@ -1823,7 +1829,16 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Move => {
                     events.push(if exit_cond.is_some() { "exit_path_move" } else { "move" });
-                    if !proj_moves.is_empty() && !has_whole_move_out {
+                    if let Some((dest, passed)) = self.body.teaching.captures.get(&(name.clone(), b.row)) {
+                        let dest = styled_name_html(dest);
+                        let dest = if *passed { format!("the closure passed to {dest}") } else { format!("closure {dest}") };
+                        lines.push(if self.rap.is_ref() {
+                            let how = if self.rap.is_mutref() { "mutable" } else { "shared" };
+                            format!("{n}'s {how} reference is moved into {dest}; the data it points to is not moved")
+                        } else { format!("{n}'s {res} is moved into {dest}") });
+                    } else if let Some(fates) = self.body.teaching.calls.get(&(name.clone(), b.row)) {
+                        lines.push(hm::event_dot_closure_call_once(name, Some(fates), crate::svg_generator::data::CallTiming::Direct));
+                    } else if !proj_moves.is_empty() && !has_whole_move_out {
                         for (field, dest) in &proj_moves {
                             let f_html = styled_name_html(field);
                             let line = match dest.as_deref() {
@@ -1990,6 +2005,10 @@ impl<'a> Ctx<'a> {
                     for (holder, kind, through) in lends.iter().cloned() {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                        if kind == "unique" {
+                            lines.push(format!("{n} is captured by a unique immutable borrow in {}; other code cannot use {n} while this capture is live", styled_name_html(&holder)));
+                            continue;
+                        }
                         if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
                             if shown(lender).as_deref() == Some(name.as_str()) && *h == holder && *k == kind) && staged_branch_result(a).is_some())
                         {
@@ -2060,6 +2079,15 @@ impl<'a> Ctx<'a> {
                         let pointee_value = self.rap.points_to_copy();
                         lines.push(if let Some(lenders) = staged {
                             hm::event_dot_branch_value_borrows(name, &lenders, mutable)
+                        } else if self.rap.is_closure() {
+                            let lenders: BTreeSet<_> = self.arrows_at(b.row).filter_map(|a| match a {
+                                Arrow::Borrow { holder, lender, kind: k, .. } if holder == name && *k == kind => shown(lender),
+                                _ => None,
+                            }).collect();
+                            let how = match kind { "mut" => "mutable", "unique" => "unique immutable", _ => "shared" };
+                            let from = lenders.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(", ");
+                            if from.is_empty() { format!("Closure {n} captures a {how} reference") }
+                            else { format!("Closure {n} captures a {how} reference to {from}") }
                         } else if mutable {
                             hm::event_dot_mut_borrow(name, pointee_value)
                         } else {
@@ -2320,13 +2348,18 @@ impl<'a> Ctx<'a> {
                 } else {
                     lines.push(format!("{base}{}", hm::event_dot_resource_dropped_suffix(&self.rap.drop_note())));
                 }
+                if self.table.is_box(self.body.function, name) {
+                    lines.push("The Box's heap allocation, if it has one, is freed here".to_owned());
+                }
                 if can_draw_drop { draw_drop = true; }
             } else {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
-                if needs_drop && !init_here && before_cell.is_some_and(|c| c.init == Init::Unassigned) {
+                if needs_drop && (moved_here || before.is_some_and(|p| p.init == "moved")) {
+                    lines.push(if before_cell.is_some_and(|c| c.init == Init::Unassigned) {
+                        format!("{base}. No resource is dropped: its value was moved out.")
+                    } else { format!("{base}. No resource is dropped.") });
+                } else if needs_drop && !init_here && before_cell.is_some_and(|c| c.init == Init::Unassigned) {
                     lines.push(format!("{base}. No resource is dropped: {n} was never assigned a value."));
-                } else if needs_drop && (moved_here || before.is_some_and(|p| p.init == "moved")) {
-                    lines.push(format!("{base}. No resource is dropped."));
                 } else {
                     lines.push(base);
                 }
@@ -2700,6 +2733,45 @@ fn render_with(
             for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
             for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
             entry.2 |= draw_drop;
+        }
+        // Effects of values without columns, anchored to the proven source
+        // place on the model's live leg. A closure-body mark explicitly
+        // describes its capture, never the outer binding (D8).
+        let mut extra = Vec::new();
+        for (name, row, how) in &body.teaching.writes {
+            if name != rap.name() { continue; }
+            let n = styled_name_html(name);
+            let text = match how {
+                crate::facts::teaching::CaptureWrite::Value =>
+                    format!("When this assignment in the closure body runs, it changes the closure's captured {n}"),
+                crate::facts::teaching::CaptureWrite::Reference =>
+                    format!("When this assignment in the closure body runs, it writes through the closure's captured reference to {n}"),
+                crate::facts::teaching::CaptureWrite::ThroughValue =>
+                    format!("When this assignment in the closure body runs, it changes the value reached through the closure's captured {n}; the capture itself is not reassigned"),
+            };
+            extra.push((*row, "closure_write", text));
+        }
+        for (name, row, how) in &body.teaching.guards {
+            if name != rap.name() { continue; }
+            use crate::facts::teaching::GuardEffect;
+            let n = styled_name_html(name);
+            let (event, text) = match how {
+                GuardEffect::Write => ("guard_write", format!("This assignment changes the value reached through {n} using the RefMut guard's mutable reference; {n} itself is not reassigned")),
+                GuardEffect::Drop => ("temporary_drop", format!("The temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
+                GuardEffect::ConditionalDrop => ("temporary_drop", format!("If initialized on this path, the temporary RefMut guard is dropped here, releasing its runtime mutable borrow obtained through {n}")),
+            };
+            extra.push((*row, event, text));
+        }
+        for (row, event, text) in extra {
+            let leg = place.live.get(&row).map(|live| drawn_leg(&live.leg)).or_else(|| {
+                let mut keys = at.keys().filter(|(_, r)| *r == row);
+                let (leg, _) = keys.next()?;
+                keys.next().is_none().then(|| leg.clone())
+            });
+            let Some(leg) = leg else { continue };
+            let entry = at.entry((leg, row)).or_default();
+            if !entry.0.contains(&event) { entry.0.push(event); }
+            if !entry.1.contains(&text) { entry.1.push(text); }
         }
         // A reference written through (`*slot = &ALT;`, MIR's deref write)
         // whose dot states nothing else: the write, not a new loan.
