@@ -1801,9 +1801,14 @@ impl BodyModel {
         // (Only the exit tested at the loop's head moves: a `break` path's
         // samples inside the body keep their own rows.)
         let head_row = |arm: &SourceArm| fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r);
+        // (Code that runs after a break target, such as `let (s, n) = loop
+        // { … };`'s binding, is drawn no higher than the target's row: the
+        // line after the loop doesn't run above it.)
+        let after_target = |sample: &Sample| point_locations(sample.output).first().copied().map_or(0, |at| targets.iter()
+            .filter(|(to, _, _, _)| after_join(at, *to)).map(|(_, row, _, _)| *row).max().unwrap_or(0));
         let drawn_row = |sample: &Sample| ends.iter()
             .filter(|(arm, _)| sample.leg.contains(arm) && head_row(arm).is_some_and(|head| sample.row <= head))
-            .map(|(_, end)| *end).fold(entry_row(sample), usize::max);
+            .map(|(_, end)| *end).fold(entry_row(sample), usize::max).max(after_target(sample));
         let mut order: Vec<usize> = (0..samples.len()).collect();
         order.sort_by_key(|&i| {
             let at = point_locations(samples[i].output).first().copied();
