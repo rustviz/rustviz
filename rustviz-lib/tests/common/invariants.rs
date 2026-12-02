@@ -465,6 +465,7 @@ fn payload_move(d: &Dot, restricted: bool) -> bool {
         || restricted && d.tip.split(" / ").any(|clause| {
             let clause = clause.trim_start_matches("• ");
             clause.ends_with(" is moved")
+                || clause.starts_with("Part of ") && clause.contains(" is moved")
                 || clause.starts_with("The pattern moves ")
                 || clause.starts_with("Move from the value inside ")
         })

@@ -34723,6 +34723,50 @@ fn returns_do_not_use_same_named_columns_from_another_body_1966() {
 }
 
 #[test]
+fn loop_passes_exit_paths_and_arm_values_1966() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        return;
+    }
+    // Book figures whose lines now start and end at a dot or a join, with
+    // every dot on a line: no invariant findings at all.
+    for name in ["book/c4_07_first_word_loop", "book/c4_09_first_word_str", "book/c9_04_question_option", "book/m_11_unreachable_arm"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+        assert!(findings.is_empty(), "{name}: {findings:?}");
+    }
+    // A `for` loop is drawn as one pass of its body, with no lanes at its
+    // head. rustc: `&mut v` after L11 (in the body) is E0502, the loop's
+    // iterator still borrows v; after L12 (the loop's last line) it
+    // compiles.
+    let svg = run_with_local_backend("for_break_borrow_end").timeline_panel_string();
+    let v = rv_elements(&svg, "v@L");
+    assert!(!v.iter().any(|(id, ..)| id.starts_with("v@L7") && id.contains(":branch_line:")), "lanes at the loop head: {v:?}");
+    assert!(v.iter().any(|(id, ..)| id == "v@L11-12:line:partial_privilege"), "v is still lent at the loop's last line: {v:?}");
+    assert!(v.iter().any(|(id, ..)| id == "v@L12-13:line:full_privilege"), "v is free after the loop: {v:?}");
+    // `return i;` (MIR: StorageDead(i) on the return path at L5): i's scope
+    // ends there on that path only; the line goes on to the end of the
+    // pass.
+    let svg = run_with_local_backend("book/c4_07_first_word_loop").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "i@L5:dot:").unwrap_or_default();
+    assert!(tip.contains("If the function returns through the `return` at L5, i goes out of scope here"), "{tip}");
+    assert!(rv_elements(&svg, "i@L5-6:line:").len() == 1, "i's line goes on past the return");
+    // A `break` ends the pass, not the scope of a variable declared
+    // outside the loop: s is dropped at the end of main (MIR: its drop is
+    // on the function's exit), so no dot at L5 says it goes out of scope.
+    let svg = run_with_local_backend("book/m_10_for_range_break").timeline_panel_string();
+    let s5 = rv_elements(&svg, "s@L5:dot:");
+    assert!(!s5.iter().any(|(_, tip, ..)| tip.contains("goes out of scope")), "{s5:?}");
+    assert!(rv_elements(&svg, "s@L9:dot:owner_go_out_of_scope").len() == 1, "s's scope ends at the end of main");
+    // `let h = if flag { Choice::M(p) } else { Choice::S(&*p) };`: MIR
+    // assigns h in each arm; the arms' lanes meet where h holds the value
+    // of the arm that ran.
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    let tip = tooltip_of_id(&svg, "h@L12:dot:branch_join").unwrap_or_default();
+    assert!(tip.contains("h is bound to a value (in all branches above)"), "{tip}");
+    assert!(!tip.contains("isn't moved"), "{tip}");
+}
+
+#[test]
 fn payload_moves_leave_a_restricted_column_1966() {
     // rustc moves (opt as Some).0 in the Book match and
     // ((w.e) as Both).0 in enum_payload. The latter still drops field 1.
