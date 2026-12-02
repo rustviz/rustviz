@@ -98,6 +98,15 @@ pub(crate) fn unobserved<S>(points: &[(usize, Option<S>)], has_value: impl Fn(&S
     out
 }
 
+/// A field's end inherited from its struct's drop or storage end
+/// (`inherited_ends`): a field moved out before the struct's drop isn't
+/// dropped with it (its storage still ends with the struct's).
+/// (Stating the end only on fields with dots of their own was tried: the
+/// fields' lines then ended unstated, +173 column-ends keys.)
+pub(crate) fn inherited_end(effects: BTreeSet<EffectKind>, had_value: Option<bool>) -> BTreeSet<EffectKind> {
+    effects.into_iter().filter(|k| *k != EffectKind::Drop || had_value != Some(false)).collect()
+}
+
 /// Whether a leg's path ends at `row`: no deeper leg (one through a further
 /// arm, such as a `?`'s continuing arm) goes on from it at or after `row`.
 pub(crate) fn path_ends<S>(per_leg: &BTreeMap<String, Vec<(usize, Option<S>)>>, label: &str, row: usize) -> bool {
@@ -1026,6 +1035,8 @@ impl BodyModel {
         // Fact effects, with the samples they occupy.
         // (Each effect's place name, kind, and MIR local when the fact names it.)
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
+        // Field ends inherited from their struct's drop or storage end.
+        let mut inherited_ends: BTreeSet<(usize, String)> = BTreeSet::new();
         // Effects with no sample of their own, at a row: a shared cleanup's
         // inputs (`LegMap::cleanup`, an early exit's drops and storage ends),
         // a parameter's value on entry, and every place still held at a
@@ -1146,6 +1157,7 @@ impl BodyModel {
                     }
                     for (field, end) in &field_ends {
                         by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
+                        inherited_ends.insert((index, field.clone()));
                     }
                 }
                 let row = samples[found[0]].row;
@@ -1194,6 +1206,7 @@ impl BodyModel {
                             by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead, Some(local)));
                             for field in &fields {
                                 by_sample.entry(index).or_default().push((field.clone(), EffectKind::StorageDead, Some(local)));
+                                inherited_ends.insert((index, field.clone()));
                             }
                         }
                     }
@@ -1636,7 +1649,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -1645,7 +1658,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -1656,7 +1669,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &facts.legs.terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends);
             places.insert(name, model);
         }
         // An arrow endpoint lies on its place's live interval: a release
@@ -1717,7 +1730,7 @@ impl BodyModel {
         dominates: &dyn Fn(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock) -> bool,
         after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
         dead_points: &[(usize, SegmentPoint)], exit_storage_ends: &[(SourceArm, Vec<Local>)],
-        exit_paths: &BTreeMap<usize, SourceArm>,
+        exit_paths: &BTreeMap<usize, SourceArm>, inherited_ends: &BTreeSet<(usize, String)>,
     ) -> PlaceModel {
         let mut boundaries = Vec::new();
         let mut selections: BTreeMap<Selection, usize> = BTreeMap::new();
@@ -1859,10 +1872,9 @@ impl BodyModel {
             }
             // A storage end of an empty slot is no effect a student sees
             // (EmptyStorage); any other fact is.
-            // (A drop acts on a value: a field moved out before its struct
-            // is dropped isn't dropped with it.)
-            let effects: BTreeSet<EffectKind> = if !before.as_ref().is_some_and(|b| !b.has_value()) { effects }
-                else { effects.into_iter().filter(|k| *k != EffectKind::Drop).collect() };
+            let effects = if inherited_ends.contains(&(index, name.to_owned())) {
+                inherited_end(effects, before.as_ref().map(Permission::has_value))
+            } else { effects };
             let holds_value = before.as_ref().is_some_and(Permission::has_value) || after.as_ref().is_some_and(Permission::has_value);
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
             let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
@@ -2358,6 +2370,15 @@ mod tests {
         // Partly moved on one path: the whole can't be used after the join.
         assert_eq!(merge_permissions(&[own.clone(), perm("partly", false, None)]).map(|p| p.init), Some("partly"));
         assert_eq!(merge_permissions(&[]), None);
+    }
+
+    #[test]
+    fn a_field_inherits_its_structs_end_unless_moved_out() {
+        let ends = BTreeSet::from([EffectKind::Drop, EffectKind::StorageDead]);
+        assert_eq!(inherited_end(ends.clone(), Some(true)), ends);
+        assert_eq!(inherited_end(ends.clone(), None), ends);
+        // Moved out before the struct's drop: not dropped with it.
+        assert_eq!(inherited_end(ends, Some(false)), BTreeSet::from([EffectKind::StorageDead]));
     }
 
     #[test]
