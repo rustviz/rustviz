@@ -2028,6 +2028,16 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Fx::BorrowEnd | Fx::HoldEnd => {
+                    let folded = self.body.model.release_notes.iter().any(|note|
+                        note.leg == b.leg && arrow_row(&note.arrow) == b.row
+                        && matches!(&note.arrow, Arrow::Release { holder, lender, .. }
+                            if holder.as_ref() == Some(name) || matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)));
+                    let retained = self.body.model.arrow_records.iter().any(|rec|
+                        rec.release_leg.as_deref() == Some(&b.leg) && arrow_row(&rec.arrow) == b.row
+                        && matches!(&rec.arrow, Arrow::Release { holder, lender, .. }
+                            if holder.as_ref() == Some(name) || matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)));
+                    if folded && !retained { continue; }
+
                     let holder_side = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Release { holder: Some(h), .. } if h == name));
                     let lender_side = self.arrows_at(b.row).any(|a| matches!(a,
                         Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } if l == name));
@@ -2103,6 +2113,12 @@ impl<'a> Ctx<'a> {
                             } else {
                                 lines.push(hm::event_dot_static_reacquire_ref_var(name));
                             }
+                        } else if self.body.model.arrow_records.iter().any(|rec|
+                            rec.release_leg.as_deref() == Some(&b.leg) && arrow_row(&rec.arrow) == b.row
+                                && !rec.release_remaining.is_empty()
+                                && matches!(&rec.arrow, Arrow::Release { lender: Some(Lender::Column(l)), .. } if l == name))
+                        {
+                            lines.push(format!("At this borrow end, another loan of {n} is still live."));
                         } else {
                             lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                                 else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
@@ -2628,6 +2644,35 @@ fn render_with(
             for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
             for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
             entry.2 |= draw_drop;
+        }
+        // D10/D12: an end on an alternative path is stated on the lender,
+        // without an arrow that would claim the live holder acts here.
+        for note in &body.model.release_notes {
+            let Arrow::Release { lender: Some(Lender::Column(lender) | Lender::Deref(lender)), loan, row, .. } = &note.arrow else { continue };
+            if lender != rap.name() { continue; }
+            let info = vd.state_table.loan(body.function, *loan);
+            let kind = info.and_then(crate::svg_generator::hover_messages::loan_kind_word)
+                .map_or(String::new(), |kind| format!(" {kind}"));
+            let target = if matches!(&note.arrow, Arrow::Release { lender: Some(Lender::Deref(_)), .. }) {
+                format!("the data behind {}", styled_name_html(lender))
+            } else { styled_name_html(lender) };
+            let target = info.and_then(|info| info.projected.as_ref())
+                .map(crate::svg_generator::hover_messages::projected_place_html).unwrap_or_else(|| {
+                    if info.is_some_and(|info| info.part_of.contains(lender)) { format!("a part of {target}") }
+                    else { target }
+                });
+            let whose = match &note.arrow {
+                Arrow::Release { holder: Some(holder), .. } if note.holder_proven => format!("{}'s", styled_name_html(holder)),
+                _ => "the".to_owned(),
+            };
+            let value = if rap.is_ref() && matches!(&note.arrow, Arrow::Release { lender: Some(Lender::Column(_)), .. }) {
+                "value"
+            } else { noun(rap) };
+            let line = format!("{}, {whose}{kind} borrow of {target} ends, so that loan no longer restricts access. Ending the borrow does not move the {value}.", note.condition);
+            let leg = drawn_leg(&relabel(&note.leg, *row));
+            let entry = at.entry((leg, *row)).or_default();
+            if !entry.0.contains(&"conditional_release") { entry.0.push("conditional_release"); }
+            if !entry.1.contains(&line) { entry.1.push(line); }
         }
         // A reference written through (`*slot = &ALT;`, MIR's deref write)
         // whose dot states nothing else: the write, not a new loan.

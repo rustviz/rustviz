@@ -54255,3 +54255,51 @@ fn single_exit_path_drop_draws_its_triangle_1966() {
         }
     }
 }
+
+/// Release occurrences belong to their selected CFG successor. rustc rejects
+/// a lender write before each successful-arm use (E0506, or E0502 for words),
+/// and accepts it after that use. In the Book case the early loan-0 end is
+/// on assert_eq!'s failure edge, not the successful path to the second assert.
+#[test]
+fn single_release_stays_on_its_cfg_successor() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, holder, lender, row, last, kind) in [
+        ("match_ref_guard_unused", "s", "o", 5, 6, "static_die"),
+        ("match_ref_mut_guard_last_use", "s", "o", 5, 6, "mutable_die"),
+        ("match_guard_let_chain", "w", "words", 7, 8, "static_die"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let false_arrow = format!("{holder}>{lender}@L{row}:arrow:{kind}");
+        assert!(single_mark_titles(&svg, "arrow", &false_arrow).is_empty(), "{fixture}: {false_arrow}");
+        check_review_tip(&svg, &format!("{lender}@L{row}:dot:"),
+            &["If this match guard fails", "borrow of", "ends"],
+            &[&format!("{lender}'s resource is no longer immutably borrowed")]);
+        let borrow = if kind == "mutable_die" { "mutable" } else { "immutable" };
+        check_review_tip(&svg, &format!("{holder}@L{last}:dot:"),
+            &[&format!("{holder}'s {borrow} borrow ends")], &[]);
+        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[],
+            &[&format!("{holder}'s {borrow} borrow ends")]);
+    }
+    // Distinct MIR successors can fold to the same displayed leg. Ending
+    // one occurrence must preserve the release on the successful successor.
+    let svg = run_with_local_backend("borrow_end_same_display_successors_1869").timeline_panel_string();
+    assert!(!single_mark_titles(&svg, "arrow", "r>n@L14:arrow:static_die").is_empty());
+    check_review_tip(&svg, "n@L14:dot:",
+        &["n's value is no longer immutably borrowed", "On an alternative path inside this macro invocation"], &[]);
+}
+
+#[test]
+fn single_book_assert_failure_does_not_end_the_successful_borrow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c15_03_ref_deref").timeline_panel_string();
+    assert!(single_mark_titles(&svg, "arrow", "y>x@L4:arrow:static_die").is_empty());
+    check_review_tip(&svg, "x@L4:dot:",
+        &["On an alternative path inside this macro invocation", "y's shared borrow of x ends",
+          "another loan of x is still live"], &["x's value is no longer immutably borrowed"]);
+    // On success the final end is an anonymous lender reacquisition; the
+    // holder-named occurrence belongs to the assertion's failure path.
+    check_review_tip(&svg, "x@L5:dot:", &["x's value is no longer immutably borrowed"], &[]);
+    check_review_tip(&svg, "y@L3:dot:", &["y immutably borrows"], &["borrow ends"]);
+    let before = rv_elements(&svg, "y@L4:dot:");
+    assert!(before.iter().all(|(_, tip, ..)| !tip.contains("y's immutable borrow ends")), "{before:?}");
+}
