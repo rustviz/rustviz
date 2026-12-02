@@ -6049,6 +6049,17 @@ fn diamond_arm_outer_left(hash: &u64, vd: &VisualizationData, ro_layout: &BTreeM
     // side is away from the column, clear of its other legs.)
     if given_arrow(id) {
         let parent_x = ro_layout.get(hash)?.x_val;
+        // (the side with no other lane of the column within a logo's
+        // reach: a head beside a sibling arm's lane runs along it)
+        let near = |left: bool| ARROW_LANES.with(|l| l.borrow().get(hash).is_some_and(|lanes| lanes.iter()
+            .any(|&lx| lx != x && if left { lx < x && x - lx <= 32 } else { lx > x && lx - x <= 32 })));
+        if x != parent_x {
+            match (near(true), near(false)) {
+                (false, true) => return Some(true),
+                (true, false) => return Some(false),
+                _ => {}
+            }
+        }
         return (x != parent_x).then_some(x < parent_x);
     }
     match arm_parent(hash, vd, ro_layout, id)? {
@@ -6072,6 +6083,9 @@ thread_local! {
     /// A given arrow's end on a dot that isn't on its row's line (an arm's
     /// dot at the top or bottom of its lane): that dot's y.
     static ARROW_END_YS: std::cell::RefCell<BTreeMap<(usize, u64), i64>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// The lane x's each column draws (its own and its arms'), for a given
+    /// arrow's logo side.
+    static ARROW_LANES: std::cell::RefCell<BTreeMap<u64, BTreeSet<i64>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Where the given arrows' ends are drawn: the column at the x of its
     /// dot on that row (an arm's dot is off the column's own x), by
     /// (event id, column hash).
@@ -6118,6 +6132,7 @@ pub(super) fn render_given_arrows(
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
     end_ys: BTreeMap<(usize, u64), i64>,
+    lanes: BTreeMap<u64, BTreeSet<i64>>,
     positions: DotPositions,
     legs: Vec<Piece>,
     cols: Vec<Piece>,
@@ -6137,6 +6152,7 @@ pub(super) fn render_given_arrows(
     ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
     ARROW_TITLES.with(|t| *t.borrow_mut() = titles);
     ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
+    ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     let painted = dots.lanes.painted_bottom;
@@ -6149,6 +6165,7 @@ pub(super) fn render_given_arrows(
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
+    ARROW_LANES.with(|t| t.borrow_mut().clear());
     painted
 }
 

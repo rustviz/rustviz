@@ -430,6 +430,14 @@ fn model_arrow_events(
                 }
                 _ => continue,
             };
+            // D13: an arrow to or from a call the desugaring makes (the
+            // `for` loop's `into_iter`/`next`, a closure's `Fn*` dispatch,
+            // `?`'s `branch`/`from_residual`, an implicit `index`) is folded
+            // into the written construct's mark (the column's dot says it);
+            // a `()` handed back to the caller isn't drawn.
+            let row = arrow_row(arrow);
+            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(&vd.source_lines, row, n).is_some()) { continue; }
+            if is_caller(&to) && column(&from).is_none() && returns_unit(&vd.source_lines, body.fn_line) { continue; }
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column.)
             // (A pointee, `*b`, is never its reference's own column.)
@@ -528,6 +536,36 @@ fn model_arrow_events(
         }
     }
     (out, ends, titles, end_ys)
+}
+
+/// D13: a call the compiler's desugaring makes on a source line, not
+/// one the student wrote there (the callee isn't written on the line).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Protocol { ForLoop, Call, Try, Index }
+
+fn protocol(source: &[String], line: usize, callee: &str) -> Option<Protocol> {
+    let callee = callee.trim_end_matches("()");
+    let last = callee.rsplit("::").next().unwrap_or(callee);
+    let text = source.get(line.checked_sub(1)?)?;
+    let written = text.contains(&format!("{last}("));
+    match last {
+        "into_iter" | "next" if !written && text.contains("for ") => Some(Protocol::ForLoop),
+        "call" | "call_mut" | "call_once" if !text.contains(&format!(".{last}(")) => Some(Protocol::Call),
+        "branch" | "from_residual" if !written && text.contains('?') => Some(Protocol::Try),
+        "index" | "index_mut" if !written => Some(Protocol::Index),
+        _ => None,
+    }
+}
+
+/// D13: a function whose signature returns `()` (no `->` before its body):
+/// a call's result handed back from it is the unit value, not a transfer.
+fn returns_unit(source: &[String], fn_line: usize) -> bool {
+    let mut header = String::new();
+    for text in source.iter().skip(fn_line.saturating_sub(1)).take(12) {
+        header.push_str(text);
+        if text.contains('{') { break; }
+    }
+    !header.is_empty() && !header.split('{').next().unwrap_or("").contains("->")
 }
 
 /// A holder is live at `row` while its place has a value on some leg
@@ -629,6 +667,7 @@ fn shown(name: &str) -> Option<String> {
 
 struct Ctx<'a> {
     body: &'a SingleBody,
+    source: &'a [String],
     rap: &'a ResourceAccessPoint,
     place: &'a crate::facts::draw_model::PlaceModel,
 }
@@ -670,6 +709,17 @@ impl Ctx<'_> {
     /// The kinds (mutable?) of the loans released at `row` where `name` is
     /// the lender (`lender`) or the holder: each release's loan is the
     /// latest borrow between the same two places at or before the row.
+    /// D13: the desugared call (not written on the row) whose result the
+    /// place receives on `row`.
+    fn init_protocol(&self, row: usize) -> Option<Protocol> {
+        let name = self.rap.name();
+        self.arrows_at(row).find_map(|a| match a {
+            Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } if to == name
+                && !self.body.model.places.contains_key(from) => protocol(self.source, row, from),
+            _ => None,
+        })
+    }
+
     fn released_kinds(&self, row: usize, name: &str, lender: bool) -> BTreeSet<bool> {
         released_loan_kinds(&self.body.model.arrows, &self.body.loan_kinds, row, name, lender)
     }
@@ -737,6 +787,16 @@ impl Ctx<'_> {
             .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e });
         for effect in effects {
             match effect {
+                // D13: a value the desugaring hands over (the loop's next
+                // item, a closure call's result) is stated as the written
+                // construct's.
+                Fx::Init if matches!(self.init_protocol(b.row), Some(Protocol::ForLoop | Protocol::Call)) => {
+                    events.push("acquire");
+                    lines.push(match self.init_protocol(b.row) {
+                        Some(Protocol::ForLoop) => format!("Each pass of the `for` loop gives {n} the iterator's next item"),
+                        _ => format!("{n} is given the value the closure call returns"),
+                    });
+                }
                 Fx::Init if b.structure == "fn_entry" => {
                     events.push("init_ref_param");
                     use crate::svg_generator::hover_messages as hm;
@@ -787,9 +847,17 @@ impl Ctx<'_> {
                         Arrow::Move { to, .. } => shown(to),
                         _ => None,
                     }).or_else(|| self.macro_or_callee(b.row, AnnKind::Move).map(|(c, _)| c));
-                    lines.push(match to {
-                        Some(to) => format!("{n}'s {res} is moved to {}", styled_name_html(&to)),
-                        None => crate::svg_generator::hover_messages::event_dot_move_to(name, self.rap.holds_value()),
+                    let folded = to.as_deref().and_then(|to| protocol(self.source, b.row, to));
+                    // (the desugared callee stays named, in parentheses)
+                    let via = to.as_deref().map(|to| format!(" ({})", styled_name_html(to))).unwrap_or_default();
+                    lines.push(match (to.clone(), folded) {
+                        // D13: the desugared call folded into the written construct.
+                        (_, Some(Protocol::ForLoop)) => format!("{n}'s {res} is moved into the `for` loop's iterator{via}"),
+                        (_, Some(Protocol::Try)) => format!("{n}'s {res} is moved into the `?` operator{via}"),
+                        (_, Some(Protocol::Call)) => format!("{n} is moved into the call {}{via}: a closure called by value (`FnOnce`) is used up by the call", styled_name_html(&format!("{name}()"))),
+                        (_, Some(Protocol::Index)) => format!("{n}'s {res} is moved into the indexing{via}"),
+                        (Some(to), None) => format!("{n}'s {res} is moved to {}", styled_name_html(&to)),
+                        (None, None) => crate::svg_generator::hover_messages::event_dot_move_to(name, self.rap.holds_value()),
                     });
                 }
                 Fx::Copy => {
@@ -821,6 +889,21 @@ impl Ctx<'_> {
                     for (holder, kind) in lends.iter().cloned() {
                         let mutable = kind == "mut";
                         events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                        // D13: a loan to a desugared call is stated as the
+                        // written construct's (the call's own wording isn't).
+                        if let Some(p) = protocol(self.source, b.row, &holder) {
+                            let how = if mutable { "mutably" } else { "immutably" };
+                            let via = format!(" ({})", styled_name_html(holder.trim_end_matches("()")));
+                            let what = match p {
+                                Protocol::ForLoop => format!("the `for` loop's iterator{via}"),
+                                Protocol::Call => format!("the call {}{via}", styled_name_html(&format!("{name}()"))),
+                                Protocol::Try => format!("the `?` operator{via}"),
+                                Protocol::Index => format!("the indexing{via}"),
+                            };
+                            lines.push(if mutable { format!("{n}'s {res} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
+                                else { format!("{n}'s {res} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
+                            continue;
+                        }
                         let by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).map(|(c, _)| c)
                             .or_else(|| shown(&holder)).unwrap_or_else(|| "a reference".to_owned());
                         lines.push(if mutable {
@@ -1005,6 +1088,7 @@ fn render_with(
     // dots (an arrow endpoint is a boundary of its place).
     let mut col_dots: BTreeMap<(usize, String, i64), Vec<i64>> = BTreeMap::new();
     let mut dot_ys: BTreeMap<(usize, String, i64, i64), i64> = BTreeMap::new();
+    let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     // The column strokes drawn (centre lines), for the arrow pass's
     // clearance: slanted legs and vertical stretches.
@@ -1050,7 +1134,7 @@ fn render_with(
                 body.join_states.iter().filter(|((n, _), _)| n == rap.name()).collect::<Vec<_>>(),
                 serde_json::to_string(place).unwrap_or_default());
         }
-        let ctx = Ctx { body, rap, place };
+        let ctx = Ctx { body, source: &vd.source_lines, rap, place };
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
         // A branch forks this place only where an effect (not just the end
@@ -1092,6 +1176,7 @@ fn render_with(
                 None => arms.iter().map(|(_, index)| (*index as f64 + 1.0) * ARM_DX).sum::<f64>() + x0,
             }
         };
+        col_lanes.entry(hash).or_default().extend((0..=lanes.len()).map(|i| (x0 + i as f64 * ARM_DX) as i64));
         let drawn_leg = |leg: &str| -> String {
             leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch))
                 .map(|(b, i)| format!("{b}.{i}")).collect::<Vec<_>>().join("/")
@@ -1174,6 +1259,9 @@ fn render_with(
         // divided at, by drawn leg: they describe that arm's rows only.
         let mut merged: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         let mut arm_ranges: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        // Each merged interval's own leg, by drawn leg (for the sibling-rows
+        // rule below).
+        let mut merged_src: BTreeMap<String, Vec<(String, Interval<Permission>)>> = BTreeMap::new();
         // Of those, the ones from an arm that leaves (a `break`, a `return`).
         let mut leaving: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         // Points observed on a row where their own leg has an effect: the
@@ -1195,6 +1283,7 @@ fn render_with(
                     leaving.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
                 }
                 merged.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
+                merged_src.entry(drawn.clone()).or_default().extend(intervals.iter().map(|iv| (leg.clone(), iv.clone())));
                 // The rows of each undivided branch this arm is on: there
                 // the arms' observations own the rows (cover map, E5).
                 if intervals.iter().any(|iv| has_value(&iv.state)) {
@@ -1251,6 +1340,24 @@ fn render_with(
             // cell ssC1 puts at the join row).
             let arm_only = merged.get(&leg).cloned().unwrap_or_default();
             let ranges = arm_ranges.get(&leg).cloned().unwrap_or_default();
+            // Sibling rows for undivided arms: an arm of a branch the place
+            // isn't divided at doesn't run the rows a sibling arm runs (its
+            // own observations there, not rows carried to it), whatever
+            // span its observations claim; there the sibling's state is
+            // the line's.
+            let sources = merged_src.get(&leg).cloned().unwrap_or_default();
+            let sibling_spans = |src: &str| -> Vec<(usize, usize)> {
+                leg_arms(src).into_iter().filter(|(b, _)| !forked.contains(b)).filter_map(|(b, i)| {
+                    let (Some(f), Some(j)) = body.branches.get(&b).copied()? else { return None };
+                    Some(place.legs.iter().filter(|(l2, _)| leg_arms(l2).iter().any(|(b2, k)| *b2 == b && *k != i)).filter_map(move |(l2, ivs)| {
+                        let carried: BTreeSet<usize> = place.carried.get(l2).map(|c| c.iter().map(|c| c.row).collect()).unwrap_or_default();
+                        let rows: Vec<usize> = ivs.iter().flat_map(|iv| [iv.from, iv.to]).filter(|r| *r > f && *r < j && !carried.contains(r)).collect();
+                        Some((*rows.iter().min()?, *rows.iter().max()?))
+                    }).collect::<Vec<_>>())
+                }).flatten().collect()
+            };
+            let foreign = |iv: &Interval<Permission>, row: usize| sources.iter().find(|(_, s)| s == iv)
+                .is_some_and(|(src, _)| sibling_spans(src).iter().any(|&(lo, hi)| iv.from < lo && lo <= row && row < hi));
             let arm_leaves = leaving.get(&leg).cloned().unwrap_or_default();
             let on_path = evidenced.get(&leg).cloned().unwrap_or_default();
             // The place is on another (child) drawn leg past `row`: an arm
@@ -1280,6 +1387,7 @@ fn render_with(
                     // An observation that ended by `row` doesn't go on while
                     // the place is on one of the leg's arms.
                     .filter(|iv| iv.to > row || !elsewhere(row)).collect();
+                let cands: Vec<&Interval<Permission>> = cands.into_iter().filter(|iv| !foreign(iv, row)).collect();
                 // Cover map: inside an undivided branch, where an arm's
                 // observation goes on past the row, the leg the branch left
                 // isn't drawn over the arm's rows from before the fork (its
@@ -1637,7 +1745,7 @@ fn render_with(
     let (events, ends, titles, end_ys) = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &dot_ys);
     let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
     let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let painted = render_given_arrows(output, vd, layout, registry, events, ends, titles, end_ys, positions, legs, cols);
+    let painted = render_given_arrows(output, vd, layout, registry, events, ends, titles, end_ys, col_lanes, positions, legs, cols);
     bottom.max(painted.ceil() as i64)
 }
 
