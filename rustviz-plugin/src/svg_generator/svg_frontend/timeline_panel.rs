@@ -6054,6 +6054,14 @@ thread_local! {
     /// `external_events`: the single-source renderer's model arrows
     /// (`single::render`). Unset for the default renderer.
     static ARROW_EVENTS: std::cell::Cell<Option<&'static [(usize, ExternalEvent)]>> = const { std::cell::Cell::new(None) };
+    /// How many more probe drawings the given arrows' searches may make
+    /// (route repairs and the untangling search keep what they have once
+    /// it runs out): a count, so the drawing is deterministic.
+    static ARROW_PROBES_LEFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// Where the given arrows' ends are drawn: the column at the x of its
+    /// dot on that row (an arm's dot is off the column's own x), by
+    /// (event id, column hash).
+    static ARROW_ENDS: std::cell::Cell<Option<&'static BTreeMap<(usize, u64), TimelineColumnData>>> = const { std::cell::Cell::new(None) };
     /// Their rows' events (the walk's `event_line_map` for them).
     static ARROW_LINE_MAP: std::cell::Cell<Option<&'static BTreeMap<usize, Vec<ExternalEvent>>>> = const { std::cell::Cell::new(None) };
 }
@@ -6066,6 +6074,12 @@ pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 /// holds it, so the lookups by id needn't search.
 fn given_arrow(id: usize) -> bool {
     id >= GIVEN_ARROW_IDS && ARROW_EVENTS.with(|e| e.get()).is_some()
+}
+
+/// The given arrows' searches have used their probes (never for the
+/// default).
+fn past_arrow_deadline() -> bool {
+    ARROW_PROBES_LEFT.with(|d| d.get()) == Some(0)
 }
 
 /// The events the arrow pass draws (see `ARROW_EVENTS`).
@@ -6084,6 +6098,7 @@ pub(super) fn render_given_arrows(
     layout: &BTreeMap<u64, TimelineColumnData>,
     registry: &Handlebars,
     events: Vec<(usize, ExternalEvent)>,
+    ends: BTreeMap<(usize, u64), i64>,
     positions: DotPositions,
     legs: Vec<Piece>,
     cols: Vec<Piece>,
@@ -6094,17 +6109,25 @@ pub(super) fn render_given_arrows(
     let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
     ARROW_EVENTS.with(|e| e.set(Some(events)));
     ARROW_LINE_MAP.with(|m| m.set(Some(line_map)));
+    ARROW_PROBES_LEFT.with(|d| d.set(Some(3000)));
+    let ends: BTreeMap<(usize, u64), TimelineColumnData> = ends.into_iter()
+        .filter_map(|((id, hash), x)| Some(((id, hash), TimelineColumnData { x_val: x, ..layout.get(&hash)?.clone() }))).collect();
+    ARROW_ENDS.with(|e| e.set(Some(Box::leak(Box::new(ends)))));
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     let painted = dots.lanes.painted_bottom;
     dots.flush(output, registry);
     ARROW_EVENTS.with(|e| e.set(None));
     ARROW_LINE_MAP.with(|m| m.set(None));
+    ARROW_PROBES_LEFT.with(|d| d.set(None));
+    ARROW_ENDS.with(|e| e.set(None));
     painted
 }
 
 fn fetch_timeline<'a>(hash: &u64, vd: &'a VisualizationData, ro_layout: & 'a BTreeMap<u64, TimelineColumnData>, id: usize) -> & 'a TimelineColumnData {
-    if given_arrow(id) { return &ro_layout[hash]; }
+    if given_arrow(id) {
+        return ARROW_ENDS.with(|e| e.get()).and_then(|ends| ends.get(&(id, *hash))).unwrap_or(&ro_layout[hash]);
+    }
     match traverse_timeline2(&ro_layout[hash], &vd.timelines[hash].history, vd.row_layout.arrow_mark(id, *hash)) {
         Some(t) => t,
         // (The single-source renderer's arrows have no walk event: the
@@ -9380,12 +9403,18 @@ fn render_arrows_string_external_events_version(
     // probing passes (`untangle`); then for real.
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
+    let timing = ARROW_EVENTS.with(|e| e.get()).is_some() && std::env::var_os("RV3_ARROW_TIMING").is_some();
+    let t0 = std::time::Instant::now();
     dots.lanes = ArrowLanes { recording: true, ..Default::default() };
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
+    if timing { eprintln!("RV3_ARROW_TIMING record {:?} ({} events)", t0.elapsed(), arrow_events(visualization_data).len()); }
     let positions = dots.positions.clone();
     dots.lanes.resolve(&positions);
+    if timing { eprintln!("RV3_ARROW_TIMING resolve {:?}", t0.elapsed()); }
     untangle(visualization_data, resource_owners_layout, dots, registry);
+    if timing { eprintln!("RV3_ARROW_TIMING untangle {:?}", t0.elapsed()); }
     render_all_arrows(output, visualization_data, resource_owners_layout, dots, registry);
+    if timing { eprintln!("RV3_ARROW_TIMING render {:?}", t0.elapsed()); }
 }
 
 fn render_all_arrows(
@@ -9424,6 +9453,7 @@ fn probe_arrows(
 ) -> Vec<Drawn> {
     let mut scratch: BTreeMap<i64, (TimelinePanelData, TimelinePanelData)> = BTreeMap::new();
     scratch.insert(-1, (TimelinePanelData::empty(), TimelinePanelData::empty()));
+    ARROW_PROBES_LEFT.with(|d| if let Some(n) = d.get() { d.set(Some(n.saturating_sub(1))) });
     dots.lanes.probing = true;
     dots.lanes.drawn.clear();
     render_all_arrows(&mut scratch, visualization_data, resource_owners_layout, dots, registry);
@@ -9515,6 +9545,7 @@ fn repair_dot_routes(
     let mut hits = hard_hits(&drawn, dots);
     let mut best = dots.lanes.settings();
     for hops in [true, false] {
+        if past_arrow_deadline() { break; }
         dots.lanes.set(start.clone());
         dots.lanes.probe_hops = hops;
         untangle_search(visualization_data, resource_owners_layout, dots, registry, MarkClearance::DotGap);
@@ -9554,11 +9585,9 @@ fn untangle_search(
     let ys = (dots.positions.iter().map(|&(_, y)| y).min().unwrap_or(0), dot_ys.chain(drawn_ys).max().unwrap_or(0));
     let mut cost = untangle_cost(&drawn, dots, clearance);
     // Every drawing tried costs a pass over the arrows.
-    // (The single-source renderer's pass gets a smaller search: its
-    // figures are rendered for the checks, not yet for readers.)
-    let mut budget: usize = if ARROW_EVENTS.with(|e| e.get()).is_some() { 400 } else { 4000 };
+    let mut budget: usize = 4000;
     let eval = |dots: &mut DotLayer, s: &LaneSettings, budget: &mut usize| {
-        *budget = budget.saturating_sub(1);
+        *budget = if past_arrow_deadline() { 0 } else { budget.saturating_sub(1) };
         dots.lanes.set(s.clone());
         let d = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
         (untangle_cost(&d, dots, clearance), d)
@@ -9888,6 +9917,7 @@ fn repair_arrow_routes(
         true
     };
     for key in keys {
+        if past_arrow_deadline() { break; }
         let loops: BTreeSet<_> = drawn.iter().filter(|a| runs_past_ends(a, &dots.lanes.ends)).map(|a| a.key).collect();
         let obstructed = |hit: &RouteHit| {
             matches!(hit, RouteHit::Leg(k, _) | RouteHit::Column(k, _) | RouteHit::Gutter(k) if *k == key)

@@ -299,7 +299,8 @@ fn released_loan_kinds(arrows: &[Arrow], loans: &BTreeMap<usize, bool>, row: usi
 fn model_arrow_events(
     bodies: &[SingleBody], vd: &VisualizationData, columns: &BTreeMap<(usize, String), (u64, f64)>,
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
-) -> Vec<(usize, ExternalEvent)> {
+    col_dots: &BTreeMap<(usize, String, i64), Vec<i64>>,
+) -> (Vec<(usize, ExternalEvent)>, BTreeMap<(usize, u64), i64>) {
     fn functions(events: &[(usize, ExternalEvent)], out: &mut BTreeMap<String, ResourceAccessPoint>) {
         for (_, ev) in events {
             if let ExternalEvent::Branch { branches, .. } = ev {
@@ -316,6 +317,7 @@ fn model_arrow_events(
     let mut fns = BTreeMap::new();
     functions(&vd.external_events, &mut fns);
     let mut out = Vec::new();
+    let mut ends: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut next_id = GIVEN_ARROW_IDS;
     for body in bodies {
         let column = |name: &str| shown(name).and_then(|n| columns.get(&(body.fn_line, n)))
@@ -339,14 +341,30 @@ fn model_arrow_events(
             };
             // A macro's borrow or move is stated on the column's dot.
             if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
-            let Some((r, _)) = y_of(arrow_row(arrow)) else { continue };
+            let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
+            // A column's end is one of its dots on the row (else the
+            // arrow has nothing to meet, and isn't drawn).
+            let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
+            let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
+            if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
             let from_ty = column(&from).or_else(|| function(&from));
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to)) };
             let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
             if matches!((&from, &to), (ResourceTy::Value(ResourceAccessPoint::Function(_)), ResourceTy::Value(ResourceAccessPoint::Function(_)))) { continue; }
+            // (A column's arrow to itself: a capture or reborrow its dot states.)
+            if from.extract_rap().zip(to.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
             let to_fn = matches!(to, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             let id = next_id;
             next_id += 1;
+            // Each column end at its dot on the row: the pair closest
+            // together between two columns, else the column's first.
+            let (fx, tx) = match (from_dots, to_dots) {
+                (Some(a), Some(b)) => a.iter().flat_map(|&p| b.iter().map(move |&q| (p, q))).min_by_key(|(p, q)| (p - q).abs())
+                    .map_or((None, None), |(p, q)| (Some(p), Some(q))),
+                (a, b) => (a.and_then(|v| v.first().copied()), b.and_then(|v| v.first().copied())),
+            };
+            if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
+            if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
             let ev = match arrow {
                 Arrow::Move { .. } | Arrow::Return { .. } => ExternalEvent::Move {
                     carried_with: None, from, to, is_partial: false, into_closure: false, loop_head: Default::default(),
@@ -374,7 +392,7 @@ fn model_arrow_events(
             out.push((r, ev));
         }
     }
-    out
+    (out, ends)
 }
 
 /// The state that holds on both of two paths: a value on one path only
@@ -1120,9 +1138,12 @@ fn render_with(
                 let first = intervals.iter().filter(|iv| iv.from > fork && has_value(&iv.state)).min_by_key(|iv| iv.from)?;
                 if intervals.iter().any(|iv| iv.from <= fork && iv.to > fork) { return None; }
                 let (branch, index) = leg_arms(&leg).pop()?;
-                let sibling_runs = all_legs.iter().any(|(l, ivs)| *l != leg
-                    && leg_arms(l).last().is_some_and(|(b, i)| *b == branch && *i != index)
-                    && ivs.iter().any(|iv| iv.from > fork && iv.from < first.from));
+                // (Any leg through a sibling arm of the branch that the
+                // model observes from the fork on: an `if`'s implicit
+                // `else` has no rows of its own and doesn't run there.)
+                let sibling_runs = place.legs.iter().any(|(l, ivs)|
+                    leg_arms(l).iter().any(|(b, i)| *b == branch && *i != index)
+                    && ivs.iter().any(|iv| iv.from >= fork && iv.from < first.from));
                 (!sibling_runs).then(|| (fork, first.from, first.state.clone()))
             });
             for pair in anchors.windows(2) {
@@ -1331,166 +1352,15 @@ fn render_with(
             panel.dots.push_str(&svg);
         }
     }
-    // Arrows: the model's. Both ends a drawn column: a straight arrow.
-    // One end a call (`f()` takes the operand, `f` gives its result) or
-    // the caller: the arrow meets a function logo beside the column, or
-    // the caller's hook, as the default draws them.
-    // Arrows from one column on one row fan out: each later one meets its
-    // logo or caller hook one lane further out (a minimal lane rule; the
-    // default's ArrowLanes routing isn't ported yet).
-    // The default's arrow pass (lanes, logo lanes, clearance and route
+    // Arrows: the model's, drawn by the default's arrow pass (lanes, logo lanes, clearance and route
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
-    {
-        let events = model_arrow_events(bodies, vd, &columns, &|row| y_of(row));
-        let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
-        let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-        let painted = render_given_arrows(output, vd, layout, registry, events, positions, legs, cols);
-        return bottom.max(painted.ceil() as i64);
-    }
-    #[allow(unreachable_code)]
-    let mut lanes: BTreeMap<(usize, usize, i64), f64> = BTreeMap::new();
-    let mut over: BTreeMap<(usize, usize), f64> = BTreeMap::new();
-    for body in bodies {
-        for arrow in &body.model.arrows {
-            let (from, to, event, kind_word) = match arrow {
-                Arrow::Move { from, to, .. } => (from.clone(), to.clone(), "move", "Move"),
-                Arrow::Copy { from, to, .. } => (from.clone(), to.clone(), "copy", "Copy"),
-                Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned(), "move", "Move"),
-                Arrow::Borrow { lender, holder, kind, .. } =>
-                    (lender.clone(), holder.clone(), if *kind == "mut" { "mutable_borrow" } else { "static_borrow" },
-                        if *kind == "mut" { "Mutable borrow" } else { "Immutable borrow" }),
-                Arrow::Release { holder: Some(holder), lender: Some(Lender::Column(l) | Lender::Deref(l)), row, .. } => {
-                    // The release's kind is its loan's (the borrow between
-                    // the two places that made it).
-                    let mutable = match arrow { Arrow::Release { loan, .. } => body.loan_kinds.get(loan).copied().unwrap_or(false), _ => false };
-                    let _ = row;
-                    (holder.clone(), l.clone(), if mutable { "mutable_die" } else { "static_die" }, "")
-                }
-                _ => continue,
-            };
-            // A release arrow starts on its holder only while the holder
-            // is live there.
-            if let Arrow::Release { holder: Some(holder), row, .. } = arrow {
-                let live = shown(holder).and_then(|h| body.model.places.get(&h)).is_some_and(|place| place.legs.values()
-                    .any(|ivs| ivs.iter().filter(|iv| iv.from < *row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))));
-                if !live { continue; }
-            }
-            let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
-            let y = y as f64;
-            let column = |name: &str| shown(name).and_then(|n| columns.get(&(body.fn_line, n.clone())).map(|&(h, x)| (n, h, x)));
-            let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
-            let is_call = |name: &str| name.ends_with("()") || !name.starts_with('<') && column(name).is_none();
-            let callee = |name: &str| name.trim_end_matches("()").to_owned();
-            // A macro's borrow or move is stated on the column's dot (the
-            // annotation names the macro); the default draws no arrow.
-            if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
-            let (svg_from, svg_to, logo): ((f64, f64), (f64, f64), Option<(String, f64)>);
-            let (var, to_name);
-            match (column(&from), column(&to)) {
-                (Some((f, _, _)), Some((t, _, _))) => {
-                    // Both ends are dots of their columns on this row (the
-                    // arm column's dot, if the place is divided here).
-                    let yi = y as i64;
-                    let (Some(xs1), Some(xs2)) = (col_dots.get(&(body.fn_line, f.clone(), yi)), col_dots.get(&(body.fn_line, t.clone(), yi))) else { continue };
-                    let (x1, x2) = xs1.iter().flat_map(|&a| xs2.iter().map(move |&b| (a, b)))
-                        .min_by_key(|(a, b)| (a - b).abs()).map(|(a, b)| (a as f64, b as f64)).unwrap();
-                    if (x1 - x2).abs() < 1.0 { continue; }
-                    let dir = if x2 > x1 { 1.0 } else { -1.0 };
-                    svg_from = (x1 + 5.0 * dir, y); svg_to = (x2 - 5.0 * dir, y); logo = None;
-                    var = f; to_name = t;
-                }
-                (Some((f, _, x1)), None) if is_caller(&to) => {
-                    svg_from = (x1 + 5.0, y); svg_to = (x1 + 23.0, y - 12.0); logo = None;
-                    var = f; to_name = "caller".to_owned();
-                }
-                (Some((f, _, x1)), None) if is_call(&to) => {
-                    let name = callee(&to);
-                    svg_from = (x1 + 5.0, y); svg_to = (x1 + 22.0, y); logo = Some((name.clone(), x1 + 25.0));
-                    var = f; to_name = name;
-                }
-                (None, Some((t, _, x2))) if is_call(&from) => {
-                    let name = callee(&from);
-                    svg_from = (x2 - 22.0, y); svg_to = (x2 - 5.0, y); logo = Some((name.clone(), x2 - 34.0));
-                    var = name; to_name = t;
-                }
-                _ => continue,
-            }
-            let rv = Rv::new(rv_attrs::ARROW).event(event).var(&var).to(&to_name).row(r).attrs();
-            let tip = if event == "static_die" {
-                format!("{}'s borrow of {} ends here", styled_name_html(&var), styled_name_html(&to_name))
-            } else if to_name == "caller" {
-                format!("{kind_word} from {} to the caller", styled_name_html(&var))
-            } else {
-                format!("{kind_word} from {} to {}", styled_name_html(&var), styled_name_html(&to_name))
-            };
-            // One lane per (row, column) for arrows that end at a logo or
-            // hook: each later one sits one lane further from the column.
-            // Lanes stack vertically, alternately above and below the row
-            // (0, -12, +12, -24, …): a later arrow's shaft never runs
-            // through an earlier one's head or logo, as it did when lanes
-            // only moved further out along the row.
-            let incoming = logo.as_ref().is_some_and(|(_, lx)| *lx < svg_to.0);
-            let mut logo_dy = 0.0;
-            let (svg_from, svg_to, logo) = if logo.is_some() {
-                let column_x = if incoming { svg_to.0 } else { svg_from.0 };
-                let lane = lanes.entry((body.fn_line, r, column_x as i64)).or_insert(-1.0);
-                *lane += 1.0;
-                let k = *lane;
-                let step = ((k + 1.0) / 2.0).floor() * 12.0;
-                logo_dy = if (k as i64) % 2 == 1 { -step } else { step };
-                if incoming {
-                    ((svg_from.0, svg_from.1 + logo_dy), svg_to, logo)
-                } else {
-                    (svg_from, (svg_to.0, svg_to.1 + logo_dy), logo)
-                }
-            } else if to_name == "caller" {
-                let lane = lanes.entry((body.fn_line, r, svg_from.0 as i64)).or_insert(-1.0);
-                *lane += 1.0;
-                let shift = *lane * 16.0;
-                (svg_from, (svg_to.0 + shift, svg_to.1), logo)
-            } else { (svg_from, svg_to, logo) };
-            // A straight shaft across another dot on its row would hide it:
-            // route it over the row instead, one lane per such arrow.
-            let (lo, hi) = (svg_from.0.min(svg_to.0), svg_from.0.max(svg_to.0));
-            let blocked = svg_from.1 == svg_to.1 && dot_points.iter().any(|&(dx, dy)|
-                (dy as f64 - svg_from.1).abs() < 9.0 && (dx as f64) > lo + 4.0 && (dx as f64) < hi - 4.0);
-            let mut points: Vec<(f64, f64)> = vec![svg_from];
-            // A stacked lane leaves (or reaches) the column with an elbow,
-            // then runs level with its logo.
-            if logo_dy != 0.0 {
-                let dir = if svg_to.0 > svg_from.0 { 1.0 } else { -1.0 };
-                if incoming { points.push((svg_to.0 - 4.0 * dir, svg_from.1)); }
-                else { points.push((svg_from.0 + 4.0 * dir, svg_to.1)); }
-            }
-            if blocked {
-                let lane = over.entry((body.fn_line, r)).or_insert(0.0);
-                *lane += 1.0;
-                let lift = 9.0 + 7.0 * *lane;
-                let dir = if svg_to.0 > svg_from.0 { 1.0 } else { -1.0 };
-                points.push((svg_from.0 + 6.0 * dir, svg_from.1 - lift));
-                points.push((svg_to.0 - 6.0 * dir, svg_to.1 - lift));
-            }
-            let ((sx, sy), (ex, ey)) = (*points.last().unwrap(), svg_to);
-            let (dx, dy) = (ex - sx, ey - sy);
-            let len = (dx * dx + dy * dy).sqrt().max(1.0);
-            let (ux, uy) = (dx / len, dy / len);
-            let (bx, by) = (ex - 9.0 * ux, ey - 9.0 * uy);
-            let head = format!("{},{} {},{} {},{}", bx - 5.0 * uy, by + 5.0 * ux, ex, ey, bx + 5.0 * uy, by - 5.0 * ux);
-            let shaft: String = points.iter().map(|(px, py)| format!("{px} {py} ")).collect::<String>() + &format!("{bx} {by} ");
-            let svg = format!(
-                "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{tip}\"{rv}>\n            <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{shaft}\" style=\"fill: none;\"/>\n            <polygon points=\"{head}\" class=\"arrow-head\"/>\n        </g>\n");
-            ensure_owner_entry(output, -1).0.arrows.push_str(&svg);
-            if let Some((name, x)) = logo {
-                let rv = Rv::new(rv_attrs::FN).event(event).var(&var).to(&to_name).row(r).attrs();
-                let data = FunctionLogoData { hash: 0, x: x as i64, y: (y + logo_dy) as i64 + 5, title: styled_name_html(&name), rv };
-                ensure_owner_entry(output, -1).0.dots.push_str(&registry.render("function_logo_template", &data).unwrap());
-            }
-            bottom = bottom.max(y as i64 + 10);
-        }
-    }
-    bottom
+    let (events, ends) = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots);
+    let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
+    let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
+    let painted = render_given_arrows(output, vd, layout, registry, events, ends, positions, legs, cols);
+    bottom.max(painted.ceil() as i64)
 }
 
 #[cfg(test)]
