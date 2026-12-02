@@ -7,3 +7,5 @@ pub mod themes;
 pub mod syntax;
 pub mod rv_attrs;
 pub(crate) mod row_plan;
+pub(crate) mod titles;
+pub(crate) mod model_titles;

@@ -53837,3 +53837,60 @@ fn parameter_field_column_starts_at_the_signature_1966() {
         common::geometry::near(a, entry) && common::geometry::near(b, moved)),
         "self.name's line runs from its signature dot to its move");
 }
+
+#[test]
+fn issue_1966_model_strokes_keep_the_cells_teaching_facts() {
+    if std::env::var("RV3_SINGLE").as_deref() != Ok("1") { return; }
+    // rustc witnesses: deferred initialization is E0381 (not a move);
+    // moving a Box's String field leaves its Copy field usable; the
+    // conditional reborrow restricts x until s's last use (E0502).
+    // The irrefutable first or-pattern runs, but borrowck also checks the
+    // other alternative (E0382 for t.1 after the match).
+    let cases: &[(&str, &str, &[&str], &[&str])] = &[
+        ("maybe_moved_returned_1037", "w@L77-79:line:",
+            &["hasn't been assigned on every path"], &["may have been moved out"]),
+        ("box_partial_move_match_892", "b2@L19-20:line:",
+            &["b2.0 was moved out", "b2 still owns b2.1", "its other fields still can"],
+            &["Part of b2 was moved out"]),
+        ("rv3_owner_lines_1852", "x@L45-46:line:",
+            &["may be mutably borrowed here", "tracks borrowed data from x and y through s"],
+            &["x's resource is lent out"]),
+        ("or_pattern_different_places", "t.1@L4-6:line:",
+            &["still holds its value at runtime", "move on an unreachable path"],
+            &["may have been moved out"]),
+        ("known_bugs/1823_shared_ref_of_mut_siblings", "v8@L93-94:line:",
+            &["owns a resource that can hold references", "v8 isn't a reference itself", "tracks borrowed data from a8 through v8"],
+            &["v8 is the owner of the resource"]),
+    ];
+    for (fixture, id, must_contain, must_not_contain) in cases {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, must_contain, must_not_contain);
+    }
+}
+
+#[test]
+fn issue_1966_projected_move_does_not_acquire_the_enclosing_value() {
+    if std::env::var("RV3_SINGLE").as_deref() != Ok("1") { return; }
+    // MIR moves arr[0] and the Box payload. It never assigns either
+    // enclosing binding here. Rustc permits reading the other array
+    // element and refilling the Box through *b after such a move.
+    for (fixture, id, name) in [
+        ("slice_patterns_all_elems_1302", "arr@L9:dot:", "arr"),
+        ("box_payload_whole_move_898", "b1@L13:dot:", "b1"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("A value is moved out of {name}")],
+            &[&format!("{name} acquires ownership"), &format!("{name} takes over")]);
+    }
+}
+
+#[test]
+fn issue_1966_model_release_keeps_its_loan_identity() {
+    if std::env::var("RV3_SINGLE").as_deref() != Ok("1") { return; }
+    // q is &p, used by show(q) twice. Borrowck ends that exact shared
+    // loan after the second call; no value moves back to p.
+    let svg = run_with_local_backend("whole_struct_borrow_fields_1130_1193").timeline_panel_string();
+    check_review_tip(&svg, "q>p@L21:arrow:",
+        &["q's shared borrow of p ends", "Ending the borrow doesn't move the resource"],
+        &["If q holds a borrow affecting p"]);
+}

@@ -208,6 +208,15 @@ impl<'a> ObservedCell<'a> {
         self.snapshot.named(name)
     }
 
+    /// Preserve the related cells from this exact boundary for model titles.
+    pub(crate) fn related_cells(self) -> BTreeMap<String, Cell> {
+        match self.snapshot {
+            RowSnapshot::Places(cells, _) => cells.cloned().unwrap_or_default(),
+            RowSnapshot::Join(cells, _) => cells.into_iter().flat_map(|cs| cs.iter())
+                .map(|(name, joined)| (name.clone(), joined.cell.clone())).collect(),
+        }
+    }
+
     pub(crate) fn reference_live(self) -> Option<bool> {
         match self.cell {
             Ok(cell) => cell.reference_live(),

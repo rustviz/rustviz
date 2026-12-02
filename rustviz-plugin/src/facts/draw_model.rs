@@ -22,6 +22,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_utils::BodyExt;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
@@ -247,13 +248,84 @@ pub(crate) fn forks<B: PartialEq, S: PartialEq>(
 /// how surely), whether part of it is gone, which kinds of loan restrict
 /// it, and whether the reference it holds is still in use. Loan ids are not
 /// part of it: a new loan of the same kind keeps the same permissions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Permission {
     pub init: &'static str,
     pub partial: bool,
     pub shared: bool,
     pub mutable: bool,
     pub reference_live: Option<bool>,
+    /// The boundary that justifies these permissions. Metadata does not
+    /// participate in permission equality or change the cover map.
+    #[serde(skip)]
+    pub observation: Option<Arc<ModelCell>>,
+
+}
+
+impl PartialEq for Permission {
+    fn eq(&self, other: &Self) -> bool {
+        (self.init, self.partial, self.shared, self.mutable, self.reference_live)
+            == (other.init, other.partial, other.shared, other.mutable, other.reference_live)
+    }
+}
+impl Eq for Permission {}
+
+/// Owned evidence for a stroke, copied from a single table observation.
+/// Keeping related cells here prevents titles from mixing CFG boundaries.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelCell {
+    pub cell: Result<super::table::Cell, super::schema::SyntheticCell>,
+    pub related: BTreeMap<String, super::table::Cell>,
+    pub needs_drop: Option<bool>,
+    pub fields: Vec<String>,
+    pub fields_complete: bool,
+    pub array_len: Option<usize>,
+    pub drops_rest_at_exit: bool,
+    pub collection_handoffs: BTreeMap<usize, (Local, bool)>,
+    pub iterator_restrictions: BTreeSet<usize>,
+}
+
+impl ModelCell {
+    pub(crate) fn fact(&self) -> RowCell<'_> { self.cell.as_ref() }
+
+    /// Whether one title can describe both observations. Effects and source
+    /// rows are not persistent state; all title-bearing cell facts are.
+    pub(crate) fn same_teaching(&self, other: &Self) -> bool {
+        fn normalized(cell: &super::table::Cell) -> super::table::Cell {
+            let mut cell = cell.clone();
+            cell.from_row = 0;
+            cell.why.clear();
+            cell
+        }
+        match (self.fact(), other.fact()) {
+            (Ok(a), Ok(b)) => {
+                if normalized(a) != normalized(b) { return false; }
+                let related: BTreeSet<&str> = self.fields.iter().map(String::as_str)
+                    .chain(a.parts.iter().flat_map(|p| p.maybe.iter().map(String::as_str)))
+                    .chain(a.lent.iter().map(|l| l.holder.as_str())).collect();
+                related.into_iter().all(|n| self.related.get(n).map(normalized) == other.related.get(n).map(normalized))
+            }
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn new(observed: super::table::ObservedCell<'_>, table: &StateTable,
+        function: FunctionStart, column: RowPlanColumn<'_>) -> Self {
+        let cell = observed.cell.ok();
+        let lent = match observed.cell { Ok(c) => &c.lent, Err(c) => &c.lent };
+        Self {
+            cell: observed.cell.map(Clone::clone).map_err(Clone::clone),
+            related: observed.related_cells(),
+            needs_drop: table.column_needs_drop(function, column.name, cell.and_then(|c| c.local)),
+            fields: table.fields_of(function, column.name),
+            fields_complete: table.fields_complete(function, column.name),
+            array_len: cell.and_then(|c| table.array_len(function, column.name, c)),
+            drops_rest_at_exit: cell.is_some_and(|c| table.drops_rest_at_exit(function, column.name, c.from_row)),
+            collection_handoffs: lent.iter().filter_map(|l| Some((l.loan, table.collection_handoff(function, l)?))).collect(),
+            iterator_restrictions: lent.iter().filter(|l| table.iterator_restricts(function, l)).map(|l| l.loan).collect(),
+        }
+    }
 }
 
 /// How the boundary selection rule classifies one sample on one place.
@@ -315,6 +387,7 @@ pub(crate) fn merge_permissions(incoming: &[Permission]) -> Option<Permission> {
         shared: incoming.iter().any(|p| p.shared),
         mutable: incoming.iter().any(|p| p.mutable),
         reference_live: incoming.iter().filter_map(|p| p.reference_live).reduce(|a, b| a || b),
+        observation: None,
     })
 }
 
@@ -934,6 +1007,15 @@ pub(crate) struct AttachCtx {
     pub writes: BTreeMap<rustc_middle::mir::Location, BTreeSet<Local>>,
 }
 
+/// Direction of MIR moves at one instruction on one registered column.
+/// A projected move removes a value from the column, not the whole column.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Movement {
+    pub incoming: bool,
+    pub outgoing: bool,
+    pub projected: bool,
+}
+
 /// One effect per place, kind and row: the coverage census keys an
 /// annotation to the effects on a row, and two copies of one would make
 /// its key ambiguous.
@@ -996,7 +1078,7 @@ fn roles(facts: &BodyFacts, ev: &Ev) -> Vec<(String, &'static str)> {
 // ---------------------------------------------------------------------------
 
 /// A place's drawn state, as the row planner compares it (`DrawKey`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(crate) struct Drawn {
     pub init: &'static str,
     pub partial: bool,
@@ -1004,9 +1086,27 @@ pub(crate) struct Drawn {
     pub reference_live: Option<bool>,
     /// The loans its value keeps borrowed (`Cell::holds`).
     pub holds: Vec<usize>,
+    #[serde(skip)]
+    observation: Option<Arc<ModelCell>>,
+
 }
 
+impl PartialEq for Drawn {
+    fn eq(&self, other: &Self) -> bool {
+        (self.init, self.partial, &self.lent, self.reference_live, &self.holds)
+            == (other.init, other.partial, &other.lent, other.reference_live, &other.holds)
+    }
+}
+impl Eq for Drawn {}
+
 impl Drawn {
+    fn observed(cell: super::table::ObservedCell<'_>, table: &StateTable,
+        function: FunctionStart, column: RowPlanColumn<'_>) -> Self {
+        let mut drawn = Self::of(cell.cell);
+        drawn.observation = Some(Arc::new(ModelCell::new(cell, table, function, column)));
+        drawn
+    }
+
     fn of(cell: RowCell<'_>) -> Self {
         let (init, partial, lent, reference_live, holds) = match cell {
             Ok(cell) => (cell.init, cell.parts.is_some(), &cell.lent, cell.reference_live(), cell.holds.clone()),
@@ -1017,7 +1117,7 @@ impl Drawn {
             Init::Own => "own", Init::Moved => "moved", Init::Maybe => "maybe",
             Init::Partly => "partly", Init::Unassigned => "unassigned",
         };
-        Self { init, partial, lent: lent.iter().map(|l| (l.loan, l.kind)).collect(), reference_live, holds }
+        Self { init, partial, lent: lent.iter().map(|l| (l.loan, l.kind)).collect(), reference_live, holds, observation: None }
     }
 
     fn has_value(&self) -> bool {
@@ -1032,6 +1132,7 @@ impl Drawn {
             shared: self.lent.iter().any(|(_, kind)| *kind == "shared"),
             mutable: self.lent.iter().any(|(_, kind)| matches!(*kind, "mut" | "unique")),
             reference_live: self.reference_live,
+            observation: self.observation.clone(),
         }
     }
 }
@@ -1090,6 +1191,10 @@ pub(crate) struct PlaceModel {
     pub local: Option<usize>,
     /// Per leg (`leg_label`), its intervals in leg order.
     pub legs: BTreeMap<String, Vec<Interval<Permission>>>,
+    /// The complete sequence of observations used to build each leg.
+    /// Permission intervals may span several changes in their teaching facts.
+    #[serde(skip)]
+    pub observations: BTreeMap<String, Vec<(usize, Option<Permission>)>>,
     /// How many samples the selection rule put in each class.
     pub selections: BTreeMap<Selection, usize>,
     /// Changed samples counted as effects by an attachment rule, per rule.
@@ -1165,6 +1270,12 @@ pub(crate) struct BodyModel {
     pub arrows: Vec<Arrow>,
     /// One occurrence record per arrow emitted (`ArrowRecord`).
     pub arrow_records: Vec<ArrowRecord>,
+    #[serde(skip)]
+    pub movements: BTreeMap<(rustc_middle::mir::Location, usize, String), Movement>,
+    #[serde(skip)]
+    pub loans: BTreeMap<usize, LoanInfo>,
+    #[serde(skip)]
+    pub drop_holders: BTreeMap<usize, BTreeSet<String>>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -1390,6 +1501,42 @@ impl BodyModel {
         let synthetic_locals: BTreeSet<Local> = facts.rows.iter().flat_map(|row| &row.facts)
             .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.local), _ => None })
             .chain(facts.temps.iter().map(|t| t.local)).collect();
+        let mut movements: BTreeMap<_, Movement> = BTreeMap::new();
+        let mut movement = |at, place: Place<'tcx>, incoming: bool| {
+            let slot = TransientPlace::new(tcx, place);
+            for column in place_columns(tcx, facts, &synthetic_locals, &statics, place) {
+                let whole = place.projection.is_empty()
+                    || facts.projected_columns.get(&(place.local, column.clone()))
+                        .is_some_and(|places| places.contains(&slot));
+                let side = movements.entry((at, place.local.index(), column)).or_default();
+                if incoming {
+                    side.incoming |= whole;
+                } else {
+                    side.outgoing = true;
+                    side.projected |= !whole;
+                }
+            }
+        };
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            if data.is_cleanup { continue; }
+            for (statement_index, statement) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(assign) = &statement.kind else { continue };
+                let at = rustc_middle::mir::Location { block, statement_index };
+                movement(at, assign.0, true);
+                for (place, kind) in statement_effects(&assign.1) {
+                    if kind == "Move" { movement(at, place, false); }
+                }
+            }
+            if let TerminatorKind::Call { args, destination, .. } = &data.terminator().kind {
+                let at = body.terminator_loc(block);
+                movement(at, *destination, true);
+                for arg in args {
+                    if let rustc_middle::mir::Operand::Move(place) = arg.node {
+                        movement(at, place, false);
+                    }
+                }
+            }
+        }
         let line_of = |span: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line;
         let label_of = |location: rustc_middle::mir::Location| {
             let hir = body.location_to_hir_id(location);
@@ -2163,7 +2310,8 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, arrow_records, coverage, fn_line: function.line, effects, branch_rows,
+            places, places_by_local, arrows, arrow_records, movements, loans: facts.loans.iter().map(|l| (l.loan, l.clone())).collect(),
+            drop_holders: facts.drop_holders.clone(), coverage, fn_line: function.line, effects, branch_rows,
         }
     }
 
@@ -2278,7 +2426,7 @@ impl BodyModel {
             let input = table.row_plan_cell(function, column, sample.input);
             let output = table.row_plan_cell(function, column, sample.output);
             let label = leg_label(&sample_leg);
-            let (drawn_in, drawn_out) = (input.map(|i| Drawn::of(i.cell)), output.map(|o| Drawn::of(o.cell)));
+            let (drawn_in, drawn_out) = (input.map(|i| Drawn::observed(i, table, function, column)), output.map(|o| Drawn::observed(o, table, function, column)));
             let (before, mut after) = (drawn_in.as_ref().map(Drawn::permission), drawn_out.as_ref().map(Drawn::permission));
             // (Until something acts on the field again: the table's later
             // cells keep the stale state too.)
@@ -2447,7 +2595,7 @@ impl BodyModel {
                 // reaches its exit on an earlier row than the leg's last.)
                 let points = per_leg.entry(leg_label(&leg)).or_default();
                 let at = points.iter().position(|(r, _)| r > row).unwrap_or(points.len());
-                let exit_state = Some(Drawn::of(cell.cell).permission());
+                let exit_state = Some(Drawn::observed(cell, table, function, column).permission());
                 // (The neighbour rule at the exit: the line arrives on the
                 // exit row in the state it last had, then ends there; an
                 // unused reference parameter's line reaches its scope end.)
@@ -2471,7 +2619,7 @@ impl BodyModel {
         let mut arm_joins = Vec::new();
         for (branch, arms) in &branches {
             let exits: Vec<Option<Permission>> = arms.iter()
-                .map(|arm| table.row_plan_arm(function, column, *arm, true).map(|cell| Drawn::of(cell.cell).permission())).collect();
+                .map(|arm| table.row_plan_arm(function, column, *arm, true).map(|cell| Drawn::observed(cell, table, function, column).permission())).collect();
             // After the branch, the leg it left continues from the joined
             // cell: its state before the branch doesn't carry across it.
             // (A branch the table has no join row for, such as a match whose
@@ -2487,9 +2635,9 @@ impl BodyModel {
                 (row, end) => row.or(end),
             };
             if let Some(join) = join_row.filter(|_| !resumes.iter().any(|(r, _)| r.branch == *branch)) {
-                let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::of(cell.cell).permission())
+                let joined = table.row_plan_join(function, column, *branch).map(|cell| Drawn::observed(cell, table, function, column).permission())
                     .or_else(|| joins_at(*branch).and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)))
-                        .map(|cell| Drawn::of(cell.cell).permission()))
+                        .map(|cell| Drawn::observed(cell, table, function, column).permission()))
                     .or_else(|| exits.iter().flatten().next().filter(|first| exits.iter().flatten().all(|e| e == *first)).cloned());
                 let join_at = joins_at(*branch);
                 for (_, parent) in parents.iter().filter(|(b, _)| b == branch) {
@@ -2511,7 +2659,7 @@ impl BodyModel {
             // (A place no arm's cells mention isn't in this branch at all.)
             if exits.iter().all(Option::is_none) && !boundary_legs.iter().any(|leg| leg.contains(branch)) { continue; }
             let on_entry = arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
-                .is_some_and(|cell| Drawn::of(cell.cell).has_value()));
+                .is_some_and(|cell| Drawn::observed(cell, table, function, column).has_value()));
             if forks(branch, on_entry, &boundary_legs, &exits) {
                 let join = table.join_row(function.body, *branch);
                 joins.push(join);
@@ -2536,9 +2684,9 @@ impl BodyModel {
                 leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
                     arm.branch.local_id.as_usize(), arm.index));
             }
-            let merged = table.row_plan_cell(function, column, SegmentPoint::Before(*to)).map(|c| Drawn::of(c.cell).permission())
+            let merged = table.row_plan_cell(function, column, SegmentPoint::Before(*to)).map(|c| Drawn::observed(c, table, function, column).permission())
                 .or_else(|| merge_permissions(&incoming.iter()
-                    .filter_map(|&p| table.row_plan_cell(function, column, p).map(|c| Drawn::of(c.cell).permission())).collect::<Vec<_>>()));
+                    .filter_map(|&p| table.row_plan_cell(function, column, p).map(|c| Drawn::observed(c, table, function, column).permission())).collect::<Vec<_>>()));
             if merged.is_none() { continue; }
             loop_exits.push((leg_label(&leg), *row, merged, at));
         }
@@ -2558,7 +2706,7 @@ impl BodyModel {
         // row that never runs.
         for &(row, point) in dead_points {
             if per_leg.values().flatten().any(|(r, _)| *r == row) { continue; }
-            let cell = table.row_plan_cell(function, column, point).map(|cell| Drawn::of(cell.cell).permission());
+            let cell = table.row_plan_cell(function, column, point).map(|cell| Drawn::observed(cell, table, function, column).permission());
             let spans = |points: &Vec<(usize, Option<Permission>)>| points.iter().any(|(r, s)| *r < row && s.is_some())
                 && points.iter().any(|(r, _)| *r > row);
             let Some(label) = per_leg.iter().filter(|(_, p)| spans(p)).map(|(l, _)| l.clone())
@@ -2573,8 +2721,8 @@ impl BodyModel {
             for (label, points) in &per_leg {
                 eprintln!("DUMP {name} leg [{label}] points {:?}", points.iter().map(|(r, p)| (r, p.as_ref().map(|p| p.init))).collect::<Vec<_>>());
             }
-            eprintln!("DUMP {name} dead {:?} cells {:?}", dead_points, dead_points.iter().map(|(_, p)| table.row_plan_cell(function, column, *p).map(|c| Drawn::of(c.cell).permission().init)).collect::<Vec<_>>());
-            eprintln!("DUMP {name} rowcells {:?}", table.row_cells(function, column, &[]).map(|(line, i, o, _, b)| (line, i.map(|c| Drawn::of(c.cell).permission().init), o.map(|c| Drawn::of(c.cell).permission().init), b)).collect::<Vec<_>>());
+            eprintln!("DUMP {name} dead {:?} cells {:?}", dead_points, dead_points.iter().map(|(_, p)| table.row_plan_cell(function, column, *p).map(|c| Drawn::observed(c, table, function, column).permission().init)).collect::<Vec<_>>());
+            eprintln!("DUMP {name} rowcells {:?}", table.row_cells(function, column, &[]).map(|(line, i, o, _, b)| (line, i.map(|c| Drawn::observed(c, table, function, column).permission().init), o.map(|c| Drawn::observed(c, table, function, column).permission().init), b)).collect::<Vec<_>>());
             eprintln!("DUMP {name} resumes {:?} targets {:?}", resumes.iter().map(|(a, _)| leg_label(&[*a])).collect::<Vec<_>>(),
                 targets.iter().map(|(t, r, l, _)| (*t, *r, leg_label(l))).collect::<Vec<_>>());
         }
@@ -2662,6 +2810,7 @@ impl BodyModel {
         }
         let live = live_rows(&per_leg, &join_marks);
         let mut unobserved_rows = BTreeMap::new();
+        let observations = per_leg.clone();
         for (label, points) in per_leg {
             let gaps = unobserved(&points, Permission::has_value);
             if !gaps.is_empty() { unobserved_rows.insert(label.clone(), gaps); }
@@ -2670,7 +2819,7 @@ impl BodyModel {
         }
         holes.sort_unstable();
         holes.dedup();
-        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), legs, observations, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried }
     }
 }
 
@@ -2842,7 +2991,7 @@ mod tests {
     }
 
     fn perm(init: &'static str, shared: bool, live: Option<bool>) -> Permission {
-        Permission { init, partial: false, shared, mutable: false, reference_live: live }
+        Permission { init, partial: false, shared, mutable: false, reference_live: live, observation: None }
     }
 
     #[test]
@@ -2868,7 +3017,7 @@ mod tests {
     }
 
     fn drawn(init: &'static str, lent: &[(usize, &'static str)], live: Option<bool>, holds: &[usize]) -> Drawn {
-        Drawn { init, partial: false, lent: lent.to_vec(), reference_live: live, holds: holds.to_vec() }
+        Drawn { init, partial: false, lent: lent.to_vec(), reference_live: live, holds: holds.to_vec(), observation: None }
     }
 
     fn rec(places: &[&str], loan: Option<usize>) -> EffectRec {

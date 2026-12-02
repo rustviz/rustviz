@@ -115,7 +115,7 @@ fn permission_of(cell: crate::facts::table::RowCell<'_>) -> Permission {
         Init::Own => "own", Init::Moved => "moved", Init::Maybe => "maybe", Init::Partly => "partly", Init::Unassigned => "unassigned",
     };
     Permission {
-        init, partial,
+        init, partial, observation: None,
         shared: lent.iter().any(|l| l.kind != "mut"),
         mutable: lent.iter().any(|l| l.kind == "mut"),
         reference_live,
@@ -523,7 +523,12 @@ fn model_arrow_events(
             // ordinary shared borrow.
             let named = named.filter(|l| !own_column(l));
             let named = named.or_else(|| to_place.is_some().then(|| ResourceAccessPoint_extract(&ev).0.name()));
-            if unique {
+            if let Arrow::Release { loan, .. } = arrow {
+                let (holder, lender) = ResourceAccessPoint_extract(&ev);
+                let info = body.model.loans.get(loan);
+                titles.insert(id, hover_messages::arrow_end_title(holder, lender, None, false,
+                    info, info.and_then(hover_messages::loan_kind_word), None, None));
+            } else if unique {
                 let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                 titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
             } else if let Some(place) = named {
@@ -640,6 +645,7 @@ fn merge_paths(a: Permission, b: Permission) -> Permission {
     Permission {
         init, partial: a.partial || b.partial, shared: a.shared || b.shared, mutable: a.mutable || b.mutable,
         reference_live: if a.reference_live == b.reference_live { a.reference_live } else { None },
+        observation: None,
     }
 }
 
@@ -668,35 +674,6 @@ fn state_of(rap: &ResourceAccessPoint, p: &Permission) -> State {
 /// needs drop) or a value.
 fn noun(rap: &ResourceAccessPoint) -> &'static str {
     if rap.holds_value() { "value" } else { "resource" }
-}
-
-/// A stroke's sentence, from `hover_messages`'s state templates.
-fn line_title(rap: &ResourceAccessPoint, p: &Permission, had_value: bool) -> String {
-    use crate::svg_generator::hover_messages as hm;
-    let name = rap.name();
-    let n = styled_name_html(name);
-    if p.init == "maybe" {
-        // The model's permission has no cause; a place that held a value
-        // on an earlier row was moved on some path, else it wasn't
-        // assigned on every path.
-        return hm::state_maybe(name, Some(if had_value { "moved" } else { "unassigned" }));
-    }
-    if p.partial || p.init == "partly" {
-        return format!("Part of {n} was moved out, so {n} can't be used as a whole");
-    }
-    if p.mutable {
-        return hm::state_resource_revoked(name);
-    }
-    if p.shared {
-        return hm::state_partial_privilege(name, rap.holds_value());
-    }
-    match rap {
-        ResourceAccessPoint::StaticRef(_) => hm::state_static_ref_full_privilege(name, rap.points_to_copy()),
-        ResourceAccessPoint::MutRef(_) => hm::state_mut_ref_full_privilege(name, rap.points_to_copy()),
-        _ if rap.is_copy_owner() => hm::state_full_privilege_copyable(name),
-        _ if rap.is_plain_value() => hm::state_full_privilege_value(name),
-        _ => hm::state_full_privilege(name),
-    }
 }
 
 /// Display name of a fact place: a call result `f()` reads as `f`.
@@ -794,18 +771,12 @@ impl Ctx<'_> {
         let gains_value = Some(self.place).is_some_and(|place| place.legs.iter()
             .filter(|(l, _)| **l == b.leg || l.is_empty() || b.leg.starts_with(&format!("{l}/")))
             .any(|(_, ivs)| ivs.iter().any(|iv| iv.from == b.row && iv.to > b.row && has_value(&iv.state))));
-        // (A place with no value before the row can't be moved out of; on
-        // an exit path its value arrives where the `break` lands.)
-        let moved_in = !self.arrows_at(b.row).any(|a| mine(&a)) && (!before.is_some_and(has_value) && (gains_value || leaves_undivided)
-            // or a value moved into it on this row (`(x, n) = match … { … }`).
-            || self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name))
-            // or the move leaves it holding its value on this path (no
-            // state without a value observed at the row: an arm's value
-            // headed into it, `(x, n) = match k { 0 => (s, 1), … }`).
-            || self.place.legs.get(&b.leg).is_some_and(|ivs| {
-                let at: Vec<_> = ivs.iter().filter(|iv| iv.from == b.row).collect();
-                !at.is_empty() && at.iter().all(|iv| has_value(&iv.state))
-            }));
+        // The model records the MIR operand and destination independently.
+        // An initialized remainder is never evidence of an incoming move.
+        let movement = b.at.zip(self.place.local).and_then(|(at, local)|
+            self.body.model.movements.get(&(at, local, name.clone())));
+        let projected_move = movement.is_some_and(|m| m.outgoing && m.projected);
+        let moved_in = movement.is_some_and(|m| m.incoming && !m.outgoing);
         // A drop on a row where the place gets its next value is the old
         // value's (an assignment, `t = (t.1, t.0)`), not its scope's end;
         // and a value moved out on the same row first has nothing left
@@ -881,6 +852,10 @@ impl Ctx<'_> {
                         (false, None) if self.rap.is_copy_owner() => crate::svg_generator::hover_messages::event_dot_acquire_copyable(name),
                         (false, None) => format!("{n} acquires ownership of a {res}"),
                     });
+                }
+                Fx::Move if projected_move => {
+                    events.push("partial_move");
+                    lines.push(titles::projected_move_title(&titles::ProjectedMoveInput { name }));
                 }
                 Fx::Move => {
                     events.push(if exit_cond.is_some() { "exit_path_move" } else { "move" });
@@ -1181,6 +1156,14 @@ fn render_with(
                 body.join_states.iter().filter(|((n, _), _)| n == rap.name()).collect::<Vec<_>>(),
                 serde_json::to_string(place).unwrap_or_default());
         }
+        let title_columns: Vec<_> = vd.timelines.values().map(|t| &t.resource_access_point)
+            .filter(|r| vd.fn_source_lines.get(r.hash()).is_some_and(|f| f.line == body.fn_line)).collect();
+        let line_title = |permission: &Permission, leg: &str, row: usize, to_row: usize| {
+            super::super::model_titles::line_title(&super::super::model_titles::StrokeInput {
+                model: &body.model, place, rap, columns: &title_columns, permission,
+                state: &state_of(rap, permission), leg, row, to_row,
+            })
+        };
         let ctx = Ctx { body, source: &vd.source_lines, rap, place };
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
@@ -1425,7 +1408,7 @@ fn render_with(
                 .unwrap_or_default();
             let state_at = |row: usize| {
                 if parent_inits.contains(&row) {
-                    return Some(Permission { init: "own", partial: false, shared: false, mutable: false, reference_live: None });
+                    return Some(Permission { init: "own", partial: false, shared: false, mutable: false, reference_live: None, observation: None });
                 }
                 // An arm's point at `row` counts for the line after it,
                 // unless that arm leaves there.
@@ -1488,7 +1471,6 @@ fn render_with(
                 cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, iv.to > row || !arm_only.contains(iv), iv.to))
                     .map(|iv| iv.state.clone())
             };
-            let had_value_before = |row: usize| place.legs.values().flatten().any(|iv| iv.from < row && has_value(&iv.state));
             // A field's line starts where it gets its value, which its
             // struct's dot on that row states (`let user1 = User { … }`):
             // the field has no dot of its own there.
@@ -1609,14 +1591,14 @@ fn render_with(
                     let mut parts: Vec<(f64, i64, f64, i64, String)> = Vec::new();
                     let mut top = y1;
                     if x1 != x {
-                        let title = label.as_deref().map_or_else(|| line_title(rap, state, had_value_before(p)), crate::svg_generator::hover_messages::state_arm_split);
+                        let title = label.as_deref().map_or_else(|| line_title(state, &leg, p, q), crate::svg_generator::hover_messages::state_arm_split);
                         parts.push((x1, y1, x, (y1 + half).min(y2), title));
                         top = (y1 + half).min(y2);
                     }
                     let bottom_y = if x2 != x { (y2 - half).max(top) } else { y2 };
-                    if bottom_y > top { parts.push((x, top, x, bottom_y, line_title(rap, state, had_value_before(p)))); }
+                    if bottom_y > top { parts.push((x, top, x, bottom_y, line_title(state, &leg, p, q))); }
                     if x2 != x {
-                        let title = label.as_deref().map_or_else(|| line_title(rap, state, had_value_before(p)), crate::svg_generator::hover_messages::state_arm_join);
+                        let title = label.as_deref().map_or_else(|| line_title(state, &leg, p, q), crate::svg_generator::hover_messages::state_arm_join);
                         parts.push((x, bottom_y, x2, y2, title));
                     }
                     for (x1, y1, x2, y2, title) in parts {
@@ -1655,7 +1637,7 @@ fn render_with(
             let (px, x) = (x_of(&parent), x_of(leg));
             let shown_state = state_of(rap, &entry);
             let label = body.arm_labels.get(&branch).and_then(|l| l.get(leg_arms(leg).last().map_or(0, |(_, i)| *i)).cloned());
-            let title = label.as_deref().map_or_else(|| line_title(rap, &entry, place.legs.values().flatten().any(|iv| iv.from < fork && has_value(&iv.state))), crate::svg_generator::hover_messages::state_arm_split);
+            let title = label.as_deref().map_or_else(|| line_title(&entry, &leg, fork, fork), crate::svg_generator::hover_messages::state_arm_split);
             let rv_of = |part: Option<&'static str>| {
                 let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&shown_state).var(rap.name()).rows(r1, r1);
                 match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
@@ -1709,7 +1691,7 @@ fn render_with(
                     let others = drawn_spans.iter().any(|(l, spans)| *l != leg
                         && leg_arms(l).iter().any(|(b, _)| b == *key)
                         && spans.iter().any(|&(a, b)| a < q && b > p));
-                    let title = if label.is_empty() { line_title(rap, &entry, true) }
+                    let title = if label.is_empty() { line_title(&entry, &leg, p, q) }
                         else if others { crate::svg_generator::hover_messages::state_inactive_arm(&label) }
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
                     // Slanted in from the parent at the fork, out to it at
@@ -1826,7 +1808,7 @@ mod tests {
 
     #[test]
     fn only_values_in_use_are_stroked() {
-        let p = |init, live| Permission { init, partial: false, shared: false, mutable: false, reference_live: live };
+        let p = |init, live| Permission { init, partial: false, shared: false, mutable: false, reference_live: live, observation: None };
         assert!(has_value(&p("own", None)));
         assert!(has_value(&p("maybe", None)));
         assert!(!has_value(&p("moved", None)));
