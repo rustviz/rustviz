@@ -292,6 +292,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
                 .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
                 .collect();
               single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
+                drops: crate::svg_generator::svg_frontend::timeline_panel::single::scope::DropFacts::new(tcx, body, facts),
                 fn_line: fn_start_line,
                 function,
                 model,
@@ -396,6 +397,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
             .collect();
           single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
+                drops: crate::svg_generator::svg_frontend::timeline_panel::single::scope::DropFacts::new(tcx, body, facts),
             fn_line: fn_start_line,
             function,
             model,

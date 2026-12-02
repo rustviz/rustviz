@@ -54380,13 +54380,14 @@ fn single_write_through_reference_is_stated_1966() {
 }
 
 // D10: a drop that runs on a leaving arm's exit path keeps its drop
-// triangle (MIR drops s on the `return` edge at L9, input at L53).
+// triangle (MIR drops s on the `return` edge at L9). The former input
+// assertion at arm_join_boundaries_1966 L53 was false: that return requires
+// None, so no String payload is dropped (see the scope/None pin below).
 #[test]
 fn single_exit_path_drop_draws_its_triangle_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, id) in [
         ("arm_value_after_early_exit_1501", "s@L9:dot:static_reacquire+exit_path_drop"),
-        ("arm_join_boundaries_1966", "input@L53:dot:exit_path_drop"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -54601,4 +54602,129 @@ fn transfer_round_merge_interactions_intt1b() {
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
     assert_eq!(dot, "Move from the value inside opt to t");
+}
+
+/// Scope/drop contract pins. The expectations come from the fixtures'
+/// rustc MIR drops and moves, not from the renderer's previous messages.
+fn single_scope_row_text(fixture: &str, row: usize, var: Option<&str>) -> String {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    doc.descendants().filter(|node| {
+        node.attribute("data-rv-line").and_then(|r| r.parse::<usize>().ok()) == Some(row)
+            && var.is_none_or(|v| node.attribute("data-rv-var") == Some(v))
+    }).filter_map(|node| node.attribute("data-tooltip-text")).map(|tip| {
+        let mut in_tag = false;
+        tip.chars().filter(|c| match c {
+            '<' => { in_tag = true; false }
+            '>' => { in_tag = false; false }
+            _ => !in_tag,
+        }).collect::<String>()
+    }).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn single_scope_moved_value_says_why_nothing_is_dropped() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR moves _1 into _2 at the let. Only _2 has a live String drop.
+    let text = single_scope_row_text("book/c4_04_move_let_plain", 5, Some("s1"));
+    assert!(text.contains("No resource is dropped: its value was moved to s2 at L3"), "{text}");
+    assert!(!text.contains("never assigned"), "{text}");
+}
+
+#[test]
+fn single_scope_generic_parameter_drop_depends_on_concrete_type() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // show(5) and apply(|x| x + k) instantiate non-dropping types. MIR
+    // contains generic drop glue; the Display/Fn bounds do not imply Drop.
+    for (fixture, row, var) in [("book/c10_08_generic_by_value", 5, "t"), ("book/c13_05_closure_to_fn", 3, "f")] {
+        let text = single_scope_row_text(fixture, row, Some(var));
+        assert!(text.contains("if its concrete type needs drop"), "{fixture}: {text}");
+        assert!(!text.contains("Its resource is dropped"), "{fixture}: {text}");
+    }
+}
+
+#[test]
+fn single_scope_none_return_does_not_drop_a_string_payload() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // describe's return edge has discriminant None. ElaborateDrops skips
+    // the Some payload destructor on that edge.
+    for (fixture, row, var) in [("book/c6_08_let_else", 3, "s"), ("arm_join_boundaries_1966", 53, "input")] {
+        let text = single_scope_row_text(fixture, row, Some(var));
+        assert!(text.contains("no initialized payload remains on this path"), "{text}");
+        assert!(!text.contains(&format!("{var}'s resource is dropped here")), "{text}");
+        assert!(!text.contains("Its resource is dropped"), "{text}");
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        assert!(!doc.descendants().any(|n| n.attribute("data-rv-var") == Some(var)
+            && n.attribute("data-rv-line").and_then(|r| r.parse::<usize>().ok()) == Some(row)
+            && n.attribute("data-rv-drop") == Some("true")), "{fixture}: no payload destructor runs on None");
+    }
+}
+
+#[test]
+fn single_scope_refcell_temporary_guards_drop_on_their_statement() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR drops the RefMut after push and the Ref after println. A fresh
+    // try_borrow_mut succeeds after each statement in the rustc probe.
+    for (row, expr) in [(5, "c.borrow_mut()"), (6, "c.borrow()")] {
+        let text = single_scope_row_text("book/c15_07_refcell_borrow_mut", row, None);
+        assert!(text.contains(&format!("temporary created by {expr} is dropped here")), "{text}");
+        assert!(!text.contains("c's value is dropped here") && !text.contains("c's resource is dropped"), "the guard drops, not the RefCell: {text}");
+    }
+}
+
+#[test]
+fn single_scope_owned_temporaries_drop_on_their_statement() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // The summarizer's String and assert_eq!'s comparison Vec are MIR
+    // temporaries, each destroyed on the normal statement continuation.
+    for (fixture, row, expr) in [("book/c10_03_trait_impl", 18, "t.summarize()"), ("book/c13_06_iter_map_collect", 4, "vec![2, 3, 4]")] {
+        let text = single_scope_row_text(fixture, row, None);
+        assert!(text.contains(&format!("temporary created by {expr} is dropped here")), "{fixture}: {text}");
+    }
+}
+
+#[test]
+fn single_scope_exit_drops_are_stated_even_without_an_end_dot() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR drops loop-local t after len and before the break reaches n.
+    // Breaking out of the labeled block with g.name drops only g.bio.
+    for (fixture, row, required) in [
+        ("approx_loop_one_pass_853", 22, "t's value is dropped here"),
+        ("block_break_local_1288", 23, "initialized parts remaining in g are dropped here"),
+        ("borrow_ends_at_condition_exit_1525", 8, "s's value is dropped here"),
+    ] {
+        let text = single_scope_row_text(fixture, row, None);
+        assert!(text.contains(required), "{fixture}: {text}");
+        assert!(text.contains("If the"), "the leaving path must be named: {fixture}: {text}");
+        assert!(!text.contains("g.name's value is dropped") && !text.contains("g.name's resource is dropped"), "the moved field survives in the block result: {text}");
+    }
+}
+
+#[test]
+fn single_scope_move_reason_uses_the_displayed_source_line() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR moves at source L20/L23; hidden helper declarations and skip
+    // directives leave them at displayed L17/L21. Use the panel mapping.
+    for (fixture, row, var, target, moved_row) in [
+        ("if_inside_for", 18, "s", "consume()", 17),
+        ("union_basic", 22, "u", "show()", 21),
+    ] {
+        let text = single_scope_row_text(fixture, row, Some(var));
+        assert!(text.contains(&format!("value was moved to {target} at L{moved_row}")), "{fixture}: {text}");
+    }
+}
+
+#[test]
+fn single_scope_generic_partial_drop_keeps_the_remainder_and_flag() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // ElaborateDrops always drops p.z and guards p.f after call_once may
+    // consume it. The generic aggregate is not dropped as a whole value.
+    let fixture = "rv3_issues/1730_fnonce_field_partly_moved";
+    let p = single_scope_row_text(fixture, 7, Some("p"));
+    assert!(p.contains("Any initialized part remaining here"), "{p}");
+    assert!(!p.contains("Its value is dropped here if its concrete type needs drop"), "{p}");
+    assert!(p.contains("p.z is dropped"), "the true field explanation must remain: {p}");
+    let f = single_scope_row_text(fixture, 7, Some("p.f"));
+    assert!(f.contains("if its concrete type needs drop") && f.contains("runtime drop flag"), "{f}");
 }

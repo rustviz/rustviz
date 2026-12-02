@@ -23,10 +23,14 @@ use crate::facts::draw_model::{Arrow, BodyModel, CellRef, EffectKind as Fx, Inte
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use super::titles::{self, ColumnIndex, SideFacts};
 
+#[path = "scope.rs"]
+pub(crate) mod scope;
+
 /// One function's model with what the renderer needs beside it: the
 /// fork and join rows of each branch (by the leg label's branch key) and
 /// the walk's annotations for the body.
 pub(crate) struct SingleBody {
+    pub drops: scope::DropFacts,
     pub fn_line: usize,
     pub function: FunctionStart,
     pub model: BodyModel,
@@ -1349,6 +1353,8 @@ fn note_annotation_text(ev: &ExternalEvent) -> Option<String> {
 /// Pending dot collected across all columns so `titles::apply_approx_notes`
 /// attaches loop one-pass notes and other `ApproxNote`s before SVG emission.
 struct SingleDot {
+    fn_line: usize,
+    local: Option<rustc_middle::mir::Local>,
     hash: u64,
     x: i64,
     y: i64,
@@ -1361,6 +1367,16 @@ struct SingleDot {
     drop: bool,
     notes: Vec<titles::DotNote>,
     never_initialized: bool,
+}
+
+// The SVG pass coalesces coincident copies of a mark. A neighbour's
+// explanatory clause must reach each copy or their titles would diverge.
+fn append_drop_note(dots: &mut [SingleDot], index: usize, text: &str) {
+    let d = &dots[index];
+    let key = (d.fn_line, d.local, d.hash, d.row, d.x, d.y);
+    for d in dots.iter_mut().filter(|d| (d.fn_line, d.local, d.hash, d.row, d.x, d.y) == key) {
+        if !d.lines.iter().any(|line| line == text) { d.lines.push(text.to_owned()); }
+    }
 }
 
 impl titles::ApproxDot for SingleDot {
@@ -1382,6 +1398,7 @@ impl titles::ApproxDot for SingleDot {
 }
 
 struct Ctx<'a> {
+    source_to_panel: &'a BTreeMap<usize, usize>,
     body: &'a SingleBody,
     table: &'a StateTable,
     rap: &'a ResourceAccessPoint,
@@ -1550,6 +1567,19 @@ impl<'a> Ctx<'a> {
         let after_obs = self.cell_after_at(&b.leg, b.row);
         let before_cell = before_obs.and_then(|o| o.cell.ok());
         let after_cell = after_obs.and_then(|o| o.cell.ok());
+        let local = self.column_key().local;
+        let scope_end = self.body.drops.end(local, name, b.at);
+        let drop_how = self.body.drops.how(local, name, b).or_else(|| scope_end.as_ref().and_then(|end| {
+            use crate::facts::schema::ScopeDrop;
+            match end.effect {
+                ScopeDrop::Empty => Some("nothing_to_drop"),
+                ScopeDrop::Whole => Some("drops"),
+                ScopeDrop::Conditional => Some("drops_if_init"),
+                ScopeDrop::Remaining => Some("drops_rest"),
+                _ => None,
+            }
+        }));
+        let generic_drop = self.body.drops.generic(local);
 
         match b.structure {
             "fork" => {
@@ -2266,7 +2296,7 @@ impl<'a> Ctx<'a> {
             || b.effects.contains(&Fx::Drop) && !reassigned_val);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
             let had_own_whole = before.is_some_and(|p| p.init == "own" && !p.partial) || before.is_none() && starts;
-            let dropped_fact = b.effects.contains(&Fx::Drop) && !moved_here;
+            let dropped_fact = b.effects.contains(&Fx::Drop) && !moved_here && drop_how != Some("nothing_to_drop");
             let local = self.place.locals.iter().copied().next().filter(|_| self.place.locals.len() == 1)
                 .or_else(|| self.rap.owner_local());
             let needs_drop = !self.rap.is_ref() && !self.rap.holds_value();
@@ -2279,6 +2309,32 @@ impl<'a> Ctx<'a> {
                 lines.push(hm::event_dot_static(name));
             } else if self.rap.is_ref() {
                 lines.push(hm::event_dot_ref_go_out_of_scope(name));
+            } else if drop_how == Some("nothing_to_drop") && needs_drop {
+                let base = hm::event_dot_owner_go_out_of_scope(name);
+                let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved") {
+                    self.body.drops.moved(local, name, scope_end.as_ref().filter(|e| e.row == b.row).and(b.at), self.source_to_panel)
+                } else if scope_end.as_ref().is_some_and(|e| e.unassigned) {
+                    ": it is unassigned on this path".to_owned()
+                } else {
+                    ": no initialized payload remains on this path".to_owned()
+                };
+                if let Some(split) = local.and_then(|l| self.table.partial_drop(self.body.function, name, b.row, l, None)).filter(|p| !p.drops_resource) {
+                    lines.push(hm::event_dot_partial_scope_drop(name, split, self.rap.drops_nothing(), self.table.is_box(self.body.function, name)));
+                } else {
+                    lines.push(format!("{base}. No resource is dropped{reason}."));
+                }
+            } else if generic_drop && dropped_fact {
+                let base = hm::event_dot_owner_go_out_of_scope(name);
+                let held = match drop_how {
+                    Some("drops_rest") => "Any initialized part remaining here",
+                    Some("drops_if_init") => "Any value still held here",
+                    _ => "Its value",
+                };
+                let flag = if drop_how == Some("drops_if_init") { " A runtime drop flag allows the drop only if a value remains initialized." } else { "" };
+                let note = self.rap.drop_note();
+                let (holds, rest) = hm::split_drop_note(&note);
+                lines.push(format!("{base}. {held}{holds} is dropped{rest} here if its concrete type needs drop.{flag}"));
+                if can_draw_drop { draw_drop = true; }
             } else if self.rap.is_closure() {
                 let captures = self.table.closure_captures(self.body.function, name).unwrap_or(0);
                 if captures > 0 && dropped_fact && before.is_some_and(|p| p.init == "maybe") {
@@ -2288,7 +2344,7 @@ impl<'a> Ctx<'a> {
                     lines.push(hm::event_dot_closure_go_out_of_scope(name, captures));
                     if can_draw_drop { draw_drop = true; }
                 } else if captures > 0 && (moved_here || before.is_some_and(|p| p.init == "moved")) {
-                    lines.push(format!("{}. No resource is dropped.", hm::event_dot_owner_go_out_of_scope(name)));
+                    lines.push(format!("{}. No resource is dropped{}.", hm::event_dot_owner_go_out_of_scope(name), self.body.drops.moved(local, name, scope_end.as_ref().filter(|e| e.row == b.row).and(b.at), self.source_to_panel)));
                 } else {
                     lines.push(hm::event_dot_owner_go_out_of_scope(name));
                 }
@@ -2304,12 +2360,12 @@ impl<'a> Ctx<'a> {
             {
                 lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(name, true));
                 if dropped_fact && can_draw_drop { draw_drop = true; }
-            } else if dropped_fact && before.is_some_and(|p| p.init == "maybe") {
-                if before_cell.is_some_and(|c| c.cause == Some("unassigned")) {
-                    lines.push(hm::event_dot_go_out_of_scope_maybe_init(name, &self.rap.drop_note(), false));
-                } else {
-                    lines.push(hm::event_dot_go_out_of_scope_maybe_moved(name, &self.rap.drop_note(), false));
-                }
+            } else if dropped_fact && (drop_how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe")) {
+                let base = hm::event_dot_owner_go_out_of_scope(name);
+                let flag = if drop_how == Some("drops_if_init") { "; a runtime drop flag allows the drop only if a value remains initialized" } else { "" };
+                let note = self.rap.drop_note();
+                let (holds, rest) = hm::split_drop_note(&note);
+                lines.push(format!("{base}. Any initialized resource{holds} still held here is dropped{rest}{flag}."));
                 // Only set the drop triangle when a stroke reaches this dot or the wording
                 // names a runtime drop flag (matching `drop-without-value`'s rule).
                 if can_draw_drop { draw_drop = true; }
@@ -2326,7 +2382,7 @@ impl<'a> Ctx<'a> {
                 if needs_drop && !init_here && before_cell.is_some_and(|c| c.init == Init::Unassigned) {
                     lines.push(format!("{base}. No resource is dropped: {n} was never assigned a value."));
                 } else if needs_drop && (moved_here || before.is_some_and(|p| p.init == "moved")) {
-                    lines.push(format!("{base}. No resource is dropped."));
+                    lines.push(format!("{base}. No resource is dropped{}.", self.body.drops.moved(local, name, scope_end.as_ref().filter(|e| e.row == b.row).and(b.at), self.source_to_panel)));
                 } else {
                     lines.push(base);
                 }
@@ -2363,7 +2419,17 @@ impl<'a> Ctx<'a> {
                     .then(|| line[..1].to_ascii_lowercase() + &line[1..]);
                 *line = format!("{cond}, {}", lower.unwrap_or_else(|| line.clone()));
             }
-            if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "own" && !p.partial) {
+            if b.effects.contains(&Fx::Drop) && drop_how == Some("nothing_to_drop") {
+                events.push("exit_path_scope_end");
+                let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved") {
+                    self.body.drops.moved(local, name, scope_end.as_ref().filter(|e| e.row == b.row).and(b.at), self.source_to_panel)
+                } else { ": no initialized payload remains on this path".to_owned() };
+                lines.push(format!("{cond}, {n} goes out of scope here. Nothing is dropped{reason}."));
+                draw_drop = false;
+            } else if b.effects.contains(&Fx::Drop) && !moved_here && generic_drop {
+                events.push("exit_path_drop");
+                lines.push(format!("{cond}, any value still held by {n} is dropped if its concrete type needs drop."));
+            } else if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "own" && !p.partial) {
                 let part_moved = self.body.model.places.iter().any(|(other, place)| other.starts_with(&format!("{name}."))
                     && place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Move)));
                 events.push("exit_path_drop");
@@ -2374,7 +2440,7 @@ impl<'a> Ctx<'a> {
             } else if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "maybe") {
                 // (moved out above on some paths only: a drop flag decides)
                 events.push("exit_path_drop");
-                lines.push(format!("{cond}, {n} goes out of scope here. Its {res} is dropped only if it wasn't moved out above (a drop flag decides)"));
+                lines.push(format!("{cond}, {n} goes out of scope here. Any initialized {res} still held here is dropped (a runtime drop flag decides)"));
             } else if b.effects.contains(&Fx::Drop) && !moved_here && before.is_some_and(|p| p.init == "moved") {
                 events.push("exit_path_scope_end");
                 lines.push(format!("{cond}, {n} goes out of scope here. No {res} is dropped: it was moved out above"));
@@ -2447,8 +2513,11 @@ fn render_with(
     for (row, line) in vd.row_lines.iter().enumerate() {
         if let Some(line) = line { display.entry(*line).or_insert(row); }
     }
+    let source_to_panel: BTreeMap<usize, usize> = display.iter()
+        .filter_map(|(line, row)| Some((*line, rv_attrs::line_of(*row, &vd.panel_lines)?))).collect();
     let y_of = |line: usize| display.get(&line).map(|&row| (row, get_y_axis_pos(row)));
     let mut bottom = 0i64;
+    let mut note_width = width;
     // Every dot drawn, by (function line, column) and y: arrows end on
     // dots (an arrow endpoint is a boundary of its place).
     let mut col_dots: BTreeMap<(usize, String, i64), Vec<i64>> = BTreeMap::new();
@@ -2500,7 +2569,7 @@ fn render_with(
                 body.join_states.iter().filter(|((n, _), _)| n == rap.name()).collect::<Vec<_>>(),
                 serde_json::to_string(place).unwrap_or_default());
         }
-        let ctx = Ctx { body, table: &vd.state_table, rap, place };
+        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel };
         let part_moved_out = |b: &ModelBoundary| ctx.part_moved_out(b).is_some();
         let x0 = data.x_val as f64;
         // This place's forked branches: those whose join row it forks at.
@@ -3394,6 +3463,8 @@ fn render_with(
             if y != row_y { dot_ys.insert((fn_line, rap.name().clone(), row_y, x), y); }
             dot_points.push((x, y));
             pending_dots.push(SingleDot {
+                fn_line,
+                local: ctx.column_key().local,
                 hash,
                 x,
                 y,
@@ -3407,6 +3478,90 @@ fn render_with(
                 notes: Vec::new(),
                 never_initialized: false,
             });
+        }
+    }
+    // A temporary has a MIR identity but usually no displayed column (D7).
+    // G4 permits its destructor on a neighbouring mark at the fact's row.
+    // If the row has no dot, give the statement its own note in the margin;
+    // do not manufacture an owner or extend any variable's lifetime.
+    for body in bodies {
+        let mut scope_notes: BTreeMap<(usize, String), Vec<String>> = BTreeMap::new();
+        for (local, name, end) in &body.drops.scope_notes {
+            let Some((display_row, _)) = y_of(end.row) else { continue };
+            let dot = pending_dots.iter().position(|d| d.fn_line == body.fn_line && d.local == Some(*local)
+                && d.var == *name && d.row == display_row);
+            // The existing triangle already states a whole-value drop.
+            if dot.is_some_and(|i| pending_dots[i].drop) && end.effect == crate::facts::schema::ScopeDrop::Whole { continue; }
+            let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
+            let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
+                Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row))),
+                _ => format!("On this path, {text}"),
+            };
+            if let Some(index) = dot {
+                append_drop_note(&mut pending_dots, index, &text);
+            } else {
+                let lines = scope_notes.entry((end.row, name.clone())).or_default();
+                if !lines.contains(&text) { lines.push(text); }
+            }
+        }
+        // Some MIR drops (notably labeled-block exits and replacement
+        // values) have no scope-end record or model boundary. State those
+        // occurrences too, without inventing a scope-end or a reassignment.
+        for (row, local, name, ev) in body.drops.named() {
+            if body.drops.scope_notes.iter().any(|(l, n, end)| *l == local && n == name && scope::same_occurrence(end, ev)) { continue; }
+            let Some((display_row, _)) = y_of(row) else { continue };
+            let dot = pending_dots.iter().position(|d| d.fn_line == body.fn_line && d.local == Some(local)
+                && d.var == name && d.row == display_row);
+            let crate::facts::schema::Fact::Drop { how, early_exit, .. } = ev.fact else { continue };
+            if dot.is_some_and(|i| pending_dots[i].drop) && how == "drops" { continue; }
+            let text = scope::named_text(name, ev, body.drops.generic(Some(local)));
+            let text = match early_exit.and_then(|r| body.exits.get(&r)).map(Vec::as_slice) {
+                Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&row).unwrap_or(&row))),
+                _ => format!("On this path, {text}"),
+            };
+            if let Some(index) = dot {
+                append_drop_note(&mut pending_dots, index, &text);
+            } else {
+                let lines = scope_notes.entry((row, name.to_owned())).or_default();
+                if !lines.contains(&text) { lines.push(text); }
+            }
+        }
+        let mut notes: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for (row, ev) in body.drops.temporaries() {
+            let crate::facts::schema::Fact::TempDrop { place, early_exit, .. } = &ev.fact else { continue };
+            let row = early_exit.unwrap_or(row);
+            let Some(mut text) = scope::temporary_text(ev, body.drops.generic(Some(place.local))) else { continue };
+            if let Some([exit]) = early_exit.and_then(|r| body.exits.get(&r)).map(Vec::as_slice) {
+                text = format!("{}, {}", exit.condition(*source_to_panel.get(&row).unwrap_or(&row)), text.replacen("On this path, ", "", 1));
+            }
+            let lines = notes.entry(row).or_default();
+            if !lines.contains(&text) { lines.push(text); }
+        }
+        for (row, texts) in notes {
+            let Some((display_row, _)) = y_of(row) else { continue };
+            if let Some(index) = pending_dots.iter().position(|d| d.fn_line == body.fn_line && d.row == display_row) {
+                for text in texts { append_drop_note(&mut pending_dots, index, &text); }
+                // This is a neighbouring temporary's destructor, not a drop
+                // of the variable carrying the explanatory text.
+            } else {
+                scope_notes.entry((row, String::new())).or_default().extend(texts);
+            }
+        }
+        // A statement note has no ownership stroke. Keep each named place's
+        // identity and allocate margin space rather than overlapping a column.
+        let mut margin: BTreeMap<usize, Vec<(String, Vec<String>)>> = BTreeMap::new();
+        for ((row, name), texts) in scope_notes { margin.entry(row).or_default().push((name, texts)); }
+        for (row, entries) in margin {
+            let Some((display_row, y)) = y_of(row) else { continue };
+            for (index, (name, texts)) in entries.iter().enumerate() {
+                let title = texts.join("&lt;br&gt;");
+                let x = width + 12 + index as i32 * 18;
+                let rv = Rv::new("note").var(name).row(display_row).attrs();
+                let svg = format!("<text x=\"{x}\" y=\"{}\" class=\"tooltip-trigger\"{rv} data-tooltip-text=\"{title}\">◆</text>", y + 4);
+                ensure_owner_entry(output, -1).0.dots.push_str(&svg);
+                note_width = note_width.max(x + 12);
+                bottom = bottom.max(y + 5);
+            }
         }
     }
     // Attach `ApproxNote`s (loop one-pass notes, unreached value/exit notes,
@@ -3443,7 +3598,7 @@ fn render_with(
     let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
     let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, col_lanes, positions, legs, cols, width);
-    (bottom.max(painted.ceil() as i64), width)
+    (bottom.max(painted.ceil() as i64), width.max(note_width))
 }
 
 #[cfg(test)]
