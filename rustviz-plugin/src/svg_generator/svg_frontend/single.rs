@@ -378,12 +378,24 @@ fn model_arrow_events(
             for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?}",
                 body.fn_line, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call); }
         }
+        // The calls MIR makes on each row (records at a `Call` terminator).
+        let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
+            .filter_map(|r| Some((arrow_row(&r.arrow), r.call.as_deref()?.rsplit("::").next()?.to_owned()))).collect();
         for arrow in &body.model.arrows {
             // The arrow's MIR occurrences (A's records, arrj1): the one at a
             // call names the callee; the transferred place and its
             // projection label the arrow.
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
-            let record_call = recs.iter().find_map(|r| r.call.clone());
+            // (A loan made for a call's argument, `three(&mut x)`, is
+            // recorded at its `&mut x`: the call on its row takes it.)
+            let record_call = recs.iter().find_map(|r| r.call.clone()).or_else(|| match arrow {
+                Arrow::Borrow { holder, row, .. } if holder.ends_with("()") => {
+                    let callee = holder.trim_end_matches("()");
+                    let last = callee.rsplit("::").next().unwrap_or(callee).to_owned();
+                    row_calls.contains(&(*row, last)).then(|| callee.to_owned())
+                }
+                _ => None,
+            });
             // (A call's result exists only where the call returns: a
             // normal return edge, not `std::process::exit`.)
             let result_call = recs.iter().filter(|r| r.edge.is_some()).find_map(|r| r.call.clone());
