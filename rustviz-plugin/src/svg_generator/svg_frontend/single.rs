@@ -300,7 +300,8 @@ fn model_arrow_events(
     bodies: &[SingleBody], vd: &VisualizationData, columns: &BTreeMap<(usize, String), (u64, f64)>,
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
     col_dots: &BTreeMap<(usize, String, i64), Vec<i64>>,
-) -> (Vec<(usize, ExternalEvent)>, BTreeMap<(usize, u64), i64>) {
+    dot_ys: &BTreeMap<(usize, String, i64, i64), i64>,
+) -> (Vec<(usize, ExternalEvent)>, BTreeMap<(usize, u64), i64>, BTreeMap<usize, String>, BTreeMap<(usize, u64), i64>) {
     fn functions(events: &[(usize, ExternalEvent)], out: &mut BTreeMap<String, ResourceAccessPoint>) {
         for (_, ev) in events {
             if let ExternalEvent::Branch { branches, .. } = ev {
@@ -320,9 +321,13 @@ fn model_arrow_events(
     let mut made: BTreeMap<String, u64> = BTreeMap::new();
     let mut out = Vec::new();
     let mut ends: BTreeMap<(usize, u64), i64> = BTreeMap::new();
+    let mut titles: BTreeMap<usize, String> = BTreeMap::new();
+    let mut end_ys: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut next_id = GIVEN_ARROW_IDS;
     for body in bodies {
-        let column = |name: &str| shown(name).and_then(|n| columns.get(&(body.fn_line, n)))
+        // (A call, `len()`, is never a column, even one its result is
+        // bound to: `let len = v.len();` lends `v` to the call.)
+        let column = |name: &str| (!name.ends_with("()")).then(|| shown(name)).flatten().and_then(|n| columns.get(&(body.fn_line, n)))
             .and_then(|(hash, _)| vd.timelines.get(hash)).map(|t| ResourceTy::Value(t.resource_access_point.clone()));
         let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
         let callee = |name: &str| name.trim_end_matches("()").to_owned();
@@ -333,13 +338,15 @@ fn model_arrow_events(
         // (Only a call: `f()`, or a path the walk names. A temporary, an
         // operand or a projection of a call's result (`<temp>`,
         // `(f()_as_Some).0`) isn't one.)
-        let mut function = |name: &str| {
+        let mut function = |name: &str, record_call: Option<&str>| {
             // (A call's result comes from its plain name, `String::from`;
             // an argument goes to `drop()`.)
-            let call = !name.starts_with('<') && !name.starts_with('(') && !name.contains(' ')
-                && (name.ends_with("()") || !name.contains('.'));
+            // Only the callee of the arrow's MIR occurrence (its record's
+            // `Call` terminator): never a projected place (`list[_]`), a
+            // staging copy before the call, or a closure named as a call.
             let name = callee(name);
-            if !call && !fns.contains_key(&name) { return None; }
+            let last = |s: &str| s.rsplit("::").next().unwrap_or(s).to_owned();
+            if !record_call.is_some_and(|c| last(c) == last(&name)) { return None; }
             Some(ResourceTy::Value(fns.get(&name).cloned().unwrap_or_else(|| {
                 // (A small hash after every place's: the colour CSS has a
                 // rule per hash up to the largest.)
@@ -368,8 +375,27 @@ fn model_arrow_events(
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
+            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?}",
+                body.fn_line, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call); }
         }
         for arrow in &body.model.arrows {
+            // The arrow's MIR occurrences (A's records, arrj1): the one at a
+            // call names the callee; the transferred place and its
+            // projection label the arrow.
+            let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
+            let record_call = recs.iter().find_map(|r| r.call.clone());
+            let rec = recs.iter().find(|r| r.call.is_some()).or(recs.first()).copied();
+            // The place the record names, when the column it's drawn on is
+            // another (a pointee `*b` drawn on `b`'s column, a field `p.a`
+            // moved out of `p`).
+            let named = rec.filter(|r| r.projected && matches!(arrow, Arrow::Move { .. } | Arrow::Copy { .. } | Arrow::Borrow { .. }))
+                .and_then(|r| r.place_label.clone())
+                .filter(|label| match arrow {
+                    Arrow::Move { from, .. } | Arrow::Copy { from, .. } => label != from,
+                    Arrow::Borrow { lender, .. } => label != lender,
+                    _ => false,
+                });
+            let unique = rec.is_some_and(|r| r.transfer == "unique") || matches!(arrow, Arrow::Borrow { kind: "unique", .. });
             let (from, to) = match arrow {
                 Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => (from.clone(), to.clone()),
                 Arrow::Return { from, .. } => (from.clone(), "the caller".to_owned()),
@@ -382,6 +408,9 @@ fn model_arrow_events(
                 }
                 _ => continue,
             };
+            // (A projected place with a column of its own, `p.a`, is drawn
+            // from that column.)
+            let from = match &named { Some(l) if column(l).is_some() => l.clone(), _ => from };
             // A macro's borrow or move is stated on the column's dot.
             if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
             let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
@@ -390,8 +419,9 @@ fn model_arrow_events(
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
-            let from_ty = column(&from).or_else(|| function(&from));
-            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to)) };
+            let from_ty = column(&from).or_else(|| function(&from, record_call.as_deref()));
+            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref())) };
+            let (from_name, to_name) = (from.clone(), to.clone());
             let (Some(from), Some(to)) = (from_ty, to_ty) else { continue };
             // (One call's result into another call, `shout(String::from("u"))`,
             // is drawn too, as the default draws it.)
@@ -410,6 +440,12 @@ fn model_arrow_events(
             };
             if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
             if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
+            // (and its y, where that dot sits off the row's line)
+            for (name, rap, x) in [(&from_name, from.extract_rap(), fx), (&to_name, to.extract_rap(), tx)] {
+                if let (Some(n), Some(rap), Some(x)) = (shown(name), rap, x) {
+                    if let Some(&dy) = dot_ys.get(&(body.fn_line, n, y, x)) { end_ys.insert((id, *rap.hash()), dy); }
+                }
+            }
             // A value of a `Copy` type is copied, not moved, as the default
             // words it: a call's `u32` result into `v`, a shared reference
             // passed on. (MIR moves a call's result into its destination;
@@ -417,7 +453,7 @@ fn model_arrow_events(
             let copy_type = |ty: &ResourceTy| ty.extract_rap().is_some_and(|rap| !rap.is_fn()
                 && (rap.is_copy_owner() || matches!(rap, ResourceAccessPoint::StaticRef(_))));
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
-                && (copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
+                && (rec.is_some_and(|r| r.transfer == "copy") || copy_type(&from) || matches!(from, ResourceTy::Value(ResourceAccessPoint::Function(_))) && copy_type(&to));
             let ev = match arrow {
                 Arrow::Move { .. } | Arrow::Return { .. } if copied => ExternalEvent::Copy {
                     from, to, is_partial: false, into_closure: false, closure_value: false, into_ctor: None, pointee: None,
@@ -445,10 +481,28 @@ fn model_arrow_events(
                 Arrow::Release { .. } => ExternalEvent::StaticDie {
                     from, to, slot: 0, id, static_lender: None, still_borrowed_by: Vec::new(), of_ref_var: false, exhaustion: Vec::new() },
             };
+            // A closure's unique capture (`&uniq`, rustc's kind for a
+            // closure writing through a `&mut` it captures) isn't an
+            // ordinary shared borrow.
+            let named = named.filter(|l| column(l).is_none());
+            if unique {
+                let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
+            } else if let Some(place) = named {
+                let what = match &ev {
+                    ExternalEvent::Copy { .. } => "Copy",
+                    ExternalEvent::Move { .. } => "Move",
+                    ExternalEvent::MutableBorrow { .. } | ExternalEvent::PassByMutableReference { .. } => "Mutable borrow",
+                    _ => "Immutable borrow",
+                };
+                let (_, to_ty) = ResourceAccessPoint_extract(&ev);
+                let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_ty.name() };
+                titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
+            }
             out.push((r, ev));
         }
     }
-    (out, ends)
+    (out, ends, titles, end_ys)
 }
 
 /// A holder is live at `row` while its place has a value on some leg
@@ -921,6 +975,7 @@ fn render_with(
     // Every dot drawn, by (function line, column) and y: arrows end on
     // dots (an arrow endpoint is a boundary of its place).
     let mut col_dots: BTreeMap<(usize, String, i64), Vec<i64>> = BTreeMap::new();
+    let mut dot_ys: BTreeMap<(usize, String, i64, i64), i64> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     // The column strokes drawn (centre lines), for the arrow pass's
     // clearance: slanted legs and vertical stretches.
@@ -1089,6 +1144,7 @@ fn render_with(
         // Intervals merged into a drawn leg from an arm the place isn't
         // divided at, by drawn leg: they describe that arm's rows only.
         let mut merged: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
+        let mut arm_ranges: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
         // Of those, the ones from an arm that leaves (a `break`, a `return`).
         let mut leaving: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
         // Points observed on a row where their own leg has an effect: the
@@ -1110,6 +1166,15 @@ fn render_with(
                     leaving.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
                 }
                 merged.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
+                // The rows of each undivided branch this arm is on: there
+                // the arms' observations own the rows (cover map, E5).
+                if intervals.iter().any(|iv| has_value(&iv.state)) {
+                    for (branch, _) in leg_arms(leg).into_iter().filter(|(b, _)| !forked.contains(b)) {
+                        if let Some((Some(f), Some(j))) = body.branches.get(&branch).copied() {
+                            if f < j { arm_ranges.entry(drawn.clone()).or_default().push((f, j)); }
+                        }
+                    }
+                }
             }
             by_leg.entry(drawn).or_default().extend(intervals);
         }
@@ -1156,6 +1221,7 @@ fn render_with(
             // which continues with the leg's own points (and the joined
             // cell ssC1 puts at the join row).
             let arm_only = merged.get(&leg).cloned().unwrap_or_default();
+            let ranges = arm_ranges.get(&leg).cloned().unwrap_or_default();
             let arm_leaves = leaving.get(&leg).cloned().unwrap_or_default();
             let on_path = evidenced.get(&leg).cloned().unwrap_or_default();
             // The place is on another (child) drawn leg past `row`: an arm
@@ -1185,6 +1251,16 @@ fn render_with(
                     // An observation that ended by `row` doesn't go on while
                     // the place is on one of the leg's arms.
                     .filter(|iv| iv.to > row || !elsewhere(row)).collect();
+                // Cover map: inside an undivided branch, where an arm's
+                // observation goes on past the row, the leg the branch left
+                // isn't drawn over the arm's rows from before the fork (its
+                // own observations inside, a guard's code, still count).
+                let fork_in = ranges.iter().filter(|&&(f, j)| f <= row && row < j).map(|&(f, _)| f).max();
+                let cands: Vec<&Interval<Permission>> = match fork_in {
+                    Some(f) if cands.iter().any(|iv| arm_only.contains(iv) && iv.to > row) =>
+                        cands.into_iter().filter(|iv| arm_only.contains(iv) || iv.from > f).collect(),
+                    _ => cands,
+                };
                 // D11: where the observations covering the row disagree, the
                 // model's live leg decides (the renderer doesn't rank legs).
                 let going_on: Vec<&Permission> = cands.iter().filter(|iv| iv.to > row).map(|iv| &iv.state).collect();
@@ -1369,6 +1445,36 @@ fn render_with(
                 }
             }
         }
+        // An arm with a dot on its fork row (a loan that ends on the switch
+        // edge, ArmEntry) is entered in the state the place had at the
+        // fork: the slant from the fork to the top of the arm's lane, where
+        // that dot sits, when the arm's own strokes don't start there.
+        let mut entry_slants: BTreeSet<String> = BTreeSet::new();
+        for (leg, row) in at.keys() {
+            let Some((branch, _)) = leg_arms(leg).pop() else { continue };
+            let Some((Some(fork), _)) = body.branches.get(&branch).copied() else { continue };
+            if fork != *row || drawn_spans.get(leg).is_some_and(|spans| spans.iter().any(|&(p, _)| p == fork)) { continue; }
+            let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
+            let Some(entry) = all_legs.get(&parent).and_then(|ivs| ivs.iter().filter(|iv| iv.from <= fork && iv.to >= fork && has_value(&iv.state))
+                .max_by_key(|iv| (iv.from, iv.to)).map(|iv| iv.state.clone())) else { continue };
+            let Some((r1, y1)) = y_of(fork) else { continue };
+            let (px, x) = (x_of(&parent), x_of(leg));
+            let shown_state = state_of(rap, &entry);
+            let label = body.arm_labels.get(&branch).and_then(|l| l.get(leg_arms(leg).last().map_or(0, |(_, i)| *i)).cloned());
+            let title = label.as_deref().map_or_else(|| line_title(rap, &entry, place.legs.values().flatten().any(|iv| iv.from < fork && has_value(&iv.state))), crate::svg_generator::hover_messages::state_arm_split);
+            let rv_of = |part: Option<&'static str>| {
+                let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&shown_state).var(rap.name()).rows(r1, r1);
+                match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
+            };
+            let y2 = y1 + LINE_SPACE / 3;
+            strokes.push(((px, y1 as f64), (x, y2 as f64)));
+            let mut line = VerticalLineData {
+                line_class: String::new(), hash, x1: px, x2: x, y1, y2, title, opacity: 1.0, dasharray: "none".to_owned(),
+                rv: format!(" data-rv-leg=\"{leg}\"{}", rv_of(None)),
+            };
+            append_arm_line(&shown_state, &mut line, rap, data, output, registry, leg, &rv_of);
+            entry_slants.insert(leg.clone());
+        }
         // The inactive stretches of each arm of a forked branch: between
         // the fork and the join, where the arm's own strokes don't run,
         // the arm's column is drawn dashed (the default's inactive arm
@@ -1414,11 +1520,13 @@ fn render_with(
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
                     // Slanted in from the parent at the fork, out to it at
                     // the join, vertical on the arm's column between.
-                    let half = (LINE_SPACE / 2).min((y2 - y1) / 2);
+                    let half = (LINE_SPACE / 3).min((y2 - y1) / 2);
                     let top = if p == fork { y1 + half } else { y1 };
                     let low = if q == join { y2 - half } else { y2 };
                     let mut segments = Vec::new();
-                    if p == fork { segments.push((parent_x, y1, x, top)); }
+                    // (An arm entered on a dot of its own already has its
+                    // entry slant, in the state it entered with.)
+                    if p == fork && !entry_slants.contains(&leg) { segments.push((parent_x, y1, x, top)); }
                     if low > top { segments.push((x, top, x, low)); }
                     if q == join { segments.push((x, low, parent_x, y2)); }
                     for (sx, sy, ex, ey) in segments {
@@ -1466,7 +1574,15 @@ fn render_with(
                     lines.retain(|l| *l != unexplained);
                 }
             }
-            let Some((r, y)) = y_of(row) else { continue };
+            let Some((r, row_y)) = y_of(row) else { continue };
+            // An arm's dot on its fork row sits at the top of the arm's lane
+            // (the end of the slant from the fork), on its join row at the
+            // bottom (where the slant to the join starts).
+            let y = match leg_arms(&leg).pop().and_then(|(branch, _)| body.branches.get(&branch).copied()) {
+                Some((Some(fork), _)) if fork == row => row_y + LINE_SPACE / 3,
+                Some((_, Some(join))) if join == row => row_y - LINE_SPACE / 3,
+                _ => row_y,
+            };
             bottom = bottom.max(y + 5);
             let title = merged_dot_title(&lines.into_iter().map(|l| (None, l)).collect::<Vec<_>>());
             let rv = Rv::new(rv_attrs::DOT).events(&events).var(rap.name()).row(r).drop(drop).attrs();
@@ -1477,7 +1593,8 @@ fn render_with(
                 let data = EventDotData { hash, dot_x: x, dot_y: y, title };
                 registry.render("dot_template", &WithRv { data: &data, rv }).unwrap()
             };
-            col_dots.entry((fn_line, rap.name().clone(), y)).or_default().push(x);
+            col_dots.entry((fn_line, rap.name().clone(), row_y)).or_default().push(x);
+            if y != row_y { dot_ys.insert((fn_line, rap.name().clone(), row_y, x), y); }
             dot_points.push((x, y));
             let entry = ensure_owner_entry(output, owner_key);
             let panel = if is_member { &mut entry.1 } else { &mut entry.0 };
@@ -1488,10 +1605,10 @@ fn render_with(
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
-    let (events, ends) = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots);
+    let (events, ends, titles, end_ys) = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &dot_ys);
     let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
     let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let painted = render_given_arrows(output, vd, layout, registry, events, ends, positions, legs, cols);
+    let painted = render_given_arrows(output, vd, layout, registry, events, ends, titles, end_ys, positions, legs, cols);
     bottom.max(painted.ceil() as i64)
 }
 
