@@ -152,6 +152,7 @@ fn arrow_borrow_facts(
     local: Option<rustc_middle::mir::Local>, name: &str,
 ) -> (BorrowTarget, Option<crate::facts::semantics::ValueType>) {
     let mut facts = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow)
+        .filter(|r| !r.coercion_input)
         .filter_map(|r| r.loan).map(|id| table.loan(body.function, id)
             .map(|loan| (loan.target_for(local, name), loan.borrowed_type)));
     let Some(Some(first)) = facts.next() else { return (BorrowTarget::Unknown, None) };
@@ -837,7 +838,8 @@ fn model_arrow_events(
                 })
             };
 
-            let is_partial = t2_projected || rec.is_some_and(|r| r.projected && r.place_label.as_deref().is_some_and(|l| l != from_name));
+            let is_partial = rec.and_then(|r| body.model.source_is_part(r, &from_name))
+                .unwrap_or(t2_projected || rec.is_some_and(|r| r.projected));
             for _ in 0..count {
                 let (from, to) = (from_base.clone(), to_base.clone());
                 let id = next_id;
@@ -875,6 +877,7 @@ fn model_arrow_events(
                         let anns = matching_anns(src_place.as_deref(), AnnKind::Move);
                         let dst_anns = matching_anns(dst_place.as_deref(), AnnKind::Init);
                         let carried_with = str_field(&anns, "carried_with")
+                            .filter(|_| rec.and_then(|r| body.model.source_is_part(r, &from_name)) != Some(false))
                             .and_then(|s| s.split_once(':').map(|(a, b)| (a.to_owned(), b.to_owned())));
                         let loop_head = anns.iter().flat_map(|a| &a.ingredients).find_map(|i| match i {
                             Ingredient::LoopHead(h) => Some(h.clone()),
@@ -1124,12 +1127,12 @@ fn model_arrow_events(
                     };
                     titles.insert(id, title);
                 } else if matches!(arrow, Arrow::Return { .. }) && from_fn && rec.is_some_and(|r| !r.provenance_known) {
-                    let kind = match rec.and_then(|r| r.value_type).and_then(|t| t.reference) {
+                    let kind = match body.model.return_type.reference.or_else(|| rec.and_then(|r| r.value_type).and_then(|t| t.reference)) {
                         Some(LoanKind::Mutable) => "mutable reference",
                         Some(LoanKind::Shared) => "shared reference",
                         _ => "reference",
                     };
-                    titles.insert(id, format!("The caller receives the {kind} {}() returns; the data it points to is not copied. The reference remains subject to the call's lifetime constraints; its referent is not established here", styled_name_html(&from_name)));
+                    titles.insert(id, format!("The caller receives a {kind} derived from {}()'s result; the data it points to is not copied. The reference remains subject to the call's lifetime constraints; its referent is not established here", styled_name_html(&from_name)));
                 } else if return_reborrow || matches!(arrow, Arrow::Return { .. }) && body.model.return_is_ref {
                     let (from_ty, _) = ResourceAccessPoint_extract(&ev);
                     let kind = if rec.is_some_and(|r| r.transfer_kind() == TransferKind::Borrow(LoanKind::Mutable)) { "a mutable reference" } else { "a reference" };
@@ -1938,23 +1941,14 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        let deref_self = format!("*{name}");
-        let dot_prefix = format!("{name}.");
-        let idx_prefix = format!("{name}[");
-        let enum_prefix = format!("({name} as ");
         for rec in &self.body.model.arrow_records {
-            if arrow_row(&rec.arrow) != row || !rec.projected { continue; }
+            if arrow_row(&rec.arrow) != row || self.body.model.source_is_part(rec, name) != Some(true) { continue; }
             if rec.payload_label.is_some() && (rec.at != at || at.is_none()) { continue; }
-            let Arrow::Move { from, to, .. } = &rec.arrow else { continue };
+            let Arrow::Move { to, .. } = &rec.arrow else { continue };
             let Some(label) = rec.place_label.as_deref() else { continue };
-            let is_sub = label == deref_self
-                || label.starts_with(&dot_prefix)
-                || label.starts_with(&idx_prefix)
-                || label.starts_with(&enum_prefix)
-                || shown(from).as_deref() == Some(name.as_str()) && label != name.as_str();
             let payload = payload_source(self.body, &rec.arrow);
             let display = payload.as_deref().unwrap_or(label);
-            if is_sub && !display.starts_with('(') && !out.iter().any(|(f, _)| f == display) {
+            if !display.starts_with('(') && !out.iter().any(|(f, _)| f == display) {
                 let dest = if to == "_0" || to == "the caller" { Some("<return>".to_owned()) } else { shown(to) };
                 out.push((display.to_owned(), dest));
             }
@@ -2126,7 +2120,7 @@ impl<'a> Ctx<'a> {
 
         let is_projected_move_arrow = |a: &Arrow| -> bool {
             self.body.model.arrow_records.iter().any(|r| {
-                r.arrow == *a && r.projected && r.place_label.as_deref().is_some_and(|l| l != name.as_str())
+                r.arrow == *a && self.body.model.source_is_part(r, name).unwrap_or(r.projected)
             })
         };
         let mine = |a: &&Arrow| match a {
@@ -2373,7 +2367,9 @@ impl<'a> Ctx<'a> {
                         // (T2: a payload moved out of the place, `(opt as Some).0`,
                         // and where it went.)
                         let partial_move = (!has_whole_move_out).then(|| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
-                            Arrow::Move { from, to, row } if r.projected && *row == b.row && from == name => Some(shown(to)),
+                            Arrow::Move { from, to, row } if self.body.model.source_is_part(r, name) == Some(true)
+                                && r.at == b.at.map(|at| format!("{at:?}")) && b.at.is_some()
+                                && *row == b.row && from == name => Some((r, shown(to))),
                             _ => None,
                         })).flatten();
                         let via = to.as_deref().map(|to| format!(" ({})", styled_name_html(to))).unwrap_or_default();
@@ -2386,9 +2382,13 @@ impl<'a> Ctx<'a> {
                             (_, Some(Protocol::Deref)) => unreachable!("filtered above"),
                             _ if self.rap.is_ref() => hm::event_dot_ref_moved(name, to_caller, self.rap.points_to_copy(), self.rap.is_mutref()),
                             (Some("drop") | Some("std::mem::drop"), None) => hm::event_dot_move_to_drop(name, &"drop".to_owned(), self.rap.holds_value(), &self.rap.drop_note()),
-                            (_, None) if !to_caller && partial_move.is_some() => match partial_move.flatten() {
-                                Some(to) => format!("Move from the value inside {n} to {}", styled_name_html(&to)),
-                                None => format!("Part of {n}'s {res} is moved out"),
+                            (_, None) if !to_caller && partial_move.is_some() => {
+                                let (record, to) = partial_move.unwrap();
+                                let source = payload_source(self.body, &record.arrow)
+                                    .or_else(|| record.place_label.as_deref().and_then(source_place_label));
+                                let what = source.as_deref().map(styled_name_html).unwrap_or_else(|| format!("the value inside {n}"));
+                                match to { Some(to) => format!("Move from {what} to {}", styled_name_html(&to)),
+                                    None => format!("{what} is moved out") }
                             },
                             (_, None) if to_caller => format!("{n}'s {res} is moved to the caller"),
                             (_, None) if exact_destination.is_some() => format!("{n}'s {res} is moved to {}", styled_name_html(exact_destination.as_ref().unwrap())),
@@ -2474,6 +2474,11 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Fx::Borrow => {
+                    if self.body.model.arrow_records.iter().any(|r| r.coercion_input
+                        && r.at == b.at.map(|at| format!("{at:?}")) && b.at.is_some()
+                        && self.body.model.source_is_part(r, name) == Some(false)) {
+                        lines.push(format!("The reference stored in {n} is borrowed briefly to form the coerced reborrow"));
+                    }
                     let mut lends = Vec::new();
                     for a in self.arrows_at(b.row) {
                         if let Arrow::Borrow { lender, holder, kind, .. } = a {

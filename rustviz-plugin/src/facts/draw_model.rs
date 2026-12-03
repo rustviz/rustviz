@@ -360,6 +360,11 @@ pub(crate) struct ArrowRecord {
     pub at: Option<String>,
     /// The transferred place as MIR names it (`(*_1)[_3]`).
     pub place: Option<String>,
+    /// Canonical source identity within `body`, before presentation aliases.
+    pub source_place: Option<TransientPlace>,
+    /// A temporary borrow of a reference slot used only to form a coerced
+    /// reborrow. The eventual holder receives the referent loan instead.
+    pub coercion_input: bool,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
     pub place_label: Option<String>,
     /// A typed enum projection in teaching language. The MIR spelling in
@@ -371,7 +376,8 @@ pub(crate) struct ArrowRecord {
     /// A destination with no column, such as an aggregate literal.
     pub destination_label: Option<String>,
     /// Whether the transferred place is a projection of its local (a field,
-    /// a pointee, an element), not the whole column.
+    /// a pointee, an element). It may still be an entire displayed column;
+    /// `BodyModel::source_is_part` compares their canonical identities.
     pub projected: bool,
     /// Drawn endpoint resolved from the transferred MIR place.
     pub from_columns: Vec<String>,
@@ -449,6 +455,7 @@ impl ArrowRecord {
 pub(crate) struct CallResultOrigin {
     pub at: String,
     pub row: usize,
+    pub place: TransientPlace,
     pub projection: Vec<ResultProjection>,
     /// A reference formed to the projected value, rather than a value read.
     pub borrow: Option<&'static str>,
@@ -459,16 +466,21 @@ pub(crate) struct CallResultOrigin {
 pub(crate) enum ResultProjection {
     Deref,
     Field(String),
-    Variant(String),
+    Payload { variant: String, field: Option<String> },
     Element { offset: Option<u64>, from_end: bool },
     Subslice { from: u64, to: u64, from_end: bool },
 }
 
 fn result_projection<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<Vec<ResultProjection>> {
-    place.iter_projections().map(|(base, elem)| Some(match elem {
+    place.iter_projections().filter(|(_, elem)| !matches!(elem, ProjectionElem::Downcast(..))).map(|(base, elem)| Some(match elem {
         ProjectionElem::Deref => ResultProjection::Deref,
         ProjectionElem::Field(i, _) => {
             let ty = base.ty(body, tcx);
+            if let Some(variant) = ty.variant_index {
+                let variant = ty.ty.ty_adt_def()?.variant(variant);
+                return Some(ResultProjection::Payload { variant: variant.name.to_string(),
+                    field: (variant.fields.len() != 1).then(|| variant.fields[i].name.to_string()) });
+            }
             let name = match ty.ty.kind() {
                 rustc_middle::ty::TyKind::Adt(def, _) => def.variant(ty.variant_index.unwrap_or(rustc_abi::FIRST_VARIANT)).fields[i].name.to_string(),
                 rustc_middle::ty::TyKind::Tuple(_) => i.index().to_string(),
@@ -476,7 +488,6 @@ fn result_projection<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'t
             };
             ResultProjection::Field(name)
         }
-        ProjectionElem::Downcast(Some(name), _) => ResultProjection::Variant(name.to_string()),
         ProjectionElem::ConstantIndex { offset, from_end, .. } => ResultProjection::Element { offset: Some(offset), from_end },
         ProjectionElem::Index(_) => ResultProjection::Element { offset: None, from_end: false },
         ProjectionElem::Subslice { from, to, from_end } => ResultProjection::Subslice { from, to, from_end },
@@ -2428,6 +2439,8 @@ pub(crate) struct ReleaseNote {
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
     pub function: String,
+    /// The exact places represented by each column, including Box fields.
+    pub column_places: BTreeMap<String, BTreeSet<TransientPlace>>,
     pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
     pub first_line: usize,
     pub last_line: usize,
@@ -2464,6 +2477,8 @@ pub(crate) struct BodyModel {
     /// Whether the body's MIR return type is `Copy`.
     pub return_is_copy: bool,
     pub return_is_ref: bool,
+    /// The caller sees this type after all return coercions/reborrows.
+    pub return_type: super::semantics::ValueType,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
     pub payload_borrows: Vec<PayloadBorrow>,
@@ -3015,6 +3030,7 @@ fn trace_temp_call<'tcx>(
                     at, callee: callee_name(tcx, func, fn_span)?, protocol: occurrence_protocol(tcx, body, at),
                     target, from_expansion: fn_span.from_expansion(),
                     origin: CallResultOrigin { at: format!("{at:?}"), row: facts.call_relationships.call(at)?.row,
+                        place: TransientPlace::new(tcx, place),
                         projection: result_projection(tcx, body, place)?, borrow },
                 });
             }
@@ -3214,6 +3230,16 @@ pub(crate) enum Binding {
 }
 
 impl BodyModel {
+    /// Is this operand a strict part of the displayed column? Compare MIR
+    /// locals and projections, never spelling (`(*b).0` and `b.0` alias).
+    pub(crate) fn source_is_part(&self, record: &ArrowRecord, column: &str) -> Option<bool> {
+        let source = record.source_place.as_ref()?;
+        let columns = self.column_places.get(column)?;
+        if columns.contains(source) { return Some(false); }
+        columns.iter().any(|p| p.local == source.local && source.projection.starts_with(&p.projection))
+            .then_some(true)
+    }
+
     /// The place a registered column draws: by its MIR locals (the walk's
     /// `column_locals`), its compiler temporary, or, with neither, a
     /// static's path. Names are labels: two bindings of one name are two
@@ -3366,7 +3392,9 @@ impl BodyModel {
             };
             ArrowRecord {
                 arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
-                place: moved.map(|(p, _)| format!("{p:?}")), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                place: moved.map(|(p, _)| format!("{p:?}")),
+                source_place: moved.map(|(p, _)| TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p))),
+                coercion_input: false, place_label: resolved.as_ref().map(|(l, _)| l.clone()),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
                 // cannot identify a fact's payload.
@@ -3672,6 +3700,7 @@ impl BodyModel {
                         .filter(|_| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. })) {
                         let resolved = resolved_place_label(tcx, body, facts, place);
                         rec.place = Some(format!("{place:?}"));
+                        rec.source_place = Some(TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, place)));
                         rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
                         rec.payload_label = (ev.occurrence.at.statement_index < body[ev.occurrence.at.block].statements.len())
                             .then(|| payload_label(tcx, body, facts, place)).flatten();
@@ -3683,6 +3712,9 @@ impl BodyModel {
                     }
                     if let Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = ev.fact {
                         rec.loan = Some(loan);
+                        rec.coercion_input = matches!(ev.fact, Fact::Borrow { .. }) && facts.loans.iter()
+                            .find(|info| info.loan == loan).is_some_and(|info| info.reference_targets.values()
+                                .any(|target| *target == super::ReferenceTarget::Coerced));
                     }
                     if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
                         rec.copy_value = Some(true);
@@ -3863,6 +3895,7 @@ impl BodyModel {
                                         rec.from_protocol = proto;
                                         rec.protocol = proto;
                                         rec.place = Some(format!("{p:?}"));
+                                        rec.source_place = Some(TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p)));
                                         rec.projected = !origin.projection.is_empty();
                                         rec.call_result = Some(origin);
                                         rec.provenance_known = !lhs.ty(body, tcx).ty.is_ref() || facts.call_relationships.call(call_at).is_some_and(|c|
@@ -3898,6 +3931,7 @@ impl BodyModel {
                         let mut rec = record(&arrow, None, None, Some(origin.transfer));
                         rec.at = Some(format!("{at:?}"));
                         rec.place = origin.place.map(|p| format!("{p:?}"));
+                        rec.source_place = origin.place.map(|p| TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p)));
                         rec.from_columns = origin.place.map_or_else(Vec::new, |p| source_columns(tcx, facts, p));
                         rec.place_label = origin.place_label;
                         rec.payload_label = origin.place.and_then(|p| payload_label(tcx, body, facts, p));
@@ -3999,6 +4033,7 @@ impl BodyModel {
                     if defining.is_none() {
                         if let Some(p) = passed {
                             rec.place = Some(format!("{p:?}"));
+                            rec.source_place = Some(TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p)));
                             let resolved = resolved_place_label(tcx, body, facts, p);
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
                             rec.payload_label = payload_label(tcx, body, facts, p);
@@ -4059,7 +4094,7 @@ impl BodyModel {
                                     // their way to the binding; don't describe those
                                     // as receipt of the whole producer result.
                                     if !ret_ty.is_ref() { rec.result_store = Some(format!("{store_at:?}")); }
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, place: TransientPlace::new(tcx, *destination), projection: Vec::new(), borrow: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
@@ -4095,7 +4130,7 @@ impl BodyModel {
                                     // this transfer; do not also emit a whole-result arrow.
                                     if transported.is_some_and(|c| !c.origin.projection.is_empty()) { continue; }
                                     rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, place: TransientPlace::new(tcx, *destination), projection: Vec::new(), borrow: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
@@ -4131,7 +4166,7 @@ impl BodyModel {
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(callee.clone());
                                     rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, place: TransientPlace::new(tcx, *destination), projection: Vec::new(), borrow: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
@@ -4159,7 +4194,7 @@ impl BodyModel {
                             rec.at = Some(format!("{at:?}"));
                             rec.call = Some(callee.clone());
                             rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, place: TransientPlace::new(tcx, *destination), projection: Vec::new(), borrow: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
@@ -4294,6 +4329,7 @@ impl BodyModel {
                             rec.provenance_known = provenance_known;
                             rec.loan = Some(loan_id);
                             rec.place = lender_place.map(|p| format!("{p:?}"));
+                            rec.source_place = lender_place.map(|p| TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p)));
                             let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
@@ -4322,6 +4358,7 @@ impl BodyModel {
                             rec.via = callee.clone();
                             rec.loan = Some(rl.loan);
                             rec.place = lender_place.map(|p| format!("{p:?}"));
+                            rec.source_place = lender_place.map(|p| TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p)));
                             let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
@@ -4456,6 +4493,7 @@ impl BodyModel {
                             recv.place.name == holder_col && recv.loans.iter().any(|rl| rl.loan == info.loan && rl.newly_held)));
                     rec.loan = Some(info.loan);
                     rec.place = lender_place.map(|p| format!("{p:?}"));
+                    rec.source_place = lender_place.map(|p| TransientPlace::new(tcx, super::resolve_temp_deref(tcx, body, p)));
                     let resolved = lender_place.and_then(|p| resolved_place_label(tcx, body, facts, p));
                     rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
                     rec.projected = resolved.is_some_and(|(_, proj)| proj);
@@ -5260,11 +5298,22 @@ impl BodyModel {
         }
         let rows = facts.rows.iter().map(|row| row.line);
         Self {
+            column_places: {
+                let mut columns: BTreeMap<String, BTreeSet<TransientPlace>> = BTreeMap::new();
+                for (&local, name) in &facts.bindings.locals {
+                    columns.entry(name.clone()).or_default().insert(TransientPlace::new(tcx, Place::from(local)));
+                }
+                for ((_, name), slots) in &facts.projected_columns {
+                    columns.entry(name.clone()).or_default().extend(slots.iter().cloned());
+                }
+                columns
+            },
             call_kinds, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, payload_borrows, temporaries,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(),
+            return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), params, writes, payload_borrows, temporaries,
             transfers, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }

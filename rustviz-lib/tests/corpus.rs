@@ -40155,7 +40155,7 @@ fn arrowhead_stops_before_a_call_icon_on_its_dot() {
     let tl = run_with_local_backend("edition2024/if_let_chain_first_part").timeline_panel_string();
     let title = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
         // MIR extracts the String from wrap's Some payload.
-        "Move of field 0 of the Some payload of the value wrap() returns to w"
+        "Move of the Some payload of the value wrap() returns to w"
     } else { "Move from wrap to w" };
     let arrows = arrow_points(&tl, title);
     assert_eq!(arrows.len(), 1, "{:?}", arrows);
@@ -54783,7 +54783,7 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string();
     // MIR moves ((_temp as Some).0): s receives the String payload, not
     // the Option<String> returned by pop.
-    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move of field 0 of the Some payload of the value pop() returns to s"));
+    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move of the Some payload of the value pop() returns to s"));
     // T1 soundness: a borrowed temporary (`let r = &String::from("e")`) does NOT move to `r`.
     let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
     assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
@@ -56173,4 +56173,86 @@ fn merged_text_reads_the_models_places_intu1() {
     let svg = run_with_local_backend("assign_diverging_rhs_1142").timeline_panel_string();
     assert!(rv_elements(&svg, "_x@L30-31:line").is_empty(), "no line past the break");
     assert!(!rv_elements(&svg, "_x@L30:dot:owner_go_out_of_scope").is_empty(), "_x goes out of scope at the break");
+}
+
+// ver6 S081: rustc accepts replacing gx1 while s1 lives, but rejects
+// mutating c1 (E0502). MIR briefly borrows the slot, then reborrows **temp.
+#[test]
+fn single_projection_coercion_borrows_referent() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("coerced_reborrow_end_1369").timeline_panel_string();
+    check_review_tip(&svg, "gx1@L13:dot:",
+        &["resource gx1 points to is immutably borrowed by s1", "reference stored in gx1 is borrowed briefly",
+          "gx1 stops using its shared reference. The loan continues through another holder"],
+        &["gx1 is immutably borrowed by s1", "gx1 cannot be replaced"]);
+}
+
+// Each MIR operand is a whole String field, e.g. move ((*_1).0: String).
+// It is a part of the Box's payload, but the field's own dot loses all of it.
+#[test]
+fn single_projection_whole_box_fields() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, mark, field) in [
+        ("box_payload_whole_move_898", "b1.0@L12:dot:", "b1.0"),
+        ("box_payload_reassign_893", "bp.a@L33:dot:", "bp.a"),
+        ("box_field_move_branch", "b.name@L7:dot:", "b.name"),
+        ("box_payload_reassign_893", "b2.0@L22:dot:", "b2.0"),
+        ("box_field_move_param", "b.name@L4:dot:", "b.name"),
+        ("box_deref_write_1345", "b2.0@L16:dot:", "b2.0"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, mark, &[&format!("{field}'s resource is moved")],
+            &[&format!("value inside {field}")]);
+    }
+    let svg = run_with_local_backend("box_payload_whole_move_898").timeline_panel_string();
+    check_review_tip(&svg, "b1.0>s@L12:arrow:", &["Move from b1.0 to s"], &["travels with *b1", "whole value moves"]);
+    // A whole Box payload move is still partial relative to the Box.
+    // Preserve its true allocation/remaining-parts cleanup clause.
+    let svg = run_with_local_backend("box_rebox_contents_1423").timeline_panel_string();
+    check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved", "initialized parts remaining"], &[]);
+}
+
+// MIR's Downcast(Some), Field(0) selects the single payload, not a
+// field within that payload. A further tuple Field(0) must still be stated.
+#[test]
+fn single_projection_variant_payloads() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, mark, required) in [
+        ("holder_iflet_call", "get>y@L3:arrow:", "Copy of the Some payload"),
+        ("geometry_1907/rv3_1907_1127_12_arrow_along_leg", "last_mut>l@L8:arrow:", "Move of the Some payload"),
+        ("rv3_call_result_projections", "optional>payload@", "Move of the Some payload"),
+        ("book/m_05_while_let_pop", "pop>top@", "Copy of the Some payload"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, mark, &[required], &["field 0 of the Some payload"]);
+    }
+    let svg = run_with_local_backend("rv3_projection_identity").timeline_panel_string();
+    for (mark, required, forbidden) in [
+        ("one>text@", "Move of field 0 of the One payload", "field 0 of field 0"),
+        ("one>number@", "Copy of field 1 of the One payload", "field 1 of field 0"),
+        ("many>left@", "Move of field 0 of the Many payload", "Move of the Many payload"),
+        ("many>right@", "Move of field 1 of the Many payload", "Move of the Many payload"),
+        ("nested>text@", "Move of field 0 of the Ok payload of the Some payload", "field 0 of field 0"),
+    ] {
+        check_review_tip(&svg, mark, &[required], &[forbidden]);
+    }
+    // Two Book controls: a scalar payload stays a payload, and a struct
+    // field stays a field. Together with m_05 above these pin three figures.
+    let svg = run_with_local_backend("book/c6_06_if_let_copy").timeline_panel_string();
+    check_review_tip(&svg, "max@L3:dot:", &["Copy from the Some payload of config_max to max"], &["field 0 of the Some payload"]);
+    let svg = run_with_local_backend("book/c4_14_partial_move_field").timeline_panel_string();
+    check_review_tip(&svg, "p.name@L8:dot:", &["p.name's resource is moved"], &["value inside p.name"]);
+}
+
+// Deref returns &[i32]; DerefMut returns &mut [i32]. MIR reborrows and
+// unsizes Box::leak's &mut [i32; 1] before storing the first return value.
+#[test]
+fn single_projection_caller_gets_coerced_type() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("p4_iterator_storage").timeline_panel_string();
+    check_review_tip(&svg, "Box::leak>caller@L63:arrow:",
+        &["caller receives a shared reference", "data it points to is not copied", "lifetime constraints"],
+        &["caller receives the mutable reference", "caller receives a mutable reference"]);
+    check_review_tip(&svg, "Box::leak>caller@L66:arrow:",
+        &["caller receives a mutable reference", "data is not copied"], &["caller receives a shared reference"]);
 }
