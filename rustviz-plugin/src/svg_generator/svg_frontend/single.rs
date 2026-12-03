@@ -356,6 +356,8 @@ pub(crate) fn single_body<'tcx>(
 
 /// The slant into or out of an arm's column: a third of a row.
 const SLANT: i64 = LINE_SPACE / 3;
+/// D15: how far beside its lane a jump over rows that never run is drawn.
+const JUMP_DX: f64 = 14.0;
 
 /// The branches dividing a place that leave `lane`, in fork order.
 fn dividing<'a>(plan: &'a BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<(&'a String, &'a PlaceBranch)> {
@@ -2391,8 +2393,10 @@ impl<'a> Ctx<'a> {
                         Some(CellRef::Join(branch)) => Some(*branch),
                         _ => None,
                     });
+                // (A loop entered without the value, given one on its way
+                // round: a later time round comes back holding it.)
                 let text = if b.changed && b.branch.is_none() && b.looped.is_some() {
-                    hm::event_dot_loop_head_maybe_moved(name)
+                    if before.is_some_and(|p| !p.has_value()) { hm::event_dot_loop_head_maybe_given(name) } else { hm::event_dot_loop_head_maybe_moved(name) }
                 } else { self.join_title(branch, b.row, before) };
                 lines.push(text);
             }
@@ -3920,8 +3924,12 @@ fn render_with(
             let lane = lane_at(&b.leg, b.row);
             let leaves_undivided = (lane != b.leg || written_exit) && !continues
                 && place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit")
-                && place.legs.iter().any(|(l, ivs)| *l != b.leg && lane_at(l, b.row) == lane
-                    && ivs.iter().any(|iv| has_value(&iv.state) && iv.to > b.row));
+                && (place.legs.iter().any(|(l, ivs)| *l != b.leg && lane_at(l, b.row) == lane
+                    && ivs.iter().any(|iv| has_value(&iv.state) && iv.to > b.row))
+                    // (or the plan strokes the lane on past the row for
+                    // another route: a pass going round, task B2's latch)
+                    || place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter()
+                        .any(|sp| sp.leg != b.leg && sp.from <= b.row && sp.to > b.row && has_value(&sp.state))));
             // A drop is a reassignment's only where a new value arrives on
             // the same row; otherwise drop elaboration put it at the end
             // of the place's scope.
@@ -3976,8 +3984,12 @@ fn render_with(
                     // carry that, P5's continuing-stroke explanation: the
                     // place's line ends there, a scope end on the join's
                     // row. Not where no line arrives: no loose dot.)
-                    None if b.structure == "join" && place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to == b.row)
+                    // (Or one on the row of another mark of the lane, the
+                    // leaving path's own exit dot: the explanation joins it.)
+                    None if b.structure == "join" && (place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to == b.row)
                             && !l.spans.iter().any(|sp| sp.from == b.row))
+                            || place.boundaries.iter().any(|o| o.row == b.row && !std::ptr::eq(o, b) && !o.effects.is_empty()
+                                && o.selection.is_dot() && lane_at(&o.leg, o.row) == lane))
                         && b.branch.as_ref().and_then(|key| body.branch_hirs.get(key)).and_then(|h| vd.state_table.join_cell(body.function.body, *h, rap))
                             .is_some_and(|jc| !jc.leaving_moves.is_empty() || jc.has_leaving_paths) => (lane, None),
                     None => { skipped(b, "branch_not_dividing"); continue }
@@ -4230,6 +4242,55 @@ fn render_with(
                 if from >= to { continue; }
                 // (Task A: every stroke of the run names the sites it is drawn from.)
                 let span_ident = span_identity(body_ix, &span.sites);
+                // D15: a runtime path's jump over rows that never run is drawn
+                // beside them, not on them: out of the lane below the row it
+                // leaves from, down past the rows, and back in above the row
+                // it comes back on, in the state it carries.
+                if span.jump {
+                    // (Not from a dot that ends the place's scope.)
+                    if at.get(&(lane.clone(), from)).is_some_and(|e| e.events.iter().any(|e| e.ends_with("go_out_of_scope"))
+                        && !e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) { continue; }
+                    let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(from), y_of(to)) else { continue };
+                    // (An arm's jump that starts at its fork or ends at its
+                    // join leaves or rejoins the lane its branch leaves.)
+                    let key = arm.map(|(a, _)| a.branch.clone()).unwrap_or_default();
+                    let from_fork = arm.is_some() && fork == Some(from);
+                    let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
+                    let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, from, row_y1, true) };
+                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, to, row_y2, false) };
+                    if y2 <= y1 + 2 * SLANT { continue; }
+                    let (x_in, x_out) = (if from_fork { parent_x } else { x }, if to_join { parent_x } else { x });
+                    bottom = bottom.max(y2);
+                    let state = &span.state;
+                    let shown_state = state_of(rap, state);
+                    let title = format!("{} {}", stroke_title(body, vd, &body_cols, place, rap, lane, from, state, &shown_state, &lane_of_cell, Some(&span.leg), false, false),
+                        crate::svg_generator::hover_messages::jump_stroke_note(from + 1, to - 1));
+                    let kind = if lane.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
+                    let jx = x + JUMP_DX;
+                    for (x1, y1, x2, y2) in [(x_in, y1, jx, y1 + SLANT), (jx, y1 + SLANT, jx, y2 - SLANT), (jx, y2 - SLANT, x_out, y2)] {
+                        if recording {
+                            let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(from), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(to));
+                            contract::stroke(&ctx, kind, lane, from, Some(state), &shown_state, lines, hash, None);
+                        }
+                        strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
+                        let rv = Rv::new(kind).state(&shown_state).var(rap.name()).rows(r1, r2).identity(&span_ident).attrs();
+                        let mut line = VerticalLineData {
+                            line_class: String::new(), hash, x1, x2, y1, y2,
+                            title: title.clone(), opacity: 1.0, dasharray: "none".to_owned(),
+                            rv: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{rv}"),
+                        };
+                        if lane.is_empty() {
+                            append_line(&shown_state, &mut line, rap, data, output, registry);
+                        } else {
+                            arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
+                                p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_state.clone(), title: line.title,
+                                inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-jump=\"true\"{span_ident}"),
+                            });
+                        }
+                    }
+                    drawn_spans.entry(lane.clone()).or_default().push((from, to));
+                    continue;
+                }
                 let mut cuts: Vec<usize> = vec![from, to];
                 cuts.extend(marks.iter().chain(&seams).copied().filter(|&m| m > from && m < to));
                 cuts.sort_unstable();
@@ -4472,7 +4533,11 @@ fn render_with(
                 // guard that moved it: what it enters with holds nothing. A
                 // reference no longer used still holds its value.)
                 let entry = at_fork.clone().filter(has_value).filter(|_| arm.entry.as_ref().is_none_or(Permission::has_value));
-                let exit = arm.exit.clone().filter(has_value);
+                // (Where the table has no cell on the arm's edge into the
+                // join, the model's run along that edge says what it holds,
+                // task B2's `exit`.)
+                let exit = arm.exit.clone().filter(has_value).or_else(|| place.plan.lanes.get(&lane)
+                    .and_then(|l| l.spans.iter().rfind(|sp| sp.sites.rules.contains(&"exit"))).map(|sp| sp.state.clone()).filter(has_value));
                 let label = labels.get(arm.index).cloned().unwrap_or_default();
                 // (A stretch around the arm's own rows, a one-row arm's:
                 // before them, and after.)

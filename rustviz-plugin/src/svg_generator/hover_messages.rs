@@ -5916,6 +5916,13 @@ pub fn event_dot_dead_else_note(my_name: &String) -> String {
     )
 }
 
+/// D15: the note on a stroke drawn beside rows that never run (dead code
+/// the borrow checker still checks): the path that runs jumps over them.
+pub fn jump_stroke_note(first: usize, last: usize) -> String {
+    let rows = if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") };
+    format!("This path goes around {rows}, code that never runs (the borrow checker still checks it).")
+}
+
 pub fn event_dot_imaginary_change(name: &String, assigned: bool, usable: bool) -> String {
     let me = styled_name_html(name);
     let change = if assigned { "would replace its value" } else { "would move its value" };
@@ -6275,6 +6282,18 @@ pub fn event_dot_loop_exit_kept(my_name: &String, reassigned: bool, value: bool)
 pub fn event_dot_loop_head_maybe_moved(my_name: &String) -> String {
     format!(
         "{0} may have been moved: the loop can come back here after {0} is moved further down, so {0} can't be used until it gets a new value",
+        styled_name_html(my_name)
+    )
+}
+
+// At the start of a loop's body, for a variable the loop is entered
+// without (moved, or not yet assigned) and that the body gives a value on
+// its way round: `drop(s); loop { if n >= k { break; } s = …; }`. The
+// first time round s has no value here, a later one it may; rustc rejects
+// a use before s gets a new value.
+pub fn event_dot_loop_head_maybe_given(my_name: &String) -> String {
+    format!(
+        "{0} may have no value here: the loop starts without one, and only a time round that gives {0} a value further down comes back here holding it, so {0} can't be used until it gets a new value",
         styled_name_html(my_name)
     )
 }

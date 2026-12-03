@@ -57201,8 +57201,11 @@ fn value_flow_edges_keep_exit_and_guard_identity_geob() {
         let dangling = geob_dangling_ends(&geob_marks(&svg), var, rows);
         check(dangling.is_empty(), format!("{fixture}: {dangling:?}"));
     }
+    // (Task B2: the loop never ends, its `break` never runs (MIR has no
+    // running jump to the loop's exit), so its end states that, the
+    // #1057 wording, `runs_follow_value_flow_edges_b2`.)
     let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
-    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.tip.contains("arr still holds its resource where the loop goes back to its start")),
+    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.tip.contains("arr is still alive while the loop keeps running")),
         "unreachable_after_loop_1935: the loop's end, where the pass goes round".to_owned());
     // The `?`'s Continue arm is the expression's value: it never leaves.
     // In try_in_if_else v lives on to the function's end (L17); base said
@@ -57210,5 +57213,103 @@ fn value_flow_edges_keep_exit_and_guard_identity_geob() {
     let svg = run_with_local_backend("try_in_if_else").timeline_panel_string();
     let wrong: Vec<_> = geob_marks(&svg).into_iter().filter(|m| m.kind == "dot" && m.id.starts_with("v@L13:") && m.tip.contains("goes out of scope")).map(|m| m.tip).collect();
     check(wrong.is_empty(), format!("try_in_if_else: {wrong:?}"));
+    assert!(failures.is_empty(), "{} pins fail:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Task B2: a D15 jump stroke of `var` (`data-rv-jump`), as its first and
+/// last source lines and its tooltip.
+fn b2_jumps(svg: &str, var: &str) -> Vec<(u32, u32, String)> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let mut out: Vec<(u32, u32, String)> = doc.descendants()
+        .filter(|n| n.attribute("data-rv-jump") == Some("true") && n.attribute("data-rv-var") == Some(var))
+        .filter_map(|n| Some((n.attribute("data-rv-line")?.parse().ok()?, n.attribute("data-rv-line-end")?.parse().ok()?,
+            n.attribute("data-tooltip-text").unwrap_or("").to_owned())))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn runs_follow_value_flow_edges_b2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    // D16: `a` is moved at L8, then each arm of `if c2` gives it a value
+    // (MIR: `_a = String::from("x")` and `_a = String::from("y")` in the two
+    // arms, both reaching the join before `return`). The arms each change
+    // a, so each has its own lane: a fork at L9, an acquire on each lane,
+    // and every line reaching a mark (the first arm's used to stop at L11,
+    // where the second arm's rows begin).
+    let svg = run_with_local_backend("exit_after_nested_reinit_1135").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("a@L9:") && m.event.split(' ').any(|e| e == "branch")),
+        "exit_after_nested_reinit_1135: a forks at the inner if (L9)".to_owned());
+    let acquires: Vec<f64> = marks.iter().filter(|m| m.kind == "dot" && (m.id.starts_with("a@L10:") || m.id.starts_with("a@L12:"))
+        && m.event.contains("acquire")).map(|m| m.xs.0).collect();
+    check(acquires.len() == 2 && (acquires[0] - acquires[1]).abs() > 10.0, format!("exit_after_nested_reinit_1135: the arms' acquires on separate lanes {acquires:?}"));
+    let dangling = geob_dangling_ends(&marks, "a", 5..=18);
+    check(dangling.is_empty(), format!("exit_after_nested_reinit_1135: {dangling:?}"));
+    // D15: an irrefutable `if let`'s `else` never runs (rustc: the
+    // `irrefutable_let_patterns` lint; the compiled program has no else
+    // block), but the borrow checker checks it, and there each value is
+    // moved or replaced. The path that runs keeps its value from the arm's
+    // exit to the join: a jump beside the dead rows, not a stroke on them
+    // in a runtime state rustc contradicts there (`drop(g)` then `&mut g`
+    // is E0382 inside the else). The line reaches the join's mark.
+    let svg = run_with_local_backend("edition2024/dead_else_987").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    for (var, rows, jump) in [("g", 9..=15, (12, 15)), ("r", 19..=25, (22, 25)), ("s2", 29..=38, (34, 36)), ("y", 29..=38, (34, 36)), ("h", 41..=48, (44, 46))] {
+        let jumps = b2_jumps(&svg, var);
+        check(jumps.iter().any(|(a, b, tip)| (*a, *b) == jump && tip.contains("code that never runs")),
+            format!("dead_else_987: {var} jumps L{}-L{} beside the dead else: {jumps:?}", jump.0, jump.1));
+        let dangling = geob_dangling_ends(&marks, var, rows);
+        check(dangling.is_empty(), format!("dead_else_987: {var}: {dangling:?}"));
+    }
+    // (No runtime state is painted on the dead rows: g's only strokes over
+    // L13-L14 are its jump's.)
+    let on_dead: Vec<&str> = marks.iter().filter(|m| m.var == "g" && m.is_stroke() && m.id.split("@L").nth(1).is_some_and(|r| r.starts_with("13") || r.starts_with("14")))
+        .map(|m| m.id.as_str()).collect();
+    check(on_dead.is_empty(), format!("dead_else_987: g stroked on the dead else: {on_dead:?}"));
+    // D15 for a block's dead tail: `if true { break 'blk c(); }` always
+    // breaks, so `String::from("x")` (L6) never runs; s2 gets c()'s value
+    // at L5 and the path goes on past the block (L8, `[s2]` moves it).
+    let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
+    check(b2_jumps(&svg, "s2").iter().any(|(a, b, _)| (*a, *b) == (5, 8)), format!("issue_1909_closure_break: s2's jump {:?}", b2_jumps(&svg, "s2")));
+    let dangling = geob_dangling_ends(&geob_marks(&svg), "s2", 4..=9);
+    check(dangling.is_empty(), format!("issue_1909_closure_break: s2: {dangling:?}"));
+    // A `break`'s edge to where its path goes on: `let r = loop { if c {
+    // break a; } else { break b; } };` gives r a value on each break (L12)
+    // and both paths go on after the loop (MIR: each arm's move into r
+    // jumps to the loop's exit block); r's line runs from the breaks to its
+    // use at L14, not starting there out of nowhere.
+    let svg = run_with_local_backend("loop_break_several_values").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    // (The loop's exit, where both breaks' paths meet, is marked on the
+    // way: r owns a resource at every break.)
+    check(marks.iter().any(|m| m.var == "r" && m.is_stroke() && m.id.starts_with("r@L12-")), "loop_break_several_values: r's line from the breaks".to_owned());
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L13:") && m.tip.contains("r owns one at every break")),
+        "loop_break_several_values: the loop's exit says r owns a resource at every break".to_owned());
+    check(geob_connected_dot(&marks, "r@L14:", "static_lend", "").is_some(), "loop_break_several_values: r's use at L14 is reached by its line".to_owned());
+    let dangling = geob_dangling_ends(&marks, "r", 11..=15);
+    check(dangling.is_empty(), format!("loop_break_several_values: r: {dangling:?}"));
+    // A loop's head is a merge: `drop(s); loop { if n >= k { break; } s =
+    // String::from("b"); … }` enters the loop without s's value and comes
+    // round holding one (rustc: a use of s at the head is E0382, "value
+    // used here after move"). The head's mark says so; s isn't moved in
+    // the loop (base's wording, for a value moved round, said it was).
+    let svg = run_with_local_backend("loop_given_round_1001").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    let head = marks.iter().find(|m| m.kind == "dot" && m.id.starts_with("s@L18:"));
+    check(head.is_some_and(|h| h.tip.contains("s may have no value here: the loop starts without one") && !h.tip.contains("moved further down")),
+        format!("loop_given_round_1001: s's loop head {:?}", head.map(|h| &h.tip)));
+    let dangling = geob_dangling_ends(&marks, "s", 13..=25);
+    check(dangling.is_empty(), format!("loop_given_round_1001: s: {dangling:?}"));
+    // A loop whose `break` never runs (`if true { continue; }` before it:
+    // MIR has no running jump to the loop's exit) never ends, so arr is
+    // never dropped; its column ends where the loop keeps running (#1057).
+    let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
+    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.event.contains("owner_go_out_of_scope")
+        && m.tip.contains("arr is still alive while the loop keeps running")), "unreachable_after_loop_1935: arr's column ends at the never-ending loop".to_owned());
     assert!(failures.is_empty(), "{} pins fail:\n{}", failures.len(), failures.join("\n"));
 }

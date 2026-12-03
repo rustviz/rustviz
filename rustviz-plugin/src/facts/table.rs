@@ -1690,6 +1690,11 @@ impl StateTable {
     }
 
     /// A segment that reads the checked path leaving an unreachable row.
+    /// Whether a row's code never runs (`BodyFacts::dead_lines`).
+    pub fn dead_line(&self, function: FunctionStart, row: usize) -> bool {
+        self.bodies.get(&function.body).is_some_and(|b| b.dead_lines.contains(&row))
+    }
+
     pub fn segment_never_runs(&self, function: FunctionStart, row: usize) -> bool {
         let Some(body) = self.bodies.get(&function.body) else { return false };
         body.dead_lines.contains(&row) && body.rows.get(&row)
