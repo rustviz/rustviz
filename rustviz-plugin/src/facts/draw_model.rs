@@ -1093,6 +1093,9 @@ pub(crate) struct HirExit {
     pub hir: rustc_hir::HirId,
     pub kind: ExitKind,
     pub row: usize,
+    /// Where it is written (line, 1-based column of its start), as the
+    /// fact layer's exit sites are located (`single::exit_positions`).
+    pub at: (usize, usize),
     pub target: Option<rustc_hir::HirId>,
     pub arm: Option<SourceArm>,
 }
@@ -1113,9 +1116,10 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
             // (Only exits the student wrote: not the `break` a `while` or
             // `for` loop's head desugars to.)
             if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
-                let row = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo()).line;
+                let pos = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo());
+                let row = pos.line;
                 let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
-                self.out.push(HirExit { hir: e.hir_id, kind, row, target, arm });
+                self.out.push(HirExit { hir: e.hir_id, kind, row, at: (pos.line, pos.col.0 + 1), target, arm });
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
@@ -1186,7 +1190,7 @@ impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for NamedLocals {
 impl Routes {
     fn route_of(&self, exit: usize) -> Route {
         let (exit, leaves) = &self.exits[exit];
-        Route { kind: Some(exit.kind), row: exit.row, leaves_fn: matches!(exit.kind, ExitKind::Return | ExitKind::Try), leaves: leaves.clone(), outlived: false }
+        Route { kind: Some(exit.kind), row: exit.row, written: Some(exit.at), leaves_fn: matches!(exit.kind, ExitKind::Return | ExitKind::Try), leaves: leaves.clone(), outlived: false }
     }
 
     /// A terminal's route: its written exit, else a call that never
@@ -1194,7 +1198,7 @@ impl Routes {
     fn terminal_route(&self, terminal: usize, row: usize) -> Option<Route> {
         Some(match self.terminal_exits.get(terminal).copied().flatten() {
             Some(exit) => self.route_of(exit),
-            None => Route { kind: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false },
+            None => Route { kind: None, row, written: None, leaves_fn: true, leaves: Vec::new(), outlived: false },
         })
     }
 
@@ -1202,9 +1206,13 @@ impl Routes {
     /// written in it, or for an arm that returns with none, the return.
     fn arm_route(&self, arm: &str, row: usize, returning: bool) -> Option<Route> {
         let written: Vec<usize> = (0..self.exits.len()).filter(|&i| self.exits[i].0.arm.is_some_and(|a| leg_label(&[a]) == arm)).collect();
-        match written[..] {
-            [exit] => Some(self.route_of(exit)),
-            _ if returning => Some(Route { kind: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false }),
+        // (A returning arm of a `?`'s own match is that `?`'s early return:
+        // the exit written is the `?`, task C.)
+        let tried: Vec<usize> = (0..self.exits.len()).filter(|&i| returning && self.exits[i].0.kind == ExitKind::Try
+            && arm.rsplit_once('.').is_some_and(|(branch, _)| format!("{:?}", self.exits[i].0.hir.local_id) == branch)).collect();
+        match (&written[..], &tried[..]) {
+            ([exit], _) | ([], [exit]) => Some(self.route_of(*exit)),
+            _ if returning => Some(Route { kind: None, row, written: None, leaves_fn: true, leaves: Vec::new(), outlived: false }),
             _ => None,
         }
     }
@@ -1822,6 +1830,8 @@ pub(crate) struct Route {
     /// function's own end.
     pub kind: Option<ExitKind>,
     pub row: usize,
+    /// The written exit's source position (`HirExit::at`), when there is one.
+    pub written: Option<(usize, usize)>,
     /// Whether the path leaves the function (`return`, `?`, a call that
     /// never returns, the end).
     pub leaves_fn: bool,
@@ -4713,9 +4723,15 @@ impl BodyModel {
                 let cleanup = cleanup_rows(at);
                 if sample_of.get(&SegmentPoint::Before(at)).is_none() && !cleanup.is_empty() {
                     coverage.placed += 1;
-                    // (No `EffectId` is made for a storage end with no sample, task A's
-                    // one enumerated identity gap: its site says so.)
-                    extra.entry(name.clone()).or_default().extend(cleanup.iter().map(|&r| (r, EffectKind::StorageDead, "cleanup", None)));
+                    // (Task C: a storage end with no sample has its `EffectId`
+                    // too, so the cleanup site shown on its scope's rows names
+                    // the MIR statement it stands for, and which exit runs it.)
+                    let id = ctx.ids.len();
+                    let edge = if runs.contains(&block) { EdgeKind::Runtime } else { EdgeKind::CheckedOnly };
+                    ctx.ids.push((EffectId { body: body_name.clone(), occurrence: Occurrence { at, exit: None, successor: None },
+                        slot: EffectSlot::Place(TransientPlace { local, projection: Vec::new() }), role: EffectKind::StorageDead },
+                        edge, (rpo_of(block), statement_index, 0)));
+                    extra.entry(name.clone()).or_default().extend(cleanup.iter().map(|&r| (r, EffectKind::StorageDead, "cleanup", Some(EffectIx(id as u32)))));
                     continue;
                 }
                 match sample_of.get(&SegmentPoint::Before(at)) {
@@ -6985,7 +7001,7 @@ impl BodyModel {
         }
         for &(row, effect, structure, effect_ix) in extra {
             // (A parameter's end where the function returns.)
-            let route = (structure == "fn_exit").then(|| Route { kind: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false });
+            let route = (structure == "fn_exit").then(|| Route { kind: None, row, written: None, leaves_fn: true, leaves: Vec::new(), outlived: false });
             let trunk = arena.route(Vec::new(), "");
             let site = arena.site(place_ix, SiteOrigin::Structural { what: structure, effect: effect_ix }, trunk, row, None, None, effect_ix.into_iter().collect());
             boundaries.push(ModelBoundary { row, effects: BTreeSet::from([effect]), structure, route, sites: vec![site], ..Default::default() });
@@ -7958,10 +7974,10 @@ mod tests {
 
     #[test]
     fn a_route_leaves_the_branches_inside_its_target() {
-        let cont = Route { kind: Some(ExitKind::Continue), row: 25, leaves_fn: false, leaves: vec!["20".to_owned()], outlived: false };
+        let cont = Route { kind: Some(ExitKind::Continue), row: 25, written: None, leaves_fn: false, leaves: vec!["20".to_owned()], outlived: false };
         assert!(cont.leaves("20"));
         assert!(!cont.leaves("75"), "a continue stays in its loop's own branch");
-        let ret = Route { kind: Some(ExitKind::Return), row: 9, leaves_fn: true, leaves: Vec::new(), outlived: false };
+        let ret = Route { kind: Some(ExitKind::Return), row: 9, written: None, leaves_fn: true, leaves: Vec::new(), outlived: false };
         assert!(ret.leaves("20") && ret.leaves("75"));
     }
 

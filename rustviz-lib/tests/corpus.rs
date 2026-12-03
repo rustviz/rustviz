@@ -56974,7 +56974,9 @@ fn single_marks_bind_their_mir_identities() {
     // for both early exits. The `return` at L9 (exit bb14[3], after `s.len()`
     // releases v's loans on `bb9[11] -> bb12`) and the `?` at L8 (exit
     // bb10[4]) each bind their own occurrence of it.
-    has("try_in_branch", "v@L9:dot:static_reacquire+exit_path_drop",
+    // (Task C: the `return`'s terminal states v's scope end too, so the
+    // mark's events name both its exit scope end and its exit drop.)
+    has("try_in_branch", "v@L9:dot:static_reacquire+exit_path_scope_end+exit_path_drop",
         &["BorrowEnd@bb9[11]~bb12[0]/loan0", "Drop@bb20[1]^bb14[3]/_1"], &["Drop@bb20[1]^bb10[4]/_1"]);
     has("try_in_branch", "v@L8:dot:owner_go_out_of_scope+conditional_release",
         &["Drop@bb20[1]^bb10[4]/_1"], &["Drop@bb20[1]^bb14[3]/_1"]);
@@ -57031,4 +57033,138 @@ fn single_marks_bind_their_mir_identities() {
     let lent = mark(pins, "s@L48:dot:static_lend+static_reacquire");
     assert_eq!(rv_tokens(&lent, "loan"), BTreeSet::from(["0".to_owned()]));
     has(pins, "s@L48:dot:static_lend+static_reacquire", &["Borrow@bb0[3]/loan0", "BorrowEnd@bb0[5]~bb1[0]/loan0"], &[]);
+}
+
+/// The clauses of every `{var}@L{row}:dot:…` mark of a timeline, one list
+/// per mark (markup stripped, the `• ` list bullet dropped).
+fn dot_clauses(svg: &str, var: &str, row: usize) -> Vec<Vec<String>> {
+    let prefix = format!(" data-rv-id=\"{var}@L{row}:dot:");
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = svg[from..].find(&prefix) {
+        let id_start = from + at + " data-rv-id=\"".len();
+        let id = &svg[id_start..id_start + svg[id_start..].find('"').unwrap()];
+        let mark = rv_mark(svg, id).unwrap_or_else(|| panic!("no mark {id}"));
+        let raw = mark.get("data-tooltip-text").cloned().unwrap_or_default();
+        let lines = tooltip_lines(&format!("data-tooltip-text=\"{raw}\"")).into_iter().flatten()
+            .map(|l| l.trim_start_matches("• ").to_owned()).collect();
+        out.push(lines);
+        from = id_start;
+    }
+    out
+}
+
+/// Task C (RV3_SINGLE=1): a scope end's clause belongs to the MIR
+/// occurrence that runs it. An exit's drop is stated on that exit's path
+/// (`Occurrence.exit`), never as the normal path's scope end at a brace;
+/// one cleanup reached from two exits is two clauses, each on its own
+/// exit; a drop of the old value at a store (`Drop.at_reassign`) is no
+/// scope end. Each expectation is rustc's, checked by the Drop-printing
+/// control program and the borrowck MIR cited beside it (see the geoC
+/// report), not by the plugin's output.
+#[test]
+fn single_terminal_clauses_bind_their_exit() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = |fixture: &str| run_with_local_backend(fixture).timeline_panel_string();
+    let any = |marks: &[Vec<String>], text: &str| marks.iter().flatten().any(|l| l == text);
+
+    // K055 (`drop_exit_sites_1904::two_residuals`, `first?; s = replacement;
+    // second?;` on L76): replacement is dropped only if `first?` returns
+    // early (MIR: `drop(_5)` reached from that `?`'s residual exit);
+    // `s = replacement` moves it on the normal path, so the function's
+    // `}` drops nothing of it. (Drop control: "drop replacement" prints
+    // only on the first `?`'s early return.)
+    let sites = svg("drop_exit_sites_1904");
+    let end = dot_clauses(&sites, "replacement", 78);
+    assert!(!any(&end, "replacement goes out of scope. Its resource is dropped."),
+        "K055: the first `?`'s exit drop is stated at the brace as the normal path's: {end:?}");
+    assert!(any(&end, "replacement goes out of scope. No resource is dropped: its value was moved to s at L76."), "K055: {end:?}");
+    assert!(any(&dot_clauses(&sites, "replacement", 76),
+        "On the early-return path through the `?` expression at L76:C5, replacement goes out of scope here; replacement's resource is dropped here"),
+        "K055: the first `?`'s exit no longer states its drop");
+    // `same_row`: `if c { drop(p.a); return; } else { return; }`. One
+    // cleanup drops p for both returns; on the `if` return p.a was moved
+    // into `drop` (nothing left of it), on the `else` return it is dropped
+    // (Drop control: "drop p.a" before "after drop(p.a)" on the first,
+    // after "else" on the second). Each return's mark states its own.
+    let moved = "If the function returns through the `return` at L107, p.a goes out of scope here; no resource is dropped because its value was moved out";
+    let dropped = "If the function returns through the `return` at L107, p.a goes out of scope here; p.a's resource is dropped here";
+    let rows = dot_clauses(&sites, "p.a", 107);
+    assert!(rows.iter().any(|m| m.iter().any(|l| l == moved)) && rows.iter().any(|m| m.iter().any(|l| l == dropped)), "{rows:?}");
+    assert!(!rows.iter().any(|m| m.iter().any(|l| l == moved) && m.iter().any(|l| l == dropped)),
+        "one return's mark states the other return's drop of p.a: {rows:?}");
+
+    // K166 (`if_else_both_return`): both arms return, so no path reaches
+    // the `}` after the if/else; MIR has one `drop(_2)` reached from the
+    // two `return` gotos only. r and a are dropped on each return, and
+    // nothing claims a drop where the arms join.
+    let both = svg("if_else_both_return");
+    for (var, brace, returns) in [("r", 11, [8, 10]), ("a", 22, [19, 20])] {
+        assert!(dot_clauses(&both, var, brace).iter().flatten().all(|l| !l.contains("Its resource is dropped")),
+            "K166: {var}'s exit drops are stated at L{brace}, which no path reaches");
+        for row in returns {
+            let own = format!("If the function returns through the `return` at L{row}, {var} goes out of scope here; {var}'s resource is dropped here");
+            assert!(any(&dot_clauses(&both, var, row), &own), "K166: {own}");
+        }
+    }
+    // K259 (`loop_runs_on_1057::nested`): the inner `loop` never falls
+    // through, so the outer loop's `}` (L76) never runs; MIR's `drop(_4)`
+    // there is reached only from the two `return`s (`goto -> bb8` at L69
+    // and L73).
+    let runs = svg("loop_runs_on_1057");
+    assert!(dot_clauses(&runs, "s", 76).iter().flatten().all(|l| !l.contains("dropped")),
+        "K259: s is dropped at the unreachable L76 brace: {:?}", dot_clauses(&runs, "s", 76));
+    assert!(any(&dot_clauses(&runs, "s", 73), "If the function returns through the `return` at L73, s goes out of scope here; s's resource is dropped here"));
+
+    // K087/K083 (`if let Some(a) = x && a.len() > 0 { consume(a); }`): a's
+    // two scope ends share one row on the trunk. If the second test fails
+    // a is dropped; if the body runs, a was moved into consume (Drop
+    // control: "drop a" without "consume" when the test fails). Each is
+    // stated on its own path, not as two contradicting unconditional ends.
+    for (fixture, row, call) in [("edition2024/if_let_chain_no_else_move", 12, 11), ("edition2024/if_let_chain_else_move", 16, 15)] {
+        let marks = dot_clauses(&svg(fixture), "a", row);
+        assert!(any(&marks, "On the Else path, a goes out of scope. Its resource is dropped."), "{fixture}: {marks:?}");
+        assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume() at L{call}.")), "{fixture}: {marks:?}");
+        assert!(!any(&marks, "a goes out of scope. Its resource is dropped."), "{fixture}: an unconditional drop contradicts the move: {marks:?}");
+    }
+
+    // `t = String::from("zero")` (`deferred_init_maybe` L30) stores t's
+    // first value; MIR's drop there is the store's `Drop { at_reassign }`
+    // of the uninitialized old value, not t's scope end.
+    assert!(dot_clauses(&svg("deferred_init_maybe"), "t", 30).iter().flatten().all(|l| !l.contains("goes out of scope")),
+        "a reassignment's drop is stated as t's scope end");
+    // `let n = a? + b?;`: on either `?`'s early return n's `let` hasn't
+    // finished, so no binding n goes out of scope there (its only storage
+    // end on those paths is the shared cleanup's).
+    assert!(dot_clauses(&svg("try_two_operands_on_a_line"), "n", 6).iter().flatten().all(|l| !l.contains("goes out of scope")),
+        "n is said to leave a scope it never entered");
+
+    // K217 class (`shared_ref_holding_mut_loan_1122::coercion`, `let mut
+    // rb: &String = &mut b;`): rb holds a *shared* reference (writing
+    // through it is E0596) that came from a *mutable* loan of b (reading b
+    // while rb is live is E0502; `probes/downgrade*.rs`). rb's release says
+    // what rb holds; b's says which loan ends.
+    let coerced = svg("shared_ref_holding_mut_loan_1122");
+    let rb = dot_clauses(&coerced, "rb", 24);
+    assert!(any(&rb, "rb's shared reference is no longer used, so the mutable borrow it relies on ends"), "{rb:?}");
+    assert!(!any(&rb, "rb's mutable borrow ends"), "rb is called a mutable borrower: {rb:?}");
+    assert!(any(&dot_clauses(&coerced, "b", 24), "b's resource is no longer mutably borrowed"));
+
+    // `book/x15_question_in_main_style`: `a.parse()?` (L4) and `b.parse()?`
+    // (L5) each return early and end a's and b's lanes there; only the
+    // normal path reaches `}` (L7). The `?` lanes get no second "goes out of
+    // scope" dot at L7, which no lane reaches (base drew one per `?` lane).
+    let question = svg("book/x15_question_in_main_style");
+    for var in ["a", "b"] {
+        let ends = dot_clauses(&question, var, 7);
+        assert_eq!(ends.len(), 1, "{var}: a scope-end dot at L7 for a path that returned at its `?`: {ends:?}");
+    }
+
+    // Regression guards, already true on the geoA base (the review's K339,
+    // K164 and K217 witnesses): no reassignment wording at a `return`, and
+    // release kinds follow the ended loan.
+    assert!(dot_clauses(&svg("rv3_1957_shared_payload_swap"), "a", 25).iter().flatten()
+        .all(|l| !l.contains("acquires ownership of a new resource")), "K339");
+    assert!(!timeline_tooltips(&svg("holder_ref_ends_first")).iter().any(|t| t.contains("it's value is no longer immutably borrowed")), "K164");
+    assert!(!timeline_tooltips(&svg("known_bugs/1823_shared_ref_of_mut_hedge")).iter().any(|t| t.contains("x19's mutable borrow ends")), "K217");
 }

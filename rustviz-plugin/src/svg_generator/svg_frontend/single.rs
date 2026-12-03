@@ -474,6 +474,11 @@ struct DotEntry {
     /// Task A: every fork or join identity merged into the dot (a second
     /// control on the row is kept, though the dot has one anchor).
     marks: Vec<(bool, String)>,
+    /// The exit scope ends its clauses state (`Ctx::stated_ends`).
+    stated_ends: Vec<crate::facts::ScopeEnd>,
+    /// Task C: each merged boundary's leg and the lines it gave the dot,
+    /// for the boundaries that end the place's scope there.
+    scope_legs: Vec<(String, Vec<String>)>,
 }
 
 /// Task A: the model identities a painted mark stands for (written as
@@ -537,7 +542,6 @@ impl MarkIdentity {
             self.origin(match (kind, b.structure) {
                 (Fx::Init, "fn_entry" | "fn_entry_field") => "argument",
                 (Fx::ScopeEnd, "fn_exit") => "fn_exit",
-                (Fx::StorageDead, "cleanup") => "cleanup_without_effect_id",
                 (Fx::ValueTransfer, _) => "value_transfer_without_effect_id",
                 _ => "effect_kind_without_occurrence",
             });
@@ -588,6 +592,144 @@ fn span_identity(body: u32, sites: &crate::facts::draw_model::SpanSites) -> Stri
 /// handoff census), and one per painted mark.
 fn site_census() -> bool {
     std::env::var_os("RV3_SITE_CENSUS").is_some()
+}
+
+/// Task C: the drop occurrences a boundary stands for: a sample's own
+/// (`ModelBoundary::drops`, its `Drop` effect occurrences), else the fact
+/// effect a structural cleanup site names.
+fn drop_occurrences(model: &BodyModel, b: &ModelBoundary) -> Vec<crate::facts::Occurrence> {
+    let mut out: Vec<crate::facts::Occurrence> = b.drops.iter().map(|d| d.occurrence)
+        .chain(b.occurrences.iter().filter(|o| o.id.role == Fx::Drop).map(|o| o.id.occurrence))
+        .chain(b.sites.iter().flat_map(|s| model.sites.get(*s).effects.iter())
+            .map(|e| &model.effect_ids[e.0 as usize].0).filter(|id| id.role == Fx::Drop).map(|id| id.occurrence))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Task C: whether a boundary is the site of a scope end. A normal end is
+/// stated where its drop or storage end runs (its `Normal` input's effect
+/// is one of the boundary's occurrences). An exit's end is stated at the
+/// exit's terminal: the one whose MIR point the end's occurrence leaves
+/// through (`Occurrence.exit`), or whose route is the written exit at the
+/// end's site; only when the place has neither, where its drop or storage
+/// end runs on that exit (a shared cleanup's sample can sit on any row of
+/// the paths it joins). A cleanup reached from two exits is two ends, each
+/// bound to its own exit; a source row decides nothing.
+fn scope_end_binds(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, b: &ModelBoundary, end: &crate::facts::ScopeEnd) -> bool {
+    use crate::facts::ScopeInput;
+    let model = &body.model;
+    // (A field column's scope end is its parent's drop: the boundary is
+    // that drop's sample, its own MIR location. A parameter's, where no
+    // sample of the place runs it, is the function's return: its
+    // structural `fn_exit`, D9.)
+    if let Some(ScopeInput::Normal { effect, .. }) = end.inputs.iter().find(|i| matches!(i, ScopeInput::Normal { .. })) {
+        let runs = |o: &ModelBoundary| scope_occurrences(model, o).contains(effect) || o.at == Some(effect.at);
+        if runs(b) { return true; }
+        let returns = |o: &ModelBoundary| o.structure == "fn_exit" && o.sites.iter().any(|s|
+            matches!(model.sites.get(*s).origin, SiteOrigin::Structural { what: "fn_exit", .. }));
+        if returns(b) && !place.boundaries.iter().any(runs) { return true; }
+    }
+    if !leaves_scope(body, place, end) { return false; }
+    let exits = end_exits(model, end);
+    // (A terminal with the exit's MIR point is the exit's own; the written
+    // exit's terminal stands for it only when there is none.)
+    let pointed = |o: &ModelBoundary| exit_point_binds(o, &exits);
+    let terminal = |o: &ModelBoundary| pointed(o) || exit_terminal_binds(body, o, end, &exits) && !place.boundaries.iter().any(pointed);
+    // (When every path out of the place's scope is an exit, a terminal
+    // whose lane runs on, down its own leg, to a drop or storage end on
+    // the exit's path, states the clause at that lane end too: `loop {
+    // let w = ..; break; }` drops w in the body's `}` cleanup, which the
+    // lane reaches. With a normal end the lane past the terminal is the
+    // normal path's too.)
+    let normal = place.locals.iter().flat_map(|&local| body.scope_ends.for_place(local, &place.name))
+        .any(|e| e.inputs.iter().any(|i| matches!(i, ScopeInput::Normal { .. })));
+    let runs = |o: &ModelBoundary| runs_exit_end(body, place, o, end);
+    let past = |t: &ModelBoundary| place.boundaries.iter().any(|o| o.leg == t.leg && o.row > t.row && runs(o));
+    let lane_end = |o: &ModelBoundary| !normal && runs(o) && !past(o)
+        && place.boundaries.iter().any(|t| terminal(t) && t.leg == o.leg && t.row < o.row);
+    terminal(b) || lane_end(b) || !place.boundaries.iter().any(terminal) && runs(b)
+}
+
+/// Task C: an exit's scope end that leaves the place's scope: a `break` or
+/// `continue` ends only the locals declared inside what it leaves
+/// (`exit_scope_locals`); past it, the place's scope goes on.
+fn leaves_scope(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, end: &crate::facts::ScopeEnd) -> bool {
+    use crate::facts::draw_model::point_locations;
+    if !end.inputs.iter().any(|i| matches!(i, crate::facts::ScopeInput::Exit(_))) { return false; }
+    // (An exit whose terminal leaves the function leaves every scope; the
+    // callsite of a macro's `?` is its `break`'s too, so its locals don't
+    // decide that.)
+    let exits = end_exits(&body.model, end);
+    if place.boundaries.iter().any(|o| o.structure == "fn_exit" && o.route.as_ref().is_some_and(|r| r.leaves_fn)
+        && o.point.is_some_and(|p| point_locations(p).iter().any(|l| exits.contains(l)))) { return true; }
+    end.site.is_some_and(|site| body.exit_scope_locals.get(&site.source_callsite().with_parent(None))
+        .is_none_or(|locals| !locals.is_disjoint(&place.locals)))
+}
+
+/// Task C: whether a boundary runs a drop or storage end on the path of an
+/// exit's scope end (its occurrence is on that exit, or is the exit
+/// input's own instruction). Such a boundary is never the normal path's
+/// scope end; the exit's own mark says what happens on that exit.
+fn runs_exit_end(body: &SingleBody, place: &crate::facts::draw_model::PlaceModel, b: &ModelBoundary, end: &crate::facts::ScopeEnd) -> bool {
+    use crate::facts::ScopeInput;
+    if !leaves_scope(body, place, end) { return false; }
+    let exits = end_exits(&body.model, end);
+    // (An instruction the normal path runs too is the normal path's.)
+    let normal = |o: &crate::facts::Occurrence| place.locals.iter().flat_map(|&l| body.scope_ends.for_place(l, &place.name))
+        .any(|e| e.inputs.iter().any(|i| matches!(i, ScopeInput::Normal { effect, .. } if effect.at == o.at)));
+    // (A drop or storage end the exit's cleanup runs, `effect_locations`,
+    // with no exit of its own: on the exit's path unless the normal path
+    // runs it too.)
+    scope_occurrences(&body.model, b).iter().any(|o| o.exit.is_some_and(|x| exits.contains(&x))
+        || o.exit.is_none() && (exits.contains(&o.at) || end.effect_locations.contains(&o.at)) && !normal(o))
+}
+
+/// The drop, scope-end and storage-end occurrences a boundary runs.
+fn scope_occurrences(model: &BodyModel, b: &ModelBoundary) -> BTreeSet<crate::facts::Occurrence> {
+    drop_occurrences(model, b).into_iter()
+        .chain(b.occurrences.iter().filter(|o| matches!(o.id.role, Fx::ScopeEnd | Fx::StorageDead)).map(|o| o.id.occurrence))
+        .chain(b.sites.iter().flat_map(|s| model.sites.get(*s).effects.iter()).map(|e| &model.effect_ids[e.0 as usize].0)
+            .filter(|id| matches!(id.role, Fx::ScopeEnd | Fx::StorageDead)).map(|id| id.occurrence))
+        .collect()
+}
+
+/// The MIR exits an exit's scope end runs on: its input names the exit
+/// itself, or the input of a drop that runs on that exit alone (then the
+/// exit is that drop occurrence's).
+fn end_exits(model: &BodyModel, end: &crate::facts::ScopeEnd) -> BTreeSet<rustc_middle::mir::Location> {
+    use crate::facts::draw_model::point_locations;
+    end.inputs.iter().filter_map(|input| match input {
+        crate::facts::ScopeInput::Exit(point) => Some(point_locations(*point)[0]),
+        _ => None,
+    }).flat_map(|input| std::iter::once(input).chain(model.effect_ids.iter().map(|(id, _)| id.occurrence)
+        .filter(move |o| end.effect_locations.contains(&o.at) && o.at == input).filter_map(|o| o.exit))).collect()
+}
+
+/// Whether `b` is the terminal of the exit an exit's scope end is on: its
+/// MIR point is the exit (`pointed`), or its route is the written exit at
+/// the end's site. (One written `return` can be several MIR exits,
+/// `return if c { s } else { t }`: `scope_end_binds` takes the written
+/// exit only when no terminal has the end's MIR exit.)
+fn exit_terminal_binds(body: &SingleBody, b: &ModelBoundary, end: &crate::facts::ScopeEnd, exits: &BTreeSet<rustc_middle::mir::Location>) -> bool {
+    b.structure == "fn_exit" && (exit_point_binds(b, exits)
+        || b.route.as_ref().and_then(|r| r.written).is_some_and(|at| end.site.and_then(|site| body.exit_positions.get(&site)) == Some(&at)))
+}
+
+/// Whether `b`'s own MIR point is one of an exit's locations.
+fn exit_point_binds(b: &ModelBoundary, exits: &BTreeSet<rustc_middle::mir::Location>) -> bool {
+    b.structure == "fn_exit" && b.point.is_some_and(|p| crate::facts::draw_model::point_locations(p).iter().any(|l| exits.contains(l)))
+}
+
+/// Task C: one exit's bare scope end ("If the function returns through
+/// the `return` at L9, s goes out of scope here") next to the same exit's
+/// full one ("…here; s's resource is dropped here"), from two boundaries
+/// of that exit's path merged into one dot, is stated once: the longer
+/// clause has the same route and subject and says what is dropped too.
+fn exit_scope_subsumed(lines: Vec<String>) -> Vec<String> {
+    let full = |bare: &str| lines.iter().any(|l| l.len() > bare.len() && l.starts_with(bare) && l[bare.len()..].starts_with(';'));
+    lines.iter().filter(|l| !(l.ends_with("goes out of scope here") && full(l))).cloned().collect()
 }
 
 fn has_value(p: &Permission) -> bool {
@@ -2026,7 +2168,12 @@ fn scope_end_identity(model: &BodyModel, local: rustc_middle::mir::Local, end: &
     for at in &end.effect_locations {
         let here: Vec<_> = candidates.iter().copied().filter(|e| e.occurrence.at == *at).collect();
         let occurrences: BTreeSet<crate::facts::Occurrence> = here.iter().map(|e| e.occurrence).collect();
-        let exact: Vec<_> = here.iter().copied().filter(|e| scope::same_occurrence_at(end, &e.occurrence)).collect();
+        // (Task C: an exit's end is the occurrence that runs on its exit,
+        // `end_exits`.)
+        let exits = end_exits(model, end);
+        let exact: Vec<_> = here.iter().copied().filter(|e| scope::same_occurrence_at(end, &e.occurrence)
+            || end.inputs.iter().all(|i| matches!(i, crate::facts::ScopeInput::Exit(_)))
+                && e.occurrence.exit.is_some_and(|x| exits.contains(&x))).collect();
         // (An exit's end and the normal path's can run one instruction: an
         // end whose inputs are all exits is the one exit occurrence there,
         // a normal end the one occurrence on no exit.)
@@ -2073,8 +2220,10 @@ struct Ctx<'a> {
     table: &'a StateTable,
     rap: &'a ResourceAccessPoint,
     place: &'a crate::facts::draw_model::PlaceModel,
-    /// (row, scope end) for every exit scope end a dot states.
-    stated_ends: std::cell::RefCell<Vec<(usize, crate::facts::ScopeEnd)>>,
+    /// Every exit scope end the last `dot` call's clauses state, taken by
+    /// the caller for that boundary's mark (task C: the mark's own ends,
+    /// not its row's).
+    stated_ends: std::cell::RefCell<Vec<crate::facts::ScopeEnd>>,
     /// Task A: the fact effects the last `dot` call's clauses state that
     /// its boundary has no occurrence of (a part's move stated on its
     /// parent column), taken by the caller for that boundary's mark.
@@ -2084,6 +2233,10 @@ struct Ctx<'a> {
     /// identity only (`stated_ends` is the drop notes' bookkeeping).
     identity_ends: std::cell::RefCell<Vec<(rustc_middle::mir::Local, crate::facts::ScopeEnd)>>,
     cols: &'a BodyColumns<'a>,
+    /// Each binding's own drop note, by column name and MIR local (its
+    /// registration's scope end), for columns shared by same-named
+    /// bindings (#308).
+    drop_notes: &'a BTreeMap<(String, rustc_middle::mir::Local), String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -2093,6 +2246,18 @@ impl<'a> Ctx<'a> {
     fn value_type(&self, column: &str, local: Option<rustc_middle::mir::Local>) -> Option<crate::facts::semantics::ValueType> {
         local.and_then(|l| self.table.column_value_type(self.body.function, column, Some(l)))
             .or_else(|| self.table.place_value_type(self.body.function, column, &self.place.locals))
+    }
+
+    /// The drop note for a cell of `local`. Same-named bindings of
+    /// sibling blocks share one column and one RAP (#308), so its
+    /// "(including …)" / reference-count note is that binding's; another
+    /// local's is its own registration's, or none if it has none.
+    fn drop_note_for(&self, local: Option<rustc_middle::mir::Local>) -> String {
+        match (local, self.rap.scope_local()) {
+            (Some(local), Some(own)) if local != own && self.place.locals.len() > 1 =>
+                self.drop_notes.get(&(self.rap.name().clone(), local)).cloned().unwrap_or_default(),
+            _ => self.rap.drop_note(),
+        }
     }
 
     fn column_key(&self) -> RowPlanColumn<'_> {
@@ -2116,6 +2281,24 @@ impl<'a> Ctx<'a> {
             .filter(|((l, r), _)| *r < row && (l == leg || l.is_empty() || leg.starts_with(&format!("{l}/"))))
             .max_by_key(|((l, r), _)| (*r, l == leg))
             .and_then(|(_, &cref)| resolve_cell(self.table, self.body.function, col, cref))
+    }
+
+    /// Task C: whether the column holds a value in use at a compiler point
+    /// (its own cell there; a reference no later code reads is dead).
+    fn live_at(&self, cref: CellRef) -> Option<bool> {
+        resolve_cell(self.table, self.body.function, self.column_key(), cref).map(|o| has_value(&permission_of(o.cell)))
+    }
+
+    /// Task C: a holder's own stored reference type in its cell at a loan's
+    /// end, and whether it is a shared reference that relies on a loan
+    /// issued as `&mut` (`let r: &String = &mut s;`, or `&r` for `r: &mut
+    /// T`): its clause then says what it holds, a shared reference, while
+    /// the release keeps the loan's kind.
+    fn held_reference(&self, holder: &crate::facts::draw_model::EndHolder, loan: LoanKind)
+        -> (Option<crate::facts::schema::ReferenceType>, bool) {
+        let stored = resolve_cell(self.table, self.body.function, self.column_key(), holder.before)
+            .and_then(|o| o.cell.ok()).and_then(|c| c.reference_type);
+        (stored, stored.is_some_and(|ty| !ty.mutable) && loan == LoanKind::Mutable)
     }
 
     fn cell_after_at(&self, leg: &str, row: usize) -> Option<ObservedCell<'a>> {
@@ -2482,6 +2665,12 @@ impl<'a> Ctx<'a> {
         let reassigned_val = (reassigned || gains_value && before.is_some_and(has_value)
             || after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { reassign: true, .. }))))
             && exit_cond.is_none();
+        // Task C: whether this boundary's drop is a reassignment's is the
+        // compiler's: the drop of the old value at the store
+        // (`Drop.at_reassign`) or the store's own `Init(reassign)`; never a
+        // value the place's intervals keep past the row (`reassigned_val`
+        // still words the new value's arrival).
+        let drop_reassigns = b.drops.iter().any(|d| d.at_reassign) || b.reassigned_value;
         let moved_here = (b.effects.contains(&Fx::Move) && !moved_in && has_whole_move_out)
             || has_whole_move_out
             || (b.effects.contains(&Fx::Move) && !moved_in && proj_moves.is_empty())
@@ -3042,13 +3231,15 @@ impl<'a> Ctx<'a> {
                         let mutable = kind.exclusive();
                         let info = self.table.loan(self.body.function, end.loan);
                         if let Some(holder) = holder.filter(|h| h.live) {
+                            // Task C: the reference this holder stops using, by
+                            // its own type in its own cell at this end.
+                            let (stored, downgraded) = self.held_reference(holder, kind);
                             events.push(match end.reason {
                                 EndReason::LoanEnds => holder_end_event(kind),
                                 EndReason::Returned => "reference_return",
                                 _ => "hold_end",
                             });
-                            // (The reference this holder stops using, by its own type.)
-                            let what = match before_cell.or(after_cell).and_then(|c| c.reference_type) {
+                            let what = match stored {
                                 Some(ty) if ty.mutable => "its mutable reference",
                                 Some(_) => "its shared reference",
                                 None => "this reference",
@@ -3073,6 +3264,10 @@ impl<'a> Ctx<'a> {
                                         });
                                     end_lines.push(match kind {
                                         LoanKind::Unique => format!("{n}'s unique borrow ends here"),
+                                        LoanKind::Mutable if downgraded => match lender {
+                                            Some(lender) => format!("{n}'s shared reference is no longer used, so the mutable borrow of {lender} it relies on ends"),
+                                            None => format!("{n}'s shared reference is no longer used, so the mutable borrow it relies on ends"),
+                                        },
                                         LoanKind::Mutable | LoanKind::Shared => match lender {
                                             Some(lender) => format!("{n}'s {} borrow of {lender} ends", if mutable { "mutable" } else { "immutable" }),
                                             None if mutable => hm::event_dot_mut_return(name),
@@ -3129,16 +3324,20 @@ impl<'a> Ctx<'a> {
                                     }
                                 }
                             }
-                        } else if let Some(holder) = holder.filter(|h| h.proven) {
+                        } else if let Some(holder) = holder.filter(|h| h.proven && self.live_at(h.before) != Some(false)) {
                             // A holder the facts prove holds this loan, that no
                             // longer acts here (D12: its last read is on an
                             // earlier mark, so no release arrow starts from it).
-                            // Its line reaches the end, so its dot says what
+                            // Its line reaches the end (its own cell before the
+                            // end still holds the value), so its dot says what
                             // ends and when it was last used, without claiming
-                            // a use here.
+                            // a use here. (A slot already dead there says
+                            // nothing: the lender's dot explains the end, D12.)
                             if end.reason == EndReason::LoanEnds {
+                                let (_, downgraded) = self.held_reference(holder, kind);
                                 events.push(holder_end_event(kind));
                                 end_lines.push(match kind {
+                                    LoanKind::Mutable if downgraded => format!("{n}'s shared reference relies on a mutable borrow; that borrow ends here"),
                                     LoanKind::Mutable => hm::event_dot_mut_return(name),
                                     LoanKind::Shared => hm::event_dot_static_return(name),
                                     _ => format!("{n}'s borrow ends here"),
@@ -3293,12 +3492,12 @@ impl<'a> Ctx<'a> {
                             lines.push(format!("{n} acquires ownership of a new resource. Rust drops the initialized parts of its previous value.{flag}"));
                             if can_draw_drop { draw_drop = true; }
                         } else if how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe") {
-                            let mut text = hm::event_dot_owner_drop_at_reassign_if_initialized(name, &self.rap.drop_note());
+                            let mut text = hm::event_dot_owner_drop_at_reassign_if_initialized(name, &self.drop_note_for(local));
                             if flagged { text.push_str(" Rust tracks this with a runtime drop flag."); }
                             lines.push(text);
                             if can_draw_drop { draw_drop = true; }
                         } else if how != Some("nothing_to_drop") {
-                            lines.push(hm::event_dot_owner_drop_at_reassign(name, &self.rap.drop_note()));
+                            lines.push(hm::event_dot_owner_drop_at_reassign(name, &self.drop_note_for(local)));
                             if can_draw_drop { draw_drop = true; }
                         }
                     }
@@ -3315,9 +3514,10 @@ impl<'a> Ctx<'a> {
         // Scope identity comes from the fact layer's MIR local and cleanup
         // edges. A declaration sharing a source row with a loop is still
         // outside that loop; source-line containment proves nothing.
+        // (Task C: the boundary states the scope ends whose input is its own
+        // MIR occurrence (`scope_end_binds`), never the ends of its row.)
         let scope_ends: Vec<_> = self.place.locals.iter().flat_map(|&local|
-            self.body.scope_ends.for_place(local, name)).filter(|end| end.row == b.row
-                || b.drops.iter().any(|drop| !drop.at_reassign && end.effect_locations.contains(&drop.occurrence.at))).collect();
+            self.body.scope_ends.for_place(local, name)).filter(|end| scope_end_binds(self.body, self.place, b, end)).collect();
         let exit_ends: Vec<_> = scope_ends.iter().copied().filter(|end| {
             let Some(site) = end.site else { return false };
             !end.optional_unwind
@@ -3330,9 +3530,15 @@ impl<'a> Ctx<'a> {
         let on_exit_row = self.body.exits.contains_key(&b.row);
         let path_end_only = b.structure == "fn_exit" && b.effects.is_empty()
             && on_exit_row && exit_ends.is_empty();
-        let ends = !early_exit && !path_end_only && exit_ends.is_empty()
+        // (Or a path end the model derives for a written exit whose scope
+        // ends another terminal of the place states: the exit's own.)
+        let exit_path = self.place.locals.iter().flat_map(|&local| self.body.scope_ends.for_place(local, name))
+            .any(|end| runs_exit_end(self.body, self.place, b, end)
+                || b.structure == "fn_exit" && b.point.is_none() && leaves_scope(self.body, self.place, end)
+                    && b.route.as_ref().and_then(|r| r.written).is_some_and(|at| end.site.and_then(|site| self.body.exit_positions.get(&site)) == Some(&at)));
+        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
-                || b.effects.contains(&Fx::Drop) && !reassigned_val);
+                || b.effects.contains(&Fx::Drop) && !drop_reassigns);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
             let had_own_whole = before.is_some_and(|p| p.init == "own" && !p.partial) || before.is_none() && starts;
             let dropped_fact = b.effects.contains(&Fx::Drop) && !moved_here && drop_how != Some("nothing_to_drop");
@@ -3368,7 +3574,7 @@ impl<'a> Ctx<'a> {
                     _ => "Its value",
                 };
                 let flag = if drop_how == Some("drops_if_init") { " A runtime drop flag allows the drop only if a value remains initialized." } else { "" };
-                let note = self.rap.drop_note();
+                let note = self.drop_note_for(local);
                 let (holds, rest) = hm::split_drop_note(&note);
                 lines.push(format!("{base}. {held}{holds} is dropped{rest} here if its concrete type needs drop.{flag}"));
                 if can_draw_drop { draw_drop = true; }
@@ -3406,7 +3612,7 @@ impl<'a> Ctx<'a> {
             } else if dropped_fact && (drop_how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe")) {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 let flag = if drop_how == Some("drops_if_init") { "; a runtime drop flag allows the drop only if a value remains initialized" } else { "" };
-                let note = self.rap.drop_note();
+                let note = self.drop_note_for(local);
                 let (holds, rest) = hm::split_drop_note(&note);
                 lines.push(format!("{base}. Any initialized resource{holds} still held here is dropped{rest}{flag}."));
                 // Only set the drop triangle when a stroke reaches this dot or the wording
@@ -3417,7 +3623,7 @@ impl<'a> Ctx<'a> {
                 if self.rap.holds_borrow() {
                     lines.push(format!("{base}{}", hm::event_dot_holder_drop_suffix()));
                 } else {
-                    lines.push(format!("{base}{}", hm::event_dot_resource_dropped_suffix(&self.rap.drop_note())));
+                    lines.push(format!("{base}{}", hm::event_dot_resource_dropped_suffix(&self.drop_note_for(local))));
                 }
                 if self.table.is_box(self.body.function, name) {
                     lines.push("The Box's heap allocation, if it has one, is freed here".to_owned());
@@ -3515,8 +3721,8 @@ impl<'a> Ctx<'a> {
                 let moved = end.moved.then(|| self.body.drops.moved_site(drop_local, name,
                     end.effect_locations.iter().next().copied().or(b.at), self.source_to_panel)).flatten();
                 let needs_drop = self.value_type(name, self.column_key().local).is_some_and(|t| t.needs_drop);
-                let (text, drops) = exit_scope_title(self.rap, end, needs_drop, generic_drop, moved);
-                self.stated_ends.borrow_mut().push((b.row, (*end).clone()));
+                let (text, drops) = exit_scope_title(self.rap, &self.drop_note_for(local), end, needs_drop, generic_drop, moved);
+                self.stated_ends.borrow_mut().push((*end).clone());
                 let cond = match self.body.exits.get(&end.row).map(Vec::as_slice) {
                     Some([Exit::Try]) => match end.site.and_then(|site| self.body.exit_positions.get(&site)) {
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}"),
@@ -3585,8 +3791,7 @@ impl<'a> Ctx<'a> {
         if events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_scope_end" | "exit_path_drop" | "exit_path_move")) {
             let mut ends = self.identity_ends.borrow_mut();
             for &local in &self.place.locals {
-                for end in self.body.scope_ends.for_place(local, name).iter().filter(|end| end.row == b.row
-                    || b.drops.iter().any(|drop| !drop.at_reassign && end.effect_locations.contains(&drop.occurrence.at))) {
+                for end in self.body.scope_ends.for_place(local, name).iter().filter(|end| scope_end_binds(self.body, self.place, b, end)) {
                     ends.push((local, end.clone()));
                 }
             }
@@ -3614,7 +3819,7 @@ fn part_assigned_title(name: &str, part: &str) -> String {
 /// parameter, so whether a destructor runs depends on the concrete type.
 /// `moved`: where the value was moved to, when that is known
 /// (`DropFacts::moved_site`).
-fn exit_scope_title(rap: &ResourceAccessPoint, end: &crate::facts::ScopeEnd, needs_drop: bool, generic: bool, moved: Option<String>) -> (String, bool) {
+fn exit_scope_title(rap: &ResourceAccessPoint, note: &str, end: &crate::facts::ScopeEnd, needs_drop: bool, generic: bool, moved: Option<String>) -> (String, bool) {
     use crate::facts::ScopeDrop;
     let n = styled_name_html(rap.name());
     let scope = format!("{n} goes out of scope here");
@@ -3645,8 +3850,7 @@ fn exit_scope_title(rap: &ResourceAccessPoint, end: &crate::facts::ScopeEnd, nee
         let flag = if end.flag { " (a runtime drop flag decides)" } else { "" };
         return (format!("{scope}; {held} is dropped here if its concrete type needs drop{flag}"), true);
     }
-    let note = rap.drop_note();
-    let (holds, rest) = crate::svg_generator::hover_messages::split_drop_note(&note);
+    let (holds, rest) = crate::svg_generator::hover_messages::split_drop_note(note);
     let res = noun(rap);
     let detail = match end.effect {
         ScopeDrop::Whole if end.may_have_empty_variant => format!("{scope}; any {res}{holds} in its active variant is dropped here{rest}"),
@@ -3708,6 +3912,10 @@ fn render_with(
 ) -> (i64, i32) {
     // Source line -> display row (the first row showing it).
     let body_cols = BodyColumns::from_registration(vd);
+    let drop_notes: BTreeMap<(String, rustc_middle::mir::Local), String> = vd.external_events.iter()
+        .filter_map(|(_, e)| e.is_gos_ev())
+        .filter_map(|r| Some(((r.name().clone(), r.scope_local()?), r.drop_note())))
+        .collect();
     let mut display: BTreeMap<usize, usize> = BTreeMap::new();
     for (row, line) in vd.row_lines.iter().enumerate() {
         if let Some(line) = line { display.entry(*line).or_insert(row); }
@@ -3778,7 +3986,7 @@ fn render_with(
         }
         let typed = typed_rap(rap, &vd.state_table, body.function, &place.locals);
         let rap = &typed;
-        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols };
+        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols, drop_notes: &drop_notes };
         let x0 = data.x_val as f64;
         // This place's branches and lanes: the model's plan decides which
         // branches divide it and which leg owns each row of each lane, in
@@ -3799,6 +4007,11 @@ fn render_with(
         // on the lane its branch leaves, at the branch's anchor.
         let mut at: BTreeMap<(String, usize), DotEntry> = BTreeMap::new();
         let mut slot_stores: BTreeMap<(String, usize), Vec<String>> = BTreeMap::new();
+        // Task C: the exit ends whose drop a boundary runs on its exit's own
+        // row, by the mark it is drawn on: the exit's terminal states the
+        // clause, the drop's own mark keeps the triangle (when they are one
+        // mark).
+        let mut exit_drops: BTreeMap<(String, usize), Vec<crate::facts::ScopeEnd>> = BTreeMap::new();
         // (RV3_CONTRACT: each dot's boundaries, for the coverage check.)
         let recording = contract::enabled();
         let mut members: BTreeMap<(String, usize), Vec<&ModelBoundary>> = BTreeMap::new();
@@ -3902,17 +4115,13 @@ fn render_with(
                 && place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit")
                 && place.legs.iter().any(|(l, ivs)| *l != b.leg && lane_at(l, b.row) == lane
                     && ivs.iter().any(|iv| has_value(&iv.state) && iv.to > b.row));
-            // A drop is a reassignment's only where a new value arrives on
-            // the same row; otherwise drop elaboration put it at the end
-            // of the place's scope.
-            // (A value that arrives and leaves on one row, a one-line match
-            // arm's binding, is a life of its own, not a reassignment: the
-            // place held nothing before the row.)
+            // A new value's arrival on the row (the wording of the value a
+            // reassignment gives; whether a drop is the reassignment's is
+            // `Drop.at_reassign`'s, in `dot`): a value before the row and a
+            // store on it, or one the place keeps past the row on this path
+            // (`v = (v.1, v.0)`; the plan's cover: a leg the place's own fork
+            // divides doesn't own the arms' rows).
             let reassigned = before.is_some_and(has_value) && place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init))
-                // or the place still holds a value past the row on this path
-                // or a leg it lies on (`v = (v.1, v.0)`): not its scope's end
-                // (the plan's cover: a leg the place's own fork divides
-                // doesn't own the arms' rows)
                 || place.plan.cover.iter().filter(|c| { let (l, own) = (canon(&c.leg), canon(&b.leg));
                         l.iter().all(|x| own.contains(x)) || own.iter().all(|x| l.contains(x)) })
                     .any(|c| c.from <= b.row && c.to > b.row && has_value(&c.state));
@@ -3924,12 +4133,21 @@ fn render_with(
             // past a `break` hold no observation.)
             let continues_on_drawing = place.legs.iter().any(|(leg, ivs)| ivs.iter().any(|iv|
                 iv.to > b.row && has_value(&iv.state) && lane_at(leg, iv.from) == lane));
+            if b.effects.contains(&Fx::Drop) && before.is_some_and(|p| p.init == "own" && !p.partial) {
+                for end in place.locals.iter().flat_map(|&local| body.scope_ends.for_place(local, rap.name())) {
+                    if end.row == b.row && end.effect.runs() && runs_exit_end(body, place, b, end) {
+                        exit_drops.entry((lane.clone(), b.row)).or_default().push(end.clone());
+                    }
+                }
+            }
             ctx.stated_effects.borrow_mut().clear();
             ctx.identity_ends.borrow_mut().clear();
+            ctx.stated_ends.borrow_mut().clear();
             let (events, lines, draw_drop) = ctx.dot(b, starts, before, continues, continues_on_drawing,
                 reassigned, leaves_undivided);
             let stated_effects = std::mem::take(&mut *ctx.stated_effects.borrow_mut());
             let identity_ends = std::mem::take(&mut *ctx.identity_ends.borrow_mut());
+            let stated_ends = std::mem::take(&mut *ctx.stated_ends.borrow_mut());
             if events.is_empty() { skipped(b, "no_clause"); continue; }
             // M0 (W1): a reference slot given a value by a store into the
             // place that contains it (`o.inner = other;` for `o.inner.r`)
@@ -3957,6 +4175,9 @@ fn render_with(
             if recording { members.entry((lane.clone(), b.row)).or_default().push(b); }
             if !slot_store.is_empty() { slot_stores.entry((lane.clone(), b.row)).or_insert(slot_store); }
             let entry = at.entry((lane, b.row)).or_default();
+            if events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope")) {
+                entry.scope_legs.push((b.leg.clone(), lines.clone()));
+            }
             for e in events { if !entry.events.contains(&e) { entry.events.push(e); } }
             for l in lines { if !entry.lines.contains(&l) { entry.lines.push(l); } }
             entry.drop |= draw_drop;
@@ -3964,6 +4185,7 @@ fn render_with(
             entry.identity.boundary(&body.model, b);
             for effect in &stated_effects { entry.identity.effect(effect_token(effect)); }
             for (local, end) in &identity_ends { entry.identity.extend(&scope_end_identity(&body.model, *local, end)); }
+            for end in stated_ends { if !entry.stated_ends.contains(&end) { entry.stated_ends.push(end); } }
             if let Some(m) = &mark { if !entry.marks.contains(m) { entry.marks.push(m.clone()); } }
             if entry.mark.is_none() { entry.mark = mark; }
         }
@@ -4572,7 +4794,25 @@ fn render_with(
                 }
             }
         }
-        for ((leg, row), DotEntry { mut events, mut lines, drop, mark, at: locations, identity, marks }) in at {
+        for ((leg, row), DotEntry { mut events, mut lines, drop, mark, at: locations, identity, marks, stated_ends, scope_legs }) in at {
+            let drop = drop || exit_drops.get(&(leg.clone(), row)).is_some_and(|ends| ends.iter().any(|e| stated_ends.contains(e)));
+            // Task C: scope ends of two arms the dot's lane doesn't divide
+            // (an `if let` chain's failed test and its body, both drawn on
+            // the trunk) that say different things: each is stated on its
+            // own path (G3), by its leg's arm.
+            if scope_legs.iter().map(|(l, _)| l).collect::<BTreeSet<_>>().len() > 1 && scope_legs.iter().all(|(l, _)| !l.is_empty()) {
+                for (leg, own) in &scope_legs {
+                    let label = leg_arms(leg).into_iter().rev().find_map(|(branch, arm)| body.arm_labels.get(&branch)?.get(arm).cloned());
+                    let Some(label) = label else { continue };
+                    for text in own {
+                        let shared = scope_legs.iter().any(|(other, theirs)| other != leg && theirs.contains(text));
+                        if shared || text.starts_with("If ") || text.starts_with("On ") { continue; }
+                        if let Some(line) = lines.iter_mut().find(|l| *l == text) {
+                            *line = format!("On the {} path, {}", crate::svg_generator::hover_messages::escape_tooltip_name(&label), lower_first(text));
+                        }
+                    }
+                }
+            }
             if census && y_of(row).is_none() {
                 for t in &identity.effects { eprintln!("RV3_ORIGIN\t{}\t{}\t{row}\t{leg}\t{t}\tskipped:no_display_row\t{}", body.model.function, rap.name(), sites_token(body_ix, &identity.sites)); }
             }
@@ -4601,7 +4841,6 @@ fn render_with(
             dot_points.push((x, y));
             // (Task A: the scope ends the dot's clauses state, by their
             // own MIR occurrences.)
-            let stated_ends: Vec<crate::facts::ScopeEnd> = ctx.stated_ends.borrow().iter().filter(|(r, _)| *r == row).map(|(_, end)| end.clone()).collect();
             let mut identity = identity;
             for end in &stated_ends {
                 for &local in &place.locals { identity.extend(&scope_end_identity(&body.model, local, end)); }
@@ -4628,8 +4867,6 @@ fn render_with(
                 drop,
                 notes: Vec::new(),
                 never_initialized: false,
-                // (Task A marks this row filter for task C: the ends a dot
-                // states, matched by row.)
                 stated_ends,
                 identity,
             });
@@ -4759,6 +4996,22 @@ fn render_with(
             }
         }
     }
+    // Task C: scope ends of one column that land on one spot (each exit of
+    // a row with two `?`s, drawn on lanes that share an x) are one painted
+    // mark: each states every exit's clause, each with its own route. (Any
+    // other marks sharing a spot are distinct phases, task D's to place.)
+    let spot = |d: &SingleDot| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
+    let terminal = |d: &SingleDot| d.events.iter().all(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_scope_end" | "exit_path_drop"));
+    let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+    for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| terminal(d)) { groups.entry(spot(d)).or_default().push(i); }
+    for group in groups.into_values().filter(|g| g.len() > 1) {
+        let (mut lines, mut events): (Vec<String>, Vec<&'static str>) = (Vec::new(), Vec::new());
+        for &i in &group {
+            for line in &pending_dots[i].lines { if !lines.contains(line) { lines.push(line.clone()); } }
+            for event in &pending_dots[i].events { if !events.contains(event) { events.push(event); } }
+        }
+        for &i in &group { pending_dots[i].lines = lines.clone(); pending_dots[i].events = events.clone(); }
+    }
     // Attach `ApproxNote`s (loop one-pass notes, unreached value/exit notes,
     // source-row notes) via the shared `titles::apply_approx_notes`, then emit SVGs.
     titles::apply_approx_notes(&mut pending_dots, &vd.approx_notes, &vd.row_lines);
@@ -4767,7 +5020,7 @@ fn render_with(
             let name = styled_name_html(&dot.var);
             format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
         } else {
-            let base = merged_dot_title(&dot.lines.into_iter().map(|l| (None, l)).collect::<Vec<_>>());
+            let base = merged_dot_title(&exit_scope_subsumed(dot.lines).into_iter().map(|l| (None, l)).collect::<Vec<_>>());
             titles::with_approx_notes(base, &dot.notes)
         };
         let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop)
