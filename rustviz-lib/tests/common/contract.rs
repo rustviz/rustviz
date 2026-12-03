@@ -28,6 +28,8 @@ pub struct SvgMark {
     pub detail: String,
     pub hash: String,
     pub leg: Option<String>,
+    /// A model-labelled stroke arriving at a dot, not leaving it (G4).
+    pub incoming: bool,
     pub text: String,
 }
 
@@ -64,6 +66,7 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
             detail: n.attribute("data-rv-event").or(n.attribute("data-rv-state")).unwrap_or("").to_owned(),
             hash: n.attribute("data-hash").unwrap_or("").to_owned(),
             leg: n.attribute("data-rv-leg").map(str::to_owned),
+            incoming: n.attribute("data-rv-incoming") == Some("true"),
             text: clean(t),
         });
     }
@@ -108,6 +111,8 @@ fn usable(lc: &str, how: &str) -> bool {
         "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
             "can't be accessed", "no access"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
+        "moved" => any(lc, &["was moved", "moved out", "already moved", "has been moved"]),
+        "unassigned" => any(lc, &["no value yet", "not initialized", "uninitialized", "never initialized", "never assigned", "hasn't been made yet"]),
         "maybe" => any(lc, &["may ", "might", "maybe", "some paths", "possibly", "one path", "if ", "depending", "borrow checker"]),
         _ => false,
     }
@@ -156,7 +161,8 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             }
         }
         "resource" => any(&lc, &["resource", "ownership", "owns", "owner"]),
-        "value" => any(&lc, &["value", "holds", "owns", "owner", "cop", "closure", "reference"]),
+        "value" => any(&lc, &["value", "holds", "owns", "owner", "cop", "closure", "reference",
+            "immutably borrows", "mutably borrows", "is a mutable borrow from the caller", "is an immutable borrow from the caller"]),
         "reference" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["reference", "borrow", "refers"]),
         "reference_any" => any(&lc, &["reference", "borrow", "refers"]),
         "usable" => usable(&lc, arg(0)),
@@ -378,11 +384,11 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
     };
     // G4: what an arrow or call icon at a dot, or the stroke that starts
     // there, states.
-    let neighbours = |var: &str, line: usize| -> String {
+    let neighbours = |var: &str, line: usize, ownership: bool| -> String {
         marks.iter().filter(|n| match n.elem.as_str() {
             "arrow" => n.line == line && (n.var == var || n.to == var),
             "call" => n.line == line && n.var == var,
-            "line" | "branch_line" => n.line == line && n.var == var && !n.detail.ends_with("_gray"),
+            "line" | "branch_line" => n.line == line && n.var == var && (!ownership || !n.incoming) && !n.detail.ends_with("_gray"),
             _ => false,
         }).map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ")
     };
@@ -409,12 +415,12 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             for q in r["forbidden"].as_array().into_iter().flatten() { let q = req_of(q); if !forbid.contains(&q) { forbid.push(q); } }
             for i in r["info"].as_array().into_iter().flatten().filter_map(|i| i.as_str()) { info.push(i.to_owned()); }
         }
-        let around = if m.elem == "dot" {
-            let mut t = neighbours(&m.var, m.line);
+        let around = |ownership| if m.elem == "dot" {
+            let mut t = neighbours(&m.var, m.line, ownership);
             // (A part's move: its parent's dot and stroke there, too.)
             // (and the parent's stroke just after it: "p is partly moved")
             if let Some((parent, _)) = m.var.rsplit_once('.') {
-                let p = marks.iter().filter(|n| n.line == m.line && (n.var == parent && matches!(n.elem.as_str(), "dot" | "line" | "branch_line")
+                let p = marks.iter().filter(|n| !ownership || !n.incoming).filter(|n| n.line == m.line && (n.var == parent && matches!(n.elem.as_str(), "dot" | "line" | "branch_line")
                         || n.elem == "arrow" && (n.var == parent || n.to == parent))
                         || n.var == parent && matches!(n.elem.as_str(), "line" | "branch_line") && n.line <= m.line && n.line_end.is_some_and(|e| e > m.line))
                     .map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
@@ -422,8 +428,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             }
             t
         } else { String::new() };
-        let with_neighbours = format!("{text} || {around}");
-        let missing: Vec<_> = required.iter().filter(|(_, _, fact, args)| !states(fact, args, &with_neighbours)).cloned().collect();
+        let with_neighbours = format!("{text} || {}", around(false));
+        let receipt_neighbours = format!("{text} || {}", around(true));
+        // Y2: an incoming state cannot establish a new owned value at a
+        // receipt. Other rule families retain their existing attribution;
+        // their occurrence/endpoint judgments belong to their own tasks.
+        let missing: Vec<_> = required.iter().filter(|(rule, _, fact, args)| {
+            let text = if matches!(rule.as_str(), "INIT.R1" | "MOVEIN.R1") { &receipt_neighbours } else { &with_neighbours };
+            !states(fact, args, text)
+        }).cloned().collect();
         let forbidden: Vec<_> = forbid.iter().filter_map(|(rule, kind, fact, args)| claims(fact, args, &text).map(|e| (rule.clone(), kind.clone(), fact.clone(), e))).collect();
         out.push(Judged {
             fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
@@ -463,7 +476,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                 // (The target place's own dot; its variable's where the place has none.)
                 let exact = marks.iter().any(|m| m.elem == "dot" && m.line == *at && m.var == *target);
                 for m in marks.iter().filter(|m| m.elem == "dot" && m.line == *at && if exact { m.var == *target } else { root(&m.var) == root(target) }).filter(in_body) {
-                    let text = format!("{} || {}", m.text, neighbours(&m.var, m.line));
+                    let text = format!("{} || {}", m.text, neighbours(&m.var, m.line, false));
                     if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
                 }
             }

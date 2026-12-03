@@ -975,7 +975,15 @@ pub(crate) fn owner_loan_title(
     {
         title.push_str(&hover_messages::state_through(&r));
     }
-    let keep_ownership = ambiguous && duration.is_some()
+    // These loan clauses describe restrictions alone. The model has
+    // already established Init::Own (or the separate partial-value text),
+    // so retain its typed value clause as well. Loan liveness never proves
+    // that a value moved, nor does a borrow transfer its ownership.
+    let keep_ownership = side.model_occupancy && (imaginary || reserved || unique
+            || subject.is_some_and(|p| p != name && rap.is_member())
+            || cell.may_lend && exclusive || drop_holder.is_some_and(|h| h.some_paths)
+            || iterator && loans.iter().any(|l| table.iterator_restricts(fn_line, l)))
+        || ambiguous && duration.is_some()
         || arm
             && !exclusive
             && !reserved

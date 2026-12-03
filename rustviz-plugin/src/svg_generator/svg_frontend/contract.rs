@@ -443,7 +443,9 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
 }
 
 fn usable(p: &Permission) -> &'static str {
-    if p.init == "maybe" { "maybe" }
+    if p.init == "moved" { "moved" }
+    else if p.init == "unassigned" { "unassigned" }
+    else if p.init == "maybe" { "maybe" }
     else if p.init == "partly" || p.partial { "partial" }
     else if p.mutable { "unusable" }
     else if p.shared { "readonly" }

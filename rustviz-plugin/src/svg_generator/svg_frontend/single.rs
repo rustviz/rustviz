@@ -1532,6 +1532,12 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
     use crate::svg_generator::hover_messages as hm;
     let name = rap.name();
     let n = styled_name_html(name);
+    if p.init == "moved" {
+        return hm::state_value_moved(name, rap.is_mut());
+    }
+    if p.init == "unassigned" {
+        return hm::state_uninitialized(name);
+    }
     if p.init == "maybe" {
         return hm::state_maybe(name, None);
     }
@@ -1539,7 +1545,10 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
         return format!("Part of {n} was moved out, so {n} can't be used as a whole");
     }
     if p.mutable {
-        return format!("An exclusive borrow prevents using {n} here");
+        let held = if rap.is_ref() { format!("{n} holds a reference") }
+            else if rap.holds_value() { hm::state_full_privilege_value(name) }
+            else { hm::state_full_privilege(name) };
+        return format!("{held}. An exclusive borrow prevents using {n} here");
     }
     if p.shared {
         return hm::state_partial_privilege(name, rap.holds_value());
@@ -2234,6 +2243,9 @@ impl<'a> Ctx<'a> {
                         Some(Protocol::ForLoop) => format!("Each pass of the `for` loop gives {n} the iterator's next item"),
                         _ => format!("{n} is given the value the closure call returns"),
                     });
+                    if self.value_type(name, local).is_some_and(|ty| ty.resource) {
+                        lines.push(hm::event_dot_acquire(name));
+                    }
                 }
                 Fx::Init if b.structure == "fn_entry" => {
                     events.push("init_ref_param");
@@ -2281,6 +2293,9 @@ impl<'a> Ctx<'a> {
                         if let Some(c) = cap {
                             if !captures.contains(&c) { captures.push(c); }
                         }
+                    }
+                    if self.value_type(name, local).is_some_and(|ty| ty.resource) {
+                        lines.push(hm::event_dot_acquire(name));
                     }
                     lines.push(hm::event_dot_closure_bind_with_captures(name, &captures));
                 }
@@ -3906,6 +3921,7 @@ fn render_with(
                     if from_fork {
                         let title = label.as_deref().map_or_else(&seg_title, |label| {
                             let path = crate::svg_generator::hover_messages::state_arm_split(label);
+                            let path = if rap.is_ref() { path } else { format!("{path} {}", fallback_permission_title(rap, state)) };
                             reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols)
                                 .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
                         });
@@ -3931,6 +3947,7 @@ fn render_with(
                             Some(label) if out != *state => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), out_title()),
                             Some(label) => {
                                 let path = crate::svg_generator::hover_messages::state_arm_join(label);
+                                let path = if rap.is_ref() { path } else { format!("{path} {}", fallback_permission_title(rap, &out)) };
                                 reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols)
                                     .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
                             },
@@ -3982,11 +3999,22 @@ fn render_with(
             let parent = lane_plan.parent.clone().unwrap_or_default();
             let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
             let shown_state = state_of(rap, &entry);
+            // A condition can move the value after the fork's incoming
+            // snapshot (notably a let-chain). The route into this exact arm,
+            // before its first effect, supplies the slant's teaching state.
+            let arm_entry = branch.arms.iter().find(|a| a.index == arm.index).and_then(|a| a.entry.as_ref());
             let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
             let title = label.as_deref().map_or_else(
-                || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, None, false, false),
+                || arm_entry.filter(|state| !rap.is_ref() && matches!(state.init, "moved" | "unassigned")).map_or_else(
+                    || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, None, false, false),
+                    |state| fallback_permission_title(rap, state),
+                ),
                 |label| {
                     let path = crate::svg_generator::hover_messages::state_arm_split(label);
+                    let path = match arm_entry.filter(|_| !rap.is_ref()) {
+                        Some(state) => format!("{path} {}", fallback_permission_title(rap, state)),
+                        None => path,
+                    };
                     reference_lenders_at(body, &vd.state_table, place, rap, &parent, *row, &body_cols)
                         .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
                 },
@@ -3994,11 +4022,11 @@ fn render_with(
             strokes.push(((px, y1 as f64), (x, y2 as f64)));
             if recording {
                 let l = rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(*row);
-                contract::stroke(&ctx, rv_attrs::BRANCH_LINE, lane, *row, Some(&entry), &shown_state, (l, l), hash, None);
+                contract::stroke(&ctx, rv_attrs::BRANCH_LINE, lane, *row, arm_entry.or(Some(&entry)), &shown_state, (l, l), hash, None);
             }
             arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
                 p1: (px, y1 as f64), p2: (x, y2 as f64), state: shown_state, title,
-                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\""),
+                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\" data-rv-incoming=\"true\""),
             });
             entry_slants.insert(lane.clone());
         }

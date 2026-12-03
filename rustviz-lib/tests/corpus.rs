@@ -56903,3 +56903,101 @@ fn single_t2_book_folded_transfers_keep_their_fact() {
         assert!(!t.contains(forbidden), "{fixture} {id}: {t}");
     }
 }
+
+#[test]
+fn single_y2_conditional_borrow_keeps_owned_value() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    // MIR borrows _2/_3 on alternative edges, without moving either.
+    // A competing write before borrow.push is rejected by rustc (E0499).
+    let title = tooltip_of_id(&svg, "owned@L6-7:line:").unwrap();
+    assert_review_title(&title, &["owned is the owner of the resource", "may be mutably borrowed", "can't be used until that borrow ends", "other", "borrow"], &["holds a copyable value"]);
+}
+
+#[test]
+fn single_y2_generic_and_reference_slot_controls() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    // T admits both the non-Copy/no-drop Plain and i32. Conservative
+    // generic drop glue proves neither a resource nor Copy. &String is Copy
+    // and no-drop; &mut &String lends the slot, never ownership of a/b.
+    let title = tooltip_of_id(&svg, "value@L11-12:line:").unwrap();
+    assert_review_title(&title, &["value holds a value", "may be mutably borrowed", "can't be used until that borrow ends"], &["resource", "copyable", "is the owner"]);
+    for title in common::contract::svg_marks(&svg).iter().filter(|m| m.var == "slot").map(|m| &m.text) {
+        assert!(!title.contains("slot owns") && !title.contains("slot is the owner"), "{title}");
+    }
+}
+
+#[test]
+fn single_y2_entry_slant_keeps_exact_state() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    // Both arms enter with String still initialized; each later moves it.
+    // The gray else lane is beside the if code, before else's move.
+    let title = tooltip_of_id(&svg, "value@L28-29:branch_line:full_privilege/").unwrap();
+    assert_review_title(&title, &["leads into the if branch", "value is the owner of the resource"], &["was moved"]);
+    let moves: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.var == "value" && m.elem == "dot" && (m.line == 29 || m.line == 31)).collect();
+    assert_eq!(moves.len(), 2);
+    for m in moves { assert!(m.text.contains("moved")); assert!(!m.text.contains("is the owner")); }
+}
+
+#[test]
+fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR builds each closure with a moved String capture, then drops it
+    // in the same arm. No outgoing ownership stroke can explain the bind.
+    let svg = run_with_local_backend("one_line_move_closure_bindings_1536").timeline_panel_string();
+    for (var, row) in [("f", 7), ("c", 12), ("f", 17)] {
+        let title = tooltip_of_id(&svg, &format!("{var}@L{row}:dot:")).unwrap();
+        assert_review_title(&title, &["acquires ownership of a resource", "captures: s (moved)", "goes out of scope"], &["holds a copyable value"]);
+    }
+    // FnOnce::call_once returns String into the block result's MIR place.
+    let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
+    let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
+    assert_review_title(&title, &["is given the value the closure call returns", "acquires ownership of a resource"], &["copyable"]);
+}
+
+#[test]
+fn y2_contract_reads_reference_receipt_without_crediting_lender() {
+    use common::contract::states;
+    assert!(states("value", &[], "r mutably borrows a resource"));
+    assert!(states("value", &[], "r immutably borrows a resource"));
+    assert!(states("value", &[], "self is a mutable borrow from the caller"));
+    assert!(!states("value", &[], "s is mutably borrowed by r"));
+    assert!(!states("resource", &[], "r holds a mutable reference"));
+}
+
+#[test]
+fn single_y2_condition_move_is_not_ownership_on_entry_slant() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR moves s into consume while evaluating the let-chain, before
+    // switching on the returned bool. On the true edge s is already gone.
+    let rv = run_with_local_backend("edition2024/chain_move_then_reassign_247");
+    let svg = rv.timeline_panel_string();
+    let titles: Vec<_> = common::contract::svg_marks(&svg).into_iter()
+        .filter(|m| m.var == "s" && m.elem == "branch_line" && m.text.contains("leads into the if branch")).collect();
+    assert!(!titles.is_empty());
+    for m in titles { assert_review_title(&m.text, &["was moved", "can't be used"], &["is the owner", "holds a value"]); }
+    // An unlabeled loop-condition slant has the same arm-entry rule.
+    let loop_svg = run_with_local_backend("edition2024/while_cond_move_968").timeline_panel_string();
+    for id in ["s@L15:branch_line:", "q@L48:branch_line:"] {
+        let title = tooltip_of_id(&loop_svg, id).unwrap();
+        assert_review_title(&title, &["was moved", "can't be used"], &["is the owner"]);
+    }
+    // The checker must ask for moved-state wording, not ownership, on
+    // that same semantic arm-entry cell.
+    let judged = common::contract::check("chain", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(judged.iter().filter(|m| m.var == "s" && m.text.contains("leads into the if branch"))
+        .all(|m| m.required.iter().any(|q| q.0 == "OWN.R2" && q.3 == ["moved"]) && !m.required.iter().any(|q| q.0 == "OWN.R1")));
+}
+
+#[test]
+fn y2_contract_does_not_credit_incoming_owner_to_receipt() {
+    // G4 credits an outgoing stroke. An incoming slant describes the
+    // state before this dot's effects; it cannot explain a new receipt.
+    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="s" data-rv-line="7" data-rv-event="acquire" data-tooltip-text="s receives the result"/><line data-rv-kind="branch_line" data-rv-var="s" data-rv-line="7" data-rv-incoming="true" data-tooltip-text="s is the owner of the resource"/></svg>"#;
+    let contract = serde_json::json!({"marks": [{"elem":"dot", "var":"s", "line":7,"detail":"acquire","kinds":["dot:init"],"required":[{"rule":"INIT.R1","kind":"dot:init","fact":"resource","args":[]}]}]});
+    let check = |svg: &str| common::contract::check("g4", svg, &contract).into_iter().find(|m| m.elem == "dot").unwrap();
+    assert!(check(svg).missing.iter().any(|q| q.0 == "INIT.R1"));
+    assert!(check(&svg.replace("data-rv-incoming=\"true\"", "")).missing.is_empty());
+}
