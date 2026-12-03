@@ -535,6 +535,10 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         let ty = dest.ty(body, tcx).ty;
         if ty.is_unit() { continue; }
         let Some(callee) = labels.call(call) else { continue };
+        // (A receipt names a path-qualified callee as written, as the
+        // call's result arrow does: `String::from`, not `from()`.)
+        let callee = func.const_fn_def().filter(|_| occurrence_protocol(tcx, body, call).is_none())
+            .and_then(|_| callee_name(tcx, func, *fn_span)).filter(|name| name.contains("::")).unwrap_or(callee);
         let mut targets = Vec::new();
         if dest.local == RETURN_PLACE {
             targets.push((call, RETURN_PLACE, String::new(), "the caller".to_owned(), Vec::new()));

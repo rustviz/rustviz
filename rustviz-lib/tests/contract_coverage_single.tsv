@@ -2,7 +2,10 @@
 # mf3 makes the check see more (exact end reasons, G3 paths, D1 on strokes), so the same drawings owe more:
 # intU6 drawings: old check 5,217 missing / 470 forbidden (Book 53 / 3); mf3 check 6,851 / 759 (Book 66 / 4).
 # Merged, measured with mf3's check: 6,851 missing / 218 forbidden; Book 66 / 0 (old check: 5,217 / 221; Book 53 / 0).
-# This is counted debt, not an allowance to restore false teaching. See cx-rv3-intU7.report.md.
+# wt1 (intU7 follow-ups 1-4): 6,805 missing / 215 forbidden; Book 66 / 0. Rises, each explained in
+# cx-rv3-wt1.report.md: a destructuring binding's source requirement moves from MOVEIN.R2 (its dot at the pattern's row)
+# to INIT.R2 (its dot where the `let` finishes); labeled_block_pattern_1226 OWN.C3 (a join cell carries no maybe cause).
+# This is counted debt, not an allowance to restore false teaching. See cx-rv3-wt1.report.md.
 # fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts may only go down)
 adapter_loops_on_mut_1066	CENSUS.TRANSFER	2	0
 advanced_deref	OWN.C1	1	0
@@ -17,7 +20,6 @@ aggregate_hold_end_1941	LEND.R1	3	0
 aggregate_hold_end_1941	OWN.C1	41	0
 aggregate_hold_end_1941	OWN.C4	3	0
 aggregate_hold_end_1941	REF.R2	9	0
-aggregate_hold_end_1941	REL.C2	1	0
 aggregate_hold_end_1941	REL.C3	6	0
 aggregate_operand_loans_1657	CENSUS.TRANSFER	1	0
 aggregate_operand_loans_1657	COPY.R3	1	0
@@ -63,7 +65,7 @@ arm_ref_handoff_1333	OWN.C4	1	0
 arm_ref_handoff_1333	REL.C2	1	0
 arm_ref_handoff_1333	REL.R2	2	0
 arm_value_after_early_exit_1501	INIT.R2	1	0
-arm_value_after_early_exit_1501	REF.R2	2	0
+arm_value_after_early_exit_1501	REF.R2	1	0
 arm_value_after_early_exit_1501	REL.R2	2	0
 array_elem_mut_ref_1319	LEND.R1	1	0
 array_elem_mut_ref_1319	OWN.C1	1	0
@@ -233,7 +235,6 @@ borrow_made_in_arm_if	G3	2	0
 borrow_made_in_arm_if	REL.C3	1	0
 borrow_made_in_arm_if	REL.R2	1	0
 borrow_made_in_arm_match	LEND.R2	2	0
-borrow_made_in_arm_match	REASSIGN.C1	2	0
 borrow_made_in_arm_match	REF.R2	3	0
 borrow_made_in_arm_match	REL.R2	2	0
 borrow_moved_on	OWN.C1	2	0
@@ -323,7 +324,6 @@ boxed_closure_borrow_1104	REL.C3	1	0
 boxed_closure_borrow_1104	REL.R2	1	0
 boxed_closure_drop_1107	OWN.C1	3	0
 branch_call_ref_if	REL.H1	1	0
-branch_call_ref_match	INIT.C1	1	0
 branch_call_ref_method	OWN.C1	1	0
 branch_call_ref_method	REL.H1	2	0
 branch_dead_loan_move_1178	G3	4	0
@@ -350,7 +350,6 @@ branch_legs_table_review_1866	REF.R2	3	0
 branch_mut_lend_move_1132	G3	2	0
 branch_mut_lend_move_1132	OWN.C1	3	0
 branch_mut_lend_move_1132	REF.R2	2	0
-branch_mut_lend_move_1132	REL.C2	1	0
 branch_ref_bracket_if	REL.H1	1	0
 break_field_out_1280	PART.R2	14	0
 break_field_out_1280	PART.R3	9	0
@@ -497,17 +496,14 @@ dead_loan_note_sibling_branch_1153	LEND.R1	1	0
 dead_loan_note_sibling_branch_1153	LEND.R2	1	0
 dead_loan_note_sibling_branch_1153	LEND.R3	1	0
 dead_loan_note_sibling_branch_1153	REF.R2	1	0
-dead_loan_note_sibling_branch_1153	REL.C2	1	0
 dead_loan_write_796	G3	10	0
 dead_loan_write_796	REF.R1	1	0
 dead_loan_write_796	REF.R2	4	0
-dead_loan_write_796	REL.C2	5	0
 dead_loan_write_796	REL.C3	2	0
 dead_loan_write_796	REL.R2	1	0
 dead_loan_write_near_796	G3	4	0
 dead_loan_write_near_796	REF.R1	1	0
 dead_loan_write_near_796	REF.R2	1	0
-dead_loan_write_near_796	REL.C2	1	0
 dead_loan_write_near_796	REL.R2	1	0
 deep_nested_if	CENSUS.DROP	1	0
 deferred_init_loop_break	OWN.C3	1	0
@@ -575,19 +571,13 @@ edition2024/assignment_review_p4	REL.C3	1	0
 edition2024/box_partial_move_chain_892	COPY.R1	1	0
 edition2024/box_partial_move_chain_892	COPY.R3	1	0
 edition2024/chain_assigns_call_ref_1068	REF.R2	3	0
-edition2024/chain_assigns_call_ref_1068	REL.C2	3	0
 edition2024/chain_assigns_mut_ref_603	REF.R2	1	0
-edition2024/chain_assigns_mut_ref_603	REL.C2	1	0
 edition2024/chain_assigns_ref_603	REF.R2	1	0
-edition2024/chain_assigns_ref_603	REL.C2	1	0
 edition2024/chain_assigns_ref_after_603	G6.F1	0	1
-edition2024/chain_assigns_ref_after_603	REL.C2	1	0
 edition2024/chain_assigns_ref_from_literal_1068	CENSUS.TRANSFER	1	0
 edition2024/chain_assigns_ref_from_literal_1068	REL.H1	2	0
 edition2024/chain_assigns_ref_lenders_1068	CENSUS.TRANSFER	4	0
 edition2024/chain_assigns_ref_lenders_1068	REF.R2	2	0
-edition2024/chain_assigns_ref_lenders_1068	REL.C2	2	0
-edition2024/chain_assigns_ref_no_else_603	REL.C2	1	0
 edition2024/chain_assigns_ref_no_else_603	REL.C3	1	0
 edition2024/chain_block_if_1287	CENSUS.RESULT	1	0
 edition2024/chain_block_moves_ref_1262	G3	2	0
@@ -901,7 +891,6 @@ else_if_join_1294	G3	6	0
 else_if_join_1294	OWN.C1	1	0
 else_if_join_1294	REF.R1	3	0
 else_if_join_1294	REF.R2	4	0
-else_if_join_1294	REL.C2	3	0
 ended_borrow_join_legs_1370	G3	2	0
 ended_borrow_join_legs_1370	REF.R2	20	0
 ended_borrow_join_legs_1370	REL.R2	2	0
@@ -1543,7 +1532,6 @@ known_bugs/1823_shared_ref_of_mut_siblings	LEND.R2	1	0
 known_bugs/1823_shared_ref_of_mut_siblings	OWN.C1	12	0
 known_bugs/1823_shared_ref_of_mut_siblings	OWN.C4	1	0
 known_bugs/1823_shared_ref_of_mut_siblings	REF.R2	2	0
-known_bugs/1823_shared_ref_of_mut_siblings	REL.C2	1	0
 known_bugs/call_slot_transfers_1898	LEND.R2	3	0
 known_bugs/call_slot_transfers_1898	OWN.C1	9	0
 known_bugs/call_slot_transfers_1898	OWN.C4	1	0
@@ -1555,6 +1543,7 @@ known_bugs/projected_receiver_loans_1898	REL.R2	1	0
 labeled_block_move_in_arm_1531	DROP.F6	0	1
 labeled_block_move_in_arm_1531	REF.R2	1	0
 labeled_block_pattern_1226	INIT.R2	4	0
+labeled_block_pattern_1226	OWN.C3	4	0
 labeled_block_value_1134	INIT.R2	2	0
 labeled_block_value_1134	OWN.C3	7	0
 lender_via_trait_or_ref_1089	OWN.C1	3	0
@@ -1619,12 +1608,8 @@ let_temp_dropped_at_return_only	G3	1	0
 let_temp_dropped_at_return_only	REF.R1	1	0
 let_temp_dropped_at_return_only	REF.R2	1	0
 let_temp_dropped_at_return_only	REL.H1	1	0
-let_tuple_branch_value_1007	INIT.F1	0	2
-let_tuple_branch_value_1007	INIT.R2	4	0
-let_tuple_branch_value_1007	MOVE.R3	2	0
-let_tuple_branch_value_1007	MOVEIN.R2	2	0
+let_tuple_branch_value_1007	INIT.R2	6	0
 let_tuple_wild_branch_1011	INIT.R2	2	0
-let_tuple_wild_branch_1011	MOVE.R3	2	0
 let_tuple_wild_branch_1011	MOVEIN.R2	2	0
 let_x_block_break_skip_1507	OWN.C3	3	0
 let_x_block_break_skip_1507	OWN.C5	1	0
@@ -1658,7 +1643,7 @@ loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	OWN.C1	3	0
 loop_break_ref_lender	REL.R2	1	0
 loop_break_several_receivers	INIT.R2	1	0
-loop_break_several_tuple	MOVEIN.R2	2	0
+loop_break_several_tuple	INIT.R2	2	0
 loop_drop_flags_1026	CENSUS.TRANSFER	3	0
 loop_drop_flags_1026	OWN.C3	1	0
 loop_exhaustion_paths_1864	CENSUS.TRANSFER	3	0
@@ -1701,12 +1686,10 @@ match_call_borrow_arms	REL.R2	2	0
 match_copy_ref_out_of_option	REL.R2	1	0
 match_five_arms	MOVE.R3	2	0
 match_guard_assigns_call_ref_1068	REF.R2	2	0
-match_guard_assigns_call_ref_1068	REL.C2	1	0
 match_guard_assigns_moved_603	CENSUS.TRANSFER	1	0
 match_guard_assigns_moved_603	LEND.R2	1	0
 match_guard_assigns_moved_603	OWN.C3	1	0
 match_guard_assigns_ref_603	REF.R2	2	0
-match_guard_assigns_ref_603	REL.C2	1	0
 match_guard_borrow	CENSUS.TRANSFER	1	0
 match_guard_borrow	LEND.R2	2	0
 match_guard_fnonce_247	OWN.C5	1	0
@@ -1767,7 +1750,6 @@ mut_lend_move_join_1297	G3	6	0
 mut_lend_move_join_1297	OWN.C1	5	0
 mut_lend_move_join_1297	REF.R1	1	0
 mut_lend_move_join_1297	REF.R2	4	0
-mut_lend_move_join_1297	REL.C2	2	0
 mut_ref_moved_holder_1237	OWN.C1	4	0
 mut_ref_moved_in_arm_1416	REF.R2	2	0
 mut_ref_moved_in_arm_1416	REL.R2	5	0
@@ -1814,7 +1796,6 @@ nested_loop_entry_1019	CENSUS.TRANSFER	5	0
 nested_sibling_exit_1876	NOTE.LOOP	1	0
 nested_struct_moved_into_fn	MOVE.R3	2	0
 never_fn_call_1553	NOTE.LOOP	1	0
-one_line_arm_events_1200_1223	INIT.F1	0	1
 one_line_arm_join_leg_1321	G3	3	0
 one_line_arm_join_leg_1321	OWN.C1	2	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
@@ -1963,7 +1944,6 @@ p4_scope_and_private_field	COPY.R3	1	0
 p4_scope_and_private_field	REL.C3	2	0
 p4_write_loan	G3	2	0
 p4_write_loan	REF.R2	1	0
-p4_write_loan	REL.C2	1	0
 param_pushed_into_vec_in_arm_1512	G3	6	0
 param_pushed_into_vec_in_arm_1512	REF.R2	4	0
 param_pushed_into_vec_in_arm_1512	REL.R2	2	0
@@ -2054,7 +2034,6 @@ ref_borrow_end_in_arm_1292	CENSUS.DROP	8	0
 ref_borrow_end_in_arm_1292	CENSUS.TRANSFER	1	0
 ref_borrow_end_in_arm_1292	G3	1	0
 ref_borrow_end_in_arm_1292	REF.R2	8	0
-ref_borrow_end_in_arm_1292	REL.C2	1	0
 ref_borrow_end_in_arm_1292	REL.C3	1	0
 ref_borrow_end_in_arm_1292	REL.H1	2	0
 ref_borrow_end_in_arm_1292	REL.R2	7	0
@@ -2098,7 +2077,6 @@ ref_reassign_wording	OWN.C1	2	0
 ref_reassigned_other_ref_dead_1439	G3	9	0
 ref_reassigned_other_ref_dead_1439	OWN.C1	30	0
 ref_reassigned_other_ref_dead_1439	REF.R2	6	0
-ref_reassigned_other_ref_dead_1439	REL.C2	1	0
 ref_reassigned_other_ref_dead_1439	REL.C3	7	0
 ref_reassigned_other_ref_dead_1439	REL.R2	6	0
 ref_static_lender	REL.H1	3	0
@@ -2151,7 +2129,6 @@ repoint_chain_one_return_1479	LEND.R2	1	0
 repoint_chain_one_return_1479	LEND.R3	1	0
 repoint_chain_one_return_1479	REF.R1	4	0
 repoint_chain_one_return_1479	REF.R2	6	0
-repoint_chain_one_return_1479	REL.C2	6	0
 repoint_copy_kind_1521	OWN.C1	1	0
 repoint_copy_kind_1521	REL.C3	1	0
 repoint_if_chain_806	G3	4	0
@@ -2165,12 +2142,10 @@ repoint_if_chain_read_middle_806	REF.R2	1	0
 repoint_if_chain_read_middle_806	REL.C3	2	0
 repoint_if_chain_read_middle_806	REL.R2	2	0
 repoint_match_arms_806	LEND.R2	2	0
-repoint_match_arms_806	REASSIGN.C1	2	0
 repoint_match_arms_806	REF.R2	4	0
 repoint_match_arms_806	REL.C3	1	0
 repoint_match_arms_806	REL.R2	2	0
 repoint_match_read_first_806	LEND.R2	1	0
-repoint_match_read_first_806	REASSIGN.C1	1	0
 repoint_match_read_first_806	REF.R2	3	0
 repoint_match_read_first_806	REL.C3	1	0
 repoint_match_read_first_806	REL.R2	1	0
@@ -2178,7 +2153,6 @@ repoint_ref_cond_call_loan_1557	G3	6	0
 repoint_ref_cond_call_loan_1557	OWN.C1	5	0
 repoint_ref_cond_call_loan_1557	REF.R1	1	0
 repoint_ref_cond_call_loan_1557	REF.R2	5	0
-repoint_ref_cond_call_loan_1557	REL.C2	2	0
 repoint_ref_cond_call_loan_1557	REL.R2	2	0
 repoint_review	G3	1	0
 repoint_review	OWN.C1	10	0
@@ -2224,7 +2198,6 @@ rv3_1916_drop_holder_field	OWN.C1	2	0
 rv3_1916_drop_holder_field	OWN.C4	1	0
 rv3_1916_drop_holder_short_circuit	OWN.C1	2	0
 rv3_1916_drop_holder_short_circuit_release	OWN.C1	2	0
-rv3_1916_drop_holder_short_circuit_release	REL.C2	1	0
 rv3_1916_same_row_assignment	REASSIGN.R1	1	0
 rv3_1921_drop_holder_join	CENSUS.TRANSFER	1	0
 rv3_1921_drop_holder_join	OWN.C3	1	0
@@ -2450,7 +2423,6 @@ rv3_issues/1672_struct_mut_borrowed_written_in_arms	REL.C3	1	0
 rv3_issues/1674_destructure_assign_in_arm	PART.R3	1	0
 rv3_issues/1675_repoint_in_arm	G3	2	0
 rv3_issues/1675_repoint_in_arm	REF.R2	1	0
-rv3_issues/1675_repoint_in_arm	REL.C2	1	0
 rv3_issues/1676_holder_overwritten_unread	OWN.C1	1	0
 rv3_issues/1677_drop_holder_reassign_if	OWN.C1	1	0
 rv3_issues/1677_drop_holder_reassign_if	OWN.C4	1	0
@@ -2651,7 +2623,6 @@ rv3_part_loan_titles	OWN.C5	1	0
 rv3_part_loan_titles	REL.C3	2	0
 rv3_part_loan_titles	REL.R2	2	0
 rv3_reaching_call	G3	2	0
-rv3_reaching_call	REL.C2	1	0
 rv3_reference_lender_titles	OWN.C1	1	0
 rv3_release_occurrences	G3	2	0
 rv3_release_occurrences	OWN.C1	2	0
@@ -2930,7 +2901,7 @@ unwind_paths_1884	OWN.C1	1	0
 unwind_paths_1884	REL.C2	1	0
 unwind_paths_1884	REL.C3	4	0
 unwind_paths_1884	REL.R2	1	0
-value_if_arm_reads_then_yields_1410	MOVEIN.R2	1	0
+value_if_arm_reads_then_yields_1410	INIT.R2	1	0
 value_not_resource_1163	MOVE.R3	2	0
 value_not_resource_1163	MOVEIN.R2	2	0
 value_not_resource_1163	OWN.C1	1	0
@@ -2962,5 +2933,6 @@ write_through_mut_ref_to_ref_897	REF.R1	1	0
 write_through_mut_ref_to_ref_897	REL.C3	5	0
 write_through_mut_ref_to_ref_897	REL.H1	5	0
 write_through_mut_ref_to_ref_897	REL.R2	1	0
+wt1_destructuring_lets	MOVEIN.R2	1	0
 y2_owner_value	REL.C3	1	0
 zero_height_bracket_1611	REL.C3	1	0

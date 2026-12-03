@@ -2073,20 +2073,55 @@ pub(crate) fn event_dot_lend_typed(
     format!("{what} is {action} by {by}; {restriction}")
 }
 
+/// S2: who gets a staged value where its `let` finishes, said after the
+/// value (`when`): the binding (`dest`), or, with a destructuring pattern,
+/// the bindings it takes the value apart into (each gets its part).
+pub(crate) fn staged_binding_when(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    let Some(names) = pattern else {
+        return match init {
+            LetInit::Branch => format!("it is stored in {d} after the branches join"),
+            LetInit::Block => format!("{d} is initialized with it when the block ends"),
+            LetInit::Loop => format!("{d} is initialized with it when the loop ends"),
+            LetInit::Expr => format!("{d} is initialized with it when the initializer finishes"),
+        };
+    };
+    let (who, get) = pattern_receivers(names);
+    match init {
+        LetInit::Branch => format!("after the branches join, {who} {get} from it"),
+        LetInit::Block => format!("{who} {get} from it when the block ends"),
+        LetInit::Loop => format!("{who} {get} from it when the loop ends"),
+        LetInit::Expr => format!("{who} {get} from it when the initializer finishes"),
+    }
+}
+
+/// A destructuring pattern's bindings as the receivers of its value's
+/// parts ("a and b", "get their values").
+fn pattern_receivers(names: &[String]) -> (String, &'static str) {
+    let styled: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
+    let who = match styled.as_slice() {
+        [] => "its bindings".to_owned(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    (who, if names.len() == 1 { "gets its value" } else { "get their values" })
+}
+
 /// S2: a value MIR stores in a `let` binding's slot before the binding
 /// exists (E0425 inside its own initializer): the branch's, block's or
 /// loop's value, which the binding gets where its `let` finishes (a mark
 /// of its own there: G6, no later row named here).
 /// `what` says what the value is ("owns a resource").
-pub(crate) fn staged_binding_value(dest: &str, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
-    let d = styled_name_html(dest);
-    let (value, when) = match init {
-        LetInit::Branch => ("This branch's value", format!("it is stored in {d} after the branches join")),
-        LetInit::Block => ("The block's value", format!("{d} is initialized with it when the block ends")),
-        LetInit::Loop => ("The loop's value", format!("{d} is initialized with it when the loop ends")),
-        LetInit::Expr => ("The initializer's value", format!("{d} is initialized with it when the initializer finishes")),
+    let value = match init {
+        LetInit::Branch => "This branch's value",
+        LetInit::Block => "The block's value",
+        LetInit::Loop => "The loop's value",
+        LetInit::Expr => "The initializer's value",
     };
+    let when = staged_binding_when(dest, pattern, init);
     match what {
         Some(what) => format!("{value} {what}; {when}"),
         None => format!("{value} is computed here; {when}"),
@@ -2095,9 +2130,18 @@ pub(crate) fn staged_binding_value(dest: &str, what: Option<&str>, init: crate::
 
 /// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
 /// sentence of its own.
-pub(crate) fn staged_binding_gets(dest: &str, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
     let d = styled_name_html(dest);
+    if let Some(names) = pattern {
+        let (who, get) = pattern_receivers(names);
+        return match init {
+            LetInit::Branch => format!("{who} {get} from this branch's value after the branches join"),
+            LetInit::Block => format!("{who} {get} from the block's value when the block ends"),
+            LetInit::Loop => format!("{who} {get} from the loop's value when the loop ends"),
+            LetInit::Expr => format!("{who} {get} from the initializer's value when it finishes"),
+        };
+    }
     match init {
         LetInit::Branch => format!("{d} gets this branch's value after the branches join"),
         LetInit::Block => format!("{d} gets the block's value when the block ends"),
@@ -2108,15 +2152,16 @@ pub(crate) fn staged_binding_gets(dest: &str, init: crate::facts::draw_model::Le
 
 /// S2: a source moved into an initializer's value (`what`: "t's resource is
 /// moved into"), which `dest` gets where its `let` finishes.
-pub(crate) fn staged_binding_move(what: &str, dest: &str, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_move(what: &str, dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
-    let d = styled_name_html(dest);
-    match init {
-        LetInit::Branch => format!("{what} this branch's value, which is stored in {d} after the branches join"),
-        LetInit::Block => format!("{what} the block's value; {d} is initialized with it when the block ends"),
-        LetInit::Loop => format!("{what} the loop's value; {d} is initialized with it when the loop ends"),
-        LetInit::Expr => format!("{what} the initializer's value; {d} is initialized with it when the initializer finishes"),
-    }
+    let value = match init {
+        LetInit::Branch if pattern.is_none() => return format!("{what} this branch's value, which is stored in {} after the branches join", styled_name_html(dest)),
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    format!("{what} {value}; {}", staged_binding_when(dest, pattern, init))
 }
 
 // D1: the arm's dot on the destination's lane, where the arm's value takes

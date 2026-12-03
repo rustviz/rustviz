@@ -58705,7 +58705,7 @@ fn tr1_branch_producer_names_staged_destination_on_its_path() {
     let svg = run_with_local_backend("value_if_arm_reads_then_yields_1410").timeline_panel_string();
     assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line == 95
         && m.text.contains("Else path") && m.text.contains("prepared for th")
-        && m.text.contains("new()")), "The call produces th's value on the else path, before the final store");
+        && m.text.contains("String::new")), "The call produces th's value on the else path, before the final store");
 }
 
 #[test]
@@ -58779,13 +58779,14 @@ fn single_intu5_resource_word_reads_the_held_loan() {
 /// transport into t at the break belongs to that exit's path, said like the
 /// dot's other clauses (D1, D10), never as an unconditional receipt.
 /// (intU7: with S2's staging the receiver is the value being prepared for
-/// the binding, which t and s5 are not yet: the same E0425.)
+/// the binding, which t and s5 are not yet: the same E0425. wt1: the
+/// receipt names the callee as written, `String::new`.)
 #[test]
 fn single_intu5_transport_on_an_exit_dot_keeps_its_path() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, var, line, clause) in [
-        ("loop_break_join_1296", "t", 47, "If the loop ends through the `break` at L47: the value being prepared for t receives the value returned by new()"),
-        ("edition2024/rv3_1969_00113", "s5", 33, "If the block ends through the `break` at L33: the value being prepared for s5 receives the value returned by from()"),
+        ("loop_break_join_1296", "t", 47, "If the loop ends through the `break` at L47: the value being prepared for t receives the value returned by String::new"),
+        ("edition2024/rv3_1969_00113", "s5", 33, "If the block ends through the `break` at L33: the value being prepared for s5 receives the value returned by String::from"),
     ] {
         let rv = run_with_local_backend(fixture);
         let svg = rv.timeline_panel_string();
@@ -59439,8 +59440,8 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     };
     let svg = run_with_local_backend("loop_break_join_1296").timeline_panel_string();
     check_review_tip(&svg, "t@L47:dot:", &["Move from s to the value being prepared for t",
-        "the value being prepared for t receives the value returned by new()"], &[]);
-    no_clause(&svg, "t@L47:dot:", &["Move from s to t", "t receives the value returned by new()"]);
+        "the value being prepared for t receives the value returned by String::new"], &[]);
+    no_clause(&svg, "t@L47:dot:", &["Move from s to t", "t receives the value returned by String::new", "t receives the value returned by new()"]);
     check_review_tip(&svg, "s@L47:dot:", &["s's resource is moved into the loop's value; t is initialized with it when the loop ends",
         "Move from s to the value being prepared for t"], &[]);
     no_clause(&svg, "s@L47:dot:", &["Move from s to t"]);
@@ -59456,4 +59457,126 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     for (id, tip, ..) in slants { assert!(!tip.contains("n holds"), "{id}: {tip}"); }
     // (Control: after the `let` finishes, the binding's own state is said.)
     check_review_tip(&svg, "n@L81:dot:", &["n is bound to a copyable value here, where its `let` finishes"], &[]);
+}
+
+/// wt1 (intU7 follow-up 1): a destructuring `let` (`let (a, b) = if …`,
+/// struct, slice, nested patterns, a block's or a loop's value) has no
+/// binding before its initializer has run (E0425), as a plain `let` (S2).
+/// MIR stores the initializer's value into a temporary and each binding's
+/// own store takes its part, after the initializer: a store before then
+/// stages the pattern's value, and each binding acquires where the `let`
+/// finishes. (intU7 said "a acquires ownership of a resource" at the arm's
+/// row and at the `let`'s first row, and "t's resource is moved to a".)
+#[test]
+fn single_wt1_destructuring_let_binds_where_it_finishes() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let acquires = |svg: &str, var: &str, line: usize| common::contract::svg_marks(svg).into_iter()
+        .any(|m| m.elem == "dot" && m.var == var && m.line == line && m.text.split(" | ").any(|c| c.trim_start_matches("• ").starts_with(&format!("{var} acquires"))));
+    let rv = run_with_local_backend("let_tuple_branch_value_1007");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "a@L10:dot:", &["This branch's value owns a resource; after the branches join, a and b get their values from it"], &["a acquires"]);
+    check_review_tip(&svg, "t@L10:dot:", &["t's resource is moved into this branch's value; after the branches join, a and b get their values from it"],
+        &["t's resource is moved to a"]);
+    check_review_tip(&svg, "m@L31:dot:", &["after the branches join, m and w get their values from it"], &["m acquires"]);
+    check_review_tip(&svg, "pr@L31:dot:", &["pr's resource is moved into this branch's value"], &["pr's resource is moved to m"]);
+    for (var, line) in [("a", 8), ("b", 8), ("a", 10), ("m", 31)] { assert!(!acquires(&svg, var, line), "{var}@L{line} acquires inside its initializer"); }
+    for (var, line) in [("a", 13), ("b", 13), ("x", 23), ("y", 23), ("m", 33), ("w", 33)] { assert!(acquires(&svg, var, line), "{var}@L{line}"); }
+    let judged = common::contract::check("let_tuple_branch_value_1007", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|m| m.forbidden.iter().any(|q| q.0 == "INIT.F1")), "let_tuple_branch_value_1007: INIT.F1");
+    let rv = run_with_local_backend("one_line_arm_events_1200_1223");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "m@L7:dot:", &["after the branches join, m and w get their values from it"], &["m acquires"]);
+    let judged = common::contract::check("one_line_arm_events_1200_1223", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|m| m.forbidden.iter().any(|q| q.0 == "INIT.F1")), "one_line_arm_events_1200_1223: INIT.F1");
+    // (Every sibling context: a block's value, a struct, a slice and a
+    // nested pattern in branches, a loop's `break` value, a call's result.)
+    let rv = run_with_local_backend("wt1_destructuring_lets");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "a@L14:dot:", &["The block's value owns a resource; a and _b get their values from it when the block ends"], &["a acquires"]);
+    check_review_tip(&svg, "t@L14:dot:", &["t's resource is moved into the block's value; a and _b get their values from it when the block ends"], &["moved to a"]);
+    check_review_tip(&svg, "p@L21:dot:", &["p's resource is moved into this branch's value; after the branches join, x and y get their values from it"], &["moved to x"]);
+    check_review_tip(&svg, "f@L40:dot:", &["after the branches join, a, b and k get their values from it", "Move from f to the value being prepared for a"], &["a.0.0"]);
+    check_review_tip(&svg, "a@L53:dot:", &["The loop's value owns a resource; a and b get their values from it when the loop ends"], &["a acquires"]);
+    for (var, line) in [("a", 12), ("a", 14), ("x", 20), ("x", 21), ("x", 23), ("s", 30), ("a", 39), ("a", 51), ("a", 53), ("a", 61)] {
+        assert!(!acquires(&svg, var, line), "{var}@L{line} acquires inside its initializer");
+    }
+    for (var, line) in [("a", 15), ("_b", 15), ("x", 24), ("y", 24), ("s", 33), ("t", 33), ("a", 43), ("b", 43), ("k", 43), ("a", 55), ("b", 55), ("a", 65), ("b", 65)] {
+        assert!(acquires(&svg, var, line), "{var}@L{line}");
+    }
+    let judged = common::contract::check("wt1_destructuring_lets", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|m| m.forbidden.iter().any(|q| q.0 == "INIT.F1")), "wt1_destructuring_lets: INIT.F1");
+}
+
+/// wt1 (intU7 follow-up 2): an arm's own mark says what that arm's value
+/// refers to, read on the arm's exit edge, not at the join (whose state
+/// merges every arm's, or, with `let n = 2`, only the arm that runs). The
+/// contract's requirement reads the same contents. A row shared by several
+/// arms keeps the joined contents.
+#[test]
+fn single_wt1_arm_marks_state_their_own_arm_contents() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("branch_call_ref_match");
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "w@L8:dot:", &["borrows a"], &["within b", "to b", "borrows b"]);
+    let judged = common::contract::check("branch_call_ref_match", &svg, &rv.facts().unwrap()["contract"]);
+    let w8: Vec<_> = judged.iter().filter(|m| m.var == "w" && m.line == 8 && m.elem == "dot").collect();
+    assert!(w8.iter().any(|m| m.required.iter().any(|q| q.0 == "INIT.C1" && q.3 == ["a"])), "{w8:?}");
+    assert!(!w8.iter().any(|m| m.required.iter().chain(&m.missing).any(|q| q.3.iter().any(|a| a == "b"))), "{w8:?}");
+    let svg = run_with_local_backend("let_ref_arms_1069").timeline_panel_string();
+    for (line, lender) in [(36, "x"), (37, "y"), (38, "z")] {
+        check_review_tip(&svg, &format!("r@L{line}:dot:"), &[&format!("r is a shared reference to {lender}")], &["can refer to x or y or z"]);
+    }
+    let svg = run_with_local_backend("repoint_match_arms_806").timeline_panel_string();
+    check_review_tip(&svg, "c@L9:dot:", &["c is a shared reference to y"], &["reference to w"]);
+    check_review_tip(&svg, "c@L10:dot:", &["c is a shared reference to z"], &["reference to w"]);
+    // (Control: `if c { v1.iter() } else { v2.iter() }` on one row.)
+    let svg = run_with_local_backend("branch_holder_lenders_1404").timeline_panel_string();
+    check_review_tip(&svg, "it@L40:dot:", &["it is an iterator over data within v1 or data within v2"], &[]);
+}
+
+/// wt1 (intU7 follow-up 3): a pattern binding named like the `let` it
+/// initializes (`let n = match o { Some(n) => n, … }`) is a different
+/// variable. A transport into it sits on its own column, and a clause that
+/// names both says where each is declared. (intU7: "Copy from n to the
+/// value being prepared for n", "v's resource is moved to v".)
+#[test]
+fn single_wt1_same_named_bindings_are_told_apart() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("exit_outer_borrow_unused").timeline_panel_string();
+    let clause = "Copy from n (declared on line 21) to the value being prepared for n (declared on line 20)";
+    let marks = rv_elements(&svg, "n@L21:dot:");
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    for (id, tip, ..) in &marks {
+        assert!(tip.contains(clause), "{id}: {tip}");
+        assert!(!tip.contains("Copy from n to"), "{id}: {tip}");
+        // (The receipt from `o` is the pattern binding's, on its own mark.)
+        assert_eq!(tip.contains("Copy from the Some payload of o to n"), id.contains("acquire"), "{id}: {tip}");
+    }
+    let svg = run_with_local_backend("pattern_columns_lenders_1201_1222").timeline_panel_string();
+    check_review_tip(&svg, "v@L38:dot:acquire+move", &["v's resource is moved to v (declared at L38:C9)",
+        "Move from v (declared at L38:C28) to v (declared at L38:C9)"], &["Move from v to v", "moved to v at L38"]);
+    check_review_tip(&svg, "x@L27:dot:acquire+move", &["which is stored in x (declared on line 26) after the branches join",
+        "its value was moved to x (declared on line 26) at L27"], &["Move from x to the value being prepared for x"]);
+    check_review_tip(&svg, "b@L50:dot:move", &["Move from b (declared on line 49) to the value being prepared for b (declared on line 48)"], &[]);
+}
+
+/// wt1 (intU7 follow-up 4): a call's result received by a binding is one
+/// clause, naming the callee as written with its path (`String::from`):
+/// the transport (with its path label), not also the arrow's receipt.
+/// (intU7: "… returned by String::from" and "… returned by from()" on one
+/// dot; "v receives the value returned by vec!" twice.)
+#[test]
+fn single_wt1_one_receipt_clause_per_transfer() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let receipts = |tip: &str| tip.split('•').filter(|c| c.contains("receives the value returned by")).count();
+    for (fixture, id, clause) in [
+        ("closure_capture_arm_tail_1523", "s5@L22:dot:", "On the Else path: the value being prepared for s5 receives the value returned by String::from"),
+        ("closure_capture_arm_tail_1523", "t4@L44:dot:", "On the Else path: the value being prepared for t4 receives the value returned by String::from"),
+        ("holder_closure_ref", "v@L2:dot:", "v receives the value returned by vec!"),
+        ("branch_call_ref_match", "a@L4:dot:", "a receives the value returned by String::from"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[clause], &["returned by from()"]);
+        for (mark, tip, ..) in rv_elements(&svg, id) { assert!(receipts(&tip) <= 1, "{fixture} {mark}: {tip}"); }
+    }
 }

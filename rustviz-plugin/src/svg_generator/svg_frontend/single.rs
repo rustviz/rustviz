@@ -841,12 +841,42 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
     attrs
 }
 
+/// S2: the destructuring pattern whose bindings a staged value is for
+/// (`StagedBinding::pattern`), by its bindings' names.
+fn staged_pattern(body: &SingleBody, sb: crate::facts::draw_model::StagedBinding) -> Option<&[String]> {
+    sb.pattern.and_then(|p| body.model.let_patterns.get(p.0)).map(Vec::as_slice)
+}
+
+/// A binding as a clause names it beside another binding of the same name
+/// (`BodyModel::same_names`, a pattern binding named like the `let` it
+/// initializes): with where it is declared, where that tells them apart
+/// (`told_apart_at`); else as written. `local`: the binding; `None`: the one binding of the
+/// name that isn't among `not` (the mark's own place).
+pub(super) fn told_apart(body: &SingleBody, name: &str, local: Option<rustc_middle::mir::Local>, not: &BTreeSet<rustc_middle::mir::Local>) -> String {
+    let styled = styled_name_html(name);
+    match crate::facts::draw_model::told_apart_at(&body.model.same_names, name, local, not) {
+        Some(at) => format!("{styled} (declared {at})"),
+        None => styled,
+    }
+}
+
 /// One sentence template for both a transfer dot and its return arrow.
 fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
-    let source = styled_name_html(&transfer.source);
-    let destination = if transfer.staged {
-        format!("the value being prepared for {}", styled_name_html(&transfer.destination))
-    } else { styled_name_html(&transfer.destination) };
+    // (Two bindings of one name, `Some(n) => n` into `let n`: each said with
+    // where it is declared. The receiving side's local is the transfer's,
+    // the other end's its proof's.)
+    let same = crate::expr_visitor_utils::display_text(&transfer.source) == crate::expr_visitor_utils::display_text(&transfer.destination);
+    let (source_local, destination_local) = if transfer.source_side {
+        (Some(transfer.local), transfer.proof.store.as_ref().filter(|p| p.projection.is_empty()).map(|p| p.local))
+    } else {
+        (transfer.proof.source.as_ref().filter(|p| p.projection.is_empty()).map(|p| p.local), Some(transfer.local))
+    };
+    let (source, destination) = match (same, source_local, destination_local) {
+        (true, Some(s), Some(d)) if s != d => (told_apart(body, &transfer.source, Some(s), &BTreeSet::new()),
+            told_apart(body, &transfer.destination, Some(d), &BTreeSet::new())),
+        _ => (styled_name_html(&transfer.source), styled_name_html(&transfer.destination)),
+    };
+    let destination = if transfer.staged { format!("the value being prepared for {destination}") } else { destination };
     let mut text = match transfer.how {
         "constant" if transfer.alternative => format!("{destination} can be initialized with the constant {source}"),
         "constant" => format!("{destination} is initialized with the constant {source}"),
@@ -1471,13 +1501,25 @@ fn model_arrow_events(
                     // binding gets it only where its `let` finishes.
                     use crate::facts::draw_model::LetInit;
                     let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
-                    let src = styled_name_html(&named.unwrap_or_else(|| from_ty.name()));
-                    let dst = styled_name_html(&to_place.clone().unwrap_or_else(|| to_ty.name()));
-                    let (value, when) = match sb.init {
-                        LetInit::Branch => ("this branch's value", format!("it is stored in {dst} after the branches join")),
-                        LetInit::Block => ("the block's value", format!("{dst} is initialized with it when the block ends")),
-                        LetInit::Loop => ("the loop's value", format!("{dst} is initialized with it when the loop ends")),
-                        LetInit::Expr => ("the initializer's value", format!("{dst} is initialized with it when the initializer finishes")),
+                    let src_name = named.unwrap_or_else(|| from_ty.name());
+                    let dst_name = to_place.clone().unwrap_or_else(|| to_ty.name());
+                    let src = styled_name_html(&src_name);
+                    let value = match sb.init {
+                        LetInit::Branch => "this branch's value",
+                        LetInit::Block => "the block's value",
+                        LetInit::Loop => "the loop's value",
+                        LetInit::Expr => "the initializer's value",
+                    };
+                    let when = crate::svg_generator::hover_messages::staged_binding_when(&dst_name, staged_pattern(body, sb), sb.init);
+                    // (From a binding into another of the same name, `Some(n) =>
+                    // n` into `let n`: each told apart by where it is declared.)
+                    let source_local = recs.first().and_then(|r| r.source_place.as_ref()).filter(|p| p.projection.is_empty()).map(|p| p.local);
+                    let (src, when) = match source_local.filter(|_| crate::expr_visitor_utils::display_text(&src_name) == crate::expr_visitor_utils::display_text(&dst_name)) {
+                        Some(local) => {
+                            let other = told_apart(body, &dst_name, None, &BTreeSet::from([local]));
+                            (told_apart(body, &src_name, Some(local), &BTreeSet::new()), when.replacen(&styled_name_html(&dst_name), &other, 1))
+                        }
+                        None => (src, when),
                     };
                     let mut chars = value.chars();
                     let value_cap = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
@@ -1505,7 +1547,7 @@ fn model_arrow_events(
                     let plain = format!("{} from {} to {}", crate::svg_generator::hover_messages::arrow_title(&ev),
                         styled_name_html(&from_ty.name()), styled_name_html(&to_ty.name()));
                     let title = if full != plain && !(from_fn && !matches!(arrow, Arrow::Borrow { .. })) {
-                        format!("{full}. {}", crate::svg_generator::hover_messages::staged_binding_gets(&to_place.clone().unwrap_or_else(|| to_ty.name()), sb.init))
+                        format!("{full}. {}", crate::svg_generator::hover_messages::staged_binding_gets(&to_place.clone().unwrap_or_else(|| to_ty.name()), staged_pattern(body, sb), sb.init))
                     } else { title };
                     titles.insert(id, title);
                 } else if staged && matches!(&ev, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. } | ExternalEvent::Move { .. } | ExternalEvent::Copy { .. }) {
@@ -1612,7 +1654,7 @@ fn model_arrow_events(
                     let (_, to_ty) = ResourceAccessPoint_extract(&ev);
                     let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
                     if let Some(title) = titles.get_mut(&id) {
-                        title.push_str(&format!(". {}", crate::svg_generator::hover_messages::staged_binding_gets(&dst, sb.init)));
+                        title.push_str(&format!(". {}", crate::svg_generator::hover_messages::staged_binding_gets(&dst, staged_pattern(body, sb), sb.init)));
                     }
                 }
                 if matches!(arrow, Arrow::Return { .. }) {
@@ -2144,7 +2186,7 @@ fn stroke_title(
                         stroke_cell(body, table, place, rap, leg, row, state, lane_of, source, entering, gives_value).and_then(|o| o.cell.ok()))
                     .or_else(|| binding_value(rap, copy).0.map(str::to_owned)),
             };
-            let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), what.as_deref(), sb.init);
+            let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, sb), what.as_deref(), sb.init);
             return if dead { titles::unreachable_title(true, &title) } else { title };
         }
     }
@@ -2443,12 +2485,13 @@ impl<'a> Ctx<'a> {
         if lenders.is_empty() { return None; }
         let how = if mutable { "mutably" } else { "immutably" };
         // (D1's arm wording, `event_dot_branch_value_borrows`, for a branch.)
+        let pattern = staged_pattern(self.body, sb);
         Some(match (sb.init, lenders.as_slice()) {
             (crate::facts::draw_model::LetInit::Branch, [one]) =>
-                format!("This branch's value {how} borrows {one}; it is stored in {} after the branches join.", styled_name_html(name)),
+                format!("This branch's value {how} borrows {one}; {}.", hm::staged_binding_when(name, pattern, sb.init)),
             (crate::facts::draw_model::LetInit::Branch, _) =>
-                format!("The selected branch's value {how} borrows {}; it is stored in {} after the branches join.", lenders.join(" or "), styled_name_html(name)),
-            _ => hm::staged_binding_value(name, Some(&format!("{how} borrows {}", lenders.join(" or "))), sb.init),
+                format!("The selected branch's value {how} borrows {}; {}.", lenders.join(" or "), hm::staged_binding_when(name, pattern, sb.init)),
+            _ => hm::staged_binding_value(name, pattern, Some(&format!("{how} borrows {}", lenders.join(" or "))), sb.init),
         })
     }
 
@@ -2809,7 +2852,7 @@ impl<'a> Ctx<'a> {
                     });
                 let text = if let Some(sb) = b.staged {
                     // S2: a nested branch's join inside the initializer.
-                    hm::staged_binding_value(name, self.binding_value(local).0, sb.init)
+                    hm::staged_binding_value(name, staged_pattern(self.body, sb), self.binding_value(local).0, sb.init)
                 } else if b.changed && b.branch.is_none() && b.looped.is_some() {
                     hm::event_dot_loop_head_maybe_moved(name)
                 } else { self.join_title(branch, b.row, before) };
@@ -2962,7 +3005,7 @@ impl<'a> Ctx<'a> {
                     let refers = reference_lenders_at(self.body, self.table, self.place, self.rap, &b.leg, b.row, self.cols).filter(|_| self.rap.is_ref())
                         .map(|ls| format!("is a {} reference to {}", if self.rap.is_mutref() { "mutable" } else { "shared" }, ls.into_iter().collect::<Vec<_>>().join(" or ")));
                     lines.push(self.staged_ref_line(b.row, staged).filter(|_| self.rap.is_ref())
-                        .unwrap_or_else(|| hm::staged_binding_value(name, refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0), staged.init)));
+                        .unwrap_or_else(|| hm::staged_binding_value(name, staged_pattern(self.body, staged), refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0), staged.init)));
                 }
                 // D13: a value the desugaring hands over (the loop's next
                 // item, a closure call's result) is stated as the written
@@ -3200,9 +3243,23 @@ impl<'a> Ctx<'a> {
                             (_, None) if staged_to.is_some() => {
                                 let (sb, to) = staged_to.expect("guarded");
                                 let what = format!("{n}'s {res} is moved into");
-                                hm::staged_binding_move(&what, &to, sb.init)
+                                let text = hm::staged_binding_move(&what, &to, staged_pattern(self.body, sb), sb.init);
+                                // (Into a binding of the same name: that one, told apart.)
+                                if crate::expr_visitor_utils::display_text(&to) == crate::expr_visitor_utils::display_text(name) {
+                                    let other = told_apart(self.body, &to, None, &self.place.locals);
+                                    match text.rfind(&styled_name_html(&to)) {
+                                        Some(i) => format!("{}{other}{}", &text[..i], &text[i + styled_name_html(&to).len()..]),
+                                        None => text,
+                                    }
+                                } else { text }
                             }
-                            (_, None) if exact_destination.is_some() => format!("{n}'s {res} is moved to {}", styled_name_html(exact_destination.as_ref().unwrap())),
+                            (_, None) if exact_destination.is_some() => {
+                                let to = exact_destination.as_ref().unwrap();
+                                let to = if crate::expr_visitor_utils::display_text(to) == crate::expr_visitor_utils::display_text(name) {
+                                    told_apart(self.body, to, None, &self.place.locals)
+                                } else { styled_name_html(to) };
+                                format!("{n}'s {res} is moved to {to}")
+                            }
                             _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                         });
                     }
@@ -3547,7 +3604,10 @@ impl<'a> Ctx<'a> {
                         let info = self.table.loan(self.body.function, end.loan);
                         if !end.later_continuing.is_empty() {
                             events.push("hold_end");
-                            if holder.is_some_and(|h| h.live || h.proven) { end_lines.push(format!("{n} stops using its reference on this path")); }
+                            // (Its reference to the loan's lender: a repointed reference
+                            // can refer to another place now.)
+                            let to = match &end.lender { Some(Lender::Column(l)) => format!(" to {}", styled_name_html(l)), _ => String::new() };
+                            if holder.is_some_and(|h| h.live || h.proven) { end_lines.push(format!("{n} stops using its reference{to} on this path")); }
                             let holders = end.later_continuing.iter().map(|h| styled_name_html(&h.name)).collect::<Vec<_>>().join(" or ");
                             end_lines.push(format!("This local loan end does not establish unrestricted access on the continuation: the lifetime carried by {holders} constrains this loan there. A carrier's lifetime can constrain access even when it holds no reference"));
                         } else if let Some(holder) = holder.filter(|h| h.live) {
@@ -4033,6 +4093,12 @@ impl<'a> Ctx<'a> {
                 if r.result_store.as_ref() != Some(&at) || arrow_row(&r.arrow) == b.row && !macro_result { continue; }
                 let Arrow::Move { to, .. } = &r.arrow else { continue };
                 if to != name || r.from_protocol.is_some() || r.staged_branch_result { continue; }
+                // (One receipt clause per transfer: tr1's transport states
+                // this one on this column's mark, with its path. A staged
+                // transport, with no column, is the call row's note, and
+                // this mark the store's.)
+                if self.body.model.transfers.iter().any(|t| t.how == "receipt" && !t.column.is_empty() && t.producer.is_some() && t.producer == r.at
+                    && t.proof.final_at == r.result_store && self.place.locals.contains(&t.local)) { continue; }
                 if let Some(call) = &r.from_call {
                     // (S2: stored before the binding's `let` finishes, the
                     // result is the initializer's value, not yet the binding's,
@@ -4754,7 +4820,7 @@ fn render_with(
             // (S2: a branch inside a staged `let` initializer joins the
             // arms' values, which the binding gets where its `let` finishes.)
             let line = match place.staged_branches.get(*key) {
-                Some(sb) => crate::svg_generator::hover_messages::staged_binding_value(rap.name(),
+                Some(sb) => crate::svg_generator::hover_messages::staged_binding_value(rap.name(), staged_pattern(body, *sb),
                     binding_value(rap, vd.state_table.place_value_type(body.function, rap.name(), &place.locals).is_some_and(|t| t.copy)).0, sb.init),
                 None => ctx.join_title(body.branch_hirs.get(*key).copied(), join, None),
             };
