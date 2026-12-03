@@ -459,6 +459,34 @@ fn describes_partial_move(segment: &Seg) -> bool {
         || (segment.tip.contains("The pattern moved ") && segment.tip.contains("payload out; nothing is left"))
 }
 
+/// A route caption describes the control edge, not the value on it. Only
+/// the complete caption on a diagonal has this role: appended claims and
+/// actual vertical ownership intervals still need the restriction.
+fn route_caption(segment: &Seg) -> bool {
+    !segment.main && !segment.lines.is_empty()
+        && segment.lines.iter().all(|&(x1, _, x2, _)| (x1 - x2).abs() > 0.01)
+        && segment.tip.strip_prefix("This segment leads into the ")
+            .and_then(|s| s.strip_suffix(" branch."))
+            .is_some_and(|label| !label.is_empty() && !label.contains(" / ") && !label.contains(". "))
+}
+
+/// Follow the painted route to its claim. Model metadata alone cannot
+/// establish a connection. Stop at a drawn initialization: the restriction
+/// belongs to the preceding value, not the newly assigned one.
+fn restricted_continuation(fig: &Fig, segment: &Seg, seen: &mut HashSet<String>) -> bool {
+    if !route_caption(segment) { return segment.tip.contains(WHOLE_RESTRICTED); }
+    if !seen.insert(segment.id.clone()) { return false; }
+    let n = segment.lines.len() as f64;
+    let (x, y) = segment.lines.iter().map(|&(x1, y1, x2, y2)| {
+        if y1 > y2 { (x1, y1) } else { (x2, y2) }
+    }).fold((0.0, 0.0), |(x, y), (a, b)| (x + a / n, y + b / n));
+    if fig.dots.iter().any(|d| d.hash == segment.hash && d.has_any(INIT)
+        && (d.x - x).hypot(d.y - y) < 0.5) { return true; }
+    let next: Vec<_> = fig.segs.iter().filter(|s| s.hash == segment.hash && s.live()
+        && !s.gray() && s.id != segment.id && meets(s, x, y).1).collect();
+    !next.is_empty() && next.into_iter().all(|s| restricted_continuation(fig, s, &mut seen.clone()))
+}
+
 /// A payload move can share the generic `move` tag with a whole move.
 /// Read the painted continuation's restriction when the dot describes a
 /// pattern transfer or leaves the kind of move unspecified.
@@ -642,7 +670,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // A partially moved aggregate can still carry its remaining
             // fields. Its trunk must state the same whole-value restriction.
             let partial = d.tip.contains(WHOLE_RESTRICTED)
-                && outgoing().all(|s| s.tip.contains(WHOLE_RESTRICTED));
+                && outgoing().all(|s| restricted_continuation(fig, s, &mut HashSet::new()));
             if !partial {
                 out.push(("owner-after-maybe-moved-join", d.describe()));
             }
@@ -1026,6 +1054,38 @@ mod unit {
         let r = [header("r", 2), line("r", 2, 95, 155, "full_privilege"),
                  dot("r", 2, 95, "mutable_borrow", false, "b"), dot("r", 2, 155, "static_die ref_go_out_of_scope", false, "e")].concat();
         assert_eq!(invs(&r), vec!["borrow-kind-mismatch"]);
+    }
+
+    /// K198: moving p.a on one path prohibits using p as a whole (E0382)
+    /// until p.a is assigned. A route caption makes no ownership claim;
+    /// the connected arm interval must still carry the restriction.
+    #[test]
+    fn a_partial_join_follows_route_captions_to_the_actual_claim() {
+        let title = "p may be partially moved: p.a may have been moved out, so p can't be used as a whole";
+        let start = [header("p", 1), line("p", 1, 95, 155, "full_privilege"),
+            dot("p", 1, 95, "acquire", false, "init"),
+            dot("p", 1, 155, "branch_join branch", false, title)].concat();
+        let route = r#"<line data-hash="1" x1="70" y1="155" x2="90" y2="175"
+            data-rv-id="route" data-rv-kind="branch_line" data-rv-part="line"
+            data-rv-var="p" data-rv-state="full_privilege"
+            data-tooltip-text="This segment leads into the if branch."/>"#;
+        let claim = |tip: &str| format!(r#"<line data-hash="1" x1="90" y1="175" x2="90" y2="215"
+            data-rv-id="claim" data-rv-kind="branch_line" data-rv-part="line"
+            data-rv-var="p" data-rv-state="full_privilege" data-tooltip-text="{tip}"/>"#);
+        assert!(!invs(&format!("{start}{route}{}", claim(title))).contains(&"owner-after-maybe-moved-join"));
+        assert!(invs(&format!("{start}{route}{}", claim("p is the owner of the resource")))
+            .contains(&"owner-after-maybe-moved-join"));
+        let lie = route.replace("if branch.", "if branch. p is the owner of the resource");
+        assert!(invs(&format!("{start}{lie}{}", claim(title))).contains(&"owner-after-maybe-moved-join"));
+        let assigned = dot("p", 1, 175, "acquire", false, "p gets a new value")
+            .replace("cx=\"70\"", "cx=\"90\"");
+        assert!(!invs(&format!("{start}{route}{assigned}{}", claim("p is the owner of the resource")))
+            .contains(&"owner-after-maybe-moved-join"));
+        // A model cell cannot excuse a disconnected painted interval.
+        let gap = claim(title).replace("y1=\"175\"", "y1=\"185\"")
+            .replace("data-rv-id=", "data-rv-cell=\"connected-in-model\" data-rv-id=");
+        let violations = check(&parse(&svg(&format!("{start}{route}{gap}"), "")), "");
+        assert!(violations.iter().any(|(i, _)| *i == "line-starts-nowhere"));
     }
 
     fn arrow(from: &str, to: &str, ev: &str, line: u32) -> String {
