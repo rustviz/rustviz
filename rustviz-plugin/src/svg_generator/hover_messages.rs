@@ -2598,9 +2598,13 @@ pub(crate) fn event_dot_reference_store(write: &crate::facts::value_flow::Refere
         format!("{} is modified through {reference} (at {place})",
             target.unwrap_or_else(|| format!("The value at {place}")))
     } else {
-        let target = target.map(|name| format!(", changing {name}")).unwrap_or_default();
+        let target = target.filter(|_| write.referent.as_ref() != Some(&write.place))
+            .map(|name| format!(", changing {name}")).unwrap_or_default();
         format!("{place} is assigned a new value through {reference}{target}")
     };
+    if write.caller_referent {
+        text.push_str(" in the caller's value");
+    }
     if write.drops_old {
         text.push_str("; the old value is dropped and the new one stored there");
     }

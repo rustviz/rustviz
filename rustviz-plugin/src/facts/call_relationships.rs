@@ -101,6 +101,9 @@ pub(crate) enum ReturnSource {
         projection: Vec<Projection>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         string_contents: bool,
+        /// An element/slice view, rather than the exact input place.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        within: bool,
     },
     Capture {
         field: usize,
@@ -317,7 +320,7 @@ pub(super) fn collect<'tcx>(
             .unwrap_or_default();
         if direct.is_some_and(|(def, _)| tcx.is_diagnostic_item(Symbol::intern("string_as_str"), def)) {
             return_sources = Some(BTreeSet::from([ReturnSource::Input {
-                index: 0, projection: Vec::new(), string_contents: true,
+                index: 0, projection: Vec::new(), string_contents: true, within: false,
             }]));
         }
         let enum_holds_reference = (!return_payloads.is_empty()).then(|| {
@@ -330,7 +333,7 @@ pub(super) fn collect<'tcx>(
         let location = body.terminator_loc(bb);
         let lender = |sources: &BTreeSet<ReturnSource>, result: Place<'tcx>| {
             let mut present = sources.iter().filter(|source| **source != ReturnSource::Absent);
-            let ReturnSource::Input { index, projection, string_contents } = present.next()? else { return None };
+            let ReturnSource::Input { index, projection, string_contents, within: false } = present.next()? else { return None };
             if present.next().is_some()
                 || !matches!(projection.as_slice(), [] | [Projection::Deref])
                 || kind != CallKind::Direct
@@ -569,7 +572,7 @@ fn return_sources<'tcx>(
     let mut work: Vec<_> = blocks
         .iter()
         .filter(|&&bb| matches!(body[bb].terminator().kind, TerminatorKind::Return))
-        .map(|&bb| (body.terminator_loc(bb), result, span.is_none(), false, false))
+        .map(|&bb| (body.terminator_loc(bb), result, span.is_none(), false, false, false))
         .collect();
     let exposed: Vec<_> = blocks
         .iter()
@@ -588,8 +591,8 @@ fn return_sources<'tcx>(
         sources.insert(ReturnSource::Unknown);
     }
     let mut call_writes = BTreeMap::new();
-    'trace: while let Some((at, mut place, mut selected, string_contents, mut address)) = work.pop() {
-        if !seen.insert((at, place, selected, string_contents, address)) {
+    'trace: while let Some((at, mut place, mut selected, string_contents, mut address, within)) = work.pop() {
+        if !seen.insert((at, place, selected, string_contents, address, within)) {
             continue;
         }
         // A loop that follows a recursive projection need not reach a
@@ -673,10 +676,19 @@ fn return_sources<'tcx>(
             }
         }
         if at.block == START_BLOCK && selected {
+            // A borrow of a slice element/subslice is a view of the input.
+            // Loading a reference stored in an element is not such a view.
+            let selected_projection = if address {
+                place.projection.iter().position(|p| matches!(p,
+                    ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. }))
+                    .filter(|&i| !place.projection[i..].contains(&ProjectionElem::Deref))
+            } else { None };
+            let steps = selected_projection.map_or(place.projection.as_slice(), |i| &place.projection[..i]);
+            let within = within || selected_projection.is_some();
             let source = body
                 .args_iter()
                 .position(|l| l == place.local)
-                .zip(projection(&place.projection))
+                .zip(projection(steps))
                 .map(|(index, projection)| {
                     if tcx.is_closure_like(body.source.def_id()) && index == 0 {
                         let fields = if body.local_decls[place.local].ty.is_ref() {
@@ -685,13 +697,13 @@ fn return_sources<'tcx>(
                             &projection
                         };
                         match fields {
-                            [Projection::Field(field), rest @ ..] if !string_contents => {
+                            [Projection::Field(field), rest @ ..] if !string_contents && !within => {
                                 ReturnSource::Capture { field: *field, projection: rest.to_vec() }
                             }
                             _ => ReturnSource::Unknown,
                         }
                     } else {
-                        ReturnSource::Input { index, projection, string_contents }
+                        ReturnSource::Input { index, projection, string_contents, within }
                     }
                 })
                 .unwrap_or(ReturnSource::Unknown);
@@ -705,6 +717,7 @@ fn return_sources<'tcx>(
             let mut source = place;
             let mut selected = selected;
             let mut string_contents = string_contents;
+            let mut within = within;
             if let TerminatorKind::Call { func, args, destination, target: Some(target), .. } = &term.kind {
                 if *target == at.block
                     && starts_with(place, *destination)
@@ -720,13 +733,17 @@ fn return_sources<'tcx>(
                                 .and_then(|t| t.ty_adt_def())
                                 .is_some_and(|d| tcx.is_lang_item(d.did(), rustc_hir::LangItem::String))
                     });
-                    let Some(arg) = args.first().and_then(|arg| arg.node.place()).filter(|_| string_view) else {
+                    let index_view = address && super::draw_model::call_protocol(tcx, func) == Some("index")
+                        && super::draw_model::std_impl(tcx, body, func)
+                        && place.projection[destination.projection.len()..] == [ProjectionElem::Deref];
+                    let Some(arg) = args.first().and_then(|arg| arg.node.place()).filter(|_| string_view || index_view) else {
                         sources.insert(ReturnSource::Unknown);
                         continue;
                     };
                     source = arg.project_deeper(&place.projection[destination.projection.len()..], tcx);
                     selected |= span.is_some_and(|s| term.source_info.span.source_equal(s));
-                    string_contents = true;
+                    string_contents |= string_view;
+                    within |= index_view;
                 } else if call_writes.entry(pred).or_insert_with(|| writable_arguments(
                     tcx, body, blocks, body.terminator_loc(pred), args.iter().filter_map(|arg| arg.node.place()),
                 )).iter().any(|&exposed| may_write(place, exposed, address)) {
@@ -734,7 +751,7 @@ fn return_sources<'tcx>(
                     continue;
                 }
             }
-            work.push((body.terminator_loc(pred), source, selected, string_contents, address));
+            work.push((body.terminator_loc(pred), source, selected, string_contents, address, within));
         }
     }
     (!sources.is_empty()).then_some(sources)

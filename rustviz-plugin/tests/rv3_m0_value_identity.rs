@@ -3,8 +3,8 @@
 // `if let [x, rest @ ..] = v.as_slice()` borrows an element and a subslice
 // of the slice as_slice returns, not the whole result; a parameter's
 // incoming reference saved in a local survives the parameter's
-// reassignment; a branch's two values are complete alternatives, a call
-// with no summary makes the set incomplete; an `Err` arm can't take the
+// reassignment; a branch's two values are complete alternatives, including
+// the supported slice iterator's element view; an `Err` arm can't take the
 // payload of an `Ok` value; a branch's value passed to a call comes from
 // a or b on their own paths; a call result put in a struct literal is
 // passed inside that struct.

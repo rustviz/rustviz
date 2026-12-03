@@ -28,6 +28,8 @@ pub struct SvgMark {
     pub detail: String,
     pub hash: String,
     pub leg: Option<String>,
+    /// A model-labelled stroke arriving at a dot, not leaving it (G4).
+    pub incoming: bool,
     pub text: String,
 }
 
@@ -64,6 +66,7 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
             detail: n.attribute("data-rv-event").or(n.attribute("data-rv-state")).unwrap_or("").to_owned(),
             hash: n.attribute("data-hash").unwrap_or("").to_owned(),
             leg: n.attribute("data-rv-leg").map(str::to_owned),
+            incoming: n.attribute("data-rv-incoming") == Some("true"),
             text: clean(t),
         });
     }
@@ -108,6 +111,8 @@ fn usable(lc: &str, how: &str) -> bool {
         "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
             "can't be accessed", "no access"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
+        "moved" => any(lc, &["was moved", "moved out", "already moved", "has been moved"]),
+        "unassigned" => any(lc, &["no value yet", "not initialized", "uninitialized", "never initialized", "never assigned", "hasn't been made yet"]),
         "maybe" => any(lc, &["may ", "might", "maybe", "some paths", "possibly", "one path", "if ", "depending", "borrow checker"]),
         _ => false,
     }
@@ -139,6 +144,34 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         _ => names(text, n) || n.contains("::") && names(text, n.rsplit("::").next().unwrap_or(n)),
     };
     match fact {
+        // A desugared protocol's transfer (D13), folded into the written
+        // source's mark: it names the source and states the protocol's
+        // effect in the student's terms, not the compiler's call.
+        "protocol_transport" => {
+            name(arg(0)) && match arg(2) {
+                "for-loop" => any(&lc, &["iterator", "each element", "each pass"]),
+                "try" => any(&lc, &["`?`", "successful", "residual"]),
+                "closure-call" => any(&lc, &["closure call", "called", "call to"]),
+                "index" => any(&lc, &["element", "indexed", "[", "index"]),
+                "deref" => any(&lc, &["referent", "points to", "contents", "deref"]),
+                _ => false,
+            } && match arg(1) {
+                "copy" => any(&lc, &["cop", "receives", "gives"]),
+                "move" => any(&lc, &["mov", "receives", "gives"]),
+                _ => any(&lc, &["borrow", "reference"]),
+            }
+        }
+        "transport_clause" => {
+            let how = match arg(0) {
+                "copy" => "copy", "move" => "move", "receipt" => "receives",
+                "return" => "returned", "argument" => "passed", "shared" => "shared reference", "mut" => "mutable reference",
+                "constant" => "constant", "carried" => "travels with", _ => return false,
+            };
+            // Both endpoints must occur in the same clause. An unrelated
+            // neighbour that merely mentions the destination is not a fold.
+            text.split(" || ").flat_map(|mark| mark.split(" | ")).any(|clause| clause.to_lowercase().contains(how)
+                && names(clause, arg(1)) && names(clause, arg(2)))
+        }
         "name" => name(arg(0)),
         "names_all" => args.iter().all(|a| name(a)),
         "names_any" => args.iter().any(|a| name(a)),
@@ -157,7 +190,8 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             }
         }
         "resource" => any(&lc, &["resource", "ownership", "owns", "owner"]),
-        "value" => any(&lc, &["value", "holds", "owns", "owner", "cop", "closure", "reference"]),
+        "value" => any(&lc, &["value", "holds", "owns", "owner", "cop", "closure", "reference",
+            "immutably borrows", "mutably borrows", "is a mutable borrow from the caller", "is an immutable borrow from the caller"]),
         "reference" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["reference", "borrow", "refers"]),
         "reference_any" => any(&lc, &["reference", "borrow", "refers"]),
         "usable" => usable(&lc, arg(0)),
@@ -387,7 +421,11 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                 (!clause.contains("some paths")).then(|| (*phrase).to_owned())
             })
         }),
-        "write_misread" => first(&["(moved from"]).or_else(|| subject(&[" is given a copy", " mutably borrows", " immutably borrows", " is borrowed here"])),
+        "write_misread" => first(&["(moved from"])
+            .or_else(|| subject(&[" is given a copy", " is borrowed here"]))
+            // Compiler evidence may identify a separate binding on this
+            // combined dot. Its holder clause does not describe the store.
+            .or_else(|| (arg(1) != "binding").then(|| subject(&[" mutably borrows", " immutably borrows"])).flatten()),
         _ => None,
     }
 }
@@ -453,11 +491,11 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
     };
     // G4: what an arrow or call icon at a dot, or the stroke that starts
     // there, states.
-    let neighbours = |var: &str, line: usize| -> String {
+    let neighbours = |var: &str, line: usize, ownership: bool| -> String {
         marks.iter().filter(|n| match n.elem.as_str() {
             "arrow" => n.line == line && (n.var == var || n.to == var),
             "call" => n.line == line && n.var == var,
-            "line" | "branch_line" => n.line == line && n.var == var && !n.detail.ends_with("_gray"),
+            "line" | "branch_line" => n.line == line && n.var == var && (!ownership || !n.incoming) && !n.detail.ends_with("_gray"),
             _ => false,
         }).map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ")
     };
@@ -484,12 +522,12 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             for q in r["forbidden"].as_array().into_iter().flatten() { let q = req_of(q); if !forbid.contains(&q) { forbid.push(q); } }
             for i in r["info"].as_array().into_iter().flatten().filter_map(|i| i.as_str()) { info.push(i.to_owned()); }
         }
-        let around = if m.elem == "dot" {
-            let mut t = neighbours(&m.var, m.line);
+        let around = |ownership| if m.elem == "dot" {
+            let mut t = neighbours(&m.var, m.line, ownership);
             // (A part's move: its parent's dot and stroke there, too.)
             // (and the parent's stroke just after it: "p is partly moved")
             if let Some((parent, _)) = m.var.rsplit_once('.') {
-                let p = marks.iter().filter(|n| n.line == m.line && (n.var == parent && matches!(n.elem.as_str(), "dot" | "line" | "branch_line")
+                let p = marks.iter().filter(|n| !ownership || !n.incoming).filter(|n| n.line == m.line && (n.var == parent && matches!(n.elem.as_str(), "dot" | "line" | "branch_line")
                         || n.elem == "arrow" && (n.var == parent || n.to == parent))
                         || n.var == parent && matches!(n.elem.as_str(), "line" | "branch_line") && n.line <= m.line && n.line_end.is_some_and(|e| e > m.line))
                     .map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
@@ -497,8 +535,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             }
             t
         } else { String::new() };
-        let with_neighbours = format!("{text} || {around}");
-        let missing: Vec<_> = required.iter().filter(|(_, _, fact, args)| !states(fact, args, &with_neighbours)).cloned().collect();
+        let with_neighbours = format!("{text} || {}", around(false));
+        let receipt_neighbours = format!("{text} || {}", around(true));
+        // Y2: an incoming state cannot establish a new owned value at a
+        // receipt. Other rule families retain their existing attribution;
+        // their occurrence/endpoint judgments belong to their own tasks.
+        let missing: Vec<_> = required.iter().filter(|(rule, _, fact, args)| {
+            let text = if matches!(rule.as_str(), "INIT.R1" | "MOVEIN.R1") { &receipt_neighbours } else { &with_neighbours };
+            !states(fact, args, text)
+        }).cloned().collect();
         let forbidden: Vec<_> = forbid.iter().filter_map(|(rule, kind, fact, args)| claims(fact, args, &text).map(|e| (rule.clone(), kind.clone(), fact.clone(), e))).collect();
         out.push(Judged {
             fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
@@ -511,6 +556,11 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         let var = c["var"].as_str().unwrap_or("").to_owned();
         let lines: Vec<usize> = c["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_u64().map(|l| l as usize)).collect();
         let line = lines.first().copied().unwrap_or(0);
+        let target = |m: &&SvgMark| c["target"].as_array().is_none_or(|t| {
+            t[0].as_str() == Some(m.elem.as_str()) && match t[1].as_u64() {
+                Some(hash) => m.hash == hash.to_string(), None => m.hash.is_empty(),
+            } && t.get(2).and_then(|d| d.as_str()).is_none_or(|detail| m.detail == detail)
+        });
         if rule == "CENSUS.TRANSFER" || rule == "CENSUS.RESULT" {
             let status = c["status"].as_str().unwrap_or("").to_owned();
             let (from, to) = (c["from"].as_str().unwrap_or(""), c["to"].as_str().unwrap_or(""));
@@ -528,28 +578,43 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             });
             // A folded transfer (D13, G4): one of its targets' dots on this
             // row, with the arrows at it and the stroke it starts, states it.
-            let targets: Vec<(String, usize, Vec<(String, String, String, Vec<String>)>)> = c["targets"].as_array().into_iter().flatten()
+            // A target the renderer attached to an exact mark (kind, column
+            // hash, event detail) is that mark alone, in one clause.
+            type Target<'c> = (String, usize, Vec<(String, String, String, Vec<String>)>, Option<&'c Vec<serde_json::Value>>);
+            let targets: Vec<Target> = c["targets"].as_array().into_iter().flatten()
                 .map(|t| (t["var"].as_str().unwrap_or("").to_owned(), t["line"].as_u64().map_or(line, |l| l as usize),
-                    t["facts"].as_array().into_iter().flatten().map(req_of).collect())).collect();
+                    t["facts"].as_array().into_iter().flatten().map(req_of).collect(), t["mark"].as_array())).collect();
             let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
                 && r["line"].as_u64() == Some(m.line as u64));
             let mut stated_by = None;
-            for (target, at, facts) in &targets {
+            for (target, at, facts, mark) in &targets {
+                if let Some(t) = mark {
+                    let carrying = |m: &&SvgMark| t[0].as_str() == Some(m.elem.as_str()) && match t[1].as_u64() {
+                        Some(hash) => m.hash == hash.to_string(), None => m.hash.is_empty(),
+                    } && t.get(2).and_then(|d| d.as_str()).is_none_or(|detail| m.detail == detail);
+                    for m in marks.iter().filter(|m| m.line == *at && m.var == *target).filter(carrying).filter(in_body) {
+                        if facts.iter().all(|(_, _, fact, args)| states(fact, args, &m.text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
+                    }
+                    continue;
+                }
                 // (The target place's own dot; its variable's where the place has none.)
                 let exact = marks.iter().any(|m| m.elem == "dot" && m.line == *at && m.var == *target);
                 for m in marks.iter().filter(|m| m.elem == "dot" && m.line == *at && if exact { m.var == *target } else { root(&m.var) == root(target) }).filter(in_body) {
-                    let text = format!("{} || {}", m.text, neighbours(&m.var, m.line));
+                    let text = format!("{} || {}", m.text, neighbours(&m.var, m.line, false));
                     if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
                 }
             }
-            let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow");
+            // (A transport fold names its carrying mark; one with no target
+            // can't be verified.)
+            let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow")
+                && !status.ends_with(" folded:transport");
             let ok = drawn || exempt || stated_by.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
             let mut info: Vec<String> = if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] }
                 else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
             info.extend(stated_by);
             if !ok && !targets.is_empty() {
-                info.push(format!("targets: {}", targets.iter().map(|(v, l, _)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
+                info.push(format!("targets: {}", targets.iter().map(|(v, l, ..)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
             }
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None, kinds: vec![kind],
@@ -564,7 +629,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         // a temporary or a note), in this body.
         let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
             && r["line"].as_u64() == Some(m.line as u64));
-        let cands: Vec<&SvgMark> = marks.iter().filter(|m| (var.is_empty() || m.var == var) && in_body(m)
+        let cands: Vec<&SvgMark> = marks.iter().filter(target).filter(|m| (var.is_empty() || m.var == var) && in_body(m)
             && lines.iter().any(|&l| l >= m.line && l <= m.line_end.unwrap_or(m.line))).collect();
         let text = cands.iter().map(|m| m.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
         let stated = states(&q.2, &q.3, &text);
@@ -739,4 +804,39 @@ fn mixed_loan_end_claims_require_the_exact_qualifier() {
     let deref = vec!["r".to_owned(), "loan:the data behind v".to_owned()];
     assert!(claims("borrow_ends", &deref, "r's immutable borrow ends; this is the borrow of the data behind v").is_none());
     assert!(claims("borrow_ends", &deref, "r's immutable borrow ends; this is the borrow of v").is_some());
+}
+
+#[test]
+fn w2_separate_binding_does_not_excuse_false_write_claims() {
+    let binding = vec!["r".to_owned(), "binding".to_owned()];
+    assert!(claims("write_misread", &binding,
+        "r mutably borrows a value | *r is assigned a new value through r").is_none());
+    assert!(claims("write_misread", &["r".to_owned()], "r mutably borrows a value").is_some());
+    for false_clause in ["r is borrowed here", "r is given a copy", "(moved from x)"] {
+        assert!(claims("write_misread", &binding,
+            &format!("r mutably borrows a value | {false_clause}")).is_some());
+    }
+}
+
+#[test]
+fn transfer_fold_requires_one_clause_on_its_selected_mark() {
+    let args = vec!["move".to_owned(), "source".to_owned(), "destination".to_owned()];
+    assert!(states("transport_clause", &args, "Move from source to destination"));
+    assert!(!states("transport_clause", &args, "source is moved | destination holds a value"));
+    assert!(!states("transport_clause", &args, "source is moved || destination holds a value"));
+    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="source" data-rv-line="3" data-hash="7" data-tooltip-text="Move from source to destination"/></svg>"#;
+    let fold = |mark: serde_json::Value| serde_json::json!({"marks": [{"elem": "dot", "var": "source", "line": 3, "fn_line": 1}], "census": [{
+        "rule": "CENSUS.TRANSFER", "fn_line": 1, "var": "source", "lines": [3], "from": "source", "to": "destination",
+        "status": "move folded:transport",
+        "targets": [{"var": "source", "line": 3, "mark": mark,
+            "facts": [{"rule": "CENSUS.TRANSFER", "kind": "census:transfer", "fact": "transport_clause", "args": args}]}]
+    }]});
+    assert!(!check("fixture", svg, &fold(serde_json::json!(["dot", 8, ""]))).last().unwrap().missing.is_empty());
+    assert!(check("fixture", svg, &fold(serde_json::json!(["dot", 7, ""]))).last().unwrap().missing.is_empty());
+    // Another event on the same column and row cannot carry this fold.
+    assert!(!check("fixture", svg, &fold(serde_json::json!(["dot", 7, "move"]))).last().unwrap().missing.is_empty());
+    // A transport fold names its carrying mark; without one it is not verified.
+    let mut unnamed = fold(serde_json::Value::Null);
+    unnamed["census"][0]["targets"] = serde_json::json!([]);
+    assert!(!check("fixture", svg, &unnamed).last().unwrap().missing.is_empty());
 }

@@ -112,6 +112,7 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("CENSUS.DROP", "census:drop", "every drop that drops something is stated on some mark"),
     ("CENSUS.TRANSFER", "census:transfer", "every true transfer is drawn or deliberately folded (D13)"),
     ("CENSUS.RESULT", "census:result", "every call result's transport is drawn or stated where it goes (T2)"),
+    ("CENSUS.STORE", "census:receipt", "a transport the flow service names (selected operand, call or iterator result) is stated on its exact receiving mark"),
     ("INIT.F1", "dot:*", "no binding claim inside its unfinished initializer (D1)"),
     ("INIT.F2", "dot:init", "an aggregate is not a copy of one of its operands"),
     ("G5.F1", "stroke:*", "possible or region-only loans do not prove actual contents"),
@@ -193,6 +194,13 @@ pub(crate) struct Census {
     pub effect: Option<crate::facts::draw_model::EffectId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disposition: Option<String>,
+    /// Exact carrying SVG element (kind, column hash, event detail). A
+    /// fork and a receipt can share a column and row; notes have no hash.
+    pub target: Option<(&'static str, Option<u64>, String)>,
+    /// For a transport (`CENSUS.STORE`): the MIR call that produced the
+    /// value, which the call-result census (`CENSUS.RESULT`) folds into.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub producer: Option<String>,
 }
 
 /// M0's effect-identity census for one body: how many effects carry each
@@ -220,6 +228,11 @@ pub(crate) struct FoldTarget {
     /// The dot's row when it isn't the transfer's (a panel line).
     pub line: Option<usize>,
     pub facts: Vec<Req>,
+    /// The exact carrying SVG element (kind, column hash, event detail)
+    /// when the renderer attached the transport there (`transport`): only
+    /// that mark, by itself, can state it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<(&'static str, Option<u64>, String)>,
 }
 
 #[derive(Default, Serialize)]
@@ -238,8 +251,6 @@ pub(crate) struct BodyIndex {
     /// Every fact by row.
     /// Every fact by row, with its full MIR occurrence (M0 identity).
     pub facts: BTreeMap<usize, Vec<(Fact, crate::facts::Occurrence, Vec<String>)>>,
-    /// Transfer facts indexed into BodyModel::fact_effects (existing full IDs).
-    pub transfers: Vec<(usize, usize, Fact)>,
     pub dead_lines: BTreeSet<usize>,
     /// Each loop's first and last line.
     pub loops: Vec<(usize, usize)>,
@@ -268,10 +279,6 @@ pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts:
     if !enabled() { return; }
     let index = facts.bodies.iter().map(|b| {
         let mut by_row: BTreeMap<usize, Vec<(Fact, crate::facts::Occurrence, Vec<String>)>> = BTreeMap::new();
-        let transfers = b.rows.iter().flat_map(|row| row.facts.iter().map(move |ev| (row.line, ev))).enumerate()
-            .filter(|(_, (_, ev))| ev.drop_route != crate::facts::schema::DropRoute::Unwind
-                && matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. } | Fact::Borrow { .. }))
-            .map(|(ordinal, (line, ev))| (line, ordinal, ev.fact.clone())).collect();
         for row in &b.rows {
             // (Unwind drops are never drawn, by design.)
             for ev in row.facts.iter().filter(|ev| ev.drop_route != crate::facts::schema::DropRoute::Unwind) {
@@ -284,7 +291,6 @@ pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts:
             evidence: evidence::Evidence::new(tcx, b),
             vars: b.vars.iter().map(|v| VarLite { name: v.name.clone(), local: v.local, copy: v.copy, needs_drop: v.needs_drop }).collect(),
             facts: by_row,
-            transfers,
             dead_lines: b.dead_lines.clone(),
             loops,
             let_else,
@@ -372,23 +378,17 @@ pub(crate) fn endpoint(name: &str) -> Option<String> {
     }
 }
 
-/// How a text on `line` (its source) should name a fact endpoint, as
-/// written there: `Ok(name)`, or `Err(why)` when the student wrote no
-/// such name: an operator's comparison method (answer 3), a call the
-/// compiler's desugaring makes (`deref`, `into_iter`, `index`, `branch`:
-/// D13), an endpoint the model doesn't name.
-pub(crate) fn said(name: &str, source: &[String], line: usize) -> Result<String, &'static str> {
-    let name = name.strip_prefix("closure ").unwrap_or(name);
-    let Some(shown) = endpoint(name) else { return Err("unnamed") };
-    if !name.ends_with("()") || shown.ends_with('!') { return Ok(shown); }
-    let text = line.checked_sub(1).and_then(|l| source.get(l)).map_or("", String::as_str);
-    let method = shown.rsplit("::").next().unwrap_or(&shown);
-    if text.contains(&format!("{method}(")) || text.contains(&format!("{method}::<")) { return Ok(shown); }
-    if let Some(symbol) = crate::facts::draw_model::operator_symbol(method).filter(|s| text.contains(*s)) { return Ok(symbol.to_owned()); }
-    if matches!(method, "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp" | "cmp") { return Err("operator"); }
-    // (A local closure called by name, `f()` written `f(x)`, is written.)
-    if text.contains(&format!("{shown}(")) { return Ok(shown); }
-    Err("implicit")
+/// Name a fact endpoint using the canonical MIR classifier. Source spelling
+/// and the printed row do not decide whether a call was written.
+fn named_endpoint(body: &SingleBody, name: &str, occurrence: crate::facts::Occurrence) -> Result<String, &'static str> {
+    let shown = endpoint(name).ok_or("unnamed")?;
+    if name.ends_with("()") {
+        if let Some((_, why)) = body.model.transfer_exemptions.iter().find(|(at, _)| *at == occurrence) { return Err(why); }
+        if let Some(protocol) = body.model.arrow_records.iter()
+            .filter(|r| r.effect.as_ref().is_some_and(|e| e.occurrence == occurrence))
+            .find_map(|r| r.protocol.or(r.from_protocol)) { return Err(protocol); }
+    }
+    Ok(shown)
 }
 
 /// A place of `column` that is a part of it (a field, a payload, an
@@ -471,8 +471,15 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
+fn reference_lender_words(ctx: &Ctx<'_>, leg: &str, row: usize) -> BTreeSet<String> {
+    super::reference_contents_at(ctx.place, leg, row).flatten().into_iter().flatten().map(|target|
+        if target.caller { "<caller>".to_owned() } else { target.place.name.clone() }).collect()
+}
+
 fn usable(p: &Permission) -> &'static str {
-    if p.init == "maybe" { "maybe" }
+    if p.init == "moved" { "moved" }
+    else if p.init == "unassigned" { "unassigned" }
+    else if p.init == "maybe" { "maybe" }
     else if p.init == "partly" || p.partial { "partial" }
     else if p.mutable { "unusable" }
     else if p.shared { "readonly" }
@@ -511,7 +518,7 @@ pub(super) fn stroke(
     let observed = observed_row.and_then(|r| ctx.cell_after_at(leg, r));
     let cell = observed.and_then(|o| o.cell.ok());
     // (A synthetic cell, a temporary's, has its loans too.)
-    let (holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
+    let (_holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
         Some(Ok(c)) => (c.holds.clone(), c.lent.clone()),
         Some(Err(c)) => (c.holds.iter().copied().collect(), c.lent.clone()),
         None => (Vec::new(), Vec::new()),
@@ -534,12 +541,10 @@ pub(super) fn stroke(
         let rows = if elem == rv_attrs::BRACKET { row..=row + lines.1.saturating_sub(lines.0) } else { let r = observed_row.unwrap_or(row); r..=r };
         let contents: Vec<_> = rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect();
         let unknown = contents.iter().any(Option::is_none);
-        let known: BTreeSet<usize> = contents.iter().flatten().flat_map(|c| c.iter().copied()).collect();
-        let held: Vec<usize> = if contents.is_empty() { holds.clone() } else {
-            holds.iter().copied().filter(|&l| known.contains(&l) || ctx.table.loan(ctx.body.function, l)
-                .is_some_and(|info| info.made_through.iter().any(|m| known.contains(m)))).collect()
+        let ls: BTreeSet<String> = if unknown { BTreeSet::new() } else {
+            contents.iter().flatten().flat_map(|targets| targets.iter()).map(|target|
+                if target.caller { "<caller>".to_owned() } else { target.place.name.clone() }).collect()
         };
-        let ls = if unknown { BTreeSet::new() } else { lenders(ctx, &held) };
         if unknown {
             m.info.push("REF.R2: what it refers to is not known here (value flow)".to_owned());
         } else if !ls.is_empty() {
@@ -616,7 +621,7 @@ fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize) {
 /// The facts on `row` about this dot's place, of the effect kinds its
 /// boundaries draw (`members`' effects; all of them for a dot with none,
 /// a join's or a fork's).
-fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact, Vec<String>)> {
+fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact, crate::facts::Occurrence, Vec<String>)> {
     let name = ctx.rap.name().clone();
     let effects: BTreeSet<Fx> = members.iter().flat_map(|b| b.effects.iter().copied()).collect();
     with_index(ctx.body.function.body, |ix| {
@@ -643,16 +648,16 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
             // split or the merge.)
             let structural = !members.is_empty() && members.iter().all(|b| matches!(b.structure, "fork" | "join"));
             about && (effects.is_empty() && !structural || effects.contains(&kind))
-        }).map(|(f, _, ends)| (f.clone(), ends.clone())).collect::<Vec<_>>()
+        }).map(|(f, at, ends)| (f.clone(), *at, ends.clone())).collect::<Vec<_>>()
     }).unwrap_or_default()
 }
 
 /// The rules for a dot: its place's facts on its row, classified into the
 /// contract's dot kinds (a dot can be several: a move and a scope end).
-/// (`source`: the body's source lines, for `said` only.)
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dot(
-    ctx: &Ctx<'_>, source: &[String], leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str], members: &[&ModelBoundary],
+    ctx: &Ctx<'_>, leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str],
+    locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
 ) {
     let name = ctx.rap.name().clone();
     let var = crate::expr_visitor_utils::display_text(&name);
@@ -667,14 +672,14 @@ pub(super) fn dot(
     let structures: BTreeSet<&str> = members.iter().map(|b| b.structure).collect();
     let dead = with_index(ctx.body.function.body, |ix| ix.dead_lines.contains(&row)).unwrap_or(false);
     let exits = ctx.body.exits.get(&row).cloned().unwrap_or_default();
-    let borrows_in = facts.iter().any(|(f, _)| matches!(f, Fact::Borrow { holder, .. } if *holder == name)
+    let borrows_in = facts.iter().any(|(f, _, _)| matches!(f, Fact::Borrow { holder, .. } if *holder == name)
         || matches!(f, Fact::Repoint { holder, .. } if *holder == name));
-    let moved_in: Vec<&String> = facts.iter().filter_map(|(f, _)| match f { Fact::Move { path, to, .. } if *to == name => Some(path), _ => None }).collect();
-    let copied_in: Vec<&String> = facts.iter().filter_map(|(f, _)| match f { Fact::Copy { path, to, .. } if *to == name => Some(path), _ => None }).collect();
+    let moved_in: Vec<_> = facts.iter().filter_map(|(f, at, _)| match f { Fact::Move { path, to, .. } if *to == name => Some((path, *at)), _ => None }).collect();
+    let copied_in: Vec<_> = facts.iter().filter_map(|(f, at, _)| match f { Fact::Copy { path, to, .. } if *to == name => Some((path, *at)), _ => None }).collect();
     let mut any_init = false;
     // (A field column takes part in its variable's init, move and drop.)
     let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
-    for (fact, _) in &facts {
+    for (fact, occurrence, _) in &facts {
         match fact {
             Fact::Init { path, from, reassign, .. } if *path == name || whole(path) => {
                 any_init = true;
@@ -682,7 +687,7 @@ pub(super) fn dot(
                     let kind = "dot:reassign";
                     m.kinds.push(kind);
                     m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
-                    let hows: Vec<&'static str> = facts.iter().filter_map(|(f, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if *path == name || is_part_of(path, &name) => Some(*how), _ => None }).collect();
+                    let hows: Vec<&'static str> = facts.iter().filter_map(|(f, _, _)| match f { Fact::Drop { path, how, at_reassign: true, .. } if *path == name || is_part_of(path, &name) => Some(*how), _ => None }).collect();
                     let drop = hows.iter().find(|h| **h != "nothing_to_drop").or(hows.first()).copied();
                     if k.needs_drop && !k.reference {
                         match drop {
@@ -695,17 +700,17 @@ pub(super) fn dot(
                     }
                 } else if borrows_in {
                     // The holder's side of the borrow start (below).
-                } else if let Some(src) = moved_in.first() {
+                } else if let Some((src, source_at)) = moved_in.first() {
                     let kind = "dot:move_in";
                     m.kinds.push(kind);
                     m.required.push(req("MOVEIN.R1", kind, if k.resource && !k.reference { "resource" } else { "value" }, &[]));
-                    match said(src, source, row) {
+                    match named_endpoint(ctx.body, src, *source_at) {
                         Ok(e) => m.required.push(req("MOVEIN.R2", kind, "name", &[&e])),
                         Err(why) => m.info.push(format!("MOVEIN.R2: source {src:?} ({why})")),
                     }
                     // (A moved reference names what it refers to.)
                     if k.reference {
-                        let ls = after.map(|c| lenders(ctx, &c.holds)).unwrap_or_default();
+                        let ls = reference_lender_words(ctx, leg, row);
                         let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                         if !args.is_empty() { m.required.push(req("MOVEIN.C1", kind, "names_all", &args)); }
                     }
@@ -713,16 +718,16 @@ pub(super) fn dot(
                     let kind = "dot:init";
                     m.kinds.push(kind);
                     m.required.push(req("INIT.R1", kind, if k.resource && !k.reference { "resource" } else { "value" }, &[]));
-                    let origin = copied_in.first().and_then(|p| said(p, source, row).ok())
+                    let origin = copied_in.first().and_then(|(p, at)| named_endpoint(ctx.body, p, *at).ok())
                         .or_else(|| init_source(from).filter(|f| !f.ends_with('!'))
-                            .and_then(|f| if from.ends_with("()") { said(&format!("{f}()"), source, row).ok() } else { Some(f) }));
+                            .and_then(|f| if from.ends_with("()") { named_endpoint(ctx.body, &format!("{f}()"), *occurrence).ok() } else { Some(f) }));
                     match origin {
                         Some(s) => m.required.push(req("INIT.R2", kind, "name", &[&s])),
                         None => m.info.push(format!("INIT.R2: source {from:?} isn't nameable")),
                     }
                     // (A reference: what it refers to, as for a borrow's holder.)
                     if k.reference {
-                        let ls = after.map(|c| lenders(ctx, &c.holds)).unwrap_or_default();
+                        let ls = reference_lender_words(ctx, leg, row);
                         let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                         if !args.is_empty() { m.required.push(req("INIT.C1", kind, "names_all", &args)); }
                     }
@@ -749,7 +754,7 @@ pub(super) fn dot(
                     if k.mutable_ref { m.required.push(req("MOVE.C1", kind, "reference", &["mut"])); }
                     "MOVE.R3"
                 };
-                match said(to, source, row) {
+                match named_endpoint(ctx.body, to, *occurrence) {
                     Ok(dest) => m.required.push(req(dest_rule, kind, "name", &[&dest])),
                     Err(why) => m.info.push(format!("{dest_rule}: destination {to:?} ({why})")),
                 }
@@ -759,7 +764,7 @@ pub(super) fn dot(
                 let kind = "dot:copy";
                 // Copies into an operator or a condition: no required fact
                 // (answer 3, folded by D13).
-                let Ok(dest) = said(to, source, row) else {
+                let Ok(dest) = named_endpoint(ctx.body, to, *occurrence) else {
                     if !m.kinds.contains(&"dot:copy_folded") { m.kinds.push("dot:copy_folded"); }
                     continue;
                 };
@@ -782,7 +787,7 @@ pub(super) fn dot(
                     if who != var { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
-                    match said(holder, source, row) {
+                    match named_endpoint(ctx.body, holder, *occurrence) {
                         Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
                         Ok(_) => {}
                         Err(why) => m.info.push(format!("LEND.R2: holder {holder:?} ({why})")),
@@ -809,7 +814,7 @@ pub(super) fn dot(
                 // (Of several drops on the row, one per path, a dot states
                 // the one that drops something; a field is dropped whole
                 // with its variable.)
-                let drops_something = facts.iter().any(|(f, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != "nothing_to_drop"));
+                let drops_something = facts.iter().any(|(f, _, _)| matches!(f, Fact::Drop { path: p, how: h, at_reassign: false, .. } if (p == &name || whole(p)) && *h != "nothing_to_drop"));
                 let how = if whole(path) && *how != "nothing_to_drop" { "drops" } else { how };
                 if k.needs_drop && !k.reference && (how != "nothing_to_drop" || !drops_something) {
                     m.required.push(req("DROP.R2", kind, "dropped", &[how]));
@@ -943,27 +948,33 @@ pub(super) fn dot(
     }
     // A write through a reference (MIR's store `(*r) = …`, from the value
     // flow's reference writes).
-    let ref_write = k.reference && ctx.body.writes.iter()
-        .any(|(w, _)| w.column == name && w.site.row == row && ctx.place.locals.contains(&w.local));
+    // Locations come from the selected display dot, including writes
+    // without another boundary. A fork sharing its row is not the store.
+    let ref_writes: Vec<_> = ctx.body.writes.iter().map(|(w, _)| w)
+        .filter(|w| w.column == name && locations.contains(&w.site.at) && ctx.place.locals.contains(&w.local)).collect();
+    let ref_write = !ref_writes.is_empty();
     if ref_write {
         let kind = "dot:write";
         m.kinds.retain(|k| *k != "dot:reassign");
         m.required.retain(|r| r.kind != "dot:reassign");
         m.kinds.push(kind);
         m.required.push(req("WRITE.R1", kind, "write", &[&var]));
-        if let Some(cell) = before.or(after) {
-            let ls = lenders(ctx, &cell.holds);
-            if ls.len() == 1 {
-                let l = ls.iter().next().cloned().unwrap_or_default();
-                m.required.push(req("WRITE.R2", kind, "name", &[&l]));
+        for write in &ref_writes {
+            // The exact stored projection, not the union of loans retained
+            // in the reference's region (which can name an intermediate holder).
+            if let Some(target) = &write.referent {
+                m.required.push(req("WRITE.R2", kind, "name", &[target]));
+            } else {
+                m.info.push(format!("WRITE.R2: no definite named target for {} at {:?}", write.place, write.site.at));
             }
+            if write.caller_referent { m.required.push(req("WRITE.R2", kind, "name", &["<caller>"])); }
+            if write.drops_old { m.required.push(req("WRITE.C1", kind, "dropped", &["drops"])); }
         }
-        // (The old value there needs drop: it is dropped and the new one
-        // stored.)
-        let old_dropped = facts.iter().any(|(f, _)| matches!(f, Fact::Drop { path, how, at_reassign: true, .. }
-            if path.starts_with('*') && is_part_of(path, &name) && *how != "nothing_to_drop"));
-        if old_dropped { m.required.push(req("WRITE.C1", kind, "dropped", &["drops"])); }
-        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var]));
+        // A separate reference binding and its pointee write can share a
+        // dot. Its true holder clause is not a description of the store.
+        let binding = k.reference && members.iter().any(|b| b.effects.contains(&Fx::Init) && b.at.is_some()
+            && !ref_writes.iter().any(|w| Some(w.site.at) == b.at));
+        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var, if binding { "binding" } else { "" }]));
     }
     // A join of a branch (and the deferred branch value's join).
     if structures.contains("join") || events.contains(&"branch_join") {
@@ -1013,7 +1024,7 @@ pub(super) fn dot(
     // replacement is stored in that part; only a claim that the place
     // itself gets a new value is false there.)
     // (Through any number of derefs: `**b = …`.)
-    let part_init = facts.iter().any(|(f, _)| matches!(f, Fact::Init { path, .. }
+    let part_init = facts.iter().any(|(f, _, _)| matches!(f, Fact::Init { path, .. }
         if is_part_of(path, &name) || path.starts_with('*') && is_part_of(&format!("*{}", path.trim_start_matches('*')), &name)));
     // (An assignment the model draws on another row than its span's, a
     // store after a late join, runs where its boundary is: the members'
@@ -1021,7 +1032,7 @@ pub(super) fn dot(
     let own_init = with_index(ctx.body.function.body, |ix| ix.facts.values().flatten()
         .any(|(f, at, _)| matches!(f, Fact::Init { path, .. } if *path == name) && members.iter().any(|b| b.at == Some(at.at))))
         .unwrap_or(false);
-    if !any_init && !own_init && !facts.iter().any(|(f, _)| matches!(f, Fact::Repoint { .. })) {
+    if !any_init && !own_init && !facts.iter().any(|(f, _, _)| matches!(f, Fact::Repoint { .. })) {
         m.forbidden.push(req("REASSIGN.F1", kind, if ref_write || part_init { "reassign_self" } else { "reassign_word" }, &[&var]));
     }
     // D5: "only if no branch above moved it" is false where nothing moved
@@ -1105,8 +1116,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     m.kinds.push(kind);
     // (A call's result into a variable or back to the caller: what the
     // call returns is the source; moved or copied says nothing more there.)
-    let from_call = !body.model.places.contains_key(from) && matches!(arrow, Arrow::Move { from: f, .. } | Arrow::Copy { from: f, .. } | Arrow::Return { from: f, .. }
-        if f.ends_with("()") || !body.model.places.contains_key(f.as_str()));
+    let from_call = rec.is_some_and(|r| r.from_call.is_some());
     if from_call && !matches!(arrow, Arrow::Release { .. } | Arrow::Borrow { .. }) {
         m.required.push(req("ARROW.R1", kind, "result", &[]));
     } else {
@@ -1161,51 +1171,57 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
 }
 
 /// The transfer census for one body: every `Move`, `Copy` and `Borrow`
-/// fact occurrence, against the model's arrows for it (`ArrowRecord::effect`,
-/// and the call it stages an operand for, `ArrowRecord::operand_of`) and
-/// what the arrow pass did with each (`drawn`; `skipped`, and why). A
-/// transfer with no arrow is either exempt (it has no teaching fact: an
-/// operand's copy, a call of the place itself, a `()` returned) or folded:
-/// the dot of its source or its destination on its row must state it (G4,
-/// D13), which the coverage check verifies.
-pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, source: &[String], panel: &dyn Fn(usize) -> Option<usize>) {
-    let Some(facts) = with_index(body.function.body, |ix| ix.transfers.clone()) else { return };
-    for (row, ordinal, fact) in facts {
-        let (from, to, transfer, loan_kind) = match &fact {
-            Fact::Move { path, to, .. } => (path.clone(), to.clone(), "move", None),
-            Fact::Copy { path, to, .. } => (path.clone(), to.clone(), "copy", None),
-            Fact::Borrow { lender, holder, kind, .. } => (lender.clone(), holder.clone(), "borrow", Some(crate::facts::semantics::LoanKind::from_fact(kind))),
-            _ => continue,
-        };
+/// fact occurrence (`BodyModel::transfer_inventory`, by effect identity),
+/// against the model's arrows for it (`ArrowRecord::effect`, and the call it
+/// stages an operand for, `ArrowRecord::operand_of`) and what the arrow pass
+/// did with each (`drawn`; `skipped`, and why). A transfer with no arrow is
+/// either exempt (it never runs; it has no teaching fact: an operator's or a
+/// condition's copy, decided at its MIR occurrence, a call of the place
+/// itself, a `()` returned) or folded: a mark must state it (G4, D13), which
+/// the coverage check verifies. A transport the renderer attached to its
+/// exact carrying mark (`transport`) is checked on that mark only.
+pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>) {
+    for crate::facts::draw_model::InventoryTransfer { row, from, to, how: transfer, loan_kind, id, runs } in &body.model.transfer_inventory {
+        let (row, transfer, loan_kind) = (*row, *transfer, *loan_kind);
         let Some(f) = endpoint(&from) else { continue };
         let t = endpoint(&to);
-        let written = said(&to, source, row);
-        let effect = body.model.fact_effects.get(ordinal);
-        let own: Vec<&ArrowRecord> = body.model.arrow_records.iter()
-            .filter(|r| effect.is_some() && r.effect.as_ref() == effect).collect();
+        let own: Vec<&ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.effect.as_ref() == Some(id)).collect();
+        // (A call the desugaring makes, by this effect's own records' MIR
+        // protocol: the student wrote its source, not the call.)
+        let written: Result<String, &'static str> = match own.iter().find_map(|r| r.protocol.or(r.from_protocol)) {
+            Some(protocol) if to.ends_with("()") => Err(protocol),
+            _ => t.clone().ok_or("unnamed"),
+        };
         // (An operand staged for a call is the call's own transfer.)
         let consumer: Vec<&ArrowRecord> = own.iter().flat_map(|r| &r.operand_of)
             .flat_map(|(call, operand)| body.model.arrow_records.iter().filter(move |c| c.effect.as_ref().is_some_and(|e|
                 e.occurrence == *call && e.slot == crate::facts::draw_model::EffectSlot::Operand(*operand))))
             .collect();
         let recs: Vec<&ArrowRecord> = own.iter().copied().chain(consumer.iter().copied()).collect();
+        // G4 folds the renderer attached to this exact effect's carrying
+        // mark (`transport`): verified on that mark alone.
+        let transport = transports(|c| c.effect.as_ref() == Some(id)).into_iter().next();
+        let exemption = body.model.transfer_exemptions.iter().find(|(at, _)| *at == id.occurrence).map(|(_, why)| *why);
         let mut why = None;
-        let status = match (&t, written) {
-            (None, _) if transfer == "copy" => "folded:operand".to_owned(),
+        let status = match (&t, &written) {
+            _ if !runs => "exempt:not_runtime".to_owned(),
+            // (An operator's or a condition's operand copy, by its MIR
+            // statement or call source: no teaching fact, answer 3.)
+            _ if exemption.is_some() => format!("exempt:{}", exemption.unwrap_or_default()),
             (None, _) => "dest_unknown".to_owned(),
             (Some(t), _) if *t == f => "folded:self_call".to_owned(),
             (Some(_), _) if recs.iter().any(|r| drawn.contains(&r.arrow)) => "drawn".to_owned(),
+            (Some(t), _) if t == "<caller>" && body.model.return_is_unit => "folded:unit_return".to_owned(),
+            _ if transport.is_some() => "folded:transport".to_owned(),
             (Some(t), _) if t.ends_with('!') => "folded:macro".to_owned(),
             (Some(_), Err(why)) => format!("folded:{why}"),
-            (Some(t), Ok(_)) => {
+            (Some(_), Ok(_)) => {
                 if let Some(p) = recs.iter().find_map(|r| r.protocol) {
                     format!("folded:{p}")
                 } else if super::protocol(body, row, &to).is_some() || super::protocol(body, row, &from).is_some() {
                     "folded:protocol".to_owned()
                 } else if recs.iter().any(|r| r.staged_branch_result) {
                     "folded:staged".to_owned()
-                } else if t == "<caller>" && body.model.return_is_unit {
-                    "folded:unit_return".to_owned()
                 } else if recs.is_empty() {
                     "no_model_arrow".to_owned()
                 } else {
@@ -1214,9 +1230,15 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BT
                 }
             }
         };
-        let exempt = matches!(status.as_str(), "drawn" | "dest_unknown" | "folded:operand" | "folded:self_call" | "folded:unit_return"
-            | "folded:implicit" | "folded:operator" | "folded:unnamed");
-        let targets = if exempt { Vec::new() } else {
+        let exempt = status.starts_with("exempt:")
+            || matches!(status.as_str(), "drawn" | "dest_unknown" | "folded:self_call" | "folded:unit_return");
+        let targets = if exempt { Vec::new() } else if let Some(transport) = transport { vec![transport] }
+        else if let Some(protocol) = written.as_ref().err().copied().filter(|p| status == format!("folded:{p}")) {
+            // (A desugared protocol's call: the student wrote its source,
+            // not the call. Its source's mark states it in those terms.)
+            vec![FoldTarget { var: target_var(from, &f), line: None, mark: None,
+                facts: vec![req("CENSUS.TRANSFER", "census:transfer", "protocol_transport", &[&f, transfer, protocol])] }]
+        } else {
             // The words a dot names the other endpoint with: the place or
             // call, or the aggregate it goes into (`a tuple`).
             let mut destinations: Vec<String> = t.iter().cloned().collect();
@@ -1229,22 +1251,22 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BT
             };
             let received = req("CENSUS.TRANSFER", "census:transfer", "received", &[transfer]);
             let named = |names: &[String]| Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: names.to_vec() };
-            let mut targets = vec![FoldTarget { var: target_var(&from, &f), line: None, facts: vec![kind, named(&destinations)] }];
-            if let Some(t) = t.as_ref().filter(|t| !t.starts_with('<') && !t.ends_with('!') && said(&to, source, row).is_ok() && !to.ends_with("()")) {
+            let mut targets = vec![FoldTarget { var: target_var(&from, &f), line: None, facts: vec![kind, named(&destinations)], mark: None }];
+            if let Some(t) = t.as_ref().filter(|t| !t.starts_with('<') && !t.ends_with('!') && written.is_ok() && !to.ends_with("()")) {
                 // (A value `?` or a `for` loop hands over comes from the
                 // written construct, not from the compiler's binding.)
                 let mut sources = vec![f.clone()];
                 if matches!(status.as_str(), "folded:try" | "folded:for-loop") {
                     sources.extend(["`?`", "payload", "iterator", "item"].map(str::to_owned));
                 }
-                targets.push(FoldTarget { var: target_var(&to, t), line: None, facts: vec![received, named(&sources)] });
+                targets.push(FoldTarget { var: target_var(&to, t), line: None, facts: vec![received, named(&sources)], mark: None });
             }
             targets
         };
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(f), to: t, status: Some(format!("{transfer} {status}")),
-            effect: effect.cloned(), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") { status } else { format!("unresolved:{status}") }), why, targets,
+            effect: Some(id.clone()), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") || status.starts_with("exempt:") { status } else { format!("unresolved:{status}") }), why, targets, target: None, producer: None,
         });
     }
     // Call results (the model's T1 transport, with no fact of their own):
@@ -1273,7 +1295,7 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BT
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
             if let Some(c) = &r.callable {
-                targets.push(FoldTarget { var: crate::expr_visitor_utils::display_text(c), line: None, facts: vec![
+                targets.push(FoldTarget { var: crate::expr_visitor_utils::display_text(c), line: None, mark: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_any", args: vec![t.clone().unwrap_or_default()] },
                 ] });
@@ -1284,17 +1306,30 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BT
                 let store_row = r.result_store.as_ref().and_then(|at| body.model.places.get(&to)
                     .and_then(|p| p.boundaries.iter().find(|b| b.at.is_some_and(|l| format!("{l:?}") == *at)))).map(|b| b.row)
                     .filter(|r| *r != row).and_then(panel);
-                targets.push(FoldTarget { var: target_var(&to, t), line: store_row, facts: vec![
+                targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_any", args: vec![producer, "closure call".to_owned()] },
                 ] });
             }
+            // (Or the flow service's receipt of this call's result, on the
+            // exact mark it is attached to, a staged producer's note included.)
+            let at = r.call_result.as_ref().map(|o| o.at.as_str());
+            targets.extend(transports(|c| c.producer.as_deref() == at));
         }
         push_census(Census {
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
-            from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(status), why: None, targets,
+            from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(status), why: None, targets, target: None, producer: None,
         });
     }
+}
+
+/// The transports the renderer attached to their exact carrying mark
+/// (`transport`), as fold targets: that mark alone must state each.
+fn transports(select: impl Fn(&Census) -> bool) -> Vec<FoldTarget> {
+    OUT.with(|cell| cell.borrow().census.iter()
+        .filter(|c| c.rule == "CENSUS.STORE" && c.required.is_some() && c.disposition.as_deref() == Some("verify:carrying_mark") && select(c))
+        .map(|c| FoldTarget { var: c.var.clone(), line: c.lines.first().copied(), facts: c.required.iter().cloned().collect(), mark: c.target.clone() })
+        .collect())
 }
 
 /// The drop census and the note requirements for one body: every drop
@@ -1352,7 +1387,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         };
         push_census(Census {
             rule: "CENSUS.DROP", fn_line: body.fn_line, var, lines: panel_lines(lines), required: Some(req("CENSUS.DROP", "census:drop", fact, &[how])),
-            from: None, to: None, status: None, effect: found.map(|(_, _, o)| o.id.clone()), disposition: Some(disposition), why: None, targets: Vec::new(),
+            from: None, to: None, status: None, effect: found.map(|(_, _, o)| o.id.clone()), disposition: Some(disposition), why: None, targets: Vec::new(), target: None, producer: None,
         });
     }
     // Dead regions: maximal runs of dead lines.
@@ -1364,14 +1399,14 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a.saturating_sub(1)..=b).collect()),
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
         });
     }
     for (a, b) in loops {
         push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a..=b).collect()),
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
         });
     }
     for (line, names) in let_else {
@@ -1379,7 +1414,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             push_census(Census {
                 rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
                 required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
-                effect: None, disposition: None, why: None, targets: Vec::new(),
+                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
             });
         }
     }
@@ -1387,16 +1422,52 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines: panel_lines(vec![line]),
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(),
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
         });
     }
 }
 
 /// A statement note in the margin (a drop with no column to carry it,
 /// e.g. a temporary's): a mark the censuses can find; it requires nothing.
-pub(super) fn statement_note(fn_line: usize, line: usize, var: &str) {
+pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, transfer: bool) {
+    let kind = if transfer { "note:transfer" } else { "note:drop" };
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
-        kinds: vec!["note:drop"], ..Default::default() };
-    general_forbidden(&mut mark, "note:drop", line);
+        kinds: vec![kind], ..Default::default() };
+    general_forbidden(&mut mark, kind, line);
     push_mark(mark);
+}
+
+/// The renderer supplies the exact carrying mark chosen from the transport's
+/// MIR occurrence and column identity. A missing target stays unresolved.
+/// (A call result's own drawn-or-stated census is `CENSUS.RESULT`; this is
+/// the flow service's clause for any transport, a call result's included.)
+pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
+    target: Option<(&str, usize, Option<u64>, &[&'static str])>) {
+    let rule = "CENSUS.STORE";
+    // The MIR identity retains shadowed locals. The carrying SVG and its
+    // teaching words use the renderer's display spelling of those locals.
+    let source = crate::expr_visitor_utils::display_text(&transfer.source);
+    let destination = crate::expr_visitor_utils::display_text(&transfer.destination);
+    let required = req(rule, "census:receipt", "transport_clause", &[transfer.how, &source, &destination]);
+    if let Some((var, line, hash, events)) = target {
+        let var = crate::expr_visitor_utils::display_text(var);
+        let detail = events.join(" ");
+        OUT.with(|cell| {
+            let mut output = cell.borrow_mut();
+            if let Some(mark) = output.marks.iter_mut().find(|m| m.fn_line == body.fn_line
+                && m.var == var && m.line == line && m.hash == hash && m.detail == detail && matches!(m.elem, "dot" | "note")) {
+                if !mark.required.contains(&required) { mark.required.push(required.clone()); }
+            }
+        });
+    }
+    push_census(Census { rule, fn_line: body.fn_line,
+        var: crate::expr_visitor_utils::display_text(target.map_or(transfer.column.as_str(), |(var, _, _, _)| var)),
+        lines: target.map(|(_, line, _, _)| line).into_iter().collect(), required: Some(required),
+        from: Some(source), to: Some(destination),
+        status: Some(format!("{:?}", transfer.at)), effect: transfer.proof.effects.first().cloned(),
+        disposition: Some(if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
+        why: None, targets: Vec::new(),
+        target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
+        producer: transfer.producer.clone(),
+    });
 }

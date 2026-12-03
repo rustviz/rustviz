@@ -30,19 +30,9 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     use crate::facts::semantics::Occupancy;
     let kind = mark.kinds[0];
     let var = mark.var.clone();
-    // A revoked piece remains a reference even when no active `holds` entry
-    // survives. Contents and restrictions are separate model fields.
+    // (What a reference holds, REF.R2, is the typed reference-contents
+    // model's alone: `stroke`. Contents and restrictions are separate.)
     if let Some(cell) = cell {
-        let origins: BTreeSet<_> = match &cell.occupancy {
-            Occupancy::Definite(ids) | Occupancy::Alternatives(ids) => ids.clone(),
-            _ => cell.borrowed_from.clone(),
-        };
-        if kind == "stroke:ref" && !origins.is_empty() {
-            let ls = lenders(ctx, &origins.iter().copied().collect::<Vec<_>>());
-            mark.required.retain(|q| q.rule != "REF.R2");
-            if !ls.is_empty() { mark.required.push(req("REF.R2", kind, "names_all", &ls.iter().map(String::as_str).collect::<Vec<_>>())); }
-            mark.info.retain(|i| !i.starts_with("REF.R2: no loan held"));
-        }
         if matches!(cell.occupancy, Occupancy::Alternatives(_) | Occupancy::RegionRestrictionOnly(_) | Occupancy::Empty) {
             let mode = if matches!(cell.occupancy, Occupancy::Alternatives(_)) { "alternatives" } else { "unproved" };
             mark.forbidden.push(req("G5.F1", kind, "definite_contents", &[&var, mode]));
@@ -167,7 +157,11 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
         if !borrowed.is_empty() && borrowed.iter().all(|l| crate::facts::semantics::LoanKind::from_fact(l.kind).exclusive()) {
             mark.forbidden.push(req("LEND.F2", kind, "shared_lend", &[&var]));
         }
-        if !borrowed.is_empty() && borrowed.iter().all(|l| l.borrowed_type.is_some_and(|t| !t.resource)) {
+        // "x borrows a resource" is x's claim as a holder: a loan x lends
+        // on this dot (`println!` borrowing the reference itself) is not
+        // what x borrows.
+        let held: Vec<_> = borrowed.iter().filter(|l| !ctx.place.locals.iter().any(|local| l.lender_local == Some(*local))).collect();
+        if !held.is_empty() && held.iter().all(|l| l.borrowed_type.is_some_and(|t| !t.resource)) {
             mark.forbidden.push(req("G2", kind, "borrowed_resource", &[]));
         }
         if after.is_some_and(|c| e.events_at(members).any(|ev| e.live_at_ends.get(&ev.occurrence)

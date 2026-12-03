@@ -39833,7 +39833,11 @@ fn reassignment_dot_has_one_line() {
     let dot = tooltip_lines(&timeline).into_iter()
         .find(|l| l.iter().any(|t| t.contains("its previous resource is dropped")))
         .expect("a reassignment dot");
-    assert_eq!(dot, vec![
+    // Transport provenance may add a line, but acquisition and the old
+    // resource's drop must remain one combined clause (the #482 pin).
+    let ownership: Vec<_> = dot.into_iter().filter(|t|
+        t.contains("acquires ownership") || t.contains("previous resource")).collect();
+    assert_eq!(ownership, vec![
         "s acquires ownership of a new resource; its previous resource is dropped".to_owned(),
     ]);
 }
@@ -40039,7 +40043,9 @@ fn tuple_reassignment_dots_have_one_line() {
     let dots: Vec<Vec<String>> = tooltip_lines(&timeline).into_iter()
         .filter(|l| l.iter().any(|t| t.contains("its previous resource is dropped")))
         .collect();
-    let mut got: Vec<String> = dots.iter().map(|l| l.join(" | ")).collect();
+    let mut got: Vec<String> = dots.iter().map(|l| l.iter().filter(|t|
+        t.contains("acquires ownership") || t.contains("previous resource"))
+        .cloned().collect::<Vec<_>>().join(" | ")).collect();
     got.sort();
     assert_eq!(got, vec![
         "t acquires ownership of a new resource; its previous resource is dropped".to_owned(),
@@ -54759,6 +54765,96 @@ fn single_write_through_reference_is_stated_1966() {
     }
 }
 
+/// W2: MIR resolves the stored projection through the incoming parameter.
+/// The caller's variable name is unavailable in this body. Runtime probes
+/// check the changed field; E0506 rejects assigning it while the reborrow lives.
+#[test]
+fn single_w2_caller_write_targets() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, row, required) in [
+        ("book/c5_06_method_mut_self", "self", "7", "self.n is modified through self"),
+        ("book/x02_mut_self_field_assign_plain", "self", "7", "self.n is assigned a new value through self"),
+        ("book/x03_free_fn_mut_ref_field_compound", "c", "6", "c.n is modified through c"),
+        ("rv3_write_targets", "count", "12", "value.count is modified through count"),
+        ("rv3_write_targets", "parent", "7", "*parent is assigned a new value through parent"),
+        ("compound_assign", "v", "10", "(*v)[_] is modified through v"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, var, row).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &[required, "in the caller's value"], &["is given a copy", "is borrowed here"]);
+    }
+    // Parent stores of reference fields retain the proven new referent.
+    let svg = run_with_local_backend("holder_moved_borrow_1198_1199").timeline_panel_string();
+    let titles = single_mark_titles(&svg, "dot", "o.inner.r@L42:dot:acquire");
+    assert!(!titles.is_empty());
+    for title in titles {
+        assert_review_title(&title, &["is assigned a new reference", "is a shared reference to t"], &["reference to s"]);
+    }
+    // The iterator's write is an unchanged control. This base does not
+    // yet resolve x to v[_]; do not invent that missing provenance here.
+    let svg = run_with_local_backend("book/c13_08_iter_mut").timeline_panel_string();
+    let text = drawn_clauses(&svg, "x", "4").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["is modified through x (at *x)"], &["x is borrowed here"]);
+    // An enum downcast has no source-level field name. A moved or
+    // repointed reference parameter is not a current alias of its input.
+    let svg = run_with_local_backend("p4_reference_segments").timeline_panel_string();
+    for (var, row, forbidden) in [("number", "85", "as Only"), ("old", "22", "r.left is modified")] {
+        let text = drawn_clauses(&svg, var, row).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &["in the caller's value"], &[forbidden]);
+    }
+    let svg = run_with_local_backend("rv3_write_targets").timeline_panel_string();
+    let text = drawn_clauses(&svg, "moved", "32").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["in the caller's value", "modified through moved"], &["*input is modified"]);
+    let text = drawn_clauses(&svg, "kept", "38").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["in the caller's value", "modified through kept"], &["**slot is modified"]);
+}
+
+/// S099's MIR copies/reborrows r into Some, then stores the aggregate
+/// through hold. Neither that operation nor save's store borrows the slot.
+#[test]
+fn single_w2_stored_reference_is_not_a_borrow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, row) in [
+        ("stored_borrow_holder_copy_or_arm_997", "hold", "13"),
+        ("unwind_paths_1884", "slot", "3"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, var, row).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &[&format!("*{var} is assigned a new value through {var}"), "last use"],
+            &[&format!("{var} is borrowed here"), &format!("{var} mutably borrows"), &format!("{var} immutably borrows")]);
+    }
+    // Replacement still explains the old String's actual destructor.
+    let svg = run_with_local_backend("field_mut_borrow_through_ref").timeline_panel_string();
+    let text = drawn_clauses(&svg, "f", "36").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["changing s.a", "the old value is dropped and the new one stored there"], &[]);
+    // Removing an invented lend must not remove the true access note
+    // that used to attach to it. The typed projected store anchors it.
+    let svg = run_with_local_backend("repoint_review").timeline_panel_string();
+    let text = drawn_clauses(&svg, "p", "73").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["p is a raw pointer; RustViz doesn't show this on what p points to"], &["p is borrowed here"]);
+}
+
+/// A binding and store on one dot are distinct MIR occurrences. Keep the
+/// true borrow clause for `let local = &mut *value; *local += 1`, and do
+/// not attribute the store to the structural fork sharing its source row.
+#[test]
+fn single_w2_write_contract_uses_occurrences() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for fixture in ["rv3_write_targets", "known_bugs/1638_borrow_ref_scrutinee", "iter_mut_holder_1399",
+        "p4_arm_review", "known_bugs/1750_mixed_arm_holder", "lent_fork_join_dots_1371",
+        "rv3_issues/1638_match_mut_ref_of_ref_var", "rv3_issues/1750_if_arms_mixed_kinds",
+        "field_mut_borrow_through_ref", "rv3_facts_review_1833", "edition2024/if_let_chain_field_write", "try_reassign_1151"] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let failures: Vec<_> = judged.iter().filter(|m| m.missing.iter().any(|r| r.0.starts_with("WRITE."))
+            || m.forbidden.iter().any(|r| r.0 == "WRITE.F1")).collect();
+        assert!(failures.is_empty(), "{fixture}: {failures:#?}");
+    }
+    let svg = run_with_local_backend("rv3_write_targets").timeline_panel_string();
+    let text = drawn_clauses(&svg, "local", "16").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["local mutably borrows a value", "is modified through local"], &[]);
+}
+
 // D10: a drop that runs on a leaving arm's exit path keeps its drop
 // triangle (MIR drops s on the `return` edge at L9). The former input
 // assertion at arm_join_boundaries_1966 L53 was false: that return requires
@@ -55104,7 +55200,8 @@ fn transfer_round_merge_interactions_intt1b() {
     // partial move: opt keeps its other parts.
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
-    assert_eq!(dot, "Part of opt's resource (the Some payload of opt) is moved to t");
+    assert!(dot.contains("Part of opt's resource (the Some payload of opt) is moved to t"), "{dot}");
+    assert!(!dot.contains("opt's resource is moved to t"), "the whole Option is not moved: {dot}");
 }
 
 // Origin pins: borrowck MIR assigns the aggregate only after evaluating its
@@ -55367,8 +55464,11 @@ fn reference_lender_titles_preserve_uncertainty() {
             assert!(!text.contains("reference to a") && !text.contains("can refer to a"), "{id}: {text}");
         }
     }
-    assert!(tips("child").iter().any(|t| t.contains("child is a mutable reference to *parent")));
-    assert!(!tips("child").iter().any(|t| t.contains("child is a mutable reference to value")));
+    // V2: MIR first assigns parent = &mut value, then child = &mut *parent.
+    // Complete value flow proves the ultimate target as well as the reborrow
+    // path. Keep both teaching facts; parent itself is not the referent.
+    assert!(tips("child").iter().any(|t| t.contains("child is a mutable reference to value (reborrowed through *parent)")));
+    assert!(!tips("child").iter().any(|t| t.contains("child is a mutable reference to parent")));
     let brackets = rv_elements(&svg, "r@").into_iter().filter(|(id, ..)| id.contains(":bracket:")).collect::<Vec<_>>();
     assert!(brackets.iter().any(|(_, t, ..)| t.contains("r can refer to a or b")), "{brackets:?}");
 }
@@ -55426,7 +55526,6 @@ fn contract_verified_false_marks_fx_rules() {
     for (fixture, var, row, rule) in [
         ("issue_1909_block_binding", "s3", 5, "INIT.F1"),
         ("coerced_reborrow_end_1369", "gx1", 13, "LEND.F1"),
-        ("stored_borrow_holder_copy_or_arm_997", "hold", 13, "WRITE.F1"),
         ("drop_exit_sites_1904", "replacement", 78, "DROP.F4"),
         ("box_payload_whole_move_898", "b1.0", 12, "PART.F2"),
         ("box_payload_reassign_893", "bp.a", 33, "PART.F2"),
@@ -55437,7 +55536,6 @@ fn contract_verified_false_marks_fx_rules() {
         ("geometry_1907/rv3_1907_1127_12_arrow_along_leg", "last_mut", 8, "ARROW.F2"),
         ("holder_iflet_call", "get", 3, "ARROW.F2"),
         ("edition2024/rv3_1969_00030", "a", 19, "G3.F1"),
-        ("p4_iterator_storage", "Box::leak", 63, "ARROW.F4"),
         ("p4_conditional_joins", "d", 57, "DROP.F6"),
         ("mut_branch_kinks", "s", 14, "LEND.F2"),
         ("rv3_1935_53", "m", 15, "REL.F4"),
@@ -55466,6 +55564,16 @@ fn contract_verified_false_marks_fx_rules() {
         if !detected {
             failures.push(format!("{fixture} {var}@{row} {rule}: {marks:#?}"));
         }
+    }
+    // ARROW.F4's Box::leak case: MIR reborrows the leaked `&mut [i32; 1]`
+    // as shared and unsizes it (a cast) before returning it, so TR1 draws no
+    // whole-result arrow there. The return's note states the shared
+    // reference; it must never call the result the moved mutable reference.
+    let svg = run_with_local_backend("p4_iterator_storage").timeline_panel_string();
+    let at63: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.line == 63 && m.text.contains("returned to the caller")).collect();
+    if !at63.iter().any(|m| m.text.contains("shared reference") && m.text.contains("leak()"))
+        || at63.iter().any(|m| m.text.contains("mutable reference")) {
+        failures.push(format!("p4_iterator_storage L63: the caller receives a shared reference: {at63:?}"));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
@@ -55501,7 +55609,9 @@ fn contract_fact_requirements_fx_rules() {
     let mut failures = Vec::new();
     for (fixture, var, row, rule, wanted, unwanted) in [
         ("rv3_call_holders", "slots.second", 42, "REF.R2", "b", "a"),
-        ("field_reborrow_param_1538", "h.r", 13, "REF.R2", "r", "m"),
+        // (V2's typed contents name the referent: the caller's value, reached
+        // through r. The region's other loan, of *m, is never required.)
+        ("field_reborrow_param_1538", "h.r", 13, "REF.R2", "<caller>", "m"),
         ("box_holds_mut_ref_1282", "r10", 83, "REF.R2", "s10", ""),
         ("rv3_issues/1732_choose_id_two_lenders", "a", 12, "OWN.C1", "v", ""),
         ("for_ref_copy_str", "tags", 17, "OWN.C1", "<iterator>", "into_iter"),
@@ -55578,6 +55688,9 @@ fn contract_repaired_classes_fx_rules() {
         // the true branch, so the join cannot promise it on all paths.
         ("rv3_reference_lender_titles", "r", 16, "G5.F1", "definite_contents", "r holds a reference to a and b"),
         ("p4_conditional_joins", "one", 13, "JOIN.F2", "definite_join", "one is initialized on all branches"),
+        // W2 repaired S099: MIR reborrows (*_2), builds Some and stores into
+        // (*_1); it never borrows _1, so "hold is borrowed here" was false.
+        ("stored_borrow_holder_copy_or_arm_997", "hold", 13, "WRITE.F1", "write_misread", "hold is borrowed here"),
     ] {
         let rv = run_with_local_backend(fixture);
         let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
@@ -55853,7 +55966,7 @@ fn single_copy_sources_name_elements_payloads_and_constants() {
     // bb3 and bb4 copy different tuple fields into the same x local, then
     // join. The combined receipt must not imply that both copies run.
     let svg = run_with_local_backend("or_pattern_different_places_copy").timeline_panel_string();
-    check_review_tip(&svg, "x@L4:dot:", &["Copy from t.0 to x is possible here", "Copy from t.1 to x is possible here"], &[]);
+    check_review_tip(&svg, "x@L4:dot:", &["Depending on the path, Copy from t.0 to x", "Depending on the path, Copy from t.1 to x"], &[]);
 }
 
 // MIR stages each operand independently, then constructs the returned
@@ -55869,7 +55982,7 @@ fn single_returns_name_exact_sources_and_result_components() {
         ("p@L6:dot:", "Copy from (*p).right to field 1 of the return value for the caller", "Copy from p to the caller"),
         ("text@L10:dot:", "Move from text to field text of the return value for the caller", "text is copied"),
         ("count@L10:dot:", "Copy from count to field count of the return value for the caller", "count's resource"),
-        ("n@L14:dot:", "Copy from the Ok payload of r on the successful `?` path to n", "Copy from r to n"),
+        ("n@L14:dot:", "Copy from the Ok payload of the value previously taken from r on the successful `?` path to n", "Copy from r to n"),
         ("n@L15:dot:", "Copy from n to the Ok payload of the return value for the caller", "n's resource"),
         ("first@L27:dot:", "Copy from values[0] to first", "Copy from values to first"),
         ("item@L29:dot:", "Copy from tuple.0 to item", "Copy from tuple to item"),
@@ -56760,10 +56873,12 @@ fn single_m0_value_identity() {
     // put in (MIR: `_1 = Ok(move _2)`, the Err arm reads `(_1 as Err).0`).
     let svg = run_with_local_backend("rv3_m0_value_identity").timeline_panel_string();
     assert!(rv_elements(&svg, "make>e@").is_empty(), "rv3_m0_value_identity: an arrow claims e receives make()'s value");
-    // A branch whose other path reads a call with no summary has no
-    // complete referent set: no lender claim for r2 (only a restriction).
+    // V2 supplies a typed slice-iterator summary. The MIR selects &a or
+    // next(iter(&*v)); neither path can justify naming a as the sole lender.
+    // The opaque-call alternative remains pinned in single_v2_typed_reference_contents.
+    assert!(rv_elements(&svg, "r2@").iter().any(|(_, text, ..)| text.contains("r2 can refer to a or data within v")));
     for (id, text, ..) in rv_elements(&svg, "r2@") {
-        assert!(!text.contains("reference to a") && !text.contains("can refer to"), "rv3_m0_value_identity {id}: {text}");
+        assert!(!text.contains("r2 is a shared reference to a"), "rv3_m0_value_identity {id}: {text}");
     }
 }
 
@@ -57014,9 +57129,14 @@ fn single_projection_variant_payloads() {
 fn single_projection_caller_gets_coerced_type() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("p4_iterator_storage").timeline_panel_string();
-    check_review_tip(&svg, "Box::leak>caller@L63:arrow:",
-        &["caller receives a shared reference", "data it points to is not copied", "lifetime constraints"],
-        &["caller receives the mutable reference", "caller receives a mutable reference"]);
+    // (intU5: the unsize is a cast, so TR1 draws no whole-result arrow at
+    // L63. Its receipt note names the converted shared reference to the
+    // leaked data; with the referent known, the unknown-referent arrow's
+    // "lifetime constraints; its referent is not established" no longer
+    // applies there.)
+    check_review_tip(&svg, "the_caller@L63:note",
+        &["shared reference to (*the value returned by leak()) to &[i32] is returned to the caller", "data it points to is not copied"],
+        &["mutable reference"]);
     check_review_tip(&svg, "Box::leak>caller@L66:arrow:",
         &["caller receives a mutable reference", "data it points to is not copied"], &["caller receives a shared reference"]);
 }
@@ -57401,4 +57521,426 @@ fn single_l1_mixed_deref_end_uses_the_resolved_lender() {
         .flat_map(|m| m["required"].as_array().unwrap())
         .any(|q| q["rule"] == "REL.H1" && q["fact"] == "released"),
         "the continuing caller loan must not erase the separate local release requirement");
+}
+
+#[test]
+fn single_y2_conditional_borrow_keeps_owned_value() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    // MIR borrows _2/_3 on alternative edges, without moving either.
+    // A competing write before borrow.push is rejected by rustc (E0499).
+    let title = tooltip_of_id(&svg, "owned@L6-7:line:").unwrap();
+    assert_review_title(&title, &["owned is the owner of the resource", "may be mutably borrowed", "can't be used until that borrow ends", "other", "borrow"], &["holds a copyable value"]);
+}
+
+#[test]
+fn single_y2_generic_and_reference_slot_controls() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    // T admits both the non-Copy/no-drop Plain and i32. Conservative
+    // generic drop glue proves neither a resource nor Copy. &String is Copy
+    // and no-drop; &mut &String lends the slot, never ownership of a/b.
+    let title = tooltip_of_id(&svg, "value@L11-12:line:").unwrap();
+    assert_review_title(&title, &["value holds a value", "may be mutably borrowed", "can't be used until that borrow ends"], &["resource", "copyable", "is the owner"]);
+    for title in common::contract::svg_marks(&svg).iter().filter(|m| m.var == "slot").map(|m| &m.text) {
+        assert!(!title.contains("slot owns") && !title.contains("slot is the owner"), "{title}");
+    }
+}
+
+#[test]
+fn single_y2_entry_slant_keeps_exact_state() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    // Both arms enter with String still initialized; each later moves it.
+    // The gray else lane is beside the if code, before else's move.
+    let title = tooltip_of_id(&svg, "value@L28-29:branch_line:full_privilege/").unwrap();
+    assert_review_title(&title, &["leads into the if branch", "value is the owner of the resource"], &["was moved"]);
+    let moves: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.var == "value" && m.elem == "dot" && (m.line == 29 || m.line == 31)).collect();
+    assert_eq!(moves.len(), 2);
+    for m in moves { assert!(m.text.contains("moved")); assert!(!m.text.contains("is the owner")); }
+}
+
+#[test]
+fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR builds each closure with a moved String capture, then drops it
+    // in the same arm. No outgoing ownership stroke can explain the bind.
+    let svg = run_with_local_backend("one_line_move_closure_bindings_1536").timeline_panel_string();
+    for (var, row) in [("f", 7), ("c", 12), ("f", 17)] {
+        let title = tooltip_of_id(&svg, &format!("{var}@L{row}:dot:")).unwrap();
+        assert_review_title(&title, &["acquires ownership of a resource", "captures: s (moved)", "goes out of scope"], &["holds a copyable value"]);
+    }
+    // FnOnce::call_once returns String into the block result's MIR place.
+    let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
+    let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
+    assert_review_title(&title, &["is given the value the closure call returns", "acquires ownership of a resource"], &["copyable"]);
+}
+
+#[test]
+fn y2_contract_reads_reference_receipt_without_crediting_lender() {
+    use common::contract::states;
+    assert!(states("value", &[], "r mutably borrows a resource"));
+    assert!(states("value", &[], "r immutably borrows a resource"));
+    assert!(states("value", &[], "self is a mutable borrow from the caller"));
+    assert!(!states("value", &[], "s is mutably borrowed by r"));
+    assert!(!states("resource", &[], "r holds a mutable reference"));
+}
+
+#[test]
+fn single_y2_condition_move_is_not_ownership_on_entry_slant() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR moves s into consume while evaluating the let-chain, before
+    // switching on the returned bool. On the true edge s is already gone.
+    let rv = run_with_local_backend("edition2024/chain_move_then_reassign_247");
+    let svg = rv.timeline_panel_string();
+    let titles: Vec<_> = common::contract::svg_marks(&svg).into_iter()
+        .filter(|m| m.var == "s" && m.elem == "branch_line" && m.text.contains("leads into the if branch")).collect();
+    assert!(!titles.is_empty());
+    for m in titles { assert_review_title(&m.text, &["was moved", "can't be used"], &["is the owner", "holds a value"]); }
+    // An unlabeled loop-condition slant has the same arm-entry rule.
+    let loop_svg = run_with_local_backend("edition2024/while_cond_move_968").timeline_panel_string();
+    for id in ["s@L15:branch_line:", "q@L48:branch_line:"] {
+        let title = tooltip_of_id(&loop_svg, id).unwrap();
+        assert_review_title(&title, &["was moved", "can't be used"], &["is the owner"]);
+    }
+    // The checker must ask for moved-state wording, not ownership, on
+    // that same semantic arm-entry cell.
+    let judged = common::contract::check("chain", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(judged.iter().filter(|m| m.var == "s" && m.text.contains("leads into the if branch"))
+        .all(|m| m.required.iter().any(|q| q.0 == "OWN.R2" && q.3 == ["moved"]) && !m.required.iter().any(|q| q.0 == "OWN.R1")));
+}
+
+#[test]
+fn y2_contract_does_not_credit_incoming_owner_to_receipt() {
+    // G4 credits an outgoing stroke. An incoming slant describes the
+    // state before this dot's effects; it cannot explain a new receipt.
+    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="s" data-rv-line="7" data-rv-event="acquire" data-tooltip-text="s receives the result"/><line data-rv-kind="branch_line" data-rv-var="s" data-rv-line="7" data-rv-incoming="true" data-tooltip-text="s is the owner of the resource"/></svg>"#;
+    let contract = serde_json::json!({"marks": [{"elem":"dot", "var":"s", "line":7,"detail":"acquire","kinds":["dot:init"],"required":[{"rule":"INIT.R1","kind":"dot:init","fact":"resource","args":[]}]}]});
+    let check = |svg: &str| common::contract::check("g4", svg, &contract).into_iter().find(|m| m.elem == "dot").unwrap();
+    assert!(check(svg).missing.iter().any(|q| q.0 == "INIT.R1"));
+    assert!(check(&svg.replace("data-rv-incoming=\"true\"", "")).missing.is_empty());
+}
+
+/// V2: MIR returns argument 0, tuple field 1, and Some's field 0 respectively.
+/// The fixture's pointer equalities independently distinguish a, b and GLOBAL;
+/// the opaque static and incomplete alternatives must never be guessed from
+/// their signature's region ties. Copied/repointed fields are controls.
+#[test]
+fn single_v2_typed_reference_contents() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
+    for (prefix, required, forbidden) in [
+        ("direct@L13:dot:", "direct is a shared reference to a", "reference to b"),
+        ("selected@L15:dot:", "selected is a shared reference to b", "reference to a"),
+        ("payload@L18:dot:", "payload is a shared reference to a", "reference to b"),
+        ("copied@L27:dot:", "copied is a shared reference to a", "reference to b"),
+        ("repointed@L29:dot:", "repointed is a shared reference to b", "reference to a"),
+        ("first@L33:dot:", "reference to data within values", "reference to values"),
+        ("view@L36:dot:", "reference to data within values", "reference to values"),
+        ("captured@L39:dot:", "captured is a shared reference to b", "reference to closure"),
+        ("here@L46:dot:", "here is a shared reference to x", "the caller"),
+        ("result@L17:dot:", "The reference stored in the Some payload of result refers to a", "refers to b"),
+        ("closure@L38:dot:", "The reference stored in a capture of closure refers to b", "refers to a"),
+    ] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "missing {prefix}");
+        for (id, text, ..) in marks {
+            assert!(text.contains(required), "{id}: expected {required:?}, got {text}");
+            assert!(!text.contains(forbidden), "{id}: {text}");
+        }
+    }
+    for prefix in ["hidden@", "incomplete@"] {
+        for (id, text, ..) in rv_elements(&svg, prefix) {
+            assert!(!text.contains("is a shared reference to") && !text.contains("can refer to"), "guessed source {id}: {text}");
+        }
+    }
+}
+
+/// Each pointer equality executes independently of RustViz. next advances the
+/// same slice iterator; take moves its stored &mut, and as_mut borrows the
+/// Option's payload (not a value chosen merely by a common lifetime).
+#[test]
+fn single_v2_iterator_and_option_contents() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_v2_iterator_contents").timeline_panel_string();
+    for (prefix, required, forbidden) in [
+        ("iter@L6:dot:", "iter is an iterator over data within values", "reference to iter"),
+        ("first@L7:dot:", "reference to data within values", "reference to iter"),
+        ("second@L8:dot:", "reference to data within values", "reference to iter"),
+        ("middle@L11:dot:", "reference to data within values", "reference to values"),
+        ("taken@L15:dot:", "taken is a mutable reference to a", "reference to option"),
+        ("slot@L20:dot:", "the Some payload of owned", "reference to a"),
+    ] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "missing {prefix}");
+        for (id, text, ..) in marks {
+            assert!(text.contains(required), "{id}: expected {required:?}, got {text}");
+            assert!(!text.contains(forbidden), "{id}: {text}");
+        }
+    }
+    // The standard Iterator forwarding impl for &mut I knows nothing about
+    // this caller's element storage. Neither the borrowed iterator object nor
+    // its reference slot is the yielded i32's referent (runtime pointer pins).
+    for prefix in ["forwarded_item@", "forwarded_loop_item@"] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "missing {prefix}");
+        for (id, text, ..) in marks {
+            assert!(!text.contains("is a shared reference to") && !text.contains("can refer to"), "guessed iterator referent {id}: {text}");
+        }
+    }
+}
+
+/// The borrow is through the reference in s.v's Some payload. Its typed
+/// payload fact must also label the separate region restriction, rather
+/// than exposing MIR downcast syntax as if it were a Rust expression.
+#[test]
+fn single_v2_region_constraint_labels() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_part_loan_titles").timeline_panel_string();
+    let marks = rv_elements(&svg, "x@L70:dot:");
+    assert!(!marks.is_empty());
+    for (id, text, ..) in marks {
+        let (_, constraint) = text.split_once("The borrow checker keeps ").expect("missing region explanation");
+        assert!(constraint.contains("what the value inside s.v points to"), "{id}: {text}");
+        assert!(!text.contains(" as Some)"), "{id}: {text}");
+    }
+}
+
+// TR1 witnesses live in rv3_transfer_destinations_tr1.rs. Its executable
+// assertions check pointer/value identity; MIR supplies the transfer paths.
+fn tr1_transfer_clause(fixture: &str, required: &[&str]) {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let marks = common::contract::svg_marks(&svg);
+    assert!(marks.iter().any(|m| required.iter().all(|s| m.text.contains(s))),
+        "{fixture}: no carrying mark states {required:?}");
+}
+
+#[test]
+fn tr1_tuple_swap_names_final_receiver() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["Move from the value previously taken from left to right"]);
+}
+#[test]
+fn tr1_nested_staging_names_final_field() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["b", "field 0 of field 1 of field pair of value"]);
+}
+#[test]
+fn tr1_producer_through_slot_has_receipt() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["(*slot)", "the value returned by make()"]);
+}
+#[test]
+fn tr1_loop_tuple_component_has_source() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "the .1 part of each element of values"]);
+}
+#[test]
+fn tr1_indirect_call_has_receipt() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["result receives the value returned by f()"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("rv3_transfer_destinations_tr1");
+    let facts = rv.facts().unwrap();
+    let checked = common::contract::check("rv3_transfer_destinations_tr1", &rv.timeline_panel_string(), &facts["contract"]);
+    let arrows: Vec<_> = checked.iter().filter(|j| j.elem == "arrow" && j.var == "f").collect();
+    assert!(!arrows.is_empty());
+    assert!(arrows.iter().all(|j| j.missing.iter().all(|q| q.0 != "ARROW.R1")), "{arrows:?}");
+}
+#[test]
+fn tr1_indirect_reference_has_caller_receipt() {
+    // (intU5: fx-rules' wording for a reference result whose provenance is
+    // unknown, "a shared reference derived from f()'s result", is the true
+    // claim; the caller's reference need not be the whole result.)
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["caller receives", "shared reference", "f()", "referent is not established"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_return_provenance").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.var == "f" && m.elem == "dot"
+        && m.text.contains("f's value is copied to the caller")), "The caller receives f's result, not the function pointer");
+}
+#[test]
+fn tr1_macro_element_has_final_source() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["element", "element 0 of values"]);
+}
+#[test]
+fn tr1_static_reference_has_caller_receipt() {
+    tr1_transfer_clause("return_static_ref", &["PRIMES[0]", "returned to the caller"]);
+}
+
+#[test]
+fn tr1_macro_input_and_return_keep_receipts() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["make()", "passed to format!"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the value returned by format!", "returned to the caller"]);
+}
+
+#[test]
+fn tr1_format_fields_keep_projected_inputs() {
+    // MIR borrows the fields for formatting; neither String is moved.
+    tr1_transfer_clause("book/c10_03_trait_impl", &["shared reference", "(*self).username", "passed to format!"]);
+    tr1_transfer_clause("book/c10_03_trait_impl", &["shared reference", "(*self).content", "passed to format!"]);
+    tr1_transfer_clause("book/c15_09_drop_early", &["shared reference", "(*self).data", "passed to println!"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c10_03_trait_impl").timeline_panel_string();
+    assert!(common::svg::rv_problems(&svg).is_empty(), "The carrying notes need valid SVG element identities");
+}
+
+#[test]
+fn tr1_question_mark_keeps_payload_source() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["checked", "the Ok payload of the value returned by fallible()", "successful `?` path"]);
+}
+
+#[test]
+fn tr1_cast_does_not_preserve_whole_result_identity() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["converting the value returned by wide() to u8", "returned to the caller"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_transfer_destinations_tr1").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.elem == "arrow" && m.var == "wide" && m.to == "caller"),
+        "259_u16 is converted to 3_u8; the caller does not receive wide's whole result");
+}
+
+#[test]
+fn tr1_written_multiline_call_is_not_exempt() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("rv3_transfer_destinations_tr1");
+    let facts = rv.facts().unwrap();
+    let candidates: Vec<_> = facts["contract"]["census"].as_array().unwrap().iter()
+        .filter(|c| c["rule"] == "CENSUS.TRANSFER" && matches!(c["from"].as_str(), Some("a" | "b"))
+            && c["fn_line"].as_u64() == Some(50)).collect();
+    assert!(candidates.len() >= 2, "written operands must stay in the inventory");
+    assert!(candidates.iter().all(|c| !c["status"].as_str().unwrap().contains("folded:")
+        && !c["status"].as_str().unwrap().contains("exempt:")), "{candidates:?}");
+}
+
+#[test]
+fn tr1_branch_producer_names_staged_destination_on_its_path() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("value_if_arm_reads_then_yields_1410").timeline_panel_string();
+    assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line == 95
+        && m.text.contains("Else path") && m.text.contains("prepared for th")
+        && m.text.contains("new()")), "The call produces th's value on the else path, before the final store");
+}
+
+#[test]
+fn tr1_shadowed_receipts_have_verifiable_targets() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // A second destructuring loop reuses n/s. Its own MIR locals and column
+    // hashes identify its receipts; the private shadow suffix is not prose.
+    let rv = run_with_local_backend("for_tuple_pattern_borrow");
+    let facts = rv.facts().unwrap();
+    let checked = common::contract::check("for_tuple_pattern_borrow", &rv.timeline_panel_string(), &facts["contract"]);
+    let receipts: Vec<_> = checked.iter().filter(|j| j.elem == "census" && j.required.iter()
+        .any(|q| matches!(q.0.as_str(), "CENSUS.RESULT" | "CENSUS.STORE"))).collect();
+    assert!(!receipts.is_empty());
+    assert!(receipts.iter().all(|j| j.missing.is_empty()), "{receipts:?}");
+}
+
+#[test]
+fn tr1_receipt_targets_distinguish_events_on_one_row() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR assigns a String::new result to t/t4 on the surviving branch.
+    // The receipt and join are different events on the same column/row.
+    let rv = run_with_local_backend("arm_value_after_early_exit_1501");
+    let facts = rv.facts().unwrap();
+    let checked = common::contract::check("arm_value_after_early_exit_1501", &rv.timeline_panel_string(), &facts["contract"]);
+    assert!(checked.iter().any(|j| j.elem == "census" && j.required.iter().any(|q| q.0 == "CENSUS.RESULT")));
+    assert!(checked.iter().all(|j| j.missing.iter().all(|q| q.0 != "CENSUS.RESULT")), "{checked:?}");
+}
+
+// intU5 integration pins (v2, tr1, w2, y2 and geoF merged onto intU4). Probes
+// and MIR are in cx-rv3-intU5.artifacts/probes.
+
+/// What a reference holds (REF.R2) has one producer, V2's typed contents.
+/// The fixture asserts at runtime that `hidden = opaque(&a)` points to
+/// GLOBAL, so a requirement that its title name `a` (the loan of its
+/// region, fx-rules' occupancy override) asks for a false sentence.
+#[test]
+fn single_intu5_reference_contents_have_one_producer() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("rv3_v2_reference_contents");
+    let contract = &rv.facts().unwrap()["contract"];
+    let guessed: Vec<_> = contract["marks"].as_array().unwrap().iter()
+        .filter(|m| matches!(m["var"].as_str(), Some("hidden" | "incomplete")))
+        .flat_map(|m| m["required"].as_array().unwrap())
+        .filter(|q| q["rule"] == "REF.R2" && q["args"].as_array().unwrap().iter().any(|a| a == "a" || a == "b"))
+        .collect();
+    assert!(guessed.is_empty(), "opaque/incomplete references must not require a guessed lender: {guessed:?}");
+}
+
+/// c6_05: MIR binds s = &(((*_3) as Some).0), a &String, and String needs
+/// drop, so "s immutably borrows a resource" is true; println!'s `&_5` is s
+/// lending, not what s borrows (G2 read the lent loan). advanced_deref's
+/// y = &x with x: i32 keeps the prohibition ("y immutably borrows a value").
+#[test]
+fn single_intu5_resource_word_reads_the_held_loan() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let g2 = |fixture: &str, var: &str, line: u64| {
+        let rv = run_with_local_backend(fixture);
+        rv.facts().unwrap()["contract"]["marks"].as_array().unwrap().iter()
+            .filter(|m| m["elem"] == "dot" && m["var"] == var && m["line"] == line)
+            .flat_map(|m| m["forbidden"].as_array().unwrap().clone())
+            .any(|q| q["rule"] == "G2" && q["fact"] == "borrowed_resource")
+    };
+    assert!(!g2("book/c6_05_match_on_ref", "s", 4), "s borrows a String, a resource");
+    assert!(g2("advanced_deref", "y", 4), "y borrows an i32, not a resource");
+    let svg = run_with_local_backend("book/c6_05_match_on_ref").timeline_panel_string();
+    assert!(common::contract::svg_marks(&svg).iter().any(|m| m.var == "s" && m.line == 4 && m.text.contains("s immutably borrows a resource")));
+}
+
+/// `let t = loop { … break …; }` binds t when the loop ends (a use of t
+/// inside the loop is E0425, probes/binding_in_own_initializer.rs). A
+/// transport into t at the break belongs to that exit's path, said like the
+/// dot's other clauses (D1, D10), never as an unconditional receipt.
+#[test]
+fn single_intu5_transport_on_an_exit_dot_keeps_its_path() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, line, clause) in [
+        ("loop_break_join_1296", "t", 47, "If the loop ends through the `break` at L47: t receives the value returned by new()"),
+        ("edition2024/rv3_1969_00113", "s5", 33, "If the block ends through the `break` at L33: s5 receives the value returned by from()"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
+        assert!(dots.iter().any(|m| m.text.contains(clause)), "{fixture}: {dots:?}");
+        assert!(!dots.iter().any(|m| m.text.split(" | ").any(|c| c.trim_start_matches("• ").starts_with(&format!("{var} receives")))), "{fixture}: {dots:?}");
+        let judged = common::contract::check(fixture, &svg, &rv.facts().unwrap()["contract"]);
+        assert!(judged.iter().filter(|m| m.var == var && m.line == line).all(|m| m.forbidden.iter().all(|q| q.0 != "INIT.F1")), "{fixture}");
+    }
+}
+
+/// TR1's MIR classifier replaces the source-spelling exemption: `slots[0]`
+/// calls IndexMut::index_mut, which the student didn't write. The census
+/// keeps the transfer and checks its fold on the written source's mark in
+/// the protocol's terms ("borrowed by the indexing"), not as exempt.
+#[test]
+fn single_intu5_desugared_protocol_transfers_are_folded_not_exempt() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("approx_element_ref_689");
+    let contract = &rv.facts().unwrap()["contract"];
+    let candidates: Vec<_> = contract["census"].as_array().unwrap().iter()
+        .filter(|c| c["rule"] == "CENSUS.TRANSFER" && c["from"] == "slots" && c["lines"] == serde_json::json!([9])).collect();
+    assert!(!candidates.is_empty());
+    assert!(candidates.iter().all(|c| c["status"] == "borrow folded:index" && !c["targets"].as_array().unwrap().is_empty()), "{candidates:?}");
+    let judged = common::contract::check("approx_element_ref_689", &rv.timeline_panel_string(), contract);
+    assert!(judged.iter().filter(|j| j.elem == "census" && j.var == "slots" && j.line == 9).all(|j| j.missing.is_empty()));
+}
+
+/// TR1's cast receipts name the converted type as the student writes it:
+/// no inference regions (`&'?5 [i32]`) or module paths (`std::boxed::Box`).
+/// MIR: `_0 = copy _2 as &[i32] (PointerCoercion(Unsize, Implicit))` in return_static_ref.
+#[test]
+fn single_intu5_cast_types_are_written_as_rust() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("return_static_ref").timeline_panel_string();
+    let marks = common::contract::svg_marks(&svg);
+    assert!(marks.iter().any(|m| m.text.contains("converting a shared reference to PRIMES to &[i32]")), "missing cast receipt");
+    assert!(!marks.iter().any(|m| m.text.contains("'?") || m.text.contains("std::")), "compiler type syntax in a tooltip");
+}
+
+/// `for x in iterator` with `iterator: &mut Iter<i32>` moves the `&mut`
+/// (MIR: `into_iter(move _4)`; a later `iterator.next()` is E0382,
+/// probes/moved_mut_ref_into_loop.rs). A reference is not a resource, so
+/// the move names a reference (G2).
+#[test]
+fn single_intu5_moved_reference_into_a_loop_is_a_reference() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_v2_iterator_contents").timeline_panel_string();
+    let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == "iterator" && m.line == 42).collect();
+    assert!(dots.iter().any(|m| m.text.contains("iterator's reference is moved into the `for` loop's iterator")), "{dots:?}");
+    assert!(!dots.iter().any(|m| m.text.contains("iterator's resource")), "{dots:?}");
 }

@@ -1945,8 +1945,12 @@ rv3_stacked_owner_title_1875	56	150
 rv3_table_titles_1848	235	442
 rv3_temporary_places	167	324
 rv3_temporary_review	132	290
+rv3_transfer_destinations_tr1	212	420
+rv3_v2_iterator_contents	208	461
+rv3_v2_reference_contents	317	648
 rv3_value_origins	137	281
 rv3_wrapped_call_resources	31	54
+rv3_write_targets	132	303
 rv_element_ids	35	81
 s1_lifecycle_paths	127	229
 same_dot_reborrow_1888	71	175
@@ -2178,4 +2182,5 @@ write_after_reborrow_1516	196	475
 write_through_element_ref	80	184
 write_through_mut_ref_to_ref_897	137	323
 xml_operand_tooltip_1049	16	25
+y2_owner_value	146	314
 zero_height_bracket_1611	42	106

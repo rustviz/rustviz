@@ -1459,6 +1459,11 @@ pub struct State {
 #[derive(Serialize, Default)]
 pub struct Row {
     pub line: usize,
+    /// Executable MIR points supplying this row's common post-row state.
+    /// Provenance uses the same points, including macro rows and completed
+    /// bindings with no separate drawing-model sample.
+    #[serde(skip)]
+    pub(crate) provenance_points: Vec<Location>,
     /// A single forward MIR edge with no join or fork. Blank display rows
     /// up to this successor lie on the same path.
     #[serde(skip_serializing_if = "Option::is_none")]
