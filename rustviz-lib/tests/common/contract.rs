@@ -164,6 +164,7 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "borrowed" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["borrow", "lend", "lent", "reference", "shared"]),
         "released" => any(&lc, &["no longer", "ends", "ended", "released", "stops", "is over", "returns", "can be used again", "isn't borrowed"]),
         "still_borrowed" => any(&lc, &["still", "stays", "remains", "continues", "keeps", "goes on"]),
+        "last_use" => any(&lc, &["last use", "last used"]),
         "dropped" => dropped(&lc, arg(0)),
         "temp_dropped" => any(&lc, &["temporar"]) && any(&lc, &["drop", "freed"]),
         "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),

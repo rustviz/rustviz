@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::*;
-use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, ModelBoundary, Permission};
+use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, EndEndpoint, EndReason, Lender, ModelBoundary, Permission};
 use crate::facts::schema::{Fact, LoanInfo};
 use crate::facts::table::Cell;
 
@@ -74,6 +74,7 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("REL.R1", "dot:release", "lender: no longer borrowed by this loan"),
     ("REL.R2", "dot:release", "lender: whose borrow ended"),
     ("REL.H1", "dot:release", "holder: its borrow of the lender ends"),
+    ("REL.H2", "dot:last_use", "holder: its last use, where a later end is the lender's (D12)"),
     ("REL.C1", "dot:release", "still borrowed by another loan"),
     ("REL.C2", "dot:release", "the reference is passed on (HoldEnd): who keeps it"),
     ("REL.F1", "dot:release", "no \"If x holds …\" hedge when the model knows"),
@@ -579,7 +580,7 @@ pub(super) fn dot(
     let mut any_init = false;
     // (A field column takes part in its variable's init, move and drop.)
     let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
-    for (fact, ends) in &facts {
+    for (fact, _) in &facts {
         match fact {
             Fact::Init { path, from, reassign, .. } if *path == name || whole(path) => {
                 any_init = true;
@@ -694,28 +695,6 @@ pub(super) fn dot(
                     m.required.push(req("LEND.R3", kind, "usable", &[if lk == "mut" { "unusable" } else { "readonly" }]));
                 }
             }
-            Fact::BorrowEnd { lender, holder, loan, .. } => {
-                let kind = "dot:release";
-                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
-                if *holder == name || ends.contains(&name) {
-                    let who = ctx.table.loan(ctx.body.function, *loan).map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
-                    m.required.push(req("REL.H1", kind, "released", &[]));
-                    // (A parameter's loan is the caller's, outside the drawing.)
-                    if who != var && who != "<caller>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
-                    // (The model knows when the holder can hold this loan only:
-                    // one lender among what it holds, G5.)
-                    if before.is_some_and(|c| c.holds.contains(loan) && lenders(ctx, &c.holds).len() <= 1) { m.forbidden.push(req("REL.F1", kind, "hedge", &[])); }
-                } else {
-                    m.required.push(req("REL.R1", kind, "released", &[]));
-                    if let Ok(h) = said(holder, source, row).map_err(|_| ()).and_then(|h| if h != var { Ok(h) } else { Err(()) }) {
-                        m.required.push(req("REL.R2", kind, "name", &[&h]));
-                    }
-                    if let Some(after) = after.filter(|c| !c.lent.is_empty()) {
-                        m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
-                        for h in holders(ctx, after) { if h != var { m.required.push(req("REL.C1", kind, "name", &[&h])); } }
-                    }
-                }
-            }
             // A reference given another loan: what it refers to now.
             Fact::Repoint { holder, new, .. } if *holder == name => {
                 let kind = "dot:reassign";
@@ -726,19 +705,6 @@ pub(super) fn dot(
                 let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words).filter(|w| *w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
-            }
-            Fact::HoldEnd { holder, .. } if *holder == name => {
-                let kind = "dot:release";
-                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
-                m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
-                // (Its reference is copied or moved on, or returned: the
-                // loan goes on in the copy or the caller.)
-                let passed_on = facts.iter().any(|(f, _)| match f {
-                    Fact::Copy { path, .. } | Fact::Move { path, .. } => *path == name,
-                    Fact::Borrow { lender, holder, .. } => holder == "<return>" && (lender == &name || is_part_of(lender, &name)),
-                    _ => false,
-                });
-                if passed_on { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
             }
             Fact::Drop { path, how, at_reassign: false, early_exit, .. } if *path == name || whole(path) => {
                 let kind = "dot:drop";
@@ -764,6 +730,69 @@ pub(super) fn dot(
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); m.required.push(req("DROP.R1", kind, "scope_end", &[])); }
             }
             _ => {}
+        }
+    }
+    // Releases, per end occurrence on this mark (its boundaries' `ends`),
+    // as the model resolved it: who acts, why the loan ends or goes on.
+    // A holder's read before a later lender-only end (D12) is its last
+    // use there; the end itself is the lender's.
+    let is_here = |p: &crate::facts::EndPlace| p.name == name && ctx.place.locals.contains(&rustc_middle::mir::Local::from_usize(p.local));
+    // (A mark where one of this holder's loans really ends may say so,
+    // beside another loan it hands on.)
+    let own_end = members.iter().flat_map(|b| b.ends.iter().map(move |&i| (b, &ctx.body.model.ends[i])))
+        .any(|(b, end)| end.reason == EndReason::LoanEnds && !(end.folded && b.row == end.row)
+            && matches!(&end.endpoint, EndEndpoint::Holder(p) if is_here(p)));
+    for b in members {
+        for &i in &b.ends {
+            let end = &ctx.body.model.ends[i];
+            let kind = "dot:release";
+            let holder = match &end.endpoint { EndEndpoint::Holder(p) if is_here(p) => end.holders.iter().find(|h| h.place == *p), _ => None };
+            let lender = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name);
+            // (Folded off this row's path: the lender's note states it.)
+            let folded = end.folded && b.row == end.row;
+            if let Some(h) = holder.filter(|_| !folded) {
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                if end.reason == EndReason::LoanEnds {
+                    m.required.push(req("REL.H1", kind, "released", &[]));
+                    let who = ctx.table.loan(ctx.body.function, end.loan).map(lender_words).unwrap_or_default();
+                    if !who.is_empty() && who != var && who != "<caller>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
+                    if h.proven { m.forbidden.push(req("REL.F1", kind, "hedge", &[])); }
+                } else {
+                    // Handed on, returned, or a caller's loan: the borrow goes on.
+                    m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
+                    if !own_end { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
+                }
+            } else if lender && end.reason == EndReason::LoanEnds {
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                m.required.push(req("REL.R1", kind, "released", &[]));
+                if folded { continue; }
+                // Whose borrow ended: the holder acting here, else (D12) the
+                // holders last used earlier.
+                // holders the facts prove (or last used earlier), else the call
+                // the loan was given to.
+                let whose: Vec<String> = match &end.endpoint {
+                    EndEndpoint::Holder(p) => vec![p.name.clone()],
+                    EndEndpoint::LenderOnly => {
+                        let named: Vec<String> = end.holders.iter().filter(|h| h.proven || h.last_use.is_some())
+                            .map(|h| h.place.name.clone()).collect();
+                        if named.is_empty() {
+                            ctx.table.loan(ctx.body.function, end.loan).and_then(|info| info.to_call.clone()).into_iter().collect()
+                        } else { named }
+                    }
+                };
+                for w in whose.iter().filter(|w| w.as_str() != "<iterator>").map(|w| crate::expr_visitor_utils::display_text(w)) {
+                    if w != var { m.required.push(req("REL.R2", kind, "name", &[&w])); }
+                }
+                if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
+                    m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
+                }
+            }
+        }
+        if !b.last_uses.is_empty() {
+            let kind = "dot:last_use";
+            if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+            m.required.push(req("REL.H2", kind, "last_use", &[]));
+            if !own_end { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
         }
     }
     // A parameter's entry: its value comes from the caller.

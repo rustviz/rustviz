@@ -455,6 +455,12 @@ fn append_arm_line(
     }
 }
 
+/// "its holder r" in a lender's end clause (D12). The fact layer's `for`
+/// loop iterator has no column and no name the student wrote.
+fn its_holder(name: &str) -> String {
+    if name == "<iterator>" { format!("its holder, {},", crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER) } else { format!("its holder {}", styled_name_html(name)) }
+}
+
 /// Annotations on `body` for `(place, row, kind)` (nearest HIR ancestor first, else row).
 fn body_annotations<'a>(body: &'a SingleBody, place: &str, row: usize, kind: AnnKind) -> Vec<&'a Annotation> {
     let mine = |a: &&Annotation| a.key.place == place && a.key.kind.same_effect(kind);
@@ -869,10 +875,25 @@ fn model_arrow_events(
                         // what it points to: the model's `Lender::Column`.
                         let of_ref_var = matches!(lender, Some(Lender::Column(_))) && to.is_ref();
                         if let Some(info) = loan_info {
+                            // The model proves the end when every loan the arrow
+                            // ends has this holder live and holding it there.
+                            let definite = !ends.is_empty() && ends.iter().all(|end|
+                                end.holders.iter().any(|h| h.place.name == from_name && h.live && h.proven));
                             if info.runs && info.whole.contains(&to.name()) {
-                                let definite = !ends.is_empty() && ends.iter().all(|end|
-                                    end.holders.iter().any(|h| h.place.name == from_name && h.live && h.proven));
                                 named_ends.insert(id, definite);
+                            } else if let (true, None, Some(kind)) = (definite && info.runs, &info.projected,
+                                crate::svg_generator::hover_messages::loan_kind_word(info)) {
+                                let column = styled_name_html(&to.name());
+                                let place = if matches!(lender, Some(Lender::Deref(_))) {
+                                    format!("the data behind {column}")
+                                } else if of_ref_var {
+                                    format!("the reference slot {column}")
+                                } else if info.part_of.contains(&to.name()) {
+                                    format!("part of {column}")
+                                } else { column };
+                                let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
+                                titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
+                                    if plain { "value" } else { "resource" }, info.issued_on.is_some() || !info.issuance_path.is_empty()));
                             } else if let Some(proj) = &info.projected {
                                 let kind = crate::svg_generator::hover_messages::loan_kind_word(info)
                                     .map_or(String::new(), |k| format!(" {k}"));
@@ -2216,7 +2237,10 @@ impl<'a> Ctx<'a> {
                     if *effect == Fx::HoldEnd && b.effects.contains(&Fx::BorrowEnd) { continue; }
                     for &index in &b.ends {
                         let end = &self.body.model.ends[index];
-                        if end.folded { continue; }
+                        // (A folded end is stated by its note, on the end's own
+                        // row. The same sample drawn on another row, a loop exit
+                        // drawn at the loop's closing row, still states it.)
+                        if end.folded && b.row == end.row { continue; }
                         let mut end_lines = Vec::new();
                         let holder = end.holders.iter().find(|h| h.place.name == *name && self.place.locals.contains(&rustc_middle::mir::Local::from_usize(h.place.local)));
                         let lender_side = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name);
@@ -2231,13 +2255,28 @@ impl<'a> Ctx<'a> {
                             });
                             match &end.reason {
                                 EndReason::LoanEnds => {
+                                    // With no release arrow to name the lender (none drawn:
+                                    // no lender column, or folded), the dot names it, when
+                                    // the facts prove the holder holds this loan (G5).
+                                    let arrow = self.body.model.arrow_records.iter().any(|rec| rec.ends.contains(&index)
+                                        && matches!(&rec.arrow, Arrow::Release { lender: Some(Lender::Column(_) | Lender::Deref(_)), .. }));
+                                    let lender = (!arrow && holder.proven).then(|| self.table.loan(self.body.function, end.loan)).flatten()
+                                        .and_then(|info| match info.source {
+                                            "temporary" => Some("a temporary".to_owned()),
+                                            "borrow" | "untracked" => Some(info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
+                                                Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                                                Some(Lender::Column(l)) if info.part_of.contains(l) => format!("part of {}", styled_name_html(l)),
+                                                Some(Lender::Column(l)) => styled_name_html(l),
+                                                _ => String::new(),
+                                            })).filter(|l| !l.is_empty()),
+                                            _ => None,
+                                        });
+                                    let word = if mutable { "mutable" } else { "immutable" };
                                     end_lines.push(if end.kind == "unique" { format!("The unique borrow carried by {n} ends here.") }
+                                        else if let Some(lender) = lender { format!("{n}'s {word} borrow of {lender} ends") }
                                         else if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) });
                                     if end.fieldless.as_ref().is_some_and(|p| p == &holder.place) {
                                         end_lines.push(format!("On this path {n} has an empty variant and holds no reference."));
-                                    }
-                                    if holder.last_use == Some(b.row) {
-                                        end_lines.push(format!("This is {}'s last use on this path.", n));
                                     }
                                 }
                                 EndReason::Returned => end_lines.push(format!("{n} passes its reference to the caller; the borrow continues in the returned value.")),
@@ -2245,9 +2284,25 @@ impl<'a> Ctx<'a> {
                                     let to = destinations.iter().map(|p| styled_name_html(&p.name)).collect::<Vec<_>>().join(" and ");
                                     end_lines.push(format!("{n} stops using this reference after passing it to {to}; the borrow continues."));
                                 }
+                                // (A caller's loan outlives the body: the holder stops,
+                                // the caller's value stays borrowed.)
+                                EndReason::HolderStopsUsing if matches!(end.lender, Some(Lender::Caller)) =>
+                                    end_lines.push(format!("{n} stops using its reference; the caller's value stays borrowed.")),
                                 EndReason::HolderStopsUsing => end_lines.push(format!("{n} stops using this reference; the borrow continues.")),
                             }
-                            if !matches!(end.reason, EndReason::LoanEnds | EndReason::Returned) {
+                            // Its last read is on this mark (whatever happens to the
+                            // loan): the same clause as an earlier last-use mark.
+                            // (Not where that read hands the reference on and the
+                            // place is given a value again on this row: it may get
+                            // the same reference back, D1.)
+                            let handoff = end.reason != EndReason::LoanEnds && holder.last_at == Some(end.occurrence.at)
+                                && holder.reassigned_here;
+                            if holder.last_use == Some(b.row) && !handoff {
+                                end_lines.push(format!("This is the last use of this {} in {n} on this path.",
+                                    if self.rap.is_ref() { "reference" } else { "value" }));
+                            }
+                            if !matches!(end.reason, EndReason::LoanEnds | EndReason::Returned)
+                                && !(end.reason == EndReason::HolderStopsUsing && matches!(end.lender, Some(Lender::Caller))) {
                                 if let Some(info) = self.table.loan(self.body.function, end.loan) {
                                     let lender = info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                         Some(Lender::Column(name)) if info.part_of.contains(name) => format!("Part of {}", styled_name_html(name)),
@@ -2289,8 +2344,18 @@ impl<'a> Ctx<'a> {
                                 end_lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
                                     else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
                             }
+                            // D2, on the lender's end line itself.
                             if let Some(region) = &end.region_holder {
-                                end_lines.push(format!("The borrow checker kept this loan live until {}'s last use, because its single lifetime also covered the reference it held before.", styled_name_html(region)));
+                                let r = styled_name_html(region);
+                                let d2 = format!("The borrow checker kept it borrowed until {r}'s last use, because {r}'s single lifetime also covered the reference {r} held before.");
+                                match end_lines.last_mut() {
+                                    Some(line) => {
+                                        if !line.ends_with('.') { line.push('.'); }
+                                        line.push(' ');
+                                        line.push_str(&d2);
+                                    }
+                                    None => end_lines.push(d2),
+                                }
                             }
                             if let Some(call) = &end.call_return {
                                 end_lines.push(format!("This borrow ends when {} returns.", styled_name_html(call)));
@@ -2298,7 +2363,11 @@ impl<'a> Ctx<'a> {
                             if matches!(end.endpoint, crate::facts::draw_model::EndEndpoint::LenderOnly) {
                                 for holder in &end.holders {
                                     if let Some(last) = holder.last_use {
-                                        end_lines.push(format!("The borrow ended here; its holder {} was last used at L{last} on this path.", styled_name_html(&holder.place.name)));
+                                        end_lines.push(format!("The borrow ended here; {} was last used at L{last} on this path.", its_holder(&holder.place.name)));
+                                    } else if holder.proven {
+                                        // (No single earlier read reaches this end; the
+                                        // holder that provably held the loan is dead here.)
+                                        end_lines.push(format!("The borrow ended here; {} isn't used again on this path.", its_holder(&holder.place.name)));
                                     }
                                 }
                             }
@@ -2904,10 +2973,17 @@ fn render_with(
                     if info.is_some_and(|info| info.part_of.contains(lender)) { format!("a part of {target}") }
                     else { target }
                 });
-            let whose = match &note.arrow {
-                Arrow::Release { holder: Some(holder), .. } if note.holder_proven => format!("{}'s", styled_name_html(holder)),
-                _ => "the".to_owned(),
+            // The holder the facts prove holds this loan where it ends is
+            // named even when it is no longer live there: the note is on the
+            // lender and claims nothing of the holder's own row (D12).
+            let proven: BTreeSet<&str> = note.ends.iter().flat_map(|&i| &body.model.ends[i].holders)
+                .filter(|h| h.proven).map(|h| h.place.name.as_str()).collect();
+            let named = match &note.arrow {
+                Arrow::Release { holder: Some(holder), .. } if note.holder_proven => Some(holder.as_str()),
+                _ => (proven.len() == 1 && note.ends.iter().all(|&i| body.model.ends[i].holders.iter().any(|h| h.proven)))
+                    .then(|| proven.first().copied()).flatten(),
             };
+            let whose = named.map_or_else(|| "the".to_owned(), |holder| format!("{}'s", styled_name_html(holder)));
             let value = if rap.is_ref() && matches!(&note.arrow, Arrow::Release { lender: Some(Lender::Column(_)), .. }) {
                 "value"
             } else { noun(rap) };
@@ -2924,7 +3000,7 @@ fn render_with(
                 }
                 for holder in end.holders.iter().filter(|h| !h.live) {
                     if let Some(last) = holder.last_use {
-                        let text = format!("{}, the borrow ended here; its holder {} was last used at L{last}.", note.condition, styled_name_html(&holder.place.name));
+                        let text = format!("{}, the borrow ended here; {} was last used at L{last}.", note.condition, its_holder(&holder.place.name));
                         if !entry.1.contains(&text) { entry.1.push(text); }
                     }
                 }

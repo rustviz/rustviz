@@ -2255,11 +2255,23 @@ impl BodyModel {
                 }
                 let row = samples[found[0]].row;
                 let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                    found[0], row, &mut end_liveness, &runs).map(|end| {
+                    found[0], row, &mut end_liveness, &runs, &sample_of).map(|end| {
                         let index = end_occurrences.len();
                         end_occurrences.push(end);
                         index
                     });
+                // The same occurrence drawn at another sample (a loop's exit is
+                // sampled at its head and at its closing row): an end record of
+                // its own there, resolved on that mark. The arrow stays with
+                // the first.
+                if end.is_some() {
+                    for &other in &found[1..] {
+                        if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
+                            other, samples[other].row, &mut end_liveness, &runs, &sample_of) {
+                            end_occurrences.push(more);
+                        }
+                    }
+                }
                 let holder = || end.and_then(|i| match &end_occurrences[i].endpoint {
                     EndEndpoint::Holder(place) => Some(place.name.clone()),
                     EndEndpoint::LenderOnly => None,
@@ -3624,6 +3636,34 @@ impl BodyModel {
                                 attachment: Some(Attachment::LivenessEnd), at: Some(at), effects: BTreeSet::new(), drops: Vec::new(), structure: "row" });
                         }
                     }
+                }
+            }
+        }
+        // The live endpoint's own dot states the end (G4: the release arrow
+        // starts there). A holder column with no boundary at the end's
+        // sample (a projected holder `copy.0`, or `c` read only through
+        // `c.x`: the effects are on other places) takes it at the read that
+        // made it the endpoint, on that read's own sample.
+        for (id, end) in end_occurrences.iter().enumerate() {
+            let EndEndpoint::Holder(endpoint) = &end.endpoint else { continue };
+            let Some(at) = end.holders.iter().find(|h| &h.place == endpoint).and_then(|h| h.last_at) else { continue };
+            let effect = if end.hold_end { EffectKind::HoldEnd } else { EffectKind::BorrowEnd };
+            let holder = |p: &PlaceModel| p.name == endpoint.name && p.locals.contains(&Local::from_usize(endpoint.local));
+            if places.values().chain(places_by_local.values()).filter(|p| holder(p))
+                .any(|p| p.boundaries.iter().any(|b| b.ends.contains(&id))) { continue; }
+            let Some(found) = sample_of.get(&SegmentPoint::After(at)).or_else(|| sample_of.get(&SegmentPoint::Before(at))) else { continue };
+            let Some(&sample) = found.iter().find(|&&s| samples[s].row == end.row && !samples[s].leg.iter().any(|arm|
+                samples[end.sample].leg.iter().any(|other| arm.branch == other.branch && arm.index != other.index))) else { continue };
+            let leg = leg_label(&canonical_sample_leg(&samples[sample], sample,
+                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+            for place in places.values_mut().chain(places_by_local.values_mut()).filter(|p| holder(p)) {
+                if let Some(boundary) = place.boundaries.iter_mut().find(|b| b.at == Some(at) && b.row == end.row && b.leg == leg) {
+                    boundary.ends.push(id);
+                    boundary.effects.insert(effect);
+                } else {
+                    place.boundaries.push(ModelBoundary { sample: Some(sample), ends: vec![id], last_uses: Vec::new(),
+                        row: end.row, leg: leg.clone(), changed: false, selection: Selection::Effect,
+                        attachment: None, at: Some(at), effects: BTreeSet::from([effect]), drops: Vec::new(), structure: "row" });
                 }
             }
         }
