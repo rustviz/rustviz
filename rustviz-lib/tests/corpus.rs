@@ -30989,7 +30989,10 @@ fn ending_storage_does_not_count_as_a_move_1902() {
     // Rustc accepts &e after the match. The arm that moved e and
     // assigned a new value then returns, so it never reaches this row.
     let svg = run_with_local_backend("exit_after_nested_reinit_1135").timeline_panel_string();
-    check_review_tip(&svg, "e@L64-65:line:", &["e is the owner of the resource"], &["may have been moved"]);
+    // geoB2: in single mode a run breaks only at a site of e, and L64 (the
+    // match's closing brace after a returning arm) has none: L63-65 is one run.
+    let e_line = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "e@L63-65:line:" } else { "e@L64-65:line:" };
+    check_review_tip(&svg, e_line, &["e is the owner of the resource"], &["may have been moved"]);
 
     // Rustc accepts &p after the inner if. Ending the arm's storage
     // does not move either field out of p.
@@ -56106,7 +56109,11 @@ fn geometry_model_contract_geop1() {
     // table has no cell there) and touches no parameter, so n's line runs
     // on through its rows; it doesn't stop at L7 and start again at L12.
     let svg = run_with_local_backend("rv3_shadowed_call_arguments").timeline_panel_string();
-    assert!(has(&svg, "n@L7-12:line:full_privilege"), "n's line across the unreachable arm");
+    // D15 (geoB2): the runtime path jumps over the dead arm's rows, so n's
+    // line is a run up to the arm (L7-8) and a jump stroke beside its rows (L8-12).
+    assert!(has(&svg, "n@L7-8:line:full_privilege"), "n's line up to the unreachable arm");
+    assert!(svg.contains("data-rv-jump=\"true\" data-rv-id=\"n@L8-12:line:full_privilege\""),
+        "n's jump stroke beside the unreachable arm");
     // Two bindings named x (L9's `if let`, L11's `else if let`) share one
     // column: the column draws both MIR locals, not the one whose rows
     // happen to overlap its history most.
