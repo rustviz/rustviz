@@ -14,6 +14,9 @@ pub(super) struct Evidence {
     pub closures: BTreeMap<Local, (Vec<String>, usize)>,
     pub initializer_rows: BTreeMap<Local, (usize, usize)>,
     pub initializer_effects: BTreeMap<Local, BTreeSet<Location>>,
+    /// The rows of MIR stores into the binding's own local inside its
+    /// initializer's span (D1).
+    pub initializer_stores: BTreeMap<Local, BTreeSet<usize>>,
     pub continuation_names: BTreeSet<String>,
     pub iterator_loans: BTreeSet<usize>,
     pub return_shared: bool,
@@ -60,6 +63,12 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
         for h in hs { mark.required.push(req("OWN.C1", kind, "name", &[&h])); }
     }
     with_index(ctx.body.function.body, |ix| {
+        // D1: a stroke on a row where the binding's own initializer is still
+        // running, after a store into the binding there (E0425 for a use).
+        if ctx.place.locals.iter().any(|local| ix.evidence.initializer_rows.get(local).is_some_and(|&(first, end)| first <= row && row < end)
+            && ix.evidence.initializer_stores.get(local).is_some_and(|rows| rows.iter().any(|&r| r <= row))) {
+            mark.forbidden.push(req("INIT.F1", kind, "premature_state", &[&var]));
+        }
         if kind == "stroke:own" && length > 0 && ctx.place.locals.iter()
             .any(|local| ix.evidence.unborrowed_initializers.contains(&(*local, row))) {
             mark.forbidden.push(req("G6.F1", kind, "borrowed_state", &[&var]));
@@ -324,7 +333,16 @@ impl Evidence {
                             for i in 0..=data.statements.len() {
                                 let at = Location { block: bb, statement_index: i };
                                 let effect = body.source_info(at).span.source_callsite();
-                                if span.contains(effect) && !span.source_equal(effect) { sites.insert(at); }
+                                if span.contains(effect) && !span.source_equal(effect) {
+                                    sites.insert(at);
+                                    let stores = match data.statements.get(i) {
+                                        Some(st) => matches!(&st.kind, rustc_middle::mir::StatementKind::Assign(a) if a.0.local == local),
+                                        None => matches!(&data.terminator().kind, rustc_middle::mir::TerminatorKind::Call { destination, .. } if destination.local == local),
+                                    };
+                                    if stores && !data.is_cleanup {
+                                        out.initializer_stores.entry(local).or_default().insert(sm.lookup_char_pos(effect.lo()).line);
+                                    }
+                                }
                             }
                         }
                     }

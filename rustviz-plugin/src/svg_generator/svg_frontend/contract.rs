@@ -113,7 +113,7 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("CENSUS.TRANSFER", "census:transfer", "every true transfer is drawn or deliberately folded (D13)"),
     ("CENSUS.RESULT", "census:result", "every call result's transport is drawn or stated where it goes (T2)"),
     ("CENSUS.STORE", "census:receipt", "a transport the flow service names (selected operand, call or iterator result) is stated on its exact receiving mark"),
-    ("INIT.F1", "dot:*", "no binding claim inside its unfinished initializer (D1)"),
+    ("INIT.F1", "*", "no binding claim or state inside its unfinished initializer (D1)"),
     ("INIT.F2", "dot:init", "an aggregate is not a copy of one of its operands"),
     ("G5.F1", "stroke:*", "possible or region-only loans do not prove actual contents"),
     ("G6.F1", "stroke:own", "no present borrowed state before the interval's first restriction"),

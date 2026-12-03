@@ -158,9 +158,13 @@ pub(crate) fn without_row_transients<S: Clone + PartialEq>(points: &[(usize, Opt
 
 /// Whether a leg's path ends at `row`: no deeper leg (one through a further
 /// arm, such as a `?`'s continuing arm) goes on from it at or after `row`.
+/// (Deeper by its arms: a label's arm order is not their nesting.)
 pub(crate) fn path_ends<S>(per_leg: &BTreeMap<String, Vec<(usize, Option<S>)>>, label: &str, row: usize) -> bool {
-    let deeper = format!("{label}/");
-    !per_leg.iter().any(|(other, points)| other.starts_with(&deeper) && points.iter().any(|(r, _)| *r >= row))
+    let arms: BTreeSet<&str> = label.split('/').filter(|a| !a.is_empty()).collect();
+    !per_leg.iter().any(|(other, points)| {
+        let others: BTreeSet<&str> = other.split('/').filter(|a| !a.is_empty()).collect();
+        others.len() > arms.len() && arms.is_subset(&others) && points.iter().any(|(r, _)| *r >= row)
+    })
 }
 
 /// The one arm whose entries reach a block (an arm's exit path before its
@@ -1116,6 +1120,11 @@ pub(crate) struct Routes {
     /// Joins drawn below the source row of their MIR join location
     /// (`join_below_arms`): the location and the row drawn.
     pub late_joins: Vec<(rustc_middle::mir::Location, usize)>,
+    /// The arms (leg labels) of each path that reaches the join of a branch
+    /// one of its arms is in (not a loop's), with that arm: the path goes on
+    /// past the join, whatever another arm on it (a `?`'s, which has no
+    /// join) does.
+    pub joining: Vec<(BTreeSet<String>, String)>,
     /// The locals named by the code of each row that never runs.
     pub dead_row_locals: BTreeMap<usize, BTreeSet<Local>>,
     /// Each branch's number of arms (HIR: an `if` has two, its `else`
@@ -5673,6 +5682,15 @@ impl BodyModel {
             rows
         };
         let mut routes = Routes::default();
+        for sample in samples {
+            let SegmentPoint::Edge { to, .. } = sample.output else { continue };
+            // (Not a loop's: its arms go round or leave, they have no join.)
+            for arm in sample.leg.iter().filter(|a| !loop_branches.contains(&a.branch)
+                && facts.legs.join(a.branch).is_some_and(|j| to.block == j.block && to.statement_index <= j.statement_index)) {
+                let entry = (sample.leg.iter().map(|a| leg_label(&[*a])).collect(), leg_label(&[*arm]));
+                if !routes.joining.contains(&entry) { routes.joining.push(entry); }
+            }
+        }
         for (index, sample) in samples.iter().enumerate() {
             if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { continue; }
             // (Only the cleanup of the scopes the exit leaves, inside the
@@ -7158,6 +7176,12 @@ impl BodyModel {
             // (Only where the path ends: a leg the place goes on from, on a
             // deeper arm such as a `?`'s continuing arm, isn't left here.)
             if !path_ends(&per_leg, label, row) { continue; }
+            // (Nor where the path ends at the join of a branch one of its
+            // arms is in, a `?`'s continuing arm inside or before an `if`'s:
+            // a leg label's last arm is not its innermost, and the path goes
+            // on past that join.)
+            if routes.joining.iter().any(|(arms, joined)| label.split('/').any(|a| a == joined)
+                && label.split('/').all(|a| arms.contains(a))) { continue; }
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {

@@ -55518,13 +55518,12 @@ fn contract_check_reads_write_and_copy_wording_intt1d() {
 /// assert that existing false prose is diagnosed, not that it is true.
 /// Evidence: the fixtures' MIR moves complete Box fields, extracts the sole
 /// Some payload, and stores through hold; gx1 can be reassigned while s1 is
-/// used (its referent c1 cannot: E0502). s3 in its initializer gives E0425.
+/// used (its referent c1 cannot: E0502).
 #[test]
 fn contract_verified_false_marks_fx_rules() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let mut failures = Vec::new();
     for (fixture, var, row, rule) in [
-        ("issue_1909_block_binding", "s3", 5, "INIT.F1"),
         ("coerced_reborrow_end_1369", "gx1", 13, "LEND.F1"),
         ("drop_exit_sites_1904", "replacement", 78, "DROP.F4"),
         ("box_payload_whole_move_898", "b1.0", 12, "PART.F2"),
@@ -55536,7 +55535,6 @@ fn contract_verified_false_marks_fx_rules() {
         ("geometry_1907/rv3_1907_1127_12_arrow_along_leg", "last_mut", 8, "ARROW.F2"),
         ("holder_iflet_call", "get", 3, "ARROW.F2"),
         ("edition2024/rv3_1969_00030", "a", 19, "G3.F1"),
-        ("p4_conditional_joins", "d", 57, "DROP.F6"),
         ("mut_branch_kinks", "s", 14, "LEND.F2"),
         ("rv3_1935_53", "m", 15, "REL.F4"),
         ("ended_borrow_join_legs_1370", "r", 6, "REL.F4"),
@@ -55691,6 +55689,10 @@ fn contract_repaired_classes_fx_rules() {
         // W2 repaired S099: MIR reborrows (*_2), builds Some and stores into
         // (*_1); it never borrows _1, so "hold is borrowed here" was false.
         ("stored_borrow_holder_copy_or_arm_997", "hold", 13, "WRITE.F1", "write_misread", "hold is borrowed here"),
+        // mf1 repaired these. s3 is not in scope inside its own initializer
+        // (E0425); d's scope goes on to the return past the `?` arm's end.
+        ("issue_1909_block_binding", "s3", 5, "INIT.F1", "premature_binding", "s3 acquires ownership of a resource"),
+        ("p4_conditional_joins", "d", 57, "DROP.F6", "unconditional_scope", "d goes out of scope"),
     ] {
         let rv = run_with_local_backend(fixture);
         let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
@@ -57205,10 +57207,17 @@ fn single_s1_exits_and_bindings_on_existing_figures() {
     assert!(partly_after.is_empty(), "{partly_after:?}");
     let o25 = single_scope_row_text("exit_if_let_local_break", 25, Some("o"));
     assert!(o25.contains("If the loop goes on through the `continue` at L25, o goes out of scope here"), "{o25}");
-    for (fixture, rows) in [("if_as_let_rhs_multiline", &[9, 11][..]), ("if_else_next_line", &[6, 7]), ("let_if_else_arm_columns", &[7, 9])] {
+    // (Each arm stores its String into s inside s's own initializer, where
+    // s isn't in scope yet: E0425, mf1 probe m11_inside. D1 wording.)
+    // (if_else_next_line's else arm is on the row where the `let`
+    // finishes, L7: there s does acquire it.)
+    let s = single_scope_row_text("if_else_next_line", 7, Some("s"));
+    assert!(s.contains("s acquires ownership of a resource") && !s.contains("goes out of scope"), "if_else_next_line L7: {s}");
+    for (fixture, rows) in [("if_as_let_rhs_multiline", &[9, 11][..]), ("if_else_next_line", &[6]), ("let_if_else_arm_columns", &[7, 9])] {
         for &row in rows {
             let s = single_scope_row_text(fixture, row, Some("s"));
-            assert!(s.contains("s acquires ownership of a resource"), "{fixture} L{row}: {s}");
+            assert!(s.contains("This branch's value is a resource; it is stored in s after the branches join"), "{fixture} L{row}: {s}");
+            assert!(!s.contains("s acquires ownership"), "{fixture} L{row}: {s}");
             assert!(!s.contains("goes out of scope") && !s.contains("never assigned"), "{fixture} L{row}: {s}");
         }
     }
@@ -57571,9 +57580,12 @@ fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
         assert_review_title(&title, &["acquires ownership of a resource", "captures: s (moved)", "goes out of scope"], &["holds a copyable value"]);
     }
     // FnOnce::call_once returns String into the block result's MIR place.
+    // s2 is not in scope inside its own initializer (E0425, mf1 probe
+    // block_inside), so the dot describes the `break` value (D1).
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
     let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
-    assert_review_title(&title, &["is given the value the closure call returns", "acquires ownership of a resource"], &["copyable"]);
+    assert_review_title(&title, &["The `break` value is the value the closure call returns", "The `break` value is a resource; it is stored in s2 when the block ends"],
+        &["copyable", "s2 is given", "s2 acquires ownership"]);
 }
 
 #[test]
@@ -57943,4 +57955,85 @@ fn single_intu5_moved_reference_into_a_loop_is_a_reference() {
     let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == "iterator" && m.line == 42).collect();
     assert!(dots.iter().any(|m| m.text.contains("iterator's reference is moved into the `for` loop's iterator")), "{dots:?}");
     assert!(!dots.iter().any(|m| m.text.contains("iterator's resource")), "{dots:?}");
+}
+
+/// D1 (mf1): MIR stores an arm's, a `break`'s or a block tail's value
+/// straight into the binding's local inside its own `let` initializer
+/// (`_2 = <String as From<&str>>::from(const "even")` on m_11's L4 arm), but
+/// the binding isn't in scope there: a use of it inside the initializer is
+/// E0425 (mf1 probes m04_inside, m11_inside, tuple_inside, block_inside).
+/// Dots and strokes on those rows describe the value being produced and
+/// when the binding receives it. They kept "s acquires ownership of a
+/// resource" (the Book's INIT.F1 hits), "s is the owner of the resource"
+/// (m_04's loop strokes) and "k.0 owns a value …" (ver7 S020).
+#[test]
+fn single_mf1_marks_inside_their_own_initializer_describe_the_value() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    use common::contract::claims;
+    let args = |v: &str| vec![v.to_owned()];
+    assert!(claims("premature_state", &args("s"), "s is the owner of the resource").is_some());
+    assert!(claims("premature_state", &args("k.0"), "The reference stored in the Some payload of k.0 refers to s2").is_some());
+    assert_eq!(claims("premature_state", &args("s"), "The `break` value is a resource; it is stored in s when the loop ends"), None);
+    assert_eq!(claims("premature_state", &args("s"), "s2 is the owner of the resource"), None);
+    let mut failures = Vec::new();
+    // (fixture, var, elem, line, line_end, must contain, must not contain)
+    for (fixture, var, elem, line, line_end, want, wrong) in [
+        ("book/m_04_loop_break_string", "s", "dot", 6, None, "The `break` value is a resource; it is stored in s when the loop ends", "s acquires ownership"),
+        ("book/m_04_loop_break_string", "s", "line", 6, Some(7), "The `break` value is a resource; it is stored in s when the loop ends", "s is the owner"),
+        ("book/m_04_loop_break_string", "s", "line", 7, Some(8), "The `break` value is a resource; it is stored in s when the loop ends", "s is the owner"),
+        ("book/m_11_unreachable_arm", "s", "dot", 4, None, "This branch's value is a resource; it is stored in s after the branches join", "s acquires ownership"),
+        ("book/m_11_unreachable_arm", "s", "dot", 5, None, "This branch's value is a resource; it is stored in s after the branches join", "s acquires ownership"),
+        ("tuple_elem_holder_1454", "k.0", "branch_line", 36, Some(37), "This branch's value for k.0 is a copyable value; it is stored in k.0 after the branches join. It holds a reference to s2", "k.0 owns"),
+        ("tuple_elem_holder_1454", "k.0", "dot", 36, None, "This branch's value for k.0 is a copyable value; it is stored in k.0 after the branches join. It holds a reference to s2", "k.0 owns"),
+        ("issue_1909_block_binding", "s3", "dot", 5, None, "The block's value is a resource; it is stored in s3 when the block ends", "s3 acquires ownership"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let marks: Vec<_> = common::contract::svg_marks(&svg).into_iter()
+            .filter(|m| m.elem == elem && m.var == var && m.line == line && (elem == "dot" || m.line_end == line_end)).collect();
+        if marks.is_empty() || !marks.iter().any(|m| m.text.contains(want)) || marks.iter().any(|m| m.text.contains(wrong)) {
+            failures.push(format!("{fixture} {var}@{line} {elem}: want {want:?}, never {wrong:?}: {marks:#?}"));
+        }
+        // The contract records the D1 prohibition on these marks and the
+        // text no longer makes the claim.
+        let judged = common::contract::check(fixture, &svg, &rv.facts().unwrap()["contract"]);
+        let here: Vec<_> = judged.iter().filter(|m| m.var == var && m.line == line && m.elem == elem).collect();
+        if here.iter().any(|m| m.forbidden.iter().any(|q| q.0 == "INIT.F1")) {
+            failures.push(format!("{fixture} {var}@{line} {elem}: INIT.F1 finding: {here:#?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A `?` inside an arm continues into that arm's branch join (MIR: both
+/// arms of `replace_after_residual`'s `if` `goto -> bb17`, then `Ok(())`).
+/// The parameter's scope ends at the function's return, not where the
+/// arm's code ends: d is still usable after L57 (mf1 probe
+/// param_scope_continues compiles). The model took the `?`'s continuing
+/// arm for a returning one and ended d's (and v's) scope there (ver5
+/// M114, DROP.F6). The early-return path's own scope end stays (D10).
+#[test]
+fn single_mf1_parameter_scope_goes_on_past_a_question_mark_in_an_arm() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures = Vec::new();
+    for (fixture, var, early, exit, end) in [
+        ("p4_conditional_joins", "d", 57, 55, 61),
+        ("try_in_if_else", "v", 13, 11, 17),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var).collect();
+        let says_scope_end = |line: usize| dots.iter().any(|m| m.line == line
+            && m.text.split(['|', '•']).map(str::trim).any(|c| c.starts_with(&format!("{var} goes out of scope"))));
+        if says_scope_end(early) { failures.push(format!("{fixture}: {var}'s scope doesn't end at L{early}: {dots:#?}")); }
+        if !says_scope_end(end) { failures.push(format!("{fixture}: {var}'s scope ends at L{end}: {dots:#?}")); }
+        if !dots.iter().any(|m| m.line == exit && m.text.contains(&format!("On the early-return path through the `?` expression at L{exit}"))) {
+            failures.push(format!("{fixture}: the early-return path's scope end at L{exit} stays: {dots:#?}"));
+        }
+        let judged = common::contract::check(fixture, &svg, &rv.facts().unwrap()["contract"]);
+        if judged.iter().any(|m| m.var == var && m.forbidden.iter().any(|q| q.0 == "DROP.F6")) {
+            failures.push(format!("{fixture}: DROP.F6 finding on {var}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

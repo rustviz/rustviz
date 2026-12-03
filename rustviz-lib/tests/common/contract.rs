@@ -285,6 +285,13 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             (c.starts_with(arg(0)) && any(&lc, &[" acquires ownership", " is given", " now holds", " takes ownership", "'s resource is moved", "'s value is copied", " is bound", " receives"]))
                 .then(|| c.to_owned())
         }),
+        // D1 on a stroke: any present claim whose subject is the binding (or
+        // a reference stored in it) before its initializer finishes.
+        "premature_state" => clauses(text).filter(|c| !conditioned(c)).find(|c| {
+            let lc = c.to_lowercase();
+            !arg(0).is_empty() && c.starts_with(arg(0)) && c[arg(0).len()..].starts_with([' ', '\''])
+                || names(c, arg(0)) && (lc.starts_with("the reference stored in ") || lc.starts_with("when present, the reference stored in "))
+        }).map(str::to_owned),
         "inside_whole" => found(&format!("value inside {}", arg(0).to_lowercase())),
         "invented_payload_field" => found(&format!("field 0 of the {} payload", arg(0).to_lowercase())),
         "slot_borrow" => clauses(text).find(|c| c.starts_with(&format!("{} is ", arg(0)))

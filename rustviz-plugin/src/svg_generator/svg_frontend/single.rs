@@ -30,6 +30,8 @@ use crate::facts::semantics::{BorrowTarget, LoanKind, TransferKind};
 pub(crate) mod contract;
 #[path = "scope.rs"]
 pub(crate) mod scope;
+#[path = "initializers.rs"]
+pub(crate) mod initializers;
 
 /// One function's model with what the renderer needs beside it: the
 /// fork and join rows of each branch (by the leg label's branch key) and
@@ -74,6 +76,8 @@ pub(crate) struct SingleBody {
     /// Box writes retain the existing Box replacement wording.
     pub deref_writes: BTreeSet<(String, usize)>,
     pub teaching: crate::facts::teaching::TeachingEffects,
+    /// D1: bindings stored into inside their own `let` initializer.
+    pub initializers: BTreeMap<rustc_middle::mir::Local, initializers::Initializer>,
 }
 
 pub(crate) fn reference_writes(
@@ -371,6 +375,7 @@ pub(crate) fn single_body<'tcx>(
         aggregate_copies: facts.value_flow.aggregate_copies.clone(),
         deref_writes: deref_writes(tcx, body, facts),
         teaching: crate::facts::teaching::collect(tcx, body, facts),
+        initializers: initializers::collect(tcx, body, facts),
         boundary_hirs: BTreeMap::new(),
         annotations,
         model,
@@ -553,7 +558,10 @@ struct ModelArrows {
 /// One sentence template for both a transfer dot and its return arrow.
 fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
     let source = styled_name_html(&transfer.source);
-    let destination = if transfer.staged {
+    // (D1: a store inside the binding's own initializer installs nothing
+    // in the binding yet; on an exit's path, D10's condition says when.)
+    let unbound = exit.is_none() && initializers::unbound_at(&body.initializers, &BTreeSet::from([transfer.local]), transfer.row).is_some();
+    let destination = if transfer.staged || unbound {
         format!("the value being prepared for {}", styled_name_html(&transfer.destination))
     } else { styled_name_html(&transfer.destination) };
     let mut text = match transfer.how {
@@ -1696,6 +1704,88 @@ fn stored_reference_title(place: &crate::facts::draw_model::PlaceModel, leg: &st
     (!clauses.is_empty()).then(|| clauses.join(". "))
 }
 
+/// D1: a mark on a row where `rap`'s binding is not in scope yet, because
+/// the store it shows runs inside the binding's own `let` initializer
+/// (E0425 for a use there). It describes the value being produced and
+/// when the binding receives it, never the binding as already holding it.
+#[allow(clippy::too_many_arguments)]
+fn unbound_title(
+    body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
+    place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint,
+    leg: &str, row: usize, init: &initializers::Initializer, producer: initializers::Producer,
+    cell: Option<&crate::facts::table::Cell>,
+) -> String {
+    let n = styled_name_html(rap.name());
+    let subject = if rap.is_member() { format!("{} for {n}", producer.subject()) } else { producer.subject().to_owned() };
+    let mut said = BTreeSet::new();
+    let what = if rap.is_ref() {
+        let kind = if rap.is_mutref() { "mutable" } else { "shared" };
+        let labels = reference_contents_at(place, leg, row).flatten().map(|t| titles::reference_target_labels(t)).unwrap_or_default();
+        said.clone_from(&labels);
+        match labels.len() {
+            0 => format!("a {kind} reference"),
+            1 => format!("a {kind} reference to {}", labels.first().unwrap()),
+            _ => format!("a {kind} reference that can refer to {}", labels.into_iter().collect::<Vec<_>>().join(" or ")),
+        }
+    } else if rap.is_closure() {
+        "a closure".to_owned()
+    } else {
+        let ty = cell.and_then(|c| table.column_value_type(body.function, rap.name(), c.local))
+            .or_else(|| table.place_value_type(body.function, rap.name(), &place.locals));
+        match ty {
+            Some(t) if t.resource => "a resource".to_owned(),
+            Some(t) if t.copy => "a copyable value".to_owned(),
+            _ => "a value".to_owned(),
+        }
+    };
+    // ("A value" says nothing the subject doesn't.)
+    let mut title = if what == "a value" { format!("{subject} is stored in {n} {}", init.finish.when()) }
+        else { format!("{subject} is {what}; it is stored in {n} {}", init.finish.when()) };
+    if rap.is_ref() {
+        // (The loans the reference keeps, as the binding's dot says them,
+        // where the value flow names no referent: a constant's.)
+        if let Some(cell) = cell.filter(|_| said.is_empty()) {
+            let ids: BTreeSet<usize> = cell.holds.iter().copied().collect();
+            let sources = titles::display_loan_sources(table, body.function, rap.name(), &ids, columns);
+            if !sources.is_empty() && sources.iter().all(Option::is_some) {
+                let names: Vec<String> = sources.into_iter().flatten().collect();
+                title.push_str(&format!(". The borrow checker keeps {} borrowed while this value is in use", names.join(" and ")));
+            }
+        }
+    } else {
+        // (What the value holds, from the model's value flow; else only the
+        // borrow checker's restriction, G5.)
+        let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
+        let stored = place.carried_contents.get(&(leg.to_owned(), row))
+            .or_else(|| carried.and_then(|from| place.carried_contents.get(&(leg.to_owned(), from))));
+        if let Some(stored) = stored.filter(|s| !s.is_empty()) {
+            let definite = stored.iter().all(|c| !c.optional && c.targets.len() == 1);
+            let labels: BTreeSet<String> = stored.iter().flat_map(|c| titles::reference_target_labels(&c.targets)).collect();
+            said.clone_from(&labels);
+            let labels: Vec<String> = labels.into_iter().collect();
+            title.push_str(&match (definite, labels.len()) {
+                (true, 1) => format!(". It holds a reference to {}", labels[0]),
+                (true, _) => format!(". It holds references to {}", labels.join(" and ")),
+                (false, _) => format!(". It can hold references to {}", labels.join(" or ")),
+            });
+        }
+        // (The loans the borrow checker keeps through the value, as the
+        // binding's own title says them: they restrict the lenders whether
+        // or not the model knows the contents.)
+        if let Some(cell) = cell {
+            let ids: BTreeSet<usize> = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
+            let sources = titles::display_loan_sources(table, body.function, rap.name(), &ids, columns);
+            if !sources.is_empty() && sources.iter().all(Option::is_some) {
+                let names: Vec<String> = sources.into_iter().flatten().filter(|n| !said.contains(n)).collect();
+                if !names.is_empty() {
+                    title.push_str(&format!(". The borrow checker tracks borrowed data from {} through this value", names.join(" and ")));
+                }
+            }
+        }
+    }
+    title
+}
+
 /// Cell-driven stroke title via the shared `titles::planned_segment` path.
 #[allow(clippy::too_many_arguments)]
 fn stroke_title(
@@ -1715,6 +1805,12 @@ fn stroke_title(
 ) -> String {
     let table = &vd.state_table;
     let obs = stroke_cell(body, table, place, rap, leg, row, state, lane_of, source, entering, gives_value);
+    let own_locals = obs.and_then(|o| o.cell.ok()).and_then(|c| c.local).map_or_else(|| place.locals.clone(), |l| BTreeSet::from([l]));
+    if let Some(init) = initializers::unbound_at(&body.initializers, &own_locals, row) {
+        let producer = init.producer_at(row).expect("unbound_at found a store at or above the row");
+        let title = unbound_title(body, table, columns, place, rap, leg, row, init, producer, obs.and_then(|o| o.cell.ok()));
+        return if table.segment_never_runs(body.function, row) { titles::unreachable_title(true, &title) } else { title };
+    }
     let unique_capture = rap.is_ref() && state.mutable
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from_fact(loan.kind) == LoanKind::Unique));
     let mut title = if unique_capture {
@@ -2187,7 +2283,6 @@ impl<'a> Ctx<'a> {
         let local = after_cell.or(before_cell).and_then(|c| c.local)
             .or_else(|| (self.place.locals.len() == 1).then(|| *self.place.locals.first().unwrap()));
         let destination_copy = self.value_type(name, local).is_some_and(|t| t.copy);
-
         match b.structure {
             "fork" => {
                 events.push("branch");
@@ -2299,6 +2394,17 @@ impl<'a> Ctx<'a> {
             Some([exit]) => Some(exit.condition(b.row)),
             _ => None,
         }).flatten();
+        // D1: a store inside this binding's own `let` initializer states the
+        // value being produced, not the binding (not in scope there).
+        // (A binding's effect on such a row is its store or one of the
+        // store's operands; the column's other locals are not this one.)
+        let own_locals = local.map_or_else(|| self.place.locals.clone(), |l| BTreeSet::from([l]));
+        // (On an exit's path, D10's condition already says when the binding
+        // gets the value: "If the loop ends through the `break` at L6, s …".)
+        let unbound = initializers::unbound_at(&self.body.initializers, &own_locals, b.row).filter(|_| exit_cond.is_none());
+        let unbound_line = unbound.map(|init| unbound_title(self.body, self.table, self.cols, self.place, self.rap,
+            &b.leg, b.row, init, init.producer_at(b.row).expect("unbound_at found a store at or above the row"), after_cell));
+
         let reassigned_val = (reassigned || gains_value && before.is_some_and(has_value)
             || after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { reassign: true, .. }))))
             && exit_cond.is_none();
@@ -2313,6 +2419,16 @@ impl<'a> Ctx<'a> {
 
         for effect in effects {
             match effect {
+                Fx::Init if unbound_line.is_some() && b.structure != "fn_entry" => {
+                    events.push("acquire");
+                    // (D13: a closure call's result, as the written call's.)
+                    if let (Some(Protocol::Call), Some(init)) = (self.init_protocol(b.row), unbound) {
+                        let subject = init.producer_at(b.row).map_or("This value", initializers::Producer::subject);
+                        lines.push(format!("{subject} is the value the closure call returns"));
+                    }
+                    let line = unbound_line.clone().unwrap();
+                    if !lines.contains(&line) { lines.push(line); }
+                }
                 // D13: a value the desugaring hands over (the loop's next
                 // item, a closure call's result) is stated as the written
                 // construct's.
@@ -2594,6 +2710,10 @@ impl<'a> Ctx<'a> {
                         // discriminant read). Retain only certified receipts.
                         if !destination_copy && !whole_copy && !component_copy { continue; }
                         events.push("copy");
+                        if let Some(line) = &unbound_line {
+                            if !lines.contains(line) { lines.push(line.clone()); }
+                            continue;
+                        }
                         let from = self.arrows_at(b.row).find_map(|a| match a {
                             Arrow::Copy { from, to, .. } if to == name => {
                                 let f = shown(from)?;
@@ -2783,6 +2903,10 @@ impl<'a> Ctx<'a> {
                         let mutable = kind.exclusive();
                         events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
                         let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
+                        if let Some(line) = &unbound_line {
+                            if !lines.contains(line) { lines.push(line.clone()); }
+                            continue;
+                        }
                         if !self.rap.is_ref() && !self.rap.is_closure() && staged.is_none() { continue; }
                         lines.push(if let Some(lenders) = staged {
                             hm::event_dot_branch_value_borrows(name, &lenders, mutable)
@@ -3357,6 +3481,7 @@ impl<'a> Ctx<'a> {
         // Anchor to that exact assignment; never search adjacent source rows.
         // (A macro's result has no arrow (`let v = vec![1];`, T2): its
         // bind states where the value comes from on its own row too.)
+        let receiver = if unbound.is_some() { format!("The value being prepared for {n}") } else { n.clone() };
         if let Some(at) = b.at.map(|at| format!("{at:?}")) {
             for r in &self.body.model.arrow_records {
                 let macro_result = r.from_call.as_deref().is_some_and(|c| c.ends_with('!'));
@@ -3364,7 +3489,7 @@ impl<'a> Ctx<'a> {
                 let Arrow::Move { to, .. } = &r.arrow else { continue };
                 if to != name || r.from_protocol.is_some() || r.staged_branch_result { continue; }
                 if let Some(call) = &r.from_call {
-                    lines.push(format!("{n} receives the value returned by {}", styled_name_html(call)));
+                    lines.push(format!("{receiver} receives the value returned by {}", styled_name_html(call)));
                 }
             }
             for receipt in &self.body.model.payload_borrows {
@@ -3372,7 +3497,7 @@ impl<'a> Ctx<'a> {
                     && self.body.model.payload_borrows.iter().filter(|r| r.column == receipt.column).all(|r| r.label == receipt.label)
                 {
                     let kind = if receipt.mutable { "mutably" } else { "immutably" };
-                    lines.push(format!("{n} {kind} borrows {}", styled_name_html(&receipt.label)));
+                    lines.push(format!("{receiver} {kind} borrows {}", styled_name_html(&receipt.label)));
                 }
             }
         }
@@ -3770,7 +3895,11 @@ fn render_with(
             // gets its new referent from the model's value flow at this
             // boundary. Keep that fact alongside a reassignment clause.
             let mut slot_store = Vec::new();
-            if rap.is_ref() && events.contains(&"acquire") {
+            // (D1: a store inside the binding's own initializer already says
+            // what the produced value holds; the binding holds nothing yet.)
+            let unbound = events.contains(&"acquire") && initializers::unbound_at(&body.initializers, &place.locals, b.row).is_some()
+                && !b.at.is_some_and(|at| ctx.exit_conditions.borrow().contains_key(&at));
+            if rap.is_ref() && events.contains(&"acquire") && !unbound {
                 if let Some(targets) = reference_contents_at(place, &b.leg, b.row).flatten() {
                     let lenders = titles::reference_target_labels(targets);
                     let another = before.is_some_and(has_value);
@@ -3791,7 +3920,7 @@ fn render_with(
                     }
                 }
             }
-            if !rap.is_ref() && events.contains(&"acquire") {
+            if !rap.is_ref() && events.contains(&"acquire") && !unbound {
                 if let Some(contents) = stored_reference_title(place, &b.leg, b.row) { slot_store.push(contents); }
             }
             // A cleanup sample can share the normal scope's brace even
@@ -4074,7 +4203,9 @@ fn render_with(
                 .chain(plan.values().filter_map(|b| b.join.filter(|&j| lane_at(&b.parent, j) == *lane)))
                 // (and where the place's live state on the lane changes, D11)
                 .chain(place.live.iter().filter(|(r, live)| lane_at(&live.leg, **r) == *lane
-                    && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r)).collect();
+                    && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r))
+                // (and where the binding's own initializer finishes, D1)
+                .chain(place.locals.iter().filter_map(|l| body.initializers.get(l)).map(|i| i.rows.1)).collect();
             for span in &lane_plan.spans {
                 let (from, to) = (span.from.max(first), span.to.min(last));
                 if from >= to { continue; }
@@ -4144,7 +4275,11 @@ fn render_with(
                         let out_title = || if out == *state { seg_title() } else {
                             stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, None, false, false)
                         };
+                        // (D1: inside the binding's own initializer the slant
+                        // carries the produced value to the join.)
+                        let unbound = initializers::unbound_at(&body.initializers, &place.locals, p).is_some();
                         let title = match label.as_deref() {
+                            Some(label) if unbound => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), seg_title()),
                             // (with the state the dot left, where it changed)
                             Some(label) if out != *state => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), out_title()),
                             Some(label) => {
@@ -4179,7 +4314,9 @@ fn render_with(
                         }
                     }
                     drawn_spans.entry(lane.clone()).or_default().push((p, q));
-                    if lane.is_empty() && rap.is_ref() {
+                    // (A reference's bracket starts where its binding does,
+                    // not inside its own initializer, D1.)
+                    if lane.is_empty() && rap.is_ref() && initializers::unbound_at(&body.initializers, &place.locals, p).is_none() {
                         let lenders = reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols);
                         trunk_runs.push((r1, y1, r2, y2, shown_state.clone(), lenders));
                     }
