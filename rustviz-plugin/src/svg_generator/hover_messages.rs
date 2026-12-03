@@ -4290,6 +4290,8 @@ pub fn state_value_holds_loans(name: &String, copy: bool, lenders: &[Option<Stri
 /// RustViz 3: added to the title of a value that holds references: the
 /// places whose loans its origins contain here.
 pub fn state_holder_tracks(name: &str, sources: &[Option<String>]) -> String {
+    // (No lender, a constant's only: nothing to say.)
+    if sources.is_empty() { return String::new(); }
     format!(". The borrow checker tracks borrowed data from {} through {}", place_list(sources, "and"), styled_name_html(name))
 }
 

@@ -87,6 +87,10 @@ fn ident(c: char) -> bool {
 
 /// `name` occurs in `text` as a whole name (not inside another).
 pub fn names(text: &str, name: &str) -> bool {
+    // (`clean` collapses a text's whitespace runs; read a name, the
+    // literal `"   "`, the same way.)
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = name.as_str();
     !name.is_empty() && text.match_indices(name).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let after = text[i + name.len()..].chars().next();
@@ -165,7 +169,7 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             let how = match arg(0) {
                 "copy" => "copy", "move" => "move", "receipt" => "receives",
                 "return" => "returned", "argument" => "passed", "shared" => "shared reference", "mut" => "mutable reference",
-                "constant" => "constant", "carried" => "travels with", _ => return false,
+                "constant" => "constant", "carried" => "travels with", "holds" => "holds", _ => return false,
             };
             // Both endpoints must occur in the same clause. An unrelated
             // neighbour that merely mentions the destination is not a fold.
@@ -898,6 +902,10 @@ fn transfer_fold_requires_one_clause_on_its_selected_mark() {
     assert!(states("transport_clause", &args, "Move from source to destination"));
     assert!(!states("transport_clause", &args, "source is moved | destination holds a value"));
     assert!(!states("transport_clause", &args, "source is moved || destination holds a value"));
+    // MF2: a borrowed temporary's contents, in one clause naming both.
+    let holds = vec!["holds".to_owned(), "the value moved out of u".to_owned(), "field 0 of a temporary value".to_owned()];
+    assert!(states("transport_clause", &holds, "The referent, field 0 of a temporary value, holds the value moved out of u"));
+    assert!(!states("transport_clause", &holds, "a is a shared reference to field 0 of a temporary value | u is moved"));
     let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="source" data-rv-line="3" data-hash="7" data-tooltip-text="Move from source to destination"/></svg>"#;
     let fold = |mark: serde_json::Value| serde_json::json!({"marks": [{"elem": "dot", "var": "source", "line": 3, "fn_line": 1}], "census": [{
         "rule": "CENSUS.TRANSFER", "fn_line": 1, "var": "source", "lines": [3], "from": "source", "to": "destination",

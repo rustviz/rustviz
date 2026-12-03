@@ -857,6 +857,7 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
         "return" => format!("{source} is returned to {destination}"),
         "argument" => format!("{source} is passed to {destination}"),
         "carried" => format!("{source} travels with the moved value into {destination}"),
+        "holds" => format!("The referent, {destination}, holds {source}"),
         _ => format!("Move from {source} to {destination}"),
     };
     if transfer.alternative && transfer.how != "constant" { text = format!("Depending on the path, {text}"); }
@@ -4497,7 +4498,8 @@ fn render_with(
                 if let Some(cell) = ctx.cell_after_at(&b.leg, b.row).and_then(|c| c.cell.ok()) {
                     let ids: BTreeSet<_> = cell.holds.iter().copied().collect();
                     let names: BTreeSet<_> = ids.iter().filter_map(|&id| {
-                        let loan = vd.state_table.loan(body.function, id)?;
+                        // (No loan keeps a constant borrowed: `display_loan_sources`.)
+                        let loan = vd.state_table.loan(body.function, id).filter(|l| l.source != "static")?;
                         loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
                             .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
                                 rap.name(), &BTreeSet::from([id]), &body_cols).into_iter().flatten().next())
@@ -5516,6 +5518,8 @@ fn render_with(
         // has no ownership stroke and never borrows a nearby column's identity.
         for (index, transfer) in body.model.transfers.iter().enumerate() {
             let text = transfer_title(body, transfer, &transfer.leg, None);
+            // (A same-row occurrence among several is said where it is.)
+            let text = match transfer.occurrence { Some((line, col)) => format!("At L{line}:C{col}: {text}"), None => text };
             let targets: Vec<_> = pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index
                 && d.locals.contains(&transfer.local) && d.var == transfer.column && d.at.contains(&transfer.at))
                 .map(|(i, _)| i).collect();

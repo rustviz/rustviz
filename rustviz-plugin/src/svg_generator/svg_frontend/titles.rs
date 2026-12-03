@@ -427,6 +427,8 @@ pub(crate) fn owner_value_title(
         let holds_value = holds_value();
         // An iterator can borrow data through raw pointers.
         let from = display_loan_sources(table, fn_line, name, &cell.borrowed_from, columns);
+        // (Only constants' "static" loans: no place it borrows from.)
+        if from.is_empty() { return hover_messages::state_holder_starts_empty(name, holds_value); }
         if side.uncertain_projected_stores.is_some_and(|set| {
             cell.holds.iter().any(|&id| set.contains(&(*rap.hash(), id)))
         }) {
@@ -488,6 +490,9 @@ pub(crate) fn model_holder_title(
         Occupancy::Definite(ids) | Occupancy::Alternatives(ids) | Occupancy::RegionRestrictionOnly(ids) => Some(ids),
         Occupancy::Unknown => None,
     };
+    // (The lenders a "keeps … borrowed" clause has named: the optional
+    // reference's usability clause below names only the others.)
+    let mut kept: BTreeSet<String> = BTreeSet::new();
     if let Some(ids) = ids {
         let sources = display_loan_sources(table, function, name, ids, columns);
         // An unresolved member must not turn a subset into the whole value.
@@ -497,6 +502,7 @@ pub(crate) fn model_holder_title(
                 title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and ")));
             } else {
                 title.push_str(&format!(". The borrow checker keeps {} borrowed while {n} is in use", names.join(" and ")));
+                kept.extend(names);
             }
         }
     }
@@ -514,8 +520,10 @@ pub(crate) fn model_holder_title(
         let restrictions = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
         let sources = display_loan_sources(table, function, name, &restrictions, columns);
         if !sources.is_empty() && sources.iter().all(Option::is_some) {
-            let names = sources.into_iter().flatten().collect::<Vec<_>>().join(" and ");
-            title.push_str(&format!(". The borrow checker keeps {names} borrowed while {n} is in use"));
+            let names: Vec<_> = sources.into_iter().flatten().filter(|s| !kept.contains(s)).collect();
+            if !names.is_empty() {
+                title.push_str(&format!(". The borrow checker keeps {} borrowed while {n} is in use", names.join(" and ")));
+            }
         }
     }
     if cell.value_type.is_some_and(|t| t.copy) {
@@ -567,7 +575,11 @@ pub(crate) fn display_loan_sources(
     ids: &BTreeSet<usize>,
     columns: &impl ColumnIndex,
 ) -> Vec<Option<String>> {
+    // (A constant's "static" loan is the fact layer's record of a reference
+    // to a constant, `"b"`: the borrow checker lends no place there, so it
+    // names no lender.)
     ids.iter()
+        .filter(|&&id| table.loan(function, id).is_none_or(|loan| loan.source != "static"))
         .map(|&id| {
             let loan = table.loan(function, id)?;
             if loan.source == "temporary" {

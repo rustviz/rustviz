@@ -513,7 +513,9 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
     // its own lender: `&*r` names r.)
     let infos: Vec<&LoanInfo> = holds.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
     let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-    infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words)
+    // (A constant's "static" loan lends no place: no text names it as a
+    // lender, `titles::display_loan_sources`.)
+    infos.into_iter().filter(|i| !through.contains(&i.loan) && i.source != "static").map(lender_words)
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
@@ -1032,7 +1034,7 @@ pub(super) fn dot(
                 if end.reason == EndReason::LoanEnds {
                     m.required.push(req("REL.H1", kind, "released", &[]));
                     let who = ctx.table.loan(ctx.body.function, end.loan).map(lender_words).unwrap_or_default();
-                    if !who.is_empty() && who != var && who != "<caller>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
+                    if !who.is_empty() && who != var && who != "<caller>" && who != "<static>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
                     if h.proven { m.forbidden.push(req("REL.F1", kind, "hedge", &[])); }
                 } else {
                     // Handed on, returned, or a caller's loan: the borrow goes on.

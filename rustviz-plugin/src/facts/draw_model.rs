@@ -162,9 +162,13 @@ pub(crate) fn without_row_transients<S: Clone + PartialEq>(points: &[(usize, Opt
 
 /// Whether a leg's path ends at `row`: no deeper leg (one through a further
 /// arm, such as a `?`'s continuing arm) goes on from it at or after `row`.
+/// (Deeper by its arms: a label's arm order is not their nesting.)
 pub(crate) fn path_ends<S>(per_leg: &BTreeMap<String, Vec<(usize, Option<S>)>>, label: &str, row: usize) -> bool {
-    let deeper = format!("{label}/");
-    !per_leg.iter().any(|(other, points)| other.starts_with(&deeper) && points.iter().any(|(r, _)| *r >= row))
+    let arms: BTreeSet<&str> = label.split('/').filter(|a| !a.is_empty()).collect();
+    !per_leg.iter().any(|(other, points)| {
+        let others: BTreeSet<&str> = other.split('/').filter(|a| !a.is_empty()).collect();
+        others.len() > arms.len() && arms.is_subset(&others) && points.iter().any(|(r, _)| *r >= row)
+    })
 }
 
 /// The one arm whose entries reach a block (an arm's exit path before its
@@ -1165,6 +1169,11 @@ pub(crate) struct Routes {
     /// Joins drawn below the source row of their MIR join location
     /// (`join_below_arms`): the location and the row drawn.
     pub late_joins: Vec<(rustc_middle::mir::Location, usize)>,
+    /// The arms (leg labels) of each path that reaches the join of a branch
+    /// one of its arms is in (not a loop's), with that arm: the path goes on
+    /// past the join, whatever another arm on it (a `?`'s, which has no
+    /// join) does.
+    pub joining: Vec<(BTreeSet<String>, String)>,
     /// The locals named by the code of each row that never runs.
     pub dead_row_locals: BTreeMap<usize, BTreeSet<Local>>,
     /// Each branch's number of arms (HIR: an `if` has two, its `else`
@@ -3211,6 +3220,10 @@ pub(crate) struct ReferenceTarget {
     pub within: bool,
     pub caller: bool,
     pub reborrow: Option<EndPlace>,
+    /// A constant's data (`"b"`, a promoted `&Ok(2)`): `place` is the local
+    /// the constant is stored in, named by the constant as written. It is
+    /// no place the borrow checker lends: no loan keeps it borrowed.
+    pub constant: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -3275,7 +3288,21 @@ fn reference_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFact
         reborrow: target.reborrow.filter(|p| facts.bindings.locals.contains_key(&p.local))
             .and_then(|p| Some(EndPlace::new(tcx, p, reference_place_label(tcx, body, facts, p)?))),
         within: target.within, caller: flow.flow.is_argument(target.place.local)
-            && target.place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_ref()) })
+            && target.place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_ref()),
+        constant: false })
+}
+
+/// The referent of a reference that is a constant (Flow's `constants`): the
+/// constant stored at `at`, named as written (the fact layer's "static"
+/// loan lender). None when the store isn't of a constant or has no snippet.
+fn constant_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<ReferenceTarget> {
+    use rustc_middle::mir::Operand;
+    let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) else { return None };
+    let (Rvalue::Use(Operand::Constant(c)) | Rvalue::Cast(_, Operand::Constant(c), _)) = &a.1 else { return None };
+    let text = tcx.sess.source_map().span_to_snippet(c.span).ok()?;
+    let name = text.trim_start_matches('&').trim();
+    if name.is_empty() || is_macro_expansion(c.span) { return None; }
+    Some(ReferenceTarget { place: EndPlace::new(tcx, Place::from(a.0.local), name.to_owned()), within: false, caller: false, reborrow: None, constant: true })
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -4465,8 +4492,10 @@ impl BodyModel {
         // binding exists stages the initializer's value (tr1's `staged`):
         // the binding gets it only where its `let` finishes. (A receipt's
         // local is its store's; an operand's store is `proof.store`, at
-        // the transport itself when not staged already.)
-        for transfer in transfers.iter_mut().filter(|t| !t.staged) {
+        // the transport itself when not staged already. A borrowed
+        // temporary's contents, mf2's "holds", name the referent, which
+        // exists already: nothing of it is staged.)
+        for transfer in transfers.iter_mut().filter(|t| !t.staged && t.how != "holds") {
             let store = if transfer.source_side { transfer.proof.store.as_ref().filter(|p| p.projection.is_empty()).map(|p| p.local) }
                 else { Some(transfer.local) };
             if store.is_some_and(|local| let_bindings.staged(local, transfer.at, transfer.row).is_some()) { transfer.staged = true; }
@@ -6017,6 +6046,15 @@ impl BodyModel {
             rows
         };
         let mut routes = Routes::default();
+        for sample in samples {
+            let SegmentPoint::Edge { to, .. } = sample.output else { continue };
+            // (Not a loop's: its arms go round or leave, they have no join.)
+            for arm in sample.leg.iter().filter(|a| !loop_branches.contains(&a.branch)
+                && facts.legs.join(a.branch).is_some_and(|j| to.block == j.block && to.statement_index <= j.statement_index)) {
+                let entry = (sample.leg.iter().map(|a| leg_label(&[*a])).collect(), leg_label(&[*arm]));
+                if !routes.joining.contains(&entry) { routes.joining.push(entry); }
+            }
+        }
         for (index, sample) in samples.iter().enumerate() {
             if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { continue; }
             // (Only the cleanup of the scopes the exit leaves, inside the
@@ -6444,7 +6482,9 @@ impl BodyModel {
                     observations.insert((String::new(), row.line), row.provenance_points.clone());
                 }
             }
-            let contents = observations.iter().map(|(key, points)| {
+            // (What the column can contain at these MIR points, from the
+            // value flow, or why it isn't known.)
+            let resolve = |points: &[rustc_middle::mir::Location]| {
                 let mut targets = super::flow::ReferenceTargets::default();
                 let mut raw = super::flow::Provenance::default();
                 for &at in points {
@@ -6452,6 +6492,13 @@ impl BodyModel {
                     raw.add(flow.at(at).value(column, at, super::flow::Stop::Contents));
                 }
                 let mut contents = Vec::new();
+                // (A constant's data is a referent too, G5's "can refer to
+                // "a" or "b"", when every constant is named.)
+                let constants: Option<Vec<_>> = targets.constants.iter().map(|&c| constant_target(tcx, body, c)).collect();
+                if let Some(constants) = constants.filter(|c| !c.is_empty()) {
+                    targets.unknown.remove("constant reference");
+                    contents.extend(constants);
+                }
                 let mut why = targets.unknown.first().copied();
                 for target in &targets.targets {
                     let Some(target) = reference_target(tcx, body, facts, &flow, target) else {
@@ -6459,8 +6506,11 @@ impl BodyModel {
                     };
                     contents.push(target);
                 }
-                if targets.targets.is_empty() && why.is_none() { why = Some("no reference target"); }
-                let contents = why.map_or_else(|| Ok(contents), Err);
+                if contents.is_empty() && why.is_none() { why = Some("no reference target"); }
+                (why.map_or_else(|| Ok(contents), Err), targets, raw)
+            };
+            let mut contents: BTreeMap<_, _> = observations.iter().map(|(key, points)| {
+                let (contents, targets, raw) = resolve(points);
                 if std::env::var_os("RV3_FLOW_DUMP").is_some() {
                     eprintln!("FLOW {} {key:?} at {points:?} {column:?} -> {contents:?} {raw:?}", model.name);
                 }
@@ -6469,6 +6519,19 @@ impl BodyModel {
                 *identity.reference_provenance.entry(targets.class()).or_default() += 1;
                 (key.clone(), contents.ok())
             }).collect();
+            // (S2: on a row where an arm stores its value into the binding
+            // before its `let` finishes, the row's cell after can be the
+            // join's, where every arm's value meets: the marks there state
+            // the arm's own value, the contents just after its store.)
+            let mut staged: BTreeMap<(String, usize), Vec<rustc_middle::mir::Location>> = BTreeMap::new();
+            for b in model.boundaries.iter().filter(|b| b.staged.is_some()) {
+                if let Some(at) = b.at.and_then(|at| point_location(body, SegmentPoint::After(at))) {
+                    staged.entry((b.leg.clone(), b.row)).or_default().push(at);
+                }
+            }
+            for (key, points) in staged {
+                if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
+            }
             model.contents = contents;
         }
         let mut synthetic: BTreeSet<TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
@@ -7701,6 +7764,12 @@ impl BodyModel {
             // (Only where the path ends: a leg the place goes on from, on a
             // deeper arm such as a `?`'s continuing arm, isn't left here.)
             if !path_ends(&row_points, label, row) { continue; }
+            // (Nor where the path ends at the join of a branch one of its
+            // arms is in, a `?`'s continuing arm inside or before an `if`'s:
+            // a leg label's last arm is not its innermost, and the path goes
+            // on past that join.)
+            if routes.joining.iter().any(|(arms, joined)| label.split('/').any(|a| a == joined)
+                && label.split('/').all(|a| arms.contains(a))) { continue; }
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {

@@ -170,20 +170,31 @@ pub(crate) struct ReferenceTargets<'tcx> {
     pub unknown: BTreeSet<&'static str>,
     pub absent: bool,
     pub iterator: bool,
+    /// The constants (`x = const "b"`, a promoted `&Ok(2)`, a const's
+    /// value) a reference value is, or reborrows: their stores. Each is
+    /// also an unknown ("constant reference"): no place is its referent.
+    pub constants: Vec<Location>,
 }
 
 impl<'tcx> ReferenceTargets<'tcx> {
     fn unknown(reason: &'static str) -> Self {
-        Self { targets: Vec::new(), unknown: BTreeSet::from([reason]), absent: false, iterator: false }
+        Self { targets: Vec::new(), unknown: BTreeSet::from([reason]), absent: false, iterator: false, constants: Vec::new() }
     }
 
     fn one(place: Place<'tcx>) -> Self {
-        Self { targets: vec![Referent { place, within: false, reborrow: None }], unknown: BTreeSet::new(), absent: false, iterator: false }
+        Self { targets: vec![Referent { place, within: false, reborrow: None }], unknown: BTreeSet::new(), absent: false, iterator: false, constants: Vec::new() }
+    }
+
+    fn constant(at: Location) -> Self {
+        Self { constants: vec![at], ..Self::unknown("constant reference") }
     }
 
     pub(super) fn add(&mut self, other: Self) {
         for target in other.targets {
             if !self.targets.contains(&target) { self.targets.push(target); }
+        }
+        for at in other.constants {
+            if !self.constants.contains(&at) { self.constants.push(at); }
         }
         self.unknown.extend(other.unknown);
         self.absent |= other.absent;
@@ -906,7 +917,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 Origin::Place(p) if p.ty(self.body, self.tcx).ty.is_ref() =>
                     ReferenceTargets::one(self.tcx.mk_place_deref(p)),
                 Origin::CallResult { call, projection } => self.call_targets(call, &projection, calls, active),
-                Origin::Constant { .. } => ReferenceTargets::unknown("constant reference"),
+                Origin::Constant { at } => ReferenceTargets::constant(at),
                 _ => ReferenceTargets::unknown("not a reference origin"),
             });
         }
@@ -949,6 +960,9 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 }
                 out
             }
+            // (A reborrow of a constant reference, `&*_t` with `_t = const
+            // "b"`: the constant's data.)
+            Origin::Constant { at } => ReferenceTargets::constant(*at),
             _ => ReferenceTargets::unknown("unnamed referent"),
         }
     }
