@@ -34,7 +34,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, Once, OnceLock};
 use rustviz_lib::Rustviz;
 
 /// Fixtures the well-formedness test does not render, each with the reason.
@@ -30360,6 +30360,7 @@ fn try_field_moves_once_through_returned_constructors() {
         dir.path().join("rust-toolchain.toml")).unwrap();
     fs::write(src.join("lib.rs"), read_corpus("rv3_custom_try_value_flow")).unwrap();
     let trace = dir.path().join("events.log");
+    plugin_env();
     let out = Command::new("cargo").arg("rv-plugin").env("RUSTVIZ_DEBUG_LOG", &trace)
         .current_dir(dir.path()).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -30457,7 +30458,7 @@ fn skipped_field_move_ends_its_hold_1869() {
     let src = read_corpus(name);
     let compact = src.replace("if c {\n        o4.inner = other;\n        drop(x4);\n    }", "if c { o4.inner = other; drop(x4); }");
     assert_ne!(compact, src);
-    assert_skipped_field_hold(&Rustviz::new(&compact).expect("render one-line field move"), "other.r", "t4", "o4", last_use);
+    assert_skipped_field_hold(&render_source(&compact).expect("render one-line field move"), "other.r", "t4", "o4", last_use);
 }
 
 #[test]
@@ -31978,23 +31979,38 @@ fn ensure_plugin_installed() {
     );
 }
 
+/// The plugin inherits this binary's environment. It is set here, once,
+/// and every plugin run calls this first (`render_source`, or a test that
+/// runs `cargo rv-plugin` itself), so no run depends on which test ran
+/// before it.
+fn plugin_env() {
+    static SET: Once = Once::new();
+    SET.call_once(|| {
+        ensure_plugin_installed();
+        // The library reads RV_RUNNER on each Rustviz::new call.
+        env::set_var("RV_RUNNER", "local");
+        // RustViz 3: every render carries the fact layer's output too
+        // (`Rustviz::facts`), for the fact pins and the fact oracle.
+        env::set_var("RV3_FACTS", "1");
+        // Under the single-source renderer the facts also carry the teaching
+        // contract's records (`corpus_teaching_contract_coverage`); they change
+        // nothing drawn.
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            env::set_var("RV3_CONTRACT", "1");
+        }
+    });
+}
+
+/// Renders `src`: a fixture's source, an edited copy of one, or a program
+/// written in the test.
+fn render_source(src: &str) -> Result<Rustviz, Box<dyn std::error::Error>> {
+    plugin_env();
+    Rustviz::new(src)
+}
+
 fn render_uncached(name: &str) -> Result<Rustviz, String> {
-    ensure_plugin_installed();
-    // Tests share env between threads; setting this once is fine because
-    // we only ever set it to the same value. The library reads RV_RUNNER
-    // on each Rustviz::new call.
-    env::set_var("RV_RUNNER", "local");
-    // RustViz 3: every render carries the fact layer's output too
-    // (`Rustviz::facts`), for the fact pins and the fact oracle.
-    env::set_var("RV3_FACTS", "1");
-    // Under the single-source renderer the facts also carry the teaching
-    // contract's records (`corpus_teaching_contract_coverage`); they change
-    // nothing drawn.
-    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
-        env::set_var("RV3_CONTRACT", "1");
-    }
     let src = read_corpus(name);
-    Rustviz::new(&src).map_err(|e| format!("{} failed: {}", name, e))
+    render_source(&src).map_err(|e| format!("{} failed: {}", name, e))
 }
 
 type RenderCell = Arc<OnceLock<Result<Arc<Rustviz>, String>>>;
@@ -38990,7 +39006,6 @@ fn sibling_blocks_sharing_a_column_each_end_it() {
 /// annotations were emitted once per annotation.
 #[test]
 fn code_panel_shows_source_verbatim() {
-    env::set_var("RV_RUNNER", "local");
     let lines = [
         "fn main() {",
         "    let x = 1;",
@@ -39003,7 +39018,7 @@ fn code_panel_shows_source_verbatim() {
         "}",
     ];
     let src = lines.join("\n") + "\n";
-    let rv = Rustviz::new(&src).expect("plugin run");
+    let rv = render_source(&src).expect("plugin run");
     let code = rv.code_panel_string();
     let text = svg_text(&code);
     for line in &lines[..5] {
@@ -39059,8 +39074,7 @@ fn source_with_triple_colon_splits_correctly() {
 /// which reached users as "Unexpected output format".
 #[test]
 fn compile_errors_are_reported_not_swallowed() {
-    env::set_var("RV_RUNNER", "local");
-    let err = Rustviz::new("fn f() {\n    let x: i32 = \"not a number\";\n}\n")
+    let err = render_source("fn f() {\n    let x: i32 = \"not a number\";\n}\n")
         .expect_err("a type error must not render");
     let msg = err.to_string();
     assert!(msg.contains("mismatched types"), "expected rustc's diagnostic, got:\n{}", msg);
@@ -39446,7 +39460,6 @@ fn struct_without_field_columns_boxes_its_own_label() {
 /// that is still refused, with the guard's wording.
 #[test]
 fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
-    env::set_var("RV_RUNNER", "local");
     let src = "fn main() {\n\
                \x20   let s = String::from(\"a\");\n\
                \x20   let t = String::from(\"b\");\n\
@@ -39458,7 +39471,7 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
                \x20       }\n\
                \x20   }\n\
                }\n";
-    let err = Rustviz::new(src).expect_err("a guard in a loop that assigns a reference must not render");
+    let err = render_source(src).expect_err("a guard in a loop that assigns a reference must not render");
     let msg = err.to_string();
     assert!(msg.contains("match guards that assign a new reference to a variable declared outside the guard (`r`, line 7)"),
         "expected the guard's reference-assignment refusal, got:\n{}", msg);
@@ -39471,14 +39484,13 @@ fn guard_that_assigns_a_reference_in_a_loop_is_refused() {
 /// the places, and a struct moved into the tuple being matched.
 #[test]
 fn or_pattern_binding_from_different_places_refusals() {
-    env::set_var("RV_RUNNER", "local");
     for (src, what) in [
         ("fn main() {\n    let a = Some(String::from(\"a\"));\n    let b = Some(String::from(\"b\"));\n    let (r1, r2) = (&a, &b);\n    match (r1, r2) {\n        (Some(x), _) | (_, Some(x)) => println!(\"{}\", x),\n        _ => {}\n    }\n}\n",
          "or-patterns that bind `x` through different references being matched"),
         ("fn main() {\n    let mut a = String::from(\"a\");\n    let mut b = String::from(\"b\");\n    let t = (Some(&mut a), Some(&mut b));\n    match t {\n        (Some(x), _) | (_, Some(x)) => x.push('!'),\n        _ => {}\n    }\n}\n",
          "or-patterns that bind the mutable reference `x` from different places in the value being matched"),
     ] {
-        let err = Rustviz::new(src).expect_err("an or-pattern binding of this kind must not render");
+        let err = render_source(src).expect_err("an or-pattern binding of this kind must not render");
         let msg = err.to_string();
         assert!(msg.contains(what), "expected the or-pattern refusal {:?}, got:\n{}", what, msg);
     }
@@ -39495,7 +39507,6 @@ fn or_pattern_binding_from_different_places_refusals() {
 /// see `or_pattern_nested_ref`.)
 #[test]
 fn nested_or_pattern_that_cant_be_drawn_is_refused() {
-    env::set_var("RV_RUNNER", "local");
     let u = "    let s = String::from(\"s\");\n    let u = (String::from(\"b\"), String::from(\"c\"));\n";
     let temporary = "or-patterns that bind `x` from different parts of `u`, which the tuple or struct being matched moves into a temporary";
     // Only the `let` form is still refused (#439 / #445 draw what a
@@ -39504,7 +39515,7 @@ fn nested_or_pattern_that_cant_be_drawn_is_refused() {
         (format!("fn main() {{\n{u}    let (p, (x, _) | (_, x)) = (s, u);\n    println!(\"{{}} {{}}\", p, x);\n}}\n"),
          temporary),
     ] {
-        let err = Rustviz::new(&src).expect_err("an or-pattern binding of this kind must not render");
+        let err = render_source(&src).expect_err("an or-pattern binding of this kind must not render");
         let msg = err.to_string();
         assert!(msg.contains(expected), "expected the or-pattern refusal for\n{}\ngot:\n{}", src, msg);
     }
@@ -40043,7 +40054,6 @@ fn outer_borrow_ends_at_exit() {
 /// and references with several lenders are drawn since #1068.)
 #[test]
 fn if_let_chain_lasting_effects_still_refused() {
-    env::set_var("RV_RUNNER", "local");
     let cases = [
         ("fn main() {\n\
           \x20   let s = String::from(\"a\");\n\
@@ -40073,7 +40083,7 @@ fn if_let_chain_lasting_effects_still_refused() {
          "`if let` chains that assign a new reference to a variable declared outside the condition (`r`, line 6)"),
     ];
     for (src, want) in cases {
-        let err = Rustviz::new(src).expect_err("a let-chain with this lasting effect must not render");
+        let err = render_source(src).expect_err("a let-chain with this lasting effect must not render");
         let msg = err.to_string();
         assert!(msg.contains(want), "expected {:?}, got:\n{}", want, msg);
     }
@@ -40177,7 +40187,6 @@ fn struct_box_contains_long_member_labels() {
 /// still renders: see the `user_macro_forwards` fixture.)
 #[test]
 fn user_macro_that_uses_a_variable_is_refused() {
-    env::set_var("RV_RUNNER", "local");
     let cases = [
         // the expansion is a call
         "macro_rules! take { ($e:expr) => { drop($e) }; }\n\
@@ -40199,7 +40208,7 @@ fn user_macro_that_uses_a_variable_is_refused() {
          }\n",
     ];
     for src in cases {
-        let err = Rustviz::new(src).expect_err("a user macro that uses a variable must not render");
+        let err = render_source(src).expect_err("a user macro that uses a variable must not render");
         let msg = err.to_string();
         assert!(msg.contains("user-defined macros that use a variable (`z`, line 4) aren't supported yet"),
             "expected the user-macro refusal for:\n{}\ngot:\n{}", src, msg);
@@ -48538,7 +48547,7 @@ fn review_match_reference_slot_access() {
     let repointed = read_corpus("rv3_issues/1638_match_mut_ref_of_ref_var")
         .replace("let mut n = 0;", "let mut n = 0; let mut other = 0;")
         .replace("s => **s += 1,", "s => { *s = &mut other; **s += 1; }");
-    let svg = Rustviz::new(&repointed).unwrap().timeline_panel_string();
+    let svg = render_source(&repointed).unwrap().timeline_panel_string();
     let tip = tooltip_of_id(&svg, "s@L5:dot:mutable_borrow+acquire").unwrap();
     assert!(tip.contains("the value at **s is modified") && !tip.contains("keeps its reference to n"), "{tip}");
 }
@@ -50079,6 +50088,7 @@ fn check_identity_fixture(fixture: &str, file: bool, check: impl Fn(&str)) {
         dir.path().join("rust-toolchain.toml")).unwrap();
     fs::write(src.join("lib.rs"), "mod selected;").unwrap();
     fs::write(src.join("selected.rs"), read_corpus(fixture)).unwrap();
+    plugin_env();
     let out = Command::new("cargo").args(["rv-plugin", "--file", "src/selected.rs"])
         .current_dir(dir.path()).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -51962,7 +51972,7 @@ fn reference_fields_end_with_the_move_into_the_callback_1884() {
     assert_ne!(source, compact);
     for code in [source.clone(), compact] {
         let svg = if code == source { rv.timeline_panel_string() }
-            else { Rustviz::new(&code).expect("render the callback").timeline_panel_string() };
+            else { render_source(&code).expect("render the callback").timeline_panel_string() };
         let dot_y = |var: &str, kind: &str| {
             let dots: Vec<_> = rv_elements(&svg, &format!("{var}@")).into_iter()
                 .filter(|(id, ..)| id.ends_with(&format!(":dot:{kind}"))).collect();
@@ -52022,7 +52032,7 @@ fn chain_reference_leaves_scope_at_its_block_1884() {
 #[test]
 fn same_holder_on_distinct_failure_edges_1884() {
     let src = read_corpus("edition2024/chain_block_moves_ref_1262").replace("let wr = r; take(wr);", "take(r);");
-    let svg = Rustviz::new(&src).unwrap().timeline_panel_string();
+    let svg = render_source(&src).unwrap().timeline_panel_string();
     let ends = rv_elements(&svg, "v@L21:dot:mutable_reacquire");
     assert_eq!(ends.len(), 1);
     let tip = &ends[0].1;
@@ -52097,7 +52107,7 @@ fn mutable_callback_binding_arrives_after_the_tuple_move_1884() {
     let compact = source.replace("route(\n            inputs,\n        )", "route(inputs)");
     assert_ne!(source, compact);
     for code in [source, compact] {
-        let svg = Rustviz::new(&code).unwrap().timeline_panel_string();
+        let svg = render_source(&code).unwrap().timeline_panel_string();
         let moved = rv_elements(&svg, "inputs@").into_iter().find(|(id, ..)| id.ends_with(":dot:move")).unwrap();
         let result = rv_elements(&svg, "wr@").into_iter().find(|(id, ..)| id.ends_with(":dot:mutable_borrow")).unwrap();
         assert!(moved.3.1 < result.3.0, "route consumes inputs before the return initializes wr");
