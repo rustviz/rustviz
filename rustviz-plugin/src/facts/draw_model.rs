@@ -706,36 +706,7 @@ pub(crate) fn resolved_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, f
 /// multi-field variants. No parsing of a printed MIR place is involved.
 fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
     let place = super::resolve_temp_deref(tcx, body, place);
-    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
-    let mut label = facts.bindings.locals.get(&place.local)?.clone();
-    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
-    let mut prose = false;
-    for elem in place.projection.iter() {
-        let base = ty;
-        ty = base.projection_ty(tcx, elem);
-        match elem {
-            ProjectionElem::Downcast(..) => {}
-            ProjectionElem::Field(field, _) => {
-                if let Some(variant) = base.variant_index {
-                    let variant = base.ty.ty_adt_def()?.variant(variant);
-                    let payload = format!("the {} payload of {label}", variant.name);
-                    label = if variant.fields.len() == 1 { payload }
-                        else { format!("field {} of {payload}", variant.fields[field].name) };
-                    prose = true;
-                } else {
-                    let field = match base.ty.kind() {
-                        rustc_middle::ty::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
-                        _ => field.index().to_string(),
-                    };
-                    label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };
-                }
-            }
-            ProjectionElem::Deref => label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") },
-            // An unknown element is not an exact payload location.
-            _ => return None,
-        }
-    }
-    Some(label)
+    super::places::payload_words(tcx, body, facts.bindings.locals.get(&place.local)?.clone(), place)
 }
 
 /// A literal is a real destination even when MIR stages it in an unnamed
@@ -1172,6 +1143,12 @@ pub(crate) struct Routes {
     pub arm_counts: BTreeMap<String, usize>,
     /// Each branch's MIR join row (`PlaceBranch::compiler_join`).
     pub compiler_joins: BTreeMap<String, usize>,
+    /// Per returning arm (by leg label), the blocks its path runs through
+    /// from its last edge to the function's `return` (single successors).
+    pub return_chains: BTreeMap<String, BTreeSet<rustc_middle::mir::BasicBlock>>,
+    /// Per break target, the row its code ends on (the loop or block whose
+    /// value the breaks hand over): where the routes' states meet.
+    pub target_rows: BTreeMap<rustc_middle::mir::Location, usize>,
     /// Each arm's own source rows (`arm_entry_row` to `arm_end_row`), by
     /// branch key and arm index: the rows its code is written on.
     pub arm_rows: BTreeMap<(String, usize), (usize, usize)>,
@@ -3148,6 +3125,13 @@ pub(crate) struct BodyModel {
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
     /// The statics the body uses, by path (places with no local).
     pub statics: BTreeSet<String>,
+    /// Holders named without their enum variant, with their typed words
+    /// (`BodyFacts::payload_holders`).
+    pub payload_holders: BTreeMap<String, String>,
+    /// Loans a call stores in its mutable receiver (`rows.push(&row)`: the
+    /// signature ties the argument to `*self` and its normal return stores
+    /// it), with the receiver's name.
+    pub stored_in_receiver: BTreeMap<usize, (String, String)>,
     /// The places of columns that draw several locals (`locals_key`), where
     /// those aren't every binding of the name (`places` has that union).
     pub places_by_locals: BTreeMap<String, PlaceModel>,
@@ -6017,6 +6001,15 @@ impl BodyModel {
             rows
         };
         let mut routes = Routes::default();
+        for (to, ..) in &targets {
+            let span = body.source_info(*to).span.source_callsite();
+            routes.target_rows.insert(*to, tcx.sess.source_map().lookup_char_pos(span.hi()).line);
+        }
+        for arm in &returning_arms {
+            let Some(block) = samples.iter().filter(|s| s.leg.contains(arm))
+                .filter_map(|s| match s.output { SegmentPoint::Edge { to, .. } => Some(to.block), _ => None }).last() else { continue };
+            routes.return_chains.insert(leg_label(&[*arm]), super::flow::single_successor_chain(body, block, false).into_iter().collect());
+        }
         for (index, sample) in samples.iter().enumerate() {
             if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { continue; }
             // (Only the cleanup of the scopes the exit leaves, inside the
@@ -6938,7 +6931,15 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, identity,
-            transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
+            transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
+            stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
+                    let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
+                    let callee = callee_name(tcx, func, *fn_span)?;
+                    Some((callee.rsplit("::").next().unwrap_or(&callee).to_owned(), call.holders.as_ref()?.receiver.as_ref()?))
+                })
+                .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
+                    .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone())))).collect(),
+            places_by_locals, loop_heads,
         }
     }
 
@@ -7533,6 +7534,14 @@ impl BodyModel {
             // (A break target that is the binding's completed read, `let s =
             // 'b: { … };`, is where the initializer ends.)
             let row = &completion.filter(|done| done.reads.contains(to)).map_or(*row, |done| done.row.max(*row));
+            // (The leg that goes on arrives last, by its own edge, on a row
+            // above the target's: its line keeps that edge's loans down to
+            // the row where the loop or block ends and the routes meet. The
+            // other routes' loans don't hold on its own rows, F014.)
+            let arriving = samples.iter().find(|s| s.row == *row && s.leg == *leg && incoming.contains(&s.output)
+                && matches!(s.output, SegmentPoint::Edge { to: t, .. } if t == *to));
+            let target_row = arriving.and(routes.target_rows.get(to).copied()).filter(|target| target > row);
+            let own = target_row.and(arriving).and_then(|s| table.row_plan_cell(function, column, s.output)).map(|c| Drawn::of(c.cell).permission());
             // (At the target the resumed arm is over: the leg is its parent's.)
             let mut leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
                 && !resumes.iter().any(|(r, _)| r == arm)).collect();
@@ -7545,6 +7554,10 @@ impl BodyModel {
                 .or_else(|| merge_permissions(&incoming.iter()
                     .filter_map(|&p| table.row_plan_cell(function, column, p).map(|c| Drawn::of(c.cell).permission())).collect::<Vec<_>>()));
             if merged.is_none() { continue; }
+            // (Only its loans: a move on another route still makes the place
+            // maybe moved from the arrival on, and is drawn so.)
+            let own = own.filter(|own| merged.as_ref().is_some_and(|m| m.init == own.init && m.partial == own.partial && m != own));
+            let row = &own.as_ref().and(target_row).unwrap_or(*row);
             let target_cell = table.row_plan_cell(function, column, SegmentPoint::Before(*to)).is_some().then_some(CellRef::Point(SegmentPoint::Before(*to)));
             if let Some(cref) = target_cell {
                 cell_after.entry((leg_label(&leg), *row)).or_insert(cref);
@@ -7552,6 +7565,12 @@ impl BodyModel {
             let route = arena.route(leg.iter().map(arm_id).collect(), &leg_label(&leg));
             let site = arena.site(place_ix, SiteOrigin::Point { point: SegmentPoint::Before(*to), why: "break_target" }, route, *row, target_cell, target_cell, Vec::new());
             loop_exits.push((leg_label(&leg), *row, merged, at, site));
+            // (Inserted after the merged state, so before it: an exit lands
+            // ahead of the target row's points after the join.)
+            if own.is_some() {
+                let carried = arena.derived(place_ix, "arrival", Some(site), route, *row);
+                loop_exits.push((leg_label(&leg), *row, own, at, carried));
+            }
             seam_tags.push((leg_label(&leg), *row, "break_target"));
         }
         for (parent, row, state, exit_at, site) in loop_exits {
@@ -7701,6 +7720,23 @@ impl BodyModel {
             // (Only where the path ends: a leg the place goes on from, on a
             // deeper arm such as a `?`'s continuing arm, isn't left here.)
             if !path_ends(&row_points, label, row) { continue; }
+            // (Nor where the path runs on into the place's own line: the
+            // end of a `try` block, or the code after a branch near the
+            // function's end, is the next thing a shorter leg observes. The
+            // place's scope ends where that line's does.)
+            let arms: BTreeSet<&str> = label.split('/').filter(|a| !a.is_empty()).collect();
+            let shorter = per_leg.iter().filter(|(other, _)| {
+                let theirs: BTreeSet<&str> = other.split('/').filter(|a| !a.is_empty()).collect();
+                theirs.len() < arms.len() && theirs.is_subset(&arms)
+            });
+            let next = shorter.flat_map(|(_, points)| points.iter().filter(|o| o.row > row)).map(|o| o.row).min();
+            let rejoins = next.is_some_and(|next| routes.return_chains.get(last_arm).is_some_and(|chain|
+                per_leg.iter().filter(|(other, _)| {
+                    let theirs: BTreeSet<&str> = other.split('/').filter(|a| !a.is_empty()).collect();
+                    theirs.len() < arms.len() && theirs.is_subset(&arms)
+                }).flat_map(|(_, points)| points.iter().filter(|o| o.row == next))
+                    .any(|o| o.at.is_some_and(|at| chain.contains(&at.block)))));
+            if returning && !breaks_out && rejoins { continue; }
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {

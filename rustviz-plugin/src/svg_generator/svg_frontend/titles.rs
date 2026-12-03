@@ -107,11 +107,12 @@ pub(crate) fn model_owner_fallback_title(
     if rap.is_closure() {
         if let State::FullPrivilege { .. } = state {
             if closure_move_captures > 0 {
-                // Capturing a value by move says nothing about drop glue
-                // (a closure may capture a RefCell<i32> or an i32).
+                // (The count is of the captures the closure owns and drops,
+                // `BodyFacts::closure_captures`; a Copy value it captures by
+                // value, a `bool`, isn't one, F040.)
                 let n = styled_name_html(rap.name());
                 let what = if rap.holds_value() { "value" } else { "resource" };
-                return format!("{n} holds a closure {what} with {closure_move_captures} captured value{} by value",
+                return format!("{n} holds a closure {what} that owns {closure_move_captures} captured resource{}",
                     if closure_move_captures == 1 { "" } else { "s" });
             }
             return hover_messages::state_closure_full_privilege_no_resource(rap.name());
@@ -427,6 +428,8 @@ pub(crate) fn owner_value_title(
         let holds_value = holds_value();
         // An iterator can borrow data through raw pointers.
         let from = display_loan_sources(table, fn_line, name, &cell.borrowed_from, columns);
+        // (Only constants' "static" loans: no place it borrows from.)
+        if from.is_empty() { return hover_messages::state_holder_starts_empty(name, holds_value); }
         if side.uncertain_projected_stores.is_some_and(|set| {
             cell.holds.iter().any(|&id| set.contains(&(*rap.hash(), id)))
         }) {
@@ -567,7 +570,11 @@ pub(crate) fn display_loan_sources(
     ids: &BTreeSet<usize>,
     columns: &impl ColumnIndex,
 ) -> Vec<Option<String>> {
+    // (A constant's "static" loan is the fact layer's record of a reference
+    // to a constant, `"b"`: the borrow checker lends no place there, so it
+    // names no lender.)
     ids.iter()
+        .filter(|&&id| table.loan(function, id).is_none_or(|loan| loan.source != "static"))
         .map(|&id| {
             let loan = table.loan(function, id)?;
             if loan.source == "temporary" {

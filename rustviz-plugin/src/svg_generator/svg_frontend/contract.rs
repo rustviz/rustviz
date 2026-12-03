@@ -513,7 +513,9 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
     // its own lender: `&*r` names r.)
     let infos: Vec<&LoanInfo> = holds.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
     let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-    infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words)
+    // (A constant's "static" loan lends no place: no text names it as a
+    // lender, `titles::display_loan_sources`.)
+    infos.into_iter().filter(|i| !through.contains(&i.loan) && i.source != "static").map(lender_words)
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
@@ -766,7 +768,7 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
     let name = ctx.rap.name().clone();
     let effects: BTreeSet<Fx> = members.iter().flat_map(|b| b.effects.iter().copied()).collect();
     with_index(ctx.body.function.body, |ix| {
-        ix.facts.get(&row).into_iter().flatten().filter(|(fact, _, ends)| {
+        ix.facts.get(&row).into_iter().flatten().filter(|(fact, at, ends)| {
             let mine = |p: &str| p == name || is_part_of(p, &name);
             // (A field column's value comes, goes and ends with its
             // variable's: `inherited_end`.)
@@ -788,7 +790,11 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
             // (A fork or join with no effect of its own says only the
             // split or the merge.)
             let structural = !members.is_empty() && members.iter().all(|b| matches!(b.structure, "fork" | "join"));
-            about && (effects.is_empty() && !structural || effects.contains(&kind))
+            // (A drop the mark's boundaries record is one of its own: an
+            // exit path's drop on the row isn't a reassignment's, F007.)
+            let drops: Vec<_> = members.iter().flat_map(|b| &b.drops).collect();
+            let own_drop = !matches!(fact, Fact::Drop { .. }) || drops.is_empty() || at.exit.is_none() || drops.iter().any(|d| d.occurrence == *at);
+            about && own_drop && (effects.is_empty() && !structural || effects.contains(&kind))
         }).map(|(f, at, ends)| (f.clone(), *at, ends.clone())).collect::<Vec<_>>()
     }).unwrap_or_default()
 }
@@ -944,7 +950,8 @@ pub(super) fn dot(
                 m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
                 let infos: Vec<&LoanInfo> = new.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
                 let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words).filter(|w| *w != var).collect();
+                // (A constant's "static" loan lends no place, as in `lenders`.)
+                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && i.source != "static").map(lender_words).filter(|w| *w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
             }
@@ -1014,6 +1021,9 @@ pub(super) fn dot(
     for b in members {
         for &i in &b.ends {
             let end = &ctx.body.model.ends[i];
+            // (A reference to a constant holds no loan: no borrow ends,
+            // the renderer's end clauses.)
+            if ctx.table.loan(ctx.body.function, end.loan).is_some_and(|l| l.source == "static") { continue; }
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
             // several holders' uses and release several restricted columns.

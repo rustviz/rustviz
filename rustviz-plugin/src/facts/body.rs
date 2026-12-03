@@ -3617,6 +3617,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             || ty.ty_adt_def().is_some_and(|adt| adt.is_box() || adt.is_struct() && !adt.did().is_local())
     };
     let mut holder_places: BTreeMap<usize, Vec<(Place<'tcx>, String)>> = BTreeMap::new();
+    let mut payload_holders: BTreeMap<String, String> = BTreeMap::new();
     for (&at, issues) in &direct.issues {
         for &(place, loan) in issues {
             let label = if at.is_none() || place.is_indirect() {
@@ -3638,8 +3639,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let projection = tcx.mk_place_elems_from_iter(install.place.projection.iter()
                 .filter(|p| !matches!(p, ProjectionElem::Downcast(..))));
             let mut ty = body.local_decls[install.place.local].ty;
-            cx.names.locals.get(&install.place.local).map(|root|
-                super::places::name_projections(root.clone(), &mut ty, projection.as_slice()))
+            cx.names.locals.get(&install.place.local).map(|root| {
+                let alias = super::places::name_projections(root.clone(), &mut ty, projection.as_slice());
+                // (The alias names no Rust place, `o.0` for `o`'s Some
+                // payload: what the student reads is the typed payload.)
+                if let Some(words) = super::places::payload_words(tcx, body, root.clone(), install.place) {
+                    payload_holders.insert(alias.clone(), words);
+                }
+                alias
+            })
         } else { None };
         let kind = const_kind(decl_place_ty(tcx, body, install.place));
         let at = install.occurrence.at;
@@ -9969,6 +9977,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         uniform_option_refs,
         loans,
         closure_captures,
+        payload_holders,
         iterators: for_loops,
         binding_loans,
         swapped_holder_bindings,

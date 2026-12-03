@@ -33986,7 +33986,8 @@ fn for_ref_copy_of_stored_ref_borrows_only_via_the_iterator() {
             // no end is owed at their last use; they never borrow the
             // collection (keeping w past the loop and pushing compiles).
             let marks = rv_elements(&timeline, &format!("{binding}@"));
-            assert!(marks.iter().any(|(id, t, ..)| id.contains(":dot:acquire") && t.contains(&format!("{binding} immutably borrows a value"))), "{marks:?}");
+            // (mf4: a reference to a constant borrows nothing; it says so.)
+            assert!(marks.iter().any(|(id, t, ..)| id.contains(":dot:acquire") && t.contains(&format!("{binding} holds a shared reference to a constant; no variable is borrowed"))), "{marks:?}");
             // (intU7: tr1's transport names the collection as where the
             // copied `&str` comes from, "Copy from each element of words to
             // w"; that is no borrow of it.)
@@ -56334,9 +56335,19 @@ fn contract_verified_false_marks_fx_rules() {
             "REL.F4" => Some(format!("{var}'s mutable borrow ends")),
             // (S048, repaired by S2: s3's staged dot no longer acquires.)
             "INIT.F1" => Some(format!("{var} acquires ownership of a resource")),
+            // (Repaired by mf4: push_str's loan is mutable, F017.)
+            "LEND.F2" => Some(format!("{var}'s resource is immutably borrowed by push_str")),
             _ => None,
         };
-        let detected = if let Some(wrong) = historical {
+        // (Repaired by mf4, ver8's known witness: d's path at L57 runs on to
+        // the function's end, so no mark there may say it goes out of scope.)
+        let repaired = rule == "DROP.F6" && fixture == "p4_conditional_joins";
+        let detected = if repaired {
+            rv.facts().unwrap()["contract"]["marks"].as_array().unwrap().iter()
+                .filter(|m| m["var"] == var && m["line"] == row).count() > 0
+                && !common::contract::svg_marks(&rv.timeline_panel_string()).iter()
+                    .any(|m| m.line == row && m.var == var && m.text.contains(&format!("{var} goes out of scope")))
+        } else if let Some(wrong) = historical {
             rv.facts().unwrap()["contract"]["marks"].as_array().unwrap().iter()
                 .filter(|m| m["var"] == var && m["line"] == row)
                 .flat_map(|m| m["forbidden"].as_array().unwrap()).any(|q| q["rule"] == rule
@@ -59456,4 +59467,148 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     for (id, tip, ..) in slants { assert!(!tip.contains("n holds"), "{id}: {tip}"); }
     // (Control: after the `let` finishes, the binding's own state is said.)
     check_review_tip(&svg, "n@L81:dot:", &["n is bound to a copyable value here, where its `let` finishes"], &[]);
+}
+
+/// mf4 (ver8's must-fix false teaching), RV3_SINGLE. Each group pins one
+/// item; every expectation was checked against rustc (probes and MIR in
+/// cx-rv3-mf4.artifacts/probes/ and cx-rv3-ver8.artifacts/probes/), and
+/// each `must_not_contain` is the false text intU7 drew.
+/// 1 (S059): `**pp = s4` stores into the place pp points to; pp keeps its
+/// value (`*pp = s4` is E0308; the runtime probe sees the same pointer
+/// and a new pointee). `*r = s` likewise stores into `*r`.
+#[test]
+fn single_mf4_move_dots_name_the_projected_destination() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("struct_parts_follow_moves_1154_1168").timeline_panel_string();
+    check_review_tip(&svg, "s4@L69:dot:move", &["s4's resource is moved to **pp"], &["moved to pp"]);
+    let svg = run_with_local_backend("deref_write_drops_old").timeline_panel_string();
+    check_review_tip(&svg, "s@L14:dot:move", &["s's resource is moved to *r"], &["moved to r"]);
+}
+
+/// mf4 2 (S072, S080): an enum payload has no place expression (`o.0` is
+/// E0609 for `o: Option<&mut String>`): a lender's holder is the typed
+/// payload, at the lend dot and in a branch's staged value.
+#[test]
+fn single_mf4_enum_payload_holders_are_named_by_variant() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("holder_mut_moved_by_pattern").timeline_panel_string();
+    check_review_tip(&svg, "s@L3:dot:mutable_lend", &["s's resource is mutably borrowed by the Some payload of o"], &["o.0"]);
+    let svg = run_with_local_backend("branch_holder_lenders_1404").timeline_panel_string();
+    check_review_tip(&svg, "p2@L57:dot:mutable_lend", &["mutably borrowed by the Some payload of pm"], &["pm.0"]);
+    let svg = run_with_local_backend("assign_branch_split_1463").timeline_panel_string();
+    check_review_tip(&svg, "b@L31:dot:static_lend", &["stored in the Some payload of m after the branches join"], &["m.0"]);
+}
+
+/// mf4 3 (Book c6_10, ref_static_lender_branches): a string literal or a
+/// promoted constant is a `const` operand in MIR, not a borrow: no loan
+/// keeps it borrowed and none ends (ver8's Book_c610_static probe passes
+/// `msg` as `&'static str`). c6_10 keeps its staged-value, completion and
+/// join clauses.
+#[test]
+fn single_mf4_constants_have_no_loan_or_lender() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c6_10_match_guard").timeline_panel_string();
+    check_review_tip(&svg, "msg@L7:dot:", &["msg holds a shared reference here, where its `let` finishes",
+        "On every path that reaches this point, msg holds a shared reference"], &["borrowed while msg is in use", "negative"]);
+    for row in [4, 5, 6] {
+        check_review_tip(&svg, &format!("msg@L{row}:dot:staged_init"), &["This branch's value is a shared reference; it is stored in msg after the branches join"], &[]);
+    }
+    check_review_tip(&svg, "msg@L8:dot:", &["This is the last use of this reference in msg on this path."], &["msg's immutable borrow ends"]);
+    let svg = run_with_local_backend("ref_static_lender_branches").timeline_panel_string();
+    check_review_tip(&svg, "a@L10:dot:acquire", &["a holds a shared reference to a constant; no variable is borrowed"],
+        &["borrowed while a is in use", "a immutably borrows a value"]);
+    check_review_tip(&svg, "n@L18:dot:acquire", &["n holds a shared reference to a constant"], &["borrowed while n is in use"]);
+    assert!(rv_elements(&svg, "a@L14:dot:").is_empty(), "no loan of a literal ends at L14");
+    check_review_tip(&svg, "d@L19:dot:", &["This is the last use of this reference in d on this path."], &["d's immutable borrow ends"]);
+}
+
+/// mf4 4: the contract audit's real forbidden findings.
+/// Scope ends (F007, F010, F012, F015, F021, F027, F032, F033): a path
+/// that runs on into the place's own line (a `try` block's end, the code
+/// after a `?` or a loop) doesn't end the place there; using it after that
+/// row compiles (probes/scope_*.rs). The scope end stays where it is.
+#[test]
+fn single_mf4_no_scope_end_where_the_path_runs_on() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_issues/1726_try_block_scope_end").timeline_panel_string();
+    assert!(rv_elements(&svg, "o@L7:dot:").iter().all(|(id, ..)| !id.contains("out_of_scope")), "o's scope doesn't end at the try block's end");
+    check_review_tip(&svg, "o@L8:dot:owner_go_out_of_scope", &["o goes out of scope"], &[]);
+    let svg = run_with_local_backend("edition2024/rv3_1907_shared_row_reservation").timeline_panel_string();
+    for v in ["o", "flag", "r"] {
+        assert!(rv_elements(&svg, &format!("{v}@L37:dot:")).iter().all(|(id, ..)| !id.contains("out_of_scope")), "{v} is a parameter: its scope continues past L37");
+        check_review_tip(&svg, &format!("{v}@L39:dot:"), &["goes out of scope"], &[]);
+    }
+    let svg = run_with_local_backend("exit_maybe_moved_1194").timeline_panel_string();
+    assert!(rv_elements(&svg, "n@L87:dot:").iter().all(|(id, ..)| !id.contains("out_of_scope")), "n continues past the `?`'s continuing arm");
+    let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
+    for v in ["text", "early"] {
+        assert!(rv_elements(&svg, &format!("{v}@L118:dot:owner_go_out_of_scope")).is_empty(), "{v} is used or lives past L118");
+    }
+    let svg = run_with_local_backend("loop_exhaustion_paths_1864").timeline_panel_string();
+    check_review_tip(&svg, "xs@L34:dot:", &["xs's reference is copied"], &["xs goes out of scope"]);
+}
+
+/// mf4 4: `push_str` takes `&mut self` (a shared borrow of s live across
+/// it is E0502, probes/push_str_mut.rs); a Box whose contents leave is not
+/// moved (its allocation is freed at its scope end; reassigning `*b`
+/// afterwards compiles, probes/box_contents.rs); a closure's count is of
+/// the captured resources it owns (`flag`, a Copy bool, is captured by
+/// value too); a reference to a reference names the reference it borrows
+/// through (`r.len()` with `r: &&String` borrows `**r`, the MIR lender).
+#[test]
+fn single_mf4_receiver_kinds_box_contents_captures_and_nested_references() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("mut_branch_kinks").timeline_panel_string();
+    check_review_tip(&svg, "s@L14:dot:", &["s's resource is mutably borrowed by push_str"], &["immutably borrowed by push_str"]);
+    let svg = run_with_local_backend("box_contents_returned_1191").timeline_panel_string();
+    for row in [6, 9, 15, 18, 25] {
+        check_review_tip(&svg, &format!("b@L{row}:dot:move"), &["Moving the contents does not move the Box", "*b's resource is moved to the caller"],
+            &["• b's resource is moved"]);
+    }
+    check_review_tip(&svg, "b@L9:dot:", &["b goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them"],
+        &["its value was moved out earlier"]);
+    let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    check_review_tip(&svg, "f@L15-16:line:", &["f holds a closure resource that owns 1 captured resource"], &["captured value by value"]);
+    let svg = run_with_local_backend("double_deref_receiver_952").timeline_panel_string();
+    check_review_tip(&svg, "r@L16:dot:", &["the resource *r points to is immutably borrowed by len"], &["the resource r points to"]);
+    let svg = run_with_local_backend("borrow_end_nll").timeline_panel_string();
+    check_review_tip(&svg, "rb@L57:dot:", &["the resource *rb points to is mutably borrowed by push through *rb",
+        "push no longer borrows the resource *rb points to"], &["the resource rb points to"]);
+    let svg = run_with_local_backend("reference_arm_privileges_1962").timeline_panel_string();
+    check_review_tip(&svg, "slot@L66:dot:", &["push no longer borrows the resource *slot points to"], &["the resource slot points to"]);
+}
+
+/// mf4 5 (F014): on the `break &mut third` route ra's loan is dead, so a is
+/// usable on that route's rows (`a.push('x')` before the break compiles,
+/// ver8's F014_final_loop_arm probe); the other routes' loans meet it where
+/// the loop ends (L15), where take's call releases them.
+#[test]
+fn single_mf4_a_route_keeps_its_own_loans_to_the_loop_end() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
+    assert!(rv_elements(&svg, "a@L14-15:line:revoked_privilege").is_empty(), "a isn't lent on the third route's row");
+    check_review_tip(&svg, "a@L13-15:line:full_privilege", &["a is the owner of the resource"], &["mutably borrowed by ra"]);
+    check_review_tip(&svg, "a@L15:dot:mutable_reacquire", &["This borrow ends when take returns."], &[]);
+}
+
+/// mf4 6 (P002): a one-row block's binding goes out of scope on its row.
+#[test]
+fn single_mf4_one_row_block_binding_goes_out_of_scope() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_issues/1813_same_name_blocks_boxes").timeline_panel_string();
+    check_review_tip(&svg, "b@L3:dot:", &["b goes out of scope. Its resource is dropped"], &[]);
+    check_review_tip(&svg, "b@L2:dot:", &["b goes out of scope"], &[]);
+}
+
+/// mf4 7 (T089, T087): a Copy value a `move` closure captures is copied
+/// into that closure (`owned` is still 1 afterwards, the fixture's own
+/// assert); `rows.push(&row)` stores the new reference in rows (ver8's
+/// T087 pointer probe).
+#[test]
+fn single_mf4_copy_capture_and_receiver_store_destinations() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_capture_body_writes").timeline_panel_string();
+    check_review_tip(&svg, "owned@L11:dot:", &["owned's value is copied into the closure passed to run; owned can still be used"], &[]);
+    let svg = run_with_local_backend("lifetime_inside_arg_1084").timeline_panel_string();
+    check_review_tip(&svg, "row@L37:dot:", &["row's resource is immutably borrowed by push", "push stores the new reference in rows"], &[]);
 }

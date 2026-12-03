@@ -1000,6 +1000,11 @@ fn model_arrow_events(
         // (M0: the model arrows drawn, by identity, for the dispositions.)
         for arrow in &body.model.arrows {
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.records_of(arrow).collect();
+            // (A reference to a constant holds no loan: nothing is released.)
+            if matches!(arrow, Arrow::Release { loan, .. } if vd.state_table.loan(body.function, *loan).is_some_and(|l| l.source == "static")) {
+                skip(arrow, "constant");
+                continue;
+            }
             let record_call = recs.iter().find_map(|r| r.call.clone()).or_else(|| match arrow {
                 Arrow::Borrow { holder, row, .. } if holder.ends_with("()") => {
                     let callee = holder.trim_end_matches("()");
@@ -2244,6 +2249,14 @@ fn shown(name: &str) -> Option<String> {
     Some(name.trim_end_matches("()").trim_start_matches('*').to_owned())
 }
 
+/// A transfer's destination as the source writes it: a write through a
+/// reference, `**pp = s4`, stores into the place `**pp` points to, not
+/// into `pp` (the column `shown` draws it on).
+fn destination(name: &str) -> Option<String> {
+    let column = shown(name)?;
+    Some(if name.starts_with('*') { format!("{}{column}", &name[..name.len() - name.trim_start_matches('*').len()]) } else { column })
+}
+
 /// Renders a `Note`-kind annotation's `ExternalEvent` via `hover_messages`.
 /// `typed`: the column's MIR-typed sentence arguments (a `ManuallyDrop`
 /// or another type without drop glue holds a value: nothing is dropped).
@@ -2562,10 +2575,33 @@ impl<'a> Ctx<'a> {
                 // the displayed source column itself.
                 let part = r.from_columns.iter().any(|c| c == self.rap.name()).then(||
                     payload_source(self.body, &r.arrow).or_else(|| r.place_label.as_deref().and_then(source_place_label))).flatten();
-                Some((part, shown(to)))
+                Some((part, destination(to)))
             }
             _ => None,
         }).unwrap_or_default())
+    }
+
+    /// The reference a reborrow goes through when it is not this column
+    /// but what it points to (`*r` for `r.len()` with `r: &&String`, whose
+    /// loan borrows `**r`): every loan's own `through`, F003.
+    fn deeper_through(&self, loans: impl IntoIterator<Item = usize>) -> Option<String> {
+        let name = self.rap.name();
+        let mut throughs = loans.into_iter().map(|id| self.table.loan(self.body.function, id).and_then(|info| info.through.clone()));
+        let first = throughs.next()??;
+        (first.starts_with('*') && first.trim_start_matches('*') == name.as_str() && throughs.all(|t| t.as_ref() == Some(&first)))
+            .then_some(first)
+    }
+
+    /// A holder as the student can read it: an enum payload named without
+    /// its variant (`o.0`, E0609) by its typed words; one of several
+    /// holders (the facts' `a|b`) as "a or b".
+    fn holder_text(&self, holder: &str) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        for h in holder.split('|') {
+            let part = self.body.model.payload_holders.get(h).cloned().or_else(|| shown(h))?;
+            if !parts.contains(&part) { parts.push(part); }
+        }
+        Some(parts.join(" or "))
     }
 
     /// Projected moves out of `name` on `row` (e.g. `*b`, `arr[0]`, `(opt as Some).0`),
@@ -2599,7 +2635,7 @@ impl<'a> Ctx<'a> {
             let display = payload.as_deref().unwrap_or(label);
             if !display.starts_with('(') && !out.iter().any(|(f, _)| f == display) {
                 if let Some(effect) = &rec.effect { self.stated_effects.borrow_mut().push(effect.clone()); }
-                let dest = if to == "_0" || to == "the caller" { Some("<return>".to_owned()) } else { shown(to) };
+                let dest = if to == "_0" || to == "the caller" { Some("<return>".to_owned()) } else { destination(to) };
                 out.push((display.to_owned(), dest));
             }
         }
@@ -2643,7 +2679,7 @@ impl<'a> Ctx<'a> {
             } else {
                 let copies: Vec<(String, Option<String>)> = self.place.boundaries.iter().filter(on).filter(|b| b.effects.contains(&Fx::Copy))
                     .flat_map(|b| self.arrows_at(b.row).filter_map(|a| match a {
-                        Arrow::Copy { from, to, .. } if from == name => Some((shown(to)?, payload_source(self.body, a))),
+                        Arrow::Copy { from, to, .. } if from == name => Some((destination(to)?, payload_source(self.body, a))),
                         _ => None,
                     })).collect();
                 causes.push(match copies.first() {
@@ -3037,7 +3073,13 @@ impl<'a> Ctx<'a> {
                     }
                     if !b.effects.contains(&Fx::Borrow) && (!reassigned_val || !before.is_some_and(has_value)) {
                         let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
+                        // (A reference to a constant, `"hi"` or a promoted
+                        // `&5`, borrows nothing: no loan of a place.)
+                        let constant = after_cell.is_some_and(|c| !c.holds.is_empty() && c.holds.iter()
+                            .all(|&l| self.table.loan(self.body.function, l).is_some_and(|i| i.source == "static")));
                         lines.push(match pointee_value {
+                            _ if constant => format!("{n} holds a {} reference to a constant; no variable is borrowed",
+                                if self.rap.is_mutref() { "mutable" } else { "shared" }),
                             Some(value) if self.rap.is_mutref() => hm::event_dot_mut_borrow(name, value),
                             Some(value) => hm::event_dot_static_borrow(name, value),
                             None => format!("{n} holds a reference"),
@@ -3149,12 +3191,12 @@ impl<'a> Ctx<'a> {
                         let aggregate = exact_transfer.and_then(|r| r.destination_label.clone());
                         let exact_destination = exact_transfer.and_then(|r| match &r.arrow {
                             Arrow::Return { .. } => Some("the caller".to_owned()),
-                            Arrow::Move { to, .. } => aggregate.clone().or_else(|| shown(to)),
+                            Arrow::Move { to, .. } => aggregate.clone().or_else(|| destination(to)),
                             _ => None,
                         });
                         let to = self.arrows_at(b.row).filter(mine).find_map(|a| match a {
                             Arrow::Return { .. } => Some("<return>".to_owned()),
-                            Arrow::Move { to, .. } => shown(to),
+                            Arrow::Move { to, .. } => destination(to),
                             _ => None,
                         }).or_else(|| after_cell.and_then(|c| c.why.iter().find_map(|w| match w {
                             Why::Moved { to } => shown(to),
@@ -3164,10 +3206,15 @@ impl<'a> Ctx<'a> {
                             .filter(|p| *p != Protocol::Deref);
                         // (T2: a payload moved out of the place, `(opt as Some).0`,
                         // and where it went.)
-                        let partial_move = (!has_whole_move_out).then(|| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                        // (Or a part returned to the caller, `*b` of a Box: the
+                        // Box itself stays, so `b` isn't moved, F024.)
+                        let partial_move = (!has_whole_move_out || !moves_whole && projected_move).then(|| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
                             Arrow::Move { from, to, row } if self.body.model.source_is_part(r, name) == Some(true)
                                 && r.at == b.at.map(|at| format!("{at:?}")) && b.at.is_some()
-                                && *row == b.row && from == name => Some((r, shown(to))),
+                                && *row == b.row && from == name => Some((r, destination(to))),
+                            Arrow::Return { from, row } if self.body.model.source_is_part(r, name) == Some(true)
+                                && r.at == b.at.map(|at| format!("{at:?}")) && b.at.is_some()
+                                && *row == b.row && shown(from).as_deref() == Some(name.as_str()) => Some((r, Some("the caller".to_owned()))),
                             _ => None,
                         })).flatten();
                         let via = to.as_deref().map(|to| format!(" ({})", styled_name_html(to))).unwrap_or_default();
@@ -3188,12 +3235,18 @@ impl<'a> Ctx<'a> {
                             (_, Some(Protocol::Deref)) => unreachable!("filtered above"),
                             _ if self.rap.is_ref() => hm::event_dot_ref_moved(name, to_caller, self.rap.points_to_copy(), self.rap.is_mutref()),
                             (Some("drop") | Some("std::mem::drop"), None) => hm::event_dot_move_to_drop(name, &"drop".to_owned(), self.rap.holds_value(), &self.rap.drop_note()),
-                            (_, None) if !to_caller && partial_move.is_some() => {
+                            (_, None) if (!to_caller || !moves_whole) && partial_move.is_some() => {
                                 let (record, to) = partial_move.unwrap();
                                 let source = payload_source(self.body, &record.arrow)
                                     .or_else(|| record.place_label.as_deref().and_then(source_place_label));
                                 let what = source.as_deref().map(styled_name_html).unwrap_or_else(|| format!("the value inside {n}"));
-                                match to { Some(to) => format!("Move from {what} to {}", styled_name_html(&to)),
+                                // (What a Box held, `*b`, leaving it: "*b's resource is
+                                // moved", as for `drop(*b)`.)
+                                let noun = if record.value_type.is_some_and(|t| t.resource) { "resource" } else { "value" };
+                                match to { Some(to) if to == "the caller" && source.as_deref().is_some_and(|l| l.starts_with('*')) =>
+                                        format!("{what}'s {noun} is moved to the caller"),
+                                    Some(to) if to == "the caller" => format!("Move from {what} to the caller"),
+                                    Some(to) => format!("Move from {what} to {}", styled_name_html(&to)),
                                     None => format!("{what} is moved out") }
                             },
                             (_, None) if to_caller => format!("{n}'s {res} is moved to the caller"),
@@ -3241,6 +3294,12 @@ impl<'a> Ctx<'a> {
                         events.push("duplicate");
                         if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
                             lines.push(format!("{}'s value is copied", styled_name_html(&label)));
+                        } else if let Some((dest, passed)) = self.body.teaching.copy_captures.get(&(name.clone(), b.row)) {
+                            // (A Copy value a `move` closure captures: the copy
+                            // is the closure's, T089.)
+                            let dest = styled_name_html(dest);
+                            let dest = if *passed { format!("the closure passed to {dest}") } else { format!("closure {dest}") };
+                            lines.push(format!("{n}'s value is copied into {dest}; {n} can still be used"));
                         } else if self.rap.is_ref() && to_caller {
                             lines.push(hm::event_dot_copy_ref_to_caller(name));
                         } else if self.rap.is_ref() {
@@ -3369,7 +3428,7 @@ impl<'a> Ctx<'a> {
                         if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
                             if shown(lender).as_deref() == Some(name.as_str()) && *h == holder && LoanKind::from_fact(k) == kind) && staged_branch_result(a).is_some())
                         {
-                            lines.push(hm::event_dot_lend_typed(name, &holder, kind, target, value_type, true));
+                            lines.push(hm::event_dot_lend_typed(name, &self.holder_text(&holder).unwrap_or_else(|| holder.clone()), kind, target, value_type, true));
                             continue;
                         }
                         if kind == LoanKind::Unique {
@@ -3402,10 +3461,15 @@ impl<'a> Ctx<'a> {
                                 .and_then(|loan| loan.to_call.as_ref()))).collect();
                         let by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).map(|(c, _)| c)
                             .or_else(|| (calls.len() == 1).then(|| format!("the call {}()", calls.first().unwrap().trim_end_matches("()"))))
-                            .or_else(|| shown(&holder)).unwrap_or_else(|| "a reference".to_owned());
+                            .or_else(|| self.holder_text(&holder)).unwrap_or_else(|| "a reference".to_owned());
                         if self.rap.is_ref() {
                             if matches!(target, BorrowTarget::Unknown | BorrowTarget::Projected) {
                                 lines.push(hm::event_dot_lend_typed(name, &by, kind, target, value_type, false));
+                            } else if let Some(deep) = through.then(|| self.deeper_through(self.body.model.arrow_records.iter()
+                                .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
+                                    if *row == b.row && shown(lender).as_deref() == Some(name.as_str()) && *h == holder && LoanKind::from_fact(k) == kind))
+                                .filter_map(|r| r.loan))).flatten() {
+                                lines.push(hm::event_dot_lend_deep(name, &deep, &deep, &by, mutable, self.rap.is_mutref(), value_type.is_none_or(|t| !t.resource)));
                             } else if through {
                                 lines.push(hm::event_dot_lend_through_ref(name, &by, mutable, self.rap.is_mutref(), value_type.is_none_or(|t| !t.resource)));
                             } else if mutable {
@@ -3419,6 +3483,19 @@ impl<'a> Ctx<'a> {
                             } else {
                                 hm::event_dot_static_lend(name, &by, self.rap.may_have_interior_mut(), self.rap.holds_value())
                             });
+                        }
+                        // (Where the new reference goes: a call that stores
+                        // it in its receiver, `rows.push(&row)`, T087.)
+                        let stored: BTreeSet<&String> = self.body.model.arrow_records.iter()
+                            .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
+                                if *row == b.row && shown(lender).as_deref() == Some(name.as_str()) && *h == holder && LoanKind::from_fact(k) == kind))
+                            .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_in_receiver.get(&loan)))
+                            .filter(|(receiver, callee)| receiver != name && holder.strip_suffix("()")
+                                .is_some_and(|h| h.rsplit("::").next() == Some(callee.as_str())))
+                            .map(|(receiver, _)| receiver).collect();
+                        if let ([receiver], Some(callee)) = (stored.iter().collect::<Vec<_>>().as_slice(), holder.strip_suffix("()")) {
+                            let callee = callee.rsplit("::").next().unwrap_or(callee);
+                            lines.push(format!("{} stores the new reference in {}", styled_name_html(callee), styled_name_html(receiver)));
                         }
                         for ann in self.annotations(b.row, AnnKind::Lend { mutable }) {
                             let callee = ann.ingredients.iter().find_map(|i| match i {
@@ -3479,7 +3556,14 @@ impl<'a> Ctx<'a> {
                         && b.loans.iter().any(|&loan| self.table.loan(self.body.function, loan)
                             .is_some_and(|info| info.issue == b.at && b.at.is_some()
                                 && info.lender_local.is_some_and(|local| self.place.locals.contains(&local)))) {
-                        let exclusive = after_cell.is_some_and(|c| c.lent.iter().any(|l| LoanKind::from_fact(l.kind).exclusive()));
+                        // (The kind of the loans issued here, `&mut self` for
+                        // `push_str`: the cell after a call that ended them
+                        // lends nothing.)
+                        let issued: Vec<_> = b.loans.iter().filter_map(|&loan| self.table.loan(self.body.function, loan))
+                            .filter(|info| info.issue == b.at && info.lender_local.is_some_and(|local| self.place.locals.contains(&local))).collect();
+                        let exclusive = if issued.is_empty() {
+                            after_cell.is_some_and(|c| c.lent.iter().any(|l| LoanKind::from_fact(l.kind).exclusive()))
+                        } else { issued.iter().any(|info| LoanKind::from_fact(info.kind).exclusive()) };
                         let is_part = after_cell.is_some_and(|c| {
                             !c.lent.is_empty() && c.lent.iter().all(|l| {
                                 self.table.loan(self.body.function, l.loan)
@@ -3545,7 +3629,16 @@ impl<'a> Ctx<'a> {
                         let kind = end.kind;
                         let mutable = kind.exclusive();
                         let info = self.table.loan(self.body.function, end.loan);
-                        if !end.later_continuing.is_empty() {
+                        // (A reference to a constant, `"hi"` or a promoted
+                        // `&5`, holds no loan: rustc's borrow set has none,
+                        // so no borrow ends. Only the holder's last use is so.)
+                        if info.is_some_and(|info| info.source == "static") {
+                            if holder.is_some_and(|h| h.live && h.last_use == Some(b.row)) {
+                                events.push("last_use");
+                                end_lines.push(format!("This is the last use of this {} in {n} on this path.",
+                                    if self.rap.is_ref() { "reference" } else { "value" }));
+                            }
+                        } else if !end.later_continuing.is_empty() {
                             events.push("hold_end");
                             if holder.is_some_and(|h| h.live || h.proven) { end_lines.push(format!("{n} stops using its reference on this path")); }
                             let holders = end.later_continuing.iter().map(|h| styled_name_html(&h.name)).collect::<Vec<_>>().join(" or ");
@@ -3704,11 +3797,13 @@ impl<'a> Ctx<'a> {
                                     EndEndpoint::Holder(p) => shown(&p.name),
                                     EndEndpoint::LenderOnly => info.and_then(|info| info.to_call.clone()).map(|c| c.trim_end_matches("()").to_owned()),
                                 };
-                                match target {
-                                    BorrowTarget::Referent => end_lines.push(hm::event_dot_reacquire_through_ref(name, borrower.as_ref(), mutable, self.rap.is_mutref(),
-                                        value_type.map_or(self.rap.points_to_copy(), |t| !t.resource))),
-                                    BorrowTarget::BindingSlot if mutable => end_lines.push(hm::event_dot_mut_reacquire_ref_var(name)),
-                                    BorrowTarget::BindingSlot => end_lines.push(hm::event_dot_static_reacquire_ref_var(name)),
+                                let value = value_type.map_or(self.rap.points_to_copy(), |t| !t.resource);
+                                match (target, self.deeper_through([end.loan]), borrower.as_ref()) {
+                                    (BorrowTarget::Referent, Some(deep), Some(borrower)) => end_lines.push(hm::event_dot_reacquire_deep(&deep, borrower, value)),
+                                    (BorrowTarget::Referent, ..) => end_lines.push(hm::event_dot_reacquire_through_ref(name, borrower.as_ref(), mutable, self.rap.is_mutref(),
+                                        value)),
+                                    (BorrowTarget::BindingSlot, ..) if mutable => end_lines.push(hm::event_dot_mut_reacquire_ref_var(name)),
+                                    (BorrowTarget::BindingSlot, ..) => end_lines.push(hm::event_dot_static_reacquire_ref_var(name)),
                                     _ => end_lines.push(format!("A borrow of {n} ends here")),
                                 }
                             } else {
@@ -3882,9 +3977,12 @@ impl<'a> Ctx<'a> {
         let on_exit_row = self.body.exits.contains_key(&b.row);
         let path_end_only = b.structure == "fn_exit" && b.effects.is_empty()
             && on_exit_row && exit_ends.is_empty();
+        // (A scope's own drop, not a reassignment's or an exit path's, ends
+        // the place even on the row that gave it its value: a one-row
+        // block, P002.)
         let ends = !early_exit && !path_end_only && exit_ends.is_empty()
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
-                || b.effects.contains(&Fx::Drop) && !reassigned_val);
+                || b.effects.contains(&Fx::Drop) && (!reassigned_val || !b.drops.is_empty() && b.drops.iter().all(|d| !d.at_reassign && d.occurrence.exit.is_none())));
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
             let had_own_whole = before.is_some_and(|p| p.init == "own" && !p.partial) || before.is_none() && starts;
             let dropped_fact = b.effects.contains(&Fx::Drop) && !moved_here && drop_how != Some("nothing_to_drop");
@@ -3898,6 +3996,17 @@ impl<'a> Ctx<'a> {
                 lines.push(hm::event_dot_static(name));
             } else if self.rap.is_ref() {
                 lines.push(hm::event_dot_ref_go_out_of_scope(name));
+            } else if self.table.is_box(self.body.function, name) && (projected_move
+                || before_cell.is_some_and(|c| c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}"))))
+                || proj_moves.iter().any(|(f, _)| f == &format!("*{name}"))
+                || self.body.model.arrow_records.iter().any(|r| arrow_row(&r.arrow) == b.row
+                    && matches!(&r.arrow, Arrow::Move { from, .. } | Arrow::Return { from, .. } if shown(from).as_deref() == Some(name.as_str()))
+                    && self.body.model.source_is_part(r, name) == Some(true))) {
+                // (Its contents left, earlier or on this row, `return *b;`:
+                // the Box itself wasn't moved, and its allocation is freed
+                // here, F024.)
+                lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(name, true));
+                if dropped_fact && can_draw_drop { draw_drop = true; }
             } else if drop_how == Some("nothing_to_drop") && needs_drop {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved") {
@@ -3950,11 +4059,6 @@ impl<'a> Ctx<'a> {
                 if split.drops_resource && dropped_fact && can_draw_drop {
                     draw_drop = true;
                 }
-            } else if before_cell.is_some_and(|c| c.parts.as_ref().is_some_and(|p| p.moved.contains(&format!("*{name}"))))
-                || proj_moves.iter().any(|(f, _)| f == &format!("*{name}"))
-            {
-                lines.push(hm::event_dot_box_contents_moved_go_out_of_scope(name, true));
-                if dropped_fact && can_draw_drop { draw_drop = true; }
             } else if dropped_fact && (drop_how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe")) {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 let flag = if drop_how == Some("drops_if_init") { "; a runtime drop flag allows the drop only if a value remains initialized" } else { "" };
@@ -4497,7 +4601,8 @@ fn render_with(
                 if let Some(cell) = ctx.cell_after_at(&b.leg, b.row).and_then(|c| c.cell.ok()) {
                     let ids: BTreeSet<_> = cell.holds.iter().copied().collect();
                     let names: BTreeSet<_> = ids.iter().filter_map(|&id| {
-                        let loan = vd.state_table.loan(body.function, id)?;
+                        // (No loan keeps a constant borrowed: `display_loan_sources`.)
+                        let loan = vd.state_table.loan(body.function, id).filter(|l| l.source != "static")?;
                         loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
                             .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
                                 rap.name(), &BTreeSet::from([id]), &body_cols).into_iter().flatten().next())

@@ -257,6 +257,11 @@ pub struct BodyFacts {
     /// Number of owned resource fields in the binding's closure type.
     #[serde(skip)]
     pub closure_captures: BTreeMap<String, usize>,
+    /// A direct holder named without its enum variant (`o.0` for the Some
+    /// payload of `o`, which has no Rust place expression): its typed
+    /// description ("the Some payload of o").
+    #[serde(skip)]
+    pub(crate) payload_holders: BTreeMap<String, String>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
     /// Additional point cells for the row planner. These do not affect

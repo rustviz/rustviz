@@ -87,6 +87,8 @@ fn ident(c: char) -> bool {
 
 /// `name` occurs in `text` as a whole name (not inside another).
 pub fn names(text: &str, name: &str) -> bool {
+    // (One of several holders, the facts' `a|b`, is said "a or b": each named.)
+    if name.contains('|') && !name.contains(' ') && !name.contains("||") { return name.split('|').all(|part| names(text, part)); }
     !name.is_empty() && text.match_indices(name).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let after = text[i + name.len()..].chars().next();

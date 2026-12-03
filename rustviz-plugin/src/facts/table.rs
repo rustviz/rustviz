@@ -2177,6 +2177,7 @@ mod tests {
             columns: cols.iter().map(|c| col(c)).collect(),
             uniform_option_refs: Default::default(),
             closure_captures: Default::default(),
+            payload_holders: Default::default(),
             iterators: Vec::new(),
             binding_loans: BTreeMap::new(),
             swapped_holder_bindings: BTreeMap::new(),

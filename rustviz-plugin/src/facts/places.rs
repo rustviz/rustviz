@@ -354,6 +354,42 @@ pub(super) fn project_ty<'tcx>(ty: Ty<'tcx>, e: &PlaceElem<'tcx>) -> Ty<'tcx> {
     }
 }
 
+/// A place through an enum variant in teaching words ("the Some payload
+/// of o", "field b of the Pair payload of e"), from the typed projection:
+/// such a place has no Rust place expression (`o.0` is E0609).
+pub(super) fn payload_words<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, root: String, place: Place<'tcx>) -> Option<String> {
+    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
+    let mut label = root;
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
+    let mut prose = false;
+    for elem in place.projection.iter() {
+        let base = ty;
+        ty = base.projection_ty(tcx, elem);
+        match elem {
+            ProjectionElem::Downcast(..) => {}
+            ProjectionElem::Field(field, _) => {
+                if let Some(variant) = base.variant_index {
+                    let variant = base.ty.ty_adt_def()?.variant(variant);
+                    let payload = format!("the {} payload of {label}", variant.name);
+                    label = if variant.fields.len() == 1 { payload }
+                        else { format!("field {} of {payload}", variant.fields[field].name) };
+                    prose = true;
+                } else {
+                    let field = match base.ty.kind() {
+                        TyKind::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
+                        _ => field.index().to_string(),
+                    };
+                    label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };
+                }
+            }
+            ProjectionElem::Deref => label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") },
+            // An unknown element is not an exact payload location.
+            _ => return None,
+        }
+    }
+    Some(label)
+}
+
 /// `root` followed by `proj`, written the way the source would.
 pub(super) fn name_projections<'tcx>(root: String, ty: &mut Ty<'tcx>, proj: &[PlaceElem<'tcx>]) -> String {
     let mut name = root;
