@@ -1732,6 +1732,17 @@ impl StateTable {
         values.all(|ty| ty == first).then_some(first)
     }
 
+    /// The type of a place the model binds a column to (its MIR locals,
+    /// geoP1's identity): the one its locals' column facts agree on. (A
+    /// place with no local, a temporary or a static, reads the column's.)
+    pub(crate) fn place_value_type(&self, function: FunctionStart, column: &str, locals: &BTreeSet<Local>) -> Option<super::semantics::ValueType> {
+        if locals.is_empty() { return self.column_value_type(function, column, None); }
+        let types = self.bodies.get(&function.body)?.column_types.get(column)?;
+        let mut values = types.iter().filter(|(local, _)| locals.contains(local)).map(|(_, ty)| *ty);
+        let first = values.next()?;
+        values.all(|ty| ty == first).then_some(first)
+    }
+
     pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
         let types = self.bodies.get(&function.body)?.column_types.get(column)?;
         if let Some(local) = local { return types.get(&local).map(|ty| ty.needs_drop); }

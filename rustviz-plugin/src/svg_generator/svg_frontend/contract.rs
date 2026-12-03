@@ -354,14 +354,14 @@ fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
     let name = ctx.rap.name();
     let var = with_index(ctx.body.function.body, |ix| ix.vars.iter()
         .find(|v| v.name == *name && ctx.place.local.is_none_or(|l| l == v.local)).cloned()).flatten();
-    let needs_drop = ctx.table.column_needs_drop(ctx.body.function, name, ctx.place.locals.iter().next().copied())
+    let ty = ctx.table.place_value_type(ctx.body.function, name, &ctx.place.locals);
+    let needs_drop = ty.map(|t| t.needs_drop)
         .or(var.as_ref().map(|v| v.needs_drop)).unwrap_or(!ctx.rap.never_drops());
     PlaceKind {
         reference: ctx.rap.is_ref(),
         mutable_ref: ctx.rap.is_mutref(),
         needs_drop,
-        resource: ctx.table.column_value_type(ctx.body.function, name, ctx.place.locals.iter().next().copied())
-            .is_some_and(|t| t.resource),
+        resource: ty.is_some_and(|t| t.resource),
         copy: var.as_ref().map_or(ctx.rap.is_copy_owner(), |v| v.copy),
         field: name.contains('.'),
     }
@@ -805,19 +805,25 @@ pub(super) fn dot(
     if structures.contains("join") || events.contains(&"branch_join") {
         let kind = "dot:join";
         m.kinds.push(kind);
-        let state = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
-            .find_map(|(key, _)| ctx.body.join_states.get(&(name.clone(), key.clone())));
+        // (The joined branches: the ones the dot's join boundaries name,
+        // else those joining on the row, the deferred value's join. Each
+        // read as the place's own join cell, `PlaceBranch::join_cell`.)
+        let mut joined: Vec<&String> = members.iter().filter(|b| b.structure == "join").filter_map(|b| b.branch.as_ref()).collect();
+        if joined.is_empty() {
+            joined = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row)).map(|(key, _)| key).collect();
+        }
+        let joined_rows = |key: &String| ctx.body.branches.get(key).copied();
+        let state = joined.iter().find_map(|key| ctx.place.plan.branches.get(*key).and_then(|b| b.join_cell.as_ref()));
         if let Some(p) = state.filter(|p| p.has_value()) {
             let u = usable(p);
             m.required.push(req("JOIN.R1", kind, if u == "full" { if k.reference { "reference_any" } else if k.resource { "resource" } else { "value" } } else { "usable" }, &[u]));
         }
-        let moved_in_branch = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
-            .any(|(_, (fork, _))| fork.is_some_and(|f| with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
+        let moved_in_branch = joined.iter().filter_map(|key| joined_rows(key))
+            .any(|(fork, _)| fork.is_some_and(|f| with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
                 .any(|(fact, _, _)| matches!(fact, Fact::Move { path, .. } if *path == name || is_part_of(path, &name)))).unwrap_or(false)));
         // The incoming paths differ: the edges' states, or a move in a
         // branch that the join's state doesn't show (its branch left).
-        let differ = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
-            .filter_map(|(key, _)| ctx.body.branch_hirs.get(key))
+        let differ = joined.iter().filter_map(|key| ctx.body.branch_hirs.get(*key))
             .filter_map(|hir| with_index(ctx.body.function.body, |ix| ix.joins.get(hir).map(|(_, edges)| {
                 edges.iter().filter_map(|(_, st)| st.get(&name).copied()).collect::<BTreeSet<_>>().len() > 1
             })).flatten())
@@ -839,7 +845,13 @@ pub(super) fn dot(
     let kind = m.kinds[0];
     // (On a write through r an assignment does run, to the referent: only
     // a claim that r itself gets a new value is false there.)
-    if !any_init && !facts.iter().any(|(f, _)| matches!(f, Fact::Repoint { .. })) {
+    // (An assignment the model draws on another row than its span's, a
+    // store after a late join, runs where its boundary is: the members'
+    // own MIR locations.)
+    let own_init = with_index(ctx.body.function.body, |ix| ix.facts.values().flatten()
+        .any(|(f, at, _)| matches!(f, Fact::Init { path, .. } if *path == name) && members.iter().any(|b| b.at == Some(*at))))
+        .unwrap_or(false);
+    if !any_init && !own_init && !facts.iter().any(|(f, _)| matches!(f, Fact::Repoint { .. })) {
         m.forbidden.push(req("REASSIGN.F1", kind, if ref_write { "reassign_self" } else { "reassign_word" }, &[&var]));
     }
     // D5: "only if no branch above moved it" is false where nothing moved
@@ -945,7 +957,9 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
             if let Arrow::Release { holder: Some(holder), loan, row, .. } = arrow {
                 // (Known only where the holder can hold this loan alone: one
                 // lender among what it holds, G5.)
-                let held = super::place_cell_before(body, table, holder, *row).is_some_and(|c| c.holds.contains(loan)
+                let place = rec.and_then(|r| body.model.release_holder_place(r));
+                let held = place.and_then(|p| super::place_cell_before(body, table, p, holder, *row))
+                    .is_some_and(|c| c.holds.contains(loan)
                     && c.holds.iter().filter_map(|&l| table.loan(body.function, l)).map(lender_words).collect::<BTreeSet<_>>().len() <= 1);
                 if held { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
             }

@@ -34976,11 +34976,14 @@ fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
         return;
     }
     // Rustc moves s into id at L9 and ends r's mutable loan at the
-    // other fixture's push. brk drops b on both normal return paths.
+    // other fixture's push. brk drops b where the function ends (L49),
+    // which only the `break` path reaches: that arm's lane ends at its
+    // `break` (L44) and the path past the loop is the trunk's (geoP34),
+    // so the drop's incoming stroke is the trunk's there.
     for (name, var, mark) in [
         ("arm_call_no_blank_row", "s", "s@L9:dot:move"),
         ("arm_call_borrow_end_no_blank_row", "s", "s@L9:dot:mutable_reacquire"),
-        ("breakless_loop_return_1041", "b", "b@L49:dot:owner_go_out_of_scope#2"),
+        ("breakless_loop_return_1041", "b", "b@L49:dot:owner_go_out_of_scope"),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -34990,9 +34993,10 @@ fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
         let coord = |axis| dot.attribute(axis).unwrap().parse::<f64>().unwrap();
         let (x, y) = (coord("cx"), coord("cy"));
         let geo = common::geometry::parse(&doc);
-        assert!(geo.branch_segments(var).any(|(from, to, _)| {
-            from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0
-        }), "{name}: no incoming arm stroke for {mark}");
+        let trunk = name == "breakless_loop_return_1041";
+        assert!(if trunk { geo.main_segments(var, "full_privilege").any(|(from, to)| from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0) }
+            else { geo.branch_segments(var).any(|(from, to, _)| from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0) },
+            "{name}: no incoming stroke for {mark}");
         let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
         assert!(!findings.iter().any(|(check, detail)| {
             matches!(*check, "event-on-dead-column" | "drop-without-value")
@@ -38187,12 +38191,17 @@ fn svg_text(svg: &str) -> String {
 /// first block's `}` had the scope-end dot.
 #[test]
 fn sibling_blocks_sharing_a_column_each_end_it() {
+    // (Under RV3_SINGLE=1 the scope end goes on with its reason: `drop(s)`
+    // at L9 moved the value.)
+    let moved = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        "s goes out of scope. No resource is dropped: its value was moved out earlier."
+    } else { "s goes out of scope. No resource is dropped." };
     // (snippet, tooltip line, scope-end dots expected)
     for (name, text, count) in [
         ("shadow_shared_columns", "s₃ goes out of scope", 2),
         ("shared_column_scope_ends", "t goes out of scope. Its resource is dropped.", 2),
         ("shared_column_scope_ends", "r goes out of scope", 3),
-        ("shadow_sibling_blocks", "s goes out of scope. No resource is dropped.", 1),
+        ("shadow_sibling_blocks", moved, 1),
         ("shadow_sibling_blocks", "s goes out of scope. Its resource is dropped.", 1),
         // #591: a bare block in an `if` / `else` / match arm / loop.
         ("nested_block_in_branch_scope_end", "u goes out of scope. Its resource is dropped.", 1),
@@ -55975,4 +55984,193 @@ fn single_scope_end_move_reason_follows_the_mir_type_intt1f() {
     let i = single_scope_row_text("book/c6_03_plus_one", 4, Some("i"));
     assert!(i.contains("i goes out of scope"), "{i}");
     assert!(!i.contains("moved out") && !i.contains("Nothing is dropped"), "{i}");
+}
+
+// #1966 geometry P1 (cx-rv3-geoP1): the model's identities and layout
+// contract under `RV3_SINGLE=1`. Each case fails on the merged intT1b base;
+// the witnesses are the fixture's borrowck MIR (and rustc) noted per case.
+#[test]
+fn geometry_model_contract_geop1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let ids = |svg: &str, prefix: &str| -> Vec<(String, String)> {
+        rv_elements(svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
+    };
+    let has = |svg: &str, id: &str| ids(svg, id).iter().any(|(i, _)| i == id);
+    // `let s = loop { … break String::from("done"); };`: the break value
+    // is stored in s on the break path (MIR `_2 = <String as From<&str>>::from(..)`,
+    // whose return edge leaves the loop) and s is read at L9 (`_12 = &_2`).
+    // s holds it from L6 on: the break doesn't end s (declared before the
+    // loop), and the `if`'s join at L7 is no join of the path past the loop.
+    let svg = run_with_local_backend("book/m_04_loop_break_string").timeline_panel_string();
+    assert!(has(&svg, "s@L6:dot:acquire"), "s's arrival at the break value");
+    for id in ["s@L6-7:line:full_privilege", "s@L7-8:line:full_privilege", "s@L8-9:line:full_privilege"] {
+        assert!(has(&svg, id), "s holds its value from its arrival to its use: {id}");
+    }
+    // `match n { _ => {} 1 => { … } }`: the second arm is unreachable
+    // (borrowck MIR reaches it only through the match's FalseEdge; the
+    // table has no cell there) and touches no parameter, so n's line runs
+    // on through its rows; it doesn't stop at L7 and start again at L12.
+    let svg = run_with_local_backend("rv3_shadowed_call_arguments").timeline_panel_string();
+    assert!(has(&svg, "n@L7-12:line:full_privilege"), "n's line across the unreachable arm");
+    // Two bindings named x (L9's `if let`, L11's `else if let`) share one
+    // column: the column draws both MIR locals, not the one whose rows
+    // happen to overlap its history most.
+    let svg = run_with_local_backend("else_if_let_name_reuse").timeline_panel_string();
+    assert!(has(&svg, "x@L9-10:line:partial_privilege"), "the first x has its line");
+    assert!(has(&svg, "x@L11-12:line:partial_privilege"), "the second x has its line");
+    // `(x, n) = match k { 0 => (s, 1), … };`: the arms run on L19-L21 and
+    // MIR stores their tuple into x and n after the join, on the match's
+    // first row. s forks at the head and joins after its moving arm (L19),
+    // on the match's last row, not before it.
+    let svg = run_with_local_backend("destructuring_assign_branches_1253").timeline_panel_string();
+    assert!(!has(&svg, "s@L18:dot:branch+branch_join"), "no join on the fork row");
+    assert!(has(&svg, "s@L18:dot:branch") && has(&svg, "s@L22:dot:branch_join"), "s forks at L18 and joins at L22");
+    // `for o in v { if let Some(b) = o { …; continue; } else { … } … }`:
+    // on the `continue` path, drop elaboration drops b, c and the rest of
+    // o before going round (their spans are the scopes' closing braces,
+    // L26 and L30); they run at the `continue`. The `if let` lane ends at
+    // L25; rustc accepts `&o` after L28 (no partly moved o past the else).
+    let svg = run_with_local_backend("exit_if_let_local_break").timeline_panel_string();
+    assert!(!has(&svg, "o@L22-30:branch_line:full_privilege"), "the if-let lane doesn't run past the continue");
+    let end = ids(&svg, "o@L25:dot:").into_iter().map(|(_, t)| t).collect::<Vec<_>>().join(" ");
+    assert!(end.contains("o goes out of scope"), "{end}");
+    assert!(!end.contains("acquires ownership"), "nothing is assigned at the continue: {end}");
+    for id in ["b@L25:dot:owner_go_out_of_scope", "c@L25:dot:owner_go_out_of_scope"] {
+        assert!(has(&svg, id), "dropped at the continue: {id}");
+    }
+    // And at the `break` in f: a's drop is on L12, where the path leaves.
+    // (In the text line's D10 wording: a's whole life is on that path.)
+    assert!(ids(&svg, "a@L12:dot:").iter().any(|(_, t)| t.contains("a goes out of scope here; a's resource is dropped here")), "a dropped at the break");
+    // (And its line ends there: a is the if-let arm's binding, and that
+    // arm leaves the loop at the break; no `for` pass carries it on.)
+    assert!(ids(&svg, "a@L13-").is_empty() && ids(&svg, "a@L12-").is_empty(), "no line of a past the break");
+    // `match p { P { a, .. } if c => { take(a); } _ => {} }`: only the
+    // guarded arm moves p.a out (MIR `_x = move (_1.0)` after the guard,
+    // an effect the facts put on p.a that changes p: an attached effect).
+    // p divides at the match; its line past the arm's rows isn't the
+    // owner's while the arm's path left it partly moved.
+    let svg = run_with_local_backend("partial_move_one_arm_struct").timeline_panel_string();
+    assert!(has(&svg, "p@L18:dot:branch") && has(&svg, "p@L22:dot:branch_join"), "p forks at the match");
+    assert!(!ids(&svg, "p@L20-21:line:").iter().any(|(_, t)| t.contains("p is the owner")), "no owner line after the partial move");
+    // Regression guard (already true on the base, intT1b's T2 effect): the
+    // Some arm's payload move (MIR `_s = move ((_1 as Some).0)`) is a
+    // partial-move boundary, and opt forks at the match.
+    let svg = run_with_local_backend("book/x16_match_arm_block_body").timeline_panel_string();
+    assert!(has(&svg, "opt@L3:dot:branch") && has(&svg, "opt@L4:dot:move") && has(&svg, "opt@L8:dot:branch_join"), "opt's fork and partial move");
+}
+
+// Geometry port P3/P4 (#1966): the model's lanes (`PlacePlan::lanes`)
+// drawn through one branch tree and one anchor registry, under
+// `RV3_SINGLE=1`. Each case fails on the merged geoP1+geoP2 base; the
+// witnesses (MIR, rustc probes) are noted per case.
+#[test]
+fn geometry_cover_plan_geop34() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let findings = |name: &str, svg: &str| common::invariants::check(&common::invariants::parse(svg), &read_corpus(name));
+    let center = |svg: &str, id: &str| rv_elements(svg, id).into_iter().find(|(i, ..)| i == id)
+        .map(|(_, _, (x0, x1), (y0, y1))| ((x0 + x1) / 2.0, (y0 + y1) / 2.0));
+    // `if … {} else if … { … } else {}`: the `else if` is a conditional in
+    // the outer `else` arm, and both end on the `}` of L14 (HIR: two
+    // `If`s whose arms end there; MIR: the inner join's goto, then the
+    // outer's). Each join has its own anchor on that row, the inner one
+    // above on the outer arm's lane, and every leg meets a dot of its own
+    // branch: no fork or join drawn in mid-line, no lane through a dot.
+    let name = "two_ends_nested_arm_1559";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let (outer, inner) = (center(&svg, "s@L14:dot:branch_join"), center(&svg, "s@L14:dot:branch_join#2"));
+    assert!(outer.is_some() && inner.is_some() && outer != inner, "two joins on L14 at distinct anchors: {outer:?} {inner:?}");
+    let bad: Vec<_> = findings(name, &svg).into_iter().filter(|(inv, _)| matches!(*inv, "fork-without-dot" | "line-through-fork")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+    for name in ["geometry_1907/rv3_1907_2711_13_arrow_along_leg", "dead_loan_note_row_1443", "basic_if12"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let bad: Vec<_> = findings(name, &svg).into_iter().filter(|(inv, _)| matches!(*inv, "fork-without-dot" | "line-through-fork")).collect();
+        assert!(bad.is_empty(), "{name}: {bad:?}");
+    }
+    // Two `if`s one after the other: the second leaves the trunk, not the
+    // first one's arm (`if true`'s only arm, which MIR's legs keep naming
+    // past its join: the drawn lane is the trunk's from the join on).
+    let svg = run_with_local_backend("basic_if6").timeline_panel_string();
+    let (trunk, fork) = (center(&svg, "a@L2:dot:acquire"), center(&svg, "a@L7:dot:branch"));
+    assert!(trunk.zip(fork).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "the second if forks from the trunk: {trunk:?} {fork:?}");
+    // `if true { take_ownership(x); } else { x.push('c'); }`: on the if
+    // arm x is moved at L6 (rustc: `let _ = &x;` after the call is E0382,
+    // probes/basic_if3_after_move.rs). The arm's lane says nothing held
+    // past the move: no stroke, gray or solid, from L6 on.
+    let svg = run_with_local_backend("basic_if3").timeline_panel_string();
+    let held: Vec<_> = rv_elements(&svg, "x@L6-").into_iter().map(|(id, ..)| id).filter(|id| id.contains(":branch_line:")).collect();
+    assert!(held.is_empty(), "nothing on the if arm past the move: {held:?}");
+    // `if let Some(n) = y && take(s) { … } else { … }`: the else arm runs
+    // when y doesn't match (s still owned) or take returned false (s
+    // moved): s is maybe moved there (rustc: `let _ = &s;` in the else
+    // is E0382, probes/if_let_chain_else_maybe.rs), not an inactive lane
+    // holding it.
+    let svg = run_with_local_backend("edition2024/if_let_chain_call_move").timeline_panel_string();
+    assert!(!rv_elements(&svg, "s@L12-14:branch_line:full_privilege_uninit").is_empty(), "s maybe moved over the else arm");
+    assert!(rv_elements(&svg, "s@L10-14:branch_line:full_privilege_gray").is_empty(), "no inactive owner lane over the else arm's rows");
+    // `loop { if stop() { break; } … }` in `'outer: loop`: the inner
+    // `break` (L30) leaves the inner loop; that arm's lane ends at its exit
+    // with a stop bar, and its path goes on (MIR: the break edge targets
+    // the block after the inner loop, L37) on the trunk, not on the arm's
+    // lane past the `if`'s join.
+    let svg = run_with_local_backend("p4_loop_continuation").timeline_panel_string();
+    assert!(!rv_elements(&svg, "carried@L30:stop_bar").is_empty(), "the break arm's lane ends at its exit");
+    assert!(rv_elements(&svg, "carried@L31-37:branch_line").is_empty(), "no arm lane past the join");
+}
+
+// cx-rv3-intU1: the merge of the geometry line (geoP34) into the text line
+// (intT1f), flagged only. Each case reads the place the model binds the
+// column to (its MIR locals, geoP1) or the model's own cell; the witnesses
+// are rustc diagnostics and MIR noted per case (probes in the round's
+// artifacts).
+#[test]
+fn merged_text_reads_the_models_places_intu1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tip = |svg: &str, id: &str| tooltip_of_id(svg, id).unwrap_or_default();
+    // `(x, n) = match k { 0 => (s, 1), … };`: MIR drops x's old value and
+    // stores the new one after the arms join (`drop(_5)` then `_5 = move
+    // _13` in the join block, bb8/bb9), where the model draws the store
+    // (L22, below the arms). That dot states the drop; the fork dot on
+    // L18, before any arm runs, says nothing about it.
+    let svg = run_with_local_backend("destructuring_assign_branches_1253").timeline_panel_string();
+    let fork = tip(&svg, "x@L18:dot:branch");
+    assert!(!fork.contains("previous value of") && !fork.contains("dropped"), "{fork}");
+    let store = tip(&svg, "x@L22:dot:owner_drop_at_reassign");
+    assert!(store.contains("its previous resource is dropped"), "{store}");
+    // `fn literal_choice<'a>(first: &'a String, …) { if false { first } else
+    // { second } }`: first's loan is the caller's, tied to 'a; it doesn't end
+    // where first is last used (rustc: mutating the caller's lender while
+    // the result is in use is E0502, probes/caller_keeps_param_loan.rs).
+    let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
+    for (id, text, ..) in rv_elements(&svg, "first@L54:dot") {
+        assert!(!text.contains("first's immutable borrow ends"), "{id}: {text}");
+    }
+    // `if c { q = &p; } else { p.n = 5; q = &p; }`: q holds a shared borrow
+    // of p on both paths (rustc: `p.n = 6;` before q's use is E0506 either
+    // way, probes/q_holds_on_every_path.rs). Both loans end at q's last use
+    // (L31): the drawn release states it, without "If q holds".
+    let svg = run_with_local_backend("dead_loan_note_sibling_branch_1153").timeline_panel_string();
+    let end = tip(&svg, "q>p@L31:arrow");
+    assert!(end.contains("q's shared borrow of p ends") && !end.contains("If q holds"), "{end}");
+    // `let third: Option<&i32> = v.get(2); match third { … }`: third keeps
+    // v borrowed while it is in use (rustc: `v.push(6)` before the match is
+    // E0502, probes/third_keeps_v_borrowed.rs). The stroke's title is the
+    // cell of the leg the model draws the row from (D11 per lane).
+    let svg = run_with_local_backend("book/c8_03_vec_get_match").timeline_panel_string();
+    let held = tip(&svg, "third@L5-6:line");
+    assert!(held.contains("keeps v borrowed while third is in use"), "{held}");
+    // Regression guard: after `g = Some(if i == 0 { &a } else { &b });` g
+    // holds a reference (rustc: `a.push('x')` before its use is E0502,
+    // probes/g_holds_a_reference.rs). A span of one drawn state can start
+    // at a cell that held none (`g = None`): its first cell is no title.
+    let svg = run_with_local_backend("ctor_cond_assign_holder_1470").timeline_panel_string();
+    for id in ["g@L68-69:line", "g@L69-70:line"] {
+        let text = tip(&svg, id);
+        assert!(!text.contains("It holds no reference here"), "{id}: {text}");
+    }
+    // `for _x in v { d = break; }`: the body always breaks, so _x's scope
+    // ends at the break (MIR: the only edge out of L30 leaves the loop) and
+    // its line ends there; the break isn't one exit among others.
+    let svg = run_with_local_backend("assign_diverging_rhs_1142").timeline_panel_string();
+    assert!(rv_elements(&svg, "_x@L30-31:line").is_empty(), "no line past the break");
+    assert!(!rv_elements(&svg, "_x@L30:dot:owner_go_out_of_scope").is_empty(), "_x goes out of scope at the break");
 }
