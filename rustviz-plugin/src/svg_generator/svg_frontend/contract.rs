@@ -905,6 +905,15 @@ pub(super) fn dot(
         if old_dropped { m.required.push(req("WRITE.C1", kind, "dropped", &["drops"])); }
         m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var]));
     }
+    // S2: the binding comes into existence here, where its `let` finishes
+    // (`BindingCompletion`): it now owns a resource or holds a value. (The
+    // store into its slot before then, on an earlier row, stages the
+    // initializer's value: that row's Init fact is the store's.)
+    if !any_init && members.iter().any(|b| b.binds.is_some()) {
+        let kind = "dot:init";
+        m.kinds.push(kind);
+        m.required.push(req("INIT.R1", kind, if k.resource && !k.reference { "resource" } else { "value" }, &[]));
+    }
     // A join of a branch (and the deferred branch value's join).
     if structures.contains("join") || events.contains(&"branch_join") {
         let kind = "dot:join";

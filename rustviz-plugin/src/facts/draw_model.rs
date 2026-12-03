@@ -428,6 +428,10 @@ pub(crate) struct ArrowRecord {
     /// at the common MIR assignment after the branches join (`Join::changes`'s
     /// `result_store`).
     pub staged_branch_result: bool,
+    /// S2: the transfer writes a `let` binding's slot before the binding
+    /// exists (`LetBindings::staged`): its destination is the binding's
+    /// value-to-be, which the binding gets where its `let` finishes.
+    pub staged_binding: Option<StagedBinding>,
     /// Exact sampled CFG leg of a release, before any drawing folds.
     pub release_leg: Option<String>,
     pub release_condition: Option<String>,
@@ -1658,6 +1662,63 @@ pub(crate) struct EffectOccurrence {
     pub after: Option<CellRef>,
 }
 
+/// S2: the construct a `let` binding's initializer is (`let s = if …`,
+/// `let s = 'b: { … }`, `let s = loop { … }`, anything else), which says
+/// where the binding gets the value MIR stores before it exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum LetInit { Branch, Block, Loop, Expr }
+
+/// S2: where a `let` binding with an initializer comes into existence: its
+/// completed binding occurrence, rustc's ForLet read of the new binding
+/// (after the initializer has run), drawn on the row where the initializer
+/// ends. MIR can store the initializer's value into the binding's slot
+/// before then (an arm's or a block's value, a `break` value); the binding
+/// isn't in scope there (E0425), so such a store only stages its value.
+#[derive(Clone, Debug)]
+pub(crate) struct BindingCompletion {
+    pub reads: Vec<rustc_middle::mir::Location>,
+    pub row: usize,
+    pub init: LetInit,
+    /// The MIR of the initializer expression itself (its span's): a value
+    /// it makes in one step (a call, a closure, a struct literal) is made
+    /// as the `let` finishes, and stages nothing.
+    pub whole: BTreeSet<rustc_middle::mir::Location>,
+    /// The branches inside the initializer (not the initializer itself):
+    /// their joins join the arms' values, not yet the binding's.
+    pub inner: BTreeSet<String>,
+}
+
+/// S2: a store into a `let` binding's slot before the binding exists: the
+/// value becomes the binding's at `row`, where its `let` finishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct StagedBinding { pub row: usize, pub init: LetInit }
+
+/// Where each `let` binding with an initializer exists (from rustc's ForLet
+/// read of the new binding on, until its storage ends: per local, the
+/// reachable statement ranges of each block, first and last), and where it
+/// comes into existence.
+#[derive(Default)]
+pub(crate) struct LetBindings {
+    pub reads: BTreeMap<Local, Vec<(rustc_middle::mir::BasicBlock, usize, usize)>>,
+    pub completions: BTreeMap<Local, BindingCompletion>,
+}
+
+impl LetBindings {
+    /// Whether the binding `local` exists at `at` (`false` for a local no
+    /// `let` with an initializer binds).
+    pub(crate) fn exists(&self, local: Local, at: rustc_middle::mir::Location) -> bool {
+        self.reads.get(&local).is_some_and(|ranges| ranges.iter()
+            .any(|&(bb, first, last)| bb == at.block && first <= at.statement_index && at.statement_index <= last))
+    }
+
+    /// A store into `local`'s slot at `at`, drawn on `row`, before its `let`
+    /// finishes on a later row: it stages the binding's value.
+    pub(crate) fn staged(&self, local: Local, at: rustc_middle::mir::Location, row: usize) -> Option<StagedBinding> {
+        let done = self.completions.get(&local)?;
+        (row < done.row && !self.exists(local, at) && !done.whole.contains(&at)).then_some(StagedBinding { row: done.row, init: done.init })
+    }
+}
+
 /// The drop attached to this exact MIR sample. Permission changes cannot
 /// distinguish a replacement from cleanup on an exit edge.
 #[derive(Clone, Debug, Serialize)]
@@ -1703,6 +1764,13 @@ pub(crate) struct ModelBoundary {
     /// here, but the binding doesn't exist on this path, so it has no scope
     /// to leave.
     pub unbound: bool,
+    /// S2: the boundary's effect stores into the place's slot before its
+    /// `let` finishes (`LetBindings::staged`): the value it stores is the
+    /// initializer's, not yet the binding's.
+    pub staged: Option<StagedBinding>,
+    /// S2: the place's binding comes into existence here, at its completed
+    /// binding occurrence (`BindingCompletion`).
+    pub binds: Option<LetInit>,
     /// The leg structure the MIR sample sits on (arm entry, exit route, …),
     /// or the structural boundary (fork, join, fn entry and exit, cleanup).
     pub structure: &'static str,
@@ -1741,7 +1809,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, looped: None, call: None }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, call: None }
     }
 }
 
@@ -1861,6 +1929,9 @@ pub(crate) struct PlaceModel {
     /// The place's resolved layout contract (`PlacePlan`): which branches
     /// divide it and the legs that own each stretch of rows.
     pub plan: PlacePlan,
+    /// S2: the branches inside the place's staged `let` initializer (by
+    /// key): their joins join the arms' values, not yet the binding's.
+    pub staged_branches: BTreeMap<String, StagedBinding>,
     /// M0 item 4: for a reference column, per `(leg, row)` of `cell_after`,
     /// the loans whose references it can contain there, from the value-flow
     /// service's complete alternatives (`None`: not known). Loans borrowck
@@ -4080,17 +4151,15 @@ impl BodyModel {
                 if let Some(end) = arm_end_row(tcx, *arm) { arm_ends.push((*arm, end)); }
             }
         }
-        // Where each `let` binding with an initializer exists: from rustc's
-        // ForLet read of the new binding (after its initializer has run) on,
-        // until its storage ends. Per local, the reachable statement ranges
-        // of each block (first, last).
-        let mut binding_reads: BTreeMap<Local, Vec<(rustc_middle::mir::BasicBlock, usize, usize)>> = BTreeMap::new();
+        // Where each `let` binding with an initializer exists, and where it
+        // comes into existence (`LetBindings`).
+        let mut let_bindings = LetBindings::default();
         for (block, data) in body.basic_blocks.iter_enumerated() {
             for (statement_index, statement) in data.statements.iter().enumerate() {
                 let StatementKind::FakeRead(read) = &statement.kind else { continue };
                 let (rustc_middle::mir::FakeReadCause::ForLet(_), place) = &**read else { continue };
                 let Some(local) = place.as_local() else { continue };
-                let ranges = binding_reads.entry(local).or_default();
+                let ranges = let_bindings.reads.entry(local).or_default();
                 let mut work = vec![(block, statement_index)];
                 while let Some((bb, from)) = work.pop() {
                     if ranges.iter().any(|&(b, first, _)| b == bb && first <= from) { continue; }
@@ -4098,6 +4167,31 @@ impl BodyModel {
                     let end = (from..statements.len()).find(|&i| matches!(statements[i].kind, StatementKind::StorageDead(l) if l == local));
                     ranges.push((bb, from, end.unwrap_or(statements.len())));
                     if end.is_none() { work.extend(body.basic_blocks[bb].terminator().successors().map(|to| (to, 0))); }
+                }
+                // (The read's binding: the declaration of exactly this local,
+                // a `let` of a plain binding pattern with an initializer.)
+                let at = rustc_middle::mir::Location { block, statement_index };
+                let Some(binding) = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes) else { continue };
+                if facts.bindings.declarations.get(&binding) != Some(&local) { continue; }
+                let Some((_, rustc_hir::Node::LetStmt(stmt))) = tcx.hir_parent_iter(binding).next() else { continue };
+                let (Some(init), None) = (stmt.init, stmt.els) else { continue };
+                use rustc_hir::{ExprKind, MatchSource};
+                let kind = match init.kind {
+                    ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal) => LetInit::Branch,
+                    ExprKind::Block(..) => LetInit::Block,
+                    ExprKind::Loop(_, _, rustc_hir::LoopSource::Loop, _) => LetInit::Loop,
+                    _ => LetInit::Expr,
+                };
+                let span = init.span.source_callsite();
+                let row = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+                let done = let_bindings.completions.entry(local).or_insert_with(|| BindingCompletion { reads: Vec::new(), row, init: kind,
+                    whole: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
+                        .map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
+                        .filter(|&l| body.source_info(l).span.source_callsite() == span).collect(), inner: BTreeSet::new() });
+                done.reads.push(at);
+                for switch in &facts.switches {
+                    let Some(branch) = switch.branch.filter(|b| *b != init.hir_id) else { continue };
+                    if tcx.hir_parent_iter(branch).any(|(id, _)| id == init.hir_id) { done.inner.insert(branch_key(branch)); }
                 }
             }
         }
@@ -4214,7 +4308,7 @@ impl BodyModel {
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
                 call_result: None, provenance_known: true,
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, loan, copy_value,
-                value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false,
+                value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
                 effect: None, wrapped_in: None, alternative: None,
                 operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None,
@@ -5954,7 +6048,7 @@ impl BodyModel {
                 let only = BTreeSet::from([local]);
                 let column = RowPlanColumn { name, local: Some(local), locals: Some(&only), synthetic: None };
                 let model = Self::place(name, column, &only, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &binding_reads, &reinit_fields, &routes);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes);
                 if set.len() == 1 { places.insert(name.to_owned(), model.clone()); }
                 places_by_local.insert(place_key(name, local), model);
             }
@@ -5963,7 +6057,7 @@ impl BodyModel {
                 // bindings share, as before; `places_by_local` separates them.)
                 let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
                 let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &binding_reads, &reinit_fields, &routes);
+                    extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes);
                 places.insert(name.to_owned(), model);
             }
         }
@@ -5974,7 +6068,7 @@ impl BodyModel {
             if locals.get(name.as_str()).is_some_and(|all| all == set) || places_by_locals.contains_key(&locals_key(name, set)) { continue; }
             let column = RowPlanColumn { name, local: None, locals: Some(set), synthetic: None };
             let model = Self::place(name, column, set, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &binding_reads, &reinit_fields, &routes);
+                extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes);
             places_by_locals.insert(locals_key(name, set), model);
         }
         // M0: the identity census (`IdentityCensus`).
@@ -6047,7 +6141,7 @@ impl BodyModel {
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
             let model = Self::place(&name, column, &locals, samples, &by_sample, &ctx, &fork_rows,
-                extra.get(&name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &binding_reads, &reinit_fields, &routes);
+                extra.get(&name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &arm_jumps, &let_bindings, &reinit_fields, &routes);
             places.insert(name, model);
         }
         // D1: tag arm transfers that write into a conditional's staging
@@ -6118,6 +6212,22 @@ impl BodyModel {
             }
             needed
         };
+        // S2: each store into a `let` binding's slot before the binding
+        // exists, with the temporaries it reads (a borrow made into a
+        // temporary and then stored, `&s` in an arm).
+        let staging_stores: Vec<(BTreeSet<Local>, StagedBinding)> = body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup)
+            .flat_map(|(block, data)| (0..=data.statements.len()).map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
+            .filter_map(|at| {
+                let data = &body.basic_blocks[at.block];
+                let lhs = match data.statements.get(at.statement_index).map(|s| &s.kind) {
+                    Some(StatementKind::Assign(a)) => a.0,
+                    Some(_) => return None,
+                    None => match &data.terminator().kind { TerminatorKind::Call { destination, .. } => *destination, _ => return None },
+                };
+                let row = tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+                let sb = lhs.as_local().and_then(|l| let_bindings.staged(l, at, row))?;
+                Some((compute_staged_temps(at), sb))
+            }).collect();
         debug_assert_eq!(arrow_records.len(), record_locs.len(), "one location per arrow record");
         for (rec, loc) in arrow_records.iter_mut().zip(record_locs.iter()) {
             let Some(at) = *loc else { continue };
@@ -6137,6 +6247,10 @@ impl BodyModel {
                 }
             };
             let Some(lhs) = lhs_local else { continue };
+            // S2: a store into a `let` binding's slot before the binding exists.
+            let row = match &rec.arrow { Arrow::Borrow { row, .. } | Arrow::Move { row, .. } | Arrow::Copy { row, .. } => *row, _ => continue };
+            rec.staged_binding = let_bindings.staged(lhs, at, row)
+                .or_else(|| staging_stores.iter().find(|(temps, _)| temps.contains(&lhs)).map(|(_, sb)| *sb));
             let in_sample_branch = |branch: rustc_hir::HirId| {
                 sample_of.get(&SegmentPoint::After(at)).into_iter().flatten()
                     .chain(sample_of.get(&SegmentPoint::Before(at)).into_iter().flatten())
@@ -6418,15 +6532,22 @@ impl BodyModel {
         exit_paths: &BTreeMap<usize, SourceArm>, inherited_ends: &BTreeSet<(usize, String)>,
         join_edges: &[(SourceArm, BTreeMap<String, &'static str>)], arm_ends: &[(SourceArm, usize)],
         arm_jumps: &[(SourceArm, usize)],
-        binding_reads: &BTreeMap<Local, Vec<(rustc_middle::mir::BasicBlock, usize, usize)>>,
+        let_bindings: &LetBindings,
         reinit_fields: &BTreeSet<(usize, String)>, routes: &Routes,
     ) -> PlaceModel {
         // A `let` binding that doesn't exist at `at` (`_ => unreachable!()`
         // in `let s = match …`, the `?` in `let s = o?;`): no read of the
         // completed binding reaches it, so on that path the binding has no
         // scope to leave.
-        let pending = |at: rustc_middle::mir::Location| !locals.is_empty() && locals.iter().all(|local| binding_reads.get(local)
-            .is_some_and(|ranges| !ranges.iter().any(|&(bb, first, last)| bb == at.block && first <= at.statement_index && at.statement_index <= last)));
+        let pending = |at: rustc_middle::mir::Location| !locals.is_empty() && locals.iter().all(|local|
+            let_bindings.reads.contains_key(local) && !let_bindings.exists(*local, at));
+        // S2: a store into the place's slot, drawn on `row`, before its
+        // `let` finishes on a later row (every local of the place's).
+        let staged = |at: rustc_middle::mir::Location, row: usize| {
+            let mut all = locals.iter().map(|local| let_bindings.staged(*local, at, row));
+            let first = all.next().flatten()?;
+            all.all(|s| s == Some(first)).then_some(first)
+        };
         let mut boundaries = Vec::new();
         let mut selections: BTreeMap<Selection, usize> = BTreeMap::new();
         let mut attachments: BTreeMap<Attachment, usize> = BTreeMap::new();
@@ -6637,7 +6758,17 @@ impl BodyModel {
             if output.is_some() {
                 cell_after.insert((label.clone(), row), CellRef::Point(sample.output));
             }
-            per_leg.entry(label.clone()).or_default().push((row, after.clone()));
+            // S2: before its `let` finishes the binding doesn't exist (E0425
+            // inside its own initializer): what MIR stores in its slot is the
+            // initializer's value, which no stroke of the binding draws. (A
+            // branch's arms keep their lanes, D1's staging: they lead to the
+            // join, where the binding gets the selected value.)
+            // (A row that never runs keeps the checked path's line, whose
+            // note says so: `stroke_title` states the staged value there.)
+            let staging = point_locations(sample.output).first().and_then(|&at| staged(at, row));
+            let dead_row = dead_points.iter().any(|(r, _)| *r == row);
+            let shown = if staging.is_some_and(|s| s.init != LetInit::Branch) && !dead_row { None } else { after.clone() };
+            per_leg.entry(label.clone()).or_default().push((row, shown));
             per_leg_at.entry(label.clone()).or_default().push(point_locations(sample.output).first().copied());
             // A branch whose other arms leave: the arm that goes on hands its
             // exit state to the leg the branch left (its only join).
@@ -6753,7 +6884,8 @@ impl BodyModel {
                 // (The loans the facts at this occurrence issue or end on the place.)
                 let loans: BTreeSet<usize> = point_locations(sample.output).iter().flat_map(|l| ctx.by_location.get(l).into_iter().flatten())
                     .map(|&i| &ctx.records[i]).filter(|r| r.places.iter().any(|p| p == name)).filter_map(|r| r.loan).collect();
-                boundaries.push(ModelBoundary { sample: Some(index), row, leg: label, assigned_part, unbound, drops, reassigned_value, changed: key_changed, selection, attachment, at, effects, occurrences,
+                let staged = staging.filter(|_| effects.iter().any(|e| matches!(e, EffectKind::Init | EffectKind::Borrow | EffectKind::Copy | EffectKind::Move)));
+                boundaries.push(ModelBoundary { sample: Some(index), row, leg: label, assigned_part, unbound, staged, drops, reassigned_value, changed: key_changed, selection, attachment, at, effects, occurrences,
                     structure: structure(sample.boundary), point: Some(sample.output), loans, ..Default::default() });
             }
         }
@@ -6915,8 +7047,15 @@ impl BodyModel {
             }
         }
         // Break targets: the merged cell on the leg that goes on.
+        // (The place's completed binding occurrence, `BindingCompletion`:
+        // every local of the place's binds there.)
+        let completion = locals.first().and_then(|first| let_bindings.completions.get(first))
+            .filter(|done| locals.iter().all(|l| let_bindings.completions.get(l).is_some_and(|d| d.reads == done.reads)));
         for (to, row, leg, incoming) in targets {
             let at = Some(*to);
+            // (A break target that is the binding's completed read, `let s =
+            // 'b: { … };`, is where the initializer ends.)
+            let row = &completion.filter(|done| done.reads.contains(to)).map_or(*row, |done| done.row.max(*row));
             // (At the target the resumed arm is over: the leg is its parent's.)
             let mut leg: Vec<SourceArm> = leg.iter().copied().filter(|arm| !continuations.contains(arm)
                 && !resumes.iter().any(|(r, _)| r == arm)).collect();
@@ -6944,6 +7083,46 @@ impl BodyModel {
             points.insert(at, (row, state));
             locations.insert(at, exit_at);
             join_marks.push((row, parent.clone()));
+        }
+        // S2: where a staged binding comes into existence, its `let`'s end:
+        // on the leg of its first point there with a value (the join, the
+        // break target, the code after the initializer). The boundary there
+        // (a join's) states it, else a dot of its own.
+        if let Some(done) = completion.filter(|_| boundaries.iter().any(|b| b.staged.is_some())) {
+            let first = per_leg.iter().filter_map(|(label, points)| points.iter()
+                .find(|(r, st)| *r >= done.row && st.as_ref().is_some_and(Permission::has_value))
+                .map(|(r, _)| (*r, label.split('/').filter(|a| !a.is_empty()).count(), label.clone()))).min();
+            // (A store on the `let`'s last row already gives the binding its
+            // value where it comes into existence.)
+            let stored_there = boundaries.iter().any(|b| b.row == done.row && b.staged.is_none() && b.effects.contains(&EffectKind::Init));
+            if let Some((first_row, _, leg)) = first.filter(|_| !stored_there) {
+                let row = done.row;
+                // (No MIR of the place's on the `let`'s last row, `};` after
+                // a loop: the binding's line starts there, in the state its
+                // completed read sees.)
+                if first_row > row {
+                    let at = done.reads.first().copied();
+                    let cell = at.and_then(|at| table.row_plan_cell(function, column, SegmentPoint::Before(at)));
+                    let points = per_leg.entry(leg.clone()).or_default();
+                    let state = cell.map(|c| Drawn::of(c.cell).permission())
+                        .or_else(|| points.iter().find(|(r, _)| *r == first_row).and_then(|(_, st)| st.clone()));
+                    let index = points.iter().position(|(r, _)| *r > row).unwrap_or(points.len());
+                    points.insert(index, (row, state));
+                    let locations = per_leg_at.entry(leg.clone()).or_default();
+                    locations.insert(index.min(locations.len()), at);
+                    if let (Some(at), Some(_)) = (at, cell) {
+                        cell_after.entry((leg.clone(), row)).or_insert(CellRef::Point(SegmentPoint::Before(at)));
+                    }
+                }
+                match boundaries.iter_mut().find(|b| b.row == row && b.leg == leg && (b.structure == "join" || b.selection.is_dot() && !b.effects.is_empty())) {
+                    Some(b) => b.binds = Some(done.init),
+                    None => {
+                        let at = done.reads.first().copied();
+                        boundaries.push(ModelBoundary { row, leg, structure: "bind", binds: Some(done.init), changed: true, at,
+                            point: at.map(SegmentPoint::Before), ..Default::default() });
+                    }
+                }
+            }
         }
         // A loop's head, where the state the loop is entered with and the
         // state its body goes round with meet: the merged cell from the
@@ -6989,11 +7168,20 @@ impl BodyModel {
             let cell = table.row_plan_cell(function, column, point).map(|cell| Drawn::of(cell.cell).permission());
             let names_it = routes.dead_row_locals.get(&row).is_some_and(|named| !named.is_disjoint(locals));
             if cell.is_none() && !names_it { continue; }
+            // (S2: inside a staged initializer, where the binding's points
+            // before its `let` finishes are no line: its staged stores.)
+            let staged_before = boundaries.iter().any(|b| b.row < row && b.staged.is_some_and(|sb| row < sb.row));
             let spans = |points: &Vec<(usize, Option<Permission>)>| points.iter().any(|(r, s)| *r < row && s.is_some())
                 && points.iter().any(|(r, _)| *r > row);
-            let Some(label) = per_leg.iter().filter(|(_, p)| spans(p)).map(|(l, _)| l.clone())
+            let Some(label) = per_leg.iter().filter(|(_, p)| spans(p) || staged_before && p.iter().any(|(r, _)| *r > row)).map(|(l, _)| l.clone())
                 .max_by_key(|l| if l.is_empty() { 0 } else { l.split('/').count() }) else { continue };
             let points = per_leg.get_mut(&label).expect("leg");
+            // (Inside a staged initializer the checked path's line leaves the
+            // last staged store's dot, which it stages the value from.)
+            if !spans(points) {
+                let from = boundaries.iter().filter(|b| b.row < row && b.staged.is_some_and(|sb| row < sb.row)).map(|b| b.row).max();
+                if let Some(i) = from.and_then(|from| points.iter().rposition(|(r, st)| *r == from && st.is_none())) { points[i].1 = cell.clone(); }
+            }
             let locations = per_leg_at.entry(label.clone()).or_default();
             let at = (0..points.len()).find(|&i| points[i].0 > row).unwrap_or(points.len());
             points.insert(at, (row, cell));
@@ -7266,9 +7454,22 @@ impl BodyModel {
                 }
             }
         }
+        // S2: a join inside a staged binding's initializer (a nested
+        // branch's) joins the arms' values, not yet the binding's.
+        let mut staged_branches = BTreeMap::new();
+        if let Some(done) = completion.filter(|_| boundaries.iter().any(|b| b.staged.is_some())) {
+            let staging = StagedBinding { row: done.row, init: done.init };
+            for b in boundaries.iter_mut().filter(|b| b.structure == "join" && b.row < done.row) {
+                let at = b.point.and_then(|p| point_locations(p).first().copied());
+                if b.branch.as_ref().is_some_and(|key| done.inner.contains(key)) || at.is_some_and(|at| staged(at, b.row).is_some()) {
+                    b.staged = Some(staging);
+                }
+            }
+            staged_branches = done.inner.iter().map(|key| (key.clone(), staging)).collect();
+        }
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
         PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources, live_within, plan,
-            contents: BTreeMap::new(), occurrences: row_occurrences }
+            contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches }
     }
 }
 

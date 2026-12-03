@@ -35199,9 +35199,11 @@ fn single_staged_branch_arrows_follow_d1_1966() {
         ("assign_branch_struct_fields_1483", "r>h.0@L26:arrow:static_borrow",
             "This branch's reference immutably borrows *r; it is stored in h.0 after the branches join",
             "Immutable borrow from *r to h.0"),
+        // (S2: a `let`'s arm stages its value too; h2 is bound at the join.
+        // This entry used to pin the premature "to h2.0".)
         ("assign_branch_struct_fields_1483", "r>h2.0@L46:arrow:static_borrow",
-            "Immutable borrow from *r to h2.0",
-            "after the branches join"),
+            "This branch's value immutably borrows *r; it is stored in h2.0 after the branches join",
+            "Immutable borrow from *r to h2.0"),
         ("rv3_1916_drop_holder_short_circuit_release", "a>h.0@L7:arrow:static_borrow",
             "Immutable borrow from a to h.0",
             "after the branches join"),
@@ -35257,7 +35259,8 @@ fn single_arrow_labels_never_leak_mir_locals_1966() {
     // raw MIR local names (`*_9`, `**_4`, `*_7`) never appear in tooltips.
     for (fixture, id, must_contain, must_not) in [
         ("arm_binding_value_1327", "d2>r2@L17:arrow:static_borrow", "Immutable borrow from *d2 to r2", "*_9"),
-        ("branch_local_ref_value_1453", "r>y@L17:arrow:static_borrow", "Immutable borrow from *r to y", "*_7"),
+        // (S2: the arm's value is staged; the label still resolves to *r.)
+        ("branch_local_ref_value_1453", "r>y@L17:arrow:static_borrow", "immutably borrows *r", "*_7"),
         ("coerced_reborrow_end_1369", "gx1>s1@L13:arrow:static_borrow", "Immutable borrow from *gx1 to s1", "**_4"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -35411,7 +35414,8 @@ fn loop_passes_exit_paths_and_arm_values_1966() {
     // assigns h in each arm; the arms' lanes meet where h holds the value
     // of the arm that ran.
     let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
-    let tip = tooltip_of_id(&svg, "h@L12:dot:branch_join").unwrap_or_default();
+    // (S2: the join is where h's `let` finishes: `acquire+branch_join`.)
+    let tip = tooltip_of_id(&svg, "h@L12:dot:acquire+branch_join").unwrap_or_default();
     let wanted = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
         "On every path that reaches this point, h holds a value"
     } else { "h is bound to a value (in all branches above)" };
@@ -56024,7 +56028,8 @@ fn single_join_book_returning_move_explains_continuation() {
     // The wildcard arm panics: preserve the explanation that it never
     // contributes a value, even though it contains no move of s.
     let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
-    let text = tooltip_of_id(&svg, "s@L7:dot:branch_join").unwrap();
+    // (S2: the join is where s's `let` finishes: `acquire+branch_join`.)
+    let text = tooltip_of_id(&svg, "s@L7:dot:acquire+branch_join").unwrap();
     assert_review_title(&text, &["every path that reaches", "branch exits without reaching this join"], &["in all branches above"]);
 }
 
@@ -56094,12 +56099,15 @@ fn geometry_model_contract_geop1() {
     // `let s = loop { … break String::from("done"); };`: the break value
     // is stored in s on the break path (MIR `_2 = <String as From<&str>>::from(..)`,
     // whose return edge leaves the loop) and s is read at L9 (`_12 = &_2`).
-    // s holds it from L6 on: the break doesn't end s (declared before the
-    // loop), and the `if`'s join at L7 is no join of the path past the loop.
+    // (S2: s isn't in scope inside its own initializer, E0425: the break
+    // value is the loop's value, and s holds it from the `let`'s end, L8, to
+    // its use. This used to pin s's line from L6.)
     let svg = run_with_local_backend("book/m_04_loop_break_string").timeline_panel_string();
-    assert!(has(&svg, "s@L6:dot:acquire"), "s's arrival at the break value");
-    for id in ["s@L6-7:line:full_privilege", "s@L7-8:line:full_privilege", "s@L8-9:line:full_privilege"] {
-        assert!(has(&svg, id), "s holds its value from its arrival to its use: {id}");
+    assert!(has(&svg, "s@L6:dot:staged_init"), "the break value is staged");
+    assert!(has(&svg, "s@L8:dot:acquire"), "s's arrival where its let finishes");
+    assert!(has(&svg, "s@L8-9:line:full_privilege"), "s holds its value from its arrival to its use");
+    for id in ["s@L6-7:line:full_privilege", "s@L7-8:line:full_privilege"] {
+        assert!(!has(&svg, id), "no line of s inside its initializer: {id}");
     }
     // `match n { _ => {} 1 => { … } }`: the second arm is unreachable
     // (borrowck MIR reaches it only through the match's FalseEdge; the
@@ -56816,12 +56824,18 @@ fn single_s1_exits_and_bindings_on_existing_figures() {
     assert!(partly_after.is_empty(), "{partly_after:?}");
     let o25 = single_scope_row_text("exit_if_let_local_break", 25, Some("o"));
     assert!(o25.contains("If the loop goes on through the `continue` at L25, o goes out of scope here"), "{o25}");
-    for (fixture, rows) in [("if_as_let_rhs_multiline", &[9, 11][..]), ("if_else_next_line", &[6, 7]), ("let_if_else_arm_columns", &[7, 9])] {
+    // (S2: an arm on a row before the `let` finishes stages the value; s
+    // acquires it on the `let`'s last row, the join's. E0425 inside the
+    // initializer: `s2.artifacts/probes/witness/e0425_block.rs`.)
+    for (fixture, rows, join) in [("if_as_let_rhs_multiline", &[9, 11][..], 12), ("if_else_next_line", &[6, 7], 7), ("let_if_else_arm_columns", &[7, 9], 10)] {
         for &row in rows {
             let s = single_scope_row_text(fixture, row, Some("s"));
-            assert!(s.contains("s acquires ownership of a resource"), "{fixture} L{row}: {s}");
+            let said = if row < join { "This branch's value owns a resource; it is stored in s after the branches join" } else { "s acquires ownership of a resource" };
+            assert!(s.contains(said), "{fixture} L{row}: {s}");
             assert!(!s.contains("goes out of scope") && !s.contains("never assigned"), "{fixture} L{row}: {s}");
         }
+        let s = single_scope_row_text(fixture, join, Some("s"));
+        assert!(s.contains("s acquires ownership of a resource"), "{fixture} L{join}: {s}");
     }
     for (fixture, row) in [("book/m_11_unreachable_arm", 6), ("match_diverging_arm", 10)] {
         let s = single_scope_row_text(fixture, row, Some("s"));
@@ -56830,6 +56844,93 @@ fn single_s1_exits_and_bindings_on_existing_figures() {
     let mo = single_scope_row_text("manually_drop_maybe_moved_1147", 68, Some("mo"));
     assert!(mo.contains("mo may have no value after the loop"), "{mo}");
     assert!(!mo.contains("dropped"), "{mo}");
+}
+
+/// S2: a `let` binding exists only from its completed binding occurrence
+/// (rustc's ForLet read, where the initializer has finished): inside its
+/// own initializer it is not in scope (E0425, checked with
+/// `s2.artifacts/probes/witness/e0425_block.rs`). MIR stores a block's,
+/// a loop's or an arm's value straight into the binding's slot; that store
+/// stages the initializer's value, and the binding acquires it on the row
+/// where the `let` finishes (the Drop witness `drops.rs` prints the staged
+/// value as the binding's after the `let`, dropped at its scope end).
+#[test]
+fn single_s2_binding_exists_from_its_completed_let() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = "s2_binding_completion";
+    let acquired = "s acquires ownership of a resource here, where its `let` finishes";
+    // Labeled block: the `break` value and the tail are the block's value.
+    let brk = single_scope_row_text(fx, 13, Some("s"));
+    assert!(brk.contains("If the block ends through the `break` at L13, the block's value owns a resource; s is initialized with it when the block ends"), "{brk}");
+    assert!(!brk.contains("s acquires ownership") && !brk.contains("s is the owner"), "{brk}");
+    let tail = single_scope_row_text(fx, 14, Some("s"));
+    assert!(tail.contains("The block's value owns a resource; s is initialized with it when the block ends"), "{tail}");
+    assert!(!tail.contains("s acquires ownership") && !tail.contains("s is the owner"), "{tail}");
+    let bound = single_scope_row_text(fx, 15, Some("s"));
+    assert!(bound.contains(acquired) && bound.contains("s is the owner of the resource"), "{bound}");
+    // Block initializer: t's value is moved into the block's value; t's
+    // scope ends at the block's end, where s comes into existence.
+    let moved = single_scope_row_text(fx, 22, None);
+    assert!(moved.contains("t's resource is moved into the block's value; s is initialized with it when the block ends"), "{moved}");
+    assert!(!moved.contains("s acquires ownership") && !moved.contains("t's resource is moved to s"), "{moved}");
+    let end = single_scope_row_text(fx, 23, None);
+    assert!(end.contains(acquired) && end.contains("t goes out of scope. No resource is dropped"), "{end}");
+    // Multiline call: the call is the initializer itself; its argument is
+    // moved at L30 and s acquires the result where the call returns, L31.
+    let arg = single_scope_row_text(fx, 30, Some("t"));
+    assert!(arg.contains("t's resource is moved to make"), "{arg}");
+    let call = single_scope_row_text(fx, 31, Some("s"));
+    assert!(call.contains("s acquires ownership of a resource") && !call.contains("is initialized with it"), "{call}");
+    // Divergent path: the arm's value is staged; the `return` arm binds
+    // nothing (S1), and s acquires at the join.
+    let arm = single_scope_row_text(fx, 37, Some("s"));
+    assert!(arm.contains("This branch's value owns a resource; it is stored in s after the branches join"), "{arm}");
+    assert!(!arm.contains("s acquires ownership"), "{arm}");
+    let ret = single_scope_row_text(fx, 38, Some("s"));
+    assert!(!ret.contains("goes out of scope") && !ret.contains("never assigned"), "{ret}");
+    assert!(single_scope_row_text(fx, 39, Some("s")).contains(acquired));
+    // Loop initializer: the `break` value is the loop's.
+    let lp = single_scope_row_text(fx, 45, Some("s"));
+    assert!(lp.contains("The loop's value owns a resource; s is initialized with it when the loop ends"), "{lp}");
+    assert!(!lp.contains("s acquires ownership") && !lp.contains("s is the owner"), "{lp}");
+    assert!(single_scope_row_text(fx, 46, Some("s")).contains(acquired));
+    // Same row: the `let` finishes, then s moves into drop, then its scope
+    // ends, in that order on one dot.
+    let row = single_scope_row_text(fx, 55, Some("s"));
+    let at = |text: &str| row.find(text).unwrap_or_else(|| panic!("{text:?} not in {row}"));
+    assert!(at(acquired) < at("s's resource is moved into drop") && at("s's resource is moved into drop") < at("s goes out of scope. No resource is dropped"), "{row}");
+    // S048: the block initializer's rows don't make s3 the owner.
+    for r in [4, 5] {
+        let s3 = single_scope_row_text("issue_1909_block_binding", r, Some("s3"));
+        assert!(!s3.contains("s3 acquires ownership") && !s3.contains("s3 is the owner"), "L{r}: {s3}");
+        assert!(s3.contains("s3 is initialized with it when the block ends"), "L{r}: {s3}");
+    }
+    let s3 = single_scope_row_text("issue_1909_block_binding", 6, Some("s3"));
+    assert!(s3.contains("s3 acquires ownership of a resource here, where its `let` finishes"), "{s3}");
+}
+
+/// S2: a join where one incoming path moved part of the place and another
+/// didn't says why the paths differ (JOIN.R2): each path's own move, or that
+/// it moved nothing. Checked against rustc (`probes/witness/e0382_join.rs`:
+/// E0382 "borrow of partially moved value" after each of these matches).
+#[test]
+fn single_s2_join_states_each_incoming_path() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, row, var, causes) in [
+        ("book/c6_04_match_moves_string", 6, "opt", &["On the Some(s) path, the Some payload of opt was moved to s at L4",
+            "on the None path, nothing was moved out of opt: None carries no payload"][..]),
+        ("book/x16_match_arm_block_body", 8, "opt", &["On the Some(s) path, the Some payload of opt was moved to s at L4",
+            "on the None path, nothing was moved out of opt: None carries no payload"]),
+        ("book/x17_match_arm_fn_call_body", 10, "opt", &["On the Some(s) path, the Some payload of opt was moved to s at L8",
+            "on the None path, nothing was moved out of opt: None carries no payload"]),
+        ("book/c9_01_result_match", 6, "r", &["On the Ok(n) path, n got a copy of the Ok payload of r and nothing was moved out of r",
+            "on the Err(e) path, the Err payload of r was moved to e at L5"]),
+    ] {
+        let text = single_scope_row_text(fixture, row, Some(var));
+        for cause in causes { assert!(text.contains(cause), "{fixture} L{row}: {text}"); }
+        assert!(text.contains(&format!("The borrow checker treats {var} as partly moved after the branches join, so {var} can't be used as a whole")), "{fixture} L{row}: {text}");
+        assert!(!text.contains("The conditional above ends here"), "{fixture} L{row}: {text}");
+    }
 }
 
 // T2: a call result with no arrow of its own keeps its teaching fact on an

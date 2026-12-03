@@ -118,7 +118,7 @@ assign_branch_split_1463	OWN.C4	4	0
 assign_branch_split_1463	REL.H1	1	0
 assign_branch_struct_fields_1483	CENSUS.TRANSFER	2	0
 assign_branch_struct_fields_1483	OWN.C1	13	0
-assign_branch_struct_fields_1483	OWN.C4	25	0
+assign_branch_struct_fields_1483	OWN.C4	23	0
 assign_branch_struct_fields_1483	OWN.R1	2	0
 assign_branch_struct_fields_1483	REF.R2	2	0
 assign_branch_struct_fields_1483	REL.H1	5	0
@@ -198,7 +198,6 @@ book/c5_04_struct_update	COPY.R1	1	0
 book/c5_04_struct_update	COPY.R3	1	0
 book/c5_04_struct_update	PART.R3	1	0
 book/c6_08_let_else	NOTE.CHECKED	1	0
-book/c6_10_match_guard	INIT.C1	3	0
 book/c6_10_match_guard	REL.H1	1	0
 book/c6_11_enum_method	REF.R2	2	0
 book/c8_02_vec_index_ref	REF.R2	2	0
@@ -388,11 +387,9 @@ branch_dead_loan_move_1178	REL.R2	2	0
 branch_destructure_lenders_1405	NOTE.CHECKED	1	0
 branch_destructure_lenders_1405	OWN.C1	2	0
 branch_destructure_lenders_1405	REF.R2	2	0
-branch_extended_temp_1397	HOLD.R1	1	0
-branch_extended_temp_1397	HOLD.R2	2	0
 branch_extended_temp_1397	INIT.C1	1	0
 branch_extended_temp_1397	OWN.C1	4	0
-branch_extended_temp_1397	OWN.C4	4	0
+branch_extended_temp_1397	OWN.C4	2	0
 branch_extended_temp_1397	OWN.R1	1	0
 branch_extended_temp_1397	REF.R1	1	0
 branch_extended_temp_1397	REF.R2	3	0
@@ -871,7 +868,6 @@ edition2024/progen_1906_2711_01_late_copy	REF.R1	1	0
 edition2024/progen_1906_2711_01_late_copy	REF.R2	11	0
 edition2024/progen_1906_2711_09_borrow_kind_mismatch	INIT.R1	2	0
 edition2024/progen_1906_2711_09_borrow_kind_mismatch	OWN.C1	1	0
-edition2024/progen_1906_2711_12_oracle_usable	INIT.R1	1	0
 edition2024/progen_1906_2711_12_oracle_usable	INIT.R2	1	0
 edition2024/progen_1906_2711_12_oracle_usable	NOTE.CHECKED	1	0
 edition2024/progen_1906_2711_12_oracle_usable	OWN.C3	1	0
@@ -1121,7 +1117,6 @@ ext_temp_in_some_or_array_1357	REL.H1	1	0
 extend_stores_borrow	CENSUS.RESULT	1	0
 extend_stores_borrow	CENSUS.TRANSFER	1	0
 extend_stores_borrow	COPY.R3	1	0
-extended_temp_block_branch_1383	HOLD.R2	1	0
 extended_temp_block_branch_1383	REL.H1	3	0
 extended_temp_projection_1165	CENSUS.RESULT	1	0
 extended_temp_projection_1165	INIT.C1	2	0
@@ -1131,13 +1126,13 @@ extended_temp_projection_1165	REL.H1	3	0
 extended_temporary	INIT.C1	2	0
 extended_temporary	REF.R2	4	0
 extended_temporary	REL.H1	2	0
-field_arms_lenders_assign_1402	INIT.C1	6	0
+field_arms_lenders_assign_1402	INIT.C1	4	0
 field_arms_lenders_assign_1402	OWN.C1	6	0
-field_arms_lenders_assign_1402	OWN.C4	10	0
+field_arms_lenders_assign_1402	OWN.C4	8	0
 field_arms_lenders_assign_1402	REF.R2	15	0
-field_arms_lenders_siblings_1402	INIT.C1	7	0
+field_arms_lenders_siblings_1402	INIT.C1	1	0
 field_arms_lenders_siblings_1402	OWN.C1	8	0
-field_arms_lenders_siblings_1402	OWN.C4	6	0
+field_arms_lenders_siblings_1402	OWN.C4	3	0
 field_arms_lenders_siblings_1402	OWN.R1	2	0
 field_arms_lenders_siblings_1402	REF.R2	9	0
 field_arms_lenders_siblings_1402	REL.H1	1	0
@@ -1183,9 +1178,8 @@ field_two_lenders_1354	INIT.C1	2	0
 field_two_lenders_1354	OWN.C1	2	0
 field_two_lenders_1354	OWN.C4	1	0
 field_two_lenders_1354	REF.R2	6	0
-field_two_lenders_arms_1354	INIT.C1	4	0
 field_two_lenders_arms_1354	OWN.C1	6	0
-field_two_lenders_arms_1354	OWN.C4	4	0
+field_two_lenders_arms_1354	OWN.C4	2	0
 field_two_lenders_arms_1354	REF.R2	8	0
 field_two_lenders_arms_1354	REL.H1	2	0
 field_two_lenders_siblings_1354	INIT.C1	5	0
@@ -1245,7 +1239,6 @@ fnonce_call_copy_result	INIT.R2	1	0
 fnonce_call_nested_1140	CENSUS.RESULT	3	0
 fnonce_call_nested_1140	REASSIGN.R1	1	0
 fnonce_call_returns_capture	INIT.R2	1	0
-fnonce_call_value_tail_1526	INIT.R1	1	0
 fnonce_call_value_tail_1526	INIT.R2	6	0
 fnonce_call_value_tail_1526	NOTE.LOOP	1	0
 fnonce_call_value_tail_1526	OWN.C3	4	0
@@ -1453,7 +1446,6 @@ get_mut_param_967	CENSUS.DROP	1	0
 get_mut_param_967	REF.R2	9	0
 get_mut_write_861	CENSUS.DROP	2	0
 get_mut_write_861	OWN.C1	1	0
-guard_arm_pairing_row_1441	HOLD.R2	1	0
 guard_arm_pairing_row_1441	REL.H1	1	0
 guard_body_1935	CENSUS.TRANSFER	2	0
 guard_stores_borrow_1769	REF.R2	2	0
@@ -1541,7 +1533,6 @@ inline_exit_nested_body	NOTE.LOOP	1	0
 inline_exit_nested_body	NOTE.UNREACHABLE	1	0
 interior_mut_user_borrow_mut	CENSUS.TRANSFER	2	0
 issue_1909_block_binding	REF.R2	2	0
-issue_1909_closure_break	INIT.R1	1	0
 issue_1909_closure_break	INIT.R2	1	0
 issue_1909_closure_break	NOTE.UNREACHABLE	1	0
 issue_1909_closure_break	OWN.R1	1	0
@@ -1552,7 +1543,6 @@ issue_1909_reborrow_return	REF.R2	2	0
 issue_1909_replace_referent	CENSUS.DROP	1	0
 issue_1909_review_binding	NOTE.CHECKED	2	0
 issue_1909_review_binding	NOTE.UNREACHABLE	2	0
-issue_1909_review_closure	INIT.R1	1	0
 issue_1909_review_closure	OWN.R1	2	0
 issue_1909_review_drop	CENSUS.TRANSFER	2	0
 issue_1909_review_drop	NOTE.LOOP	1	0
@@ -2055,7 +2045,6 @@ match_ref_param_reborrow	REF.R2	4	0
 match_scrutinee_move	MOVEIN.R2	1	0
 match_shared_ref_binding_last_use	OWN.R1	2	0
 match_shared_ref_binding_last_use	REL.H1	1	0
-match_str_literal_arms	INIT.C1	3	0
 match_str_literal_arms	REL.H1	1	0
 match_three_arm_columns	CENSUS.TRANSFER	1	0
 match_three_arm_columns	MOVE.R3	1	0
@@ -2179,7 +2168,6 @@ one_line_cond_events	REF.R2	6	0
 one_line_cond_events	REL.H1	3	0
 one_line_diamond_1306_1308_1309	REF.R2	4	0
 one_line_else_if_rows_1426	REL.H1	2	0
-one_line_if_on_header_row_1342	JOIN.R2	2	0
 one_line_join_below_1392	CENSUS.TRANSFER	1	0
 one_line_join_below_1392	MOVE.R3	1	0
 one_line_join_below_1392	OWN.C4	5	0
@@ -2294,7 +2282,6 @@ p4_loop_continuation	OWN.C3	1	0
 p4_loop_continuation	REASSIGN.F1	0	1
 p4_loop_continuation	REASSIGN.R2	1	0
 p4_loop_review	CENSUS.RESULT	1	0
-p4_loop_review	MOVE.R3	1	0
 p4_loop_review	NOTE.LOOP	9	0
 p4_loop_review	NOTE.UNREACHABLE	1	0
 p4_loop_review	OWN.C3	1	0
@@ -2309,8 +2296,6 @@ p4_note_review	REL.H1	2	0
 p4_note_review	REL.R2	3	0
 p4_one_row_boxes	CENSUS.RESULT	2	0
 p4_one_row_boxes	PART.R2	2	0
-p4_owner_segments	MOVEIN.C1	1	0
-p4_owner_segments	MOVEIN.R1	1	0
 p4_owner_segments	OWN.R1	2	0
 p4_owner_segments	REF.R2	1	0
 p4_owner_segments	REL.H1	1	0
@@ -2502,7 +2487,6 @@ ref_reassigned_other_ref_dead_1439	REL.R2	6	0
 ref_static_lender	INIT.C1	1	0
 ref_static_lender	REF.R2	4	0
 ref_static_lender	REL.H1	3	0
-ref_static_lender_branches	INIT.C1	2	0
 ref_static_lender_branches	REF.R2	2	0
 ref_static_lender_branches	REL.H1	4	0
 ref_static_lender_const	CENSUS.TRANSFER	1	0
@@ -2536,7 +2520,6 @@ reference_arm_privileges_1962	CENSUS.TRANSFER	2	0
 reference_arm_privileges_1962	MOVE.R3	2	0
 reference_arm_privileges_1962	NOTE.CHECKED	1	0
 reference_arm_privileges_1962	NOTE.LOOP	1	0
-reference_arm_privileges_1962	OWN.C4	1	0
 reference_arm_privileges_1962	REF.R2	18	0
 reference_arm_privileges_1962	REL.C2	3	0
 reference_arm_privileges_1962	REL.H1	1	0
@@ -3122,6 +3105,7 @@ rv3_wrapped_call_resources	CENSUS.RESULT	1	0
 s1_lifecycle_paths	CENSUS.RESULT	1	0
 s1_lifecycle_paths	INIT.R2	1	0
 s1_lifecycle_paths	REASSIGN.F1	0	1
+s2_binding_completion	DROP.R2	1	0
 same_dot_reborrow_1888	ARROW.F1	0	1
 same_dot_reborrow_1888	REF.R1	3	0
 same_dot_reborrow_1888	REF.R2	5	0
@@ -3373,7 +3357,7 @@ try_reassign_1151	WRITE.R1	1	0
 tuple_destructure_var	PART.R3	1	0
 tuple_elem_holder_1454	CENSUS.TRANSFER	2	0
 tuple_elem_holder_1454	COPY.R3	2	0
-tuple_elem_holder_1454	OWN.C4	9	0
+tuple_elem_holder_1454	OWN.C4	7	0
 tuple_elem_holder_1454	REL.H1	1	0
 tuple_scrutinee_call_field_1350	MOVE.R3	2	0
 tuple_scrutinee_call_temp_942	MOVE.R3	2	0

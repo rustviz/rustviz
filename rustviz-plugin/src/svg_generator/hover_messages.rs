@@ -2073,6 +2073,52 @@ pub(crate) fn event_dot_lend_typed(
     format!("{what} is {action} by {by}; {restriction}")
 }
 
+/// S2: a value MIR stores in a `let` binding's slot before the binding
+/// exists (E0425 inside its own initializer): the branch's, block's or
+/// loop's value, which the binding gets where its `let` finishes (a mark
+/// of its own there: G6, no later row named here).
+/// `what` says what the value is ("owns a resource").
+pub(crate) fn staged_binding_value(dest: &str, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    let (value, when) = match init {
+        LetInit::Branch => ("This branch's value", format!("it is stored in {d} after the branches join")),
+        LetInit::Block => ("The block's value", format!("{d} is initialized with it when the block ends")),
+        LetInit::Loop => ("The loop's value", format!("{d} is initialized with it when the loop ends")),
+        LetInit::Expr => ("The initializer's value", format!("{d} is initialized with it when the initializer finishes")),
+    };
+    match what {
+        Some(what) => format!("{value} {what}; {when}"),
+        None => format!("{value} is computed here; {when}"),
+    }
+}
+
+/// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
+/// sentence of its own.
+pub(crate) fn staged_binding_gets(dest: &str, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    match init {
+        LetInit::Branch => format!("{d} gets this branch's value after the branches join"),
+        LetInit::Block => format!("{d} gets the block's value when the block ends"),
+        LetInit::Loop => format!("{d} gets the loop's value when the loop ends"),
+        LetInit::Expr => format!("{d} gets the initializer's value when it finishes"),
+    }
+}
+
+/// S2: a source moved into an initializer's value (`what`: "t's resource is
+/// moved into"), which `dest` gets where its `let` finishes.
+pub(crate) fn staged_binding_move(what: &str, dest: &str, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    match init {
+        LetInit::Branch => format!("{what} this branch's value, which is stored in {d} after the branches join"),
+        LetInit::Block => format!("{what} the block's value; {d} is initialized with it when the block ends"),
+        LetInit::Loop => format!("{what} the loop's value; {d} is initialized with it when the loop ends"),
+        LetInit::Expr => format!("{what} the initializer's value; {d} is initialized with it when the initializer finishes"),
+    }
+}
+
 // D1: the arm's dot on the destination's lane, where the arm's value takes
 // a loan of a lender (its place as MIR borrows it, `a`, `*r`). Arms on one
 // row share the dot: the selected arm's value borrows one of theirs.

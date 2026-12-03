@@ -45,6 +45,9 @@ pub(crate) struct SingleBody {
     /// Each branch's arm names as the default's arm texts use them
     /// ("If", "Else", a match arm's pattern), by branch key.
     pub arm_labels: BTreeMap<String, Vec<String>>,
+    /// The `match` arms whose pattern is a unit variant (`None`), by branch
+    /// key and arm: that path's value has no payload to move.
+    pub fieldless_arms: BTreeSet<(String, usize)>,
     /// The branches that are a `for` loop's desugared `match` on the
     /// iterator's `next()`, by branch key: the drawing shows one pass of
     /// the loop's body (D13: what the student wrote), so no place forks
@@ -298,6 +301,26 @@ pub(crate) fn arm_labels(
     out
 }
 
+/// The `match` arms whose pattern is a unit variant or unit struct, by the
+/// pattern's resolved constructor (`SingleBody::fieldless_arms`).
+pub(crate) fn fieldless_arms(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts) -> BTreeSet<(String, usize)> {
+    use rustc_hir::def::{CtorKind, DefKind, Res};
+    use rustc_hir::{ExprKind, Node, PatExpr, PatExprKind, PatKind, QPath};
+    let mut out = BTreeSet::new();
+    for branch in facts.switches.iter().filter_map(|s| s.branch) {
+        let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
+        let ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) = expr.kind else { continue };
+        for (index, arm) in arms.iter().enumerate() {
+            if let PatKind::Expr(PatExpr { kind: PatExprKind::Path(QPath::Resolved(_, path)), .. }) = arm.pat.kind {
+                if matches!(path.res, Res::Def(DefKind::Ctor(_, CtorKind::Const), _)) {
+                    out.insert((format!("{:?}", branch.local_id), index));
+                }
+            }
+        }
+    }
+    out
+}
+
 thread_local! {
     static BODIES: RefCell<Vec<SingleBody>> = const { RefCell::new(Vec::new()) };
 }
@@ -334,6 +357,7 @@ pub(crate) fn single_body<'tcx>(
         branches: model.branch_rows.clone(),
         branch_hirs,
         arm_labels: arm_labels(tcx, facts),
+        fieldless_arms: fieldless_arms(tcx, facts),
         loop_heads: model.loop_heads.clone(),
         exits: exit_rows(tcx, def_id),
         scope_ends: facts.scope_ends.clone(),
@@ -766,6 +790,10 @@ fn model_arrow_events(
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
                 && (return_reborrow || rec.is_some_and(|r| r.transfer_kind() == TransferKind::Copy));
             let staged = recs.iter().any(|r| r.staged_branch_result);
+            // S2: every occurrence behind the arrow stores into a `let`
+            // binding's slot before the binding exists, for the same `let`.
+            let staged_binding = recs.first().and_then(|r| r.staged_binding)
+                .filter(|first| recs.iter().all(|r| r.staged_binding == Some(*first)));
             // (One part, when every occurrence behind the arrow names the same.)
             let parts: BTreeSet<&String> = recs.iter().filter_map(|r| r.destination_part.as_ref()).collect();
             let destination_part = (parts.len() == 1 && recs.iter().all(|r| r.destination_part.is_some()))
@@ -1098,6 +1126,49 @@ fn model_arrow_events(
                 } else if unique {
                     let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
                     titles.insert(id, crate::svg_generator::hover_messages::unique_closure_capture(from_ty, to_ty));
+                } else if let (Some(sb), ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. } | ExternalEvent::Move { .. } | ExternalEvent::Copy { .. })
+                    = (staged_binding.filter(|_| !unique && !(matches!(arrow, Arrow::Borrow { .. }) && via.is_some())), &ev) {
+                    // S2: this store gives the initializer its value; the
+                    // binding gets it only where its `let` finishes.
+                    use crate::facts::draw_model::LetInit;
+                    let (from_ty, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let src = styled_name_html(&named.unwrap_or_else(|| from_ty.name()));
+                    let dst = styled_name_html(&to_place.clone().unwrap_or_else(|| to_ty.name()));
+                    let (value, when) = match sb.init {
+                        LetInit::Branch => ("this branch's value", format!("it is stored in {dst} after the branches join")),
+                        LetInit::Block => ("the block's value", format!("{dst} is initialized with it when the block ends")),
+                        LetInit::Loop => ("the loop's value", format!("{dst} is initialized with it when the loop ends")),
+                        LetInit::Expr => ("the initializer's value", format!("{dst} is initialized with it when the initializer finishes")),
+                    };
+                    let mut chars = value.chars();
+                    let value_cap = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
+                    // (A `break` value: on the path that leaves through it.)
+                    let cond = match (sb.init, body.exits.get(&row).map(Vec::as_slice)) {
+                        (LetInit::Block, Some([exit @ Exit::BreakBlock])) | (LetInit::Loop, Some([exit @ Exit::BreakLoop])) => Some(exit.condition(row)),
+                        _ => None,
+                    };
+                    let title = match &ev {
+                        ExternalEvent::MutableBorrow { .. } => format!("{value_cap} mutably borrows {src}; {when}"),
+                        ExternalEvent::StaticBorrow { .. } => format!("{value_cap} immutably borrows {src}; {when}"),
+                        _ if from_fn => format!("The result of the call to {src} is {value}; {when}"),
+                        ExternalEvent::Copy { .. } => format!("{src} is copied into {value}; {when}"),
+                        _ => format!("{src} is moved into {value}; {when}"),
+                    };
+                    let title = match cond {
+                        Some(cond) => format!("{cond}, {}", title[..1].to_ascii_lowercase() + &title[1..]),
+                        None => title,
+                    };
+                    // (A transfer whose own title says more than its two
+                    // ends, a signature's lifetime tie, a payload, keeps it
+                    // and says when the binding gets the value; a call's
+                    // result is the staged value itself.)
+                    let full = crate::svg_generator::hover_messages::arrow_full_title(&ev, &from_ty, &to_ty, false, None);
+                    let plain = format!("{} from {} to {}", crate::svg_generator::hover_messages::arrow_title(&ev),
+                        styled_name_html(&from_ty.name()), styled_name_html(&to_ty.name()));
+                    let title = if full != plain && !(from_fn && !matches!(arrow, Arrow::Borrow { .. })) {
+                        format!("{full}. {}", crate::svg_generator::hover_messages::staged_binding_gets(&to_place.clone().unwrap_or_else(|| to_ty.name()), sb.init))
+                    } else { title };
+                    titles.insert(id, title);
                 } else if staged && matches!(&ev, ExternalEvent::StaticBorrow { .. } | ExternalEvent::MutableBorrow { .. } | ExternalEvent::Move { .. } | ExternalEvent::Copy { .. }) {
                     // D1: this arm writes into a staging value; the visible
                     // destination receives the selected value only at the common
@@ -1195,6 +1266,15 @@ fn model_arrow_events(
                     let (_, to_ty) = ResourceAccessPoint_extract(&ev);
                     let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_place.clone().unwrap_or_else(|| to_ty.name()) };
                     titles.insert(id, format!("{what} from {} to {}", styled_name_html(&place), styled_name_html(&to_name)));
+                }
+                // (S2: a borrow tied through a signature keeps its title and
+                // says when the binding gets the value.)
+                if let (Some(sb), Arrow::Borrow { .. }, Some(_)) = (staged_binding, arrow, &via) {
+                    let (_, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let dst = to_place.clone().unwrap_or_else(|| to_ty.name());
+                    if let Some(title) = titles.get_mut(&id) {
+                        title.push_str(&format!(". {}", crate::svg_generator::hover_messages::staged_binding_gets(&dst, sb.init)));
+                    }
                 }
                 if matches!(arrow, Arrow::Return { .. }) {
                     let (from, _) = ResourceAccessPoint_extract(&ev);
@@ -1623,6 +1703,48 @@ pub(super) fn reference_contents_at<'p>(place: &'p crate::facts::draw_model::Pla
 
 /// Cell-driven stroke title via the shared `titles::planned_segment` path.
 #[allow(clippy::too_many_arguments)]
+/// S2: what a `let` binding's value is, as its staged value says it ("owns
+/// a resource"; nothing for a plain value) and as the binding gets it.
+fn binding_value(rap: &ResourceAccessPoint, copy: bool) -> (Option<&'static str>, String) {
+    let n = styled_name_html(rap.name());
+    if rap.is_ref() {
+        if rap.is_mutref() { (Some("is a mutable reference"), format!("{n} holds a mutable reference")) }
+        else { (Some("is a shared reference"), format!("{n} holds a shared reference")) }
+    } else if copy {
+        (Some("is a copyable value"), format!("{n} is bound to a copyable value"))
+    } else if rap.holds_value() {
+        (None, format!("{n} holds a value"))
+    } else {
+        (Some("owns a resource"), format!("{n} acquires ownership of a resource"))
+    }
+}
+
+/// S2: what a staged value that holds references (not a reference itself)
+/// keeps borrowed, as "holds references to s": its cell's loans, each said
+/// by its lender (a reborrow through its own).
+fn staged_holds(table: &StateTable, function: FunctionStart, rap: &ResourceAccessPoint, cell: Option<&crate::facts::table::Cell>) -> Option<String> {
+    let cell = cell.filter(|c| !rap.is_ref() && !c.holds.is_empty())?;
+    let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(function, l)).collect();
+    let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
+    let mut names: Vec<String> = Vec::new();
+    for info in infos.iter().filter(|i| !through.contains(&i.loan)) {
+        let name = match info.source {
+            "caller" => "the caller's value".to_owned(),
+            "static" => "static data".to_owned(),
+            "temporary" => "a temporary".to_owned(),
+            // (A reborrow's lender `*r`: what r points to, not r.)
+            _ => {
+                let root = styled_name_html(info.lender.trim_start_matches('*').split(['.', '[']).next().unwrap_or(&info.lender));
+                if info.lender.starts_with('*') { format!("the data behind {root}") } else { root }
+            }
+        };
+        if !names.contains(&name) { names.push(name); }
+    }
+    // (A value that needs drop owns a resource besides, INIT.R1.)
+    let owns = table.place_value_type(function, rap.name(), &BTreeSet::new()).is_some_and(|t| t.resource);
+    (!names.is_empty()).then(|| format!("{}holds references to {}", if owns { "owns a resource and " } else { "" }, names.join(" and ")))
+}
+
 fn stroke_title(
     body: &SingleBody,
     vd: &VisualizationData,
@@ -1639,6 +1761,30 @@ fn stroke_title(
     gives_value: bool,
 ) -> String {
     let table = &vd.state_table;
+    // S2: an arm's lane (and its connector to the join) before the `let`
+    // finishes carries the arm's value, which the binding gets at the join
+    // (D1's staging); so does the checked path's line over a row inside the
+    // initializer that never runs (the only line before a block's or a
+    // loop's `let` finishes).
+    {
+        let dead = table.segment_never_runs(body.function, row);
+        let staged = place.boundaries.iter().filter_map(|b| b.staged.map(|sb| (b.row, sb)))
+            .find(|(from, sb)| *from <= row && row < sb.row);
+        if let Some((_, sb)) = staged {
+            let copy = table.place_value_type(body.function, rap.name(), &place.locals).is_some_and(|t| t.copy);
+            // (What the arm's reference refers to, as the binding's would say.)
+            let kind = if rap.is_mutref() { "mutable" } else { "shared" };
+            let what = match reference_lenders_at(body, table, place, rap, leg, row, columns) {
+                Some(lenders) if lenders.len() == 1 => Some(format!("is a {kind} reference to {}", lenders.first().expect("one"))),
+                Some(lenders) => Some(format!("is a {kind} reference to {}", lenders.into_iter().collect::<Vec<_>>().join(" or "))),
+                None => staged_holds(table, body.function, rap,
+                        stroke_cell(body, table, place, rap, leg, row, state, lane_of, source, entering, gives_value).and_then(|o| o.cell.ok()))
+                    .or_else(|| binding_value(rap, copy).0.map(str::to_owned)),
+            };
+            let title = crate::svg_generator::hover_messages::staged_binding_value(rap.name(), what.as_deref(), sb.init);
+            return if dead { titles::unreachable_title(true, &title) } else { title };
+        }
+    }
     let obs = stroke_cell(body, table, place, rap, leg, row, state, lane_of, source, entering, gives_value);
     let unique_capture = rap.is_ref() && state.mutable
         && obs.and_then(|o| o.cell.ok()).is_some_and(|cell| cell.lent.iter().any(|loan| LoanKind::from_fact(loan.kind) == LoanKind::Unique));
@@ -1836,6 +1982,44 @@ impl<'a> Ctx<'a> {
     /// A column's MIR type: its cell's own local's when it has one, else
     /// the one the place's locals agree on (the model's identity, geoP1;
     /// never another binding that shares the name).
+    /// S2: what a staged reference value (`StagedBinding`) borrows, by the
+    /// borrowed place of every borrow into the place on `row`, and when the
+    /// binding gets it. The one producer for the store's dot and the
+    /// borrow's, so a dot that merges both says it once.
+    fn staged_ref_line(&self, row: usize, sb: crate::facts::draw_model::StagedBinding) -> Option<String> {
+        use crate::svg_generator::hover_messages as hm;
+        let name = self.rap.name();
+        let mut lenders: Vec<String> = Vec::new();
+        let mut mutable = false;
+        for a in self.arrows_at(row) {
+            let Arrow::Borrow { holder, lender, kind, .. } = a else { continue };
+            if holder != name { continue; }
+            let rec = self.body.model.arrow_records.iter().find(|r| r.arrow == *a);
+            let label = styled_name_html(&rec.and_then(|r| r.place_label.clone().filter(|_| r.projected)).unwrap_or_else(|| lender.clone()));
+            // (A borrow of a temporary, `&String::from("x")`, says so.)
+            let temporary = rec.and_then(|r| r.loan).and_then(|id| self.table.loan(self.body.function, id)).is_some_and(|i| i.source == "temporary");
+            let label = if temporary { format!("the temporary {label}") } else { label };
+            mutable |= LoanKind::from_fact(kind).exclusive();
+            if !lenders.contains(&label) { lenders.push(label); }
+        }
+        if lenders.is_empty() { return None; }
+        let how = if mutable { "mutably" } else { "immutably" };
+        // (D1's arm wording, `event_dot_branch_value_borrows`, for a branch.)
+        Some(match (sb.init, lenders.as_slice()) {
+            (crate::facts::draw_model::LetInit::Branch, [one]) =>
+                format!("This branch's value {how} borrows {one}; it is stored in {} after the branches join.", styled_name_html(name)),
+            (crate::facts::draw_model::LetInit::Branch, _) =>
+                format!("The selected branch's value {how} borrows {}; it is stored in {} after the branches join.", lenders.join(" or "), styled_name_html(name)),
+            _ => hm::staged_binding_value(name, Some(&format!("{how} borrows {}", lenders.join(" or "))), sb.init),
+        })
+    }
+
+    /// S2: what a `let` binding's value is, as its staged value says it
+    /// ("owns a resource") and as the binding gets it.
+    fn binding_value(&self, local: Option<rustc_middle::mir::Local>) -> (Option<&'static str>, String) {
+        binding_value(self.rap, self.value_type(self.rap.name(), local).is_some_and(|t| t.copy))
+    }
+
     fn value_type(&self, column: &str, local: Option<rustc_middle::mir::Local>) -> Option<crate::facts::semantics::ValueType> {
         local.and_then(|l| self.table.column_value_type(self.body.function, column, Some(l)))
             .or_else(|| self.table.place_value_type(self.body.function, column, &self.place.locals))
@@ -1970,6 +2154,61 @@ impl<'a> Ctx<'a> {
         out
     }
 
+    /// JOIN.R2: why the incoming paths of a join differ for this place, per
+    /// arm that reaches it: what the arm moved out of the place (each part,
+    /// its destination and row), or that it moved nothing (its pattern's
+    /// variant has no payload, or it took a copy).
+    fn join_incoming_causes(&self, branch: rustc_hir::HirId) -> Option<String> {
+        use crate::svg_generator::hover_messages as hm;
+        let key = crate::facts::draw_model::branch_key(branch);
+        let name = self.rap.name();
+        let n = styled_name_html(name);
+        let pb = self.place.plan.branches.get(&key)?;
+        let labels = self.body.arm_labels.get(&key)?;
+        let mut causes = Vec::new();
+        let mut moved_on = 0;
+        for arm in pb.arms.iter().filter(|a| a.leaves.is_empty()) {
+            let label = hm::escape_tooltip_name(labels.get(arm.index)?);
+            let on = |b: &&ModelBoundary| arm.legs.contains(&b.leg);
+            // (A move on a branch nested in the arm happens on some of the
+            // arm's paths only: no single cause for the arm, say less.)
+            let depth = |leg: &str| leg.split('/').filter(|a| !a.is_empty()).count();
+            let own = arm.legs.iter().map(|l| depth(l)).min()?;
+            if self.place.boundaries.iter().filter(on).any(|b| b.effects.contains(&Fx::Move) && depth(&b.leg) > own) { return None; }
+            let mut moves: Vec<String> = Vec::new();
+            for mb in self.place.boundaries.iter().filter(on).filter(|b| b.effects.contains(&Fx::Move)) {
+                let after = self.cell_after_at(&mb.leg, mb.row).and_then(|o| o.cell.ok());
+                for (part, dest) in self.projected_moves_at(mb, after) {
+                    let to = dest.filter(|d| d != "<return>").map_or_else(|| "the caller".to_owned(), |d| styled_name_html(&d));
+                    moves.push(format!("{} was moved to {to} at L{}", styled_name_html(&part), mb.row));
+                }
+            }
+            if !moves.is_empty() {
+                moved_on += 1;
+                causes.push(format!("on the {label} path, {}", moves.join(" and ")));
+            } else if self.body.fieldless_arms.contains(&(key.clone(), arm.index)) {
+                causes.push(format!("on the {label} path, nothing was moved out of {n}: {label} carries no payload"));
+            } else {
+                let copies: Vec<(String, Option<String>)> = self.place.boundaries.iter().filter(on).filter(|b| b.effects.contains(&Fx::Copy))
+                    .flat_map(|b| self.arrows_at(b.row).filter_map(|a| match a {
+                        Arrow::Copy { from, to, .. } if from == name => Some((shown(to)?, payload_source(self.body, a))),
+                        _ => None,
+                    })).collect();
+                causes.push(match copies.first() {
+                    Some((to, Some(part))) => format!("on the {label} path, {} got a copy of {} and nothing was moved out of {n}",
+                        styled_name_html(to), styled_name_html(part)),
+                    Some((to, None)) => format!("on the {label} path, {} got a copy and nothing was moved out of {n}", styled_name_html(to)),
+                    None => format!("on the {label} path, nothing was moved out of {n}"),
+                });
+            }
+        }
+        (moved_on > 0 && causes.len() > moved_on).then(|| {
+            let mut text = causes.join("; ");
+            text.replace_range(..1, &text[..1].to_ascii_uppercase());
+            format!("{text}. The borrow checker treats {n} as partly moved after the branches join, so {n} can't be used as a whole")
+        })
+    }
+
     /// Join text has one producer for structural and deferred bindings.
     fn join_title(&self, branch: Option<rustc_hir::HirId>, row: usize, before: Option<&Permission>) -> String {
         use crate::facts::table::Init;
@@ -2016,6 +2255,7 @@ impl<'a> Ctx<'a> {
                     self.rap, self.table, self.body.function, row, cell,
                     &|f| self.table.join_field_cell(self.body.function, jc, f),
                 )
+                .or_else(|| branch.and_then(|branch| self.join_incoming_causes(branch)))
                 .unwrap_or_else(hm::event_dot_branch_merge_conditional_ends)
             } else if cell.init == Init::Moved {
                 if jc.runtime_init == Some(Init::Moved) {
@@ -2115,7 +2355,10 @@ impl<'a> Ctx<'a> {
                         Some(CellRef::Join(branch)) => Some(*branch),
                         _ => None,
                     });
-                let text = if b.changed && b.branch.is_none() && b.looped.is_some() {
+                let text = if let Some(sb) = b.staged {
+                    // S2: a nested branch's join inside the initializer.
+                    hm::staged_binding_value(name, self.binding_value(local).0, sb.init)
+                } else if b.changed && b.branch.is_none() && b.looped.is_some() {
                     hm::event_dot_loop_head_maybe_moved(name)
                 } else { self.join_title(branch, b.row, before) };
                 lines.push(text);
@@ -2165,6 +2408,14 @@ impl<'a> Ctx<'a> {
                 }
             }
             _ => {}
+        }
+
+        // S2: the binding comes into existence here, where its `let`
+        // finishes (`BindingCompletion`): before the row's other effects,
+        // and before a join's account of the branches.
+        if b.binds.is_some() {
+            if b.structure != "join" { events.push("acquire"); }
+            lines.insert(0, format!("{} here, where its `let` finishes", self.binding_value(local).1));
         }
 
         let is_projected_move_arrow = |a: &Arrow| -> bool {
@@ -2225,6 +2476,25 @@ impl<'a> Ctx<'a> {
 
         for effect in effects {
             match effect {
+                // S2: a store into the binding's slot before its `let`
+                // finishes: the initializer's value, not yet the binding's.
+                // (Before the binding exists nothing moves or copies out of
+                // it: a copy or move here is the staged value's receipt too.)
+                Fx::Init | Fx::Copy | Fx::Move if b.staged.is_some() => {
+                    if events.contains(&"staged_init") { continue; }
+                    let staged = b.staged.expect("guarded");
+                    events.push("staged_init");
+                    // (A reference says what the staged value borrows.)
+                    let holds = staged_holds(self.table, self.body.function, self.rap, after_cell)
+                        .or_else(|| matches!(self.init_protocol(b.row), Some(Protocol::Call)).then(||
+                            if self.binding_value(local).0 == Some("owns a resource") { "is the resource the closure call returns" }
+                            else { "is the value the closure call returns" }.to_owned()));
+                    // (A reference with no borrow here, a literal's: what it refers to.)
+                    let refers = reference_lenders_at(self.body, self.table, self.place, self.rap, &b.leg, b.row, self.cols).filter(|_| self.rap.is_ref())
+                        .map(|ls| format!("is a {} reference to {}", if self.rap.is_mutref() { "mutable" } else { "shared" }, ls.into_iter().collect::<Vec<_>>().join(" or ")));
+                    lines.push(self.staged_ref_line(b.row, staged).filter(|_| self.rap.is_ref())
+                        .unwrap_or_else(|| hm::staged_binding_value(name, refers.as_deref().or(holds.as_deref()).or(self.binding_value(local).0), staged.init)));
+                }
                 // D13: a value the desugaring hands over (the loop's next
                 // item, a closure call's result) is stated as the written
                 // construct's.
@@ -2427,6 +2697,12 @@ impl<'a> Ctx<'a> {
                         })).flatten();
                         let via = to.as_deref().map(|to| format!(" ({})", styled_name_html(to))).unwrap_or_default();
                         let to_caller = to.as_deref() == Some("<return>") || to.as_deref() == Some("the caller");
+                        // (S2: moved into an initializer's value a `let` binding
+                        // gets only where its `let` finishes.)
+                        let staged_to = self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                            Arrow::Move { from, to, row } if from == name && *row == b.row => r.staged_binding.zip(shown(to)),
+                            _ => None,
+                        });
                         lines.push(match (to.as_deref(), folded) {
                             (_, Some(Protocol::ForLoop)) => format!("{n}'s {res} is moved into the `for` loop's iterator{via}"),
                             (_, Some(Protocol::Try)) => format!("{n}'s {res} is moved into the `?` operator{via}"),
@@ -2444,6 +2720,11 @@ impl<'a> Ctx<'a> {
                                     None => format!("{what} is moved out") }
                             },
                             (_, None) if to_caller => format!("{n}'s {res} is moved to the caller"),
+                            (_, None) if staged_to.is_some() => {
+                                let (sb, to) = staged_to.expect("guarded");
+                                let what = format!("{n}'s {res} is moved into");
+                                hm::staged_binding_move(&what, &to, sb.init)
+                            }
                             (_, None) if exact_destination.is_some() => format!("{n}'s {res} is moved to {}", styled_name_html(exact_destination.as_ref().unwrap())),
                             _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                         });
@@ -2571,12 +2852,18 @@ impl<'a> Ctx<'a> {
                     }
                     // D1: a loan into an arm's value whose destination gets it
                     // only at the join (the model's `staged_branch_result` record).
-                    let staged_branch_result = |a: &Arrow| self.body.model.arrow_records.iter().find(|r| r.arrow == *a && r.staged_branch_result);
+                    // (S2: or an arm's value a `let` binding gets at the join.)
+                    let staged_branch_result = |a: &Arrow| self.body.model.arrow_records.iter().find(|r| r.arrow == *a
+                        && (r.staged_branch_result || r.staged_binding.is_some_and(|sb| sb.init == crate::facts::draw_model::LetInit::Branch)));
                     // (Every arm's lender, when the arms share the row: `(if c
                     // { &x } else { &s }, 1)`.)
+                    // (S2: or the value of a block or loop a `let` binding
+                    // gets where its `let` finishes.)
+                    let staged_value = |a: &Arrow| staged_branch_result(a).or_else(|| self.body.model.arrow_records.iter()
+                        .find(|r| r.arrow == *a && r.staged_binding.is_some()));
                     let mut staged: Vec<String> = Vec::new();
                     for a in self.arrows_at(b.row) {
-                        if let (Arrow::Borrow { holder, lender, .. }, Some(r)) = (a, staged_branch_result(a)) {
+                        if let (Arrow::Borrow { holder, lender, .. }, Some(r)) = (a, staged_value(a)) {
                             let label = r.place_label.clone().filter(|_| r.projected).unwrap_or_else(|| lender.clone());
                             if holder == name && !staged.contains(&label) { staged.push(label); }
                         }
@@ -2588,7 +2875,7 @@ impl<'a> Ctx<'a> {
                     let hold = self.arrows_at(b.row).find_map(|a| match a {
                         Arrow::Borrow { holder, lender, kind, .. } if holder == name
                             && (receives || shown(lender).as_deref() != Some(name.as_str())) =>
-                            Some((*kind, staged_branch_result(a).map(|_| staged.clone()),
+                            Some((*kind, staged_value(a).map(|_| staged.clone()).or_else(|| b.staged.map(|_| Vec::new())),
                                 arrow_borrow_facts(self.body, self.table, a, None, lender).1)),
                         _ => None,
                     });
@@ -2688,7 +2975,9 @@ impl<'a> Ctx<'a> {
                         events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
                         let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
                         if !self.rap.is_ref() && !self.rap.is_closure() && staged.is_none() { continue; }
-                        lines.push(if let Some(lenders) = staged {
+                        lines.push(if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b.row, sb)) {
+                            line
+                        } else if let Some(lenders) = staged {
                             hm::event_dot_branch_value_borrows(name, &lenders, mutable)
                         } else if self.rap.is_closure() {
                             let lenders: BTreeSet<_> = self.arrows_at(b.row).filter_map(|a| match a {
@@ -3782,7 +4071,13 @@ fn render_with(
         for key in forked.iter().filter(|key| !place.arm_forks.contains(&body.branches[**key].1) && deferred(key)) {
             let Some(join) = body.branches[*key].1 else { continue };
             let leaves = plan.get(*key).and_then(|b| b.lane.clone()).unwrap_or_default();
-            let line = ctx.join_title(body.branch_hirs.get(*key).copied(), join, None);
+            // (S2: a branch inside a staged `let` initializer joins the
+            // arms' values, which the binding gets where its `let` finishes.)
+            let line = match place.staged_branches.get(*key) {
+                Some(sb) => crate::svg_generator::hover_messages::staged_binding_value(rap.name(),
+                    binding_value(rap, vd.state_table.place_value_type(body.function, rap.name(), &place.locals).is_some_and(|t| t.copy)).0, sb.init),
+                None => ctx.join_title(body.branch_hirs.get(*key).copied(), join, None),
+            };
             let entry = at.entry((leaves, join)).or_default();
             if !entry.events.contains(&"branch_join") { entry.events.push("branch_join"); }
             if !entry.lines.contains(&line) { entry.lines.push(line); }
@@ -3931,7 +4226,9 @@ fn render_with(
                             Some(label) if out != *state => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), out_title()),
                             Some(label) => {
                                 let path = crate::svg_generator::hover_messages::state_arm_join(label);
-                                reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols)
+                                // (S2: not the binding's reference yet, before its `let` finishes.)
+                                let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
+                                reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols).filter(|_| !staged)
                                     .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
                             },
                             None => out_title(),

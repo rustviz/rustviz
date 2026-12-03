@@ -283,6 +283,8 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
         "whole_move" => text.match_indices(arg(0)).filter(|(i, _)| !text[..*i].chars().next_back().is_some_and(|c| ident(c) || c == '*' || c == '.')
                 && !text[*i + arg(0).len()..].chars().next().is_some_and(|c| ident(c) || c == '.' || c == '['))
             .filter(|(i, _)| !text[..*i].to_lowercase().ends_with("part of "))
+            // (Nor "the Some payload of o was moved": the payload is the subject.)
+            .filter(|(i, _)| !text[..*i].ends_with(" of "))
             .find_map(|(i, _)| {
                 let rest = &text[i + arg(0).len()..];
                 ["'s resource is moved", " is moved", "'s value is moved", " moves", " was moved"].iter()
