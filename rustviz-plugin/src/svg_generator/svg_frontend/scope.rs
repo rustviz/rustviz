@@ -159,11 +159,16 @@ pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
 /// A scope input and a drop fact describe the same compiler occurrence.
 /// Sharing a source row is insufficient (two exits may be on that row).
 pub(super) fn same_occurrence(end: &ScopeEnd, ev: &Ev) -> bool {
+    same_occurrence_at(end, &ev.occurrence)
+}
+
+/// `same_occurrence` for an occurrence (an `EffectId`'s, task A).
+pub(super) fn same_occurrence_at(end: &ScopeEnd, occurrence: &crate::facts::Occurrence) -> bool {
     use crate::facts::schema::{ScopeInput, SegmentPoint};
     end.inputs.iter().any(|input| match input {
-        ScopeInput::Normal { effect, .. } => ev.occurrence.exit.is_none() && effect.at == ev.occurrence.at,
-        ScopeInput::Exit(SegmentPoint::Before(at) | SegmentPoint::After(at)) => ev.occurrence.exit == Some(*at),
-        ScopeInput::Exit(SegmentPoint::Edge { from, to }) => ev.occurrence.exit == Some(*from) && ev.occurrence.successor == Some(*to),
+        ScopeInput::Normal { effect, .. } => occurrence.exit.is_none() && effect.at == occurrence.at,
+        ScopeInput::Exit(SegmentPoint::Before(at) | SegmentPoint::After(at)) => occurrence.exit == Some(*at),
+        ScopeInput::Exit(SegmentPoint::Edge { from, to }) => occurrence.exit == Some(*from) && occurrence.successor == Some(*to),
         ScopeInput::Unlocated => false,
     })
 }

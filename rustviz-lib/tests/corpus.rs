@@ -56903,3 +56903,132 @@ fn single_t2_book_folded_transfers_keep_their_fact() {
         assert!(!t.contains(forbidden), "{fixture} {id}: {t}");
     }
 }
+
+/// Task A (geometry redesign, `RV3_SINGLE=1`): the attributes of the mark
+/// whose `data-rv-id` is exactly `id`. (An arrow's id has a `>` in it, so
+/// the tag is read attribute by attribute, not to the next `>`.)
+fn rv_mark(svg: &str, id: &str) -> Option<BTreeMap<String, String>> {
+    let at = svg.find(&format!(" data-rv-id=\"{id}\""))?;
+    let start = svg[..at].rfind('<')?;
+    let mut rest = &svg[start + 1..];
+    rest = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    let mut out = BTreeMap::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with('>') || rest.starts_with("/>") || rest.is_empty() { return Some(out); }
+        let eq = rest.find("=\"")?;
+        let name = rest[..eq].to_owned();
+        let value_end = rest[eq + 2..].find('"')?;
+        out.insert(name, rest[eq + 2..eq + 2 + value_end].to_owned());
+        rest = &rest[eq + 2 + value_end + 1..];
+    }
+}
+
+/// A mark's space-separated identity tokens (`site`, `effect`, ...).
+fn rv_tokens(mark: &BTreeMap<String, String>, attr: &str) -> BTreeSet<String> {
+    mark.get(&format!("data-rv-{attr}")).map_or_else(BTreeSet::new, |v| v.split(' ').map(str::to_owned).collect())
+}
+
+/// Task A: every mark the single-source renderer paints names the exact
+/// MIR sites, effects and loans it stands for (`data-rv-site`,
+/// `data-rv-effect`, `data-rv-loan`, `data-rv-from-site`; see
+/// `rustviz-plugin/docs/element-ids.md`), so a checker binds a mark to
+/// one compiler identity instead of a `(lane, row)`. Each case below names
+/// its independent witness: the borrowck MIR (`rustc -Zdump-mir=renumber`
+/// at the pinned nightly; `bbN[i]` is a statement, `~bbM[0]` the successor
+/// a loan ends on, `^bbK[j]` the exit a shared cleanup runs for). The
+/// default renderer writes none of these attributes.
+#[test]
+fn single_marks_bind_their_mir_identities() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        let svg = run_with_local_backend("site_identity_pins").timeline_panel_string();
+        for attr in [" data-rv-site=", " data-rv-effect=", " data-rv-loan=", " data-rv-from-site=", " data-rv-origin="] {
+            assert!(!svg.contains(attr), "the default renderer writes no task A identity ({attr})");
+        }
+        return;
+    }
+    let mark = |fixture: &str, id: &str| -> BTreeMap<String, String> {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        rv_mark(&svg, id).unwrap_or_else(|| panic!("{fixture}: no mark {id}"))
+    };
+    let effects = |fixture: &str, id: &str| rv_tokens(&mark(fixture, id), "effect");
+    let has = |fixture: &str, id: &str, want: &[&str], not: &[&str]| {
+        let got = effects(fixture, id);
+        for w in want { assert!(got.contains(*w), "{fixture} {id}: effect {w} missing from {got:?}"); }
+        for n in not { assert!(!got.contains(*n), "{fixture} {id}: effect {n} belongs to another mark: {got:?}"); }
+    };
+
+    // K031 (`break_field_out_1280`, `in_match`): m.name's move is the
+    // match arm's `break m.name` (MIR `bb9[0]: _2 = move (_4.0)`), and the
+    // break exit's drop of m runs after it (`bb9[1]: drop(_4)`, exit
+    // bb9[0]). The arrow to r starts at one of that dot's own sites.
+    let k031 = "m.name@L48:dot:move+owner_go_out_of_scope";
+    has("break_field_out_1280", k031, &["Move@bb9[0]/_4.0", "Drop@bb9[1]^bb9[0]/_4"], &[]);
+    let arrow = mark("break_field_out_1280", "m.name>r@L48:arrow:move");
+    assert!(rv_tokens(&arrow, "effect").contains("Move@bb9[0]/_4.0"), "K031 arrow: {arrow:?}");
+    let from = rv_tokens(&arrow, "from-site");
+    assert!(!from.is_empty() && from.is_subset(&rv_tokens(&mark("break_field_out_1280", k031), "site")),
+        "K031: the arrow's source site {from:?} is not the move dot's");
+
+    // K385 (`try_in_branch`): one MIR drop of v (`bb20[1]: drop(_1)`) runs
+    // for both early exits. The `return` at L9 (exit bb14[3], after `s.len()`
+    // releases v's loans on `bb9[11] -> bb12`) and the `?` at L8 (exit
+    // bb10[4]) each bind their own occurrence of it.
+    has("try_in_branch", "v@L9:dot:static_reacquire+exit_path_drop",
+        &["BorrowEnd@bb9[11]~bb12[0]/loan0", "Drop@bb20[1]^bb14[3]/_1"], &["Drop@bb20[1]^bb10[4]/_1"]);
+    has("try_in_branch", "v@L8:dot:owner_go_out_of_scope+conditional_release",
+        &["Drop@bb20[1]^bb10[4]/_1"], &["Drop@bb20[1]^bb14[3]/_1"]);
+
+    // K276 (`match_guard_reads_binding`) and `guard`: a guard's attempt,
+    // success and failure are three effects of one loan on one row. The
+    // guard borrows the payload (K276 `bb8[1]`, guard `bb3[1]`); on
+    // success the borrow ends after the guard-binding read (`bb10[3]`,
+    // `bb5[3]`), on failure on the `switchInt` edge to the next arm
+    // (`bb9[2] -> bb11`, `bb4[2] -> bb6`).
+    for (fixture, row, loan, attempt, success, failure) in [
+        ("match_guard_reads_binding", 4, "loan2", "bb8[1]", "bb10[3]~bb10[4]", "bb9[2]~bb11[0]"),
+        ("site_identity_pins", 20, "loan0", "bb3[1]", "bb5[3]~bb5[4]", "bb4[2]~bb6[0]"),
+    ] {
+        let (attempt, success, failure) = (format!("Borrow@{attempt}/{loan}"), format!("BorrowEnd@{success}/{loan}"), format!("BorrowEnd@{failure}/{loan}"));
+        has(fixture, &format!("opt@L{row}:dot:static_lend"), &[&attempt], &[&success, &failure]);
+        let (success_mark, failure_mark) = if row == 4 { ("static_reacquire+move", "conditional_release") } else { ("move+conditional_release", "static_reacquire") };
+        has(fixture, &format!("opt@L{row}:dot:{success_mark}"), &[&success], &[&attempt, &failure]);
+        has(fixture, &format!("opt@L{row}:dot:{failure_mark}"), &[&failure], &[&attempt, &success]);
+    }
+
+    // K113 (`rv3_1907_shared_row_reservation` L24): three controls on one
+    // row (`switchInt` at bb23[0], bb24[5], bb27[2]). o2 is lent at
+    // `bb24[2]: _63 = &_39`; the loan ends on the second control's
+    // failure edge (`bb24[5] -> bb66`) and before the third
+    // (`bb26[6] -> bb27`). Its two release marks keep the two edges apart.
+    let k113 = "edition2024/rv3_1907_shared_row_reservation";
+    has(k113, "o2@L24:dot:static_lend+static_reacquire", &["Borrow@bb24[2]/loan10", "BorrowEnd@bb26[6]~bb27[0]/loan10"], &["BorrowEnd@bb24[5]~bb66[0]/loan10"]);
+    has(k113, "o2@L24:dot:static_reacquire", &["BorrowEnd@bb24[5]~bb66[0]/loan10"], &["BorrowEnd@bb26[6]~bb27[0]/loan10", "Borrow@bb24[2]/loan10"]);
+    assert!(!rv_tokens(&mark(k113, "o2@L24:dot:branch"), "site").is_empty(), "K113: the fork dot names its control site");
+
+    // A move, then a reinitialisation with the same permission (`reinit`):
+    // `bb0[1]` initialises s, `bb1[2]: _2 = move _1` moves it, `bb3[0]:
+    // _1 = move _3` gives it a new value. The two acquire dots are two
+    // sites with two effects, and the move arrow leaves the move's site.
+    let pins = "site_identity_pins";
+    let (first, again) = (mark(pins, "s@L28:dot:acquire"), mark(pins, "s@L30:dot:acquire"));
+    assert_eq!(rv_tokens(&first, "effect"), BTreeSet::from(["Init@bb0[1]/_1".to_owned()]));
+    assert_eq!(rv_tokens(&again, "effect"), BTreeSet::from(["Init@bb3[0]/_1".to_owned()]));
+    assert!(rv_tokens(&first, "site").is_disjoint(&rv_tokens(&again, "site")), "two values of s share a site: {first:?} {again:?}");
+    has(pins, "s@L29:dot:move", &["Move@bb1[2]/_1"], &["Init@bb3[0]/_1"]);
+    let moved = mark(pins, "s>t@L29:arrow:move");
+    assert!(rv_tokens(&moved, "from-site").is_subset(&rv_tokens(&mark(pins, "s@L29:dot:move"), "site"))
+        && !rv_tokens(&moved, "from-site").is_empty(), "the move arrow's source is the move's site: {moved:?}");
+
+    // One cleanup reached from two exits (`two_exits`): `bb13[0]:
+    // drop(_3)` runs after the `return` (exit bb2[0]) and after the `?`
+    // (exit bb8[4], `from_residual`). Each exit's dot binds its own.
+    has(pins, "s@L40:dot:exit_path_drop", &["Drop@bb13[0]^bb2[0]/_3"], &["Drop@bb13[0]^bb8[4]/_3"]);
+    has(pins, "s@L42:dot:exit_path_drop", &["Drop@bb13[0]^bb8[4]/_3"], &["Drop@bb13[0]^bb2[0]/_3"]);
+
+    // A reference wholly within one row (`one_row`): `bb0[3]: _4 = &_1`,
+    // ended by the call on `bb0[5] -> bb1`. One mark, one loan, both ends.
+    let lent = mark(pins, "s@L48:dot:static_lend+static_reacquire");
+    assert_eq!(rv_tokens(&lent, "loan"), BTreeSet::from(["0".to_owned()]));
+    has(pins, "s@L48:dot:static_lend+static_reacquire", &["Borrow@bb0[3]/loan0", "BorrowEnd@bb0[5]~bb1[0]/loan0"], &[]);
+}

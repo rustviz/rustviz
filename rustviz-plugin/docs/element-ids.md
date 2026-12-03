@@ -200,6 +200,31 @@ On a `bracket`, the state where the reference's borrow starts:
 `full_privilege` (a `&mut` reference, or a `&` one the only reader) or
 `partial_privilege`.
 
+## Compiler identities (`RV3_SINGLE=1` only)
+
+The single-source renderer also writes, on every mark it paints, the
+compiler identities the mark stands for, so a checker binds a mark to an
+exact MIR observation, effect or loan instead of a `(column, line)`. The
+default renderer writes none of them. Each value is a space-separated
+list; an empty one is omitted.
+
+| Attribute | On | Value |
+|---|---|---|
+| `data-rv-site` | `dot`, `line`, `branch_line`, `bracket`, `stop_bar`, `note` | The sites (observations) the mark is drawn from, as `{body}:{site}`: `body` is the function's `DefIndex`, `site` an index into that body's site arena (`RV3_SITE_DUMP=1` prints it). A stroke lists the observations its run passes through. |
+| `data-rv-from-site`, `data-rv-to-site` | strokes, `arrow`, `fn`, `call` | A stroke's first and last site; an arrow's source and destination sites (the column's own site of the arrow's effect). |
+| `data-rv-effect` | `dot`, `arrow`, `fn`, `call`, `note` | The fact effects stated there, as `{role}@{location}[~{successor}][^{exit}]/{slot}`: `Move@bb9[0]/_4.0` (a move out of `_4.0` at `bb9[0]`), `BorrowEnd@bb4[2]~bb6[0]/loan0` (loan 0 ends on the edge from `bb4[2]` to `bb6[0]`), `Drop@bb13[0]^bb2[0]/_3` (the drop at `bb13[0]` run for the exit at `bb2[0]`; another exit through the same cleanup is another effect). The slot is a MIR place (`_2`, `(*_3).1`, `(_1@1).0` for a variant's field), `opN` / `result` for a call's operand or result, or `loanN`. |
+| `data-rv-loan` | marks that issue or end a loan | Borrowck loan indices. |
+| `data-rv-origin` | marks with no fact effect of their own, or one the renderer refuses to choose | Why: `argument` (a parameter's value on entry: no MIR statement), `fn_exit`, `scope_end_without_effect`, `scope_end_exit_ambiguous` (two exits share the instruction and the scope end's inputs don't say which), `cleanup_without_effect_id`, `value_transfer_without_effect_id`, `one_of_calls` (one of several same-row calls the arrows don't tell apart), `unbound_stroke:{rule}` (a stroke no observation bounds), `teaching:…`, `arrow_without_effect`, … |
+| `data-rv-rule` | strokes | The row planner's rules that placed the stroke (`observed`, `receipt`, `arm_entry`, `inactive_arm`, `fork_cell`, …): a stroke with only planner rules is derived, not observed. |
+
+`RV3_SITE_CENSUS=1` prints the handoff census on stderr: every effect a
+drawn column's boundaries carry and whether a mark painted it
+(`RV3_ORIGIN`), every painted dot's identity (`RV3_MARK`), every fact
+effect with its source row (`RV3_EFFECT`), and effect kinds a boundary
+states without an occurrence (`RV3_KIND_WITHOUT_ORIGIN`).
+`single_marks_bind_their_mir_identities` in `rustviz-lib/tests/corpus.rs`
+pins these on review witnesses against independent MIR.
+
 ## Stability and tests
 
 - `rustviz-lib/tests/corpus.rs`: every fixture's panels pass

@@ -347,7 +347,14 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
     };
     let (cx, cy) = (dot.x, dot.y);
     let kind = if dot.event { rv_attrs::DOT } else { rv_attrs::CALL };
-    let rv = Rv::new(kind).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).attrs();
+    // (Task A: a call icon is the given arrows' calls that pass the column
+    // here: their identities.)
+    let identity = if dot.event { String::new() } else {
+        let ids: Vec<usize> = dot.operation_ids.iter().copied().chain(dot.lines.iter().filter_map(|(lend, _)| *lend)).collect();
+        let parts: Vec<String> = ids.into_iter().map(arrow_identity).collect();
+        rv_attrs::merge_identity(parts.iter().map(String::as_str))
+    };
+    let rv = Rv::new(kind).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs();
     if !dot.event {
         let data = FunctionDotData { hash: dot.hash, x: cx, y: cy, title };
         return registry.render("function_dot_template", &WithRv { data: &data, rv }).unwrap();
@@ -5875,6 +5882,14 @@ thread_local! {
     static ARROW_ENDS: std::cell::Cell<Option<&'static BTreeMap<(usize, u64), TimelineColumnData>>> = const { std::cell::Cell::new(None) };
     /// Their rows' events (the walk's `event_line_map` for them).
     static ARROW_LINE_MAP: std::cell::Cell<Option<&'static BTreeMap<usize, Vec<ExternalEvent>>>> = const { std::cell::Cell::new(None) };
+    /// Task A: a given arrow's identity attributes (`data-rv-effect`,
+    /// `data-rv-loan`, `data-rv-from-site`, `data-rv-to-site`), by event id.
+    static ARROW_IDENTITY: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
+/// Task A: the identity attributes of a given arrow (empty for the walk's).
+fn arrow_identity(id: usize) -> String {
+    ARROW_IDENTITY.with(|t| t.borrow().get(&id).cloned()).unwrap_or_default()
 }
 
 /// The first id of the given arrows' events: no walk event has one this
@@ -5917,6 +5932,7 @@ pub(super) fn render_given_arrows(
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
+    identities: BTreeMap<usize, String>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     positions: DotPositions,
     legs: Vec<Piece>,
@@ -5940,6 +5956,7 @@ pub(super) fn render_given_arrows(
     ARROW_LOANS.with(|t| *t.borrow_mut() = loans);
     ARROW_NAMED_ENDS.with(|t| *t.borrow_mut() = named_ends);
     ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
+    ARROW_IDENTITY.with(|t| *t.borrow_mut() = identities);
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
@@ -5965,7 +5982,8 @@ pub(super) fn render_given_arrows(
         };
         let title = ARROW_TITLES.with(|t| t.borrow().get(&event.get_id()).cloned()).unwrap_or(title);
         let kind = rv_attrs::external_event_name(event);
-        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
+        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row)
+            .identity(&arrow_identity(event.get_id())).attrs();
         let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
         let head = format!("{},{} {},{y} {},{}", x + 38, y - 5, x + 48, x + 38, y + 5);
         out.arrows.push_str(&format!(
@@ -5993,6 +6011,7 @@ pub(super) fn render_given_arrows(
     ARROW_PROBES_LEFT.with(|d| d.set(None));
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
+    ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
     ARROW_NAMED_ENDS.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
@@ -7943,7 +7962,8 @@ fn render_generic_arrow(
         head_points: String::new(),
         title: title,
         rv: Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))
-            .var(&rv_attrs::party_name(from)).to(&rv_attrs::party_name(to)).row(*line_number).attrs(),
+            .var(&rv_attrs::party_name(from)).to(&rv_attrs::party_name(to)).row(*line_number)
+            .identity(&arrow_identity(external_event.get_id())).attrs(),
         key: (external_event.get_id(), *line_number),
         names: (rv_attrs::party_name(from).to_string(), rv_attrs::party_name(to).to_string()),
         columns: (from.extract_rap().map(|r| *r.hash()), to.extract_rap().map(|r| *r.hash())),
@@ -8028,7 +8048,8 @@ fn render_generic_arrow(
                 hash: from_function.hash.to_owned() as u64,
                 title: hover_messages::function_logo_title(from_function),
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
-                    .var(&from_function.name).to(&rv_attrs::party_name(to_variable)).row(*line_number).attrs(),
+                    .var(&from_function.name).to(&rv_attrs::party_name(to_variable)).row(*line_number)
+                    .identity(&arrow_identity(external_event.get_id())).attrs(),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), var: from_function.name.clone(),
@@ -8157,7 +8178,8 @@ fn render_generic_arrow(
                 hash: to_function.hash.to_owned() as u64,
                 title: styled_fn_name,
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
-                    .var(&rv_attrs::party_name(from_variable)).to(&to_function.name).row(*line_number).attrs(),
+                    .var(&rv_attrs::party_name(from_variable)).to(&to_function.name).row(*line_number)
+                    .identity(&arrow_identity(external_event.get_id())).attrs(),
             };
             dots.lanes.capture(Drawn {
                 key, tip: function_data.title.clone(), var: rv_attrs::party_name(from_variable).to_string(),
@@ -8255,7 +8277,7 @@ fn render_init_param_arrow(line_number: &usize, param: &ResourceAccessPoint, id:
         // have ArrowData populated and assembling the template
         // is overkill for one site.
         let rv = Rv::new(rv_attrs::ARROW).event("init_ref_param")
-            .var("caller").to(param.name()).row(*line_number).attrs();
+            .var("caller").to(param.name()).row(*line_number).identity(&arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), var: "caller".into(), to: param.name().to_string(),
             columns: (None, Some(*param.hash())),
@@ -8323,7 +8345,8 @@ fn render_argument_results(
             format!("The {} is passed to {destination}", value.trim_start_matches("the "))
         };
         let kind = rv_attrs::external_event_name(event);
-        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
+        let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row)
+            .identity(&arrow_identity(event.get_id())).attrs();
         let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
         let head = format!("{},{} {},{y} {},{}", x + 38, y - 5, x + 48, x + 38, y + 5);
         out.arrows.push_str(&format!(
@@ -8402,7 +8425,8 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
             if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&external_event.get_id()).cloned()) { title = given; }
         }
         let ev = rv_attrs::external_event_name(external_event);
-        let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number).attrs();
+        let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number)
+            .identity(&arrow_identity(external_event.get_id())).attrs();
         let rendered = format!(
             "        <g class=\"tooltip-trigger\" data-tooltip-text=\"{title}\"{rv}>\n\
                 \x20           <polyline class=\"arrow-shaft\" stroke-width=\"5px\" points=\"{source_x} {y} {bend_x} {y} {bend_x} {head_end_y}\" style=\"fill: none;\"/>\n\
@@ -8415,7 +8439,8 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
             y: y as i64 + 5,
             hash: f.hash as u64,
             title: hover_messages::function_logo_title(f),
-            rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number).attrs(),
+            rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number)
+                .identity(&arrow_identity(external_event.get_id())).attrs(),
         };
         dots.lanes.capture(Drawn {
             key, tip: title.clone(), var: f.name.clone(), to: "caller".into(),
@@ -8544,7 +8569,7 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         };
         let title = ARROW_TITLES.with(|t| t.borrow().get(id).cloned()).unwrap_or(title);
         let rv = Rv::new(rv_attrs::ARROW).event(rv_attrs::external_event_name(external_event))
-            .var(rap.name()).to("caller").row(*line_number).attrs();
+            .var(rap.name()).to("caller").row(*line_number).identity(&arrow_identity(*id)).attrs();
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),
@@ -10463,7 +10488,7 @@ fn render_branches(
                     String::new()
                 } else {
                     bars.bars.push((branch_x, y));
-                    render_stop_bar(rap.name(), *hash, row, branch_x, y, &title)
+                    render_stop_bar(rap.name(), *hash, row, branch_x, y, &title, "")
                 }
             } else {
                 String::new()
@@ -11183,7 +11208,7 @@ fn render_ref_line(
         if !rap.is_ref() { continue; }
         let append = |from: Boundary, to: Boundary, state: &State, output: &mut _, brackets: &mut _| {
             append_reference_bracket(output, registry, brackets, vd, &timeline.history, rap, &columns[&hash],
-                (from.row, to.row), (boundary_y(from), boundary_y(to)), state, None);
+                (from.row, to.row), (boundary_y(from), boundary_y(to)), state, None, "");
         };
         let mut open: Option<(Boundary, Boundary, State)> = None;
         for interval in &plan.intervals {
@@ -11217,6 +11242,7 @@ fn append_reference_bracket(
     (y1, y2): (i64, i64),
     state: &State,
     lender_title: Option<&str>,
+    identity: &str,
 ) {
     let mutable = rap.is_mutref();
     let styled = styled_name_html(rap.name());
@@ -11232,7 +11258,7 @@ fn append_reference_bracket(
         None => title,
     };
     let (svg, ends) = layout::reference_bracket(registry, BracketInput {
-        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title,
+        hash: *rap.hash(), name: &column.name, mutable, rows: (start, end), x: column.x_val, ys: (y1, y2), state, title, identity,
     });
     brackets.extend(ends);
     output.get_mut(&-1).unwrap().0.ref_line.push_str(&svg);

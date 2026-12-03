@@ -687,7 +687,8 @@ fn render_branch_run(paint: &ArmPaint, run: &[&BranchSeg], run_index: usize) -> 
                     .map_or_else(|| prev_seg.title.clone(), hover_messages::state_inactive_arm_unlit);
                 svg.push_str(&format!(
                     "            <line data-hash=\"{}\" class=\"hollow tooltip-trigger\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" data-tooltip-text=\"{}\"{} data-underline=\"none\" style=\"stroke-dasharray: {};\"/>\n",
-                    hash, prev_off.0, prev_off.1, curr_off.0, curr_off.1, bevel_title, seg_rv(prev_seg, wi).part(part).attrs(), dasharray,
+                    hash, prev_off.0, prev_off.1, curr_off.0, curr_off.1, bevel_title,
+                    seg_rv(prev_seg, wi).part(part).identity(&rv_attrs::merge_identity([prev_seg.provenance.as_str(), curr_seg.provenance.as_str()])).attrs(), dasharray,
                 ));
             }
         }
@@ -836,8 +837,8 @@ pub(crate) const STOP_BAR_HALF_W: f64 = 6.0;
 /// A stop bar across the column at `(x, y)`: the arm on `row` never
 /// reaches the join. Its hover polygon covers the bar's rows
 /// (`STOP_BAR_HOVER_HALF_H`).
-pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str) -> String {
-    let rv = Rv::new(rv_attrs::STOP_BAR).var(name).row(row).at(format!("stop {x} {y}"));
+pub(crate) fn render_stop_bar(name: &str, hash: u64, row: usize, x: f64, y: f64, title: &str, identity: &str) -> String {
+    let rv = Rv::new(rv_attrs::STOP_BAR).var(name).row(row).at(format!("stop {x} {y}")).identity(identity);
     format!(
         "            <line data-hash=\"{hash}\" class=\"tooltip-trigger\" x1=\"{}\" y1=\"{y}\" x2=\"{}\" y2=\"{y}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"stroke-width: 3px; stroke-linecap: round;\"/>\n            <polygon data-hash=\"{hash}\" class=\"tooltip-trigger\" points=\"{},{} {},{} {},{} {},{}\" data-tooltip-text=\"{title}\"{} data-underline=\"none\" style=\"fill:transparent; stroke:none; pointer-events:fill;\"/>\n",
         x - STOP_BAR_HALF_W, x + STOP_BAR_HALF_W, rv.attrs(),
@@ -866,6 +867,8 @@ pub(crate) struct BracketInput<'a> {
     pub ys: (i64, i64),
     pub state: &'a State,
     pub title: String,
+    /// Task A: the single renderer's identity attributes (`Rv::identity`).
+    pub identity: &'a str,
 }
 
 #[derive(Serialize, Clone)]
@@ -886,7 +889,7 @@ struct RefLineData {
 /// The bracket's SVG, and its two slanted ends: a head lengthened off a
 /// column (#1488) mustn't lie along one.
 pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) -> (String, [Piece; 2]) {
-    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title } = bracket;
+    let BracketInput { hash, name, mutable, rows: (start, end), x, ys: (y1, y2), state, title, identity } = bracket;
     let dy = (y2 - y1) / 5;
     let dx = BRACKET_DX;
     let data = RefLineData {
@@ -901,7 +904,7 @@ pub(crate) fn reference_bracket(registry: &Handlebars, bracket: BracketInput) ->
         dy,
         title,
         rv: format!("{} data-rv-reference-span=\"{y1}:{y2}\"",
-            Rv::new(rv_attrs::BRACKET).state(state).var(name).rows(start, end).attrs()),
+            Rv::new(rv_attrs::BRACKET).state(state).var(name).rows(start, end).identity(identity).attrs()),
     };
     let ends = [
         ((x as f64, y1 as f64), ((x + dx) as f64, (y1 + dy) as f64)),
