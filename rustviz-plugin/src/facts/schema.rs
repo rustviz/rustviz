@@ -413,6 +413,19 @@ pub struct BodyFacts {
     /// Their rows' states are those of the checked path.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub dead_lines: BTreeSet<usize>,
+    /// Those lines as regions, each with why it never runs (`notes`).
+    #[serde(skip)]
+    pub(crate) dead_regions: Vec<super::notes::DeadRegion>,
+    /// The rows with code that runs (`notes`: a region another body's
+    /// rows share is named by its body).
+    #[serde(skip)]
+    pub(crate) run_lines: BTreeSet<usize>,
+    /// Each join only the borrow checker reaches, with why (`notes`).
+    #[serde(skip)]
+    pub(crate) checked_joins: Vec<(rustc_hir::HirId, super::notes::DeadCause)>,
+    /// Each `let … else` binding's store that runs (`notes`).
+    #[serde(skip)]
+    pub(crate) let_else_stores: Vec<super::notes::LetElseStore>,
     /// Source arms for which none of the MIR entry edges executes.
     #[serde(skip)]
     pub(crate) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,

@@ -72,6 +72,21 @@ pub(crate) struct SingleBody {
     /// Box writes retain the existing Box replacement wording.
     pub deref_writes: BTreeSet<(String, usize)>,
     pub teaching: crate::facts::teaching::TeachingEffects,
+    /// N2: the regions that never run, the `let … else` stores and the
+    /// loops, each owed a note (`facts::notes`).
+    pub dead_regions: Vec<crate::facts::notes::DeadRegion>,
+    pub let_else_stores: Vec<crate::facts::notes::LetElseStore>,
+    pub loop_notes: Vec<crate::facts::notes::LoopNote>,
+    /// The rows of joins only the borrow checker reaches with no region
+    /// that never runs beside them, with why.
+    pub checked_joins: Vec<(usize, crate::facts::notes::DeadCause)>,
+    /// The rows with code of this body that runs, and how its notes name
+    /// it where another body's code shares a row (`inner`, the closure).
+    pub run_rows: BTreeSet<usize>,
+    pub label: String,
+    /// The transfers (by MIR location) whose value is read from a static,
+    /// with the static's path.
+    pub static_sources: BTreeMap<rustc_middle::mir::Location, String>,
 }
 
 pub(crate) fn reference_writes(
@@ -345,12 +360,94 @@ pub(crate) fn single_body<'tcx>(
         aggregate_copies: facts.value_flow.aggregate_copies.clone(),
         deref_writes: deref_writes(tcx, body, facts),
         teaching: crate::facts::teaching::collect(tcx, body, facts),
+        dead_regions: facts.dead_regions.clone(),
+        let_else_stores: facts.let_else_stores.clone(),
+        loop_notes: crate::facts::notes::loop_notes(tcx, body, facts, def_id),
+        checked_joins: facts.checked_joins.iter().filter_map(|&(hir, cause)| Some((table.join_row(def_id.to_def_id(), hir)?, cause)))
+            .filter(|(row, _)| !facts.dead_regions.iter().any(|r| r.rows.0 <= row + 1 && *row <= r.rows.1 + 1)).collect(),
         boundary_hirs: BTreeMap::new(),
+        static_sources: BTreeMap::new(),
+        run_rows: facts.run_lines.clone(),
+        label: match tcx.def_kind(def_id) {
+            rustc_hir::def::DefKind::Closure => "the closure".to_owned(),
+            _ => format!("`{}`", tcx.item_name(def_id.to_def_id())),
+        },
         annotations,
         model,
     };
+    out.static_sources = out.model.transfers.iter()
+        .filter_map(|t| Some((t.at, tcx.def_path_str(crate::facts::notes::static_source(tcx, body, t.at)?)))).collect();
     out.boundary_hirs = boundary_hirs(tcx, body, &out.model);
     out
+}
+
+/// N2: the notes a body's dots carry where the figure draws less than
+/// what runs. A `let … else` binding's dot (the store's MIR occurrence on
+/// the binding's place) says it applies only if the pattern matched. Each
+/// loop's one-pass note goes on the first dot of a pass (as rows go, then
+/// left to right), preferring a place the loop declares or that exists
+/// before it, then any dot on its rows outside the loops inside it, then
+/// any on its rows.
+fn body_notes(body: &SingleBody, dots: &mut [SingleDot], source_to_panel: &BTreeMap<usize, usize>, row_lines: &[Option<usize>]) {
+    let index = body.function.body.index;
+    let line = |d: &SingleDot| rv_attrs::line_of(d.row, row_lines);
+    for store in &body.let_else_stores {
+        for d in dots.iter_mut().filter(|d| d.body == index && d.locals.contains(&store.local) && d.at.contains(&store.at)) {
+            if !d.notes.contains(&titles::DotNote::LetElseSuccess) { d.notes.push(titles::DotNote::LetElseSuccess); }
+        }
+    }
+    for lp in &body.loop_notes {
+        let nested = |l: usize| lp.nested.iter().any(|&(h, e)| (h..=e).contains(&l));
+        let before: BTreeSet<u64> = dots.iter().filter(|d| d.body == index && line(d).is_some_and(|l| l < lp.head)).map(|d| d.hash).collect();
+        let best = dots.iter().enumerate().filter(|(_, d)| d.body == index).filter_map(|(i, d)| {
+            let l = line(d).filter(|l| (lp.head..=lp.end).contains(l))?;
+            let in_pass = (lp.pass.0..=lp.pass.1).contains(&l) || l == lp.head && !d.locals.is_disjoint(&lp.pattern);
+            let own = !d.locals.is_disjoint(&lp.declared) || before.contains(&d.hash);
+            let tier = if in_pass && own && !nested(l) { 0 } else if !nested(l) { 1 } else { 2 };
+            Some(((tier, d.row, d.x), i))
+        }).min();
+        let Some(((tier, ..), i)) = best else { continue };
+        let mut text = if lp.at_most_once && lp.always_enters {
+            crate::svg_generator::hover_messages::approx_note_loop_once()
+        } else {
+            crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once, lp.constant_pruned_backedge)
+        };
+        // (On a row of a loop inside it, the note names its loop.)
+        if tier == 2 {
+            let Some(head) = source_to_panel.get(&lp.head) else { continue };
+            text = text.replacen("this loop", &format!("the loop at L{head}"), 1);
+        }
+        dots[i].push_note_once(titles::DotNote::Loop(text));
+    }
+}
+
+/// The body a region's note names: the region's own, where code of
+/// another body that runs shares one of its rows.
+fn region_owner<'a>(bodies: &[SingleBody], body: &'a SingleBody, region: &crate::facts::notes::DeadRegion) -> Option<&'a str> {
+    let (a, b) = region.rows;
+    bodies.iter().any(|other| other.function.body != body.function.body && other.run_rows.range(a..=b).next().is_some())
+        .then_some(body.label.as_str())
+}
+
+/// A dead region's note (N2), its rows as the panel numbers them (none
+/// where the panel doesn't show them).
+fn dead_region_note(region: &crate::facts::notes::DeadRegion, source_to_panel: &BTreeMap<usize, usize>, rows: bool, within: Option<&str>) -> Option<String> {
+    let panel = |row: usize| source_to_panel.get(&row).copied();
+    let (lo, hi) = region.rows;
+    let rows = if rows { Some((panel(lo)?, panel(hi)?)) } else { None };
+    Some(crate::svg_generator::hover_messages::note_dead_region(rows, dead_why(region.cause, source_to_panel), within))
+}
+
+/// Why code never runs, its rows as the panel numbers them.
+fn dead_why(cause: crate::facts::notes::DeadCause, source_to_panel: &BTreeMap<usize, usize>) -> crate::svg_generator::hover_messages::DeadWhy {
+    use crate::facts::notes::DeadCause;
+    use crate::svg_generator::hover_messages::DeadWhy;
+    let panel = |row: usize| source_to_panel.get(&row).copied();
+    match cause {
+        DeadCause::Pattern { row } => DeadWhy::Pattern(panel(row)),
+        DeadCause::Constant { row, value } => DeadWhy::Constant(panel(row), value),
+        DeadCause::Unknown => DeadWhy::Unknown,
+    }
 }
 
 /// The slant into or out of an arm's column: a third of a row.
@@ -535,6 +632,10 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     };
     if transfer.alternative && transfer.how != "constant" { text.push_str(" is possible here"); }
     if transfer.reference { text.push_str(". The reference itself is transferred; the data it points to is not copied"); }
+    // (A static's value: the static itself stays, for the whole program.)
+    if let Some(item) = body.static_sources.get(&transfer.at) {
+        text.push_str(&format!(". {} is a static: it lives for the whole program and is never dropped", styled_name_html(item)));
+    }
     if let Some(cond) = exit { text = format!("{cond}: {text}"); }
     else if !leg.is_empty() {
         let labels: Vec<_> = leg_arms(leg).into_iter().filter_map(|(branch, arm)|
@@ -1788,6 +1889,9 @@ struct SingleDot {
     drop: bool,
     notes: Vec<titles::DotNote>,
     never_initialized: bool,
+    /// Its row is in a region that never runs (N2): it describes the
+    /// checked path only.
+    dead: bool,
     /// Scope ends this dot already states (`exit_scope_title`), so the
     /// drop census doesn't state them again.
     stated_ends: Vec<crate::facts::ScopeEnd>,
@@ -1800,6 +1904,12 @@ fn append_drop_note(dots: &mut [SingleDot], index: usize, text: &str) {
     let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
     for d in dots.iter_mut().filter(|d| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y) == key) {
         if !d.lines.iter().any(|line| line == text) { d.lines.push(text.to_owned()); }
+    }
+}
+
+impl SingleDot {
+    fn push_note_once(&mut self, note: titles::DotNote) {
+        if !self.notes.contains(&note) { self.notes.push(note); }
     }
 }
 
@@ -3446,6 +3556,8 @@ fn render_with(
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
+    // (N2: the regions that never run whose note a column's stroke carries.)
+    let mut noted_regions: BTreeSet<(rustc_hir::def_id::DefIndex, (usize, usize))> = BTreeSet::new();
     // The column strokes drawn (centre lines), for the arrow pass's
     // clearance: slanted legs and vertical stretches.
     let mut strokes: Vec<((f64, f64), (f64, f64))> = Vec::new();
@@ -3813,6 +3925,9 @@ fn render_with(
         // that leave it); a run before the first mark or after the last
         // is left undrawn.
         let mut trunk_runs: Vec<(usize, i64, usize, i64, State, Option<BTreeSet<String>>)> = Vec::new();
+        // The trunk's strokes with their rows, painted once the notes they
+        // carry are known (N2).
+        let mut trunk_lines: Vec<(State, VerticalLineData, (usize, usize))> = Vec::new();
         // The rows each lane's strokes cover, for the inactive arm
         // segments below.
         let mut drawn_spans: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
@@ -3945,13 +4060,13 @@ fn render_with(
                             contract::stroke(&ctx, kind, lane, p, Some(&part_state), &shown_part, lines, hash, None);
                         }
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
-                        let mut line = VerticalLineData {
+                        let line = VerticalLineData {
                             line_class: String::new(), hash, x1, x2, y1, y2,
                             title, opacity: 1.0, dasharray: "none".to_owned(),
                             rv: format!(" data-rv-leg=\"{lane}\"{}", rv_in(&shown_part, None)),
                         };
                         if lane.is_empty() {
-                            append_line(&shown_part, &mut line, rap, data, output, registry);
+                            trunk_lines.push((shown_part, line, (p, q)));
                         } else {
                             arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
                                 p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_part, title: line.title,
@@ -4145,6 +4260,42 @@ fn render_with(
                 }
             }
         }
+        // N2 (answer 4): each region of code that never runs gets one note
+        // on this column, on the stroke beside it: one that runs past the
+        // region's last row (overlapping it most), else one that ends on
+        // the row above it. (A mark names no row past its own, G6: the
+        // latter says "the code just below". A stroke already describing
+        // the checked path says it never runs.)
+        for region in &body.dead_regions {
+            let (a, b) = region.rows;
+            let overlap = |(p, q): (usize, usize)| q.min(b) as i64 - p.max(a) as i64;
+            // (trunk stroke index, or arm lane and display rows)
+            let mut best: Option<((bool, i64, usize), Result<usize, (String, (usize, usize))>)> = None;
+            let mut consider = |rows: (usize, usize), target: Result<usize, (String, (usize, usize))>| {
+                let (p, q) = rows;
+                let past = p <= b + 1 && q >= b;
+                if !past && q + 1 != a { return; }
+                let key = (!past, -overlap(rows), p);
+                if best.as_ref().is_none_or(|(k, _)| key < *k) { best = Some((key, target)); }
+            };
+            for (i, (_, _, rows)) in trunk_lines.iter().enumerate() { consider(*rows, Ok(i)); }
+            for (lane, segs) in &arm_segments {
+                for seg in segs { consider((source_line(seg.rows.0), source_line(seg.rows.1)), Err((lane.clone(), seg.rows))); }
+            }
+            let Some(((below, ..), target)) = best else { continue };
+            let Some(note) = dead_region_note(region, &source_to_panel, !below, region_owner(bodies, body, region)) else { continue };
+            noted_regions.insert((body.function.body.index, region.rows));
+            let add = |title: &mut String| if !title.starts_with(titles::CHECKED_PATH_TOOLTIP) && !title.contains(&note) {
+                title.push_str(&format!("&lt;br&gt;{note}"));
+            };
+            match target {
+                Ok(i) => add(&mut trunk_lines[i].1.title),
+                Err((lane, rows)) => for seg in arm_segments.get_mut(&lane).into_iter().flatten().filter(|s| s.rows == rows) { add(&mut seg.title); },
+            }
+        }
+        for (shown, mut line, _) in trunk_lines {
+            append_line(&shown, &mut line, rap, data, output, registry);
+        }
         // Paint complete arm runs with the shared geometry primitive. All
         // pieces keep their model cell and title; contiguous hollow pieces
         // receive bevels at their corners and share a hover region.
@@ -4247,6 +4398,7 @@ fn render_with(
                 drop,
                 notes: Vec::new(),
                 never_initialized: false,
+                dead: body.dead_regions.iter().any(|region| (region.rows.0..=region.rows.1).contains(&row)),
                 stated_ends: ctx.stated_ends.borrow().iter().filter(|(r, _)| *r == row).map(|(_, end)| end.clone()).collect(),
             });
         }
@@ -4341,6 +4493,51 @@ fn render_with(
                 scope_notes.entry((row, String::new())).or_default().extend(texts);
             }
         }
+        // N2: a region that never runs with no stroke beside it: its note on
+        // each column's dot on the row below it (else on the row above),
+        // else on the fork dot on the row above it; with nothing drawn
+        // there, in the margin on its last row.
+        let mut margin_kinds: BTreeMap<String, &'static str> = BTreeMap::new();
+        for region in body.dead_regions.iter().filter(|r| !noted_regions.contains(&(body.function.body.index, r.rows))) {
+            let (a, b) = region.rows;
+            let within = region_owner(bodies, body, region);
+            let (Some(exact), Some(below)) = (dead_region_note(region, &source_to_panel, true, within), dead_region_note(region, &source_to_panel, false, within)) else { continue };
+            let line = |d: &SingleDot| rv_attrs::line_of(d.row, &vd.row_lines);
+            let mut columns: BTreeMap<u64, (bool, usize)> = BTreeMap::new();
+            for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index) {
+                let after = match line(d) { Some(l) if l == b + 1 => true, Some(l) if l + 1 == a => false, _ => continue };
+                let e = columns.entry(d.hash).or_insert((after, i));
+                if after && !e.0 { *e = (after, i); }
+            }
+            if columns.is_empty() {
+                if let Some(i) = pending_dots.iter().position(|d| d.body == body.function.body.index && d.events.contains(&"branch") && line(d).is_some_and(|l| l + 1 == a)) {
+                    columns.insert(pending_dots[i].hash, (false, i));
+                }
+            }
+            for (after, i) in columns.into_values() {
+                pending_dots[i].push_note_once(titles::DotNote::Other(if after { exact.clone() } else { below.clone() }));
+            }
+            if !pending_dots.iter().any(|d| d.body == body.function.body.index && d.notes.iter().any(|n| n.text() == exact || n.text() == below)) {
+                scope_notes.entry((b, String::new())).or_default().push(exact.clone());
+                margin_kinds.insert(exact, "note:unreachable");
+            }
+        }
+        // A join only the borrow checker reaches, with nothing that never
+        // runs drawn beside it: its note on each column's dot on its row,
+        // else in the margin.
+        for &(row, cause) in &body.checked_joins {
+            let Some((display_row, _)) = y_of(row) else { continue };
+            let note = crate::svg_generator::hover_messages::note_checked_join(dead_why(cause, &source_to_panel));
+            let mut columns: BTreeMap<u64, usize> = BTreeMap::new();
+            for (i, d) in pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index && d.row == display_row) {
+                columns.entry(d.hash).or_insert(i);
+            }
+            if columns.is_empty() {
+                scope_notes.entry((row, String::new())).or_default().push(note.clone());
+                margin_kinds.insert(note.clone(), "note:checked");
+            }
+            for i in columns.into_values() { pending_dots[i].push_note_once(titles::DotNote::Other(note.clone())); }
+        }
         // A statement note has no ownership stroke. Keep each named place's
         // identity and allocate margin space rather than overlapping a column.
         let mut margin: BTreeMap<usize, Vec<(String, Vec<String>)>> = BTreeMap::new();
@@ -4350,11 +4547,12 @@ fn render_with(
             for (index, (name, texts)) in entries.iter().enumerate() {
                 if contract::enabled() {
                     let line = rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(row);
-                    contract::statement_note(body.fn_line, line, name);
+                    let kind = texts.iter().find_map(|t| margin_kinds.get(t).copied()).unwrap_or("note:drop");
+                    contract::statement_note(body.fn_line, line, name, kind);
                 }
                 let title = texts.join("&lt;br&gt;");
                 let x = width + 12 + index as i32 * 18;
-                let rv = Rv::new("note").var(name).row(display_row).attrs();
+                let rv = Rv::new(rv_attrs::NOTE).var(name).row(display_row).attrs();
                 let svg = format!("<text x=\"{x}\" y=\"{}\" class=\"tooltip-trigger\"{rv} data-tooltip-text=\"{title}\">◆</text>", y + 4);
                 ensure_owner_entry(output, -1).0.dots.push_str(&svg);
                 note_width = note_width.max(x + 12);
@@ -4364,7 +4562,12 @@ fn render_with(
     }
     // Attach `ApproxNote`s (loop one-pass notes, unreached value/exit notes,
     // source-row notes) via the shared `titles::apply_approx_notes`, then emit SVGs.
-    titles::apply_approx_notes(&mut pending_dots, &vd.approx_notes, &vd.row_lines);
+    // (The single renderer places its loop notes from the model, below.)
+    let approx: Vec<_> = vd.approx_notes.iter().filter(|n| !matches!(n, ApproxNote::Loop { .. })).cloned().collect();
+    titles::apply_approx_notes(&mut pending_dots, &approx, &vd.row_lines);
+    for body in bodies {
+        body_notes(body, &mut pending_dots, &source_to_panel, &vd.row_lines);
+    }
     for dot in pending_dots {
         let title = if dot.never_initialized {
             let name = styled_name_html(&dot.var);
@@ -4373,6 +4576,8 @@ fn render_with(
             let base = merged_dot_title(&dot.lines.into_iter().map(|l| (None, l)).collect::<Vec<_>>());
             titles::with_approx_notes(base, &dot.notes)
         };
+        // (A checked-only effect is never told as what happens.)
+        let title = if dot.dead && !title.starts_with(titles::CHECKED_PATH_TOOLTIP) { titles::unreachable_title(true, &title) } else { title };
         let rv = Rv::new(rv_attrs::DOT).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).attrs();
         let svg = if dot.drop {
             let data = DropDotData {

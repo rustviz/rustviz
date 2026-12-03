@@ -43362,15 +43362,26 @@ fn a_boxed_closure_borrowing_through_a_reference_keeps_it_until_dropped() {
 fn loop_notes_sit_on_each_loops_first_dot() {
     let plain = "(RustViz draws one pass through this loop, which may run many times.)";
     let declares = "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)";
+    // N2: under the single renderer a `loop` that breaks on its first pass
+    // (no back edge runs, #1467) also gets its note, which says it never
+    // runs a second pass (the teaching contract's "at most once"); on a row
+    // of a loop inside it, the note names it. The default draws none there.
+    let single = env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
+    let once = "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)";
+    let once_outer = "(RustViz draws one pass through the loop at L17, and it never runs a second: every path through its body leaves the loop.)";
+    let mut one_pass: Vec<(&str, &[&str])> = vec![(declares, &["for w in words.iter() {", "while let Some(top) = stack.pop() {"])];
+    let mut nested: Vec<(&str, &[&str])> = vec![
+        (plain, &["while total < 100 {", "total += 1;"]),
+        (declares, &["for row in grid.iter() {", "for cell in row.iter() {", "while let Some(s) = stack.pop() {"]),
+    ];
+    if single {
+        one_pass.push((once, &["let t = String::from(\"t\");"]));
+        nested.push((once_outer, &["while let Some(s) = stack.pop() {"]));
+    }
     let cases: &[(&str, &[(&str, &[&str])])] = &[
-        ("approx_loop_one_pass_853", &[
-            // (Not the `loop`: it breaks on its first pass, #1467.)
-            (declares, &["for w in words.iter() {", "while let Some(top) = stack.pop() {"]),
-        ]),
-        ("approx_loop_nested_853", &[
-            (plain, &["while total < 100 {", "total += 1;"]),
-            (declares, &["for row in grid.iter() {", "for cell in row.iter() {", "while let Some(s) = stack.pop() {"]),
-        ]),
+        // (Under the default, not the `loop`: it breaks on its first pass, #1467.)
+        ("approx_loop_one_pass_853", &one_pass),
+        ("approx_loop_nested_853", &nested),
     ];
     for (fixture, notes) in cases {
         let rv = run_with_local_backend(fixture);
@@ -56902,4 +56913,80 @@ fn single_t2_book_folded_transfers_keep_their_fact() {
         assert!(t.contains(required), "{fixture} {id}: {t}");
         assert!(!t.contains(forbidden), "{fixture} {id}: {t}");
     }
+}
+
+// N2: notes on the lanes the compiler's reachability puts them on. Each
+// claim is checked against MIR (`-Zdump-mir`: `_5 = const true;
+// switchInt(move _5)` at L20, `const false` for the guard at L33, a
+// `falseEdge` whose imaginary target is the shadowed arm at L56) and a
+// Drop-printing runtime witness (the `else` and the guarded body never
+// print; the outer `loop` runs one pass; `let … else` binds `x` only when
+// `o` is `Some`, and the `else` drops `keep`).
+#[test]
+fn single_n2_notes_follow_compiler_reachability() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
+    let tip = |id: &str| tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("n2_note_lanes: no {id}"));
+    // let-else: the binding exists only on the matching path; the `else`
+    // block's move of keep is the diverging path's, not conditioned on a match.
+    assert!(tip("x@L11:dot:").contains("The following applies only if the pattern matches."), "{}", tip("x@L11:dot:"));
+    for id in ["keep@L9:dot:", "keep@L10:dot:", "o@L10:dot:"] {
+        assert!(!tip(id).contains("only if the pattern matches"), "{id}: {}", tip(id));
+    }
+    // A region that never runs: one note on each column beside it (the
+    // `else` lane, write's stroke), with its compiler cause.
+    for id in ["old@L20-25:branch_line:full_privilege_gray", "write@L20-25:line:"] {
+        assert!(tip(id).contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"), "{id}: {}", tip(id));
+    }
+    // A guard that always fails: its arm's body never runs; s keeps its value.
+    assert!(tip("s@L33-37:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-37:branch_line:"));
+    assert!(tip("s@L37:dot:").contains("s still holds its value at runtime"), "{}", tip("s@L37:dot:"));
+    assert!(tip("s@L38:dot:").contains("Its resource is dropped"), "{}", tip("s@L38:dot:"));
+    // Nested loops: the outer `loop` never goes round; its note, on a row of
+    // the `for` inside it, names it. The `for` can run many times.
+    let v = tip("v@L44:dot:");
+    assert!(v.contains("(RustViz draws one pass through the loop at L43, and it never runs a second"), "{v}");
+    assert!(!v.contains("through this loop, and it never runs a second"), "{v}");
+    assert!(tip("s@L44:dot:").contains("one pass through this loop, which may run many times"), "{}", tip("s@L44:dot:"));
+    // The shadowed arm: rustc's imaginary edge is its only way in.
+    assert!(tip("k@L56-61:line:").contains("The code from L58 to L60 never runs: the pattern at L56 always matches"), "{}", tip("k@L56-61:line:"));
+    // Nothing drawn beside the dead `else`: the note is in the margin.
+    assert!(tip("@L69:note").contains("The code from L68 to L69 never runs: the condition at L66 is always `true`"), "{}", tip("@L69:note"));
+}
+
+// N2 censuses: a `let … else` binding's note is owed on the row its store
+// is drawn on (past the `else` block), and a checked-only join inside a
+// region that never runs is credited by the region's note beside it.
+#[test]
+fn single_n2_note_censuses_follow_model_rows() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("n2_note_lanes");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    let let_else: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.CHECKED" && c["required"]["args"] == serde_json::json!(["let_else"])).collect();
+    assert!(let_else.iter().any(|c| c["var"] == "x" && c["lines"] == serde_json::json!([11])), "{let_else:?}");
+    let regions: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.UNREACHABLE").map(|c| c["lines"].clone()).collect();
+    assert!(regions.contains(&serde_json::json!([21, 22, 23, 24, 25])), "{regions:?}");
+    let joins: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.CHECKED" && c["required"]["args"] == serde_json::json!(["checked_join"])).collect();
+    assert!(joins.iter().any(|c| c["lines"] == serde_json::json!([21, 22, 23, 24, 25])), "{joins:?}");
+}
+
+// N2 (Book): `let … else` binds only if the pattern matches (c6_08), and a
+// copy from a static says the static lives for the whole program and is
+// never dropped (x09: MIR `_2 = const {alloc2: &&str}` is the static's
+// address, `check_static_ptr`; statics are never dropped). A field read
+// names the static item, not the field (`ORIGIN.x` is part of `ORIGIN`).
+#[test]
+fn single_n2_book_let_else_and_static_notes() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c6_08_let_else").timeline_panel_string();
+    let x = tooltip_of_id(&svg, "x@L4:dot:").expect("x's binding dot");
+    assert!(x.contains("The following applies only if the pattern matches.") && x.contains("x acquires ownership"), "{x}");
+    let svg = run_with_local_backend("book/x09_static_item").timeline_panel_string();
+    let g = tooltip_of_id(&svg, "g@L4:dot:").expect("g's dot");
+    assert!(g.contains("GREETING is a static: it lives for the whole program and is never dropped"), "{g}");
+    assert!(g.contains("the data it points to is not copied"), "{g}");
+    let svg = run_with_local_backend("static_column").timeline_panel_string();
+    let ox = tooltip_of_id(&svg, "ox@L24:dot:").expect("ox's dot");
+    assert!(ox.contains("ORIGIN is a static: it lives for the whole program and is never dropped"), "{ox}");
+    assert!(!ox.contains("ORIGIN.x is a static"), "{ox}");
 }

@@ -56,6 +56,7 @@ have no number; an element on one takes the line above it.
 | `stop_bar` | The bar ending the column of an arm that never reaches the join (`return`, `panic!`, `break`, `continue`). |
 | `bracket` | The bracket beside a reference's column while it holds a borrow. |
 | `code_line` | A numbered line of the code panel (`<text class="code">`). Only `data-rv-id`, `data-rv-kind` and `data-rv-line`. |
+| `note` | A note in the timeline's margin (◆) where no column carries it: a temporary's drop, code that never runs beside no column, a join only the borrow checker reaches. `data-rv-var` names its place (empty for none). |
 
 ## Ids
 

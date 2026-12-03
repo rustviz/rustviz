@@ -1739,6 +1739,9 @@ pub(crate) enum DotNote {
     Loop(String),
     Other(String),
     UnreachedScopeExit,
+    /// A `let … else` binding's store, which runs only on the path where
+    /// the pattern matched (N2).
+    LetElseSuccess,
 }
 
 impl DotNote {
@@ -1747,6 +1750,7 @@ impl DotNote {
             DotNote::Loop(t) => t.clone(),
             DotNote::Other(t) => t.clone(),
             DotNote::UnreachedScopeExit => "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs. If the call panics, values still owned at the call are dropped if unwinding reaches their cleanup.".to_owned(),
+            DotNote::LetElseSuccess => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),
         }
     }
 }
@@ -1754,7 +1758,7 @@ impl DotNote {
 /// A dot's tooltip with its approximation notes, each on a line of its
 /// own after the events' text (which stays as it was).
 pub(crate) fn with_approx_notes(title: String, notes: &[DotNote]) -> String {
-    let qualifies = |note: &DotNote| matches!(note, DotNote::UnreachedScopeExit);
+    let qualifies = |note: &DotNote| matches!(note, DotNote::UnreachedScopeExit | DotNote::LetElseSuccess);
     let mut lines: Vec<_> = notes.iter().filter(|n| qualifies(n)).map(DotNote::text).collect();
     if !title.is_empty() {
         lines.push(title);

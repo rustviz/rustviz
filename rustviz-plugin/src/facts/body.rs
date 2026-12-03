@@ -8528,6 +8528,14 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .map(|(_, r)| *r)
         .filter(|r| *r >= first_line && *r <= last_line)
         .collect();
+    let dead_regions = super::notes::dead_regions(tcx, body, &checked, &executes_at, &cx.rows.row, &dead_lines, &run_lines,
+        &|span| cx.r.line_lo(span));
+    // (A `let … else` binding's store, on the path where its pattern matched.)
+    let let_else_stores = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block) && cx.r.let_else_end(**l).is_some())
+        .filter_map(|(&at, &row)| {
+            let StatementKind::Assign(a) = &body.basic_blocks[at.block].statements.get(at.statement_index)?.kind else { return None };
+            Some(super::notes::LetElseStore { at, local: a.0.local, row })
+        }).collect();
     let mut arm_runs = rustc_data_structures::fx::FxIndexMap::<_, BTreeMap<_, bool>>::default();
     for switch in &switches {
         let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
@@ -9923,6 +9931,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if let Some(holders) = inherited_holders.remove(&loan.loan) { loan.inherited_holders = holders; }
         loan.region_holder = region_holders.remove(&loan.loan);
     }
+    let checked_joins = joins.iter().filter(|(_, j)| j.checked_only).map(|(&hir, j)| {
+        let incoming: Vec<Location> = j.incoming.iter().map(|e| e.from).collect();
+        (hir, super::notes::join_cause(tcx, body, &executes_at, j.at.block, &incoming, &|span| cx.r.line_lo(span)))
+    }).collect();
     BodyFacts {
         borrowed_result: !regions_of(body.return_ty()).is_empty(),
         writes,
@@ -10003,6 +10015,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         temps,
         notes,
         dead_lines,
+        dead_regions,
+        run_lines,
+        checked_joins,
+        let_else_stores,
         dead_arms,
         dead_guarded_bodies,
     }

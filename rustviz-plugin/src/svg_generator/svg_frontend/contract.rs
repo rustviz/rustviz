@@ -216,9 +216,12 @@ pub(crate) struct BodyIndex {
     /// Transfer facts indexed into BodyModel::fact_effects (existing full IDs).
     pub transfers: Vec<(usize, usize, Fact)>,
     pub dead_lines: BTreeSet<usize>,
+    /// The regions of code that never run (`facts::notes::DeadRegion`).
+    pub dead_regions: Vec<(usize, usize)>,
     /// Each loop's first and last line.
     pub loops: Vec<(usize, usize)>,
-    /// Each `let … else`'s line and the places it binds.
+    /// Each `let … else` binding's store that runs: the row it is drawn
+    /// on and the place it binds.
     pub let_else: Vec<(usize, Vec<String>)>,
     /// Each branch's join: whether only the borrow checker reaches it, and
     /// each incoming edge's states (`JoinEdge`: runs, place -> state).
@@ -253,13 +256,22 @@ pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts:
                 by_row.entry(row.line).or_default().push((ev.fact.clone(), ev.occurrence, ev.end_places.iter().map(|p| p.name.clone()).collect()));
             }
         }
-        let (loops, let_else) = b.def_id.as_local().map(|d| hir_shapes(tcx, d)).unwrap_or_default();
+        let loops = b.def_id.as_local().map(|d| hir_loops(tcx, d)).unwrap_or_default();
+        let mut let_else: Vec<(usize, Vec<String>)> = Vec::new();
+        for store in &b.let_else_stores {
+            let Some(name) = b.bindings.locals.get(&store.local) else { continue };
+            match let_else.iter_mut().find(|(row, _)| *row == store.row) {
+                Some((_, names)) => if !names.contains(name) { names.push(name.clone()) },
+                None => let_else.push((store.row, vec![name.clone()])),
+            }
+        }
         BodyIndex {
             def_id: b.def_id,
             vars: b.vars.iter().map(|v| VarLite { name: v.name.clone(), local: v.local, copy: v.copy, needs_drop: v.needs_drop }).collect(),
             facts: by_row,
             transfers,
             dead_lines: b.dead_lines.clone(),
+            dead_regions: b.dead_regions.iter().map(|r| r.rows).collect(),
             loops,
             let_else,
             joins: b.joins.iter().map(|(hir, j)| (*hir, (j.checked_only, j.incoming.iter().map(|e| (e.runs, e.state.clone())).collect()))).collect(),
@@ -275,9 +287,10 @@ pub(crate) fn take() -> Option<serde_json::Value> {
     OUT.with(|cell| serde_json::to_value(std::mem::take(&mut *cell.borrow_mut())).ok())
 }
 
-/// Loops' line spans and `let … else` bindings, from the HIR.
-fn hir_shapes(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> (Vec<(usize, usize)>, Vec<(usize, Vec<String>)>) {
-    struct V<'tcx> { tcx: rustc_middle::ty::TyCtxt<'tcx>, loops: Vec<(usize, usize)>, let_else: Vec<(usize, Vec<String>)> }
+/// Loops' line spans, from the HIR: every loop the student wrote is owed
+/// a note.
+fn hir_loops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> Vec<(usize, usize)> {
+    struct V<'tcx> { tcx: rustc_middle::ty::TyCtxt<'tcx>, loops: Vec<(usize, usize)> }
     impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
         fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
             if let rustc_hir::ExprKind::Loop(..) = e.kind {
@@ -287,18 +300,10 @@ fn hir_shapes(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::Loc
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
-        fn visit_local(&mut self, l: &'tcx rustc_hir::LetStmt<'tcx>) {
-            if l.els.is_some() {
-                let mut names = Vec::new();
-                l.pat.each_binding(|_, _, _, ident| names.push(ident.to_string()));
-                self.let_else.push((self.tcx.sess.source_map().lookup_char_pos(l.span.lo()).line, names));
-            }
-            rustc_hir::intravisit::walk_local(self, l);
-        }
     }
-    let mut v = V { tcx, loops: Vec::new(), let_else: Vec::new() };
+    let mut v = V { tcx, loops: Vec::new() };
     rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    (v.loops, v.let_else)
+    v.loops
 }
 
 fn with_index<R>(def_id: rustc_hir::def_id::DefId, f: impl FnOnce(&BodyIndex) -> R) -> Option<R> {
@@ -1246,7 +1251,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             for drop in &b.drops { drawn.entry(drop.occurrence.at).or_default().insert(b.row); }
         }
     }
-    let Some((drops, dead, loops, let_else, checked)) = with_index(body.function.body, |ix| {
+    let Some((drops, regions, loops, let_else, checked)) = with_index(body.function.body, |ix| {
         let checked: Vec<rustc_hir::HirId> = ix.joins.iter().filter(|(_, (only, _))| *only).map(|(hir, _)| *hir).collect();
         let mut drops = Vec::new();
         for (row, fs) in &ix.facts {
@@ -1267,7 +1272,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
                 }
             }
         }
-        (drops, ix.dead_lines.clone(), ix.loops.clone(), ix.let_else.clone(), checked)
+        (drops, ix.dead_regions.clone(), ix.loops.clone(), ix.let_else.clone(), checked)
     }) else { return };
     // M0 item 7: each drop's disposition by its identity: attached to a
     // displayed place's boundary with its cells, or not placed.
@@ -1287,14 +1292,12 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             from: None, to: None, status: None, effect: found.map(|(_, _, o)| o.id.clone()), disposition: Some(disposition), why: None, targets: Vec::new(),
         });
     }
-    // Dead regions: maximal runs of dead lines.
-    let mut regions: Vec<(usize, usize)> = Vec::new();
-    for l in dead {
-        match regions.last_mut() { Some((_, e)) if *e + 1 == l => *e = l, _ => regions.push((l, l)) }
-    }
-    for (a, b) in regions {
+    // Dead regions: each connected region of checked code that never runs,
+    // with the rows above and below it (a column's stroke or dot there is
+    // beside it).
+    for &(a, b) in &regions {
         push_census(Census {
-            rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a.saturating_sub(1)..=b).collect()),
+            rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a.saturating_sub(1)..=b + 1).collect()),
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
             effect: None, disposition: None, why: None, targets: Vec::new(),
         });
@@ -1316,8 +1319,14 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         }
     }
     for line in checked.into_iter().filter_map(|hir| table.join_row(body.function.body, hir)) {
+        // (A join in or beside a region that never runs: the region's
+        // note, beside it, says so.)
+        let lines = match regions.iter().find(|(a, b)| (a.saturating_sub(1)..=*b + 1).contains(&line)) {
+            Some(&(a, b)) => (a.saturating_sub(1)..=b + 1).collect(),
+            None => vec![line],
+        };
         push_census(Census {
-            rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines: panel_lines(vec![line]),
+            rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines: panel_lines(lines),
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
             effect: None, disposition: None, why: None, targets: Vec::new(),
         });
@@ -1325,10 +1334,11 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
 }
 
 /// A statement note in the margin (a drop with no column to carry it,
-/// e.g. a temporary's): a mark the censuses can find; it requires nothing.
-pub(super) fn statement_note(fn_line: usize, line: usize, var: &str) {
+/// e.g. a temporary's, or code that never runs beside no column): a mark
+/// the censuses can find; it requires nothing.
+pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'static str) {
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
-        kinds: vec!["note:drop"], ..Default::default() };
-    general_forbidden(&mut mark, "note:drop", line);
+        kinds: vec![kind], ..Default::default() };
+    general_forbidden(&mut mark, kind, line);
     push_mark(mark);
 }

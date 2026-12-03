@@ -28,6 +28,8 @@ pub const BRANCH_LINE: &str = "branch_line";
 pub const STOP_BAR: &str = "stop_bar";
 pub const BRACKET: &str = "bracket";
 pub const CODE_LINE: &str = "code_line";
+/// A margin note (◆) where no column carries the statement.
+pub const NOTE: &str = "note";
 
 /// The structured description of one hoverable SVG node.
 #[derive(Clone, Default)]
