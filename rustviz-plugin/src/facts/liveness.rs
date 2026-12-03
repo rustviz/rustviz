@@ -5,7 +5,8 @@
 //! matter, and neither does whether the reference itself carries a local
 //! loan: a `&'static str` read later is live, and so is a slot something
 //! else still borrows. `holds` keeps describing what the reference
-//! restricts, not whether it is in use.
+//! restricts, not whether it is in use. A field slot's own reads decide
+//! for it (`field_read_later`): the local's liveness is its fields'.
 use super::schema::{ReferenceType, State};
 use rustc_middle::mir::{Body, Local, Location, Place};
 use rustc_middle::ty::TyCtxt;
@@ -27,6 +28,8 @@ impl PartialEq for Live {
 impl Eq for Live {}
 
 pub(crate) struct Liveness<'mir, 'tcx> {
+    body: &'mir Body<'tcx>,
+    single: bool,
     live: ResultsCursor<'mir, 'tcx, MaybeLiveLocals>,
     loans: ResultsCursor<'mir, 'tcx, Borrows<'mir, 'tcx>>,
     /// Base local of each loan's borrowed place, by loan index.
@@ -37,6 +40,8 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
     pub(crate) fn new(tcx: TyCtxt<'tcx>, body: &'mir Body<'tcx>, bwf: &'mir BodyWithBorrowckFacts<'tcx>) -> Self {
         let borrows = Borrows::new(tcx, body, &bwf.region_inference_context, &bwf.borrow_set);
         Self {
+            body,
+            single: std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1"),
             live: MaybeLiveLocals.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             loans: borrows.iterate_to_fixpoint(tcx, body, None).into_results_cursor(body),
             lenders: bwf.borrow_set.location_map().values().map(|borrow| borrow.borrowed_place().local).collect(),
@@ -75,6 +80,73 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
         })
     }
 
+    /// A field slot's current value is read later on some path from the
+    /// boundary (`read_later`'s points): MIR reads the slot, a place under
+    /// it, or a place it is part of (the whole struct moved or borrowed)
+    /// before anything stores into the slot or a place it is part of, or
+    /// ends the local's storage. (Rustc's liveness is per local: a sibling
+    /// field's later read keeps the local live, not this field.) A drop is
+    /// no read: it uses no reference the slot holds.
+    pub(crate) fn field_read_later(&self, slot: Place<'tcx>, exits: &[Location], after: bool, edge_to: Option<Location>) -> bool {
+        use rustc_middle::mir::visit::{PlaceContext, MutatingUseContext, NonUseContext, Visitor};
+        let body = self.body;
+        // (Projections compared without their types: the slot's and the
+        // body's field types can name different region variables.)
+        let kinds = |p: &Place<'tcx>| p.projection.iter().map(|e| e.kind()).collect::<Vec<_>>();
+        let slot_kinds = kinds(&slot);
+        let overlaps = |q: &Place<'tcx>| q.local == slot.local && {
+            let (a, b) = (kinds(q), &slot_kinds);
+            a.len() <= b.len() && b.starts_with(&a) || b.len() <= a.len() && a.starts_with(b)
+        };
+        // Per location: whether it reads an overlapping place, and whether
+        // it overwrites the slot (a store into the slot or a place it is
+        // part of, or the end of the local's storage).
+        struct Uses<'a, 'tcx> { overlaps: &'a dyn Fn(&Place<'tcx>) -> bool, slot: Place<'tcx>, reads: bool, kills: bool }
+        impl<'tcx> Visitor<'tcx> for Uses<'_, 'tcx> {
+            fn visit_place(&mut self, place: &Place<'tcx>, context: PlaceContext, _: Location) {
+                if !(self.overlaps)(place) { return; }
+                let covers = place.projection.len() <= self.slot.projection.len();
+                match context {
+                    PlaceContext::MutatingUse(MutatingUseContext::Store | MutatingUseContext::Call | MutatingUseContext::AsmOutput
+                        | MutatingUseContext::SetDiscriminant) if covers => self.kills = true,
+                    PlaceContext::MutatingUse(MutatingUseContext::Drop) | PlaceContext::NonUse(_) => {}
+                    _ => self.reads = true,
+                }
+            }
+            fn visit_local(&mut self, local: rustc_middle::mir::Local, context: PlaceContext, _: Location) {
+                if local == self.slot.local && matches!(context, PlaceContext::NonUse(NonUseContext::StorageDead)) { self.kills = true; }
+            }
+        }
+        let at = |loc: Location| {
+            let mut v = Uses { overlaps: &overlaps, slot, reads: false, kills: false };
+            let data = &body[loc.block];
+            if let Some(stmt) = data.statements.get(loc.statement_index) { v.visit_statement(stmt, loc); }
+            else { v.visit_terminator(data.terminator(), loc); }
+            (v.reads, v.kills)
+        };
+        // (Points to search from: an edge's target, or before or after each
+        // of the row's exits.)
+        let mut work: Vec<Location> = Vec::new();
+        let next = |loc: Location| -> Vec<Location> {
+            let data = &body[loc.block];
+            if loc.statement_index < data.statements.len() { vec![loc.successor_within_block()] }
+            else { data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup).map(|b| b.start_location()).collect() }
+        };
+        match edge_to {
+            Some(to) => work.push(to),
+            None => for &e in exits { if after { work.extend(next(e)) } else { work.push(e) } },
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(loc) = work.pop() {
+            if !seen.insert(loc) { continue; }
+            let (reads, kills) = at(loc);
+            if reads { return true; }
+            if kills { continue; }
+            work.extend(next(loc));
+        }
+        false
+    }
+
     /// Record the live reference columns of a boundary state. Field slots
     /// share their local's liveness with sibling fields, so they keep the
     /// loans their own origins carry as the sign of use.
@@ -100,6 +172,11 @@ impl<'mir, 'tcx> Liveness<'mir, 'tcx> {
                 st.holds.get(*name).is_some_and(|loans| !loans.is_empty())
                     || st.field_holds.get(*name).is_some_and(|loans| !loans.is_empty())
                     || st.caller_reborrow.contains(&slot.local) || st.lent_references.contains(*name)
+                    // (A field holding a reference no local loan backs, a
+                    // `&'static str`: in use where MIR reads it later. The
+                    // single model's, `RV3_SINGLE=1`: the default renderer's
+                    // output stays as it was.)
+                    || self.single && self.field_read_later(*slot, exits, after, edge_to)
             };
             if live { st.live_references.insert((*name).clone()); }
         }

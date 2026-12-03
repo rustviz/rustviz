@@ -56962,7 +56962,9 @@ fn single_marks_bind_their_mir_identities() {
     // match arm's `break m.name` (MIR `bb9[0]: _2 = move (_4.0)`), and the
     // break exit's drop of m runs after it (`bb9[1]: drop(_4)`, exit
     // bb9[0]). The arrow to r starts at one of that dot's own sites.
-    let k031 = "m.name@L48:dot:move+owner_go_out_of_scope";
+    // (geoB: the move and the drop are the break's exit path's, on the
+    // field's live line, D10; the mark is no longer on a dead column.)
+    let k031 = "m.name@L48:dot:exit_path_move+exit_path_scope_end";
     has("break_field_out_1280", k031, &["Move@bb9[0]/_4.0", "Drop@bb9[1]^bb9[0]/_4"], &[]);
     let arrow = mark("break_field_out_1280", "m.name>r@L48:arrow:move");
     assert!(rv_tokens(&arrow, "effect").contains("Move@bb9[0]/_4.0"), "K031 arrow: {arrow:?}");
@@ -56974,7 +56976,9 @@ fn single_marks_bind_their_mir_identities() {
     // for both early exits. The `return` at L9 (exit bb14[3], after `s.len()`
     // releases v's loans on `bb9[11] -> bb12`) and the `?` at L8 (exit
     // bb10[4]) each bind their own occurrence of it.
-    has("try_in_branch", "v@L9:dot:static_reacquire+exit_path_drop",
+    // (geoB: the `?`'s Continue path is the `if` arm going on, so the
+    // `return`'s drop is that arm's own path end, not an exit-path note.)
+    has("try_in_branch", "v@L9:dot:static_reacquire+owner_go_out_of_scope",
         &["BorrowEnd@bb9[11]~bb12[0]/loan0", "Drop@bb20[1]^bb14[3]/_1"], &["Drop@bb20[1]^bb10[4]/_1"]);
     has("try_in_branch", "v@L8:dot:owner_go_out_of_scope+conditional_release",
         &["Drop@bb20[1]^bb10[4]/_1"], &["Drop@bb20[1]^bb14[3]/_1"]);
@@ -56990,9 +56994,13 @@ fn single_marks_bind_their_mir_identities() {
         ("site_identity_pins", 20, "loan0", "bb3[1]", "bb5[3]~bb5[4]", "bb4[2]~bb6[0]"),
     ] {
         let (attempt, success, failure) = (format!("Borrow@{attempt}/{loan}"), format!("BorrowEnd@{success}/{loan}"), format!("BorrowEnd@{failure}/{loan}"));
-        has(fixture, &format!("opt@L{row}:dot:static_lend"), &[&attempt], &[&success, &failure]);
-        let (success_mark, failure_mark) = if row == 4 { ("static_reacquire+move", "conditional_release") } else { ("move+conditional_release", "static_reacquire") };
-        has(fixture, &format!("opt@L{row}:dot:{success_mark}"), &[&success], &[&attempt, &failure]);
+        // (geoB: the attempt is the guarded arm's, on its lane, K279/K280;
+        // with the success on the same row it shares that arm's mark, which
+        // binds both. The failure is the next arm's, a mark of its own.
+        // Separate dots for two phases on one lane and row are the joint
+        // layout's.)
+        let (arm_mark, failure_mark) = if row == 4 { ("static_lend+static_reacquire+move", "conditional_release") } else { ("static_lend+static_reacquire+move", "static_reacquire") };
+        has(fixture, &format!("opt@L{row}:dot:{arm_mark}"), &[&attempt, &success], &[&failure]);
         has(fixture, &format!("opt@L{row}:dot:{failure_mark}"), &[&failure], &[&attempt, &success]);
     }
 
@@ -57031,4 +57039,176 @@ fn single_marks_bind_their_mir_identities() {
     let lent = mark(pins, "s@L48:dot:static_lend+static_reacquire");
     assert_eq!(rv_tokens(&lent, "loan"), BTreeSet::from(["0".to_owned()]));
     has(pins, "s@L48:dot:static_lend+static_reacquire", &["Borrow@bb0[3]/loan0", "BorrowEnd@bb0[5]~bb1[0]/loan0"], &[]);
+}
+
+/// Task B (geoB): one painted mark of the single model, with the identity
+/// attributes it carries and its extent.
+struct GeobMark { id: String, var: String, kind: String, event: String, leg: String, state: String, tip: String, xs: (f64, f64), ys: (f64, f64) }
+
+fn geob_marks(svg: &str) -> Vec<GeobMark> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let plain = |t: &str| {
+        let mut out = String::new();
+        let mut tag = false;
+        for c in t.chars() {
+            match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} }
+        }
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    };
+    let mut out = Vec::new();
+    for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
+        let a = |k: &str| n.attribute(k).unwrap_or("").to_owned();
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        for d in n.descendants() {
+            let num = |k: &str| d.attribute(k).and_then(|v| v.parse::<f64>().ok());
+            xs.extend(["x1", "x2", "cx"].into_iter().filter_map(num));
+            ys.extend(["y1", "y2", "cy"].into_iter().filter_map(num));
+            if let Some(p) = d.attribute("points") {
+                let nums: Vec<f64> = p.split([' ', ',']).filter_map(|w| w.parse().ok()).collect();
+                xs.extend(nums.iter().step_by(2));
+                ys.extend(nums.iter().skip(1).step_by(2));
+            }
+        }
+        if xs.is_empty() || ys.is_empty() { continue; }
+        let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        out.push(GeobMark { id: a("data-rv-id"), var: a("data-rv-var"), kind: a("data-rv-kind"), event: a("data-rv-event"), leg: a("data-rv-leg"),
+            state: a("data-rv-state"), tip: n.attribute("data-tooltip-text").map(plain).unwrap_or_default(), xs: range(&xs), ys: range(&ys) });
+    }
+    out
+}
+
+impl GeobMark {
+    fn is_stroke(&self) -> bool { matches!(self.kind.as_str(), "line" | "branch_line") && !self.state.ends_with("_gray") }
+    /// A vertical stroke's end at (x, y): its x span holds x and one of
+    /// its y ends is y (within the dot's radius).
+    fn ends_at(&self, x: f64, y: f64) -> Option<bool> {
+        if !self.is_stroke() || self.xs.1 - self.xs.0 > 6.0 || x < self.xs.0 - 3.0 || x > self.xs.1 + 3.0 { return None; }
+        if (self.ys.1 - y).abs() <= 5.0 { Some(true) } else if (self.ys.0 - y).abs() <= 5.0 { Some(false) } else { None }
+    }
+}
+
+/// Every end of a live stroke of `var` meets a mark of `var` there: a dot,
+/// or another of its strokes (no line stops in empty space).
+fn geob_dangling_ends(marks: &[GeobMark], var: &str, rows: std::ops::RangeInclusive<u32>) -> Vec<String> {
+    let row = |m: &GeobMark| m.id.split("@L").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|r| r.parse::<u32>().ok());
+    let mine: Vec<&GeobMark> = marks.iter().filter(|m| m.var == var && row(m).is_some_and(|r| rows.contains(&r))).collect();
+    let mut out = Vec::new();
+    for s in mine.iter().filter(|m| m.is_stroke() && m.xs.1 - m.xs.0 <= 6.0) {
+        let x = (s.xs.0 + s.xs.1) / 2.0;
+        for y in [s.ys.0, s.ys.1] {
+            let dot = mine.iter().any(|d| d.kind == "dot" && (d.xs.0 - x).abs() <= 5.0 && (d.ys.0 - y).abs() <= 5.0);
+            let other = mine.iter().any(|o| !std::ptr::eq(*o, *s) && matches!(o.kind.as_str(), "line" | "branch_line")
+                && o.xs.0 <= x + 3.0 && o.xs.1 >= x - 3.0 && o.ys.0 <= y + 5.0 && o.ys.1 >= y - 5.0);
+            if !dot && !other { out.push(format!("{} ends at ({x}, {y})", s.id)); }
+        }
+    }
+    out
+}
+
+/// The dot `prefix` (its id starts so) with `event` among its events, and
+/// a live stroke of its column from `leg` (any leg when empty) ending at it
+/// from above.
+fn geob_connected_dot<'a>(marks: &'a [GeobMark], prefix: &str, event: &str, leg: &str) -> Option<&'a GeobMark> {
+    let var = prefix.split("@L").next().unwrap_or("");
+    marks.iter().filter(|m| m.kind == "dot" && m.id.starts_with(prefix) && m.event.split(' ').any(|e| e == event)).find(|d| {
+        let (x, y) = ((d.xs.0 + d.xs.1) / 2.0, (d.ys.0 + d.ys.1) / 2.0);
+        marks.iter().any(|s| s.var == var && (leg.is_empty() || s.leg == leg) && s.ends_at(x, y) == Some(true))
+    })
+}
+
+#[test]
+fn value_flow_edges_keep_exit_and_guard_identity_geob() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // (Every pin is checked and every failure reported.)
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    // K031 / #431: `break m.name` (L48) moves the field into r on the
+    // iteration that ends the loop (the MIR move `_r = move (_m.0)` sits on
+    // the break's exit path, before the loop's exit block); the other arm
+    // goes round. The place doesn't fork: the move is drawn on the exit
+    // path with its condition, on m.name's live line (D10), not on a column
+    // the fork left dead. Base drew `move+owner_go_out_of_scope` at the
+    // trunk's x between two gray arms (event-on-dead-column).
+    for (fixture, prefix, clause) in [
+        ("break_field_out_1280", "m.name@L48:", "If the loop ends through the `break` at L48, m.name's resource is moved to r"),
+        ("loop_break_value_local", "k@L14:", "If the loop ends through the `break` at L14, k's resource is moved to r"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = geob_marks(&svg);
+        match geob_connected_dot(&marks, prefix, "exit_path_move", "") {
+            None => check(false, format!("{fixture}: {prefix} exit-path move on a live line")),
+            Some(dot) => {
+                check(dot.tip.contains(clause), format!("{fixture}: {:?}", dot.tip));
+                let (x, y) = ((dot.xs.0 + dot.xs.1) / 2.0, (dot.ys.0 + dot.ys.1) / 2.0);
+                check(marks.iter().any(|s| s.var == dot.var && s.ends_at(x, y) == Some(false)),
+                    format!("{fixture}: the line goes on past the exit (the path that goes round still holds it)"));
+            }
+        }
+    }
+    // K279/K280: `Some(ref s) if n > 2` binds s (MIR: `_s = &((_o as Some).0)`
+    // in the guard's block, before the guard's switch) on the way into the
+    // guarded arm; a failing guard ends that loan and goes on to `_`. The
+    // lend is the guarded arm's attempt, on its lane, reached by a live
+    // stroke of that arm (22.0); the failing guard's release is the `_`
+    // arm's. Base drew the lend at the trunk's x inside the fork, where no
+    // line runs (event-on-dead-column, and one spot with the release).
+    for (fixture, event, release) in [("match_ref_guard_unused", "static_lend", "If this match guard fails, s's shared borrow"),
+        ("match_ref_mut_guard_last_use", "mutable_lend", "If this match guard fails, s's mutable borrow")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = geob_marks(&svg);
+        let lend = geob_connected_dot(&marks, "o@L5:", event, "22.0");
+        check(lend.is_some_and(|l| l.tip.contains("borrowed by s")), format!("{fixture}: the guard's lend on the guarded arm's lane"));
+        let fail = marks.iter().find(|m| m.kind == "dot" && m.id.starts_with("o@L5:") && m.event.contains("conditional_release"));
+        check(fail.is_some_and(|f| f.tip.contains(release)), format!("{fixture}: the failing guard's release"));
+        if let (Some(lend), Some(fail)) = (lend, fail) {
+            check((fail.xs.0 - lend.xs.0).abs() > 10.0, format!("{fixture}: the attempt and the failing guard's release are on separate lanes"));
+        }
+    }
+    // K385: `let s = v.first()?;` inside `if flag { … }`. On the `?`'s
+    // Continue path s's loan of v (bb: `_s = move ((_c as Continue).0)`)
+    // is live up to `s.len()` at L9; the release (BorrowEnd after len
+    // returns) is that path's. The Continue arm is the `?`'s value: past
+    // it the path is the `if` arm's (15.0) going on, whose live line
+    // reaches the release. Base had no span there and drew the release on
+    // a dead column.
+    let svg = run_with_local_backend("try_in_branch").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(geob_connected_dot(&marks, "v@L9:", "static_reacquire", "15.0").is_some_and(|r| r.tip.contains("v's resource is no longer immutably borrowed")),
+        "try_in_branch: the release on the ?'s continuing path".to_owned());
+    // K373: `let p = part("a"); println!("{}", p.text);` — p.text holds a
+    // `&'static str` no local loan backs. MIR reads the field at L21
+    // (`_8 = &(_1.0)`), so it is in use from L20 to there; rustc's
+    // liveness is per local, and base, reading only the loans fields
+    // carry, drew p.text's formatting borrow on a column with no line.
+    let svg = run_with_local_backend("struct_field_from_literal_arg_1356").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    for (prefix, what) in [("p.text@L21:", "p.text"), ("q.0@L23:", "q.0"), ("t.a@L25:", "t.a")] {
+        check(geob_connected_dot(&marks, prefix, "static_lend", "").is_some(), format!("struct_field_from_literal_arg_1356: {what}'s use is reached by its live line"));
+    }
+    // A line goes on to the next mark of its value: the or-pattern's
+    // checked-only alternative moves u.1 (rustc: `let ((x, _) | (_, x)) = u;
+    // drop(u.1)` is E0382), so u.1's line runs into the merge's mark at L3;
+    // the irrefutable `if let`'s runtime path holds value from its
+    // assignment (L6) to the join at L11, over the dead `else`. The `if`
+    // arm holding a `?` reaches its join on the `?`'s Continue path (its
+    // line goes on to L15, past the else). `loop { if true { continue; }
+    // break; }` never ends: arr's line runs to the loop's end, where the
+    // pass goes round, not to L5 (its `continue` back edge belongs to the
+    // loop). Base stopped each line in empty space.
+    for (fixture, var, rows) in [("or_pattern_let_different_places", "u.1", 2..=5), ("or_pattern_nested_let", "t.1.1", 2..=5),
+        ("dead_else_1873", "value", 4..=13), ("try_in_if_else", "v", 7..=17), ("unreachable_after_loop_1935", "arr", 3..=9)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let dangling = geob_dangling_ends(&geob_marks(&svg), var, rows);
+        check(dangling.is_empty(), format!("{fixture}: {dangling:?}"));
+    }
+    let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
+    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.tip.contains("arr still holds its resource where the loop goes back to its start")),
+        "unreachable_after_loop_1935: the loop's end, where the pass goes round".to_owned());
+    // The `?`'s Continue arm is the expression's value: it never leaves.
+    // In try_in_if_else v lives on to the function's end (L17); base said
+    // "v goes out of scope" at L13 on that path.
+    let svg = run_with_local_backend("try_in_if_else").timeline_panel_string();
+    let wrong: Vec<_> = geob_marks(&svg).into_iter().filter(|m| m.kind == "dot" && m.id.starts_with("v@L13:") && m.tip.contains("goes out of scope")).map(|m| m.tip).collect();
+    check(wrong.is_empty(), format!("try_in_if_else: {wrong:?}"));
+    assert!(failures.is_empty(), "{} pins fail:\n{}", failures.len(), failures.join("\n"));
 }

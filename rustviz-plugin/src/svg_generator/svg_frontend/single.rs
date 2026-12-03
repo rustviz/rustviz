@@ -1656,6 +1656,14 @@ fn stroke_cell<'a>(
         }
     }
     if let Some((_, obs)) = best { return Some(obs); }
+    // 2b. A maybe run the lane plan starts at a merge (`merge`): its state
+    //     is the merged cell at the drawn leg's next point, after `row`,
+    //     which says why the value may be missing.
+    if let Some(source) = source.filter(|_| state.init == "maybe") {
+        let next = place.cell_after.iter().filter(|((l, r), _)| l == source && *r > row).min_by_key(|((_, r), _)| *r)
+            .and_then(|(_, &cref)| resolve_cell(table, body.function, col, cref)).filter(|&o| matches_state(o));
+        if next.is_some() { return next; }
+    }
     // 3. Entering an arm from its fork, or a dot giving the value on `row`:
     //    first observation after `row` on this leg (or its input at entry).
     if entering || gives_value {
@@ -3462,7 +3470,9 @@ impl<'a> Ctx<'a> {
             }
         }
         if let Some((part, to)) = self.part_moved_out(b) {
-            events.push("move");
+            // (On a leaving arm's exit path its clause is conditioned below,
+            // as a whole move's is.)
+            events.push(if exit_cond.is_some() { "exit_path_move" } else { "move" });
             let part = part.map(|p| format!("Part of {n}'s {res} ({})", styled_name_html(&p)))
                 .unwrap_or_else(|| format!("Part of {n}'s {res}"));
             lines.push(match to {
@@ -3497,6 +3507,16 @@ impl<'a> Ctx<'a> {
         if b.selection == Selection::Unexplained && b.effects.is_empty() {
             events.push("unexplained");
             lines.push(format!("{n}'s access changes here"));
+        }
+        // (geoB: a two-phase reservation the row's `?` can abandon before
+        // the call starts. On a place the `?` doesn't divide, that reserved
+        // stretch has no stroke of its own (it was the early-return path's),
+        // so the lend's mark states it.)
+        if events.contains(&"mutable_lend") && self.body.exits.get(&b.row).is_some_and(|e| e.contains(&Exit::Try)) {
+            if let Some(info) = b.loans.iter().filter_map(|&l| self.table.loan(self.body.function, l)).find(|info| info.two_phase) {
+                let line = hm::state_reserved(name, info.to_call.as_deref());
+                if !lines.contains(&line) { lines.push(line); }
+            }
         }
         if let Some(cond) = &exit_cond {
             for line in &mut lines {
@@ -3773,8 +3793,8 @@ fn render_with(
             continue;
         };
         if std::env::var("RV3_SINGLE_DUMP").is_ok_and(|n| n == "*" || n == *rap.name()) {
-            eprintln!("RV3_SINGLE_DUMP {} fn {fn_line} branches {:?} loops {:?}\n{}", rap.name(), body.branches, body.loop_heads,
-                serde_json::to_string(place).unwrap_or_default());
+            eprintln!("RV3_SINGLE_DUMP {} fn {fn_line} branches {:?} loops {:?} JSON {}", rap.name(), body.branches, body.loop_heads,
+                serde_json::to_string(place).unwrap_or_else(|e| format!("unserializable: {e}")));
         }
         let typed = typed_rap(rap, &vd.state_table, body.function, &place.locals);
         let rap = &typed;
@@ -3951,6 +3971,15 @@ fn render_with(
                     // (A join that changes a place the branch doesn't
                     // divide: a dot on the lane it is on.)
                     None if b.structure == "join" && b.changed => (lane, None),
+                    // (Or one whose paths include one that left before it,
+                    // where a stroke arrives and none goes on from it to
+                    // carry that, P5's continuing-stroke explanation: the
+                    // place's line ends there, a scope end on the join's
+                    // row. Not where no line arrives: no loose dot.)
+                    None if b.structure == "join" && place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to == b.row)
+                            && !l.spans.iter().any(|sp| sp.from == b.row))
+                        && b.branch.as_ref().and_then(|key| body.branch_hirs.get(key)).and_then(|h| vd.state_table.join_cell(body.function.body, *h, rap))
+                            .is_some_and(|jc| !jc.leaving_moves.is_empty() || jc.has_leaving_paths) => (lane, None),
                     None => { skipped(b, "branch_not_dividing"); continue }
                 }
             } else { (lane, None) };
@@ -4358,9 +4387,11 @@ fn render_with(
             *exit = (*exit).min(b.row);
         }
         // (And an arm that leaves through a `continue` or `break` written in
-        // it, whose exit path's drops the model draws on the exit's row.)
+        // it, whose exit path's drops the model draws on the exit's row.
+        // Not an arm another of whose paths reaches the join, a `?`'s
+        // Continue path: the exit is the leaving path's, not the arm's.)
         for (key, branch) in plan.iter().filter(|(key, _)| forked.contains(key)) {
-            for arm in &branch.arms {
+            for arm in branch.arms.iter().filter(|a| a.leaves_branch()) {
                 let Some(&row) = arm.exits.iter().min() else { continue };
                 let exit = exits_at.entry(arm_lane(branch.lane.as_deref().unwrap_or(""), key, arm.index)).or_insert(row);
                 *exit = (*exit).min(row);
@@ -4437,7 +4468,10 @@ fn render_with(
                 }
                 // Where the arm's own rows are: HIR's, else its strokes'.
                 let own = rows.or_else(|| Some((drawn.iter().map(|&(p, _)| p).min()?, drawn.iter().map(|&(_, q)| q).max()?)));
-                let entry = at_fork.clone().filter(has_value);
+                // (Not for an arm entered without the value at all, past a
+                // guard that moved it: what it enters with holds nothing. A
+                // reference no longer used still holds its value.)
+                let entry = at_fork.clone().filter(has_value).filter(|_| arm.entry.as_ref().is_none_or(Permission::has_value));
                 let exit = arm.exit.clone().filter(has_value);
                 let label = labels.get(arm.index).cloned().unwrap_or_default();
                 // (A stretch around the arm's own rows, a one-row arm's:

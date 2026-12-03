@@ -121,6 +121,33 @@ pub(super) fn enclosing_arms_with(tcx: TyCtxt<'_>, id: HirId, declaration_layout
     arms
 }
 
+/// The guarded `match` arm whose pattern or guard `id` is in (`Some(ref s)
+/// if n > 2`): that code runs on the way into the arm, after the scrutinee's
+/// test chose it and before the guard decides; a failing guard goes on to the
+/// next arm from there.
+/// (MIR gives the guard's bindings the arm's own scope: `span`, the
+/// statement's source, says they are the pattern's.)
+pub(crate) fn guarded_arm_attempt(tcx: TyCtxt<'_>, id: HirId, span: rustc_span::Span) -> Option<SourceArm> {
+    let mut child = id;
+    let mut attempt = match tcx.hir_node(id) {
+        Node::Arm(a) if a.guard.is_some_and(|guard| guard.span.contains(span)) || a.guard.is_some() && a.pat.span.contains(span) => Some(id),
+        _ => None,
+    };
+    for (parent, node) in tcx.hir_parent_iter(id) {
+        match node {
+            Node::Arm(a) if a.guard.is_some_and(|guard| guard.hir_id == child) || a.guard.is_some() && child == a.pat.hir_id => attempt = Some(parent),
+            Node::Arm(_) => attempt = None,
+            Node::Expr(e) => if let ExprKind::Match(_, arms, _) = e.kind {
+                return attempt.and_then(|arm| arms.iter().position(|a| a.hir_id == arm))
+                    .map(|index| SourceArm { branch: enclosing_while(tcx, parent).unwrap_or(parent), index });
+            } else if matches!(e.kind, ExprKind::Closure(..)) { return None; },
+            _ => {}
+        }
+        child = parent;
+    }
+    None
+}
+
 struct Decision {
     owner: HirId,
     /// A switch on the value of the complete boolean condition (before

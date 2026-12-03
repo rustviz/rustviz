@@ -1155,6 +1155,12 @@ pub(crate) struct Routes {
     pub loop_heads: BTreeSet<String>,
     /// The blocks that run (`running_blocks`).
     pub runs: BTreeSet<rustc_middle::mir::BasicBlock>,
+    /// Task B: per sample, arms whose own code the sample is that its leg
+    /// would not name: a loop arm that goes on after the loop
+    /// (`continuations`) on the code written in it (there the path is
+    /// still the arm's, not yet the leg it left), and a guarded `match`
+    /// arm on its pattern's and guard's code (`guarded_arm_attempt`).
+    pub in_arm: BTreeMap<usize, Vec<SourceArm>>,
     /// Joins drawn below the source row of their MIR join location
     /// (`join_below_arms`): the location and the row drawn.
     pub late_joins: Vec<(rustc_middle::mir::Location, usize)>,
@@ -1927,6 +1933,7 @@ pub(crate) struct PlaceModel {
     /// service's complete alternatives (`None`: not known). Loans borrowck
     /// keeps restricting through a lifetime but that the slot no longer
     /// holds (`o.inner = other;` replaced the reference) are not in it.
+    #[serde(skip)]
     pub contents: BTreeMap<(String, usize), Option<BTreeSet<usize>>>,
     /// M0 item 2: every effect occurrence on this place per `(leg, row)`,
     /// in MIR order, including samples that are no dot of their own.
@@ -2034,9 +2041,12 @@ impl PlaceArm {
         self.exit.is_none() && (!self.leaves.is_empty() || !self.exits.is_empty())
     }
 
-    /// Where a leaving arm's path ends (its first exit), for its lane.
+    /// Where a leaving arm's paths end, for its lane: its last exit
+    /// written in it. (An earlier exit ends only the paths through it, a
+    /// `?`'s early return: the arm's other paths run on past its row to a
+    /// later exit.) With none written, where its path first ends.
     pub(crate) fn exit_row(&self) -> Option<usize> {
-        self.leaves_branch().then(|| self.leaves.iter().chain(&self.exits).min().copied()).flatten()
+        self.leaves_branch().then(|| self.exits.iter().max().or_else(|| self.leaves.iter().min()).copied()).flatten()
     }
 }
 
@@ -2426,6 +2436,10 @@ pub(crate) fn lane_plan(
         branch.arms.iter().any(|a| a.index != *index && own(a)) && !branch.arms.iter().any(|a| a.index == *index && own(a))
     });
     let depth = |leg: &str| leg_arm_list(leg).len();
+    // (A leg through every arm of `leg` and more: a path nested in it,
+    // whatever order the label names the arms in.)
+    let extends = |l: &str, leg: &str| { let (mine, theirs) = (leg_arm_list(leg), leg_arm_list(l));
+        theirs.len() > mine.len() && mine.iter().all(|a| theirs.contains(a)) };
     // The candidates per (lane, row): each leg's state after the row, from
     // its last point on or before the row to its next point (a leg with
     // no cell at a point has no state from there to its next cell): (leg,
@@ -2465,12 +2479,31 @@ pub(crate) fn lane_plan(
             let ended_here = arrives != state && unlent(state) == unlent(arrives) && !arrives.shared && !arrives.mutable
                 && boundaries.iter().any(|x| x.leg == *leg && x.row == a && (x.selection.is_dot()
                     || x.effects.iter().any(|e| matches!(e, EffectKind::BorrowEnd | EffectKind::HoldEnd))));
-            if arrives != state && !live_again && !ended_here { continue; }
-            let state = if ended_here { arrives } else { state };
+            // (A state that arrives possibly without its value from one that
+            // surely had it, with nothing of the leg's own between: only a
+            // CFG merge makes a place "maybe" initialized (a path that moved
+            // or never assigned it meets this one, a checked-only one
+            // included), and the merge is the next thing this leg reaches.
+            // Usability follows the borrow checker (Q5): from the leg's last
+            // point on, the run shows the merged state, and its first site
+            // is the merge (`merge` rule; the merge's mark states it).)
+            // (Not where a path through a further arm runs in between: the
+            // change is that nested branch's, drawn on its arms. Nor past a
+            // fork or join before the merge's own row: the place's state
+            // there is that branch's, not this edge's. Nor across a loop:
+            // its rows run in an order that is not the rows' (a `break`'s
+            // target sits on the loop's first row), so the next row's
+            // point is not the next point the leg reaches.)
+            let merges = arrives != state && arrives.init == "maybe" && state.init != "maybe" && state.has_value()
+                && !per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row > a && o.row <= b))
+                && !boundaries.iter().any(|x| matches!(x.structure, "fork" | "join") && x.row >= a && x.row < b)
+                && !loops.iter().any(|lp| lp.head <= b && lp.end >= a);
+            if arrives != state && !live_again && !ended_here && !merges { continue; }
+            let state = if ended_here || merges { arrives } else { state };
             for row in a.max(forked_at)..b {
                 let lane = lane_of(branches, leg, row, false);
                 if owned_by_arms(&lane, row) || sibling_row(&lane, row) || !out.contains_key(&lane) { continue; }
-                let sites = RowSites { from: Some(from_site), to: Some(to_site), rule: if ended_here { "loan_end" } else { "observed" } };
+                let sites = RowSites { from: Some(if merges { to_site } else { from_site }), to: Some(to_site), rule: if ended_here { "loan_end" } else if merges { "merge" } else { "observed" } };
                 candidates.entry((lane, row)).or_default().push((leg, state, a, b, sites));
             }
         }
@@ -3144,11 +3177,19 @@ fn canonical_sample_leg(
     resumes: &[(SourceArm, rustc_middle::mir::Location)], exit_paths: &BTreeMap<usize, SourceArm>,
     nesting: &[(rustc_hir::HirId, usize)],
     after_join: &dyn Fn(rustc_middle::mir::Location, rustc_middle::mir::Location) -> bool,
+    in_arm: &BTreeMap<usize, Vec<SourceArm>>,
 ) -> Vec<SourceArm> {
     let at = point_locations(sample.output).first().copied();
-    let mut leg: Vec<_> = sample.leg.iter().copied().filter(|arm| !continuations.contains(arm)
+    // (A loop arm that goes on after the loop is the leg it left going on
+    // from its exit; on its own code, before the exit, it is still its
+    // arm: its successor and exit keep their identity, `Routes::in_arm`.)
+    // (A guarded arm's pattern and guard run on the way into that arm: its
+    // attempt is the arm's, `guarded_arm_attempt`.)
+    let kept = in_arm.get(&index);
+    let mut leg: Vec<_> = sample.leg.iter().copied().filter(|arm| (!continuations.contains(arm) || kept.is_some_and(|k| k.contains(arm)))
         && !resumes.iter().any(|(r, to)| r == arm && at.is_some_and(|l| after_join(l, *to)))).collect();
-    if let Some(arm) = exit_paths.get(&index).filter(|arm| !continuations.contains(arm)) { leg.push(*arm); }
+    for arm in kept.into_iter().flatten() { if !leg.contains(arm) { leg.push(*arm); } }
+    if let Some(arm) = exit_paths.get(&index).filter(|arm| !continuations.contains(arm) && !leg.contains(arm)) { leg.push(*arm); }
     leg.sort_by_key(|arm| (nesting.iter().find(|(b, _)| *b == arm.branch).map_or(usize::MAX, |(_, d)| *d),
         arm.branch.local_id.as_usize(), arm.index));
     leg
@@ -5659,9 +5700,25 @@ impl BodyModel {
                     && matches!(s.output, SegmentPoint::Edge { to, .. } if to.block == j.block && to.statement_index <= j.statement_index)));
                 // (An arm with no sample past its entry can't be seen to leave.)
                 let observed = |arm: &SourceArm| samples.iter().any(|s| s.leg.contains(arm) && s.boundary != LegBoundary::ArmEntry(*arm));
+                // (A `?`'s arm that doesn't return is the expression's value:
+                // its path goes on in the code around the `?`, which MIR
+                // joins nothing to; it never leaves.)
+                let try_value = |a: &SourceArm| matches!(tcx.hir_node(a.branch), rustc_hir::Node::Expr(rustc_hir::Expr {
+                    kind: rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)), .. })) && !arm_only_returns(tcx, *a);
                 let leaving_here: Vec<SourceArm> = entered.iter().copied()
-                    .filter(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a)).collect();
+                    .filter(|a| a.branch == branch && !exited.iter().any(|(e, _)| e == a) && !reaches_join(a) && observed(a) && !try_value(a)).collect();
                 let leaves = !leaving_here.is_empty();
+                // (Its path goes on as the leg the `?` is on from the first
+                // point of it outside the arm's code, the `?` expression's
+                // use: the arm resumes that leg there.)
+                if leaves {
+                    for arm in entered.iter().copied().filter(|a| a.branch == branch && try_value(a)) {
+                        let resumed = samples.iter().filter(|s| s.leg.contains(&arm)).filter_map(|s| point_locations(s.input).first().copied())
+                            .find(|&at| !super::control::enclosing_arms(tcx, body.location_to_hir_id(at), false).contains(&arm)
+                                && facts.legs.arm(arm).is_some_and(|_| true));
+                        if let Some(to) = resumed { resumes.push((arm, to)); }
+                    }
+                }
                 leaving_arms.extend(leaving_here);
                 let mut normal = exited.iter().filter(|(a, _)| a.branch == branch);
                 if let (true, Some(&(arm, Some(to))), None) = (leaves, normal.next(), normal.next()) {
@@ -5762,6 +5819,33 @@ impl BodyModel {
             rows
         };
         let mut routes = Routes::default();
+        // Task B: a loop arm that goes on after the loop (`continuations`)
+        // is still its own arm on the code written in it (`break k;`'s
+        // move of k): MIR's location there is HIR-enclosed by the arm.
+        for (index, sample) in samples.iter().enumerate() {
+            let Some(at) = point_locations(sample.output).first().copied() else { continue };
+            let hir = body.location_to_hir_id(at);
+            let enclosing = super::control::enclosing_arms(tcx, hir, false);
+            // (Only a conditional written in the loop, `if c { break k; }`:
+            // a `for` or `while` loop's own head test is no arm of the
+            // code a student reads, and a macro's arms go on as its leg.)
+            let written = |arm: &SourceArm| loop_branches.contains(&arm.branch) && match tcx.hir_node(arm.branch) {
+                rustc_hir::Node::Expr(e) => match e.kind {
+                    rustc_hir::ExprKind::If(..) => !e.span.is_desugaring(rustc_span::DesugaringKind::WhileLoop),
+                    rustc_hir::ExprKind::Match(_, _, source) => source == rustc_hir::MatchSource::Normal,
+                    _ => false,
+                },
+                _ => false,
+            } && !is_macro_expansion(tcx.hir_span(arm.branch));
+            let mut kept: Vec<SourceArm> = sample.leg.iter().copied().filter(|arm| continuations.contains(arm) && written(arm) && enclosing.contains(arm)).collect();
+            // (A guarded arm's attempt: its pattern's bindings and its guard,
+            // on a path the scrutinee's test sent there and no other arm of
+            // the branch has taken; in a `match` written in the code, not a
+            // macro's, `matches!(v, P if g)`.)
+            if let Some(arm) = super::control::guarded_arm_attempt(tcx, hir, body.source_info(at).span).filter(|arm| decided.contains(&arm.branch)
+                && !is_macro_expansion(tcx.hir_span(arm.branch)) && !sample.leg.iter().any(|a| a.branch == arm.branch)) { kept.push(arm); }
+            if !kept.is_empty() { routes.in_arm.insert(index, kept); }
+        }
         for (index, sample) in samples.iter().enumerate() {
             if !matches!(sample.boundary, LegBoundary::Cleanup(_)) { continue; }
             // (Only the cleanup of the scopes the exit leaves, inside the
@@ -5829,14 +5913,16 @@ impl BodyModel {
             // (A back edge: an edge into a block that dominates its source.
             // It belongs to the loop whose written span holds the latch.)
             let doms = body.basic_blocks.dominators();
-            // (MIR spans a loop's back edge with the loop expression.)
-            let latches: Vec<(rustc_span::Span, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
+            // (MIR spans a loop's back edge with the loop expression; a
+            // `continue`'s with its own, but its target is the loop's head,
+            // whose `FalseUnwind` MIR spans with the loop expression.)
+            let latches: Vec<(rustc_span::Span, rustc_span::Span, rustc_middle::mir::BasicBlock)> = body.basic_blocks.iter_enumerated()
                 .filter(|(from, data)| runs.contains(from) && !data.is_cleanup)
                 .filter_map(|(from, data)| data.terminator().successors().find(|to| runs.contains(to) && doms.dominates(*to, from))
-                    .map(|to| (data.terminator().source_info.span.source_callsite(), to)))
+                    .map(|to| (data.terminator().source_info.span.source_callsite(), body[to].terminator().source_info.span.source_callsite(), to)))
                 .collect();
             for lp in &mut routes.loops {
-                let mut heads = latches.iter().filter(|(span, _)| *span == lp.span).map(|(_, head)| *head);
+                let mut heads = latches.iter().filter(|(span, head_span, _)| *span == lp.span || *head_span == lp.span).map(|(_, _, head)| *head);
                 lp.head_at = heads.next().map(|head| head.start_location());
                 lp.goes_round = lp.head_at.is_some();
             }
@@ -6032,7 +6118,7 @@ impl BodyModel {
         // there, the arm's leg ends where its path leaves. (Code after the
         // loop a `break` leaves runs on its own rows.)
         for (index, sample) in samples.iter().enumerate() {
-            let leg = canonical_sample_leg(sample, index, &continuations, &resumes, &exit_paths, &nesting, &after_join);
+            let leg = canonical_sample_leg(sample, index, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
             let Some(arm) = leg.last() else { continue };
             let Some(&(_, row)) = arm_jumps.iter().find(|(a, _)| a == arm) else { continue };
             let Some(&(_, target)) = jump_targets.iter().find(|(a, _)| a == arm) else { continue };
@@ -6298,7 +6384,7 @@ impl BodyModel {
         }
         for (&record, &sample) in &release_samples {
             arrow_records[record].release_leg = Some(leg_label(&canonical_sample_leg(
-                &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join)));
+                &samples[sample], sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm)));
             // (A loan that ends on a `break`'s or `continue`'s way out ends
             // where the places' boundaries put that sample: the jump's row.)
             if let Some(&row) = routes.exit_rows.get(&sample) {
@@ -6341,6 +6427,18 @@ impl BodyModel {
                 && live.state.as_ref().is_some_and(|state| state.reference_live == Some(true)
                     || holder.is_none() && (state.shared || state.mutable));
             if !raw_different_arm && !different_arm && !continuing_trunk { continue; }
+            // (Task B: a release in a guarded arm's attempt, its guard's own
+            // code (`{ v.push(n); v.len() > 2 }`), is on the path its mark
+            // is drawn on, the guarded arm's lane, `Routes::in_arm`: not an
+            // alternative successor's.)
+            // (Nor one in a guarded arm's own pattern or guard code on its
+            // own path, past a guard that held: the guard's binding loan
+            // ending, `FakeRead(ForGuardBinding)`, before the arm's move.)
+            let in_guard = release_samples.get(&index).is_some_and(|&s| routes.in_arm.get(&s)
+                .is_some_and(|arms| arms.iter().any(|a| !continuations.contains(a)))
+                || point_locations(samples[s].output).first().is_some_and(|&at| super::control::guarded_arm_attempt(tcx, body.location_to_hir_id(at), body.source_info(at).span)
+                    .is_some_and(|arm| samples[s].leg.contains(&arm))));
+            if in_guard { continue; }
             release_notes.push(ReleaseNote { ends: rec.ends.clone(), body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
                 arrow: rec.arrow.clone(), leg: leg.clone(),
                 condition: rec.release_condition.clone().expect("release occurrence condition"),
@@ -6391,7 +6489,7 @@ impl BodyModel {
         });
         for end in &mut end_occurrences {
             end.leg = leg_label(&canonical_sample_leg(&samples[end.sample], end.sample,
-                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+                &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm));
         }
         // Preserve MIR order within each boundary, including distinct ends
         // that happen to have identical display coordinates.
@@ -6417,7 +6515,7 @@ impl BodyModel {
                     if samples[sample].leg.iter().any(|arm| samples[end.sample].leg.iter()
                         .any(|other| arm.branch == other.branch && arm.index != other.index)) { continue; }
                     let leg = leg_label(&canonical_sample_leg(&samples[sample], sample,
-                        &continuations, &resumes, &exit_paths, &nesting, &after_join));
+                        &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm));
                     for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut()).filter(|p|
                         p.name == holder.place.name && p.locals.contains(&Local::from_usize(holder.place.local))) {
                         if let Some(boundary) = place.boundaries.iter_mut().find(|b| b.at == Some(at) && b.leg == leg) {
@@ -6450,7 +6548,7 @@ impl BodyModel {
             let Some(&sample) = found.iter().find(|&&s| samples[s].row == end.row && !samples[s].leg.iter().any(|arm|
                 samples[end.sample].leg.iter().any(|other| arm.branch == other.branch && arm.index != other.index))) else { continue };
             let leg = leg_label(&canonical_sample_leg(&samples[sample], sample,
-                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+                &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm));
             for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut()).filter(|p| holder(p)) {
                 if let Some(boundary) = place.boundaries.iter_mut().find(|b| b.at == Some(at) && b.row == end.row && b.leg == leg) {
                     boundary.ends.push(id);
@@ -6733,7 +6831,7 @@ impl BodyModel {
             let row = drawn_row(index);
             // The leg as the place's timeline sees it: a loop's arm that
             // continues after it is its parent leg's continuation.
-            let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join);
+            let sample_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &routes.in_arm);
 
             for (depth, arm) in sample_leg.iter().enumerate() {
                 let parent = leg_label(&sample_leg[..depth]);
@@ -6811,6 +6909,20 @@ impl BodyModel {
                 });
                 let fork_ok = sample_leg.last().and_then(|arm| fork_rows.iter().find(|(b, _)| *b == arm.branch)).map(|(_, f)| *f)
                     .filter(|fork| !nested_fork(*fork) && parent_keeps(*fork));
+                // (Task B: a guarded arm's attempt, `Routes::in_arm`, starts
+                // where the path that leads there is: the leg it leaves holds
+                // the attempt's input up to its first point, the entry edge.)
+                if routes.in_arm.get(&index).is_some_and(|kept| kept.iter().any(|a| !continuations.contains(a)))
+                    && per_leg.get(&label).is_none_or(|p| p.is_empty()) && input.is_some() {
+                    let parent_leg = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &BTreeMap::new());
+                    let parent_label = leg_label(&parent_leg);
+                    if parent_label != label {
+                        let parent_route = arena.route(parent_leg.iter().map(arm_id).collect(), &parent_label);
+                        let site = arena.derived(place_ix, "attempt_entry", Some(in_site), parent_route, row);
+                        per_leg.entry(parent_label.clone()).or_default().push(Observation { row, state: before.clone(), at: at_in, site });
+                        cell_after.entry((parent_label, row)).or_insert(CellRef::Point(sample.input));
+                    }
+                }
                 let points = per_leg.entry(label.clone()).or_default();
                 // (The leg's previous observation runs into this sample's
                 // input: the compiler proves it where both observe one point.)
@@ -6850,6 +6962,23 @@ impl BodyModel {
                 cell_after.insert((label.clone(), row), CellRef::Point(sample.output));
             }
             per_leg.entry(label.clone()).or_default().push(Observation { row, state: after.clone(), at: point_locations(sample.output).first().copied(), site: out_site });
+            // (Task B: a loop arm that goes on after the loop is that path's
+            // own arm on its code, `Routes::in_arm`, and the same path is the
+            // leg it goes on as: the leg's line runs through the arm's exit
+            // to the code after the loop. The point is one MIR point on both,
+            // a derived site of the arm's.)
+            if routes.in_arm.get(&index).is_some_and(|kept| kept.iter().any(|a| continuations.contains(a))) {
+                let goes_on = canonical_sample_leg(sample, index, continuations, resumes, exit_paths, nesting, after_join, &BTreeMap::new());
+                let goes_on_label = leg_label(&goes_on);
+                if goes_on_label != label {
+                    let goes_on_route = arena.route(goes_on.iter().map(arm_id).collect(), &goes_on_label);
+                    let site = arena.derived(place_ix, "goes_on", Some(out_site), goes_on_route, row);
+                    let points = per_leg.entry(goes_on_label.clone()).or_default();
+                    if let Some(prev) = points.last() { arena.edge(prev.site, site, FlowRole::Sequence, false); }
+                    points.push(Observation { row, state: after.clone(), at: point_locations(sample.output).first().copied(), site });
+                    if output.is_some() { cell_after.insert((goes_on_label, row), CellRef::Point(sample.output)); }
+                }
+            }
             // A branch whose other arms leave: the arm that goes on hands its
             // exit state to the leg the branch left (its only join).
             if let LegBoundary::ArmExit(arm) = sample.boundary {
@@ -7455,7 +7584,12 @@ impl BodyModel {
                 let same = |p: &Permission| (p.init, p.partial) == (sp.state.init, sp.state.partial);
                 let arrives = lane_points.get(&sp.leg).and_then(|ps| ps.iter()
                     .filter(|o| o.row == sp.from && o.state.as_ref().is_some_and(same)).filter_map(|o| o.at).last());
+                // (A run the lane plan starts at a merge, `merge`: the merged
+                // state is read at the merge's own site, the leg's next point.)
+                let merge_point = sp.sites.rules.contains(&"merge").then(|| sp.sites.from.and_then(|s| arena.point(s))).flatten()
+                    .filter(|p| table.row_plan_cell(function, column, *p).is_some_and(|c| same(&Drawn::of(c.cell).permission())));
                 let (point, branch) = match cell_after.get(&(sp.leg.clone(), sp.from)) {
+                    _ if merge_point.is_some() => (merge_point, None),
                     Some(CellRef::Join(b)) => (None, Some(branch_key(*b))),
                     Some(CellRef::Point(p)) if table.row_plan_cell(function, column, *p).is_some_and(|c| same(&Drawn::of(c.cell).permission())) => (Some(*p), None),
                     _ => match arrives.map(SegmentPoint::Before).filter(|p| table.row_plan_cell(function, column, *p).is_some_and(|c| same(&Drawn::of(c.cell).permission()))) {
@@ -8054,15 +8188,25 @@ mod tests {
 
     #[test]
     fn a_lane_is_stroked_only_where_its_state_arrives() {
-        let (own, maybe) = (perm("own", false, None), perm("maybe", false, None));
+        let (own, maybe, lent) = (perm("own", false, None), perm("own", false, None), perm("own", true, None));
+        let maybe = Permission { init: "maybe", ..maybe };
         let mut branches = BTreeMap::new();
-        // Own after L2, own arriving at L3: stroked. Own after L3, maybe
+        // Own after L2, own arriving at L3: stroked. Own after L3, lent
         // arriving at L5 with nothing between: the state changed on an edge
         // the leg doesn't observe, so L3-L5 isn't stroked.
+        let per_leg = BTreeMap::from([(String::new(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(lent.clone())), (6, Some(lent.clone()))])]);
+        let lanes = lane_plan(&observed(per_leg), &[], &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let rows: Vec<(usize, usize, bool)> = lanes[""].spans.iter().map(|s| (s.from, s.to, s.state.shared)).collect();
+        assert_eq!(rows, vec![(2, 3, false), (5, 6, true)]);
+        // Task B: maybe arriving at L5 from own with nothing between is a
+        // CFG merge (only a merge makes a place maybe initialized): the
+        // leg's run goes on from L3 in the merged state, its first site the
+        // merge (`merge`), not stopped in empty space.
         let per_leg = BTreeMap::from([(String::new(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(maybe.clone())), (6, Some(maybe.clone()))])]);
         let lanes = lane_plan(&observed(per_leg), &[], &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
         let rows: Vec<(usize, usize, &str)> = lanes[""].spans.iter().map(|s| (s.from, s.to, s.state.init)).collect();
-        assert_eq!(rows, vec![(2, 3, "own"), (5, 6, "maybe")]);
+        assert_eq!(rows, vec![(2, 3, "own"), (3, 6, "maybe")]);
+        assert!(lanes[""].spans[1].sites.rules.contains(&"merge"));
     }
 
     #[test]
