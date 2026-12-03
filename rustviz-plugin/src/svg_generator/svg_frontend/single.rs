@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::annotations::{Annotation, EffectKind as AnnKind, Ingredient};
-use crate::facts::draw_model::{Arrow, BodyModel, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, Selection};
+use crate::facts::draw_model::{arm_lane, lane_of, Arrival, Arrow, BodyModel, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, PlaceBranch, Selection};
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use super::titles::{self, ColumnIndex, SideFacts};
 
@@ -291,7 +291,113 @@ pub(crate) fn single_body<'tcx>(
     out
 }
 
-const ARM_DX: f64 = 22.0;
+/// The slant into or out of an arm's column: a third of a row.
+const SLANT: i64 = LINE_SPACE / 3;
+
+/// The branches dividing a place that leave `lane`, in fork order.
+fn dividing<'a>(plan: &'a BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<(&'a String, &'a PlaceBranch)> {
+    let mut out: Vec<(&String, &PlaceBranch)> = plan.iter().filter(|(_, b)| b.forks && b.lane.as_deref() == Some(lane)).collect();
+    out.sort_by_key(|(key, b)| (b.fork, b.join, (*key).clone()));
+    out
+}
+
+/// The branch tree of the conditionals dividing a place that leave
+/// `lane`, every arm of each (an implicit `else`, an empty arm), for
+/// `layout`: one tree reserves the column's width and places its lanes.
+fn lane_tree(plan: &BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<layout::BranchTree> {
+    dividing(plan, lane).into_iter().map(|(key, b)| layout::BranchTree {
+        split: b.fork.unwrap_or(0),
+        merge: b.join.or(b.fork).unwrap_or(0),
+        arms: b.arms.iter().map(|arm| layout::ArmTree::new(lane_tree(plan, &arm_lane(lane, key, arm.index)))).collect(),
+    }).collect()
+}
+
+/// Where one place's lanes are drawn (the anchor registry): each lane's
+/// x, each dividing branch's fork and join, and each arm's column ends.
+/// Dots, strokes, slants, stop bars and arrow ends all read their
+/// coordinates from here.
+struct LaneAnchors {
+    x: BTreeMap<String, f64>,
+    /// Per dividing branch: the y of its fork and of its join, on the lane
+    /// it leaves. Nested joins on one source row get distinct anchors: a
+    /// branch's join (and fork) is kept within the column of the arm it is
+    /// nested in, so an inner join sits a slant above the outer one.
+    fork: BTreeMap<String, i64>,
+    join: BTreeMap<String, i64>,
+    /// Per arm lane: where its column starts and ends, at the ends of its
+    /// slants from the fork and to the join.
+    top: BTreeMap<String, i64>,
+    bottom: BTreeMap<String, i64>,
+    /// The arm lanes whose path leaves their branch: their column isn't
+    /// bounded by the join.
+    open: BTreeSet<String>,
+}
+
+impl LaneAnchors {
+    fn new(plan: &BTreeMap<String, PlaceBranch>, x0: f64, y: &dyn Fn(usize) -> Option<i64>) -> Self {
+        let mut out = Self { x: BTreeMap::new(), fork: BTreeMap::new(), join: BTreeMap::new(), top: BTreeMap::new(), bottom: BTreeMap::new(), open: BTreeSet::new() };
+        out.x.insert(String::new(), x0);
+        let tree = lane_tree(plan, "");
+        out.walk(plan, "", &tree, (i64::MIN, i64::MAX), y);
+        out
+    }
+
+    fn walk(&mut self, plan: &BTreeMap<String, PlaceBranch>, lane: &str, tree: &[layout::BranchTree],
+        (top, bottom): (i64, i64), y: &dyn Fn(usize) -> Option<i64>) {
+        for ((key, branch), node) in dividing(plan, lane).into_iter().zip(tree) {
+            let parent_x = self.x[lane];
+            let fork = branch.fork.and_then(y).map(|f| f.clamp(top, bottom));
+            // (A branch whose arms all leave has no join.)
+            let join = fork.zip(branch.join.and_then(y)).map(|(fork, j)| j.clamp(fork, bottom.max(fork)));
+            if let Some(fork) = fork { self.fork.insert(key.clone(), fork); }
+            if let Some(join) = join { self.join.insert(key.clone(), join); }
+            let xs = layout::arm_xs(node, parent_x as i64);
+            for (arm, (x, sub)) in branch.arms.iter().zip(xs.into_iter().zip(&node.arms)) {
+                let label = arm_lane(lane, key, arm.index);
+                self.x.insert(label.clone(), x as f64);
+                let (column_top, column_bottom) = match (fork, join) {
+                    (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (fork + SLANT, join - SLANT),
+                    (Some(fork), Some(join)) => ((fork + join) / 2, (fork + join) / 2),
+                    (Some(fork), None) => (fork + SLANT, bottom),
+                    _ => (top, bottom),
+                };
+                self.top.insert(label.clone(), column_top);
+                self.bottom.insert(label.clone(), column_bottom);
+                // (An arm whose path leaves the branch never reaches the
+                // join: its column goes on past the join's row.)
+                let leaves = arm.leaves_branch() || join.is_none();
+                if leaves { self.open.insert(label.clone()); }
+                self.walk(plan, &label, &sub.nested, (column_top, if leaves { bottom } else { column_bottom }), y);
+            }
+        }
+    }
+
+    fn x_of(&self, lane: &str) -> f64 {
+        self.x.get(lane).copied().unwrap_or_else(|| self.x[""])
+    }
+
+    /// A mark's y on `lane` at a row drawn at `row_y`: on an arm's lane,
+    /// within its column (a mark on the fork row at the top, on the join
+    /// row at the bottom).
+    fn on_lane(&self, lane: &str, row_y: i64) -> i64 {
+        match (self.top.get(lane), self.bottom.get(lane)) {
+            (Some(&top), _) if self.open.contains(lane) => row_y.max(top),
+            (Some(&top), Some(&bottom)) => row_y.clamp(top, bottom.max(top)),
+            _ => row_y,
+        }
+    }
+}
+
+/// The marks merged into one dot of a column (`render_with`): their
+/// event kinds and sentences, whether it is drawn as a drop, and the
+/// fork or join anchor it sits at (`(is a join, branch key)`).
+#[derive(Default)]
+struct DotEntry {
+    events: Vec<&'static str>,
+    lines: Vec<String>,
+    drop: bool,
+    mark: Option<(bool, String)>,
+}
 
 fn has_value(p: &Permission) -> bool {
     matches!(p.init, "own" | "maybe" | "partly") && p.reference_live != Some(false)
@@ -984,21 +1090,6 @@ fn holder_last_use(body: &SingleBody, holder: &str, row: usize) -> Option<usize>
         .or_else(|| place.legs.values().flatten().filter(|iv| iv.to < row && has_value(&iv.state)).map(|iv| iv.to).max())
 }
 
-/// The state that holds on both of two paths: a value on one path only
-/// is a `maybe`, a part moved on either is a partial move, a loan on
-/// either restricts the place.
-fn merge_paths(a: Permission, b: Permission) -> Permission {
-    let init = match (a.init, b.init) {
-        (x, y) if x == y => x,
-        ("own", "partly") | ("partly", "own") => "partly",
-        _ => "maybe",
-    };
-    Permission {
-        init, partial: a.partial || b.partial, shared: a.shared || b.shared, mutable: a.mutable || b.mutable,
-        reference_live: if a.reference_live == b.reference_live { a.reference_live } else { None },
-    }
-}
-
 /// `(branch key, arm index)` of each component of a leg label.
 fn leg_arms(leg: &str) -> Vec<(String, usize)> {
     leg.split('/').filter(|c| !c.is_empty()).filter_map(|c| {
@@ -1095,7 +1186,7 @@ fn stroke_cell<'a>(
     leg: &str,
     row: usize,
     state: &Permission,
-    drawn_leg: &dyn Fn(&str) -> String,
+    lane_of: &dyn Fn(&str, usize) -> String,
     entering: bool,
     gives_value: bool,
 ) -> Option<ObservedCell<'a>> {
@@ -1121,7 +1212,7 @@ fn stroke_cell<'a>(
     //    exact row and exact leg.
     let mut best: Option<((bool, bool, usize), ObservedCell<'a>)> = None;
     for ((l, r), &cref) in &place.cell_after {
-        if *r > row || drawn_leg(l) != leg { continue; }
+        if *r > row || lane_of(l, *r) != leg { continue; }
         let Some(obs) = resolve_cell(table, body.function, col, cref) else { continue };
         if !matches_state(obs) { continue; }
         let rank = (*r == row, l == leg, *r);
@@ -1135,14 +1226,14 @@ fn stroke_cell<'a>(
     if entering || gives_value {
         let mut first: Option<(usize, ObservedCell<'a>)> = None;
         for ((l, r), &pt) in &place.cell_before {
-            if *r <= row || drawn_leg(l) != leg { continue; }
+            if *r <= row || lane_of(l, *r) != leg { continue; }
             let Some(obs) = table.row_plan_cell(body.function, col, pt) else { continue };
             if !matches_state(obs) { continue; }
             if first.as_ref().is_none_or(|(b, _)| *r < *b) { first = Some((*r, obs)); }
         }
         if let Some((_, obs)) = first { return Some(obs); }
         for ((l, r), &cref) in &place.cell_after {
-            if *r <= row || drawn_leg(l) != leg { continue; }
+            if *r <= row || lane_of(l, *r) != leg { continue; }
             let Some(obs) = resolve_cell(table, body.function, col, cref) else { continue };
             if !matches_state(obs) { continue; }
             if first.as_ref().is_none_or(|(b, _)| *r < *b) { first = Some((*r, obs)); }
@@ -1155,7 +1246,7 @@ fn stroke_cell<'a>(
         prefix = prefix.rsplit_once('/').map_or("", |(p, _)| p);
         let mut anc: Option<((bool, usize), ObservedCell<'a>)> = None;
         for ((l, r), &cref) in &place.cell_after {
-            if *r > row || drawn_leg(l) != prefix { continue; }
+            if *r > row || lane_of(l, *r) != prefix { continue; }
             let Some(obs) = resolve_cell(table, body.function, col, cref) else { continue };
             if !matches_state(obs) { continue; }
             let rank = (l == prefix, *r);
@@ -1224,12 +1315,12 @@ fn stroke_title(
     row: usize,
     state: &Permission,
     shown_state: &State,
-    drawn_leg: &dyn Fn(&str) -> String,
+    lane_of: &dyn Fn(&str, usize) -> String,
     entering: bool,
     gives_value: bool,
 ) -> String {
     let table = &vd.state_table;
-    let obs = stroke_cell(body, table, place, rap, leg, row, state, drawn_leg, entering, gives_value);
+    let obs = stroke_cell(body, table, place, rap, leg, row, state, lane_of, entering, gives_value);
     let title = if let Some(obs) = obs {
         let unreached = vd
             .approx_notes
@@ -1520,6 +1611,22 @@ impl<'a> Ctx<'a> {
         let after_obs = self.cell_after_at(&b.leg, b.row);
         let before_cell = before_obs.and_then(|o| o.cell.ok());
         let after_cell = after_obs.and_then(|o| o.cell.ok());
+
+        // A reference's last use (D9: its liveness ends with no fact of its
+        // own on the place) on the row a loan made in this body is released
+        // from it: its borrow ends here, where its line ends. (Not where it
+        // is passed on, copied, moved or returned: the loan lives on in the
+        // copy, or in the caller.)
+        let passed_on = self.arrows_at(b.row).any(|a| matches!(a,
+            Arrow::Copy { from, .. } | Arrow::Move { from, .. } | Arrow::Return { from, .. } if from == name));
+        if b.effects.is_empty() && b.attachment == Some(crate::facts::draw_model::Attachment::LivenessEnd) && self.rap.is_ref() && !passed_on
+            && self.arrows_at(b.row).any(|a| matches!(a, Arrow::Release { holder: Some(h), loan, .. } if h == name && self.body.loan_kinds.contains_key(loan)))
+        {
+            let kinds = self.released_kinds(b.row, name, false);
+            let mutable = if kinds.len() == 1 { kinds.contains(&true) } else { matches!(self.rap, ResourceAccessPoint::MutRef(_)) };
+            events.push(if mutable { "mutable_die" } else { "static_die" });
+            lines.push(if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) });
+        }
 
         match b.structure {
             "fork" => {
@@ -2379,6 +2486,22 @@ fn arrow_row(arrow: &Arrow) -> usize {
     }
 }
 
+/// Each column's room left and right of its line, in branch-weight
+/// units (`layout::extent` of its place's lane tree), for
+/// `compute_column_layout`: the tree `LaneAnchors` places the lanes with,
+/// so the reserved width and the drawn lanes can't drift.
+pub(super) fn column_extents(vd: &VisualizationData) -> BTreeMap<u64, (i64, i64)> {
+    BODIES.with(|cell| {
+        let bodies = cell.borrow();
+        vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, t)| {
+            let start = vd.fn_source_lines.get(&hash)?;
+            let body = bodies.iter().find(|b| b.function.body == start.body)?;
+            let (place, _) = body.model.column_place(t.resource_access_point.name(), vd.row_layout.column_locals.get(&hash), vd.row_layout.synthetic_places.get(&hash))?;
+            Some((hash, layout::extent(&lane_tree(&place.plan.branches, ""))))
+        }).collect()
+    })
+}
+
 /// Renders every column from its model. Returns `(lowest painted y, updated width)`.
 pub(super) fn render(
     output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>,
@@ -2467,8 +2590,9 @@ fn render_with(
         }
         let ctx = Ctx { body, table: &vd.state_table, rap, place };
         let x0 = data.x_val as f64;
-        // This place's forked branches: the model's plan decides which
-        // branches divide it (D11, `draw_model::plan_branches`); the
+        // This place's branches and lanes: the model's plan decides which
+        // branches divide it and which leg owns each row of each lane, in
+        // which state (D11, `draw_model::plan_branches`, `lane_plan`); the
         // renderer doesn't rank them.
         let plan = &place.plan.branches;
         let forked: BTreeSet<&String> = plan.iter().filter(|(_, b)| b.forks).map(|(key, _)| key).collect();
@@ -2476,58 +2600,16 @@ fn render_with(
         // path leaves the branch, `leaving_arm`.)
         let deferred = |key: &String| plan.get(key).is_some_and(|b| b.deferred);
         let leaving_arm = |key: &String, i: usize| plan.get(key).is_some_and(|b| b.arms.iter().any(|a| a.index == i && !a.leaves.is_empty()));
-        // One lane per drawn leg (summed arm offsets collide: arm 1 of one
-        // branch and arm 0 of it with arm 0 of a nested one both land 44
-        // px out). The legs in label order: a nested arm right after the
-        // arm it's in.
-        let lanes: Vec<Vec<(String, usize)>> = {
-            let mut legs: Vec<Vec<(String, usize)>> = place.legs.keys()
-                .map(|leg| leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect::<Vec<_>>())
-                .filter(|arms| !arms.is_empty()).collect();
-            legs.sort();
-            legs.dedup();
-            legs
-        };
-        let x_of = |leg: &str| -> f64 {
-            let arms: Vec<(String, usize)> = leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch)).collect();
-            if arms.is_empty() { return x0; }
-            match lanes.iter().position(|l| *l == arms) {
-                Some(i) => x0 + (i as f64 + 1.0) * ARM_DX,
-                None => arms.iter().map(|(_, index)| (*index as f64 + 1.0) * ARM_DX).sum::<f64>() + x0,
-            }
-        };
-        col_lanes.entry(hash).or_default().extend((0..=lanes.len()).map(|i| (x0 + i as f64 * ARM_DX) as i64));
-        let drawn_leg = |leg: &str| -> String {
-            leg_arms(leg).into_iter().filter(|(branch, _)| forked.contains(branch))
-                .map(|(b, i)| format!("{b}.{i}")).collect::<Vec<_>>().join("/")
-        };
-        // A forked branch whose other arms all leave (a `break`, a
-        // `return`): past its join only the arm that goes on runs, so its
-        // rows there are the line's, the leg the branch left (the model
-        // keeps the arm in their label). By branch: that arm and the join.
-        let sole_arm: BTreeMap<String, (usize, usize)> = forked.iter().filter_map(|key| {
-            let (_, Some(join)) = body.branches.get(*key).copied()? else { return None };
-            let arms: BTreeSet<usize> = place.legs.keys().flat_map(|leg| leg_arms(leg)).filter(|(b, _)| b == *key).map(|(_, i)| i).collect();
-            let on: Vec<usize> = arms.iter().copied().filter(|i| !leaving_arm(key, *i)).collect();
-            let [on] = on[..] else { return None };
-            // (One arm observed, the others never run, `if true`: only where
-            // the leg the branch left isn't observed past the join itself;
-            // in a loop it can be another path, the loop's exit, while the
-            // arm goes round again.)
-            let parent_goes_on = || place.legs.keys().filter_map(|leg| leg.split('/').position(|c| c == format!("{key}.{on}"))
-                    .map(|at| leg.split('/').take(at).collect::<Vec<_>>().join("/")))
-                .any(|p| place.legs.get(&p).is_some_and(|ivs| ivs.iter().any(|iv| iv.to > join)));
-            (arms.len() > 1 || !parent_goes_on()).then(|| ((*key).clone(), (on, join)))
-        }).collect();
-        // A leg's label at a row past such joins: without those arms.
-        let relabel = |leg: &str, row: usize| -> String {
-            leg.split('/').filter(|c| !c.is_empty() && !c.rsplit_once('.').is_some_and(|(b, i)| sole_arm.get(b)
-                .is_some_and(|&(on, join)| i.parse() == Ok(on) && row > join))).collect::<Vec<_>>().join("/")
-        };
+        // The lane a leg's mark at a row is drawn on (`draw_model::lane_of`).
+        let lane_at = |leg: &str, row: usize| lane_of(plan, leg, row, true);
+        // Every lane's x and every fork, join and column end, from one
+        // branch tree (the one `column_extents` reserved the width with).
+        let anchors = LaneAnchors::new(plan, x0, &|row| y_of(row).map(|(_, y)| y));
+        col_lanes.entry(hash).or_default().extend(anchors.x.values().map(|x| *x as i64));
         // Dots: every boundary the selection rule draws, and the
-        // structural ones, merged per (drawn leg, row). A fork or join
-        // dot sits on the leg the branch leaves.
-        let mut at: BTreeMap<(String, usize), (Vec<&'static str>, Vec<String>, bool)> = BTreeMap::new();
+        // structural ones, merged per (lane, row). A fork or join dot sits
+        // on the lane its branch leaves, at the branch's anchor.
+        let mut at: BTreeMap<(String, usize), DotEntry> = BTreeMap::new();
         for b in &place.boundaries {
             if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup") { continue; }
             // The model can name one path with its arms in either order
@@ -2548,7 +2630,7 @@ fn render_with(
                 // first observed state, before the row's effects. (Only on
                 // a leg drawn as itself: an undivided arm's point is one
                 // path's, not the drawn line's.)
-                .or_else(|| (drawn_leg(&b.leg) == b.leg && place.boundaries.iter().any(|o| o.row < b.row && o.effects.contains(&Fx::Init)
+                .or_else(|| (lane_at(&b.leg, b.row) == b.leg && place.boundaries.iter().any(|o| o.row < b.row && o.effects.contains(&Fx::Init)
                         && canon(&o.leg).iter().all(|x| canon(&b.leg).contains(x)))
                     ).then(|| path.iter().find(|iv| iv.from == b.row)).flatten())
                 .map(|iv| &iv.state);
@@ -2556,18 +2638,19 @@ fn render_with(
             // observed after it), not just at the row itself.
             let continues = path.iter().any(|iv| has_value(&iv.state) && iv.to > b.row);
             // A boundary on an arm the place isn't divided at, drawn on the
-            // leg the branch leaves: when that arm leaves (a `break`, a
-            // `return`) and the drawn leg keeps a value past the row on
-            // another leg, the arm's scope end is the leaving path's, not
-            // the drawn line's.
+            // lane the branch leaves: when that arm leaves (a `break`, a
+            // `return`) and the lane keeps a value past the row on another
+            // leg, the arm's scope end is the leaving path's, not the
+            // drawn line's.
             // (Or a boundary on the leg itself at a written exit: a loop's
             // returning arm the model counts as the leg it leaves going on,
             // `return i;` inside a `for`, whose path ends there by its route.)
             let written_exit = place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit"
                 && o.route.as_ref().is_some_and(|r| r.kind.is_some()));
-            let leaves_undivided = (drawn_leg(&b.leg) != b.leg || written_exit) && !continues
+            let lane = lane_at(&b.leg, b.row);
+            let leaves_undivided = (lane != b.leg || written_exit) && !continues
                 && place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit")
-                && place.legs.iter().any(|(l, ivs)| *l != b.leg && drawn_leg(l) == drawn_leg(&b.leg)
+                && place.legs.iter().any(|(l, ivs)| *l != b.leg && lane_at(l, b.row) == lane
                     && ivs.iter().any(|iv| has_value(&iv.state) && iv.to > b.row));
             // A drop is a reassignment's only where a new value arrives on
             // the same row; otherwise drop elaboration put it at the end
@@ -2587,25 +2670,26 @@ fn render_with(
                 .is_some_and(|p| p.init == "own" && !p.partial);
             let (events, lines, draw_drop) = ctx.dot(b, starts, before, continues, reassigned, joined_own, leaves_undivided);
             if events.is_empty() { continue; }
-            let leg = if matches!(b.structure, "fork" | "join") {
-                // The leg its own branch leaves (the boundary names the
+            let (lane, mark) = if matches!(b.structure, "fork" | "join") {
+                // The lane its own branch leaves (the boundary names the
                 // branch: two can fork or join on one row).
-                match b.branch.as_ref().filter(|key| forked.contains(key)).and_then(|key| plan.get(key)) {
-                    Some(branch) => drawn_leg(&branch.parent),
+                match b.branch.as_ref().filter(|key| forked.contains(key)).and_then(|key| Some((key, plan.get(key)?.lane.clone()?))) {
+                    Some((key, lane)) => (lane, Some((b.structure == "join", key.clone()))),
                     None => continue,
                 }
-            } else { drawn_leg(&relabel(&b.leg, b.row)) };
-            let entry = at.entry((leg, b.row)).or_default();
-            for e in events { if !entry.0.contains(&e) { entry.0.push(e); } }
-            for l in lines { if !entry.1.contains(&l) { entry.1.push(l); } }
-            entry.2 |= draw_drop;
+            } else { (lane, None) };
+            let entry = at.entry((lane, b.row)).or_default();
+            for e in events { if !entry.events.contains(&e) { entry.events.push(e); } }
+            for l in lines { if !entry.lines.contains(&l) { entry.lines.push(l); } }
+            entry.drop |= draw_drop;
+            if entry.mark.is_none() { entry.mark = mark; }
         }
         // A reference written through (`*slot = &ALT;`, MIR's deref write)
         // whose dot states nothing else: the write, not a new loan.
         if rap.is_ref() {
             for ((_, row), entry) in at.iter_mut() {
-                if entry.1.is_empty() && entry.0.contains(&"acquire") && body.deref_writes.contains(&(rap.name().clone(), *row)) {
-                    entry.1.push(crate::svg_generator::hover_messages::event_dot_write_through_deref(
+                if entry.lines.is_empty() && entry.events.contains(&"acquire") && body.deref_writes.contains(&(rap.name().clone(), *row)) {
+                    entry.lines.push(crate::svg_generator::hover_messages::event_dot_write_through_deref(
                         rap.name(), &format!("*{}", rap.name()), rap.points_to_copy()));
                 }
             }
@@ -2615,10 +2699,7 @@ fn render_with(
         // it (the model has no join boundary for a place it doesn't divide).
         for key in forked.iter().filter(|key| !place.arm_forks.contains(&body.branches[**key].1) && deferred(key)) {
             let Some(join) = body.branches[*key].1 else { continue };
-            let leaves = place.legs.keys().map(|l| drawn_leg(l))
-                .find_map(|l| l.rsplit_once('/').filter(|(_, last)| last.starts_with(&format!("{key}."))).map(|(p, _)| p.to_owned())
-                    .or_else(|| l.starts_with(&format!("{key}.")).then(String::new)))
-                .unwrap_or_default();
+            let leaves = plan.get(*key).and_then(|b| b.lane.clone()).unwrap_or_default();
             let arms: BTreeSet<usize> = place.legs.keys().flat_map(|leg| leg_arms(leg)).filter(|(b, _)| b == *key).map(|(_, i)| i).collect();
             let diverged: Vec<(String, Vec<crate::svg_generator::data::BranchExit>)> = arms.iter().filter(|i| leaving_arm(key, **i)).map(|i| {
                 use crate::svg_generator::data::BranchExit;
@@ -2639,401 +2720,110 @@ fn render_with(
                 else if rap.never_drops() || rap.is_plain_value() { crate::svg_generator::hover_messages::event_dot_branch_merge_bound_copy(name, &diverged, false) }
                 else { crate::svg_generator::hover_messages::event_dot_branch_merge_bound(name, &diverged, false) };
             let entry = at.entry((leaves, join)).or_default();
-            if !entry.0.contains(&"branch_join") { entry.0.push("branch_join"); }
-            if !entry.1.contains(&line) { entry.1.push(line); }
+            if !entry.events.contains(&"branch_join") { entry.events.push("branch_join"); }
+            if !entry.lines.contains(&line) { entry.lines.push(line); }
+            if entry.mark.is_none() { entry.mark = Some((true, (*key).clone())); }
         }
-        // Strokes, by construction between two anchors of one drawn leg:
-        // its dots, and for an arm the fork it leaves and the join it
-        // reaches (drawn as the slanted ends). Between two anchors the
-        // stroke takes the model's state, split where the state changes;
-        // a stretch before the first anchor or after the last is left
-        // undrawn and counted as a hole.
-        let mut by_leg: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
-        // Intervals merged into a drawn leg from an arm the place isn't
-        // divided at, by drawn leg: they describe that arm's rows only.
-        let mut merged: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
-        // (For a `for` loop's head, the range runs to the loop's last line
-        // and names the head and its arm that runs the body.)
-        let mut arm_ranges: BTreeMap<String, Vec<(usize, usize, Option<(String, usize)>)>> = BTreeMap::new();
-        // Each merged interval's own leg, by drawn leg (for the sibling-rows
-        // rule below).
-        let mut merged_src: BTreeMap<String, Vec<(String, Interval<Permission>)>> = BTreeMap::new();
-        // Of those, the ones from an arm that leaves (a `break`, a `return`).
-        let mut leaving: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
-        // Points observed on a row where their own leg has an effect: the
-        // row is on that path (a spanning interval of another path may
-        // only jump over it).
-        let mut evidenced: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
-        // A reference observed dead and later live on the same drawn leg,
-        // with no new value in between, is dead there on another path only
-        // (liveness doesn't come back on one path): on the drawn line, the
-        // path that goes on, it is live.
-        let new_values: Vec<usize> = place.boundaries.iter().filter(|b| b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Repoint))).map(|b| b.row).collect();
-        let live_later: BTreeMap<String, Vec<usize>> = place.legs.iter().fold(BTreeMap::new(), |mut acc, (leg, ivs)| {
-            acc.entry(drawn_leg(leg)).or_insert_with(Vec::new).extend(ivs.iter().filter(|iv| iv.state.reference_live == Some(true)).map(|iv| iv.from));
-            acc
-        });
-        let live_on_line = |drawn: &String, iv: &Interval<Permission>| iv.state.reference_live == Some(false)
-            && live_later.get(drawn).is_some_and(|rows| rows.iter().any(|&r| r > iv.from && !new_values.iter().any(|&n| n > iv.from && n <= r)));
-        // (and an interval of a branch's only going-on arm past its join is
-        // the leg the branch left's, `relabel`)
-        let mut legs: BTreeMap<String, Vec<Interval<Permission>>> = BTreeMap::new();
-        for (leg, ivs) in &place.legs {
-            let mut joins: Vec<usize> = leg_arms(leg).iter().filter_map(|(b, i)| sole_arm.get(b).filter(|(on, _)| on == i).map(|&(_, j)| j)).collect();
-            joins.sort_unstable();
-            for iv in ivs {
-                let mut iv = iv.clone();
-                if live_on_line(&drawn_leg(leg), &iv) { iv.state.reference_live = Some(true); }
-                let mut from = iv.from;
-                for &j in &joins {
-                    if iv.to <= j { break; }
-                    if from < j {
-                        legs.entry(relabel(leg, from)).or_default().push(Interval { from, to: j, state: iv.state.clone() });
-                        from = j;
-                    }
-                }
-                // (a point on a join row stays the arm's)
-                legs.entry(relabel(leg, if iv.to > from { from + 1 } else { from })).or_default().push(Interval { from, to: iv.to, state: iv.state });
+        // A mark's y: a fork or join dot at its branch's anchor, any other
+        // on its lane's column. A stroke leaving a join of a branch that
+        // leaves its lane starts at that join, and one reaching such a
+        // branch's fork ends at the fork.
+        let dot_y = |lane: &str, row_y: i64, mark: &Option<(bool, String)>| match mark {
+            Some((true, key)) => anchors.join.get(key).copied().unwrap_or(row_y),
+            Some((false, key)) => anchors.fork.get(key).copied().unwrap_or(row_y),
+            None => anchors.on_lane(lane, row_y),
+        };
+        let stroke_end_y = |lane: &str, row: usize, row_y: i64, start: bool| -> i64 {
+            let branch = dividing(plan, lane).into_iter().find(|(_, b)| if start { b.join == Some(row) } else { b.fork == Some(row) });
+            match (branch, at.get(&(lane.to_owned(), row))) {
+                (Some((key, _)), _) => (if start { anchors.join.get(key) } else { anchors.fork.get(key) }).copied().unwrap_or(row_y),
+                (None, Some(entry)) => dot_y(lane, row_y, &entry.mark),
+                (None, None) => anchors.on_lane(lane, row_y),
             }
-            legs.entry(leg.clone()).or_default();
-        }
-        for (leg, intervals) in &legs {
-            let drawn = drawn_leg(leg);
-            let effect_rows: BTreeSet<usize> = place.boundaries.iter().filter(|b| b.leg == *leg && !b.effects.is_empty()).map(|b| b.row).collect();
-            // (the last point at each such row: the state the effect leaves)
-            evidenced.entry(drawn.clone()).or_default().extend(effect_rows.iter()
-                .filter_map(|row| intervals.iter().filter(|iv| iv.from == *row).last().cloned()));
-            let mut intervals = intervals.clone();
-            if drawn != *leg {
-                // An undivided arm that leaves (its exit row) says nothing
-                // past the exit on the line that goes on.
-                // (The exit is its innermost arm's: where that arm is the
-                // drawn leg's own, a forked arm undivided only at an outer
-                // branch, `for`'s `next()`, the drawn lane is the leaving
-                // path, drawn up to its exit.)
-                let own_exit = !drawn.is_empty() && leg.rsplit('/').next() == drawn.rsplit('/').next();
-                // (An arm observed past its exit row, itself or an arm nested
-                // in it, goes on there: the exit is one of its paths', D10.
-                // And an exit past which nothing on the drawn leg goes on,
-                // the function's end, leaves no line to keep clear.)
-                let exit = place.boundaries.iter().filter(|b| b.leg == *leg && b.structure == "fn_exit").map(|b| b.row).min();
-                let nested = |l: &String| l == leg || l.starts_with(&format!("{leg}/"));
-                let goes_on = |exit: usize| place.legs.iter().filter(|(l, _)| nested(l)).flat_map(|(_, ivs)| ivs).any(|iv| iv.to > exit);
-                let others_go_on = |exit: usize| place.legs.iter().filter(|(l, _)| !nested(l) && drawn_leg(l) == drawn)
-                    .flat_map(|(_, ivs)| ivs).any(|iv| iv.to > exit && has_value(&iv.state));
-                if let Some(exit) = exit.filter(|&exit| !goes_on(exit)) {
-                    for iv in &mut intervals { iv.to = iv.to.min(exit.max(iv.from)); }
-                    if !own_exit && others_go_on(exit) { leaving.entry(drawn.clone()).or_default().extend(intervals.iter().cloned()); }
-                }
-                merged.entry(drawn.clone()).or_default().extend(intervals.iter().cloned());
-                merged_src.entry(drawn.clone()).or_default().extend(intervals.iter().map(|iv| (leg.clone(), iv.clone())));
-                // The rows of each undivided branch this arm is on: there
-                // the arms' observations own the rows (cover map, E5).
-                if intervals.iter().any(|iv| has_value(&iv.state)) {
-                    for (branch, _) in leg_arms(leg).into_iter().filter(|(b, _)| !forked.contains(b)) {
-                        // (A `for` loop's body runs to the loop's last line,
-                        // where its back edge is.)
-                        let head = body.loop_heads.get(&branch).copied();
-                        if let Some((Some(f), j)) = body.branches.get(&branch).copied() {
-                            let Some(j) = head.map(|(end, _)| end.max(j.unwrap_or(end))).or(j) else { continue };
-                            let range = (f, j, head.map(|(_, body_arm)| (branch.clone(), body_arm)));
-                            if f < j && !arm_ranges.get(&drawn).is_some_and(|r| r.contains(&range)) { arm_ranges.entry(drawn.clone()).or_default().push(range); }
-                        }
-                    }
-                }
-            }
-            by_leg.entry(drawn).or_default().extend(intervals);
-        }
-        // From a join on, the leg the branch leaves shows the join cell
-        // (the merged state), unless the leg is observed at that row.
-        for (leg, _) in place.legs.iter() {
-            for (branch, _) in leg_arms(leg) {
-                let Some((_, Some(join))) = body.branches.get(&branch).copied() else { continue };
-                let Some(state) = plan.get(&branch).and_then(|b| b.join_cell.as_ref()) else { continue };
-                let drawn = drawn_leg(leg);
-                // (The leg the branch leaves: the arms before its own, not
-                // the arms nested in it, such as a `?` inside an `if` arm.)
-                let parent = drawn.split('/').take_while(|c| !c.starts_with(&format!("{branch}."))).collect::<Vec<_>>().join("/");
-                let target = by_leg.entry(parent.clone()).or_default();
-                if !target.iter().any(|iv| iv.from == join) {
-                    let cell = Interval { from: join, to: join, state: state.clone() };
-                    target.push(cell.clone());
-                    // (A branch inside an arm the place isn't divided at,
-                    // such as a `for` loop's body: its join cell is that
-                    // arm's, not the line's past the arm.)
-                    let own_parent = leg.split('/').take_while(|c| !c.starts_with(&format!("{branch}."))).collect::<Vec<_>>().join("/");
-                    if own_parent != parent {
-                        merged.entry(parent.clone()).or_default().push(cell.clone());
-                        merged_src.entry(parent).or_default().push((own_parent, cell));
-                    }
-                }
-            }
-        }
-        let regions: Vec<(String, usize, usize)> = by_leg.keys().filter_map(|leg| {
-            let (branch, _) = leg_arms(leg).pop()?;
-            let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
-            let (Some(fork), Some(join)) = body.branches.get(&branch).copied()? else { return None };
-            Some((parent, fork, join))
-        }).collect();
+        };
+        let lane_of_cell = |leg: &str, row: usize| lane_at(leg, row);
+        // Strokes: each lane's runs of rows (`lane_plan`), each in its
+        // resolved state, drawn between two marks of the lane (its dots,
+        // and for an arm the fork it leaves and the join it reaches, drawn
+        // as the slanted ends, and the forks and joins of the branches
+        // that leave it); a run before the first mark or after the last
+        // is left undrawn.
         let mut trunk_runs: Vec<(usize, i64, usize, i64, State)> = Vec::new();
-        // The rows each drawn leg's strokes cover, for the inactive arm
+        // The rows each lane's strokes cover, for the inactive arm
         // segments below.
         let mut drawn_spans: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
-        let all_legs = by_leg.clone();
-        for (leg, mut intervals) in by_leg {
-            intervals.sort_by_key(|iv| (iv.from, iv.to));
-            let x = x_of(&leg);
-            let arm = leg_arms(&leg).pop().and_then(|(branch, _)| body.branches.get(&branch).copied());
-            let mut anchors: BTreeSet<usize> = at.keys().filter(|(l, _)| *l == leg).map(|(_, row)| *row).collect();
-            if let Some((fork, join)) = arm {
-                anchors.extend(fork);
-                anchors.extend(join);
+        for (lane, lane_plan) in &place.plan.lanes {
+            let x = anchors.x_of(lane);
+            let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
+            let (fork, join) = arm.map_or((None, None), |(_, b)| (b.fork, b.join));
+            let mut marks: BTreeSet<usize> = at.keys().filter(|(l, _)| l == lane).map(|(_, row)| *row).collect();
+            marks.extend(fork);
+            marks.extend(join);
+            for (_, b) in dividing(plan, lane) {
+                marks.extend(b.fork);
+                marks.extend(b.join);
             }
-            // The state after `row` on this drawn leg. An interval merged in
-            // from an undivided arm counts only while that arm is still
-            // observed past the row: an arm that leaves (a `break`, a
-            // `return`) doesn't carry its state onto the line that goes on,
-            // which continues with the leg's own points (and the joined
-            // cell ssC1 puts at the join row).
-            let arm_only = merged.get(&leg).cloned().unwrap_or_default();
-            let ranges = arm_ranges.get(&leg).cloned().unwrap_or_default();
-            // Sibling rows for undivided arms: an arm of a branch the place
-            // isn't divided at doesn't run the rows a sibling arm runs (its
-            // own observations there, not rows carried to it), whatever
-            // span its observations claim; there the sibling's state is
-            // the line's.
-            let sources = merged_src.get(&leg).cloned().unwrap_or_default();
-            let sibling_spans = |src: &str| -> Vec<(usize, usize)> {
-                leg_arms(src).into_iter().filter(|(b, _)| !forked.contains(b)).filter_map(|(b, i)| {
-                    let (Some(f), Some(j)) = body.branches.get(&b).copied()? else { return None };
-                    Some(place.legs.iter().filter(|(l2, _)| leg_arms(l2).iter().any(|(b2, k)| *b2 == b && *k != i)).filter_map(move |(l2, ivs)| {
-                        let carried: BTreeSet<usize> = place.carried.get(l2).map(|c| c.iter().map(|c| c.row).collect()).unwrap_or_default();
-                        let rows: Vec<usize> = ivs.iter().flat_map(|iv| [iv.from, iv.to]).filter(|r| *r > f && *r < j && !carried.contains(r)).collect();
-                        Some((*rows.iter().min()?, *rows.iter().max()?))
-                    }).collect::<Vec<_>>())
-                }).flatten().collect()
-            };
-            let foreign = |iv: &Interval<Permission>, row: usize| sources.iter().find(|(_, s)| s == iv)
-                .is_some_and(|(src, _)| sibling_spans(src).iter().any(|&(lo, hi)| iv.from < lo && lo <= row && row < hi));
-            let arm_leaves = leaving.get(&leg).cloned().unwrap_or_default();
-            let on_path = evidenced.get(&leg).cloned().unwrap_or_default();
-            // The place is on another (child) drawn leg past `row`: an arm
-            // of a branch the leg is divided at that doesn't come back here
-            // at once (no join, or an arm that goes on past its join).
-            let elsewhere = |row: usize| all_legs.iter().any(|(l, ivs)| *l != leg
-                && (leg.is_empty() || l.starts_with(&format!("{leg}/")))
-                && ivs.iter().any(|iv| iv.from <= row && row < iv.to && has_value(&iv.state)));
-            // The join cell of a branch this leg leaves that joins at `row`.
-            let join_cell = |row: usize| plan.iter()
-                .filter(|(key, b)| b.join == Some(row) && !leg_arms(&leg).iter().any(|(br, _)| br == *key))
-                .find_map(|(_, b)| b.join_cell.clone());
-            // A field whose struct is given a whole new value on a row
-            // holds its part of it after that row (`p = P { name: … }`).
-            let parent_inits: BTreeSet<usize> = rap.name().rsplit_once('.')
-                .and_then(|(parent, _)| body.model.places.get(parent))
-                .map(|parent| parent.boundaries.iter().filter(|b| b.effects.contains(&Fx::Init) && drawn_leg(&b.leg) == leg).map(|b| b.row).collect())
-                .unwrap_or_default();
-            let state_at = |row: usize| {
-                if parent_inits.contains(&row) {
-                    return Some(Permission { init: "own", partial: false, shared: false, mutable: false, reference_live: None });
-                }
-                // An arm's point at `row` counts for the line after it,
-                // unless that arm leaves there.
-                let cands: Vec<&Interval<Permission>> = intervals.iter()
-                    .filter(|iv| iv.from <= row && (!arm_only.contains(iv) || iv.to > row || iv.to == row && !arm_leaves.contains(iv)))
-                    // An observation that ended by `row` doesn't go on while
-                    // the place is on one of the leg's arms.
-                    .filter(|iv| iv.to > row || !elsewhere(row)).collect();
-                let cands: Vec<&Interval<Permission>> = cands.into_iter().filter(|iv| !foreign(iv, row)).collect();
-                // An observation inside a `for` loop's body (on its head's
-                // arm that runs the body) says nothing past the loop's last
-                // line.
-                let cands: Vec<&Interval<Permission>> = cands.into_iter().filter(|iv| !sources.iter().any(|(src, s)| s == *iv
-                    && leg_arms(src).iter().any(|(b, i)| body.loop_heads.get(b).is_some_and(|&(end, body_arm)| *i == body_arm && end <= row)))).collect();
-                // Cover map: inside an undivided branch, where an arm's
-                // observation goes on past the row, the leg the branch left
-                // isn't drawn over the arm's rows from before the fork (its
-                // own observations inside, a guard's code, still count).
-                // (In a `for` loop's rows the line is its body's path up to
-                // the loop's last line, where the back edge is: the
-                // observations of a path through its head's other arm, or
-                // around the loop, the exit path, aren't drawn there.)
-                let fork_in = ranges.iter().filter(|(f, j, _)| *f <= row && row < *j).max_by_key(|(f, _, _)| *f);
-                let in_body = |iv: &Interval<Permission>, head: &(String, usize)| sources.iter()
-                    .any(|(src, s)| s == iv && leg_arms(src).iter().any(|(b, i)| *b == head.0 && *i == head.1));
-                let cands: Vec<&Interval<Permission>> = match fork_in {
-                    Some((f, _, Some(head))) if cands.iter().any(|iv| in_body(iv, head)) =>
-                        cands.into_iter().filter(|iv| in_body(iv, head) || iv.from > *f).collect(),
-                    Some((f, _, None)) if cands.iter().any(|iv| arm_only.contains(iv) && iv.to > row) =>
-                        cands.into_iter().filter(|iv| arm_only.contains(iv) || iv.from > *f).collect(),
-                    _ => cands,
-                };
-                // (Where the body's own observations end before the loop's
-                // last line, its last state holds up to there: no MIR of the
-                // body runs in between.)
-                let in_loop_body = matches!(fork_in, Some((_, _, Some(_)))) && cands.iter().any(|iv| arm_only.contains(iv));
-                // D11: where the observations covering the row disagree, the
-                // model's live leg decides (the renderer doesn't rank legs).
-                let going_on: Vec<&Permission> = cands.iter().filter(|iv| iv.to > row).map(|iv| &iv.state).collect();
-                if going_on.windows(2).any(|w| w[0] != w[1]) {
-                    if let Some(live) = place.live.get(&row).filter(|live| drawn_leg(&live.leg) == leg) {
-                        return live.state.clone();
-                    }
-                }
-                // Where nothing observed goes on past a join row, the line
-                // after it shows the join cell (the merged state), not a
-                // point observed within the row.
-                if !cands.iter().any(|iv| iv.to > row) && !elsewhere(row) {
-                    if let Some(cell) = join_cell(row) { return Some(cell); }
-                    // The last point of an effect on this row, on its own
-                    // path: the state that effect leaves.
-                    if let Some(point) = cands.iter().filter(|iv| iv.from == row && on_path.contains(iv)).last() {
-                        return Some(point.state.clone());
-                    }
-                    // Only other points within the row: the state after it is
-                    // the next one observed (the stroke needs it to reach there).
-                    if let Some(next) = intervals.iter().filter(|iv| iv.from > row && !arm_leaves.contains(iv) && !in_loop_body).min_by_key(|iv| iv.from) {
-                        return Some(next.state.clone());
-                    }
-                }
-                // An observation that ended before `row` only where nothing
-                // reaches it.
-                // An arm's point at `row` yields to a line that goes on past it.
-                // Paths of an undivided arm that disagree past the row: the
-                // line shows what holds on every path (a `maybe`, a partial
-                // move, a loan on one path), as the borrow checker sees it.
-                // (Two or more arms; the leg's own interval can be another
-                // path, a loop's exit, that doesn't run this row.)
-                let live: Vec<&&Interval<Permission>> = cands.iter().filter(|iv| iv.to > row && arm_only.contains(iv)).collect();
-                if live.windows(2).any(|w| w[0].state != w[1].state) {
-                    return live.iter().map(|iv| iv.state.clone()).reduce(merge_paths);
-                }
-                // (An arm's interval that goes on past the row counts as the
-                // leg's own here: `arm_only` compares by value, and the leg's
-                // own interval can equal an arm's, `drained` lent to `drain`
-                // over a `for` loop.)
-                cands.into_iter().max_by_key(|iv| (iv.to >= row, iv.to > row || !arm_only.contains(iv), iv.from, iv.to > row || !arm_only.contains(iv), iv.to))
-                    .map(|iv| iv.state.clone())
-            };
             // A field's line starts where it gets its value, which its
             // struct's dot on that row states (`let user1 = User { … }`):
             // the field has no dot of its own there.
             if rap.name().contains('.') {
-                let mut had = false;
-                for iv in &intervals {
-                    let has = has_value(&iv.state);
-                    if has && !had && iv.to > iv.from { anchors.insert(iv.from); }
-                    had = has;
+                let mut last_end = None;
+                for span in &lane_plan.spans {
+                    if last_end != Some(span.from) { marks.insert(span.from); }
+                    last_end = Some(span.to);
                 }
             }
-            // A leg observed holding a value past its last dot (the dot of
-            // its scope end sits on an arm the place isn't divided at, or
-            // has nothing to say) runs to its last observed row.
-            if let Some(end) = intervals.iter().filter(|iv| has_value(&iv.state)).map(|iv| iv.to).max() {
-                if !anchors.is_empty() && anchors.iter().all(|a| *a < end) { anchors.insert(end); }
+            // A lane holding a value past its last mark (the dot of its
+            // scope end sits on an arm the place isn't divided at, or has
+            // nothing to say) runs to its last row.
+            if let Some(end) = lane_plan.spans.iter().map(|s| s.to).max() {
+                if !marks.is_empty() && marks.iter().all(|m| *m < end) { marks.insert(end); }
             }
-            let anchors: Vec<usize> = anchors.into_iter().collect();
-            // An arm entered at its fork (no sibling arm runs between the
-            // fork and the arm's first observed row, as for an `if` arm)
-            // holds its first observed cell from the fork on: the arm cell
-            // at its entry.
-            // The rows a sibling arm of this arm's branch runs (where the
-            // model has a boundary on a leg through it): this arm doesn't
-            // run them, whatever span its observations claim (an `if`'s
-            // implicit `else` observed from before the fork to the join),
-            // so it isn't drawn there (the inactive segments are).
-            let sibling_rows: BTreeSet<usize> = leg_arms(&leg).pop().map(|(branch, index)| place.boundaries.iter()
-                .filter(|b| !matches!(b.structure, "fork" | "join")
-                    && leg_arms(&b.leg).iter().any(|(br, i)| *br == branch && *i != index))
-                .map(|b| b.row).collect()).unwrap_or_default();
-            let entry_fill: Option<(usize, usize, Permission)> = arm.and_then(|(fork, _)| {
-                let fork = fork?;
-                let first = intervals.iter().filter(|iv| iv.from > fork && has_value(&iv.state)).min_by_key(|iv| iv.from)?;
-                // (Not a place the arm gives its value: its first point in
-                // the arm has none.)
-                if intervals.iter().filter(|iv| iv.from > fork).min_by_key(|iv| iv.from).is_some_and(|iv| !has_value(&iv.state)) { return None; }
-                if intervals.iter().any(|iv| iv.from <= fork && iv.to > fork) { return None; }
-                let (branch, index) = leg_arms(&leg).pop()?;
-                // (Any leg through a sibling arm of the branch that the
-                // model observes from the fork on: an `if`'s implicit
-                // `else` has no rows of its own and doesn't run there.)
-                let sibling_runs = place.legs.iter().any(|(l, ivs)|
-                    leg_arms(l).iter().any(|(b, i)| *b == branch && *i != index)
-                    && ivs.iter().any(|iv| iv.from >= fork && iv.from < first.from));
-                (!sibling_runs).then(|| (fork, first.from, first.state.clone()))
-            });
-            for pair in anchors.windows(2) {
-                let (a, b) = (pair[0], pair[1]);
-                // The parent leg doesn't run through an arm region of its own.
-                if regions.iter().any(|(parent, fork, join)| *parent == leg && a >= *fork && b <= *join) { continue; }
-                let mut cuts: Vec<usize> = vec![a];
-                cuts.extend(intervals.iter().flat_map(|iv| [iv.from, iv.to]).filter(|&r| r > a && r < b));
-                // (and at the last line of a `for` loop whose body the line
-                // runs, where the body hands over to the loop's exit)
-                cuts.extend(ranges.iter().filter(|(_, end, head)| head.is_some() && *end > a && *end < b).map(|(_, end, _)| *end));
-                // (and where the model's live state on this leg changes, D11)
-                cuts.extend((a + 1..b).filter(|r| place.live.get(r).is_some_and(|live| drawn_leg(&live.leg) == leg
-                    && place.live.get(&(r - 1)).is_some_and(|prev| prev.state != live.state))));
+            let (Some(&first), Some(&last)) = (marks.first(), marks.last()) else { continue };
+            let parent = lane_plan.parent.clone().unwrap_or_default();
+            let parent_x = anchors.x_of(&parent);
+            let label = arm.and_then(|(a, _)| body.arm_labels.get(&a.branch)?.get(a.index).cloned());
+            // (Strokes are also cut where an interval of a leg drawn on the
+            // lane starts or ends, as each observation's stretch.)
+            // (And at the join of a branch the lane's legs pass, where the
+            // join cell is observed.)
+            let seams: BTreeSet<usize> = place.legs.iter().flat_map(|(leg, ivs)| ivs.iter().flat_map(|iv| [iv.from, iv.to])
+                .filter(move |&r| lane_at(leg, r) == *lane))
+                .chain(plan.values().filter_map(|b| b.join.filter(|&j| lane_at(&b.parent, j) == *lane)))
+                // (and where the place's live state on the lane changes, D11)
+                .chain(place.live.iter().filter(|(r, live)| lane_at(&live.leg, **r) == *lane
+                    && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r)).collect();
+            for span in &lane_plan.spans {
+                let (from, to) = (span.from.max(first), span.to.min(last));
+                if from >= to { continue; }
+                let mut cuts: Vec<usize> = vec![from, to];
+                cuts.extend(marks.iter().chain(&seams).copied().filter(|&m| m > from && m < to));
                 cuts.sort_unstable();
                 cuts.dedup();
-                cuts.push(b);
                 for piece in cuts.windows(2) {
                     let (p, q) = (piece[0], piece[1]);
-                    // Past its branch's join an arm's path is the leg the
-                    // branch left: where that leg's own line covers the rows,
-                    // the arm's lane isn't drawn there a second time.
-                    if arm.is_some_and(|(_, join)| join.is_some_and(|j| p >= j)) {
-                        let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
-                        // (only where both say the same: where they differ,
-                        // a loop's back edge, the arm's own state stays)
-                        if all_legs.get(&parent).is_some_and(|ivs| ivs.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state)
-                            && intervals.iter().any(|own| own.from <= p && own.to >= q && own.state == iv.state))) { continue; }
-                    }
                     // A line doesn't go on from a dot that ends its scope
                     // (unless the same dot gives it a new value).
-                    if at.get(&(leg.clone(), p)).is_some_and(|(events, _, _)| events.iter().any(|e| e.ends_with("go_out_of_scope"))
-                        && !events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) { continue; }
-                    // A dot that gives the place its value (a parameter's
-                    // entry on the signature row, a binding) starts the
-                    // line with the first state the leg observes after it.
-                    let gives_value = at.get(&(leg.clone(), p)).is_some_and(|(events, _, _)|
-                        events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
-                    let entering = entry_fill.as_ref().filter(|(fork, first, _)| *fork <= p && q <= *first).map(|(_, _, cell)| cell.clone());
-                    let state = entering.clone().or_else(|| state_at(p))
-                        .or_else(|| gives_value.then(|| intervals.iter().find(|iv| iv.from > p).map(|iv| iv.state.clone())).flatten());
-                    if std::env::var("RV3_STATE_DEBUG").is_ok_and(|n| n == *rap.name()) {
-                        eprintln!("RV3_STATE_DEBUG leg {leg:?} piece {p}-{q} entering {} state {:?} intervals {:?}", entering.is_some(), state,
-                            intervals.iter().filter(|iv| iv.from <= q && iv.to >= p).map(|iv| (iv.from, iv.to, iv.state.init, iv.state.shared, iv.state.mutable)).collect::<Vec<_>>());
-                    }
-                    let Some(state) = state.filter(has_value) else { continue };
-                    // Never through a row the model doesn't observe the place
-                    // on this leg: some observation must cover the whole
-                    // piece (a dot that gives the value starts one).
-                    let covered = intervals.iter().any(|iv| iv.from <= p && iv.to >= q && has_value(&iv.state) && !arm_leaves.contains(iv))
-                        || gives_value && intervals.iter().any(|iv| iv.from <= q && iv.to >= q && has_value(&iv.state))
-                        // (or the leg's observations end at `p` and go on at
-                        // `q` in the state drawn, with nothing observed
-                        // between: no MIR of this path runs there, an `if`'s
-                        // implicit `else` past the then-arm's rows)
-                        || intervals.iter().any(|iv| iv.to == p && iv.state == state && !arm_leaves.contains(iv))
-                            && intervals.iter().filter(|iv| iv.from == q).all(|iv| iv.state == state) && intervals.iter().any(|iv| iv.from == q)
-                            && !intervals.iter().any(|iv| iv.from > p && iv.from < q);
-                    // (and never through a range the model marks unobserved)
-                    let unobserved = place.unobserved.iter().filter(|(l, _)| drawn_leg(l) == leg)
-                        .flat_map(|(_, ranges)| ranges).any(|&(from, to)| from < q && p < to);
-                    if (!covered || unobserved) && entering.is_none() { continue; }
-                    if sibling_rows.iter().any(|&r| p < r && r < q || r == p && arm.is_some_and(|(fork, _)| fork != Some(p))) { continue; }
-                    let state = &state;
-                    let (Some((r1, y1)), Some((r2, y2))) = (y_of(p), y_of(q)) else { continue };
-                    if y2 <= y1 { continue; }
+                    if at.get(&(lane.clone(), p)).is_some_and(|e| e.events.iter().any(|e| e.ends_with("go_out_of_scope"))
+                        && !e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param"))) { continue; }
+                    // (A dot that gives the place its value starts the line.)
+                    let gives_value = at.get(&(lane.clone(), p)).is_some_and(|e|
+                        e.events.iter().any(|e| matches!(*e, "acquire" | "copy" | "init_ref_param")));
+                    let entering = span.arrival == Arrival::Fork && p == span.from;
+                    let state = &span.state;
+                    let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(p), y_of(q)) else { continue };
                     // An arm's ends at its fork and join are slanted back to
-                    // the leg it leaves.
-                    let parent_x = x_of(leg.rsplit_once('/').map_or("", |(p, _)| p));
-                    let x1 = if arm.is_some_and(|(fork, _)| fork == Some(p)) { parent_x } else { x };
-                    let x2 = if arm.is_some_and(|(_, join)| join == Some(q)) { parent_x } else { x };
+                    // the lane it leaves.
+                    let from_fork = arm.is_some() && fork == Some(p);
+                    // (An arm whose path leaves the branch never reaches the join.)
+                    let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
+                    let key = arm.map(|(a, _)| a.branch.clone()).unwrap_or_default();
+                    let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, p, row_y1, true) };
+                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, q, row_y2, false) };
+                    if y2 <= y1 { continue; }
                     bottom = bottom.max(y2);
                     let shown_state = state_of(rap, state);
-                    let kind = if leg.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
+                    let kind = if lane.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     // An arm's stroke is a branch line's `line` part, as the
                     // default draws it (the checks read arms by it).
                     // (Only where the stroke is one `<line>` carrying the
@@ -3042,28 +2832,30 @@ fn render_with(
                         let rv = Rv::new(kind).state(shown).var(rap.name()).rows(r1, r2);
                         match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
                     };
-                    let label = leg_arms(&leg).pop().and_then(|(branch, index)| body.arm_labels.get(&branch)?.get(index).cloned());
-                    // An arm's slants into and out of its column take a third
-                    // of a row at the fork and at the join; the column runs
-                    // straight between them (and through each row's middle).
-                    let half = (LINE_SPACE / 3) as i64;
+                    // The slants into and out of an arm's column end at its
+                    // column's top and bottom; the column runs straight
+                    // between them (and through each row's middle).
                     let mut parts: Vec<(f64, i64, f64, i64, String, Permission)> = Vec::new();
                     let mut top = y1;
-                    let seg_title = || stroke_title(body, vd, &body_cols, place, rap, &leg, p, state, &shown_state, &drawn_leg, entering.is_some(), gives_value);
-                    if x1 != x {
+                    let seg_title = || stroke_title(body, vd, &body_cols, place, rap, lane, p, state, &shown_state, &lane_of_cell, entering, gives_value);
+                    if from_fork {
                         let title = label.as_deref().map_or_else(&seg_title, crate::svg_generator::hover_messages::state_arm_split);
-                        parts.push((x1, y1, x, (y1 + half).min(y2), title, state.clone()));
-                        top = (y1 + half).min(y2);
+                        top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
+                        parts.push((parent_x, y1, x, top, title, state.clone()));
                     }
-                    let bottom_y = if x2 != x { (y2 - half).max(top) } else { y2 };
+                    let bottom_y = if to_join { anchors.bottom.get(lane).copied().unwrap_or(y2 - SLANT).clamp(top, y2) } else { y2 };
                     if bottom_y > top { parts.push((x, top, x, bottom_y, seg_title(), state.clone())); }
-                    if x2 != x {
-                        // An arm's dot on its join row sits where this slant
-                        // starts: the slant shows the state that dot leaves.
-                        let out = at.contains_key(&(leg.clone(), q)).then(|| intervals.iter().filter(|iv| iv.from == q).last())
-                            .flatten().map(|iv| iv.state.clone()).filter(has_value).unwrap_or_else(|| state.clone());
+                    // An arm's dot on its join row sits where the slant to
+                    // the join starts: the slant shows the state that dot
+                    // leaves, and there is none where it leaves no value
+                    // (a one-line `else { take(s); }` moves s there).
+                    let left = at.contains_key(&(lane.clone(), q)).then(|| place.legs.get(&span.leg)
+                            .and_then(|ivs| ivs.iter().filter(|iv| iv.from == q).last()))
+                        .flatten().map(|iv| iv.state.clone());
+                    if to_join && left.as_ref().is_none_or(has_value) {
+                        let out = left.filter(has_value).unwrap_or_else(|| state.clone());
                         let out_title = || if out == *state { seg_title() } else {
-                            stroke_title(body, vd, &body_cols, place, rap, &leg, q, &out, &state_of(rap, &out), &drawn_leg, false, false)
+                            stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, false, false)
                         };
                         let title = match label.as_deref() {
                             // (with the state the dot left, where it changed)
@@ -3071,7 +2863,7 @@ fn render_with(
                             Some(label) => crate::svg_generator::hover_messages::state_arm_join(label),
                             None => out_title(),
                         };
-                        parts.push((x, bottom_y, x2, y2, title, out));
+                        parts.push((x, bottom_y, parent_x, y2, title, out));
                     }
                     for (x1, y1, x2, y2, title, part_state) in parts {
                         let shown_part = state_of(rap, &part_state);
@@ -3079,62 +2871,61 @@ fn render_with(
                         let mut line = VerticalLineData {
                             line_class: String::new(), hash, x1, x2, y1, y2,
                             title, opacity: 1.0, dasharray: "none".to_owned(),
-                            rv: format!(" data-rv-leg=\"{leg}\"{}", rv_in(&shown_part, None)),
+                            rv: format!(" data-rv-leg=\"{lane}\"{}", rv_in(&shown_part, None)),
                         };
-                        if leg.is_empty() {
+                        if lane.is_empty() {
                             append_line(&shown_part, &mut line, rap, data, output, registry);
                         } else {
-                            append_arm_line(&shown_part, &mut line, rap, data, output, registry, &leg, &|part| rv_in(&shown_part, part));
+                            append_arm_line(&shown_part, &mut line, rap, data, output, registry, lane, &|part| rv_in(&shown_part, part));
                         }
                     }
-                    drawn_spans.entry(leg.clone()).or_default().push((p, q));
-                    if leg.is_empty() && rap.is_ref() {
+                    drawn_spans.entry(lane.clone()).or_default().push((p, q));
+                    if lane.is_empty() && rap.is_ref() {
                         trunk_runs.push((r1, y1, r2, y2, shown_state.clone()));
                     }
                 }
             }
         }
         // An arm with a dot on its fork row (a loan that ends on the switch
-        // edge, ArmEntry) is entered in the state the place had at the
-        // fork: the slant from the fork to the top of the arm's lane, where
-        // that dot sits, when the arm's own strokes don't start there.
+        // edge, ArmEntry) is entered in the branch's fork cell: the slant from
+        // the fork to the top of the arm's lane, where that dot sits, when
+        // the arm's own strokes don't start there.
         let mut entry_slants: BTreeSet<String> = BTreeSet::new();
-        for (leg, row) in at.keys() {
-            let Some((branch, _)) = leg_arms(leg).pop() else { continue };
-            let Some((Some(fork), _)) = body.branches.get(&branch).copied() else { continue };
-            if fork != *row || drawn_spans.get(leg).is_some_and(|spans| spans.iter().any(|&(p, _)| p == fork)) { continue; }
-            let parent = leg.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned());
-            let Some(entry) = all_legs.get(&parent).and_then(|ivs| ivs.iter().filter(|iv| iv.from <= fork && iv.to >= fork && has_value(&iv.state))
-                .max_by_key(|iv| (iv.from, iv.to)).map(|iv| iv.state.clone())) else { continue };
-            let Some((r1, y1)) = y_of(fork) else { continue };
-            let (px, x) = (x_of(&parent), x_of(leg));
+        for (lane, row) in at.keys() {
+            let Some(lane_plan) = place.plan.lanes.get(lane) else { continue };
+            let Some(arm) = &lane_plan.arm else { continue };
+            let Some(branch) = plan.get(&arm.branch) else { continue };
+            if branch.fork != Some(*row) || drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, _)| p == *row)) { continue; }
+            let Some(entry) = branch.fork_cell.clone().filter(has_value) else { continue };
+            let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.fork.get(&arm.branch), anchors.top.get(lane)) else { continue };
+            let parent = lane_plan.parent.clone().unwrap_or_default();
+            let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
             let shown_state = state_of(rap, &entry);
-            let label = body.arm_labels.get(&branch).and_then(|l| l.get(leg_arms(leg).last().map_or(0, |(_, i)| *i)).cloned());
+            let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
             let title = label.as_deref().map_or_else(
-                || stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &entry, &shown_state, &drawn_leg, false, false),
+                || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, false, false),
                 crate::svg_generator::hover_messages::state_arm_split,
             );
             let rv_of = |part: Option<&'static str>| {
                 let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&shown_state).var(rap.name()).rows(r1, r1);
                 match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
             };
-            let y2 = y1 + LINE_SPACE / 3;
             strokes.push(((px, y1 as f64), (x, y2 as f64)));
             let mut line = VerticalLineData {
                 line_class: String::new(), hash, x1: px, x2: x, y1, y2, title, opacity: 1.0, dasharray: "none".to_owned(),
-                rv: format!(" data-rv-leg=\"{leg}\"{}", rv_of(None)),
+                rv: format!(" data-rv-leg=\"{lane}\"{}", rv_of(None)),
             };
-            append_arm_line(&shown_state, &mut line, rap, data, output, registry, leg, &rv_of);
-            entry_slants.insert(leg.clone());
+            append_arm_line(&shown_state, &mut line, rap, data, output, registry, lane, &rv_of);
+            entry_slants.insert(lane.clone());
         }
         // A forked arm whose path leaves (`return`, `break`, `?`) ends at its
         // exit row. Where nothing is said there (a `break` the place lives
         // on past), a stop bar marks that this arm never reaches the join.
         let mut exits_at: BTreeMap<String, usize> = BTreeMap::new();
         for b in place.boundaries.iter().filter(|b| b.structure == "fn_exit") {
-            let leg = drawn_leg(&b.leg);
-            if leg.is_empty() || b.leg.rsplit('/').next() != leg.rsplit('/').next() { continue; }
-            let exit = exits_at.entry(leg.clone()).or_insert(b.row);
+            let lane = lane_at(&b.leg, b.row);
+            if lane.is_empty() || b.leg.rsplit('/').next() != lane.rsplit('/').next() { continue; }
+            let exit = exits_at.entry(lane).or_insert(b.row);
             *exit = (*exit).min(b.row);
         }
         // (And an arm that leaves through a `continue` or `break` written in
@@ -3142,46 +2933,56 @@ fn render_with(
         for (key, branch) in plan.iter().filter(|(key, _)| forked.contains(key)) {
             for arm in &branch.arms {
                 let Some(&row) = arm.exits.iter().min() else { continue };
-                let lane = format!("{key}.{}", arm.index);
-                for leg in arm.legs.iter().map(|l| drawn_leg(l)).filter(|l| l.rsplit('/').next() == Some(lane.as_str())) {
-                    let exit = exits_at.entry(leg).or_insert(row);
-                    *exit = (*exit).min(row);
-                }
+                let exit = exits_at.entry(arm_lane(branch.lane.as_deref().unwrap_or(""), key, arm.index)).or_insert(row);
+                *exit = (*exit).min(row);
             }
         }
-        for (leg, &row) in &exits_at {
-            if at.contains_key(&(leg.clone(), row)) { continue; }
-            if !drawn_spans.get(leg).is_some_and(|spans| spans.iter().any(|&(_, q)| q == row)) { continue; }
+        for (lane, &row) in &exits_at {
+            if at.contains_key(&(lane.clone(), row)) { continue; }
+            if !drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(_, q)| q == row)) { continue; }
             let Some((r, y)) = y_of(row) else { continue };
+            let y = anchors.on_lane(lane, y);
             let other = body.exits.get(&row).is_none_or(|e| e.is_empty());
             let title = crate::svg_generator::hover_messages::branch_never_reaches_merge(other);
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
             let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
-            panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, x_of(leg), y as f64, &title));
+            panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title));
             bottom = bottom.max(y);
         }
         // The inactive stretches of each arm of a forked branch: between
-        // the fork and the join, where the arm's own strokes don't run,
-        // the arm's column is drawn dashed (the default's inactive arm
-        // segment), in the state the place had at the fork (for a place
-        // given its value in the arms, which has none there: past the arm's
-        // own strokes, in the state the arm leaves it in).
+        // the fork and the join, beside another arm's code (outside the
+        // arm's own rows, and the branches nested in it, whose lanes own
+        // their rows), where the arm's own strokes don't run, its column
+        // is drawn dashed (the default's inactive arm segment). Before
+        // the arm's own rows it holds what it enters the arm with, after
+        // them what it leaves the arm with (nothing, where the arm moved
+        // the value out or never gave it one).
         for key in &forked {
-            let (Some(fork), Some(join)) = body.branches[*key] else { continue };
-            let Some(parent) = all_legs.keys().find_map(|l| {
-                let (b, _) = leg_arms(l).pop()?;
-                (b == **key).then(|| l.rsplit_once('/').map_or(String::new(), |(p, _)| p.to_owned()))
-            }) else { continue };
-            let parent_x = x_of(&parent);
-            let entry = all_legs.get(&parent).and_then(|ivs| ivs.iter().filter(|iv| iv.from <= fork)
-                .max_by_key(|iv| (iv.from, iv.to)).map(|iv| iv.state.clone())).filter(has_value);
-            if entry.is_none() && !deferred(key) { continue; }
+            let branch = &plan[*key];
+            // (A branch whose arms all leave has no join: its region ends
+            // with its arms' rows.)
+            let end = branch.join.or_else(|| branch.arms.iter().filter_map(|a| a.rows.map(|(_, hi)| hi)).max());
+            let (Some(fork), Some(join)) = (branch.fork, end) else { continue };
+            let Some(&fork_y) = anchors.fork.get(*key) else { continue };
+            let join_y = anchors.join.get(*key).copied();
+            let parent = branch.lane.clone().unwrap_or_default();
+            let parent_x = anchors.x_of(&parent);
+            // (What the arms are entered with: the fork cell, or where the
+            // model has none the state the lane the branch leaves has at
+            // the fork.)
+            let at_fork = branch.fork_cell.clone()
+                .or_else(|| place.plan.lanes.get(&parent).and_then(|l| l.spans.iter().filter(|s| s.from <= fork).last()).map(|s| s.state.clone()));
             let labels = body.arm_labels.get(*key).cloned().unwrap_or_default();
-            let arms = labels.len().max(all_legs.keys().filter_map(|l| leg_arms(l).pop().filter(|(b, _)| b == *key).map(|(_, i)| i + 1)).max().unwrap_or(0));
-            for arm in 0..arms {
-                let leg = if parent.is_empty() { format!("{key}.{arm}") } else { format!("{parent}/{key}.{arm}") };
-                let x = x_of(&leg);
-                let mut covered = drawn_spans.get(&leg).cloned().unwrap_or_default();
+            for arm in &branch.arms {
+                let lane = arm_lane(&parent, key, arm.index);
+                let x = anchors.x_of(&lane);
+                let drawn = drawn_spans.get(&lane).cloned().unwrap_or_default();
+                let mut covered = drawn.clone();
+                // (An arm no path runs, `if true`'s `else`, runs none of its
+                // rows: it is inactive throughout.)
+                let rows = arm.rows.filter(|_| arm.observed);
+                covered.extend(rows.map(|(lo, hi)| (lo.max(fork), hi.min(join))).filter(|(lo, hi)| lo < hi));
+                covered.extend(dividing(plan, &lane).into_iter().filter_map(|(_, n)| Some((n.fork?, n.join?))));
                 covered.sort_unstable();
                 let mut gaps = Vec::new();
                 let mut at_row = fork;
@@ -3190,35 +2991,30 @@ fn render_with(
                     at_row = at_row.max(q);
                 }
                 if at_row < join { gaps.push((at_row, join)); }
-                // (For a place given its value in the arms, an inactive
-                // stretch starts where the arm gives it: before, it has none.)
-                if deferred(key) {
-                    let inits: Vec<usize> = place.boundaries.iter().filter(|b| b.effects.contains(&Fx::Init)
-                        && leg_arms(&b.leg).contains(&((*key).clone(), arm))).map(|b| b.row).collect();
-                    gaps = gaps.into_iter().flat_map(|(p, q)| {
-                        let mut cuts: Vec<usize> = inits.iter().copied().filter(|&r| r > p && r < q).collect();
-                        cuts.sort_unstable();
-                        cuts.dedup();
-                        let mut points = vec![p];
-                        points.extend(cuts);
-                        points.push(q);
-                        points.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
-                    }).collect();
-                }
                 // (An arm that leaves never reaches the join: nothing is
                 // drawn for it past its own last stroke; its line ends at
                 // its last dot or at its exit's stop bar.)
-                if exits_at.contains_key(&leg) {
-                    if let Some(done) = covered.iter().map(|&(_, q)| q).filter(|&q| q > fork).max() {
+                if exits_at.contains_key(&lane) {
+                    if let Some(done) = drawn.iter().map(|&(_, q)| q).filter(|&q| q > fork).max() {
                         gaps.retain(|&(from, _)| from < done);
                     }
                 }
-                let label = labels.get(arm).cloned().unwrap_or_default();
-                for (p, q) in gaps {
-                    let left = || all_legs.get(&leg).and_then(|ivs| ivs.iter().filter(|iv| iv.from <= p).max_by_key(|iv| (iv.from, iv.to)))
-                        .map(|iv| iv.state.clone()).filter(has_value);
-                    let Some(entry) = (if p == fork || !deferred(key) { entry.clone() } else { left() }) else { continue };
-                    let gray = match state_of(rap, &entry) {
+                // Where the arm's own rows are: HIR's, else its strokes'.
+                let own = rows.or_else(|| Some((drawn.iter().map(|&(p, _)| p).min()?, drawn.iter().map(|&(_, q)| q).max()?)));
+                let entry = at_fork.clone().filter(has_value);
+                let exit = arm.exit.clone().filter(has_value);
+                let label = labels.get(arm.index).cloned().unwrap_or_default();
+                // (A stretch around the arm's own rows, a one-row arm's:
+                // before them, and after.)
+                let stretches: Vec<(usize, usize, Option<Permission>)> = gaps.into_iter().flat_map(|(p, q)| match own {
+                    Some((lo, hi)) => vec![(p, q.min(lo), entry.clone()), (p.max(hi), q, exit.clone())],
+                    // (An arm with no rows of its own, an implicit `else`:
+                    // past its edge's effects, at its top.)
+                    None => vec![(p, q, arm.entry.clone().filter(has_value).or_else(|| entry.clone()))],
+                }).filter(|(p, q, _)| p < q).collect();
+                for (p, q, state) in stretches {
+                    let Some(state) = state else { continue };
+                    let gray = match state_of(rap, &state) {
                         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },
                         _ => State::FullPrivilege { s: LineState::Gray },
                     };
@@ -3226,26 +3022,26 @@ fn render_with(
                     if y2 <= y1 { continue; }
                     // The other arms' code is underlined on hover where they
                     // draw strokes in this stretch.
-                    let others = drawn_spans.iter().any(|(l, spans)| *l != leg
+                    let others = drawn_spans.iter().any(|(l, spans)| *l != lane
                         && leg_arms(l).iter().any(|(b, _)| b == *key)
                         && spans.iter().any(|&(a, b)| a < q && b > p));
                     let title = if label.is_empty() {
-                        let entry_state = state_of(rap, &entry);
-                        stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &entry, &entry_state, &drawn_leg, false, false)
+                        let entry_state = state_of(rap, &state);
+                        stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, false, false)
                     }
                         else if others { crate::svg_generator::hover_messages::state_inactive_arm(&label) }
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
-                    // Slanted in from the parent at the fork, out to it at
-                    // the join, vertical on the arm's column between.
-                    let half = (LINE_SPACE / 3).min((y2 - y1) / 2);
-                    let top = if p == fork { y1 + half } else { y1 };
-                    let low = if q == join { y2 - half } else { y2 };
+                    // Slanted in from the fork, out to the join, vertical on
+                    // the arm's column between.
+                    let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
+                    let to_join = join_y.filter(|_| q == join);
+                    let low = match to_join { Some(join_y) => anchors.bottom.get(&lane).copied().unwrap_or(join_y), None => anchors.on_lane(&lane, y2) };
                     let mut segments = Vec::new();
                     // (An arm entered on a dot of its own already has its
                     // entry slant, in the state it entered with.)
-                    if p == fork && !entry_slants.contains(&leg) { segments.push((parent_x, y1, x, top)); }
+                    if p == fork && !entry_slants.contains(&lane) { segments.push((parent_x, fork_y, x, top)); }
                     if low > top { segments.push((x, top, x, low)); }
-                    if q == join { segments.push((x, low, parent_x, y2)); }
+                    if let Some(join_y) = to_join { segments.push((x, low, parent_x, join_y)); }
                     for (sx, sy, ex, ey) in segments {
                         strokes.push(((sx, sy as f64), (ex, ey as f64)));
                         let rv_of = |part: Option<&'static str>| {
@@ -3256,7 +3052,7 @@ fn render_with(
                             line_class: String::new(), hash, x1: sx, x2: ex, y1: sy, y2: ey, title: title.clone(), opacity: 1.0,
                             dasharray: "4 4".to_owned(), rv: String::new(),
                         };
-                        append_arm_line(&gray, &mut line, rap, data, output, registry, &leg, &rv_of);
+                        append_arm_line(&gray, &mut line, rap, data, output, registry, &lane, &rv_of);
                     }
                     bottom = bottom.max(y2);
                 }
@@ -3280,8 +3076,8 @@ fn render_with(
         }
         flush(run.take(), output);
         let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
-        for ((leg, row), (mut events, mut lines, drop)) in at {
-            let x = x_of(&leg) as i64;
+        for ((leg, row), DotEntry { mut events, mut lines, drop, mark }) in at {
+            let x = anchors.x_of(&leg) as i64;
             // A change the facts don't explain is only stated on a dot
             // that has nothing else to say.
             if events.len() > 1 {
@@ -3292,14 +3088,10 @@ fn render_with(
                 }
             }
             let Some((r, row_y)) = y_of(row) else { continue };
-            // An arm's dot on its fork row sits at the top of the arm's lane
-            // (the end of the slant from the fork), on its join row at the
-            // bottom (where the slant to the join starts).
-            let y = match leg_arms(&leg).pop().and_then(|(branch, _)| body.branches.get(&branch).copied()) {
-                Some((Some(fork), _)) if fork == row => row_y + LINE_SPACE / 3,
-                Some((_, Some(join))) if join == row => row_y - LINE_SPACE / 3,
-                _ => row_y,
-            };
+            // A fork or join dot at its branch's anchor; an arm's other dot
+            // on its fork row at the top of the arm's column (the end of
+            // the slant from the fork), on its join row at the bottom.
+            let y = dot_y(&leg, row_y, &mark);
             bottom = bottom.max(y + 5);
             col_dots.entry((body.function.body.index, rap.name().clone(), row_y)).or_default().push(x);
             if y != row_y { dot_ys.insert((body.function.body.index, rap.name().clone(), row_y, x), y); }

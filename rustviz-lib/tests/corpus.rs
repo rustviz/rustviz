@@ -34819,11 +34819,14 @@ fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
         return;
     }
     // Rustc moves s into id at L9 and ends r's mutable loan at the
-    // other fixture's push. brk drops b on both normal return paths.
+    // other fixture's push. brk drops b where the function ends (L49),
+    // which only the `break` path reaches: that arm's lane ends at its
+    // `break` (L44) and the path past the loop is the trunk's (geoP34),
+    // so the drop's incoming stroke is the trunk's there.
     for (name, var, mark) in [
         ("arm_call_no_blank_row", "s", "s@L9:dot:move"),
         ("arm_call_borrow_end_no_blank_row", "s", "s@L9:dot:mutable_reacquire"),
-        ("breakless_loop_return_1041", "b", "b@L49:dot:owner_go_out_of_scope#2"),
+        ("breakless_loop_return_1041", "b", "b@L49:dot:owner_go_out_of_scope"),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -34833,9 +34836,10 @@ fn grouped_arm_strokes_reach_the_move_return_and_drop_1966() {
         let coord = |axis| dot.attribute(axis).unwrap().parse::<f64>().unwrap();
         let (x, y) = (coord("cx"), coord("cy"));
         let geo = common::geometry::parse(&doc);
-        assert!(geo.branch_segments(var).any(|(from, to, _)| {
-            from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0
-        }), "{name}: no incoming arm stroke for {mark}");
+        let trunk = name == "breakless_loop_return_1041";
+        assert!(if trunk { geo.main_segments(var, "full_privilege").any(|(from, to)| from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0) }
+            else { geo.branch_segments(var).any(|(from, to, _)| from.1 < y && (to.0 - x).hypot(to.1 - y) < 1.0) },
+            "{name}: no incoming stroke for {mark}");
         let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
         assert!(!findings.iter().any(|(check, detail)| {
             matches!(*check, "event-on-dead-column" | "drop-without-value")
@@ -54670,4 +54674,62 @@ fn geometry_model_contract_geop1() {
     // partial-move boundary, and opt forks at the match.
     let svg = run_with_local_backend("book/x16_match_arm_block_body").timeline_panel_string();
     assert!(has(&svg, "opt@L3:dot:branch") && has(&svg, "opt@L4:dot:move") && has(&svg, "opt@L8:dot:branch_join"), "opt's fork and partial move");
+}
+
+// Geometry port P3/P4 (#1966): the model's lanes (`PlacePlan::lanes`)
+// drawn through one branch tree and one anchor registry, under
+// `RV3_SINGLE=1`. Each case fails on the merged geoP1+geoP2 base; the
+// witnesses (MIR, rustc probes) are noted per case.
+#[test]
+fn geometry_cover_plan_geop34() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let findings = |name: &str, svg: &str| common::invariants::check(&common::invariants::parse(svg), &read_corpus(name));
+    let center = |svg: &str, id: &str| rv_elements(svg, id).into_iter().find(|(i, ..)| i == id)
+        .map(|(_, _, (x0, x1), (y0, y1))| ((x0 + x1) / 2.0, (y0 + y1) / 2.0));
+    // `if … {} else if … { … } else {}`: the `else if` is a conditional in
+    // the outer `else` arm, and both end on the `}` of L14 (HIR: two
+    // `If`s whose arms end there; MIR: the inner join's goto, then the
+    // outer's). Each join has its own anchor on that row, the inner one
+    // above on the outer arm's lane, and every leg meets a dot of its own
+    // branch: no fork or join drawn in mid-line, no lane through a dot.
+    let name = "two_ends_nested_arm_1559";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let (outer, inner) = (center(&svg, "s@L14:dot:branch_join"), center(&svg, "s@L14:dot:branch_join#2"));
+    assert!(outer.is_some() && inner.is_some() && outer != inner, "two joins on L14 at distinct anchors: {outer:?} {inner:?}");
+    let bad: Vec<_> = findings(name, &svg).into_iter().filter(|(inv, _)| matches!(*inv, "fork-without-dot" | "line-through-fork")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+    for name in ["geometry_1907/rv3_1907_2711_13_arrow_along_leg", "dead_loan_note_row_1443", "basic_if12"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let bad: Vec<_> = findings(name, &svg).into_iter().filter(|(inv, _)| matches!(*inv, "fork-without-dot" | "line-through-fork")).collect();
+        assert!(bad.is_empty(), "{name}: {bad:?}");
+    }
+    // Two `if`s one after the other: the second leaves the trunk, not the
+    // first one's arm (`if true`'s only arm, which MIR's legs keep naming
+    // past its join: the drawn lane is the trunk's from the join on).
+    let svg = run_with_local_backend("basic_if6").timeline_panel_string();
+    let (trunk, fork) = (center(&svg, "a@L2:dot:acquire"), center(&svg, "a@L7:dot:branch"));
+    assert!(trunk.zip(fork).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "the second if forks from the trunk: {trunk:?} {fork:?}");
+    // `if true { take_ownership(x); } else { x.push('c'); }`: on the if
+    // arm x is moved at L6 (rustc: `let _ = &x;` after the call is E0382,
+    // probes/basic_if3_after_move.rs). The arm's lane says nothing held
+    // past the move: no stroke, gray or solid, from L6 on.
+    let svg = run_with_local_backend("basic_if3").timeline_panel_string();
+    let held: Vec<_> = rv_elements(&svg, "x@L6-").into_iter().map(|(id, ..)| id).filter(|id| id.contains(":branch_line:")).collect();
+    assert!(held.is_empty(), "nothing on the if arm past the move: {held:?}");
+    // `if let Some(n) = y && take(s) { … } else { … }`: the else arm runs
+    // when y doesn't match (s still owned) or take returned false (s
+    // moved): s is maybe moved there (rustc: `let _ = &s;` in the else
+    // is E0382, probes/if_let_chain_else_maybe.rs), not an inactive lane
+    // holding it.
+    let svg = run_with_local_backend("edition2024/if_let_chain_call_move").timeline_panel_string();
+    assert!(!rv_elements(&svg, "s@L12-14:branch_line:full_privilege_uninit").is_empty(), "s maybe moved over the else arm");
+    assert!(rv_elements(&svg, "s@L10-14:branch_line:full_privilege_gray").is_empty(), "no inactive owner lane over the else arm's rows");
+    // `loop { if stop() { break; } … }` in `'outer: loop`: the inner
+    // `break` (L30) leaves the inner loop; that arm's lane ends at its exit
+    // with a stop bar, and its path goes on (MIR: the break edge targets
+    // the block after the inner loop, L37) on the trunk, not on the arm's
+    // lane past the `if`'s join.
+    let svg = run_with_local_backend("p4_loop_continuation").timeline_panel_string();
+    assert!(!rv_elements(&svg, "carried@L30:stop_bar").is_empty(), "the break arm's lane ends at its exit");
+    assert!(rv_elements(&svg, "carried@L31-37:branch_line").is_empty(), "no arm lane past the join");
 }

@@ -859,10 +859,17 @@ fn compute_column_layout<'a>(
     // get the left/right extent of each timeline (in BRANCH_WEIGHT units).
     // The same branch tree places the arms below, so the reserved room
     // and the drawn arms can't drift.
+    // (The single-source renderer reserves its own lanes' room: its
+    // places' lane trees, `single::column_extents`.)
     let mut trees: BTreeMap<u64, Vec<layout::BranchTree>> = BTreeMap::new();
+    let model_extents = single::enabled().then(|| single::column_extents(visualization_data));
     for (h, timeline) in visualization_data.timelines.iter() {
         let tree = branch_tree(&timeline.history);
-        extent_map.insert(*h, layout::extent(&tree));
+        let extent = match &model_extents {
+            Some(extents) => extents.get(h).copied().unwrap_or((0, 0)),
+            None => layout::extent(&tree),
+        };
+        extent_map.insert(*h, extent);
         trees.insert(*h, tree);
     }
 
