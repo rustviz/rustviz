@@ -197,12 +197,12 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
 
 /// The text after each whole-name occurrence of `name`, up to the end of
 /// its sentence or clause.
-fn after_name<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
+fn after_name<'t>(text: &'t str, name: &str, whole_place: bool) -> Vec<&'t str> {
     let mut out = Vec::new();
     if name.is_empty() { return out; }
     for (i, _) in text.match_indices(name) {
         let before = text[..i].chars().next_back();
-        if before.is_some_and(ident) { continue; }
+        if before.is_some_and(|c| ident(c) || whole_place && matches!(c, '.' | '*')) { continue; }
         let rest = &text[i + name.len()..];
         if rest.chars().next().is_some_and(ident) { continue; }
         let end = rest.find(['.', ';', '|', '(']).unwrap_or(rest.len());
@@ -217,7 +217,7 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
     let found = |w: &str| lc.contains(w).then(|| w.to_owned());
     let first = |ws: &[&str]| ws.iter().find_map(|w| found(w));
-    let subject = |starts: &[&str]| after_name(text, arg(0)).into_iter().find_map(|rest| {
+    let subject = |starts: &[&str]| after_name(text, arg(0), false).into_iter().find_map(|rest| {
         starts.iter().find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
     });
     match fact {
@@ -276,7 +276,7 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                     .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
             }),
         "moved_as_fact" => (states("moved", &[], text) && !any(&lc, &["never runs", "checked", "imaginary", "would", "never reach"])).then(|| "moved".to_owned()),
-        "borrow_ends" => after_name(text, arg(0)).into_iter().find(|rest| rest.starts_with("'s") && rest.contains("borrow") && rest.contains(" ends"))
+        "borrow_ends" => after_name(text, arg(0), true).into_iter().find(|rest| rest.starts_with("'s") && rest.contains("borrow") && rest.contains(" ends"))
             .map(|rest| format!("{}{}", arg(0), rest)),
         "hedge" => text.match_indices("f ").find_map(|(i, _)| {
             let start = text[..i].ends_with('I') || text[..i].ends_with('i');
@@ -577,4 +577,15 @@ fn mixed_join_never_assigned_is_scoped_to_its_paths() {
         "Some paths the borrow checker considers never assigned it. Other paths moved x.").is_none());
     assert!(claims("never_assigned", &args,
         "Some paths moved x. x was never assigned a value.").is_some());
+}
+
+#[test]
+fn loan_end_subject_is_the_whole_place() {
+    let args = vec!["r".to_owned()];
+    let field = "h.r's shared borrow of the data behind r ends";
+    assert!(claims("borrow_ends", &args, field).is_none());
+    assert!(claims("borrow_ends", &args, "*r's shared borrow ends").is_none());
+    assert!(claims("borrow_ends", &["h.r".to_owned()], field).is_some());
+    assert!(claims("borrow_ends", &args, "r's shared borrow ends").is_some());
+    assert!(claims("borrow_ends", &args, &format!("{field}; r's shared borrow ends")).is_some());
 }

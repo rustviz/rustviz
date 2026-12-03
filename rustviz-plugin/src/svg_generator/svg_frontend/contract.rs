@@ -776,13 +776,18 @@ pub(super) fn dot(
     // beside another loan it hands on.)
     let own_end = members.iter().flat_map(|b| b.ends.iter().map(move |&i| (b, &ctx.body.model.ends[i])))
         .any(|(b, end)| end.reason == EndReason::LoanEnds && !(end.folded && b.row == end.row)
-            && matches!(&end.endpoint, EndEndpoint::Holder(p) if is_here(p)));
+            && end.holders.iter().any(|h| (h.live || h.proven) && is_here(&h.place)));
     for b in members {
         for &i in &b.ends {
             let end = &ctx.body.model.ends[i];
             let kind = "dot:release";
-            let holder = match &end.endpoint { EndEndpoint::Holder(p) if is_here(p) => end.holders.iter().find(|h| h.place == *p), _ => None };
-            let lender = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name);
+            // The arrow chooses one endpoint, but the occurrence can end
+            // several holders' uses and release several restricted columns.
+            // Each drawn mark still owes those facts, including a proven
+            // former holder whose end explicitly names its earlier last use.
+            let holder = end.holders.iter().find(|h| (h.live || h.proven) && is_here(&h.place));
+            let lender = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name)
+                || end.lent_columns.contains(&name);
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
             if let Some(h) = holder.filter(|_| !folded) {
@@ -821,6 +826,14 @@ pub(super) fn dot(
                 if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
                     m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
                 }
+            } else if !folded && end.columns.contains(&name) {
+                // An attached projected base need not be a proved holder or
+                // the direct lender. The exact end still requires a generic
+                // end/continuation clause, without inventing either role.
+                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                let (rule, claim) = if end.reason == EndReason::LoanEnds { ("REL.R1", "released") }
+                    else { ("REL.C2", "still_borrowed") };
+                m.required.push(req(rule, kind, claim, &[]));
             }
         }
         if !b.last_uses.is_empty() {

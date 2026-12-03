@@ -193,6 +193,7 @@ pub(super) fn resolve<'tcx>(
     table: &StateTable, function: FunctionStart, ev: &Ev, sample: usize, row: usize,
     live: &mut Liveness<'_, 'tcx>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
     sample_of: &BTreeMap<SegmentPoint, Vec<usize>>,
+    flow: &ModelFlow<'_, 'tcx>,
 ) -> Option<EndOccurrence> {
     let loan = match ev.fact { Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => loan, _ => return None };
     let info = facts.loans.iter().find(|l| l.loan == loan)?;
@@ -241,6 +242,13 @@ pub(super) fn resolve<'tcx>(
     // A MIR location sampled on the end's own mark: its row, on a leg
     // that isn't a sibling arm of the end's.
     let samples = &facts.legs.samples;
+    let ending: BTreeSet<_> = facts.rows.iter().flat_map(|r| &r.facts)
+        .filter(|e| e.occurrence == ev.occurrence)
+        .filter_map(|e| match e.fact { Fact::BorrowEnd { loan, .. } => Some(loan), _ => None }).collect();
+    let borrowed = borrowed_place(tcx, body, bwf, info);
+    let ending_issues: BTreeSet<_> = facts.loans.iter().filter(|l| ending.contains(&l.loan)
+        && l.kind == info.kind && borrowed_place(tcx, body, bwf, l) == borrowed)
+        .filter_map(|l| l.issue).collect();
     let on_mark = |at: Location| [SegmentPoint::After(at), SegmentPoint::Before(at)].iter()
         .filter_map(|point| sample_of.get(point)).flatten().any(|&s| samples[s].row == row
             && !samples[s].leg.iter().any(|arm| samples[sample].leg.iter()
@@ -288,7 +296,22 @@ pub(super) fn resolve<'tcx>(
         let available = release_holder(facts, &place).is_some() && (installed || has_value
             && used_on_edge);
         let proofs: Vec<_> = ev.holder_proofs.iter().filter(|p| p.slot == place).cloned().collect();
-        let proven = ev.wording_end_places.contains(&place) || proofs.iter().any(|p| !p.retains && p.input == at);
+        // Alternative borrow occurrences can establish the same holder /
+        // lender relationship (both arms assign `q = &p`). Prove that
+        // relationship with the shared flow service over every reaching
+        // value, never with one earlier read on just one incoming path.
+        let same_lender = available && mir_place(tcx, body, &TransientPlace { local, projection: place.projection.clone() })
+            .zip(borrowed).is_some_and(|(slot, borrowed)| {
+                let values = flow.flow.value(slot, at, crate::facts::flow::Stop::Contents);
+                values.complete().is_some_and(|values| !values.is_empty() && values.iter().all(|v| {
+                    matches!(&v.origin, crate::facts::flow::Origin::Borrow { at: issued, mutable, referent }
+                        if matches!(info.kind, "mut" | "shared") && *mutable == (info.kind == "mut")
+                            && (ending_issues.contains(issued) || v.through.iter().any(|at| ending_issues.contains(at)))
+                            && matches!(&**referent, crate::facts::flow::Origin::Place(p) if *p == borrowed))
+                }))
+            });
+        let proven = ev.wording_end_places.contains(&place) || proofs.iter().any(|p| !p.retains && p.input == at)
+            || same_lender;
         let last_at = last.filter(|_| !read_after);
         let last_use = last_at.map(|at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
         EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here,

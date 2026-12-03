@@ -3457,8 +3457,9 @@ fn returned_from<'tcx>(
             else if out_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" };
         // The typed standard Box/String dereference is exact.
         if protocol == Some("deref") && whole {
-            if let Some(source) = args.first().and_then(|a| a.node.place()).and_then(|p| argument_referent(tcx, body, flow, p, *call)) {
-                let source = if source.ty(body, tcx).ty.is_box() { tcx.mk_place_deref(source) } else { source };
+            if let Some(source) = args.first().and_then(|a| a.node.place())
+                .and_then(|p| argument_referent(tcx, body, flow, p, *call))
+                .and_then(|p| standard_deref_referent(tcx, body, p)) {
                 push(out, source, kind, via);
             }
             continue;
@@ -3955,7 +3956,7 @@ impl BodyModel {
                 }
                 let row = samples[found[0]].row;
                 let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                    found[0], row, &mut end_liveness, &runs, &sample_of).map(|end| {
+                    found[0], row, &mut end_liveness, &runs, &sample_of, &flow).map(|end| {
                         let index = end_occurrences.len();
                         end_occurrences.push(EndOccurrence { columns: places.clone(), ..end });
                         index
@@ -3967,7 +3968,7 @@ impl BodyModel {
                 if end.is_some() {
                     for &other in &found[1..] {
                         if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                            other, samples[other].row, &mut end_liveness, &runs, &sample_of) {
+                            other, samples[other].row, &mut end_liveness, &runs, &sample_of, &flow) {
                             end_occurrences.push(EndOccurrence { columns: places.clone(), ..more });
                         }
                     }
@@ -4330,7 +4331,12 @@ impl BodyModel {
               // the producer's exact typed projection, from the value-flow service.
               if call_runs && !macro_internal {
                 if let Some(traced) = arg.node.place().and_then(|p| traced_call(tcx, body, facts, &flow, p, at, None))
-                    .filter(|c| !c.origin.projection.is_empty() && !(c.from_expansion && !c.callee.ends_with('!'))) {
+                    .filter(|c| !c.origin.projection.is_empty() && !(c.from_expansion && !c.callee.ends_with('!')))
+                    // A reborrow of the whole returned reference is the
+                    // producer's result transfer below, not a second part
+                    // transfer. The shared tracer proves this by call identity.
+                    .filter(|c| !arg.node.place().is_some_and(|p|
+                        flow.flow.contains_result(p, at, c.at, flow.stop()).is_some())) {
                     let value_type = super::semantics::ValueType::of(tcx, typing_env, arg.node.ty(body, tcx));
                     let is_copy = value_type.copy;
                     let arrow = if is_copy { Arrow::Copy { from: traced.callee.clone(), to: to.clone(), row } }
@@ -4529,7 +4535,20 @@ impl BodyModel {
                                             });
                                     }
                                     rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
+                                    // The producer owns this transfer, including
+                                    // a reborrow of its returned reference. Keep
+                                    // the consumer's exact reference description
+                                    // when merging the two records into one arrow.
+                                    let reference_origin = if wrapped.path.is_empty() {
+                                        let TerminatorKind::Call { args: cargs, .. } = &body[consumer_at.block].terminator().kind else { continue };
+                                        cargs.iter().filter_map(|a| a.node.place())
+                                            .filter(|p| flow.flow.contains_result(*p, consumer_at, at, flow.stop()).is_some_and(|c| c.path.is_empty()))
+                                            .filter_map(|p| traced_call(tcx, body, facts, &flow, p, consumer_at, None))
+                                            .find(|c| c.at == at && !c.origin.projection.is_empty())
+                                            .map(|c| c.origin)
+                                    } else { None };
+                                    rec.call_result = Some(reference_origin.unwrap_or(CallResultOrigin {
+                                        at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None }));
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));

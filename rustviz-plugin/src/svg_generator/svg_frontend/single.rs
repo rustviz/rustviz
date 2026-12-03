@@ -1012,9 +1012,14 @@ fn model_arrow_events(
                             let definite = !ends.is_empty() && ends.iter().all(|end|
                                 end.holders.iter().any(|h| h.place.name == from_name && h.live
                                     && (h.proven || direct(end.loan) && holds_only_ended(h))));
-                            if info.runs && info.whole.contains(&to.name()) {
+                            // The legacy title adapter accepts one loan. For
+                            // coalesced occurrences, use their common typed
+                            // referent directly instead of dropping the proof.
+                            let same_borrowed = ends.first().is_some_and(|first| first.borrowed.is_some()
+                                && ends.iter().all(|end| end.borrowed == first.borrowed && end.kind == first.kind));
+                            if info.runs && info.whole.contains(&to.name()) && (ends.len() == 1 || !definite) {
                                 named_ends.insert(id, definite);
-                            } else if let (true, None, Some(kind)) = (definite && info.runs, &info.projected,
+                            } else if let (true, None, Some(kind)) = (definite && (ends.len() == 1 || same_borrowed), &info.projected,
                                 crate::svg_generator::hover_messages::loan_kind_word(info)) {
                                 let column = styled_name_html(&to.name());
                                 let place = if matches!(lender, Some(Lender::Deref(_)))
@@ -1024,6 +1029,8 @@ fn model_arrow_events(
                                     format!("the reference slot {column}")
                                 } else if info.part_of.contains(&to.name()) {
                                     format!("part of {column}")
+                                } else if info.box_payload && info.whole.contains(&to.name()) {
+                                    format!("the contents of {column}")
                                 } else { column };
                                 let plain = of_ref_var || crate::svg_generator::data::holds_copy_value(&to);
                                 titles.insert(id, crate::svg_generator::hover_messages::proven_loan_end_title(&from.name(), kind, &place,
@@ -2115,35 +2122,6 @@ impl<'a> Ctx<'a> {
             .or_else(|| (self.place.locals.len() == 1).then(|| *self.place.locals.first().unwrap()));
         let destination_copy = self.value_type(name, local).is_some_and(|t| t.copy);
 
-        // A reference's last use (D9: its liveness ends with no fact of its
-        // own on the place) on the row a loan made in this body is released
-        // from it: its borrow ends here, where its line ends. (Not where it
-        // is passed on, copied, moved or returned: the loan lives on in the
-        // copy, or in the caller.)
-        // (A loan this body issues: not the caller's loan a reference
-        // parameter holds, which the caller keeps, nor a constant's.)
-        let made_here = |loan: usize| self.table.loan(self.body.function, loan)
-            .is_some_and(|info| matches!(info.source, "borrow" | "untracked" | "temporary"));
-        let passed_on = self.arrows_at(b.row).any(|a| matches!(a,
-            Arrow::Copy { from, .. } | Arrow::Move { from, .. } | Arrow::Return { from, .. } if from == name));
-        if b.effects.is_empty() && b.attachment == Some(crate::facts::draw_model::Attachment::LivenessEnd) && self.rap.is_ref() && !passed_on
-            && self.arrows_at(b.row).any(|a| matches!(a, Arrow::Release { holder: Some(h), loan, .. } if h == name && made_here(*loan)))
-        {
-            // (The released loans' kinds, q-occ's `LoanKind`; mixed or
-            // unknown kinds stay unspecified.)
-            let kinds: BTreeSet<LoanKind> = self.arrows_at(b.row).filter_map(|a| match a {
-                Arrow::Release { holder: Some(h), loan, .. } if h == name && made_here(*loan) => self.body.loan_kinds.get(loan).copied(),
-                _ => None,
-            }).collect();
-            let mutable = !kinds.is_empty() && kinds.iter().all(|kind| kind.exclusive());
-            events.push(if mutable { "mutable_die" } else if kinds == BTreeSet::from([LoanKind::Shared]) { "static_die" } else { "borrow_end" });
-            lines.push(if kinds.len() != 1 || kinds.contains(&LoanKind::Unknown) {
-                format!("{n}'s borrow ends here")
-            } else if kinds.contains(&LoanKind::Unique) {
-                format!("{n}'s unique borrow ends here")
-            } else if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) });
-        }
-
         match b.structure {
             "fork" => {
                 events.push("branch");
@@ -2727,6 +2705,20 @@ impl<'a> Ctx<'a> {
                     // in MIR order, with this column's role in it (a holder,
                     // a restricted lender, or neither).
                     if *effect == Fx::HoldEnd && b.effects.contains(&Fx::BorrowEnd) { continue; }
+                    // A single drawn holder mark can end loans of different
+                    // kinds. Keep each occurrence's teaching clause below,
+                    // but retain q-occ's neutral event kind for that mark.
+                    let holder_kinds: BTreeSet<_> = b.ends.iter().map(|&i| &self.body.model.ends[i])
+                        .filter(|end| end.reason == EndReason::LoanEnds && !(end.folded && b.row == end.row)
+                            && end.holders.iter().any(|h| (h.live || h.proven) && h.place.name == *name
+                                && self.place.locals.contains(&rustc_middle::mir::Local::from_usize(h.place.local))))
+                        .map(|end| end.kind).collect();
+                    let holder_end_event = |kind: LoanKind| {
+                        if holder_kinds.len() != 1 { "borrow_end" }
+                        else if kind.exclusive() { "mutable_die" }
+                        else if kind == LoanKind::Shared { "static_die" }
+                        else { "borrow_end" }
+                    };
                     let stated = lines.len();
                     for &index in &b.ends {
                         let end = &self.body.model.ends[index];
@@ -2743,9 +2735,7 @@ impl<'a> Ctx<'a> {
                         let info = self.table.loan(self.body.function, end.loan);
                         if let Some(holder) = holder.filter(|h| h.live) {
                             events.push(match end.reason {
-                                EndReason::LoanEnds if mutable => "mutable_die",
-                                EndReason::LoanEnds if kind == LoanKind::Shared => "static_die",
-                                EndReason::LoanEnds => "borrow_end",
+                                EndReason::LoanEnds => holder_end_event(kind),
                                 EndReason::Returned => "reference_return",
                                 _ => "hold_end",
                             });
@@ -2839,7 +2829,7 @@ impl<'a> Ctx<'a> {
                             // ends and when it was last used, without claiming
                             // a use here.
                             if end.reason == EndReason::LoanEnds {
-                                events.push(if mutable { "mutable_die" } else if kind == LoanKind::Shared { "static_die" } else { "borrow_end" });
+                                events.push(holder_end_event(kind));
                                 end_lines.push(match kind {
                                     LoanKind::Mutable => hm::event_dot_mut_return(name),
                                     LoanKind::Shared => hm::event_dot_static_return(name),
@@ -3526,11 +3516,10 @@ fn render_with(
             if events.is_empty() { continue; }
             // M0 (W1): a reference slot given a value by a store into the
             // place that contains it (`o.inner = other;` for `o.inner.r`)
-            // has no effect of its own to state; its new referent comes
-            // from the model's value flow at this boundary, when known
-            // (stated only on a dot with nothing else to say, below).
+            // gets its new referent from the model's value flow at this
+            // boundary. Keep that fact alongside a reassignment clause.
             let mut slot_store = Vec::new();
-            if rap.is_ref() && lines.is_empty() && events.contains(&"acquire") && b.parent_store {
+            if rap.is_ref() && events.contains(&"acquire") && b.parent_store {
                 if let Some(lenders) = reference_lenders_at(body, &vd.state_table, place, rap, &b.leg, b.row, &body_cols) {
                     let another = before.is_some_and(has_value);
                     slot_store.push(format!("{} is given {} reference", styled_name_html(rap.name()), if another { "another" } else { "a" }));
@@ -4062,7 +4051,14 @@ fn render_with(
         flush(run.take(), output);
         let (owner_key, is_member) = if data.is_struct_group { (data.owner as i64, data.is_member) } else { (-1, false) };
         for (key, store) in std::mem::take(&mut slot_stores) {
-            if let Some(entry) = at.get_mut(&key).filter(|entry| entry.lines.is_empty()) { entry.lines.extend(store); }
+            if let Some(entry) = at.get_mut(&key) {
+                // An existing init/reassignment sentence already states
+                // the store; it does not state the new reference's lender.
+                let skip = usize::from(!entry.lines.is_empty());
+                for line in store.into_iter().skip(skip) {
+                    if !entry.lines.contains(&line) { entry.lines.push(line); }
+                }
+            }
         }
         for ((leg, row), DotEntry { mut events, mut lines, drop, mark, at: locations }) in at {
             let x = anchors.x_of(&leg) as i64;
