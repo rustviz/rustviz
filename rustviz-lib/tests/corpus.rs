@@ -55272,6 +55272,192 @@ fn contract_check_reads_write_and_copy_wording_intt1d() {
     assert_eq!(claims("copyable_word", &args("user2"), "A value is copied for a component of user2"), None);
 }
 
+/// Measurement pins from the independent ver6 audit. These intentionally
+/// assert that existing false prose is diagnosed, not that it is true.
+/// Evidence: the fixtures' MIR moves complete Box fields, extracts the sole
+/// Some payload, and stores through hold; gx1 can be reassigned while s1 is
+/// used (its referent c1 cannot: E0502). s3 in its initializer gives E0425.
+#[test]
+fn contract_verified_false_marks_fx_rules() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures = Vec::new();
+    for (fixture, var, row, rule) in [
+        ("issue_1909_block_binding", "s3", 5, "INIT.F1"),
+        ("coerced_reborrow_end_1369", "gx1", 13, "LEND.F1"),
+        ("stored_borrow_holder_copy_or_arm_997", "hold", 13, "WRITE.F1"),
+        ("drop_exit_sites_1904", "replacement", 78, "DROP.F4"),
+        ("box_payload_whole_move_898", "b1.0", 12, "PART.F2"),
+        ("box_payload_reassign_893", "bp.a", 33, "PART.F2"),
+        ("box_field_move_branch", "b.name", 7, "PART.F2"),
+        ("box_payload_reassign_893", "b2.0", 22, "PART.F2"),
+        ("box_field_move_param", "b.name", 4, "PART.F2"),
+        ("box_deref_write_1345", "b2.0", 16, "PART.F2"),
+        ("geometry_1907/rv3_1907_1127_12_arrow_along_leg", "last_mut", 8, "ARROW.F2"),
+        ("holder_iflet_call", "get", 3, "ARROW.F2"),
+        ("edition2024/rv3_1969_00030", "a", 19, "G3.F1"),
+        ("p4_iterator_storage", "Box::leak", 63, "ARROW.F4"),
+        ("p4_conditional_joins", "d", 57, "DROP.F6"),
+        ("mut_branch_kinks", "s", 14, "LEND.F2"),
+        ("rv3_1935_53", "m", 15, "REL.F4"),
+        ("ended_borrow_join_legs_1370", "r", 6, "REL.F4"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let marks: Vec<_> = judged.iter().filter(|m| m.var == var && m.line == row).collect();
+        if !marks.iter().any(|m| m.forbidden.iter().any(|q| q.0 == rule)) {
+            failures.push(format!("{fixture} {var}@{row} {rule}: {marks:#?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// rustc closure captures include Copy operands as well as moves. The three
+/// Book figures capture s by value, count by mutable reference and list by
+/// shared reference respectively. No tooltip wording supplies these facts.
+#[test]
+fn contract_closure_requirements_fx_rules() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures = Vec::new();
+    for (fixture, closure, captured) in [
+        ("book/c13_02_fnonce_move_return", "f", "s"),
+        ("book/c13_03_fnmut_counter", "inc", "count"),
+        ("book/c13_12_closure_borrow_then_use", "only_borrows", "list"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+        if !marks.iter().any(|m| m["var"] == closure && m["required"].as_array().unwrap().iter()
+            .any(|q| q["rule"] == "OWN.C5" && q["args"].as_array().unwrap().iter().any(|a| a == captured))) {
+            failures.push(format!("{fixture}: compiler capture {captured} must be required on {closure}'s stroke"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The expected sets come from the MIR stores: slots.second = &b,
+/// h.r = &*r, r10 = &mut s10. A loan passed through id(r) continues in v;
+/// for-loop collection loans remain in iterator storage between item uses.
+#[test]
+fn contract_fact_requirements_fx_rules() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures = Vec::new();
+    for (fixture, var, row, rule, wanted, unwanted) in [
+        ("rv3_call_holders", "slots.second", 42, "REF.R2", "b", "a"),
+        ("field_reborrow_param_1538", "h.r", 13, "REF.R2", "r", "m"),
+        ("box_holds_mut_ref_1282", "r10", 83, "REF.R2", "s10", ""),
+        ("rv3_issues/1732_choose_id_two_lenders", "a", 12, "OWN.C1", "v", ""),
+        ("for_ref_copy_str", "tags", 17, "OWN.C1", "<iterator>", "into_iter"),
+        ("loop_var_name_reuse", "v", 12, "OWN.C1", "<iterator>", "x"),
+        ("if_exit_borrow_end", "v", 22, "OWN.C1", "<iterator>", "e"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+        let args: Vec<_> = marks.iter().filter(|m| m["var"] == var && m["line"] == row && m["elem"] == "line")
+            .flat_map(|m| m["required"].as_array().unwrap()).filter(|q| q["rule"] == rule)
+            .flat_map(|q| q["args"].as_array().unwrap()).filter_map(|a| a.as_str()).collect();
+        if !args.contains(&wanted) || !unwanted.is_empty() && args.contains(&unwanted) {
+            failures.push(format!("{fixture} {var}@{row} {rule}: {args:?}, want {wanted}, forbid {unwanted}"));
+        }
+    }
+    // Try::branch's Continue binding is compiler transport, while the
+    // source program receives the successful result. Keep that obligation
+    // without requiring the desugared binding's name.
+    for (fixture, var, row) in [("try_in_match_arm", "first", 11), ("rv3_review_copy_try", "text", 28)] {
+        let rv = run_with_local_backend(fixture);
+        let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+        let required: Vec<_> = marks.iter().filter(|m| m["var"] == var && m["line"] == row && m["elem"] == "dot")
+            .flat_map(|m| m["required"].as_array().unwrap()).collect();
+        if !required.iter().any(|q| q["fact"] == "successful_result")
+            || required.iter().any(|q| q["args"].as_array().unwrap().iter().any(|a| a == "val")) {
+            failures.push(format!("{fixture}: require the successful result without a desugared name"));
+        }
+    }
+    // MIR drops the scrutinee temporary on this terminal edge. There is
+    // no subsequent usability to explain at this join.
+    let fixture = "scrutinee_temp_taken_1367";
+    let rv = run_with_local_backend(fixture);
+    let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+    let terminal: Vec<_> = judged.iter().filter(|m| m.var == "(temporary)" && m.line == 42 && m.elem == "dot").collect();
+    if terminal.is_empty() || terminal.iter().any(|m| m.required.iter().any(|q| q.0 == "JOIN.R1")) {
+        failures.push("a dropped terminal scrutinee has no subsequent join usability".into());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn contract_clause_conditions_fx_rules() {
+    use common::contract::claims;
+    let args = vec!["replacement".to_owned()];
+    assert!(claims("unconditional_drop", &args,
+        "replacement goes out of scope. No resource is dropped. | replacement goes out of scope. Its resource is dropped.").is_some());
+    assert_eq!(claims("unconditional_drop", &args,
+        "If the first ? returns early, replacement's resource is dropped; otherwise it was moved."), None);
+    assert!(claims("invented_payload_field", &["Some".into()], "Copy of field 0 of the Some payload of get() to y").is_some());
+    assert_eq!(claims("slot_borrow", &["r".into()], "the resource r points to is immutably borrowed by s"), None);
+    assert_eq!(claims("slot_borrow", &["r".into()], "r is no longer mutably borrowed"), None);
+    assert!(claims("slot_borrow", &["r".into()], "r is immutably borrowed by s").is_some());
+}
+
+/// Repaired ver5 prose must stay protected too. Substitute its old false
+/// clause only in the reader; rustc's metadata must supply the prohibition.
+/// MIR: late is an aggregate; g borrows a non-dropping closure; o hands its
+/// loan to e2; rest is a subslice; s may be initialized for the first time.
+#[test]
+fn contract_repaired_classes_fx_rules() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures = Vec::new();
+    for (fixture, var, row, rule, fact, wrong) in [
+        // The pre-loop stroke is repaired already. Source L10 is panel L7
+        // after hidden helpers; panel L10 is inside the loop.
+        ("if_inside_for", "xs", 7, "G6.F1", "borrowed_state", "xs's resource is being shared by one or more variables"),
+        ("known_bugs/1662_arm_loan_kinds", "late", 53, "INIT.F2", "aggregate_copy", "late is given a copy of x"),
+        ("approx_closure_body_133", "g", 11, "G2", "borrowed_resource", "g immutably borrows a resource"),
+        ("deferred_init_maybe_held_1036", "s", 17, "DROP.F5", "unguarded_old_drop", "Its previous resource is dropped here"),
+        ("iter_mut_holder_1399", "o", 69, "REL.F3", "borrow_ends", "o's mutable borrow ends"),
+        ("edition2024/progen_1906_2711_03_drop_without_value", "as_slice", 4, "ARROW.F3", "whole_call_result", "rest receives the value as_slice() returns"),
+        ("rv3_arrow_operand_provenance", "f", 15, "OWN.F2", "capture_count", "f holds a closure resource with 1 captured value by value"),
+        // MIR selects either &a or &b, never both; one is moved only on
+        // the true branch, so the join cannot promise it on all paths.
+        ("rv3_reference_lender_titles", "r", 16, "G5.F1", "definite_contents", "r holds a reference to a and b"),
+        ("p4_conditional_joins", "one", 13, "JOIN.F2", "definite_join", "one is initialized on all branches"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+        let detects = marks.iter().filter(|m| m["var"] == var && m["line"] == row)
+            .flat_map(|m| m["forbidden"].as_array().unwrap())
+            .any(|q| q["rule"] == rule && q["fact"] == fact && common::contract::claims(fact,
+                &q["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_owned()).collect::<Vec<_>>(), wrong).is_some());
+        if !detects { failures.push(format!("{fixture} {var}@{row}: {rule}/{fact}")); }
+    }
+    // MIR moves g through a tuple temporary into b on the if path. The
+    // source remains required even where its legacy arrow is absent.
+    let rv = run_with_local_backend("one_line_arm_rows_1187");
+    let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+    if !marks.iter().filter(|m| m["var"] == "b" && m["line"] == 13 && m["elem"] == "dot")
+        .flat_map(|m| m["required"].as_array().unwrap())
+        .any(|q| q["rule"] == "MOVEIN.R2" && q["args"].as_array().unwrap().iter().any(|a| a == "g")) {
+        failures.push("P044: the conditional receipt must name g".into());
+    }
+    // An unused pattern borrow ends immediately: writing t in the arm
+    // compiles. A row union retaining that loan must not veto its release.
+    let fixture = "known_bugs/1585_unused_ref_binding_nested_return";
+    let rv = run_with_local_backend(fixture);
+    let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+    if judged.iter().filter(|m| m.var == "t" && m.line == 36)
+        .any(|m| m.forbidden.iter().any(|q| q.0 == "REL.F3" && q.2 == "unrestricted")) {
+        failures.push("an unused pattern borrow must be allowed to end immediately".into());
+    }
+    // MIR carries the selected r through a temporary; y is bound only
+    // after the match. It cannot be required as a current arm holder.
+    let rv = run_with_local_backend("branch_local_ref_value_1453");
+    if rv.facts().unwrap()["contract"]["marks"].as_array().unwrap().iter()
+        .filter(|m| m["var"] == "s2" && m["line"] == 16 && m["elem"] == "branch_line")
+        .flat_map(|m| m["required"].as_array().unwrap())
+        .any(|q| q["rule"] == "OWN.C1" && q["args"].as_array().unwrap().iter().any(|a| a == "y")) {
+        failures.push("an arm stroke cannot require its future result binding as holder".into());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The returned value in MIR is a reference, including reborrows of a
 /// parameter's field. Mutating the caller's lender before using that result
 /// gives E0502 (E0506 for Point::x); after its last use the write compiles.

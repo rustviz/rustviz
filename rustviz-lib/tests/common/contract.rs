@@ -135,6 +135,7 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "<caller>" => lc.contains("caller") || lc.contains("return") && !any(&lc, &["isn't returned", "not returned"]),
         "<static>" => any(&lc, &["literal", "constant", "static", "\""]),
         "<temporary>" => any(&lc, &["temporar"]),
+        "<iterator>" => lc.contains("iterator"),
         _ => names(text, n) || n.contains("::") && names(text, n.rsplit("::").next().unwrap_or(n)),
     };
     match fact {
@@ -161,10 +162,12 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "moved" => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
         "copied" => any(&lc, &["copy", "copied", "copies"]),
         "result" => any(&lc, &["return", "result", "receives", "move", "cop", "given"]),
+        "successful_result" => any(&lc, &["payload", "successful", "continue value", "result", "returns", "returned by"]),
         "moved_or_ref" => any(&lc, &["move", "cop", "reference", "borrow"]),
         "borrowed" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["borrow", "lend", "lent", "reference", "shared"]),
         "released" => any(&lc, &["no longer", "ends", "ended", "released", "stops", "is over", "returns", "can be used again", "isn't borrowed"]),
         "still_borrowed" => any(&lc, &["still", "stays", "remains", "continues", "keeps", "goes on"]),
+        "holder_last_use" => any(&lc, &["last use", "last time", "stops using"]),
         "dropped" => dropped(&lc, arg(0)),
         "temp_dropped" => any(&lc, &["temporar"]) && any(&lc, &["drop", "freed"]),
         "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),
@@ -210,6 +213,19 @@ fn after_name<'t>(text: &'t str, name: &str) -> Vec<&'t str> {
     out
 }
 
+/// Conditions apply to their own clause, never to an unrelated sentence on
+/// a combined dot. A dotted place name is not a sentence boundary.
+fn clauses(text: &str) -> impl Iterator<Item = &str> {
+    text.split(". ").flat_map(|s| s.split(['|', '•'])).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn conditioned(text: &str) -> bool {
+    let lc = text.to_lowercase();
+    lc.starts_with("if ") || lc.starts_with("on ") || lc.starts_with("when ")
+        || lc.starts_with("after ") || lc.starts_with("before ")
+        || any(&lc, &["only if", "if it still", "if still", "on this path", "on the ", "may ", "might ", "would "])
+}
+
 /// Whether `text` makes the forbidden claim `fact`: the evidence if so.
 pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
     let lc = text.to_lowercase();
@@ -220,6 +236,57 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
         starts.iter().find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
     });
     match fact {
+        "released_as_fact" => (states("released", &[], text)
+            && !any(&lc, &["stays borrowed", "still borrowed", "loan continues", "borrow continues", "borrow checker keeps"])) .then(|| text.to_owned()),
+        "premature_binding" => clauses(text).filter(|c| !conditioned(c)).find_map(|c| {
+            let lc = c.to_lowercase();
+            (c.starts_with(arg(0)) && any(&lc, &[" acquires ownership", " is given", " now holds", " takes ownership", "'s resource is moved", "'s value is copied", " is bound", " receives"]))
+                .then(|| c.to_owned())
+        }),
+        "inside_whole" => found(&format!("value inside {}", arg(0).to_lowercase())),
+        "invented_payload_field" => found(&format!("field 0 of the {} payload", arg(0).to_lowercase())),
+        "slot_borrow" => clauses(text).find(|c| c.starts_with(&format!("{} is ", arg(0)))
+            && !any(c, &["no longer", "not ", "isn't"])
+            && (args.len() == 1 || args[1..].iter().any(|holder| names(c, holder)))
+            && any(c, &["immutably borrowed", "mutably borrowed"])) .map(str::to_owned),
+        "shared_lend" => subject(&[" is immutably borrowed", "'s resource is immutably borrowed"]),
+        "borrowed_resource" => first(&["borrows a resource", "borrows the resource"]),
+        "referent_resource" => first(&[&format!("resource {} points to", arg(0).to_lowercase()),
+            &format!("{}'s resource", arg(0).to_lowercase())]),
+        "definite_contents" => clauses(text).find(|c| {
+            let lc = c.to_lowercase();
+            c.starts_with(arg(0)) && !conditioned(c) && !any(&lc, &["can refer", "borrow checker", "keeps", "stays", "may refer"])
+                && any(&lc, &[" contains a reference", " holds a reference to ", " stores a reference to ", "that borrows from", "that immutably borrows", "that mutably borrows"])
+                && (arg(1) != "alternatives" || lc.contains(" and "))
+        }).map(str::to_owned),
+        "borrowed_state" => subject(&["'s resource is immutably borrowed", "'s resource is mutably borrowed", "'s resource is being shared",
+            " is immutably borrowed", " is mutably borrowed"]),
+        "capture_count" => text.split_whitespace().collect::<Vec<_>>().windows(3).find_map(|w| {
+            (w[1] == "captured" && w[2].starts_with("value")).then(|| w[0].parse::<usize>().ok()).flatten()
+                .filter(|n| Some(*n) != arg(0).parse().ok()).map(|n| format!("{n} captured values (compiler: {})", arg(0)))
+        }),
+        "unconditional_return" => clauses(text).find(|c| !conditioned(c)
+            && c.contains(&format!("reference from {} is returned", arg(0)))).map(str::to_owned),
+        "unconditional_drop" => text.split(['|', '•']).map(str::trim).filter(|c| !conditioned(c))
+            .flat_map(clauses).find(|c| c.contains(&format!("{}'s resource is dropped", arg(0)))
+                || c.contains(&format!("{}'s value is dropped", arg(0)))
+                || c.starts_with("Its resource is dropped") || c.starts_with("Its value is dropped")) .map(str::to_owned),
+        "unguarded_old_drop" => clauses(text).find(|c| !conditioned(c)
+            && any(&c.to_lowercase(), &["previous resource is dropped", "previous value is dropped", "old value is dropped", "old resource is dropped"])) .map(str::to_owned),
+        "unconditional_scope" => clauses(text).find(|c| !conditioned(c)
+            && c.starts_with(&format!("{} goes out of scope", arg(0)))).map(str::to_owned),
+        "unrestricted" => clauses(text).find(|c| {
+            let lc = c.to_lowercase();
+            !any(&lc, &["but still", "another loan", "still borrowed", "stays borrowed", "until "])
+                && (c.starts_with(arg(0)) && any(&lc, &[" is no longer immutably borrowed", " is no longer mutably borrowed", "'s resource is no longer", " can be used again"])
+                    || lc.contains("no remaining restriction"))
+        }).map(str::to_owned),
+        "aggregate_copy" => subject(&[" is given a copy of", " holds a copy of", " is a copy of"]),
+        "definite_join" => clauses(text).find(|c| !any(&c.to_lowercase(), &["not ", "isn't", "may ", "might "])
+            && any(&c.to_lowercase(), &["on all branches", "in all branches", "all branches above"])).map(str::to_owned),
+        "moved_reference_result" => (lc.starts_with("move ") || lc.contains("caller receives the mutable reference")).then(|| text.to_owned()),
+        "whole_call_result" => (any(&lc, &["value returned by", "value that", "value "]) && lc.contains("returns")
+            && !any(&lc, &["payload", "field", "element", "subslice", "[", "points to", "pointed to", "referent"])) .then(|| text.to_owned()),
         "mir_name" => {
             let words: Vec<&str> = text.split(|c: char| !ident(c)).collect();
             words.iter().find(|w| (w.starts_with('_') && w.len() > 1 && w[1..].chars().all(|c| c.is_ascii_digit()))

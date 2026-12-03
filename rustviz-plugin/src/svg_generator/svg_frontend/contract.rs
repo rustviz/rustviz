@@ -28,6 +28,9 @@ use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, ModelBounda
 use crate::facts::schema::{Fact, LoanInfo};
 use crate::facts::table::Cell;
 
+#[path = "contract_evidence.rs"]
+mod evidence;
+
 /// The contract's rules, by id: (id, mark kind, what it asks).
 pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("G1", "*", "no MIR names (`_3`, `bb2`, `(o as Some).0`)"),
@@ -106,6 +109,25 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("NOTE.CHECKED", "note:checked", "which path the text describes, where that path isn't drawn"),
     ("CENSUS.DROP", "census:drop", "every drop that drops something is stated on some mark"),
     ("CENSUS.TRANSFER", "census:transfer", "every true transfer is drawn or deliberately folded (D13)"),
+    ("INIT.F1", "dot:*", "no binding claim inside its unfinished initializer (D1)"),
+    ("INIT.F2", "dot:init", "an aggregate is not a copy of one of its operands"),
+    ("G5.F1", "stroke:*", "possible or region-only loans do not prove actual contents"),
+    ("G6.F1", "stroke:own", "no present borrowed state before the interval's first restriction"),
+    ("G3.F1", "dot:*", "a transfer on one incoming edge is not unconditional"),
+    ("LEND.F1", "dot:borrow", "a reborrow of a referent does not borrow the reference slot"),
+    ("LEND.F2", "dot:borrow", "the borrow kind agrees with the issued loan"),
+    ("PART.F2", "dot:partial", "a complete field move is not a move of a value inside that field"),
+    ("ARROW.F2", "arrow:*", "a single-field variant's payload is not a field inside that payload"),
+    ("ARROW.F3", "arrow:*", "a projected call result is not the complete return value"),
+    ("ARROW.F4", "arrow:return", "a shared reference result is not a moved mutable reference"),
+    ("REL.F3", "*:release", "no unrestricted lender or loan end while a carrier still restricts it"),
+    ("REL.F4", "dot:release", "a reference parameter's last use does not end the caller's loan (D14)"),
+    ("DROP.F4", "dot:drop", "no unconditional destructor claim across different drop routes"),
+    ("DROP.F5", "dot:reassign", "no old-value drop without the possible-uninitialized guard"),
+    ("DROP.F6", "dot:drop", "scope end agrees with the compiler's storage boundary"),
+    ("OWN.C5", "stroke:own", "a closure names the variables it captures"),
+    ("OWN.F2", "stroke:own", "a closure capture count includes copied by-value captures"),
+    ("JOIN.F2", "dot:join", "no definite initialization when the join may have no value"),
 ];
 
 /// One required or forbidden fact: the contract rule, the mark kind it
@@ -168,6 +190,7 @@ pub(crate) struct Output {
 /// What the fact layer says about one body, beside its model.
 pub(crate) struct BodyIndex {
     pub def_id: rustc_hir::def_id::DefId,
+    evidence: evidence::Evidence,
     pub vars: Vec<VarLite>,
     /// Every fact by row.
     pub facts: BTreeMap<usize, Vec<(Fact, rustc_middle::mir::Location, Vec<String>)>>,
@@ -208,6 +231,7 @@ pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts:
         let (loops, let_else) = b.def_id.as_local().map(|d| hir_shapes(tcx, d)).unwrap_or_default();
         BodyIndex {
             def_id: b.def_id,
+            evidence: evidence::Evidence::new(tcx, b),
             vars: b.vars.iter().map(|v| VarLite { name: v.name.clone(), local: v.local, copy: v.copy, needs_drop: v.needs_drop }).collect(),
             facts: by_row,
             dead_lines: b.dead_lines.clone(),
@@ -373,7 +397,10 @@ fn holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
         let info = ctx.table.loan(ctx.body.function, lent.loan);
-        if let Some(region) = info.and_then(|i| i.region_holder.as_deref()) {
+        let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_loans.contains(&lent.loan)).unwrap_or(false);
+        if iterator {
+            out.insert("<iterator>".to_owned());
+        } else if let Some(region) = info.and_then(|i| i.region_holder.as_deref()) {
             out.insert(crate::expr_visitor_utils::display_text(region));
         } else if let Some(h) = endpoint(&lent.holder) {
             out.insert(h);
@@ -409,7 +436,7 @@ fn usable(p: &Permission) -> &'static str {
 /// in the drawn state `state`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stroke(
-    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, state: Option<&Permission>, shown: &State,
+    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
     lines: (usize, usize), hash: u64, inactive_label: Option<&str>,
 ) {
     let name = ctx.rap.name().clone();
@@ -429,7 +456,7 @@ pub(super) fn stroke(
     }
     // (A parameter's bracket starts on its signature row, where the place
     // has no cell yet: its first observed one.)
-    let observed = (row..=row + lines.1.saturating_sub(lines.0)).find_map(|r| ctx.cell_after_at(leg, r));
+    let observed = (row..=source_end).find_map(|r| ctx.cell_after_at(leg, r));
     let cell = observed.and_then(|o| o.cell.ok());
     // (A synthetic cell, a temporary's, has its loans too.)
     let (holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
@@ -506,6 +533,7 @@ pub(super) fn stroke(
     }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
+    evidence::stroke(ctx, &mut m, cell, leg, row, source_end.saturating_sub(row));
     general_forbidden(&mut m, kind, lines.1);
     push_mark(m);
 }
@@ -876,6 +904,7 @@ pub(super) fn dot(
     if !k.resource && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
+    evidence::dot(ctx, &mut m, leg, row, members, before, after);
     general_forbidden(&mut m, kind, line);
     m.required.sort();
     m.required.dedup();
@@ -969,6 +998,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     }
     m.forbidden.push(req("G1", kind, "mir_name", &[]));
     m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
+    evidence::arrow(body, arrow, rec, table, &mut m);
     push_mark(m);
 }
 

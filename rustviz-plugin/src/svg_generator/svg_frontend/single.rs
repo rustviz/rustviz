@@ -3673,7 +3673,7 @@ fn render_with(
                         let shown_part = state_of(rap, &part_state);
                         if recording {
                             let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
-                            contract::stroke(&ctx, kind, lane, p, Some(&part_state), &shown_part, lines, hash, None);
+                            contract::stroke(&ctx, kind, lane, p, q, Some(&part_state), &shown_part, lines, hash, None);
                         }
                         strokes.push(((x1, y1 as f64), (x2, y2 as f64)));
                         let mut line = VerticalLineData {
@@ -3730,7 +3730,7 @@ fn render_with(
             };
             if recording {
                 let l = rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(*row);
-                contract::stroke(&ctx, rv_attrs::BRANCH_LINE, lane, *row, Some(&entry), &shown_state, (l, l), hash, None);
+                contract::stroke(&ctx, rv_attrs::BRANCH_LINE, lane, *row, *row, Some(&entry), &shown_state, (l, l), hash, None);
             }
             append_arm_line(&shown_state, &mut line, rap, data, output, registry, lane, &rv_of);
             entry_slants.insert(lane.clone());
@@ -3846,7 +3846,7 @@ fn render_with(
                     if recording {
                         let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(p), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(q));
                         let inactive = (!label.is_empty()).then_some(label.as_str());
-                        contract::stroke(&ctx, rv_attrs::BRANCH_LINE, &lane, p, Some(&state), &gray, lines, hash, inactive);
+                        contract::stroke(&ctx, rv_attrs::BRANCH_LINE, &lane, p, q, Some(&state), &gray, lines, hash, inactive);
                     }
                     let title = if label.is_empty() {
                         let entry_state = state_of(rap, &state);
@@ -3890,7 +3890,7 @@ fn render_with(
             if recording {
                 let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(r1), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(r2));
                 let rows = (source_line(r1), source_line(r2));
-                contract::stroke(&ctx, rv_attrs::BRACKET, "", rows.0, None, &state, lines, hash, None);
+                contract::stroke(&ctx, rv_attrs::BRACKET, "", rows.0, rows.1, None, &state, lines, hash, None);
             }
             append_reference_bracket(output, registry, &mut pieces, vd, &[], rap, data, (r1, r2), (y1, y2), &state,
                 lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref());
