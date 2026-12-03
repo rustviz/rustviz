@@ -894,7 +894,7 @@ pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
 
 /// A drawn arrow: the model's `arrow` (with its MIR record) as the arrow
 /// pass draws it, between `from` and `to` as the SVG names them.
-pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, table: &crate::facts::table::StateTable) {
+pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, _table: &crate::facts::table::StateTable) {
     let caller = to == "the caller" || matches!(arrow, Arrow::Return { .. });
     let (kind, fact, args): (&'static str, &'static str, Vec<String>) = match arrow {
         _ if caller => ("arrow:return", if copied { "copied" } else { "moved_or_ref" }, vec![]),
@@ -938,11 +938,12 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
                 _ => None,
             };
             if let Some(l) = lender { m.required.push(req("ARROW.R3", kind, "name", &[&l])); }
-            if let Arrow::Release { holder: Some(holder), loan, row, .. } = arrow {
+            if let Arrow::Release { holder: Some(holder), .. } = arrow {
                 // (Known only where the holder can hold this loan alone: one
                 // lender among what it holds, G5.)
-                let held = super::place_cell_before(body, table, holder, *row).is_some_and(|c| c.holds.contains(loan)
-                    && c.holds.iter().filter_map(|&l| table.loan(body.function, l)).map(lender_words).collect::<BTreeSet<_>>().len() <= 1);
+                let held = body.model.arrow_records.iter().filter(|r| &r.arrow == arrow)
+                    .flat_map(|r| &r.ends).any(|&i| body.model.ends[i].holders.iter()
+                        .any(|h| &h.place.name == holder && h.live && h.proven));
                 if held { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
             }
         }

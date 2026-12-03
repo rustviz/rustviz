@@ -23,6 +23,10 @@ use rustc_utils::BodyExt;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "release_ends.rs"]
+mod release_ends;
+pub(crate) use release_ends::{EndEndpoint, EndOccurrence, EndReason};
+
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
 // ---------------------------------------------------------------------------
@@ -352,6 +356,8 @@ pub(crate) fn select(
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct ArrowRecord {
     pub arrow: Arrow,
+    /// All proofs represented by this render mark, including coalesced loans.
+    pub ends: Vec<usize>,
     pub body: String,
     /// The MIR location (`bb3[4]`).
     pub at: Option<String>,
@@ -1173,6 +1179,11 @@ pub(crate) struct DropEffect {
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ModelBoundary {
+    /// Exact sampled occurrence, not a row-wide end search.
+    pub sample: Option<usize>,
+    pub ends: Vec<usize>,
+    /// Actual last-read occurrences whose value ends later (D12).
+    pub last_uses: Vec<usize>,
     pub row: usize,
     pub leg: String,
     pub changed: bool,
@@ -1196,6 +1207,12 @@ pub(crate) struct ModelBoundary {
 pub(crate) enum CellRef {
     Point(SegmentPoint),
     Join(rustc_hir::HirId),
+}
+
+impl Serialize for CellRef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&format!("{self:?}"))
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1309,6 +1326,7 @@ pub(crate) struct Coverage {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct ReleaseNote {
+    pub ends: Vec<usize>,
     pub body: String,
     pub at: Option<String>,
     pub edge: Option<String>,
@@ -1320,6 +1338,7 @@ pub(crate) struct ReleaseNote {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
+    pub ends: Vec<EndOccurrence>,
     pub function: String,
     pub first_line: usize,
     pub last_line: usize,
@@ -2039,6 +2058,8 @@ impl BodyModel {
         let mut arrows = Vec::new();
         let mut arrow_records: Vec<ArrowRecord> = Vec::new();
         let mut release_samples = BTreeMap::new();
+        let mut end_occurrences = Vec::new();
+        let mut end_liveness = super::liveness::Liveness::new(tcx, body, bwf);
         let mut record_locs: Vec<Option<rustc_middle::mir::Location>> = Vec::new();
         // Blocks that run (arrj1's checked-only transfers): from the start,
         // without borrowck's imaginary edges (`FalseEdge`, `FalseUnwind`),
@@ -2048,7 +2069,6 @@ impl BodyModel {
         let ret_ty = tcx.erase_and_anonymize_regions(body.return_ty());
         let return_is_unit = ret_ty.is_unit();
         let return_is_copy = tcx.type_is_copy_modulo_regions(typing_env, ret_ty);
-        let mut release_candidates: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
         let body_name = tcx.def_path_str(function.body);
         let callee_at = |at: rustc_middle::mir::Location| -> Option<String> {
             let data = body.basic_blocks.get(at.block)?;
@@ -2078,7 +2098,7 @@ impl BodyModel {
                 _ => None,
             };
             ArrowRecord {
-                arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
+                arrow: arrow.clone(), ends: Vec::new(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
@@ -2234,27 +2254,22 @@ impl BodyModel {
                     }
                 }
                 let row = samples[found[0]].row;
-                // Collect every candidate release holder (live-holder selection
-                // runs after place intervals are built so a dead first candidate
-                // doesn't hide a live stored holder like `vr`).
-                let mut candidates: Vec<String> = ev.end_places.iter()
-                    .filter_map(|place| release_holder(facts, place).map(|_| place.name.clone()))
-                    .collect();
-                if let Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = ev.fact {
-                    if let Some(place) = stored_receiver(body, facts, loan, ev.occurrence) {
-                        if !candidates.contains(&place.name) { candidates.push(place.name.clone()); }
-                    }
-                    if !candidates.is_empty() {
-                        let entry = release_candidates.entry((loan, row)).or_default();
-                        for c in &candidates {
-                            if !entry.contains(c) { entry.push(c.clone()); }
-                        }
-                    }
-                }
-                let holder = || candidates.first().cloned();
+                let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
+                    found[0], row, &mut end_liveness, &runs).map(|end| {
+                        let index = end_occurrences.len();
+                        end_occurrences.push(end);
+                        index
+                    });
+                let holder = || end.and_then(|i| match &end_occurrences[i].endpoint {
+                    EndEndpoint::Holder(place) => Some(place.name.clone()),
+                    EndEndpoint::LenderOnly => None,
+                });
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
                 if let Some(mut a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
+                    if end.is_some_and(|i| !matches!(end_occurrences[i].reason, EndReason::LoanEnds)) {
+                        if let Arrow::Release { lender, .. } = &mut a { *lender = None; }
+                    }
                     // T3: a Borrow statement whose MIR LHS is directly `_0`
                     // (`_0 = &(*_1)` in `fn downgrade(s: &mut i32) -> &i32 { s }`)
                     // returns that reborrow to the caller even when `Fact::Borrow`
@@ -2318,24 +2333,14 @@ impl BodyModel {
                     if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
                         rec.copy_value = Some(true);
                     }
-                    if matches!(a, Arrow::Release { .. }) {
+                    if let Some(end) = end {
+                        rec.ends.push(end);
                         release_samples.insert(arrow_records.len(), found[0]);
                         let sample = &samples[found[0]];
                         rec.release_leg = Some(leg_label(&sample.leg));
                         rec.release_condition = Some(release_condition(tcx, body, ev.occurrence.at, &sample.leg));
-                        if let Arrow::Release { holder: Some(holder), .. } = &a {
-                            rec.release_holder_proven = ev.end_places.iter().any(|slot| &slot.name == holder
-                                && ev.holder_proofs.iter().any(|proof| proof.slot == *slot && !proof.retains));
-                        }
-                        if let Arrow::Release { lender: Some(Lender::Column(name)), loan, .. } = &a {
-                            let local = facts.loans.iter().find(|info| info.loan == *loan).and_then(|info| info.lender_local);
-                            let column = RowPlanColumn { name, local, locals: None, synthetic: None };
-                            if let Some(observed) = table.row_plan_cell(function, column, point) {
-                                if let Ok(cell) = observed.cell {
-                                    rec.release_remaining = cell.lent.iter().filter(|lent| lent.loan != *loan).map(|lent| lent.loan).collect();
-                                }
-                            }
-                        }
+                        rec.release_holder_proven = end_occurrences[end].holders.iter().any(|h| h.live && h.proven);
+                        rec.release_remaining = end_occurrences[end].remaining.clone().unwrap_or_default();
                     }
                     arrow_records.push(rec);
                     record_locs.push(Some(ev.occurrence.at));
@@ -3542,68 +3547,92 @@ impl BodyModel {
                 && live.state.as_ref().is_some_and(|state| state.reference_live == Some(true)
                     || holder.is_none() && (state.shared || state.mutable));
             if !raw_different_arm && !different_arm && !continuing_trunk { continue; }
-            release_notes.push(ReleaseNote { body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
+            release_notes.push(ReleaseNote { ends: rec.ends.clone(), body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
                 arrow: rec.arrow.clone(), leg: leg.clone(),
                 condition: rec.release_condition.clone().expect("release occurrence condition"),
                 holder_proven: rec.release_holder_proven });
+            for &end in &rec.ends { end_occurrences[end].folded = true; }
             off_path.insert(index);
         }
         // Keep other occurrences of the same arrow, even when drawing folds
         // give the successful and alternative successors the same leg label.
-        let folded_arrows: BTreeSet<_> = off_path.iter().map(|&i| arrow_records[i].arrow.clone()).collect();
         let mut index = 0;
         arrow_records.retain(|_| { let keep = !off_path.contains(&index); index += 1; keep });
-        arrows.retain(|arrow| !folded_arrows.contains(arrow)
-            || arrow_records.iter().any(|rec| rec.arrow == *arrow));
-        // An arrow endpoint lies on its place's live interval: if the primary
-        // release holder isn't live at its row, check any other end_place
-        // candidate (e.g. a live stored reference `vr` when the earlier ref
-        // `r` is already dead); if none is live, it becomes the lender's
-        // anonymous reacquire (D12).
-        let is_holder_live = |h: &str, row: usize| places.get(h).is_some_and(|place: &PlaceModel| place.legs.values().flatten()
-            .any(|iv| iv.from <= row && row <= iv.to && live_value(&iv.state)));
-        let resolve_live_holder = |holder: &mut Option<String>, loan: usize, row: usize| {
-            if holder.as_deref().is_some_and(|h| is_holder_live(h, row)) { return; }
-            *holder = release_candidates.get(&(loan, row))
-                .and_then(|cands| cands.iter().find(|h| is_holder_live(h, row)).cloned());
-        };
-        for arrow in &mut arrows {
-            if let Arrow::Release { holder, loan, row, .. } = arrow {
-                resolve_live_holder(holder, *loan, *row);
+        // Coalesce presentation only when the occurrence and truth conditions
+        // agree. Keep every end proof; the representative loan is only an id
+        // for the geometry adapter.
+        let mut groups: BTreeMap<_, usize> = BTreeMap::new();
+        let mut coalesced: Vec<ArrowRecord> = Vec::new();
+        for rec in arrow_records {
+            if let Arrow::Release { holder, lender, row, .. } = &rec.arrow {
+                if let Some(end) = rec.ends.first().map(|&i| &end_occurrences[i]) {
+                    let values: Vec<_> = end.holders.iter().map(|h| (h.place.clone(), h.proofs.clone(), h.live, h.last_use, h.proven)).collect();
+                    let key = (holder.clone(), lender.clone(), *row, end.occurrence,
+                        end.reason.clone(), end.kind, end.remaining.clone(), end.borrowed.clone(), values,
+                        (end.region_holder.clone(), end.continuing.clone(), end.fieldless.clone(), end.call_return.clone()));
+                    if let Some(&index) = groups.get(&key) {
+                        coalesced[index].ends.extend(rec.ends);
+                        continue;
+                    }
+                    groups.insert(key, coalesced.len());
+                }
             }
+            coalesced.push(rec);
         }
-        arrows.sort();
-        arrows.dedup();
-        // (arrj1) One release per holder, lender and row: two loans ending
-        // together on one holder (a struct built from two borrowed
-        // arguments, its unread sibling field's loan attributed to the
-        // displayed field) are one release on the drawing, not two.
-        let mut seen_releases: BTreeSet<(Option<String>, Option<Lender>, usize)> = BTreeSet::new();
-        let mut kept_loans: BTreeSet<(usize, usize)> = BTreeSet::new();
-        arrows.retain(|a| match a {
-            Arrow::Release { holder: Some(h), lender, loan, row } => {
-                let keep = seen_releases.insert((Some(h.clone()), lender.clone(), *row));
-                if keep { kept_loans.insert((*loan, *row)); }
-                keep
-            }
-            _ => true,
-        });
-        // (The records name the arrows as drawn: apply the same live-holder
-        // resolution before filtering by `kept_loans`.)
-        for rec in &mut arrow_records {
-            if let Arrow::Release { holder, loan, row, .. } = &mut rec.arrow {
-                resolve_live_holder(holder, *loan, *row);
-            }
-        }
-        arrow_records.retain(|r| match &r.arrow {
-            Arrow::Release { holder: Some(_), loan, row, .. } => kept_loans.contains(&(*loan, *row)),
-            _ => true,
-        });
+        let mut arrow_records = coalesced;
         arrow_records.sort();
         arrow_records.dedup();
+        let mut arrows: Vec<_> = arrow_records.iter().map(|rec| rec.arrow.clone()).collect();
+        arrows.sort();
+        arrows.dedup();
+        for end in &mut end_occurrences {
+            end.leg = leg_label(&canonical_sample_leg(&samples[end.sample], end.sample,
+                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+        }
+        // Preserve MIR order within each boundary, including distinct ends
+        // that happen to have identical display coordinates.
+        for place in places.values_mut().chain(places_by_local.values_mut()) {
+            for boundary in &mut place.boundaries {
+                boundary.ends = end_occurrences.iter().enumerate().filter(|(_, end)|
+                    boundary.sample == Some(end.sample)).map(|(i, _)| i).collect();
+                boundary.ends.sort_by_key(|&i| end_occurrences[i].order);
+            }
+        }
+        // A late loan end does not erase the holder's true last-use mark.
+        // Place that mark at the MIR read, on the read's own sample/leg;
+        // the lender-only occurrence remains on its later edge.
+        for (id, end) in end_occurrences.iter().enumerate() {
+            for holder in end.holders.iter().filter(|h| !h.live) {
+                let Some(at) = holder.last_at else { continue };
+                let Some(row) = holder.last_use else { continue };
+                let point = SegmentPoint::After(at);
+                let Some(found) = sample_of.get(&point).or_else(|| sample_of.get(&SegmentPoint::Before(at))) else { continue };
+                // The same read can be sampled along multiple outgoing
+                // routes. Only a route compatible with this end counts.
+                for &sample in found {
+                    if samples[sample].leg.iter().any(|arm| samples[end.sample].leg.iter()
+                        .any(|other| arm.branch == other.branch && arm.index != other.index)) { continue; }
+                    let leg = leg_label(&canonical_sample_leg(&samples[sample], sample,
+                        &continuations, &resumes, &exit_paths, &nesting, &after_join));
+                    for place in places.values_mut().chain(places_by_local.values_mut()).filter(|p|
+                        p.name == holder.place.name && p.locals.contains(&Local::from_usize(holder.place.local))) {
+                        if let Some(boundary) = place.boundaries.iter_mut().find(|b| b.at == Some(at) && b.leg == leg) {
+                            if !boundary.last_uses.contains(&id) { boundary.last_uses.push(id); }
+                        } else {
+                            place.boundaries.push(ModelBoundary { sample: Some(sample), ends: Vec::new(), last_uses: vec![id],
+                                row, leg: leg.clone(), changed: false, selection: Selection::Effect,
+                                attachment: Some(Attachment::LivenessEnd), at: Some(at), effects: BTreeSet::new(), drops: Vec::new(), structure: "row" });
+                        }
+                    }
+                }
+            }
+        }
         writes.sort();
         writes.dedup();
         if std::env::var_os("RV3_ARROW_DUMP").is_some() {
+            for end in &end_occurrences {
+                if let Ok(json) = serde_json::to_string(end) { eprintln!("END {json}"); }
+            }
             for rec in &arrow_records {
                 if let Ok(json) = serde_json::to_string(rec) { eprintln!("ARROW {json}"); }
             }
@@ -3638,7 +3667,7 @@ impl BodyModel {
             function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, params, writes, temporaries,
         }
     }
@@ -3912,11 +3941,11 @@ impl BodyModel {
                 let drops = ctx.drops.get(&index).into_iter().flatten()
                     .filter(|(path, local, _)| path == name && local.is_some_and(|l| locals.contains(&l)))
                     .map(|(_, _, drop)| drop.clone()).collect();
-                boundaries.push(ModelBoundary { row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                boundaries.push(ModelBoundary { sample: Some(index), ends: Vec::new(), last_uses: Vec::new(), row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
-            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
+            boundaries.push(ModelBoundary { sample: None, ends: Vec::new(), last_uses: Vec::new(), row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
         }
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
@@ -3952,7 +3981,7 @@ impl BodyModel {
                 }
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
+                boundaries.push(ModelBoundary { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
@@ -4014,7 +4043,7 @@ impl BodyModel {
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
-                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
+                    boundaries.push(ModelBoundary { sample: None, ends: Vec::new(), last_uses: Vec::new(), row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
                 }
             }
         }
@@ -4094,7 +4123,7 @@ impl BodyModel {
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {
-                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
+                boundaries.push(ModelBoundary { sample: None, ends: Vec::new(), last_uses: Vec::new(), row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
                     effects: BTreeSet::from([EffectKind::ScopeEnd]), structure: "fn_exit" });
             }
         }
@@ -4153,7 +4182,7 @@ impl BodyModel {
                 if r1 >= r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
-                boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
+                boundaries.push(ModelBoundary { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
                     attachment: Some(Attachment::LivenessEnd), at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "row" });
             }
         }

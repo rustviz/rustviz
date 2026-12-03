@@ -55039,3 +55039,94 @@ fn contract_check_reads_write_and_copy_wording_intt1d() {
     assert!(claims("copyable_word", &args("user2"), "user2 is bound to a copyable value").is_some());
     assert_eq!(claims("copyable_word", &args("user2"), "A value is copied for a component of user2"), None);
 }
+
+/// rustc rejects lender mutation between these handoffs and the recipient's
+/// use (E0502 for shared references, E0499 for mutable ones). A holder end
+/// therefore cannot be described as the end of the continuing loan.
+#[test]
+fn single_release_occurrences_keep_handoffs_distinct() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, prefix, required, forbidden) in [
+        ("holder_moved_borrow_1198_1199", "o@L13:", "borrow continues", "o's immutable borrow ends"),
+        ("rv3_release_occurrences", "r@L6:", "borrow continues", "r's immutable borrow ends"),
+        ("rv3_release_occurrences", "r@L14:", "borrow continues", "r's mutable borrow ends"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, prefix);
+        let text = marks.iter().map(|(_, text, ..)| text.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains(required), "{fixture} {prefix}: missing {required}: {text}");
+        assert!(!text.contains(forbidden), "{fixture} {prefix}: {text}");
+    }
+}
+
+/// MIR copies `list` into the iterator, stores `word` into the map, and
+/// keeps the collection loan while an iter_mut item stops being used.
+/// The returned `largest` reference also continues borrowing in the caller.
+#[test]
+fn single_release_occurrences_book_handoffs() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, prefix, forbidden) in [
+        ("book/c10_01_largest_generic", "largest@L8:", "largest's immutable borrow ends"),
+        ("book/c8_14_hashmap_entry", "word@L7:", "word's immutable borrow ends"),
+        ("book/c13_08_iter_mut", "x@L4:", "x's mutable borrow ends"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "{fixture} {prefix}: missing its teaching mark");
+        for (id, text, ..) in marks { assert!(!text.contains(forbidden), "{fixture} {id}: {text}"); }
+    }
+}
+
+/// On the two sibling CFG paths, the actual reads are the two push
+/// receivers on L22. Neither the declaration on L21 nor the other arm is
+/// evidence of this path's last use. In borrow_end_nll, n is read at L58,
+/// but the lifetime constraint releases z only at L60 (E0499 before then).
+#[test]
+fn single_release_occurrences_use_the_exact_edge() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_release_occurrences").timeline_panel_string();
+    let text = rv_elements(&svg, "text@L22:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
+    for expected in ["On the If path:", "holder r was last used at L22", "On the Else path:", "holder q was last used at L22"] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    assert!(!text.contains("last used at L21"), "{text}");
+    let svg = run_with_local_backend("borrow_end_nll").timeline_panel_string();
+    let text = rv_elements(&svg, "z@L60:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("holder n was last used at L58"), "{text}");
+    assert!(!rv_elements(&svg, "n>z@L60:").iter().any(|(id, ..)| id.contains(":arrow:")), "an arrow acts from a dead holder");
+    // MIR reads r again only on the If successor. Its copy into q before
+    // the fork is r's last read only on the Else successor.
+    let svg = run_with_local_backend("edition2024/normal_fork_ends_1884").timeline_panel_string();
+    let text = rv_elements(&svg, "r@L6:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("last use of this reference in r on the Else path"), "{text}");
+    assert!(!text.contains("last use of this reference in r on this path"), "{text}");
+    let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
+    let text = rv_elements(&svg, "a@L22:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("holder copy.0 was last used at L21"), "{text}");
+    assert!(!rv_elements(&svg, "copy.0>a@L22:").iter().any(|(id, ..)| id.contains(":arrow:")), "a sibling field cannot keep this holder alive");
+    // Removing sibling-cell fallback must not let an older uninitialized
+    // ancestor cell describe a later initialized scope end.
+    let svg = run_with_local_backend("try_after_fnonce_call_1136").timeline_panel_string();
+    let text = rv_elements(&svg, "u@L32:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
+    assert!(!text.contains("never assigned"), "{text}");
+    assert!(text.contains("Its resource is dropped"), "{text}");
+    let svg = run_with_local_backend("struct_refilled_partial_drop_1577").timeline_panel_string();
+    roxmltree::Document::parse(&svg).expect("quoted pattern labels must remain valid tooltip XML");
+}
+
+/// These MIR bodies read through self at the method/format arguments, then
+/// release the caller restriction after the call. D12 keeps the actual read
+/// mark even though no release arrow may act from the now-dead reference.
+#[test]
+fn single_release_occurrences_keep_book_last_use_marks() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, prefix) in [
+        ("book/c10_03_trait_impl", "self@L12:"),
+        ("book/c15_09_drop_early", "self@L7:"),
+        ("book/m_15_struct_vec_field_method", "self@L7:"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(rv_elements(&svg, prefix).iter().any(|(_, text, ..)|
+            text.contains("last use of this reference in self")), "{fixture}: missing the actual last-use mark");
+    }
+}
