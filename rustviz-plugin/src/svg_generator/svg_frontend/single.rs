@@ -642,8 +642,10 @@ fn model_arrow_events(
                 .map(|(o, c)| (o.row, c.rsplit("::").next().unwrap_or(c).to_owned()));
             at_transfer.into_iter().chain(at_producer)
         }).collect();
-        // (RV3_CONTRACT: the arrows drawn, by row and fact endpoints.)
-        let mut drawn: BTreeSet<(usize, String, String)> = BTreeSet::new();
+        // (RV3_CONTRACT: the model arrows drawn, and why each other one isn't.)
+        let mut drawn: BTreeSet<Arrow> = BTreeSet::new();
+        let mut skipped: BTreeMap<Arrow, &'static str> = BTreeMap::new();
+        let mut skip = |arrow: &Arrow, why: &'static str| { skipped.entry(arrow.clone()).or_insert(why); };
         let mut return_titles: BTreeMap<(usize, u64, bool), usize> = BTreeMap::new();
         for arrow in &body.model.arrows {
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.arrow_records.iter().filter(|r| r.arrow == *arrow).collect();
@@ -696,9 +698,14 @@ fn model_arrow_events(
             // is folded into the written construct's mark; a `()` handed
             // back to the caller isn't drawn.
             let row = arrow_row(arrow);
-            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) { continue; }
-            if is_caller(&to) && column(&from).is_none() && body.model.return_is_unit { continue; }
-            let Some((r, y)) = y_of(row) else { continue };
+            // (A closure call's result is stated on the written call's mark,
+            // the called closure's dot, or on its destination's bind.)
+            if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) {
+                skip(arrow, if recs.iter().any(|r| r.callable.is_some()) { "closure_call_result" } else { "protocol" });
+                continue;
+            }
+            if is_caller(&to) && column(&from).is_none() && body.model.return_is_unit { skip(arrow, "unit_return"); continue; }
+            let Some((r, y)) = y_of(row) else { skip(arrow, "no_row"); continue };
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column; one with no column of its own, `(opt as
             // Some).0` or `o.0`, from the drawn column of its MIR place.)
@@ -720,21 +727,29 @@ fn model_arrow_events(
                 _ => from,
             };
             let named = named.filter(|label| !matches!(arrow, Arrow::Release { .. }) && shown(&from).as_deref() != Some(label.as_str()));
-            if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
+            if callee(&from).ends_with('!') || callee(&to).ends_with('!') { skip(arrow, "macro"); continue; }
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
-            if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
+            if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { skip(arrow, if column(&from).is_some() && from_dots.is_none() { "no_source_dot" } else { "no_destination_dot" }); continue; }
             let from_ty = column(&from).or_else(|| function(&from, result_call.as_deref(), true));
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false)) };
             let (from_name, to_name) = (from.clone(), to.clone());
-            let (Some(from_base), Some(to_base)) = (from_ty, to_ty) else { continue };
+            let no_source = from_ty.is_none();
+            let (Some(mut from_base), Some(to_base)) = (from_ty, to_ty) else { skip(arrow, if no_source { "no_source_endpoint" } else { "no_destination_endpoint" }); continue };
+            // (`Rc::clone`'s result is another owner of the same value, #373:
+            // from the producer call's resolved callee.)
+            if let Some(rc) = recs.iter().find_map(|r| r.call_result.as_ref()).and_then(|o| body.model.rc_calls.get(&o.at)) {
+                if let ResourceTy::Value(rap @ ResourceAccessPoint::Function(_)) = &from_base {
+                    from_base = ResourceTy::Value(rap.with_rc_call(*rc));
+                }
+            }
             let from_fn = matches!(from_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             let to_fn = matches!(to_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             // A shared function icon identifies a callee, not an invocation:
             // `f(f(x))` still transfers between two distinct MIR calls.
             let distinct_calls = from_fn && to_fn && recs.iter().any(|r| r.consumer.is_some() && r.consumer != r.at);
             if !matches!(arrow, Arrow::Release { .. }) && !distinct_calls
-                && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { continue; }
+                && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { skip(arrow, "same_endpoint"); continue; }
             // Distinct producer calls into the same outer call on one row
             // (`one_and_two(true, String::new(), String::new(), String::new())`)
             // each emit their own arrow.
@@ -749,6 +764,10 @@ fn model_arrow_events(
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
                 && (return_reborrow || rec.is_some_and(|r| r.transfer_kind() == TransferKind::Copy));
             let staged = recs.iter().any(|r| r.staged_branch_result);
+            // (One part, when every occurrence behind the arrow names the same.)
+            let parts: BTreeSet<&String> = recs.iter().filter_map(|r| r.destination_part.as_ref()).collect();
+            let destination_part = (parts.len() == 1 && recs.iter().all(|r| r.destination_part.is_some()))
+                .then(|| parts.first().map(|p| (*p).clone())).flatten();
 
             // Pull syntax flags from `body.annotations` (never walk `external_events`).
             let target_callee = to_fn.then(|| callee(&to_name));
@@ -1089,6 +1108,11 @@ fn model_arrow_events(
                         format!("{what} from {source} to {} (via {})", styled_name_html(&to_name), styled_name_html(v))
                     };
                     titles.insert(id, title);
+                } else if let (true, Some(part)) = (from_fn, destination_part.as_ref()) {
+                    // T2: the part of its destination a call result goes to
+                    // (`IpAddr::V6(String::from(..))`, `Cons(1, Box::new(..))`).
+                    let how = if matches!(&ev, ExternalEvent::Copy { .. }) { "copied" } else { "moved" };
+                    titles.insert(id, format!("The value {}() returns is {how} into {}", styled_name_html(&from_name), styled_name_html(part)));
                 } else if let Some(place) = named {
                     let what = match &ev {
                         ExternalEvent::Copy { .. } => "Copy",
@@ -1121,7 +1145,7 @@ fn model_arrow_events(
                     let (f, t) = ResourceAccessPoint_extract(&ev);
                     let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
                     contract::arrow(body, arrow, rec, &f.name(), &t.name(), line, copied, &vd.state_table);
-                    drawn.insert((row, from_name.clone(), to_name.clone()));
+                    drawn.insert(arrow.clone());
                 }
                 // Several projected returns can share a drawn source column
                 // and row. Give that endpoint one arrow with every clause;
@@ -1144,7 +1168,7 @@ fn model_arrow_events(
         if contract::enabled() {
             // (Source rows as the code panel numbers them, as marks are.)
             let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
-            contract::transfers(body, &drawn, &vd.source_lines, &panel);
+            contract::transfers(body, &drawn, &skipped, &vd.source_lines, &panel);
             contract::body_census(body, &vd.state_table, &panel);
         }
     }
@@ -2949,9 +2973,12 @@ impl<'a> Ctx<'a> {
         // An aggregate's fields receive their call results at its MIR store,
         // even when the calls appear on other rows of a multiline literal.
         // Anchor to that exact assignment; never search adjacent source rows.
+        // (A macro's result has no arrow (`let v = vec![1];`, T2): its
+        // bind states where the value comes from on its own row too.)
         if let Some(at) = b.at.map(|at| format!("{at:?}")) {
             for r in &self.body.model.arrow_records {
-                if r.result_store.as_ref() != Some(&at) || arrow_row(&r.arrow) == b.row { continue; }
+                let macro_result = r.from_call.as_deref().is_some_and(|c| c.ends_with('!'));
+                if r.result_store.as_ref() != Some(&at) || arrow_row(&r.arrow) == b.row && !macro_result { continue; }
                 let Arrow::Move { to, .. } = &r.arrow else { continue };
                 if to != name || r.from_protocol.is_some() || r.staged_branch_result { continue; }
                 if let Some(call) = &r.from_call {
@@ -3019,6 +3046,20 @@ impl<'a> Ctx<'a> {
             lines.push(format!("{cond}, {n} goes out of scope here"));
             events.push(if early_exit || continues_on_drawing { "exit_path_scope_end" }
                 else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+        }
+        // D13/T2: a closure call's result, where it has no bind of its own
+        // (returned, or passed to another call), is stated on the written
+        // call's mark: the dot of the closure called.
+        for r in &self.body.model.arrow_records {
+            if r.callable.as_deref() != Some(name.as_str()) || arrow_row(&r.arrow) != b.row { continue; }
+            let how = if r.transfer_kind() == TransferKind::Copy { "copied" } else { "moved" };
+            let text = match &r.arrow {
+                Arrow::Return { .. } => format!("The caller receives the value {n}() returns"),
+                Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to.ends_with("()") =>
+                    format!("The value {n}() returns is {how} to {}", styled_name_html(to.trim_end_matches("()"))),
+                _ => continue,
+            };
+            if !lines.contains(&text) { lines.push(text); }
         }
         // A transfer's own MIR occurrence determines the dot receiving its
         // clause. Do not borrow a same-row sibling's source or destination.

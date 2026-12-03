@@ -34314,7 +34314,11 @@ fn scrutinee_move_is_on_the_parent_column() {
     ] {
         let rv = run_with_local_backend(name);
         let timeline = rv.timeline_panel_string();
-        let parent = dots_with_tooltip(&timeline, born);
+        // (RustViz 3 also says where a bound value comes from on its bind,
+        // T2: `v receives the value returned by vec!`.)
+        let parent = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            dots_where(&timeline, |lines| lines.iter().any(|l| l == born))
+        } else { dots_with_tooltip(&timeline, born) };
         let moved_text = format!("{}'s resource is moved", var);
         let moved = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
             // The move now also names its MIR destination. Keep checking
@@ -54757,8 +54761,10 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("loop_struct_line_1031").timeline_panel_string();
     assert_eq!(tip(&svg, "String::from>s@L27:arrow:move").as_deref(), Some("Move from String::from to s"));
     let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
-    assert_eq!(tip(&svg, "String::from>name@L8:arrow:move").as_deref(), Some("Move from String::from to name"));
-    assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("Move from String::from to opt"));
+    // (T2: the result goes into the Some payload, MIR `_n = Option::Some(move _t)`;
+    // the arrow names that part instead of a whole-value move into name.)
+    assert_eq!(tip(&svg, "String::from>name@L8:arrow:move").as_deref(), Some("The value String::from() returns is moved into the Some payload of name"));
+    assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("The value String::from() returns is moved into the Some payload of opt"));
     // T2: projected payload moves (`(name as Some).0 -> n`, `(opt as Some).0 -> s`)
     // draw from their base column with partial-move wording on the dot.
     // The typed Downcast + Field identifies Some's payload without
@@ -55975,4 +55981,56 @@ fn single_scope_end_move_reason_follows_the_mir_type_intt1f() {
     let i = single_scope_row_text("book/c6_03_plus_one", 4, Some("i"));
     assert!(i.contains("i goes out of scope"), "{i}");
     assert!(!i.contains("moved out") && !i.contains("Nothing is dropped"), "{i}");
+}
+
+// T2: a call result with no arrow of its own keeps its teaching fact on an
+// identified mark (the written closure call's dot, a macro result's bind),
+// and a drawn call-result arrow names the part of its destination it fills.
+// Checked against rustc, not plugin output: the built MIR of
+// `t2_result_targets` has `_2 = Addr::V6(move _3)` (String::from's result is
+// ip's V6 payload), `_6 = List::Cons(2, move _7); _5 = Box::new(move _6);
+// _4 = List::Cons(1, move _5)` (the inner Box goes into a List value that is
+// passed to Box::new; the outer Box is field 1 of list's Cons),
+// `_10 = <Rc<i32> as Clone>::clone(..)`, `_0 = <F as Fn>::call(..)` in apply
+// and `_13 = box_assume_init_into_vec_unsafe(..)` for `vec!`; a runtime
+// witness prints `Rc::ptr_eq` true with strong count 2 (nothing is copied).
+#[test]
+fn single_t2_call_results_keep_their_target() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("t2_result_targets").timeline_panel_string();
+    let text = |id: &str| tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("t2_result_targets: no {id}"));
+    for (id, required, forbidden) in [
+        ("String::from>ip@L24:arrow:move", "returns is moved into the V6 payload of ip", "Move from String::from to ip"),
+        ("Box::new>list@L25:arrow:move", "returns is moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
+        ("Box::new>Box::new@L25:arrow:move", "returns is moved into a List value passed to Box::new", "returns is passed to Box::new"),
+        ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (nothing is copied), now owned by b", "Move from Rc::clone to b"),
+        ("f@L19:dot:", "The caller receives the value f() returns", "f's value is moved"),
+        ("v@L28:dot:", "v receives the value returned by vec!", "moved"),
+        ("s@L29:dot:", "s receives the value returned by format!", "moved"),
+    ] {
+        let t = text(id);
+        assert!(t.contains(required), "{id}: {t}");
+        assert!(!t.contains(forbidden), "{id}: {t}");
+    }
+}
+
+// T2 on the Book figures the plan2 packet names (CALL-RETURN, BOX-CONSTRUCTION,
+// CONSTRUCT-SOURCE, RC-CLAUSE, INIT-ORIGIN); the same MIR shapes as above.
+#[test]
+fn single_t2_book_folded_transfers_keep_their_fact() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, required, forbidden) in [
+        ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value f() returns", "f's value is moved"),
+        ("book/c15_02_cons_list", "Box::new>list@L9:arrow:move", "moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
+        ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move", "moved into a List value passed to Box::new", "returns is passed to Box::new"),
+        ("book/x07_cons_qualified", "Box::new>list@", "of the Cons variant of list", "Move from Box::new to list"),
+        ("book/c6_01_enum_data", "String::from>loopback@L8:arrow:move", "moved into the V6 payload of loopback", "Move from String::from to loopback"),
+        ("book/c15_05_rc_strong_count", "Rc::clone>b@L5:arrow:move", "another Rc to the same value (nothing is copied)", "Move from Rc::clone to b"),
+        ("book/c8_10_format_macro", "s@L5:dot:", "s receives the value returned by format!", "moved"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let t = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("{fixture}: no {id}"));
+        assert!(t.contains(required), "{fixture} {id}: {t}");
+        assert!(!t.contains(forbidden), "{fixture} {id}: {t}");
+    }
 }

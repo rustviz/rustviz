@@ -140,6 +140,13 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
     match fact {
         "name" => name(arg(0)),
         "names_all" => args.iter().all(|a| name(a)),
+        "names_any" => args.iter().any(|a| name(a)),
+        // A destination's dot: it takes the moved value, the copy, the loan.
+        "received" => match arg(0) {
+            "copy" => any(&lc, &["cop"]),
+            "borrow" => any(&lc, &["borrow", "reference", "refers"]),
+            _ => any(&lc, &["move", "ownership", "receives", "is given", "acquires"]),
+        },
         "part" => {
             let p = arg(0);
             match p {
@@ -416,26 +423,50 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         let var = c["var"].as_str().unwrap_or("").to_owned();
         let lines: Vec<usize> = c["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_u64().map(|l| l as usize)).collect();
         let line = lines.first().copied().unwrap_or(0);
-        if rule == "CENSUS.TRANSFER" {
+        if rule == "CENSUS.TRANSFER" || rule == "CENSUS.RESULT" {
             let status = c["status"].as_str().unwrap_or("").to_owned();
             let (from, to) = (c["from"].as_str().unwrap_or(""), c["to"].as_str().unwrap_or(""));
-            let kind = "census:transfer".to_owned();
-            let ok = !status.ends_with(" not_drawn") && !status.ends_with(" no_model_arrow");
+            let kind = if rule == "CENSUS.RESULT" { "census:result" } else { "census:transfer" }.to_owned();
+            let fn_line = c["fn_line"].as_u64().unwrap_or(0);
             // (A borrow passed to a call is drawn as the call's icon on the
             // lender's column.)
             // (The census names a place by its variable; a field's arrow
             // starts on the field's column.)
             let root = |v: &str| v.split(['.', '[']).next().unwrap_or(v).to_owned();
-            let drawn_in_svg = !status.ends_with(" drawn") || marks.iter().any(|m| m.line == line && match m.elem.as_str() {
-                "arrow" => root(&m.var) == from || m.var.rsplit("::").next() == Some(from) || root(&m.to) == to || to == "<caller>" && m.to == "caller",
+            let drawn = status.ends_with(" drawn") && marks.iter().any(|m| m.line == line && match m.elem.as_str() {
+                "arrow" => root(&m.var) == from || m.var.rsplit("::").next() == from.rsplit("::").next() || root(&m.to) == to || to == "<caller>" && m.to == "caller",
                 "call" => root(&m.var) == from,
                 _ => false,
             });
+            // A folded transfer (D13, G4): one of its targets' dots on this
+            // row, with the arrows at it and the stroke it starts, states it.
+            let targets: Vec<(String, usize, Vec<(String, String, String, Vec<String>)>)> = c["targets"].as_array().into_iter().flatten()
+                .map(|t| (t["var"].as_str().unwrap_or("").to_owned(), t["line"].as_u64().map_or(line, |l| l as usize),
+                    t["facts"].as_array().into_iter().flatten().map(req_of).collect())).collect();
+            let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
+                && r["line"].as_u64() == Some(m.line as u64));
+            let mut stated_by = None;
+            for (target, at, facts) in &targets {
+                // (The target place's own dot; its variable's where the place has none.)
+                let exact = marks.iter().any(|m| m.elem == "dot" && m.line == *at && m.var == *target);
+                for m in marks.iter().filter(|m| m.elem == "dot" && m.line == *at && if exact { m.var == *target } else { root(&m.var) == root(target) }).filter(in_body) {
+                    let text = format!("{} || {}", m.text, neighbours(&m.var, m.line));
+                    if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
+                }
+            }
+            let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow");
+            let ok = drawn || exempt || stated_by.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
+            let mut info: Vec<String> = if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] }
+                else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
+            info.extend(stated_by);
+            if !ok && !targets.is_empty() {
+                info.push(format!("targets: {}", targets.iter().map(|(v, l, _)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
+            }
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None, kinds: vec![kind],
-                text: status.clone(), required: vec![req.clone()], missing: if ok && drawn_in_svg { Vec::new() } else { vec![req] },
-                forbidden: Vec::new(), info: if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] } else { Vec::new() },
+                text: status.clone(), required: vec![req.clone()], missing: if ok { Vec::new() } else { vec![req] },
+                forbidden: Vec::new(), info,
             });
             continue;
         }

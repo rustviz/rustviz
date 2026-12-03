@@ -1172,7 +1172,9 @@ fn collect_blocks<'tcx>(
                 }
                 let (target, next) = match &usage.target {
                     Target::End(Destination::Argument(at, i, _)) => {
-                        let field = match rest.first() {
+                        // (Through an enum variant's downcast, `(_3 as Cons).1`,
+                        // to the field of the argument it fills.)
+                        let field = match rest.iter().find(|p| !matches!(p, ProjectionElem::Downcast(..))) {
                             Some(ProjectionElem::Field(field, _)) => Some(field.index()),
                             _ => None,
                         };

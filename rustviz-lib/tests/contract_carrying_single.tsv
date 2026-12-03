@@ -2072,6 +2072,7 @@ struct_update_syntax	38	70
 struct_update_unbound	39	70
 struct_variant_enum_907	33	52
 sync_lock_resource	43	88
+t2_result_targets	81	152
 take_and_return	18	42
 take_array_ref_arg	21	49
 temp_ref_ends_one_row_1364	35	88

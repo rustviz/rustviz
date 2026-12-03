@@ -431,6 +431,21 @@ pub(crate) struct ArrowRecord {
     /// Named successor slots whose origins still contain this loan.
     pub continuing_holders: Vec<String>,
     pub continuing_iterator: bool,
+    /// The fact occurrence this record draws: its ordinal among the body's
+    /// facts (`BodyFacts::rows`, in order). `None` for a record the model
+    /// derives with no fact of its own (a call result's transport).
+    pub fact: Option<usize>,
+    /// T2: a fact occurrence that stages a call's operand (`_5 = move s`
+    /// before `take(move _5)`): that call's location. It is the same
+    /// written transfer as the call's own fact.
+    pub operand_of: Option<String>,
+    /// T2: where in its destination a call result goes, when that is a part
+    /// with no column of its own (`the V6 payload of loopback`, a field of
+    /// an aggregate argument: `a List value passed to Box::new`).
+    pub destination_part: Option<String>,
+    /// T2: a closure call's result (`Fn*` dispatch, D13): the column of
+    /// the closure called, the written call's mark.
+    pub callable: Option<String>,
 }
 
 impl ArrowRecord {
@@ -737,7 +752,7 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
     let what = match **kind {
         rustc_middle::mir::AggregateKind::Tuple => "a tuple".to_owned(),
         rustc_middle::mir::AggregateKind::Array(_) => "an array".to_owned(),
-        rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => format!("a {} value", tcx.adt_def(def).variant(variant).name),
+        rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => a_value(tcx.adt_def(def).variant(variant).name.as_str()),
         _ => return None,
     };
     Some(if assign.0.local == rustc_middle::mir::RETURN_PLACE { format!("{what} returned to the caller") } else { what })
@@ -1516,6 +1531,11 @@ pub(crate) struct ReleaseNote {
 pub(crate) struct BodyModel {
     pub function: String,
     pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
+    /// T2: each call (by location) that makes another `Rc`/`Arc` owner of
+    /// the same value (`Rc::clone`, `Rc::downgrade`), from its resolved
+    /// callee (#373). Reference counts aren't modelled.
+    #[serde(skip)]
+    pub rc_calls: BTreeMap<String, crate::svg_generator::data::RcCall>,
     pub first_line: usize,
     pub last_line: usize,
     pub places: BTreeMap<String, PlaceModel>,
@@ -1794,6 +1814,89 @@ pub(crate) fn column_of_return_path(facts: &BodyFacts, local: Local, path: &[sup
         }
     }
     Some(best)
+}
+
+/// T2: the part of `local`'s value a returned value goes to beyond the
+/// deepest column `column_of_return_path` finds (`the V6 payload of
+/// loopback`); `None` when that column is the destination itself.
+pub(crate) fn return_path_part(facts: &BodyFacts, local: Local, path: &[super::value_flow::ReturnPart]) -> Option<String> {
+    use super::value_flow::ReturnPart;
+    let root = facts.bindings.locals.get(&local)?.clone();
+    let (mut best, mut rest, mut current) = (root.clone(), 0, root);
+    for (i, part) in path.iter().enumerate() {
+        match part {
+            ReturnPart::Tuple(n) => current = format!("{current}.{n}"),
+            ReturnPart::Field(_, field) => current = format!("{current}.{field}"),
+            ReturnPart::Variant(..) | ReturnPart::Array(_) => break,
+        }
+        if facts.columns.iter().any(|c| c.local == local && c.name == current) {
+            best = current.clone();
+            rest = i + 1;
+        }
+    }
+    (rest < path.len()).then(|| transfers::component(&best, &path[rest..]))
+}
+
+/// T2: the call a statement stages an operand for (`_5 = move s` before
+/// `take(move _5)`, `_6 = &v` before `push(move _6)`): the `Call`
+/// terminator of the same block that takes the statement's temporary.
+fn staged_operand_call(body: &Body<'_>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<rustc_middle::mir::Location> {
+    let data = &body.basic_blocks[at.block];
+    let StatementKind::Assign(assign) = &data.statements.get(at.statement_index)?.kind else { return None };
+    let temp = assign.0.as_local().filter(|l| !facts.bindings.locals.contains_key(l))?;
+    if !matches!(assign.1, Rvalue::Use(_) | Rvalue::Ref(..)) { return None; }
+    let TerminatorKind::Call { args, .. } = &data.terminator().kind else { return None };
+    args.iter().any(|a| a.node.place().is_some_and(|p| p.as_local() == Some(temp))).then(|| body.terminator_loc(at.block))
+}
+
+/// T2: the closure a `Fn*` dispatch at `at` calls (D13: the call the
+/// student wrote, `f(1)`): the column of its receiver, through the
+/// reference MIR passes to `Fn::call` / `FnMut::call_mut`.
+fn callable_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<String> {
+    let TerminatorKind::Call { args, .. } = &body[at.block].terminator().kind else { return None };
+    let mut place = args.first()?.node.place()?;
+    // (`FnOnce::call_once` takes the closure itself, often through a move
+    // into a temporary.)
+    if let Some(SingleDef::Assign(Rvalue::Ref(_, _, p) | Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)))) = place.as_local()
+        .filter(|l| !facts.bindings.locals.contains_key(l)).and_then(|l| single_temp_def(body, l)) {
+        place = *p;
+    }
+    column_of_place(tcx, facts, place)
+}
+
+/// D13/T2: the protocol a statement belongs to when the compiler wrote it
+/// for `?` or a `for` loop: its span's desugaring, or the value it moves is
+/// a desugared call's payload (`d = copy val`, where `val` is
+/// `(Try::branch(..) as Continue).0`; a `for` binding from `next()`).
+fn desugared_statement<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<&'static str> {
+    let StatementKind::Assign(assign) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+    let by_span = match body.source_info(at).span.desugaring_kind() {
+        Some(rustc_span::DesugaringKind::QuestionMark) => Some("try"),
+        Some(rustc_span::DesugaringKind::ForLoop) => Some("for-loop"),
+        _ => None,
+    };
+    if by_span.is_some() { return by_span; }
+    let Rvalue::Use(op) = &assign.1 else { return None };
+    let Some(SingleDef::Assign(Rvalue::Use(read))) = single_temp_def(body, op.place()?.local) else { return None };
+    let Some(SingleDef::Call { func, .. }) = single_temp_def(body, read.place()?.local) else { return None };
+    call_protocol(tcx, func).filter(|p| matches!(*p, "try" | "for-loop"))
+}
+
+/// `a W value`, `an Option value`.
+fn a_value(name: &str) -> String {
+    let article = if name.starts_with(['A', 'E', 'I', 'O']) { "an" } else { "a" };
+    format!("{article} {name} value")
+}
+
+/// T2: how a text names a value of an aggregate type (`a List value`, `a
+/// tuple`, `an array`), as `aggregate_destination` does for a literal.
+fn aggregate_noun<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<String> {
+    match ty.kind() {
+        rustc_middle::ty::TyKind::Adt(def, _) => Some(a_value(tcx.item_name(def.did()).as_str())),
+        rustc_middle::ty::TyKind::Tuple(_) => Some("a tuple".to_owned()),
+        rustc_middle::ty::TyKind::Array(..) => Some("an array".to_owned()),
+        _ => None,
+    }
 }
 
 /// Whether a MIR type carries any non-`'static` lifetime (a reference or a
@@ -2299,8 +2402,12 @@ impl BodyModel {
 
         let body_name = tcx.def_path_str(function.body);
         let mut call_kinds = BTreeMap::new();
-        for data in body.basic_blocks.iter() {
+        let mut rc_calls = BTreeMap::new();
+        for (block, data) in body.basic_blocks.iter_enumerated() {
             if let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind {
+                if let Some(rc) = func.const_fn_def().and_then(|(def, args)| crate::expr_visitor_utils::rc_call_of_def(&tcx, def, args)) {
+                    rc_calls.insert(format!("{:?}", body.terminator_loc(block)), rc);
+                }
                 if let Some(name) = callee_name(tcx, func, *fn_span) {
                     let kind = super::semantics::CallKind::of(tcx, func);
                     call_kinds.entry(name).and_modify(|old| {
@@ -2350,9 +2457,10 @@ impl BodyModel {
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
                 call_result: None, provenance_known: true,
-                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value,
+                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, at))), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false,
-                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false,
+                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false, fact: None,
+                operand_of: None, destination_part: None, callable: None,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -2387,8 +2495,11 @@ impl BodyModel {
         for (index, sample) in samples.iter().enumerate() {
             sample_of.entry(sample.output).or_default().push(index);
         }
+        let mut ordinal = 0;
         for row in &facts.rows {
             for ev in &row.facts {
+                let fact_ordinal = ordinal;
+                ordinal += 1;
                 let kind = EffectKind::of(&ev.fact);
                 coverage.effects += 1;
                 let places = effect_places(tcx, body, bwf, facts, ev);
@@ -2614,6 +2725,8 @@ impl BodyModel {
                     }
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, forced_transfer);
+                    rec.fact = Some(fact_ordinal);
+                    rec.operand_of = staged_operand_call(body, facts, ev.occurrence.at).map(|call| format!("{call:?}"));
                     if matches!(a, Arrow::Release { .. }) {
                         rec.hold_end = matches!(ev.fact, Fact::HoldEnd { .. });
                         rec.release_samples = found.clone();
@@ -3000,6 +3113,8 @@ impl BodyModel {
             if call_runs && !unit_result && !macro_internal {
                 if let Some(next_bb) = *target {
                     let edge = Some(format!("{at:?} -> {:?}", next_bb.start_location()));
+                    // (D13: a closure call's result comes from the written call `f(x)`.)
+                    let callable = (protocol == Some("closure-call")).then(|| callable_column(tcx, body, facts, at)).flatten();
                     let traced = facts.value_flow.call_result_destinations(at);
                     if !traced.is_empty() {
                         for dest in traced {
@@ -3041,12 +3156,14 @@ impl BodyModel {
                                     rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
                                     rec.copy_value = Some(ret_copy);
                                     rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
+                                    rec.destination_part = return_path_part(facts, local, &path);
+                                    rec.callable = callable.clone();
                                     arrow_records.push(rec);
                                     record_locs.push(Some(at));
                                     arrows.push(result);
                                     push_effect(&mut effects, ModelEffect { place: dest_col, kind: "Init", row, hir: hir.clone(), ancestors: ancestors.clone() });
                                 }
-                                super::value_flow::ResultDestination::Argument(consumer_at, argument_index, _) => {
+                                super::value_flow::ResultDestination::Argument(consumer_at, argument_index, field) => {
                                     if !runs.contains(&consumer_at.block) { continue; }
                                     if !call_result_flows_by_value(body, &runs, destination.local, None, Some(consumer_at)) {
                                         continue;
@@ -3059,6 +3176,11 @@ impl BodyModel {
                                     let result = Arrow::Move { from: callee.clone(), to: format!("{consumer_callee}()"), row: consumer_row };
                                     let mut rec = record(&result, None, edge.clone(), Some(if ret_copy { "copy" } else { "move" }));
                                     rec.at = Some(format!("{at:?}"));
+                                    // (A field of the aggregate passed: `Box::new(Cons(2, Box::new(Nil)))`.)
+                                    rec.destination_part = field.and_then(|_| consumer_args.get(argument_index))
+                                        .and_then(|a| aggregate_noun(tcx, a.node.ty(body, tcx)))
+                                        .map(|noun| format!("{noun} passed to {consumer_callee}"));
+                                    rec.callable = callable.clone();
                                     rec.call = Some(consumer_callee);
                                     rec.consumer = Some(format!("{consumer_at:?}"));
                                     let transported = consumer_args.get(argument_index).and_then(|a| a.node.place())
@@ -3101,6 +3223,7 @@ impl BodyModel {
                                     let result = Arrow::Return { from: callee.clone(), row };
                                     let mut rec = record(&result, None, edge.clone(), Some("return"));
                                     rec.at = Some(format!("{at:?}"));
+                                    rec.callable = callable.clone();
                                     rec.call = Some(callee.clone());
                                     rec.from_call = Some(callee.clone());
                                     rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
@@ -4098,7 +4221,7 @@ impl BodyModel {
         }
         let rows = facts.rows.iter().map(|row| row.line);
         Self {
-            call_kinds, function: tcx.def_path_str(function.body),
+            call_kinds, rc_calls, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
