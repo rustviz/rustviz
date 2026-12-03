@@ -34,7 +34,7 @@ mod release_ends;
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
 use sites::{EffectIx, FlowRole, Phase, PlaceId, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason};
+pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind};
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
@@ -491,6 +491,11 @@ pub(crate) struct ArrowRecord {
     pub release_remaining: Vec<usize>,
     /// M0: the semantic effect the arrow draws (`EffectId`).
     pub effect: Option<EffectId>,
+    /// G3: a transfer on one outcome of a boolean test whose other outcome
+    /// gives the same destination another source (an or-pattern's
+    /// alternatives, `(true, x, y) | (false, y, x)`): the tested place as
+    /// written and the outcome (`bool_edge`).
+    pub condition: Option<(String, bool)>,
     /// M0: the new value the transferred one is put in before the consumer
     /// receives it (`P` in `Box::new(P { name: f() })`): a tuple, an array
     /// or the named type.
@@ -1396,6 +1401,66 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
     Some(written_callee(&snippet).filter(|w| w.ends_with(item.as_str())).unwrap_or(item))
 }
 
+/// D17: the name a clause gives a call's result: its callee as the source
+/// writes it, from the call's own spans. A path keeps its path
+/// (`String::from`, `Vec::new`), a method call its receiver (`s.clone`,
+/// `a.iter().zip`), a called expression is its text (`f` for a closure),
+/// a macro is its name (`vec!`); generic arguments are left out. `None` for
+/// a call the source doesn't write as one (an operator, a desugaring).
+pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
+    let terminator = body.basic_blocks.get(at.block)?.terminator.as_ref()?;
+    let TerminatorKind::Call { func, fn_span, .. } = &terminator.kind else { return None };
+    let sm = tcx.sess.source_map();
+    if fn_span.from_expansion() {
+        return callee_name(tcx, func, *fn_span).filter(|name| name.ends_with('!'));
+    }
+    let snippet = sm.span_to_snippet(*fn_span).ok()?;
+    let head = without_generic_args(snippet.split('(').next()?.trim());
+    let plain = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
+    if head.is_empty() || !head.chars().all(plain) { return None; }
+    // The written name must be the callee's own (`consume((a, b)) == p`
+    // calls `eq`, not `consume`); a closure's or a function pointer's
+    // call is the called expression's.
+    let closure_call = occurrence_protocol(tcx, body, at) == Some("closure-call");
+    if let Some((def, _)) = func.const_fn_def().filter(|_| !closure_call) {
+        let item = tcx.item_name(def).to_string();
+        if head.rsplit("::").next() != Some(item.as_str()) { return None; }
+    }
+    // A method call's span starts at its receiver; `fn_span` at the method.
+    let span = terminator.source_info.span;
+    if span.from_expansion() || span.lo() >= fn_span.lo() || span.hi() < fn_span.hi() || span.ctxt() != fn_span.ctxt() {
+        return Some(head);
+    }
+    let receiver = sm.span_to_snippet(span.with_hi(fn_span.lo())).ok()?;
+    let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
+    let receiver = receiver.strip_suffix('.')?.trim_end();
+    (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
+}
+
+/// A written path or expression without its generic arguments
+/// (`Vec::<i32>::new` is `Vec::new`, `iter.collect::<Vec<_>>` is
+/// `iter.collect`).
+fn without_generic_args(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if depth == 0 && rest.starts_with("::<") {
+            depth = 1;
+            rest = &rest[3..];
+            continue;
+        }
+        match c {
+            '<' if depth > 0 => depth += 1,
+            '>' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            _ => out.push(c),
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
 /// A call as the code names it: the macro written at the call site for a
 /// call a macro expands to (`panic!`), else the callee as written (`f()`
 /// for a closure `f`'s call protocol).
@@ -1813,11 +1878,16 @@ pub(crate) enum LetInit { Branch, Block, Loop, Expr }
 /// ends. MIR can store the initializer's value into the binding's slot
 /// before then (an arm's or a block's value, a `break` value); the binding
 /// isn't in scope there (E0425), so such a store only stages its value.
+/// A binding of a destructuring pattern (`let (a, b) = if …`) comes into
+/// existence at its own binding store, where MIR matches the pattern
+/// against the initializer's value (`LetPattern`).
 #[derive(Clone, Debug)]
 pub(crate) struct BindingCompletion {
     pub reads: Vec<rustc_middle::mir::Location>,
     pub row: usize,
     pub init: LetInit,
+    /// The destructuring pattern the binding is one of (`LetBindings::patterns`).
+    pub pattern: Option<LetPattern>,
     /// The MIR of the initializer expression itself (its span's): a value
     /// it makes in one step (a call, a closure, a struct literal) is made
     /// as the `let` finishes, and stages nothing.
@@ -1828,9 +1898,16 @@ pub(crate) struct BindingCompletion {
 }
 
 /// S2: a store into a `let` binding's slot before the binding exists: the
-/// value becomes the binding's at `row`, where its `let` finishes.
+/// value becomes the binding's at `row`, where its `let` finishes. With a
+/// destructuring pattern, the value is the pattern's: its bindings get
+/// their values from it there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct StagedBinding { pub row: usize, pub init: LetInit }
+pub(crate) struct StagedBinding { pub row: usize, pub init: LetInit, pub pattern: Option<LetPattern> }
+
+/// A destructuring `let` pattern (`let (a, b) = …`, `let P { x, y } = …`),
+/// by its index in `LetBindings::patterns` (`BodyModel::let_patterns`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct LetPattern(pub usize);
 
 /// Where each `let` binding with an initializer exists (from rustc's ForLet
 /// read of the new binding on, until its storage ends: per local, the
@@ -1840,6 +1917,16 @@ pub(crate) struct StagedBinding { pub row: usize, pub init: LetInit }
 pub(crate) struct LetBindings {
     pub reads: BTreeMap<Local, Vec<(rustc_middle::mir::BasicBlock, usize, usize)>>,
     pub completions: BTreeMap<Local, BindingCompletion>,
+    /// Each destructuring pattern's bindings, in pattern order.
+    pub patterns: Vec<Vec<String>>,
+    /// A destructuring pattern's value: the MIR temporary its initializer
+    /// stores into and its binding stores take apart (`_8` of `_6 = move
+    /// (_8.0)`), with one of the pattern's bindings.
+    pub slots: BTreeMap<Local, Local>,
+    /// The MIR of each destructuring pattern itself (its binding stores),
+    /// which runs after the initializer: drawn on the row where the `let`
+    /// finishes, not on the pattern's.
+    pub pattern_rows: BTreeMap<rustc_middle::mir::Location, usize>,
 }
 
 impl LetBindings {
@@ -1852,9 +1939,13 @@ impl LetBindings {
 
     /// A store into `local`'s slot at `at`, drawn on `row`, before its `let`
     /// finishes on a later row: it stages the binding's value.
+    /// (A store into a destructuring pattern's value, `slots`, stages the
+    /// pattern's bindings' values.)
     pub(crate) fn staged(&self, local: Local, at: rustc_middle::mir::Location, row: usize) -> Option<StagedBinding> {
-        let done = self.completions.get(&local)?;
-        (row < done.row && !self.exists(local, at) && !done.whole.contains(&at)).then_some(StagedBinding { row: done.row, init: done.init })
+        let binding = self.slots.get(&local).copied().unwrap_or(local);
+        let done = self.completions.get(&binding)?;
+        (row < done.row && !self.exists(binding, at) && !done.whole.contains(&at))
+            .then_some(StagedBinding { row: done.row, init: done.init, pattern: done.pattern })
     }
 }
 
@@ -3108,6 +3199,10 @@ pub(crate) struct BodyModel {
     /// callee (#373). Reference counts aren't modelled.
     #[serde(skip)]
     pub rc_calls: BTreeMap<String, crate::svg_generator::data::RcCall>,
+    /// D17: each written call's name for its result (`written_callee_at`),
+    /// by call occurrence (`bb3[4]`).
+    #[serde(skip)]
+    pub written_calls: BTreeMap<String, String>,
     pub first_line: usize,
     pub last_line: usize,
     pub places: BTreeMap<String, PlaceModel>,
@@ -3164,6 +3259,44 @@ pub(crate) struct BodyModel {
     pub loop_heads: BTreeMap<String, (usize, usize)>,
     /// M0: the identity census.
     pub identity: IdentityCensus,
+    /// Each destructuring `let` pattern's bindings, in pattern order
+    /// (`LetPattern`, a `StagedBinding`'s).
+    pub let_patterns: Vec<Vec<String>>,
+    /// The bindings that share a display name (`same_name_bindings`).
+    #[serde(skip)]
+    pub same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
+}
+
+/// The bindings of a body that share their display name with another
+/// binding (a pattern binding named like the `let` it initializes, a
+/// variable of the same name in another scope), by that name, with where
+/// each is declared (line, column): a clause that names two of them tells
+/// them apart by it.
+pub(crate) fn same_name_bindings<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> BTreeMap<String, Vec<(Local, (usize, usize))>> {
+    let mut out: BTreeMap<String, Vec<(Local, (usize, usize))>> = BTreeMap::new();
+    for v in facts.vars.iter().filter(|v| v.capture.is_none()) {
+        let local = Local::from_usize(v.local);
+        let at = tcx.sess.source_map().lookup_char_pos(body.local_decls[local].source_info.span.source_callsite().lo());
+        out.entry(crate::expr_visitor_utils::display_text(&v.name)).or_default().push((local, (at.line, at.col.0 + 1)));
+    }
+    out.retain(|_, bindings| { bindings.sort(); bindings.dedup(); bindings.len() > 1 });
+    out
+}
+
+/// Where a binding named `name` is declared, said so that it tells it
+/// apart from the others of that name (`same_name_bindings`): "on line 27",
+/// or "at L5:C23" beside one on the same line. Of `local`, or (`None`) of
+/// the one binding of the name that isn't among `not`.
+pub(crate) fn told_apart_at(same: &BTreeMap<String, Vec<(Local, (usize, usize))>>, name: &str, local: Option<Local>, not: &BTreeSet<Local>) -> Option<String> {
+    let bindings = same.get(&crate::expr_visitor_utils::display_text(name))?;
+    let (line, col) = match local {
+        Some(local) => bindings.iter().find(|(b, _)| *b == local).map(|(_, at)| *at),
+        None => match bindings.iter().filter(|(b, _)| !not.contains(b)).collect::<Vec<_>>().as_slice() {
+            [(_, at)] => Some(*at),
+            _ => None,
+        },
+    }?;
+    Some(if bindings.iter().filter(|(_, (l, _))| *l == line).count() == 1 { format!("on line {line}") } else { format!("at L{line}:C{col}") })
 }
 
 /// The key of a place of several locals in `BodyModel::places_by_locals`.
@@ -3210,6 +3343,26 @@ fn point_location(body: &Body<'_>, point: SegmentPoint) -> Option<rustc_middle::
             _ => None,
         },
         SegmentPoint::Edge { to, .. } => Some(to),
+    }
+}
+
+/// Where the value a place holds on one CFG edge can be read: before the
+/// edge's terminator (a `goto` or a switch writes nothing), or, on a call's
+/// return edge (which writes the call's destination), at the target when
+/// the edge is its only way in. Not the edge's target in general: at a join
+/// the target's state merges every arm's (an arm's own exit carries only
+/// its value).
+/// (Only an arm's way out, a `goto`, a drop or a call: an edge straight
+/// from a test, `let … else`'s, enters the code past it before the
+/// pattern's bindings exist.)
+fn edge_value_location(body: &Body<'_>, from: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> Option<rustc_middle::mir::Location> {
+    // (From a statement, a join inside its block: after it.)
+    if from.statement_index < body[from.block].statements.len() { return Some(from.successor_within_block()); }
+    match body[from.block].terminator().kind {
+        TerminatorKind::Call { target: Some(block), .. } if block == to.block =>
+            (body.basic_blocks.predecessors()[to.block].len() == 1).then_some(to),
+        TerminatorKind::Goto { .. } | TerminatorKind::Drop { .. } | TerminatorKind::Call { .. } => Some(from),
+        _ => Some(to),
     }
 }
 
@@ -3307,6 +3460,28 @@ fn constant_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle:
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
     leg.iter().map(|arm| format!("{:?}.{}", arm.branch.local_id, arm.index)).collect::<Vec<_>>().join("/")
+}
+
+/// G3: the outcome of a boolean test (`switchInt` on a `bool` place with a
+/// written name) whose edge alone reaches `block`: the block's chain of
+/// sole predecessors starts at that edge. `None` where paths merge first.
+fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock)
+    -> Option<(rustc_middle::mir::Location, String, bool)> {
+    let mut at = block;
+    let mut seen = BTreeSet::new();
+    while seen.insert(at) {
+        let preds: Vec<_> = super::rows::real_predecessors(body, at).into_iter().filter(|p| !body[*p].is_cleanup).collect();
+        let [pred] = preds[..] else { return None };
+        if let TerminatorKind::SwitchInt { discr, targets } = &body[pred].terminator().kind {
+            let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
+            let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
+            if yes == no || at != yes && at != no { return None; }
+            let (name, _) = resolved_place_label(tcx, body, facts, place)?;
+            return Some((body.terminator_loc(pred), name, at == yes));
+        }
+        at = pred;
+    }
+    None
 }
 
 /// Qualify an edge using compiler control identity, never source text.
@@ -3854,19 +4029,19 @@ fn describe_call_part<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_mi
             ty = ty.projection_ty(tcx, projection[0]);
             rest = &projection[1..];
             match pointee.kind() {
-                TyKind::Slice(_) => "the slice {call} returns".to_owned(),
-                TyKind::Str => "the string slice {call} returns".to_owned(),
-                TyKind::Array(..) => "the array {call} returns a reference to".to_owned(),
-                TyKind::Adt(def, _) => format!("the {} {{call}} returns a reference to", tcx.item_name(def.did())),
-                _ => "the value {call} returns a reference to".to_owned(),
+                TyKind::Slice(_) => "the slice returned by {call}".to_owned(),
+                TyKind::Str => "the string slice returned by {call}".to_owned(),
+                TyKind::Array(..) => "the array the reference returned by {call} points to".to_owned(),
+                TyKind::Adt(def, _) => format!("the {} the reference returned by {{call}} points to", tcx.item_name(def.did())),
+                _ => "the value the reference returned by {call} points to".to_owned(),
             }
         }
         (TyKind::RawPtr(..), Some(ProjectionElem::Deref)) => {
             ty = ty.projection_ty(tcx, projection[0]);
             rest = &projection[1..];
-            "the value the pointer {call} returns points to".to_owned()
+            "the value the pointer returned by {call} points to".to_owned()
         }
-        _ => "the value {call} returns".to_owned(),
+        _ => "the value returned by {call}".to_owned(),
     };
     let mut i = 0;
     while i < rest.len() {
@@ -4447,20 +4622,41 @@ impl BodyModel {
         // Where each `let` binding with an initializer exists, and where it
         // comes into existence (`LetBindings`).
         let mut let_bindings = LetBindings::default();
+        // (From a read of the binding at `(block, from)` on, the reachable
+        // statement ranges until its storage ends.)
+        let existence = |local: Local, block: rustc_middle::mir::BasicBlock, statement_index: usize, ranges: &mut Vec<(rustc_middle::mir::BasicBlock, usize, usize)>| {
+            let mut work = vec![(block, statement_index)];
+            while let Some((bb, from)) = work.pop() {
+                if ranges.iter().any(|&(b, first, _)| b == bb && first <= from) { continue; }
+                let statements = &body.basic_blocks[bb].statements;
+                let end = (from..statements.len()).find(|&i| matches!(statements[i].kind, StatementKind::StorageDead(l) if l == local));
+                ranges.push((bb, from, end.unwrap_or(statements.len())));
+                if end.is_none() { work.extend(body.basic_blocks[bb].terminator().successors().map(|to| (to, 0))); }
+            }
+        };
+        use rustc_hir::{ExprKind, MatchSource};
+        let init_kind = |init: &rustc_hir::Expr<'_>| match init.kind {
+            ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal) => LetInit::Branch,
+            ExprKind::Block(..) => LetInit::Block,
+            ExprKind::Loop(_, _, rustc_hir::LoopSource::Loop, _) => LetInit::Loop,
+            _ => LetInit::Expr,
+        };
+        // (The MIR of the initializer expression itself, its span's.)
+        let whole_of = |span: rustc_span::Span| -> BTreeSet<rustc_middle::mir::Location> {
+            body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
+                .map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
+                .filter(|&l| body.source_info(l).span.source_callsite() == span).collect()
+        };
+        let inner_of = |init: &rustc_hir::Expr<'_>| -> BTreeSet<String> {
+            facts.switches.iter().filter_map(|switch| switch.branch.filter(|b| *b != init.hir_id))
+                .filter(|&branch| tcx.hir_parent_iter(branch).any(|(id, _)| id == init.hir_id)).map(branch_key).collect()
+        };
         for (block, data) in body.basic_blocks.iter_enumerated() {
             for (statement_index, statement) in data.statements.iter().enumerate() {
                 let StatementKind::FakeRead(read) = &statement.kind else { continue };
                 let (rustc_middle::mir::FakeReadCause::ForLet(_), place) = &**read else { continue };
                 let Some(local) = place.as_local() else { continue };
-                let ranges = let_bindings.reads.entry(local).or_default();
-                let mut work = vec![(block, statement_index)];
-                while let Some((bb, from)) = work.pop() {
-                    if ranges.iter().any(|&(b, first, _)| b == bb && first <= from) { continue; }
-                    let statements = &body.basic_blocks[bb].statements;
-                    let end = (from..statements.len()).find(|&i| matches!(statements[i].kind, StatementKind::StorageDead(l) if l == local));
-                    ranges.push((bb, from, end.unwrap_or(statements.len())));
-                    if end.is_none() { work.extend(body.basic_blocks[bb].terminator().successors().map(|to| (to, 0))); }
-                }
+                existence(local, block, statement_index, let_bindings.reads.entry(local).or_default());
                 // (The read's binding: the declaration of exactly this local,
                 // a `let` of a plain binding pattern with an initializer.)
                 let at = rustc_middle::mir::Location { block, statement_index };
@@ -4468,23 +4664,65 @@ impl BodyModel {
                 if facts.bindings.declarations.get(&binding) != Some(&local) { continue; }
                 let Some((_, rustc_hir::Node::LetStmt(stmt))) = tcx.hir_parent_iter(binding).next() else { continue };
                 let (Some(init), None) = (stmt.init, stmt.els) else { continue };
-                use rustc_hir::{ExprKind, MatchSource};
-                let kind = match init.kind {
-                    ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal) => LetInit::Branch,
-                    ExprKind::Block(..) => LetInit::Block,
-                    ExprKind::Loop(_, _, rustc_hir::LoopSource::Loop, _) => LetInit::Loop,
-                    _ => LetInit::Expr,
-                };
                 let span = init.span.source_callsite();
                 let row = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
-                let done = let_bindings.completions.entry(local).or_insert_with(|| BindingCompletion { reads: Vec::new(), row, init: kind,
-                    whole: body.basic_blocks.iter_enumerated().flat_map(|(block, data)| (0..=data.statements.len())
-                        .map(move |statement_index| rustc_middle::mir::Location { block, statement_index }))
-                        .filter(|&l| body.source_info(l).span.source_callsite() == span).collect(), inner: BTreeSet::new() });
+                let done = let_bindings.completions.entry(local).or_insert_with(|| BindingCompletion { reads: Vec::new(), row, init: init_kind(init),
+                    pattern: None, whole: whole_of(span), inner: BTreeSet::new() });
                 done.reads.push(at);
-                for switch in &facts.switches {
-                    let Some(branch) = switch.branch.filter(|b| *b != init.hir_id) else { continue };
-                    if tcx.hir_parent_iter(branch).any(|(id, _)| id == init.hir_id) { done.inner.insert(branch_key(branch)); }
+                done.inner.extend(inner_of(init));
+            }
+        }
+        // A destructuring `let` (`let (a, b) = if …`, a struct, slice or
+        // nested pattern): MIR stores the initializer's value into a
+        // temporary, then each binding's own store takes its part (the
+        // pattern's MIR, whose spans are the pattern's). A binding exists
+        // from its store on; a store into the temporary before then
+        // stages the pattern's value.
+        let mut destructured: BTreeMap<rustc_hir::ItemLocalId, (&rustc_hir::LetStmt<'_>, Vec<(Local, String)>)> = BTreeMap::new();
+        for (&local, name) in &facts.bindings.locals {
+            let Some(binding) = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes) else { continue };
+            if facts.bindings.declarations.get(&binding) != Some(&local) { continue; }
+            let Some((_, rustc_hir::Node::LetStmt(stmt))) = tcx.hir_parent_iter(binding)
+                .find(|(_, node)| !matches!(node, rustc_hir::Node::Pat(_) | rustc_hir::Node::PatField(_))) else { continue };
+            if stmt.init.is_none() || stmt.els.is_some() || matches!(stmt.pat.kind, rustc_hir::PatKind::Binding(.., None)) { continue; }
+            destructured.entry(stmt.hir_id.local_id).or_insert_with(|| (stmt, Vec::new())).1.push((local, name.clone()));
+        }
+        for (_, (stmt, mut bindings)) in destructured {
+            let Some(init) = stmt.init else { continue };
+            let pat = stmt.pat.span.source_callsite();
+            // (In pattern order.)
+            let mut order = Vec::new();
+            stmt.pat.each_binding(|_, id, _, _| order.push(id));
+            bindings.sort_by_key(|(local, _)| order.iter().position(|id| facts.bindings.declarations.get(id) == Some(local)));
+            let span = init.span.source_callsite();
+            let row = tcx.sess.source_map().lookup_char_pos(span.hi()).line;
+            let pattern = LetPattern(let_bindings.patterns.len());
+            let whole = whole_of(span);
+            let inner = inner_of(init);
+            let mut stored = false;
+            for &(local, _) in &bindings {
+                let stores: Vec<(rustc_middle::mir::Location, Option<Local>)> = body.basic_blocks.iter_enumerated().filter(|(_, d)| !d.is_cleanup)
+                    .flat_map(|(block, data)| data.statements.iter().enumerate().filter_map(move |(statement_index, st)| {
+                        let StatementKind::Assign(a) = &st.kind else { return None };
+                        if a.0.as_local() != Some(local) || !pat.contains(st.source_info.span.source_callsite()) { return None; }
+                        let from = match &a.1 { Rvalue::Use(op) => op.place(), Rvalue::Ref(_, _, p) => Some(*p), _ => None };
+                        Some((rustc_middle::mir::Location { block, statement_index },
+                            from.map(|p| p.local).filter(|l| !facts.bindings.locals.contains_key(l))))
+                    })).collect();
+                if stores.is_empty() { continue; }
+                stored = true;
+                let ranges = let_bindings.reads.entry(local).or_default();
+                for &(at, _) in &stores { existence(local, at.block, at.statement_index, ranges); }
+                for &(_, slot) in &stores { if let Some(slot) = slot { let_bindings.slots.entry(slot).or_insert(local); } }
+                let_bindings.completions.insert(local, BindingCompletion { reads: stores.iter().map(|(at, _)| *at).collect(), row,
+                    init: init_kind(init), pattern: Some(pattern), whole: whole.clone(), inner: inner.clone() });
+            }
+            if !stored { continue; }
+            let_bindings.patterns.push(bindings.into_iter().map(|(_, name)| name).collect());
+            for (block, data) in body.basic_blocks.iter_enumerated() {
+                for statement_index in 0..=data.statements.len() {
+                    let at = rustc_middle::mir::Location { block, statement_index };
+                    if pat.contains(body.source_info(at).span.source_callsite()) { let_bindings.pattern_rows.insert(at, row); }
                 }
             }
         }
@@ -4553,8 +4791,12 @@ impl BodyModel {
         let body_name = tcx.def_path_str(function.body);
         let mut call_kinds = BTreeMap::new();
         let mut rc_calls = BTreeMap::new();
+        let mut written_calls = BTreeMap::new();
         for (block, data) in body.basic_blocks.iter_enumerated() {
             if let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind {
+                if let Some(name) = written_callee_at(tcx, body, body.terminator_loc(block)) {
+                    written_calls.insert(format!("{:?}", body.terminator_loc(block)), name);
+                }
                 if let Some(rc) = func.const_fn_def().and_then(|(def, args)| crate::expr_visitor_utils::rc_call_of_def(&tcx, def, args)) {
                     rc_calls.insert(format!("{:?}", body.terminator_loc(block)), rc);
                 }
@@ -4617,7 +4859,7 @@ impl BodyModel {
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
-                effect: None, wrapped_in: None, alternative: None,
+                effect: None, condition: None, wrapped_in: None, alternative: None,
                 operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None,
             }
         };
@@ -4844,7 +5086,7 @@ impl BodyModel {
                 let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
                     found[0], row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow).map(|end| {
                         let index = end_occurrences.len();
-                        end_occurrences.push(EndOccurrence { columns: places.clone(), ..end });
+                        end_occurrences.push(EndOccurrence { columns: places.clone(), effect: Some(EffectIx(id as u32)), ..end });
                         index
                     });
                 // The same occurrence drawn at another sample (a loop's exit is
@@ -4855,7 +5097,7 @@ impl BodyModel {
                     for &other in &found[1..] {
                         if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
                             other, samples[other].row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow) {
-                            end_occurrences.push(EndOccurrence { columns: places.clone(), ..more });
+                            end_occurrences.push(EndOccurrence { columns: places.clone(), effect: Some(EffectIx(id as u32)), ..more });
                         }
                     }
 
@@ -6427,16 +6669,32 @@ impl BodyModel {
             }?;
             Some(((c.local, c.name.as_str()), place))
         }).collect();
+        // (Each branch's join, by its key: an arm leg's cell on the edge into
+        // its own branch's join observes that arm's value, not the join's,
+        // which merges every arm's: `edge_value_location`.)
+        let branch_joins: BTreeMap<String, rustc_middle::mir::Location> = facts.switches.iter().filter_map(|s| s.branch)
+            .filter_map(|branch| Some((branch_key(branch), facts.legs.join(branch)?))).collect();
+        // (Only on a row of the arm's own: where a sibling arm is observed on
+        // the same row, `if c { &a } else { &b }` on one line, the row's
+        // marks state the joined value.)
+        let observed_at = |cells: &BTreeMap<(String, usize), CellRef>, (leg, row): &(String, usize), cref: CellRef| {
+            let (parent, arm) = leg.rsplit_once('/').unwrap_or(("", leg));
+            let branch = arm.split('.').next().unwrap_or_default();
+            let sibling = |(l, r): &(String, usize)| r == row && l != leg
+                && l.rsplit_once('/').unwrap_or(("", l)).0 == parent && l.rsplit_once('/').unwrap_or(("", l)).1.split('.').next() == Some(branch);
+            match cref {
+                CellRef::Point(SegmentPoint::Edge { from, to }) if branch_joins.get(branch) == Some(&to) && !cells.keys().any(sibling) =>
+                    edge_value_location(body, from, to),
+                CellRef::Point(point) => point_location(body, point),
+                CellRef::Join(branch) => joins_at(branch),
+            }
+        };
         for model in places.values_mut().chain(places_by_local.values_mut()) {
             let [local] = model.locals.iter().copied().collect::<Vec<_>>()[..] else { continue };
             let Some(&column) = column_places.get(&(local, model.name.as_str())) else { continue };
             if !column.ty(body, tcx).ty.is_ref() {
                 for (key, cref) in &model.cell_after {
-                    let at = match *cref {
-                        CellRef::Point(point) => point_location(body, point),
-                        CellRef::Join(branch) => joins_at(branch),
-                    };
-                    let Some(at) = at else { continue };
+                    let Some(at) = observed_at(&model.cell_after, key, *cref) else { continue };
                     let targets = flow.at(at).reference_targets(column, at, &facts.call_relationships);
                     if targets.iterator && targets.unknown.is_empty() && !targets.targets.is_empty() {
                         let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
@@ -6470,10 +6728,7 @@ impl BodyModel {
             // table's merged state, not one sample.)
             let branching: BTreeSet<usize> = model.cell_after.keys().filter(|(leg, _)| !leg.is_empty()).map(|(_, row)| *row).collect();
             let mut observations: BTreeMap<_, Vec<_>> = model.cell_after.iter().filter(|((leg, row), _)| !leg.is_empty() || !branching.contains(row)).filter_map(|(key, cref)| {
-                let at = match *cref {
-                    CellRef::Point(point) => point_location(body, point)?,
-                    CellRef::Join(branch) => joins_at(branch)?,
-                };
+                let at = observed_at(&model.cell_after, key, *cref)?;
                 Some((key.clone(), vec![at]))
             }).collect();
             for row in &facts.rows {
@@ -6765,6 +7020,19 @@ impl BodyModel {
             coalesced.push(rec);
         }
         let mut arrow_records = coalesced;
+        // G3: a transfer only one outcome of a boolean test reaches, when a
+        // transfer into the same destination is on the other outcome.
+        let outcomes: Vec<_> = arrow_records.iter().map(|rec| match (&rec.arrow, &rec.effect) {
+            (Arrow::Move { to, .. } | Arrow::Copy { to, .. }, Some(id)) =>
+                bool_edge(tcx, body, facts, id.occurrence.at.block).map(|edge| (to.clone(), edge)),
+            _ => None,
+        }).collect();
+        for (rec, outcome) in arrow_records.iter_mut().zip(&outcomes) {
+            let Some((to, (switch, name, value))) = outcome else { continue };
+            if outcomes.iter().flatten().any(|(other, (s, _, v))| other == to && s == switch && v != value) {
+                rec.condition = Some((name.clone(), *value));
+            }
+        }
         arrow_records.sort();
         arrow_records.dedup();
         // One drawing per equal arrow, but keep every occurrence and loan
@@ -6781,8 +7049,14 @@ impl BodyModel {
             _ => true,
         });
         for end in &mut end_occurrences {
-            end.leg = leg_label(&canonical_sample_leg(&samples[end.sample], end.sample,
-                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+            let leg = canonical_sample_leg(&samples[end.sample], end.sample,
+                &continuations, &resumes, &exit_paths, &nesting, &after_join);
+            end.leg = leg_label(&leg);
+            // (G3: an end not on a switch edge, in an arm that shares its
+            // row with a sibling, is on its innermost written arm's path.)
+            if end.path.is_none() && end.qualify_path {
+                end.path = leg.iter().rev().find_map(|&arm| release_ends::arm_path(tcx, arm));
+            }
         }
         // Preserve MIR order within each boundary, including distinct ends
         // that happen to have identical display coordinates.
@@ -6996,12 +7270,13 @@ impl BodyModel {
                 }
                 columns
             },
-            drop_records, call_kinds, rc_calls, function: tcx.def_path_str(function.body),
+            drop_records, call_kinds, rc_calls, written_calls, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, identity,
             transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
+            let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
         }
     }
 
@@ -7137,12 +7412,17 @@ impl BodyModel {
                 .filter(|(_, body)| *body == arm.index && head_row(arm).is_some_and(|head| sample.row <= head)).map(|(end, _)| *end))
                 .max().unwrap_or(0)
         };
+        // (A destructuring pattern's binding stores run once its `let`'s
+        // initializer has: drawn no higher than the initializer's last row,
+        // `LetBindings::pattern_rows`.)
+        let pattern_row = |sample: &Sample| point_locations(sample.output).first()
+            .and_then(|at| let_bindings.pattern_rows.get(at)).copied().unwrap_or(0);
         let drawn_row = |index: usize| {
             let sample = &samples[index];
             routes.exit_rows.get(&index).copied().unwrap_or_else(|| ends.iter()
                 .filter(|(arm, _)| sample.leg.contains(arm) && head_row(arm).is_some_and(|head| sample.row <= head))
                 .map(|(_, end)| *end).fold(entry_row(sample), usize::max).max(after_target(sample)).max(arm_exit_row(sample))
-                .max(pass_end_row(sample)))
+                .max(pass_end_row(sample)).max(pattern_row(sample)))
         };
         let mut order: Vec<usize> = (0..samples.len()).collect();
         order.sort_by_key(|&i| {
@@ -8035,7 +8315,7 @@ impl BodyModel {
         // branch's) joins the arms' values, not yet the binding's.
         let mut staged_branches = BTreeMap::new();
         if let Some(done) = completion.filter(|_| boundaries.iter().any(|b| b.staged.is_some())) {
-            let staging = StagedBinding { row: done.row, init: done.init };
+            let staging = StagedBinding { row: done.row, init: done.init, pattern: done.pattern };
             for b in boundaries.iter_mut().filter(|b| b.structure == "join" && b.row < done.row) {
                 let at = b.point.and_then(|p| point_locations(p).first().copied());
                 if b.branch.as_ref().is_some_and(|key| done.inner.contains(key)) || at.is_some_and(|at| staged(at, b.row).is_some()) {

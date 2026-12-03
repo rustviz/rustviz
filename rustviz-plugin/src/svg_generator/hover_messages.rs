@@ -1305,7 +1305,8 @@ fn callable_result_at(receiver: &str, f: &Function, path: &[crate::facts::value_
         }
         Some(wrapper) => {
             let what = if f.inline_closure { "value" } else { held(acquired.unwrap_or(true)) };
-            format!("a {what} inside the {wrapper} that {invocation} returns")
+            if f.written.is_some() { call_returns(f, &format!("a {what} inside the {wrapper}")) }
+            else { format!("a {what} inside the {wrapper} that {invocation} returns") }
         }
         None if acquired.is_some() && path.is_empty() && f.cast_to.is_none() =>
             function_result(f, held(!f.result_is_resource)),
@@ -2073,20 +2074,55 @@ pub(crate) fn event_dot_lend_typed(
     format!("{what} is {action} by {by}; {restriction}")
 }
 
+/// S2: who gets a staged value where its `let` finishes, said after the
+/// value (`when`): the binding (`dest`), or, with a destructuring pattern,
+/// the bindings it takes the value apart into (each gets its part).
+pub(crate) fn staged_binding_when(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
+    use crate::facts::draw_model::LetInit;
+    let d = styled_name_html(dest);
+    let Some(names) = pattern else {
+        return match init {
+            LetInit::Branch => format!("it is stored in {d} after the branches join"),
+            LetInit::Block => format!("{d} is initialized with it when the block ends"),
+            LetInit::Loop => format!("{d} is initialized with it when the loop ends"),
+            LetInit::Expr => format!("{d} is initialized with it when the initializer finishes"),
+        };
+    };
+    let (who, get) = pattern_receivers(names);
+    match init {
+        LetInit::Branch => format!("after the branches join, {who} {get} from it"),
+        LetInit::Block => format!("{who} {get} from it when the block ends"),
+        LetInit::Loop => format!("{who} {get} from it when the loop ends"),
+        LetInit::Expr => format!("{who} {get} from it when the initializer finishes"),
+    }
+}
+
+/// A destructuring pattern's bindings as the receivers of its value's
+/// parts ("a and b", "get their values").
+fn pattern_receivers(names: &[String]) -> (String, &'static str) {
+    let styled: Vec<String> = names.iter().map(|n| styled_name_html(n)).collect();
+    let who = match styled.as_slice() {
+        [] => "its bindings".to_owned(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    };
+    (who, if names.len() == 1 { "gets its value" } else { "get their values" })
+}
+
 /// S2: a value MIR stores in a `let` binding's slot before the binding
 /// exists (E0425 inside its own initializer): the branch's, block's or
 /// loop's value, which the binding gets where its `let` finishes (a mark
 /// of its own there: G6, no later row named here).
 /// `what` says what the value is ("owns a resource").
-pub(crate) fn staged_binding_value(dest: &str, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_value(dest: &str, pattern: Option<&[String]>, what: Option<&str>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
-    let d = styled_name_html(dest);
-    let (value, when) = match init {
-        LetInit::Branch => ("This branch's value", format!("it is stored in {d} after the branches join")),
-        LetInit::Block => ("The block's value", format!("{d} is initialized with it when the block ends")),
-        LetInit::Loop => ("The loop's value", format!("{d} is initialized with it when the loop ends")),
-        LetInit::Expr => ("The initializer's value", format!("{d} is initialized with it when the initializer finishes")),
+    let value = match init {
+        LetInit::Branch => "This branch's value",
+        LetInit::Block => "The block's value",
+        LetInit::Loop => "The loop's value",
+        LetInit::Expr => "The initializer's value",
     };
+    let when = staged_binding_when(dest, pattern, init);
     match what {
         Some(what) => format!("{value} {what}; {when}"),
         None => format!("{value} is computed here; {when}"),
@@ -2095,9 +2131,18 @@ pub(crate) fn staged_binding_value(dest: &str, what: Option<&str>, init: crate::
 
 /// S2: when `dest` gets its initializer's value (`StagedBinding`), as a
 /// sentence of its own.
-pub(crate) fn staged_binding_gets(dest: &str, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_gets(dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
     let d = styled_name_html(dest);
+    if let Some(names) = pattern {
+        let (who, get) = pattern_receivers(names);
+        return match init {
+            LetInit::Branch => format!("{who} {get} from this branch's value after the branches join"),
+            LetInit::Block => format!("{who} {get} from the block's value when the block ends"),
+            LetInit::Loop => format!("{who} {get} from the loop's value when the loop ends"),
+            LetInit::Expr => format!("{who} {get} from the initializer's value when it finishes"),
+        };
+    }
     match init {
         LetInit::Branch => format!("{d} gets this branch's value after the branches join"),
         LetInit::Block => format!("{d} gets the block's value when the block ends"),
@@ -2108,15 +2153,16 @@ pub(crate) fn staged_binding_gets(dest: &str, init: crate::facts::draw_model::Le
 
 /// S2: a source moved into an initializer's value (`what`: "t's resource is
 /// moved into"), which `dest` gets where its `let` finishes.
-pub(crate) fn staged_binding_move(what: &str, dest: &str, init: crate::facts::draw_model::LetInit) -> String {
+pub(crate) fn staged_binding_move(what: &str, dest: &str, pattern: Option<&[String]>, init: crate::facts::draw_model::LetInit) -> String {
     use crate::facts::draw_model::LetInit;
-    let d = styled_name_html(dest);
-    match init {
-        LetInit::Branch => format!("{what} this branch's value, which is stored in {d} after the branches join"),
-        LetInit::Block => format!("{what} the block's value; {d} is initialized with it when the block ends"),
-        LetInit::Loop => format!("{what} the loop's value; {d} is initialized with it when the loop ends"),
-        LetInit::Expr => format!("{what} the initializer's value; {d} is initialized with it when the initializer finishes"),
-    }
+    let value = match init {
+        LetInit::Branch if pattern.is_none() => return format!("{what} this branch's value, which is stored in {} after the branches join", styled_name_html(dest)),
+        LetInit::Branch => "this branch's value",
+        LetInit::Block => "the block's value",
+        LetInit::Loop => "the loop's value",
+        LetInit::Expr => "the initializer's value",
+    };
+    format!("{what} {value}; {}", staged_binding_when(dest, pattern, init))
 }
 
 // D1: the arm's dot on the destination's lane, where the arm's value takes
@@ -3058,8 +3104,19 @@ fn function_result_in_path(f: &Function, path: &[crate::facts::value_flow::Retur
 fn function_invocation(f: &Function) -> String {
     if f.inline_closure {
         f.name.clone()
+    } else if let Some(written) = &f.written {
+        styled_name_html(written)
     } else {
         format!("{}()", styled_name_html(&f.name))
+    }
+}
+
+/// "the value f() returns", or, with the callee as written (D17), "the
+/// value returned by String::from": `noun` is what the call returns.
+fn call_returns(f: &Function, noun: &str) -> String {
+    match &f.written {
+        Some(written) if !f.inline_closure => format!("{noun} returned by {}", styled_name_html(written)),
+        _ => format!("{noun} {} returns", function_invocation(f)),
     }
 }
 
@@ -3068,10 +3125,9 @@ fn function_result(f: &Function, what: &str) -> String {
         let name = styled_name_html(&f.name);
         return format!("the result of the {name} expression");
     }
-    let call = function_invocation(f);
     match f.cast_to.as_deref() {
-        Some(ty) => format!("the value {call} returns, converted to {}", styled_name_html(ty)),
-        None => format!("the {what} {call} returns"),
+        Some(ty) => format!("{}, converted to {}", call_returns(f, "the value"), styled_name_html(ty)),
+        None => call_returns(f, &format!("the {what}")),
     }
 }
 
@@ -7653,7 +7709,11 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     if let (ExternalEvent::Copy { into_closure: false, pointee: Some(part), .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
         let what = if *part { "a value inside the value" } else { "the value" };
         title = format!("Copy of {} pointed to by {} to {}", what,
-            reference_inside_call(&styled_from_string, &f.name, f.inside.as_deref(), f.mir_result, f.mir_constructor), styled_to_string);
+            match (&f.written, f.inside.as_deref()) {
+                (Some(_), Some(w)) if f.mir_result && !w.is_empty() => call_returns(f, &format!("the reference inside the {w}")),
+                (Some(_), _) if f.mir_result => call_returns(f, "a reference inside the value"),
+                _ => reference_inside_call(&styled_from_string, &f.name, f.inside.as_deref(), f.mir_result, f.mir_constructor),
+            }, styled_to_string);
     }
     if let (ExternalEvent::Copy { into_closure: false, .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
         let is_call = f.call_kind.map_or(f.mir_result || !f.mir_constructor && !f.name.ends_with('!'),
@@ -7673,9 +7733,12 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
             title = match (inside, wrapped) {
                 (None, Some(w)) if f.mir_result => format!("{styled_to_string} receives {w} holding {value}"),
                 (None, None) if f.mir_result => format!("{styled_to_string} receives {value}"),
+                (None, Some(w)) if f.written.is_some() => format!("Copy of {} into {} held by {}", call_returns(f, "the value"), w, styled_to_string),
+                (None, None) if f.written.is_some() => format!("Copy of {} to {}", call_returns(f, "the value"), styled_to_string),
                 (None, Some(w)) => format!("Copy of the value {}() returns into {} held by {}", styled_from_string, w, styled_to_string),
                 (None, None) => format!("Copy of the value {}() returns to {}", styled_from_string, styled_to_string),
                 (Some(""), _) => format!("Copy to {}", styled_to_string),
+                (Some(w), _) if f.written.is_some() => format!("Copy of {} to {}", call_returns(f, &format!("the value inside the {w}")), styled_to_string),
                 (Some(w @ ("Ok" | "Some")), _) => format!("Copy of the value inside the {} that {}() returns to {}", w, styled_from_string, styled_to_string),
                 (Some(w), _) => format!("Copy of the value inside the {} {}() returns to {}", w, styled_from_string, styled_to_string),
             };
@@ -8470,7 +8533,7 @@ pub(crate) fn projected_call_result(
     origin: &crate::facts::draw_model::CallResultOrigin, callee: &str, destination: &str, copied: bool,
 ) -> String {
     use crate::facts::draw_model::ResultProjection;
-    let mut value = format!("the value {}() returns", styled_name_html(callee));
+    let mut value = format!("the value returned by {}", styled_name_html(callee));
     for step in &origin.projection {
         value = match step {
             ResultProjection::Deref => format!("the value pointed to by {value}"),

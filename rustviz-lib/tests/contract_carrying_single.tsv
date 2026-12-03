@@ -2186,6 +2186,7 @@ whole_struct_borrow_fields_1130_1193	183	392
 write_after_reborrow_1516	196	475
 write_through_element_ref	80	184
 write_through_mut_ref_to_ref_897	137	323
+wt1_destructuring_lets	237	405
 xml_operand_tooltip_1049	16	25
 y2_owner_value	146	314
 zero_height_bracket_1611	42	106

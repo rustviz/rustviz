@@ -31,6 +31,103 @@ pub(crate) struct EndHolder {
     pub after: CellRef,
 }
 
+/// REL.C3: why an end happens where it does, resolved once from the facts
+/// that place it (the holders' MIR reads and stores, the call the loan is
+/// passed to, borrowck's region), never from the wording: D2's region,
+/// the call, then one reason per holder the facts prove. A reason the
+/// facts don't establish is not stated.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum EndWhy {
+    /// D2: the borrow checker keeps the loan until this region holder's
+    /// last use (one lifetime covers every reference the holder held).
+    Region(String),
+    /// The holder uses the loan for the last time on this mark: its read's
+    /// line (a mark drawn on another row, a loop's exit at its closing
+    /// row, says when).
+    LastUse(EndPlace, usize),
+    /// The holder last used the loan on an earlier row (D12): its line.
+    LastUsedAt(EndPlace, usize),
+    /// A holder the facts name for the end without proving it held the
+    /// loan, by its last read: stated only where no holder acts (D12).
+    Named(EndPlace, usize),
+    /// The holder is given the reference here and isn't used while it
+    /// holds it: the loan ends right after the store.
+    Unused(EndPlace),
+    /// A holder the facts prove held the loan isn't used again, with no
+    /// single earlier read reaching the end.
+    Dead(EndPlace),
+    /// The call the loan is passed to returns.
+    CallReturns(String),
+}
+
+/// G3: the path an end is on, by compiler identity: the arm a switch edge
+/// enters (`SwitchExit`) for an end on that edge, or the arm the end's
+/// sample runs in where a sibling arm shares its row. The renderer names
+/// an arm by its label (`path_labels`); a loop's test by where its edge
+/// goes. A switch with no committed arm (a guard still to run, a macro's
+/// internal test) has no path: nothing is said about it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct PathId {
+    /// The branch, keyed as leg labels key it (`{:?}` of its local id).
+    pub branch: String,
+    pub arm: usize,
+    pub kind: PathKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum PathKind {
+    /// An `if`/`else`, `if let`, `match` arm or `?` outcome.
+    Arm,
+    /// A loop's test leaves the loop (a `for` loop's `None`, a `while`
+    /// condition that is false).
+    LoopExit,
+    /// A loop's test runs the loop's body.
+    LoopPass,
+    /// A `let … else`'s pattern matches, or doesn't (its `else` runs).
+    LetElseMatches,
+    LetElseFails,
+    /// An arm of a macro's own branch (`assert_eq!`'s test): no path the
+    /// student wrote, only one inside the invocation.
+    InMacro,
+}
+
+/// The path of a switch successor edge (`at` -> `to`), when the switch
+/// commits to one arm there.
+pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, at: Location, to: Option<Location>) -> Option<PathId> {
+    use rustc_hir::{ExprKind, LoopSource, MatchSource, Node};
+    if at != body.terminator_loc(at.block) || !matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
+    let arm = facts.entered(at, to)?;
+    // (A `let … else`'s test: its second arm is the match, its first the
+    // `else` block, `control::switch_exits`.)
+    if let Node::LetStmt(stmt) = tcx.hir_node(arm.branch) {
+        if stmt.els.is_none() || super::is_macro_expansion(stmt.span) { return None; }
+        let kind = if arm.index == 1 { PathKind::LetElseMatches } else { PathKind::LetElseFails };
+        return Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind });
+    }
+    let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
+    let kind = match expr.kind {
+        // (A macro's own test, `assert_eq!`'s `if`, is no branch the
+        // student wrote: only that the path is inside the invocation.)
+        _ if super::is_macro_expansion(expr.span) => PathKind::InMacro,
+        // (`while`'s test: its first arm runs the body, its second breaks.)
+        ExprKind::Loop(_, _, LoopSource::While, _) => if arm.index == 0 { PathKind::LoopPass } else { PathKind::LoopExit },
+        ExprKind::Match(_, _, MatchSource::ForLoopDesugar) =>
+            if to.and_then(|to| crate::facts::iterator_exhaustion(tcx, body, to)).is_some() { PathKind::LoopExit } else { PathKind::LoopPass },
+        _ => return arm_path(tcx, arm),
+    };
+    Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind })
+}
+
+/// The path of a written branch's arm (an `if`/`else`, an `if let`, a
+/// `match` arm, a `?`'s outcome).
+pub(crate) fn arm_path(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<PathId> {
+    use rustc_hir::{ExprKind, MatchSource, Node};
+    let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
+    let kind = if super::is_macro_expansion(expr.span) { PathKind::InMacro } else { PathKind::Arm };
+    matches!(expr.kind, ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal | MatchSource::TryDesugar(_)))
+        .then(|| PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) enum EndEndpoint {
     Holder(EndPlace),
@@ -75,6 +172,14 @@ pub(crate) struct EndOccurrence {
     pub folded: bool,
     pub qualify_path: bool,
     pub order: (usize, usize, u8),
+    /// REL.C3: why the end is here, per holder (`EndWhy`).
+    pub why: Vec<EndWhy>,
+    /// G3: the path it is on, where its row doesn't show it (a switch
+    /// edge, or an arm sharing its row with a sibling).
+    pub path: Option<PathId>,
+    /// Its fact effect's identity (`BodyModel::effect_ids`), once the
+    /// body's effects are numbered.
+    pub effect: Option<super::EffectIx>,
 }
 
 /// Reverse CFG search, stopping at the first actual use or value definition
@@ -374,6 +479,8 @@ pub(super) fn resolve<'tcx>(
             if !lent_columns.contains(&column) { lent_columns.push(column); }
         }
     }
+    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref());
+    let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten();
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
         remaining, continuing: ev.continuing_places.clone(), later_continuing: later_continuing.to_vec(), region_holder: info.region_holder.clone(),
@@ -382,5 +489,37 @@ pub(super) fn resolve<'tcx>(
             && facts.legs.samples[sample].leg.iter().any(|arm|
                 other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index))),
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
-        sample, row, leg: String::new(), folded: false, order: ev.order })
+        sample, row, leg: String::new(), folded: false, order: ev.order, why, path, effect: None })
+}
+
+/// REL.C3's reasons for one end (`EndWhy`): D2's region holder when
+/// borrowck keeps the loan for one, the call the loan was passed to, and
+/// each holder the facts prove (live here, or proven to hold the loan) by
+/// its last read, or by its store when nothing reads it, and any other
+/// holder the facts name by its last read.
+#[expect(clippy::too_many_arguments, reason = "the resolved end's parts")]
+fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
+    holders: &[EndHolder], region: Option<&str>, call: Option<&str>) -> Vec<EndWhy> {
+    let at = ev.occurrence.at;
+    let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
+    why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned())));
+    for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some()) {
+        match h.last_use {
+            Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),
+            Some(line) if line == row => why.push(EndWhy::LastUse(h.place.clone(), line)),
+            Some(line) => why.push(EndWhy::LastUsedAt(h.place.clone(), line)),
+            // (The loan ends on the edge right after the store that gives
+            // the holder its reference: nothing reads it there.)
+            None if *reason == EndReason::LoanEnds
+                && ev.occurrence.successor == Some(at.successor_within_block())
+                && body[at.block].statements.get(at.statement_index).is_some_and(|st|
+                    matches!(&st.kind, StatementKind::Assign(a) if h.place.matches(tcx, a.0))) =>
+                why.push(EndWhy::Unused(h.place.clone())),
+            // (No single earlier read reaches this end; the holder that
+            // provably held the loan is dead here.)
+            None if h.proven && !h.live => why.push(EndWhy::Dead(h.place.clone())),
+            None => {}
+        }
+    }
+    why
 }

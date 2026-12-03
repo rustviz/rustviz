@@ -5900,6 +5900,8 @@ thread_local! {
     /// Task A: a given arrow's identity attributes (`data-rv-effect`,
     /// `data-rv-loan`, `data-rv-from-site`, `data-rv-to-site`), by event id.
     static ARROW_IDENTITY: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// G3: a given release arrow's path qualifier, by event id.
+    static ARROW_PATHS: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 /// Task A: the identity attributes of a given arrow (empty for the walk's).
@@ -5948,6 +5950,7 @@ pub(super) fn render_given_arrows(
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
     identities: BTreeMap<usize, String>,
+    paths: BTreeMap<usize, String>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
     marks: PaintedMarks,
     width: i32,
@@ -5970,6 +5973,7 @@ pub(super) fn render_given_arrows(
     ARROW_NAMED_ENDS.with(|t| *t.borrow_mut() = named_ends);
     ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
     ARROW_IDENTITY.with(|t| *t.borrow_mut() = identities);
+    ARROW_PATHS.with(|t| *t.borrow_mut() = paths);
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
     let PaintedMarks { positions, dots: glyphs, bars, legs, branch_cols, cols, brackets } = marks;
     let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets,
@@ -6027,6 +6031,7 @@ pub(super) fn render_given_arrows(
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
+    ARROW_PATHS.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
     ARROW_NAMED_ENDS.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
@@ -7930,6 +7935,10 @@ fn render_generic_arrow(
     }
     if given_arrow(id) {
         if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&id).cloned()) { title = given; }
+        // (G3: the release's path, in place of a bare "On this path".)
+        if let Some(words) = ARROW_PATHS.with(|t| t.borrow().get(&id).cloned()) {
+            title = format!("{words}: {}", title.strip_prefix("On this path, ").unwrap_or(&title));
+        }
     }
     if layout.unique_closure_captures.contains(&id) && !layout.aggregate_titles.contains_key(&id) {
         title = hover_messages::unique_closure_capture(from, to);

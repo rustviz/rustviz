@@ -163,7 +163,8 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
                             // another occurrence sharing this mark.
                             mark.required.push(req("REL.H1", kind, "holder_last_use", &[]));
                         }
-                        if holder && matches!(ev.fact, Fact::HoldEnd { .. }) {
+                        // (A constant's "static" loan goes on as no borrow.)
+                        if holder && matches!(ev.fact, Fact::HoldEnd { .. }) && info.source != "static" {
                             mark.forbidden.push(req("REL.F3", kind, "borrow_ends", &args.iter().map(String::as_str).collect::<Vec<_>>()));
                             for p in &ev.continuing_places {
                                 mark.required.push(req("REL.C2", kind, "name", &[&p.name]));

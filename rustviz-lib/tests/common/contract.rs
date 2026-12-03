@@ -250,9 +250,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),
         "exit_path" => any(&lc, &["if the", "on the path", "path", "through the", "early", "exit", "`?`", "break", "return", "continue"]),
         "path" => names(&lc, &arg(0).to_lowercase()) || any(&lc, &["path", "branch", "arm", "case"]),
-        "end_path" => clauses(text).any(|c| states("exact_path", args, c)
+        "end_path" => clauses_keeping(text, args).iter().any(|c| states("exact_path", args, c)
             && (states("released", &[], c) || states("still_borrowed", &[], c))),
-        "exact_path" => clauses(text).any(|c| {
+        "exact_path" => clauses_keeping(text, args).iter().any(|c| {
             let c = c.to_lowercase();
             // The path must be identified, not merely called a branch.
             any(&c, &["path", "branch", "arm", "case", "if ", "when "])
@@ -309,6 +309,16 @@ fn after_name<'t>(text: &'t str, name: &str, whole_place: bool) -> Vec<&'t str> 
 /// a combined dot. A dotted place name is not a sentence boundary.
 fn clauses(text: &str) -> impl Iterator<Item = &str> {
     text.split(". ").flat_map(|s| s.split(['|', '•'])).map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `clauses`, keeping whole any of `labels` that contains a separator: an
+/// or-pattern arm's label (`"hi" | "ab"`) is one path, not two clauses.
+fn clauses_keeping(text: &str, labels: &[String]) -> Vec<String> {
+    let kept: Vec<&String> = labels.iter().filter(|l| l.contains(['|', '•']) || l.contains(". ")).collect();
+    let mut guarded = text.to_owned();
+    for (i, label) in kept.iter().enumerate() { guarded = guarded.replace(label.as_str(), &format!("\u{0}{i}\u{0}")); }
+    clauses(&guarded).map(|c| kept.iter().enumerate()
+        .fold(c.to_owned(), |c, (i, label)| c.replace(&format!("\u{0}{i}\u{0}"), label))).collect()
 }
 
 fn conditioned(text: &str) -> bool {

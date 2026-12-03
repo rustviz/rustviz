@@ -547,6 +547,11 @@ pub struct Function {
     /// on the return value), "Ok" / "Some" (`?`), or "" when the
     /// wrapper is not Option / Result.
     pub inside: Option<String>,
+    /// D17 (flagged mode only): the call's callee as the source writes it
+    /// (`String::from`, `s.clone`), set on the copy a call's result event
+    /// carries. A clause naming the result says "returned by" it, without
+    /// a `()` the source doesn't write after a callee.
+    pub(crate) written: Option<String>,
 }
 
 // ResourceTy is a wrapper for ResourceAccessPoints

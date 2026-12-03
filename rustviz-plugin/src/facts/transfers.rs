@@ -118,6 +118,13 @@ impl<'tcx> Labels<'_, 'tcx> {
         let crate::facts::flow::Origin::Place(source) = value.definite()?.origin else { return None };
         Some(format!("{}()", self.place(source, at, BTreeSet::new())?))
     }
+    /// D17: a call's result, named by its callee as written (`String::from`,
+    /// `s.clone`, `f` for a closure's call). An operator has no written
+    /// callee: its method's name (`call`).
+    fn returned_by(&self, at: Location) -> Option<String> {
+        let callee = self.call(at)?;
+        Some(written_callee_at(self.tcx, self.body, at).unwrap_or(callee))
+    }
     /// Describe the selected operands of a newly constructed value. Reaching
     /// definitions and selection are exclusively Flow's job; this only
     /// composes its aggregate origin into teaching labels at the final store.
@@ -348,7 +355,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 if occurrence_protocol(tcx, self.body, call_at).is_some() { return None; }
                 // The call occurrence and item come from MIR. Do not infer
                 // provenance from a source snippet's spelling of the call.
-                let callee = self.call(call_at)?;
+                let callee = self.returned_by(call_at)?;
                 self.project(format!("the value returned by {callee}"), destination.ty(self.body, tcx).ty, &projection, at, &seen)
             }
             crate::facts::flow::Origin::Borrow { mutable, referent, .. } => {
@@ -356,7 +363,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                     crate::facts::flow::Origin::Place(place) | crate::facts::flow::Origin::Temporary(place) => self.place(place, at, seen)?,
                     crate::facts::flow::Origin::CallResult { call, projection } => {
                         let TerminatorKind::Call { destination, .. } = &self.body[call.block].terminator().kind else { return None };
-                        let callee = self.call(call)?;
+                        let callee = self.returned_by(call)?;
                         self.project(format!("the value returned by {callee}"), destination.ty(self.body, tcx).ty, &projection, at, &seen)?
                     }
                     _ => return None,
@@ -394,7 +401,12 @@ impl<'tcx> Labels<'_, 'tcx> {
                         if label.starts_with("the ") { format!("field {field} of {label}") } else { format!("{label}.{field}") }
                     }
                 }
+                // (A call's result, "the value returned by v.get", isn't
+                // indexed as written: `v.get[0]` would read as code.)
+                ProjectionElem::Index(local) if label.starts_with("the ") =>
+                    format!("element {} of {label}", self.place(Place::from(local), at, seen.clone())?),
                 ProjectionElem::Index(local) => format!("{label}[{}]", self.place(Place::from(local), at, seen.clone())?),
+                ProjectionElem::ConstantIndex { offset, from_end: false, .. } if label.starts_with("the ") => format!("element {offset} of {label}"),
                 ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("{label}[{offset}]"),
                 ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("element {offset} from the end of {label}"),
                 ProjectionElem::Subslice { from, to, from_end } => if from_end {
@@ -642,7 +654,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         }
         let ty = dest.ty(body, tcx).ty;
         if ty.is_unit() { continue; }
-        let Some(callee) = labels.call(call) else { continue };
+        let Some(callee) = labels.returned_by(call) else { continue };
         let mut targets = Vec::new();
         if dest.local == RETURN_PLACE {
             targets.push((call, RETURN_PLACE, String::new(), "the caller".to_owned(), Vec::new()));

@@ -15,6 +15,8 @@ pub(crate) struct DropFacts {
     generic: BTreeSet<Local>,
     moves: BTreeMap<(Local, String, Location), (usize, String)>,
     named_columns: BTreeSet<(Local, String)>,
+    /// The bindings that share a display name (`same_name_bindings`).
+    same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
     exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
     pub(super) scope_notes: Vec<(Local, String, ScopeEnd)>,
 }
@@ -54,6 +56,7 @@ impl DropFacts {
             }).collect(),
             moves: known_moves,
             named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
+            same_names: crate::facts::draw_model::same_name_bindings(tcx, body, facts),
             exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
                 let at = ev.occurrence.exit?;
                 let span = body.source_info(at).span.source_callsite();
@@ -88,7 +91,13 @@ impl DropFacts {
         let reason = if to == "<return>" {
             format!("its value was moved to the caller{line}")
         } else if self.named_columns.iter().any(|(_, name)| name == to) || to.ends_with("()") {
-            format!("its value was moved to {}{line}", styled_name_html(to))
+            // (Into another binding of the same name: told apart.)
+            let told = (crate::expr_visitor_utils::display_text(to) == crate::expr_visitor_utils::display_text(name))
+                .then(|| crate::facts::draw_model::told_apart_at(&self.same_names, to, None, &local.into_iter().collect())).flatten();
+            match told {
+                Some(declared) => format!("its value was moved to {} (declared {declared}){line}", styled_name_html(to)),
+                None => format!("its value was moved to {}{line}", styled_name_html(to)),
+            }
         } else {
             format!("its value was moved out{line}")
         };
