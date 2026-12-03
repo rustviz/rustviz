@@ -1582,62 +1582,70 @@ fn reference_lenders_at(
     rap: &ResourceAccessPoint,
     leg: &str,
     row: usize,
-    columns: &BodyColumns<'_>,
+    _columns: &BodyColumns<'_>,
 ) -> Option<BTreeSet<String>> {
     if !rap.is_ref() { return None; }
-    // M0 item 4: what the reference can contain at this cell. A loan
-    // borrowck keeps only through a lifetime is a restriction, not a referent.
-    let contents = reference_contents_at(place, leg, row);
-    if contents.is_some_and(|c| c.is_none()) { return None; }
-    let contents = contents.flatten();
-    // A trunk row uses the table's merged post-row state, not an individual
-    // arm with the same permissions. The equal floor forbids borrowing a
-    // neighbouring row's state. Arm strokes use their exact model cell below.
-    if leg.is_empty() {
-        if let Some(cell) = table.cell(body.function, rap.name(), row, row) {
-            return titles::reference_lenders(rap, table, body.function, &cell, columns, contents);
-        }
+    if let Some(Some(targets)) = reference_contents_at(place, leg, row) {
+        let from = place.carried.get(leg).and_then(|rows| rows.iter().find(|c| c.row == row)).map_or(row, |c| c.from);
+        let live = |cell: &crate::facts::table::Cell| {
+            cell.init == crate::facts::table::Init::Own && cell.reference_live() == Some(true)
+        };
+        // A trunk observation combines all MIR alternatives on this exact
+        // row. The model's individual snapshot is appropriate only for a leg.
+        let is_live = leg.is_empty().then(|| table.cell(body.function, rap.name(), row, row))
+            .flatten().map(|cell| live(&cell)).or_else(|| {
+                let cref = place.cell_after.get(&(leg.to_owned(), from))?;
+                let col = RowPlanColumn {
+                    name: rap.name(),
+                    local: place.locals.iter().copied().next().filter(|_| place.locals.len() == 1),
+                    locals: (!place.locals.is_empty()).then_some(&place.locals),
+                    synthetic: None,
+                };
+                Some(live(resolve_cell(table, body.function, col, *cref)?.cell.ok()?))
+            })?;
+        if !is_live { return None; }
+        let labels = titles::reference_target_labels(targets);
+        return (!labels.is_empty()).then_some(labels);
     }
-    let key = (leg.to_owned(), row);
-    let cref = place.cell_after.get(&key).or_else(|| {
-        let from = place.carried.get(leg)?.iter().find(|carried| carried.row == row)?.from;
-        place.cell_after.get(&(leg.to_owned(), from))
-    });
-    let Some(cref) = cref else {
-        // A signature is a model boundary even when no MIR sample runs on
-        // that row. Only the incoming parameter itself has this caller loan.
-        let mut boundaries = place.boundaries.iter().filter(|b| b.row == row && b.leg == leg).peekable();
-        if boundaries.peek().is_none() || !boundaries.all(|b| b.structure == "fn_entry") { return None; }
-        let loan = table.incoming_reference_loan(body.function, rap.ref_local()?)?;
-        return Some(BTreeSet::from([format!("the caller's value (initially {})", styled_name_html(&loan.lender))]));
-    };
-    let col = RowPlanColumn {
-        name: rap.name(),
-        local: place.locals.iter().copied().next().filter(|_| place.locals.len() == 1),
-        locals: (!place.locals.is_empty()).then_some(&place.locals),
-        synthetic: None,
-    };
-    let cell = resolve_cell(table, body.function, col, *cref)?.cell.ok()?;
-    // A row can collapse several MIR alternatives into one drawn leg.
-    // If its holder origins include another loan, this individual snapshot
-    // does not establish the whole set. Do not turn it into a definite claim.
-    if place.holder_sources.get(&row).and_then(|sources| sources.get(rap.name()))
-        .is_some_and(|sources| sources.iter().any(|id| !cell.holds.contains(id)))
-    {
-        return None;
-    }
-    titles::reference_lenders(rap, table, body.function, cell, columns, contents)
+    // The signature itself has no MIR observation. Only its incoming
+    // reference parameter can establish this caller-origin statement.
+    if reference_contents_at(place, leg, row).is_some() { return None; }
+    let mut boundaries = place.boundaries.iter().filter(|b| b.row == row && b.leg == leg).peekable();
+    if boundaries.peek().is_none() || !boundaries.all(|b| b.structure == "fn_entry") { return None; }
+    let loan = table.incoming_reference_loan(body.function, rap.ref_local()?)?;
+    Some(BTreeSet::from([format!("the caller's value (initially {})", styled_name_html(&loan.lender))]))
 }
 
 /// The model's value-flow contents of a reference place's cell at `(leg,
 /// row)` (a carried row: its cell's): `None` with no observation there,
 /// `Some(None)` when the model doesn't know what it contains.
 pub(super) fn reference_contents_at<'p>(place: &'p crate::facts::draw_model::PlaceModel, leg: &str, row: usize)
-    -> Option<Option<&'p BTreeSet<usize>>> {
+    -> Option<Option<&'p Vec<crate::facts::draw_model::ReferenceTarget>>> {
     let carried_from = place.carried.get(leg).and_then(|c| c.iter().find(|carried| carried.row == row)).map(|c| c.from);
     place.contents.get(&(leg.to_owned(), row))
         .or_else(|| carried_from.and_then(|from| place.contents.get(&(leg.to_owned(), from))))
         .map(Option::as_ref)
+}
+
+fn stored_reference_title(place: &crate::facts::draw_model::PlaceModel, leg: &str, row: usize) -> Option<String> {
+    let carried = place.carried.get(leg).and_then(|c| c.iter().find(|c| c.row == row)).map(|c| c.from);
+    let mut clauses = Vec::new();
+    if let Some(targets) = place.iterator_contents.get(&(leg.to_owned(), row))
+        .or_else(|| carried.and_then(|from| place.iterator_contents.get(&(leg.to_owned(), from)))) {
+        let targets = titles::reference_target_labels(targets);
+        clauses.push(format!("{} is an iterator over {}", styled_name_html(&place.name),
+            targets.into_iter().collect::<Vec<_>>().join(" or ")));
+    }
+    if let Some(stored) = place.carried_contents.get(&(leg.to_owned(), row))
+        .or_else(|| carried.and_then(|from| place.carried_contents.get(&(leg.to_owned(), from)))) {
+        clauses.extend(stored.iter().map(|component| {
+            let targets = titles::reference_target_labels(&component.targets);
+            format!("{}reference stored in {} {} {}", if component.optional { "When present, the " } else { "The " }, styled_name_html(&component.component.name),
+                if targets.len() == 1 { "refers to" } else { "can refer to" },
+                targets.into_iter().collect::<Vec<_>>().join(" or "))
+        }));
+    }
+    (!clauses.is_empty()).then(|| clauses.join(". "))
 }
 
 /// Cell-driven stroke title via the shared `titles::planned_segment` path.
@@ -1706,6 +1714,12 @@ fn stroke_title(
             if jc.runtime_init == Some(crate::facts::table::Init::Own) && !titles::has_partial_move(&jc.cell) {
                 title.push_str(&join_reason(rap.name(), jc));
             }
+        }
+    }
+    if !rap.is_ref() && state.init == "own" && !state.partial {
+        if let Some(contents) = stored_reference_title(place, leg, row) {
+            title.push_str(". ");
+            title.push_str(&contents);
         }
     }
     let title = match reference_lenders_at(body, table, place, rap, leg, row, columns) {
@@ -3519,12 +3533,29 @@ fn render_with(
             // gets its new referent from the model's value flow at this
             // boundary. Keep that fact alongside a reassignment clause.
             let mut slot_store = Vec::new();
-            if rap.is_ref() && events.contains(&"acquire") && b.parent_store {
-                if let Some(lenders) = reference_lenders_at(body, &vd.state_table, place, rap, &b.leg, b.row, &body_cols) {
+            if rap.is_ref() && events.contains(&"acquire") {
+                if let Some(targets) = reference_contents_at(place, &b.leg, b.row).flatten() {
+                    let lenders = titles::reference_target_labels(targets);
                     let another = before.is_some_and(has_value);
-                    slot_store.push(format!("{} is given {} reference", styled_name_html(rap.name()), if another { "another" } else { "a" }));
+                    if b.parent_store && lines.is_empty() { slot_store.push(format!("{} is given {} reference", styled_name_html(rap.name()), if another { "another" } else { "a" })); }
                     slot_store.push(titles::reference_lender_title(rap, &lenders));
                 }
+                if let Some(cell) = ctx.cell_after_at(&b.leg, b.row).and_then(|c| c.cell.ok()) {
+                    let ids: BTreeSet<_> = cell.holds.iter().copied().collect();
+                    let names: BTreeSet<_> = ids.iter().filter_map(|&id| {
+                        let loan = vd.state_table.loan(body.function, id)?;
+                        loan.payload.as_ref().map(crate::svg_generator::hover_messages::projected_place_html)
+                            .or_else(|| titles::display_loan_sources(&vd.state_table, body.function,
+                                rap.name(), &BTreeSet::from([id]), &body_cols).into_iter().flatten().next())
+                    }).collect();
+                    if !names.is_empty() {
+                        slot_store.push(format!("The borrow checker keeps {} borrowed while {} is in use",
+                            names.into_iter().collect::<Vec<_>>().join(" and "), styled_name_html(rap.name())));
+                    }
+                }
+            }
+            if !rap.is_ref() && events.contains(&"acquire") {
+                if let Some(contents) = stored_reference_title(place, &b.leg, b.row) { slot_store.push(contents); }
             }
             let (lane, mark) = if matches!(b.structure, "fork" | "join") {
                 // The lane its own branch leaves (the boundary names the
@@ -4054,8 +4085,7 @@ fn render_with(
             if let Some(entry) = at.get_mut(&key) {
                 // An existing init/reassignment sentence already states
                 // the store; it does not state the new reference's lender.
-                let skip = usize::from(!entry.lines.is_empty());
-                for line in store.into_iter().skip(skip) {
+                for line in store {
                     if !entry.lines.contains(&line) { entry.lines.push(line); }
                 }
             }

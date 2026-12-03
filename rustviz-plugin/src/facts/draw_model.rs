@@ -1731,11 +1731,13 @@ pub(crate) struct PlaceModel {
     /// divide it and the legs that own each stretch of rows.
     pub plan: PlacePlan,
     /// M0 item 4: for a reference column, per `(leg, row)` of `cell_after`,
-    /// the loans whose references it can contain there, from the value-flow
+    /// the typed referents it can contain there, from the value-flow
     /// service's complete alternatives (`None`: not known). Loans borrowck
     /// keeps restricting through a lifetime but that the slot no longer
     /// holds (`o.inner = other;` replaced the reference) are not in it.
-    pub contents: BTreeMap<(String, usize), Option<BTreeSet<usize>>>,
+    pub contents: BTreeMap<(String, usize), Option<Vec<ReferenceTarget>>>,
+    pub carried_contents: BTreeMap<(String, usize), Vec<StoredReference>>,
+    pub iterator_contents: BTreeMap<(String, usize), Vec<ReferenceTarget>>,
     /// M0 item 2: every effect occurrence on this place per `(leg, row)`,
     /// in MIR order, including samples that are no dot of their own.
     #[serde(skip)]
@@ -2529,6 +2531,8 @@ pub(crate) struct IdentityCensus {
     pub contents: BTreeMap<String, usize>,
     /// The same cells by the value-flow result's class.
     pub provenance: BTreeMap<super::flow::Class, usize>,
+    /// V2: actual reference-target outcomes, after interpreting typed calls.
+    pub reference_provenance: BTreeMap<super::flow::Class, usize>,
     /// Arrow records with an endpoint that is no displayed column, call or
     /// caller (the model's, before any routing).
     pub endpoints_unresolved: usize,
@@ -2553,6 +2557,7 @@ impl IdentityCensus {
         self.alternatives += other.alternatives;
         for (why, n) in &other.contents { *self.contents.entry(why.clone()).or_default() += n; }
         for (class, n) in &other.provenance { *self.provenance.entry(*class).or_default() += n; }
+        for (class, n) in &other.reference_provenance { *self.reference_provenance.entry(*class).or_default() += n; }
         self.endpoints_unresolved += other.endpoints_unresolved;
     }
 }
@@ -2658,108 +2663,86 @@ fn point_location(body: &Body<'_>, point: SegmentPoint) -> Option<rustc_middle::
     match point {
         SegmentPoint::Before(l) => Some(l),
         SegmentPoint::After(l) if l.statement_index < body[l.block].statements.len() => Some(l.successor_within_block()),
-        SegmentPoint::After(_) => None,
+        SegmentPoint::After(at) => match body[at.block].terminator().kind {
+            TerminatorKind::Call { target: Some(block), .. } => Some(rustc_middle::mir::Location { block, statement_index: 0 }),
+            _ => None,
+        },
         SegmentPoint::Edge { to, .. } => Some(to),
     }
 }
 
-/// M0 item 4: the loans a reference place can contain at `at`: each
-/// complete alternative is a borrow made in this body (its loan, by the
-/// fact layer's issue location, or the reference it reborrows through),
-/// a parameter's incoming reference (its caller loans), or a local
-/// callee's exactly summarized result (what its reference arguments
-/// contain). Anything else is not known.
-fn reference_contents<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
-    flow: &ModelFlow<'_, 'tcx>, place: Place<'tcx>, at: rustc_middle::mir::Location,
-    seen: &mut BTreeSet<(rustc_middle::mir::Location, String)>) -> Result<BTreeSet<usize>, &'static str> {
-    use super::call_relationships::{Projection, ReturnSource};
-    use super::flow::Origin;
-    if !seen.insert((at, format!("{place:?}"))) { return Err("cycle"); }
-    // (The fact layer's loans by issue location; it can fold a reborrow
-    // into the loan it reborrows, which borrowck tracks separately.)
-    let issued = |at: &rustc_middle::mir::Location| -> BTreeSet<usize> {
-        facts.loans.iter().filter(|info| info.issue.as_ref() == Some(at)).map(|info| info.loan).collect()
-    };
-    let tracked = |at: &rustc_middle::mir::Location| -> BTreeSet<usize> {
-        bwf.borrow_set.location_map().get_index_of(at).into_iter().collect()
-    };
-    let caller = |local: Local| -> Result<BTreeSet<usize>, &'static str> {
-        let loans: BTreeSet<usize> = facts.loans.iter().filter(|info| info.source == "caller" && info.lender_local == Some(local))
-            .map(|info| info.loan).collect();
-        if loans.is_empty() { Err("parameter without a caller loan") } else { Ok(loans) }
-    };
-    let provenance = flow.at(at).value(place, at, super::flow::Stop::Contents);
-    if let Some(why) = provenance.unknown.first() {
-        return Err(match why {
-            super::flow::Unknown::NoDefinition => "no definition",
-            super::flow::Unknown::Clobbered(_) => "written through a borrow",
-            super::flow::Unknown::Partial(_) => "partly stored",
-            super::flow::Unknown::Opaque(_) => "opaque store",
-            super::flow::Unknown::Cycle => "cycle",
-            super::flow::Unknown::Projection(_) => "projection",
-            super::flow::Unknown::RawPointer(_) => "raw pointer",
-        });
-    }
-    if provenance.alternatives.is_empty() { return Err("no definition"); }
-    let mut loans = BTreeSet::new();
-    for traced in &provenance.alternatives {
-        match &traced.origin {
-            Origin::Borrow { at: borrowed, referent, .. } => {
-                // (Borrowck doesn't track a reborrow through a shared
-                // reference, `&*r`: the reference it reads through holds it.)
-                let chain = || std::iter::once(borrowed).chain(&traced.through);
-                let mut found = chain().map(issued).find(|l| !l.is_empty()).or_else(|| chain().map(tracked).find(|l| !l.is_empty()));
-                if found.is_none() {
-                    if let Origin::Constant { at: constant } = &**referent { found = Some(issued(constant)).filter(|l| !l.is_empty()); }
-                }
-                let found = match found {
-                    Some(found) => found,
-                    None => match &**referent {
-                        Origin::Place(p) if p.projection.first() == Some(&ProjectionElem::Deref) => match flow.flow.is_argument(p.local) {
-                            true => caller(p.local)?,
-                            false => reference_contents(tcx, body, bwf, facts, flow, Place::from(p.local), *borrowed, seen)?,
-                        },
-                        // (A reborrow of what a standard deref or index call
-                        // returns: it points into the receiver's referent, and
-                        // carries what the receiver reference contains.)
-                        Origin::CallResult { call, projection } if projection.first() == Some(&ProjectionElem::Deref)
-                            && !projection[1..].contains(&ProjectionElem::Deref) => {
-                            let TerminatorKind::Call { func, args, .. } = &body[call.block].terminator().kind else { return Err("borrow without a loan") };
-                            if !matches!(call_protocol(tcx, func), Some("deref" | "index")) || !std_impl(tcx, body, func) {
-                                return Err("borrow without a loan");
-                            }
-                            let receiver = args.first().and_then(|a| a.node.place()).ok_or("borrow without a loan")?;
-                            reference_contents(tcx, body, bwf, facts, flow, receiver, *call, seen)?
-                        }
-                        _ => return Err("borrow without a loan"),
-                    },
-                };
-                loans.extend(found);
+/// A proven referent retains its MIR identity separately from its presentation.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct ReferenceTarget {
+    pub place: EndPlace,
+    pub within: bool,
+    pub caller: bool,
+    pub reborrow: Option<EndPlace>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct StoredReference {
+    pub component: EndPlace,
+    pub targets: Vec<ReferenceTarget>,
+    pub optional: bool,
+}
+
+fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+    let mut label = facts.bindings.locals.get(&place.local).cloned()
+        .or_else(|| facts.temps.iter().any(|t| t.local == place.local).then(|| "a temporary value".to_owned()))?;
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
+    let mut prose = !facts.bindings.locals.contains_key(&place.local);
+    let mut dereferenced = false;
+    for step in place.projection.iter() {
+        let base = ty;
+        ty = base.projection_ty(tcx, step);
+        match step {
+            ProjectionElem::Deref => {
+                label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") };
+                dereferenced = true;
             }
-            Origin::Place(p) if flow.flow.is_argument(p.local) => loans.extend(caller(p.local)?),
-            Origin::CallResult { call, projection } if projection.is_empty() => {
-                let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else { return Err("call result") };
-                let sources = facts.call_relationships.call(*call).and_then(|c| c.return_sources.as_ref())
-                    .ok_or("call result without a summary")?;
-                for source in sources {
-                    match source {
-                        ReturnSource::Input { index, projection, .. } if matches!(projection.first(), None | Some(Projection::Deref)) => {
-                            let argument = args.get(*index).and_then(|a| a.node.place()).ok_or("call result")?;
-                            if !argument.ty(body, tcx).ty.is_ref() { return Err("call result"); }
-                            loans.extend(reference_contents(tcx, body, bwf, facts, flow, argument, *call, seen)?);
-                        }
-                        ReturnSource::Constant | ReturnSource::Absent => {}
-                        _ => return Err("call result without a summary"),
-                    }
+            ProjectionElem::Downcast(..) => {}
+            ProjectionElem::Field(field, _) => {
+                if matches!(base.ty.kind(), rustc_middle::ty::Closure(..)) {
+                    label = format!("a capture of {label}");
+                    prose = true;
+                } else if let Some(variant) = base.variant_index {
+                    let variant = base.ty.ty_adt_def()?.variant(variant);
+                    let payload = format!("the {} payload of {label}", variant.name);
+                    label = if variant.fields.len() == 1 { payload }
+                        else { format!("field {} of {payload}", variant.fields[field].name) };
+                    prose = true;
+                } else {
+                    let field = match base.ty.kind() {
+                        rustc_middle::ty::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
+                        _ => field.index().to_string(),
+                    };
+                    label = if prose { format!("field {field} of {label}") }
+                        else if dereferenced { format!("({label}).{field}") } else { format!("{label}.{field}") };
                 }
+                dereferenced = false;
             }
-            Origin::CallResult { .. } => return Err("part of a call result"),
-            Origin::Constant { at } => loans.extend(issued(at)),
-            Origin::Place(_) => return Err("a displayed place's value"),
-            Origin::Temporary(_) | Origin::New { .. } => return Err("new value"),
+            ProjectionElem::ConstantIndex { offset, from_end: false, .. } => {
+                label = format!("element {offset} of {label}"); prose = true;
+            }
+            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => {
+                label = format!("element {offset} from the end of {label}"); prose = true;
+            }
+            ProjectionElem::Index(_) => { label = format!("an element of {label}"); prose = true; }
+            ProjectionElem::Subslice { .. } => { label = format!("a slice of {label}"); prose = true; }
+            _ => return None,
         }
     }
-    Ok(loans)
+    Some(label)
+}
+
+fn reference_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    target: &super::flow::Referent<'tcx>) -> Option<ReferenceTarget> {
+    Some(ReferenceTarget { place: EndPlace::new(tcx, target.place, reference_place_label(tcx, body, facts, target.place)?),
+        reborrow: target.reborrow.filter(|p| facts.bindings.locals.contains_key(&p.local))
+            .and_then(|p| Some(EndPlace::new(tcx, p, reference_place_label(tcx, body, facts, p)?))),
+        within: target.within, caller: flow.flow.is_argument(target.place.local)
+            && target.place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_ref()) })
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -3312,7 +3295,7 @@ fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &Model
     let sources = if path.is_empty() { summary.cloned().or_else(|| super::call_relationships::result_slot_sources(tcx, func, &path)) }
         else { super::call_relationships::result_slot_sources(tcx, func, &path) }?;
     if sources.len() != 1 { return None; }
-    let ReturnSource::Input { index, projection, string_contents } = sources.first()? else { return None };
+    let ReturnSource::Input { index, projection, string_contents, within: false } = sources.first()? else { return None };
     let argument = args.get(*index)?.node.place()?;
     let source = super::call_relationships::project(tcx, body, argument, projection)?;
     let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
@@ -3489,7 +3472,7 @@ fn returned_from<'tcx>(
         // A String view's summary names the argument's contents (str).
         if whole {
             if let Some(sources) = facts.call_relationships.call(*call).and_then(|c| c.return_sources.as_ref()) {
-                if let [ReturnSource::Input { index, projection, string_contents: true }] = sources.iter().collect::<Vec<_>>().as_slice() {
+                if let [ReturnSource::Input { index, projection, string_contents: true, within: false }] = sources.iter().collect::<Vec<_>>().as_slice() {
                     if let Some(source) = args.get(*index).and_then(|a| a.node.place())
                         .and_then(|p| super::call_relationships::project(tcx, body, p, projection)) {
                         let source = if source.ty(body, tcx).ty.is_ref() { tcx.mk_place_deref(source) } else { source };
@@ -3507,7 +3490,7 @@ fn returned_from<'tcx>(
             _ => None,
         }).collect();
         let Some(sources) = path.and_then(|path| super::call_relationships::result_slot_sources(tcx, func, &path)) else { continue };
-        let [ReturnSource::Input { index, projection: input, string_contents: false }] = sources.iter().collect::<Vec<_>>().as_slice() else { continue };
+        let [ReturnSource::Input { index, projection: input, string_contents: false, within: false }] = sources.iter().collect::<Vec<_>>().as_slice() else { continue };
         let Some(source) = args.get(*index).and_then(|a| a.node.place())
             .and_then(|p| super::call_relationships::project(tcx, body, p, input)) else { continue };
         let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
@@ -3522,7 +3505,7 @@ fn returned_from<'tcx>(
 
 /// Whether a trait method call resolves to an implementation in the
 /// standard library (`std`, `core`, `alloc`) for its concrete types.
-fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_middle::mir::Operand<'tcx>) -> bool {
+pub(super) fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_middle::mir::Operand<'tcx>) -> bool {
     let Some((def, args)) = func.const_fn_def() else { return false };
     let env = body.typing_env(tcx);
     let Ok(Some(instance)) = rustc_middle::ty::Instance::try_resolve(tcx, env, def, tcx.erase_and_anonymize_regions(args)) else { return false };
@@ -4258,7 +4241,7 @@ impl BodyModel {
                             // through an exact callee summary.)
                             rec.provenance_known = !lhs.ty(body, tcx).ty.is_ref() || facts.call_relationships.call(call_at).is_some_and(|c|
                                 c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
-                                    sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                    sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { within: false, .. }))));
                             // (The whole result, put in a temporary aggregate
                             // and taken out again, keeps its whole-result wording.)
                             rec.call_result = Some(origin).filter(|o| !o.projection.is_empty());
@@ -4484,7 +4467,7 @@ impl BodyModel {
                                     rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
-                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { within: false, .. }))));
                                     rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                                     rec.from_protocol = protocol;
                                     rec.protocol = protocol;
@@ -4551,7 +4534,7 @@ impl BodyModel {
                                         at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None }));
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
-                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { within: false, .. }))));
 
                                     rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                                     rec.from_protocol = protocol;
@@ -4591,7 +4574,7 @@ impl BodyModel {
                                     rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
-                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { within: false, .. }))));
                                     rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                                     rec.from_protocol = protocol;
                                     rec.protocol = protocol;
@@ -4620,7 +4603,7 @@ impl BodyModel {
                                     rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
-                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                            sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { within: false, .. }))));
                                     rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                             rec.from_protocol = protocol;
                             rec.protocol = protocol;
@@ -5425,11 +5408,39 @@ impl BodyModel {
                     .and_then(|places| (places.len() == 1).then(|| places.first()).flatten())
                     .and_then(|p| mir_place(tcx, body, p)),
             }?;
-            place.ty(body, tcx).ty.is_ref().then_some(((c.local, c.name.as_str()), place))
+            Some(((c.local, c.name.as_str()), place))
         }).collect();
         for model in places.values_mut().chain(places_by_local.values_mut()) {
             let [local] = model.locals.iter().copied().collect::<Vec<_>>()[..] else { continue };
             let Some(&column) = column_places.get(&(local, model.name.as_str())) else { continue };
+            if !column.ty(body, tcx).ty.is_ref() {
+                for (key, cref) in &model.cell_after {
+                    let at = match *cref {
+                        CellRef::Point(point) => point_location(body, point),
+                        CellRef::Join(branch) => joins_at(branch),
+                    };
+                    let Some(at) = at else { continue };
+                    let targets = flow.at(at).reference_targets(column, at, &facts.call_relationships);
+                    if targets.iterator && targets.unknown.is_empty() && !targets.targets.is_empty() {
+                        let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
+                            reference_target(tcx, body, facts, &flow, target)).collect();
+                        if let Some(targets) = targets { model.iterator_contents.insert(key.clone(), targets); }
+                    }
+                    let mut stored = Vec::new();
+                    for (component, targets) in flow.at(at).reference_components(column, at, &facts.call_relationships) {
+                        if !targets.unknown.is_empty() || targets.targets.is_empty() { continue; }
+                        let Some(label) = reference_place_label(tcx, body, facts, component) else { continue };
+                        let optional = targets.absent;
+                        let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
+                            reference_target(tcx, body, facts, &flow, target)).collect();
+                        if let Some(targets) = targets {
+                            stored.push(StoredReference { component: EndPlace::new(tcx, component, label), targets, optional });
+                        }
+                    }
+                    if !stored.is_empty() { model.carried_contents.insert(key.clone(), stored); }
+                }
+                continue;
+            }
             for b in &mut model.boundaries {
                 let Some(at) = b.at else { continue };
                 if let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) {
@@ -5441,19 +5452,43 @@ impl BodyModel {
             // (A trunk row with arms of its own: its cell after the row is the
             // table's merged state, not one sample.)
             let branching: BTreeSet<usize> = model.cell_after.keys().filter(|(leg, _)| !leg.is_empty()).map(|(_, row)| *row).collect();
-            let contents: BTreeMap<_, _> = model.cell_after.iter().filter(|((leg, row), _)| !leg.is_empty() || !branching.contains(row)).filter_map(|(key, cref)| {
+            let mut observations: BTreeMap<_, Vec<_>> = model.cell_after.iter().filter(|((leg, row), _)| !leg.is_empty() || !branching.contains(row)).filter_map(|(key, cref)| {
                 let at = match *cref {
                     CellRef::Point(point) => point_location(body, point)?,
                     CellRef::Join(branch) => joins_at(branch)?,
                 };
-                let contents = reference_contents(tcx, body, bwf, facts, &flow, column, at, &mut BTreeSet::new());
+                Some((key.clone(), vec![at]))
+            }).collect();
+            for row in &facts.rows {
+                if !row.provenance_points.is_empty() && table.cell(function, &model.name, row.line, row.line)
+                    .is_some_and(|cell| cell.local == Some(local)) {
+                    observations.insert((String::new(), row.line), row.provenance_points.clone());
+                }
+            }
+            let contents = observations.iter().map(|(key, points)| {
+                let mut targets = super::flow::ReferenceTargets::default();
+                let mut raw = super::flow::Provenance::default();
+                for &at in points {
+                    targets.add(flow.at(at).reference_targets(column, at, &facts.call_relationships));
+                    raw.add(flow.at(at).value(column, at, super::flow::Stop::Contents));
+                }
+                let mut contents = Vec::new();
+                let mut why = targets.unknown.first().copied();
+                for target in &targets.targets {
+                    let Some(target) = reference_target(tcx, body, facts, &flow, target) else {
+                        why = Some("unnamed referent"); continue;
+                    };
+                    contents.push(target);
+                }
+                if targets.targets.is_empty() && why.is_none() { why = Some("no reference target"); }
+                let contents = why.map_or_else(|| Ok(contents), Err);
                 if std::env::var_os("RV3_FLOW_DUMP").is_some() {
-                    eprintln!("FLOW {} {key:?} {cref:?} at {at:?} {column:?} -> {contents:?} {:?}", model.name,
-                        flow.at(at).value(column, at, super::flow::Stop::Contents));
+                    eprintln!("FLOW {} {key:?} at {points:?} {column:?} -> {contents:?} {raw:?}", model.name);
                 }
                 *identity.contents.entry(contents.as_ref().err().copied().unwrap_or("known").to_owned()).or_default() += 1;
-                *identity.provenance.entry(flow.at(at).value(column, at, super::flow::Stop::Contents).class()).or_default() += 1;
-                Some((key.clone(), contents.ok()))
+                *identity.provenance.entry(raw.class()).or_default() += 1;
+                *identity.reference_provenance.entry(targets.class()).or_default() += 1;
+                (key.clone(), contents.ok())
             }).collect();
             model.contents = contents;
         }
@@ -6482,7 +6517,7 @@ impl BodyModel {
         let lanes = lane_plan(&lane_points, &join_marks, &mut plan_branches, &boundaries, &carried, &routes.loop_body);
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
         PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources, live_within, plan,
-            contents: BTreeMap::new(), occurrences: row_occurrences }
+            contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences }
     }
 }
 

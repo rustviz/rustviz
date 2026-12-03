@@ -411,6 +411,11 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
+fn reference_lender_words(ctx: &Ctx<'_>, leg: &str, row: usize) -> BTreeSet<String> {
+    super::reference_contents_at(ctx.place, leg, row).flatten().into_iter().flatten().map(|target|
+        if target.caller { "<caller>".to_owned() } else { target.place.name.clone() }).collect()
+}
+
 fn usable(p: &Permission) -> &'static str {
     if p.init == "maybe" { "maybe" }
     else if p.init == "partly" || p.partial { "partial" }
@@ -451,7 +456,7 @@ pub(super) fn stroke(
     let observed = observed_row.and_then(|r| ctx.cell_after_at(leg, r));
     let cell = observed.and_then(|o| o.cell.ok());
     // (A synthetic cell, a temporary's, has its loans too.)
-    let (holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
+    let (_holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
         Some(Ok(c)) => (c.holds.clone(), c.lent.clone()),
         Some(Err(c)) => (c.holds.iter().copied().collect(), c.lent.clone()),
         None => (Vec::new(), Vec::new()),
@@ -474,12 +479,10 @@ pub(super) fn stroke(
         let rows = if elem == rv_attrs::BRACKET { row..=row + lines.1.saturating_sub(lines.0) } else { let r = observed_row.unwrap_or(row); r..=r };
         let contents: Vec<_> = rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect();
         let unknown = contents.iter().any(Option::is_none);
-        let known: BTreeSet<usize> = contents.iter().flatten().flat_map(|c| c.iter().copied()).collect();
-        let held: Vec<usize> = if contents.is_empty() { holds.clone() } else {
-            holds.iter().copied().filter(|&l| known.contains(&l) || ctx.table.loan(ctx.body.function, l)
-                .is_some_and(|info| info.made_through.iter().any(|m| known.contains(m)))).collect()
+        let ls: BTreeSet<String> = if unknown { BTreeSet::new() } else {
+            contents.iter().flatten().flat_map(|targets| targets.iter()).map(|target|
+                if target.caller { "<caller>".to_owned() } else { target.place.name.clone() }).collect()
         };
-        let ls = if unknown { BTreeSet::new() } else { lenders(ctx, &held) };
         if unknown {
             m.info.push("REF.R2: what it refers to is not known here (value flow)".to_owned());
         } else if !ls.is_empty() {
@@ -644,7 +647,7 @@ pub(super) fn dot(
                     }
                     // (A moved reference names what it refers to.)
                     if k.reference {
-                        let ls = after.map(|c| lenders(ctx, &c.holds)).unwrap_or_default();
+                        let ls = reference_lender_words(ctx, leg, row);
                         let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                         if !args.is_empty() { m.required.push(req("MOVEIN.C1", kind, "names_all", &args)); }
                     }
@@ -661,7 +664,7 @@ pub(super) fn dot(
                     }
                     // (A reference: what it refers to, as for a borrow's holder.)
                     if k.reference {
-                        let ls = after.map(|c| lenders(ctx, &c.holds)).unwrap_or_default();
+                        let ls = reference_lender_words(ctx, leg, row);
                         let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                         if !args.is_empty() { m.required.push(req("INIT.C1", kind, "names_all", &args)); }
                     }

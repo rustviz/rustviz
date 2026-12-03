@@ -4147,7 +4147,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 .and_then(|sources| {
                                     use super::call_relationships::ReturnSource;
                                     let mut sources = sources.iter();
-                                    let ReturnSource::Input { index, projection, string_contents: false } = sources.next()? else {
+                                    let ReturnSource::Input { index, projection, string_contents: false, within: false } = sources.next()? else {
                                         return None;
                                     };
                                     if !projection.is_empty() || sources.next().is_some() { return None; }
@@ -8410,6 +8410,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let mut row = Row { line, partial_drops: scope_partials.remove(&line).unwrap_or_default(), ..Default::default() };
         if let Some(exits) = cx.rows.exits.get(&line) {
             row.after = state_at(exits, true, false, None, None, None);
+            row.provenance_points = exits.iter().flat_map(|&at| executed_successors(at)).collect();
             row.arm_paths = arm_paths(exits);
             row.leg_exits = leg_groups(exits, &row.arm_paths).into_iter()
                 .filter(|(path, _)| path.is_empty() && row.arm_paths.iter().any(|other| !other.is_empty()))
@@ -8425,6 +8426,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         if let Some(st) = signature.as_ref().filter(|_| line == first_line) {
             row.after = st.clone();
+            row.provenance_points = vec![Location::START];
             row.arm_paths = arm_paths(&[Location::START]);
         }
         row.block_end = block_ends.contains(&line);
@@ -8443,6 +8445,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         row.runtime_entry = entries.get(&line).map(|locs| locs.iter().any(|l| executes_at(l.block)));
         if let Some(points) = completed.get(&line) {
             row.after = state_at(points, true, false, None, None, None);
+            row.provenance_points = points.iter().flat_map(|&at| executed_successors(at)).collect();
             row.completed_let = true;
         }
         if let Some(locs) = entries.get(&line) {

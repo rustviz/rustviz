@@ -55289,8 +55289,11 @@ fn reference_lender_titles_preserve_uncertainty() {
             assert!(!text.contains("reference to a") && !text.contains("can refer to a"), "{id}: {text}");
         }
     }
-    assert!(tips("child").iter().any(|t| t.contains("child is a mutable reference to *parent")));
-    assert!(!tips("child").iter().any(|t| t.contains("child is a mutable reference to value")));
+    // V2: MIR first assigns parent = &mut value, then child = &mut *parent.
+    // Complete value flow proves the ultimate target as well as the reborrow
+    // path. Keep both teaching facts; parent itself is not the referent.
+    assert!(tips("child").iter().any(|t| t.contains("child is a mutable reference to value (reborrowed through *parent)")));
+    assert!(!tips("child").iter().any(|t| t.contains("child is a mutable reference to parent")));
     let brackets = rv_elements(&svg, "r@").into_iter().filter(|(id, ..)| id.contains(":bracket:")).collect::<Vec<_>>();
     assert!(brackets.iter().any(|(_, t, ..)| t.contains("r can refer to a or b")), "{brackets:?}");
 }
@@ -56473,10 +56476,12 @@ fn single_m0_value_identity() {
     // put in (MIR: `_1 = Ok(move _2)`, the Err arm reads `(_1 as Err).0`).
     let svg = run_with_local_backend("rv3_m0_value_identity").timeline_panel_string();
     assert!(rv_elements(&svg, "make>e@").is_empty(), "rv3_m0_value_identity: an arrow claims e receives make()'s value");
-    // A branch whose other path reads a call with no summary has no
-    // complete referent set: no lender claim for r2 (only a restriction).
+    // V2 supplies a typed slice-iterator summary. The MIR selects &a or
+    // next(iter(&*v)); neither path can justify naming a as the sole lender.
+    // The opaque-call alternative remains pinned in single_v2_typed_reference_contents.
+    assert!(rv_elements(&svg, "r2@").iter().any(|(_, text, ..)| text.contains("r2 can refer to a or data within v")));
     for (id, text, ..) in rv_elements(&svg, "r2@") {
-        assert!(!text.contains("reference to a") && !text.contains("can refer to"), "rv3_m0_value_identity {id}: {text}");
+        assert!(!text.contains("r2 is a shared reference to a"), "rv3_m0_value_identity {id}: {text}");
     }
 }
 
@@ -56512,4 +56517,89 @@ fn single_handoff_liveness_is_not_a_loan_end_intu2() {
     assert!(text.contains("a stays borrowed while keep is in use"), "{text}");
     assert!(text.contains("last use of this reference in r"), "{text}");
     assert!(!text.contains("r's immutable borrow ends"), "{text}");
+}
+
+/// V2: MIR returns argument 0, tuple field 1, and Some's field 0 respectively.
+/// The fixture's pointer equalities independently distinguish a, b and GLOBAL;
+/// the opaque static and incomplete alternatives must never be guessed from
+/// their signature's region ties. Copied/repointed fields are controls.
+#[test]
+fn single_v2_typed_reference_contents() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_v2_reference_contents").timeline_panel_string();
+    for (prefix, required, forbidden) in [
+        ("direct@L13:dot:", "direct is a shared reference to a", "reference to b"),
+        ("selected@L15:dot:", "selected is a shared reference to b", "reference to a"),
+        ("payload@L18:dot:", "payload is a shared reference to a", "reference to b"),
+        ("copied@L27:dot:", "copied is a shared reference to a", "reference to b"),
+        ("repointed@L29:dot:", "repointed is a shared reference to b", "reference to a"),
+        ("first@L33:dot:", "reference to data within values", "reference to values"),
+        ("view@L36:dot:", "reference to data within values", "reference to values"),
+        ("captured@L39:dot:", "captured is a shared reference to b", "reference to closure"),
+        ("here@L46:dot:", "here is a shared reference to x", "the caller"),
+        ("result@L17:dot:", "The reference stored in the Some payload of result refers to a", "refers to b"),
+        ("closure@L38:dot:", "The reference stored in a capture of closure refers to b", "refers to a"),
+    ] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "missing {prefix}");
+        for (id, text, ..) in marks {
+            assert!(text.contains(required), "{id}: expected {required:?}, got {text}");
+            assert!(!text.contains(forbidden), "{id}: {text}");
+        }
+    }
+    for prefix in ["hidden@", "incomplete@"] {
+        for (id, text, ..) in rv_elements(&svg, prefix) {
+            assert!(!text.contains("is a shared reference to") && !text.contains("can refer to"), "guessed source {id}: {text}");
+        }
+    }
+}
+
+/// Each pointer equality executes independently of RustViz. next advances the
+/// same slice iterator; take moves its stored &mut, and as_mut borrows the
+/// Option's payload (not a value chosen merely by a common lifetime).
+#[test]
+fn single_v2_iterator_and_option_contents() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_v2_iterator_contents").timeline_panel_string();
+    for (prefix, required, forbidden) in [
+        ("iter@L6:dot:", "iter is an iterator over data within values", "reference to iter"),
+        ("first@L7:dot:", "reference to data within values", "reference to iter"),
+        ("second@L8:dot:", "reference to data within values", "reference to iter"),
+        ("middle@L11:dot:", "reference to data within values", "reference to values"),
+        ("taken@L15:dot:", "taken is a mutable reference to a", "reference to option"),
+        ("slot@L20:dot:", "the Some payload of owned", "reference to a"),
+    ] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "missing {prefix}");
+        for (id, text, ..) in marks {
+            assert!(text.contains(required), "{id}: expected {required:?}, got {text}");
+            assert!(!text.contains(forbidden), "{id}: {text}");
+        }
+    }
+    // The standard Iterator forwarding impl for &mut I knows nothing about
+    // this caller's element storage. Neither the borrowed iterator object nor
+    // its reference slot is the yielded i32's referent (runtime pointer pins).
+    for prefix in ["forwarded_item@", "forwarded_loop_item@"] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(!marks.is_empty(), "missing {prefix}");
+        for (id, text, ..) in marks {
+            assert!(!text.contains("is a shared reference to") && !text.contains("can refer to"), "guessed iterator referent {id}: {text}");
+        }
+    }
+}
+
+/// The borrow is through the reference in s.v's Some payload. Its typed
+/// payload fact must also label the separate region restriction, rather
+/// than exposing MIR downcast syntax as if it were a Rust expression.
+#[test]
+fn single_v2_region_constraint_labels() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_part_loan_titles").timeline_panel_string();
+    let marks = rv_elements(&svg, "x@L70:dot:");
+    assert!(!marks.is_empty());
+    for (id, text, ..) in marks {
+        let (_, constraint) = text.split_once("The borrow checker keeps ").expect("missing region explanation");
+        assert!(constraint.contains("what the value inside s.v points to"), "{id}: {text}");
+        assert!(!text.contains(" as Some)"), "{id}: {text}");
+    }
 }

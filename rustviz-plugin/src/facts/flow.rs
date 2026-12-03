@@ -74,6 +74,8 @@ pub(crate) enum Unknown {
     /// A projection the definition can't select (another enum variant, an
     /// index into a new array, a part of a constant).
     Projection(#[serde(serialize_with = "location")] Location),
+    /// This alternative constructs another enum variant, without this slot.
+    Absent(#[serde(serialize_with = "location")] Location),
     /// A raw pointer's referent.
     RawPointer(#[serde(serialize_with = "location")] Location),
 }
@@ -152,6 +154,54 @@ pub(crate) struct Provenance<'tcx> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(crate) enum Class { Definite, Alternatives, Incomplete, Unknown }
 
+/// A reference's target, distinct from the region constraints on its value.
+/// `within` is an exact library view relationship (an element or subslice),
+/// not permission to call the enclosing collection the exact referent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Referent<'tcx> {
+    pub place: Place<'tcx>,
+    pub within: bool,
+    /// The immediate address used to create a reborrow, when different from
+    /// the resolved target. This is a historical path, not the pointer's slot.
+    pub reborrow: Option<Place<'tcx>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReferenceTargets<'tcx> {
+    pub targets: Vec<Referent<'tcx>>,
+    pub unknown: BTreeSet<&'static str>,
+    pub absent: bool,
+    pub iterator: bool,
+}
+
+impl<'tcx> ReferenceTargets<'tcx> {
+    fn unknown(reason: &'static str) -> Self {
+        Self { targets: Vec::new(), unknown: BTreeSet::from([reason]), absent: false, iterator: false }
+    }
+
+    fn one(place: Place<'tcx>) -> Self {
+        Self { targets: vec![Referent { place, within: false, reborrow: None }], unknown: BTreeSet::new(), absent: false, iterator: false }
+    }
+
+    pub(super) fn add(&mut self, other: Self) {
+        for target in other.targets {
+            if !self.targets.contains(&target) { self.targets.push(target); }
+        }
+        self.unknown.extend(other.unknown);
+        self.absent |= other.absent;
+        self.iterator |= other.iterator;
+    }
+
+    pub(crate) fn class(&self) -> Class {
+        match (self.targets.len(), self.unknown.is_empty()) {
+            (0, _) => Class::Unknown,
+            (_, false) => Class::Incomplete,
+            (1, true) => Class::Definite,
+            _ => Class::Alternatives,
+        }
+    }
+}
+
 
 impl<'tcx> Provenance<'tcx> {
     fn unknown(why: Unknown) -> Self {
@@ -184,7 +234,7 @@ impl<'tcx> Provenance<'tcx> {
         (self.unknown.is_empty() && !self.alternatives.is_empty()).then_some(self.alternatives.as_slice())
     }
 
-    fn add(&mut self, other: Self) {
+    pub(super) fn add(&mut self, other: Self) {
         for traced in other.alternatives {
             // The same source on two paths is one source.
             if let Some(same) = self.alternatives.iter_mut().find(|t| t.origin == traced.origin) {
@@ -664,7 +714,7 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 if rest.is_empty() { return traced(Origin::New { at, what: "aggregate" }); }
                 let rest = match (&**kind, rest) {
                     (AggregateKind::Adt(def, variant, ..), [ProjectionElem::Downcast(_, v), rest @ ..])
-                        if self.tcx.adt_def(*def).is_enum() => if v == variant { rest } else { return Provenance::unknown(Unknown::Projection(at)) },
+                        if self.tcx.adt_def(*def).is_enum() => if v == variant { rest } else { return Provenance::unknown(Unknown::Absent(at)) },
                     (AggregateKind::Adt(def, ..), _) if self.tcx.adt_def(*def).is_enum() => return Provenance::unknown(Unknown::Projection(at)),
                     (_, rest) => rest,
                 };
@@ -710,6 +760,323 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         };
         let base = Place { local: place.local, projection: self.tcx.mk_place_elems(&place.projection[..k]) };
         self.through_reference(base, &place.projection[k + 1..], at, stop, true)
+    }
+
+    /// Complete, typed referents of a reference value. This interprets the
+    /// same reaching definitions as transfers; it never uses region membership
+    /// or a loan's first holder as evidence about a pointer's contents.
+    pub(crate) fn reference_targets(&self, place: Place<'tcx>, at: Location,
+        calls: &super::call_relationships::CallRelationships) -> ReferenceTargets<'tcx> {
+        self.reference_targets_inner(place, at, calls, &mut BTreeSet::new())
+    }
+
+    /// Reference-valued components of a product or enum, selected by typed
+    /// MIR projections. Opaque library storage (including PhantomData) is not
+    /// a collection of reference values merely because its type has a region.
+    pub(crate) fn reference_components(&self, place: Place<'tcx>, at: Location,
+        calls: &super::call_relationships::CallRelationships) -> Vec<(Place<'tcx>, ReferenceTargets<'tcx>)> {
+        use rustc_middle::ty::TyKind;
+        let mut work = vec![place];
+        let mut out = Vec::new();
+        while let Some(p) = work.pop() {
+            match *p.ty(self.body, self.tcx).ty.kind() {
+                TyKind::Ref(..) => out.push((p, self.reference_targets(p, at, calls))),
+                TyKind::Tuple(fields) => for (i, ty) in fields.iter().enumerate() {
+                    work.push(p.project_deeper(&[ProjectionElem::Field(i.into(), ty)], self.tcx));
+                },
+                TyKind::Closure(_, args) => for (i, ty) in args.as_closure().upvar_tys().iter().enumerate() {
+                    work.push(p.project_deeper(&[ProjectionElem::Field(i.into(), ty)], self.tcx));
+                },
+                TyKind::Adt(def, args) if def.did().is_local()
+                    || self.tcx.is_diagnostic_item(rustc_span::sym::Option, def.did())
+                    || self.tcx.is_diagnostic_item(rustc_span::sym::Result, def.did()) => {
+                    if def.is_union() { continue; }
+                    for (v, variant) in def.variants().iter_enumerated() {
+                        let base = if def.is_enum() { p.project_deeper(&[ProjectionElem::Downcast(Some(variant.name), v)], self.tcx) } else { p };
+                        for (i, field) in variant.fields.iter_enumerated() {
+                            work.push(base.project_deeper(&[ProjectionElem::Field(i, field.ty(self.tcx, args))], self.tcx));
+                        }
+                    }
+                }
+                TyKind::Array(_, size) => if let Some(n) = size.try_to_target_usize(self.tcx)
+                    .filter(|n| *n <= super::schema::MAX_NAMED_ARRAY_LEN as u64) {
+                    for offset in 0..n {
+                        work.push(p.project_deeper(&[ProjectionElem::ConstantIndex { offset, min_length: n, from_end: false }], self.tcx));
+                    }
+                },
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn reference_targets_inner(&self, place: Place<'tcx>, at: Location,
+        calls: &super::call_relationships::CallRelationships,
+        active: &mut BTreeSet<(PlaceKey, Location)>) -> ReferenceTargets<'tcx> {
+        let key = (place_key(place), at);
+        if !active.insert(key.clone()) { return ReferenceTargets::unknown("cycle"); }
+        let provenance = self.value(place, at, Stop::Contents);
+        let mut out = ReferenceTargets::default();
+        for why in provenance.unknown {
+            // A reference read from an enum payload can only run on a path
+            // with that payload. Absence is distinct from an unknown source.
+            if matches!(why, Unknown::Absent(_)) { out.absent = true; continue; }
+            if let Unknown::Clobbered(write) = why {
+                if self.iterator_advance(place, write) {
+                    // next changes a slice iterator's position, not the origin
+                    // of its remaining elements. A back-edge through that
+                    // preserving operation contributes no new target. Other
+                    // writes and opaque iterator constructors stay unknown.
+                    if !active.contains(&(place_key(place), write)) {
+                        out.add(self.reference_targets_inner(place, write, calls, active));
+                    }
+                    continue;
+                }
+            }
+            out.unknown.insert(match why {
+                Unknown::NoDefinition => "no definition",
+                Unknown::Clobbered(_) => "written through a borrow",
+                Unknown::Partial(_) => "partly stored",
+                Unknown::Opaque(_) => "opaque store",
+                Unknown::Cycle => "cycle",
+                Unknown::Projection(_) => "projection",
+                Unknown::Absent(_) => unreachable!(),
+                Unknown::RawPointer(_) => "raw pointer",
+            });
+        }
+        for traced in provenance.alternatives {
+            out.add(match traced.origin {
+                Origin::Borrow { at: issued, referent, .. } => {
+                    let mut targets = self.target_address(&referent, calls, active);
+                    if let Some(StatementKind::Assign(a)) = self.body[issued.block].statements.get(issued.statement_index).map(|s| &s.kind) {
+                        if let Rvalue::Ref(_, _, borrowed) = a.1 {
+                            if reference_deref(self.tcx, self.body, borrowed).is_some() {
+                                for target in &mut targets.targets {
+                                    if target.place != borrowed { target.reborrow = Some(borrowed); }
+                                }
+                            }
+                        }
+                    }
+                    targets
+                }
+                Origin::Place(p) if p.ty(self.body, self.tcx).ty.is_ref() =>
+                    ReferenceTargets::one(self.tcx.mk_place_deref(p)),
+                Origin::CallResult { call, projection } => self.call_targets(call, &projection, calls, active),
+                Origin::Constant { .. } => ReferenceTargets::unknown("constant reference"),
+                _ => ReferenceTargets::unknown("not a reference origin"),
+            });
+        }
+        active.remove(&key);
+        out
+    }
+
+    fn iterator_advance(&self, place: Place<'tcx>, at: Location) -> bool {
+        let TerminatorKind::Call { func, args, .. } = &self.body[at.block].terminator().kind else { return false };
+        let Some((def, generics)) = func.const_fn_def() else { return false };
+        if !self.tcx.is_lang_item(def, rustc_hir::LangItem::IteratorNext) { return false; }
+        let Ok(Some(instance)) = rustc_middle::ty::Instance::try_resolve(self.tcx, self.body.typing_env(self.tcx), def,
+            self.tcx.erase_and_anonymize_regions(generics)) else { return false };
+        let id = instance.def_id();
+        if id.is_local() || !matches!(self.tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std") { return false; }
+        let Some(receiver) = args.first().and_then(|a| a.node.place()) else { return false };
+        let address = self.place_of(self.tcx.mk_place_deref(receiver), at, Stop::Contents);
+        address.definite().is_some_and(|t| matches!(t.origin, Origin::Place(p) | Origin::Temporary(p) if p == place))
+    }
+
+    fn target_address(&self, origin: &Origin<'tcx>, calls: &super::call_relationships::CallRelationships,
+        active: &mut BTreeSet<(PlaceKey, Location)>) -> ReferenceTargets<'tcx> {
+        match origin {
+            Origin::Place(p) | Origin::Temporary(p) => ReferenceTargets::one(*p),
+            Origin::CallResult { call, projection } => {
+                let Some(deref) = projection.iter().position(|p| *p == ProjectionElem::Deref) else {
+                    return ReferenceTargets::unknown("borrow of a call result");
+                };
+                let mut out = self.call_targets(*call, &projection[..deref], calls, active);
+                let suffix = &projection[deref + 1..];
+                if !suffix.is_empty() {
+                    for target in &mut out.targets {
+                        // A view's precise element is unknown. It cannot be
+                        // used to read a reference field from that element.
+                        if target.within || suffix.contains(&ProjectionElem::Deref) {
+                            return ReferenceTargets::unknown("projection through a view");
+                        }
+                        target.place = target.place.project_deeper(suffix, self.tcx);
+                    }
+                }
+                out
+            }
+            _ => ReferenceTargets::unknown("unnamed referent"),
+        }
+    }
+
+    fn call_targets(&self, call: Location, path: &[PlaceElem<'tcx>],
+        calls: &super::call_relationships::CallRelationships,
+        active: &mut BTreeSet<(PlaceKey, Location)>) -> ReferenceTargets<'tcx> {
+        use super::call_relationships::{Projection, ReturnSource};
+        use rustc_middle::ty::TyKind;
+        use rustc_span::{sym, Symbol};
+        let tcx = self.tcx;
+        let body = self.body;
+        let TerminatorKind::Call { func, args, destination, .. } = &body[call.block].terminator().kind else {
+            return ReferenceTargets::unknown("not a call");
+        };
+        let Some((def, generics)) = func.const_fn_def() else { return ReferenceTargets::unknown("indirect call"); };
+        let result_ty = destination.project_deeper(path, tcx).ty(body, tcx).ty;
+        let receiver = args.first().and_then(|a| a.node.place());
+        let receiver_targets = |active: &mut BTreeSet<_>| receiver.map_or_else(
+            || ReferenceTargets::unknown("constant receiver"),
+            |p| self.reference_targets_inner(p, call, calls, active));
+        if path.is_empty() && tcx.is_diagnostic_item(Symbol::intern("convert_identity"), def) {
+            return receiver_targets(active);
+        }
+        let standard = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def,
+            tcx.erase_and_anonymize_regions(generics)).ok().flatten().is_some_and(|instance| {
+                let id = instance.def_id();
+                !id.is_local() && matches!(tcx.crate_name(id.krate).as_str(), "core" | "alloc" | "std")
+            });
+        let receiver_ty = receiver.map(|p| p.ty(body, tcx).ty).and_then(|ty| ty.builtin_deref(true));
+        let string = receiver_ty.and_then(|ty| ty.ty_adt_def()).is_some_and(|d| tcx.is_lang_item(d.did(), rustc_hir::LangItem::String));
+        let vec = receiver_ty.and_then(|ty| ty.ty_adt_def()).is_some_and(|d| tcx.is_diagnostic_item(sym::Vec, d.did()));
+        let slice = receiver_ty.is_some_and(|ty| matches!(ty.kind(), TyKind::Slice(_) | TyKind::Array(..) | TyKind::Str));
+        let protocol = super::draw_model::call_protocol(tcx, func);
+        if path.is_empty() && standard && protocol == Some("deref") {
+            let mut out = receiver_targets(active);
+            if receiver_ty.is_some_and(|ty| ty.is_box()) {
+                for target in &mut out.targets {
+                    if target.within { return ReferenceTargets::unknown("box in a view"); }
+                    target.place = tcx.mk_place_deref(target.place);
+                }
+            } else if string || vec {
+                for target in &mut out.targets { target.within = true; }
+            } else { return ReferenceTargets::unknown("unsupported deref"); }
+            return out;
+        }
+        if path.is_empty() && (tcx.is_diagnostic_item(Symbol::intern("string_as_str"), def)
+            || standard && protocol == Some("index") && (string || vec || slice)) {
+            let mut out = receiver_targets(active);
+            for target in &mut out.targets { target.within = true; }
+            return out;
+        }
+        // These inherent slice methods return a view into the receiver.
+        // Identity is the resolved library definition plus its impl type,
+        // never a user function with the same spelling.
+        let inherent = standard && tcx.impl_of_assoc(def).is_some_and(|imp| tcx.impl_opt_trait_ref(imp).is_none());
+        let name = tcx.item_name(def);
+        let option_payload = matches!(path, [ProjectionElem::Downcast(_, v), ProjectionElem::Field(f, _)]
+            if v.index() == 1 && f.index() == 0)
+            && destination.ty(body, tcx).ty.ty_adt_def().is_some_and(|d| tcx.is_diagnostic_item(sym::Option, d.did()));
+        if standard && tcx.is_lang_item(def, rustc_hir::LangItem::IteratorNext) && option_payload {
+            let Some(receiver) = receiver else { return ReferenceTargets::unknown("iterator receiver"); };
+            let places = self.place_of(tcx.mk_place_deref(receiver), call, Stop::Contents);
+            let Some(all) = places.complete() else { return ReferenceTargets::unknown("iterator receiver address"); };
+            let mut out = ReferenceTargets::default();
+            for traced in all {
+                match traced.origin {
+                    Origin::Place(p) | Origin::Temporary(p) => out.add(self.reference_targets_inner(p, call, calls, active)),
+                    _ => { out.unknown.insert("iterator receiver address"); }
+                }
+            }
+            // A reference to an iterator is not its element provenance. In
+            // particular std's Iterator impl for &mut I only forwards next;
+            // its receiver address does not establish the yielded referent.
+            if !out.iterator { return ReferenceTargets::unknown("iterator origin not established"); }
+            out.iterator = false;
+            return out;
+        }
+        if path.is_empty() && (tcx.is_diagnostic_item(Symbol::intern("slice_iter"), def)
+            || inherent && slice && name.as_str() == "iter_mut") {
+            let mut out = receiver_targets(active);
+            for target in &mut out.targets { target.within = true; }
+            out.iterator = true;
+            return out;
+        }
+        if path.is_empty() && standard && tcx.is_lang_item(def, rustc_hir::LangItem::IntoIterIntoIter) {
+            if receiver.is_some_and(|p| tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)
+                == tcx.erase_and_anonymize_regions(result_ty)) || slice || vec {
+                let mut out = receiver_targets(active);
+                if !slice && !vec && !out.iterator {
+                    return ReferenceTargets::unknown("iterator origin not established");
+                }
+                for target in &mut out.targets { target.within = true; }
+                out.iterator = true;
+                return out;
+            }
+        }
+        if inherent && (slice && option_payload && matches!(name.as_str(), "first" | "first_mut" | "last" | "last_mut")
+            || path.is_empty() && vec && matches!(name.as_str(), "as_slice" | "as_mut_slice")) {
+            let mut out = receiver_targets(active);
+            for target in &mut out.targets { target.within = true; }
+            return out;
+        }
+        if tcx.is_diagnostic_item(Symbol::intern("option_unwrap"), def) {
+            if let Some(receiver) = receiver {
+                let steps = [Projection::Variant(1), Projection::Field(0)];
+                if let Some(payload) = super::call_relationships::project(tcx, body, receiver, &steps) {
+                    return self.reference_targets_inner(payload.project_deeper(path, tcx), call, calls, active);
+                }
+            }
+        }
+        if inherent && receiver_ty.and_then(|ty| ty.ty_adt_def())
+            .is_some_and(|adt| tcx.is_diagnostic_item(sym::Option, adt.did())) {
+            if let Some(receiver) = receiver {
+                let source = tcx.mk_place_deref(receiver);
+                if name.as_str() == "take" && !path.is_empty() {
+                    return self.reference_targets_inner(source.project_deeper(path, tcx), call, calls, active);
+                }
+                if option_payload && matches!(name.as_str(), "as_ref" | "as_mut") {
+                    let Some(payload) = super::call_relationships::project(tcx, body, source,
+                        &[Projection::Variant(1), Projection::Field(0)]) else { return ReferenceTargets::unknown("option payload"); };
+                    let provenance = self.place_of(payload, call, Stop::Contents);
+                    let mut out = ReferenceTargets::default();
+                    if !provenance.unknown.is_empty() { out.unknown.insert("option receiver address"); }
+                    for traced in provenance.alternatives { out.add(self.target_address(&traced.origin, calls, active)); }
+                    return out;
+                }
+            }
+        }
+        let Some(steps) = super::call_relationships::projection(path) else { return ReferenceTargets::unknown("call result projection"); };
+        let sources = calls.call(call).and_then(|c| if steps.is_empty() { c.return_sources.clone() }
+            else { c.return_payloads.iter().find(|p| p.projection == steps).map(|p| p.sources.clone()) })
+            .or_else(|| super::call_relationships::result_slot_sources(tcx, func, &steps));
+        let Some(sources) = sources else { return ReferenceTargets::unknown("call result without a summary"); };
+        let mut out = ReferenceTargets::default();
+        for source in sources {
+            let (source, view) = match source {
+                ReturnSource::Input { index, projection, string_contents, within } => {
+                    let source = args.get(index).and_then(|a| a.node.place())
+                        .and_then(|p| super::call_relationships::project(tcx, body, p, &projection));
+                    (source, string_contents || within)
+                }
+                ReturnSource::Capture { field, projection } => {
+                    let source = receiver.and_then(|p| {
+                        let p = if p.ty(body, tcx).ty.is_ref() { tcx.mk_place_deref(p) } else { p };
+                        let TyKind::Closure(_, args) = p.ty(body, tcx).ty.kind() else { return None };
+                        let ty = *args.as_closure().upvar_tys().get(field)?;
+                        super::call_relationships::project(tcx, body,
+                            p.project_deeper(&[ProjectionElem::Field(field.into(), ty)], tcx), &projection)
+                    });
+                    (source, false)
+                }
+                ReturnSource::Absent => { out.absent = true; continue; }
+                ReturnSource::Constant => { out.unknown.insert("constant call result"); continue; }
+                ReturnSource::Unknown => { out.unknown.insert("incomplete call summary"); continue; }
+            };
+            let Some(source) = source else { out.unknown.insert("call input projection"); continue; };
+            let erase = |ty| tcx.erase_and_anonymize_regions(ty);
+            let source_ty = source.ty(body, tcx).ty;
+            let mut targets = if erase(source_ty) == erase(result_ty) || view && source_ty.is_ref() {
+                self.reference_targets_inner(source, call, calls, active)
+            } else if result_ty.builtin_deref(true).is_some_and(|ty| erase(ty) == erase(source_ty)) || view {
+                let provenance = self.place_of(source, call, Stop::Contents);
+                let mut targets = ReferenceTargets::default();
+                if !provenance.unknown.is_empty() { targets.unknown.insert("call input address"); }
+                for traced in provenance.alternatives { targets.add(self.target_address(&traced.origin, calls, active)); }
+                targets
+            } else { ReferenceTargets::unknown("call input type") };
+            if view { for target in &mut targets.targets { target.within = true; } }
+            out.add(targets);
+        }
+        out
     }
 
     /// Where the whole result of the call at `call` (or a reborrow of the

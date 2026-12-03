@@ -152,64 +152,16 @@ pub(crate) fn has_partial_move(cell: &Cell) -> bool {
         || cell.parts.as_ref().is_some_and(|p| !p.moved.is_empty() || !p.maybe.is_empty())
 }
 
-/// Lenders of the reference value, as opposed to loans restricting its slot.
-/// Keep the complete possible set and discard reborrow ancestors. A call's
-/// lifetime tie alone does not identify the returned place (it may be a
-/// projection or a different reference), so it cannot support a referent claim.
-/// An unresolved member makes the entire set unknown: never name a subset.
-/// `contents` (M0): the loans whose references the slot can actually
-/// contain here, from the model's value flow; others only restrict.
-pub(crate) fn reference_lenders(
-    rap: &ResourceAccessPoint,
-    table: &StateTable,
-    function: FunctionStart,
-    cell: &Cell,
-    columns: &impl ColumnIndex,
-    contents: Option<&BTreeSet<usize>>,
-) -> Option<BTreeSet<String>> {
-    if !rap.is_ref() || cell.init != Init::Own
-        || rap.ref_local().is_some_and(|local| cell.local != Some(local))
-        || cell.reference_live() != Some(true)
-    {
-        return None;
-    }
-    let loans: Vec<_> = cell.holds.iter().map(|&id| table.loan(function, id)).collect::<Option<_>>()?;
-    let ancestors: BTreeSet<_> = loans.iter().flat_map(|loan| &loan.made_through).collect();
-    let mut labels = BTreeSet::new();
-    // (A held loan the slot can't contain: neither it, a loan it reborrows,
-    // nor one made through it is among the slot's contents.)
-    let contained = |loan: &&crate::facts::LoanInfo| contents.is_none_or(|c| c.contains(&loan.loan)
-        || loan.made_through.iter().any(|id| c.contains(id))
-        || loans.iter().any(|other| c.contains(&other.loan) && other.made_through.contains(&loan.loan)));
-    for loan in loans.iter().filter(|loan| !ancestors.contains(&loan.loan) && contained(loan)) {
-        let direct = cell.local.is_some_and(|local| loan.direct_locals.contains(&local))
-            || loan.direct_holders.iter().any(|holder| holder == rap.name());
-        if !direct || loan.region_holder.as_ref() == Some(rap.name())
-            || loan.via_call.iter().any(|holder| holder == rap.name())
-        {
-            return None;
-        }
-        // `direct_holders` can include a value reached through an unnamed
-        // intermediate reference. Only a complete MIR store proves that its
-        // referent is this loan's exact place (rather than a field within it).
-        let incoming_parameter = loan.source == "caller" && loan.lender_local == cell.local;
-        if !incoming_parameter && !loan.holder_stores.iter().any(|store|
-            store.complete && Some(store.place.local) == cell.local.map(|local| local.index())
-                && store.place.name == *rap.name())
-        {
-            return None;
-        }
-        let label = if loan.source == "caller" {
-            format!("the caller's value (initially {})", styled_name_html(&loan.lender))
-        } else if let Some(payload) = &loan.payload {
-            hover_messages::projected_place_html(payload)
-        } else {
-            display_loan_sources(table, function, rap.name(), &BTreeSet::from([loan.loan]), columns)
-                .into_iter().next().flatten()?
-        };
-        labels.insert(label);
-    }
-    (!labels.is_empty()).then_some(labels)
+/// Labels are presentation of the model's complete typed target set. Region
+/// occupancy never supplies a missing target, including for call results.
+pub(crate) fn reference_target_labels(targets: &[crate::facts::draw_model::ReferenceTarget]) -> BTreeSet<String> {
+    targets.iter().map(|target| {
+        let name = styled_name_html(&target.place.name);
+        let name = if target.caller { format!("the caller's value (initially {name})") } else { name };
+        let name = if target.within { format!("data within {name}") } else { name };
+        target.reborrow.as_ref().map_or_else(|| name.clone(), |via|
+            format!("{name} (reborrowed through {})", styled_name_html(&via.name)))
+    }).collect()
 }
 
 pub(crate) fn reference_lender_title(rap: &ResourceAccessPoint, lenders: &BTreeSet<String>) -> String {
@@ -541,11 +493,10 @@ pub(crate) fn model_holder_title(
         // An unresolved member must not turn a subset into the whole value.
         if sources.iter().all(Option::is_some) && !sources.is_empty() {
             let names: Vec<_> = sources.into_iter().flatten().collect();
-            match &cell.occupancy {
-                Occupancy::Definite(_) => title.push_str(&format!(". Its stored references refer to {}", names.join(" and "))),
-                Occupancy::Alternatives(_) => title.push_str(&format!(". Its stored references can refer to {}", names.join(" or "))),
-                Occupancy::RegionRestrictionOnly(_) => title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and "))),
-                _ => {}
+            if matches!(cell.occupancy, Occupancy::RegionRestrictionOnly(_)) {
+                title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and ")));
+            } else {
+                title.push_str(&format!(". The borrow checker keeps {} borrowed while {n} is in use", names.join(" and ")));
             }
         }
     }
