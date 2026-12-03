@@ -54733,3 +54733,70 @@ fn geometry_cover_plan_geop34() {
     assert!(!rv_elements(&svg, "carried@L30:stop_bar").is_empty(), "the break arm's lane ends at its exit");
     assert!(rv_elements(&svg, "carried@L31-37:branch_line").is_empty(), "no arm lane past the join");
 }
+
+// Geometry P5 (cx-rv3-geoP5): typed terminal and merge boundaries the
+// model draws where a lane's line used to start or stop in mid-air, and
+// the scope-end claims they replaced. Flagged renderer only. Witnesses are
+// rustc programs in the round's artifacts (`probes/`).
+#[test]
+fn geometry_terminals_and_merges_geop5() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let findings = |name: &str, svg: &str| common::invariants::check(&common::invariants::parse(svg), &read_corpus(name));
+    let dot_tips = |svg: &str, prefix: &str| -> Vec<(String, String)> {
+        rv_elements(svg, prefix).into_iter().filter(|(id, ..)| id.contains(":dot:")).map(|(id, tip, ..)| (id, tip)).collect()
+    };
+    // A `break` out of a loop or labeled block doesn't end the scope of a
+    // place declared outside it: it is dropped where the function ends
+    // (probes/break_outer_scope.rs prints `drop s`, `drop a` after the
+    // block and the loop). No dot on the break's row says it goes out of
+    // scope there.
+    for (name, prefix) in [("block_break_skips_move_1286", "s@L14:"), ("block_break_and_tail_move_1504", "s@L10:"), ("loop_break_several_values", "a@L12:"),
+        ("loop_break_several_values", "b@L12:")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let wrong: Vec<_> = dot_tips(&svg, prefix).into_iter().filter(|(_, tip)| tip.contains("goes out of scope")).collect();
+        assert!(wrong.is_empty(), "{name}: {wrong:?}");
+    }
+    // The break's own effect stays path-conditioned (D10).
+    let svg = run_with_local_backend("block_break_and_tail_move_1504").timeline_panel_string();
+    assert!(dot_tips(&svg, "s@L10:dot:exit_path_move").iter().any(|(_, tip)| tip.contains("If the block ends through the `break` at L10, s's resource is moved")),
+        "the break's move is conditioned on its path");
+    // `binding` is moved into `value` (L6) before its scope ends (L7):
+    // nothing is dropped there (probes/dead_else_binding.rs drops the value
+    // once, at the end, through `value`).
+    let svg = run_with_local_backend("dead_else_1873").timeline_panel_string();
+    let tips = dot_tips(&svg, "binding@L7:dot:owner_go_out_of_scope");
+    assert!(!tips.is_empty() && tips.iter().all(|(_, tip)| tip.contains("No resource is dropped") && !tip.contains("Its resource is dropped")), "{tips:?}");
+    // `let s; if c { s = …; … }`: s is declared at the fork and assigned
+    // in one arm. Its arms divide it and the join says it may have no
+    // value (rustc E0381 for a use after the `if`, probes/deferred_one_branch_e0381.rs).
+    let svg = run_with_local_backend("deferred_init_one_branch").timeline_panel_string();
+    assert!(dot_tips(&svg, "s@L14:dot:branch_join").iter().any(|(_, tip)| tip.contains("may have no value")), "the join states the maybe-assigned value");
+    let bad: Vec<_> = findings("deferred_init_one_branch", &svg).into_iter().filter(|(inv, _)| inv.starts_with("line-")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+    // `loop { s = …; if … { break; } drop(s); }`: at the loop's head s may
+    // have been moved by the pass before (rustc E0382 "value moved here, in
+    // previous iteration of loop", probes/loop_head_e0382.rs), and the code
+    // after the loop is reached only through the `break`, where s owns its
+    // String.
+    let svg = run_with_local_backend("loop_exit_kept_1000").timeline_panel_string();
+    assert!(dot_tips(&svg, "s@L17:dot:branch_join").iter().any(|(_, tip)| tip.contains("the loop can come back here after s is moved further down")), "the loop head's merge");
+    assert!(!dot_tips(&svg, "s@L24:dot:loop_exit_kept").is_empty(), "the loop's exit where its breaks meet");
+    // A `loop` whose only way out is a `panic!` in its body: s's line ends at
+    // the panic, which says the code after it never runs (probes/never_returns.rs:
+    // the unwinding drops s).
+    let svg = run_with_local_backend("panic_in_endless_loop_1545").timeline_panel_string();
+    assert!(dot_tips(&svg, "s@L9:dot:owner_go_out_of_scope").iter().any(|(_, tip)| tip.contains("doesn't return here, so the code after it never runs")),
+        "the panic ends s's path");
+    // An unused `&self` parameter: its line ends where rustc's liveness
+    // ends its use, at a dot that says so (D9), not in mid-air.
+    let svg = run_with_local_backend("rc_clone_by_callee").timeline_panel_string();
+    assert!(dot_tips(&svg, "self@L8:dot:ref_last_use").iter().any(|(_, tip)| tip.contains("The reference self holds is not used after this point")), "self's last use");
+    // A let-chain's `else` entered from a failed later test (an unspanned
+    // jump in MIR): its loan end is drawn on the arm's entry row, not on
+    // the file's first line.
+    let svg = run_with_local_backend("edition2024/if_let_chain").timeline_panel_string();
+    assert!(dot_tips(&svg, "x@L1:").is_empty(), "no mark of x on line 1");
+    // A loop's closing brace, where the body's line goes round again.
+    let svg = run_with_local_backend("chain_wording_other_fn_1002").timeline_panel_string();
+    assert!(dot_tips(&svg, "p.name@L21:dot:loop_end").iter().any(|(_, tip)| tip.contains("p.name still holds its resource where the loop goes back to its start")), "the loop's end");
+}

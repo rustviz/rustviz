@@ -50,11 +50,6 @@ pub(crate) struct SingleBody {
     /// The ways out on each source row (`break`, `continue`, `return`,
     /// `?`), for the path-conditioned dots of D10.
     pub exits: BTreeMap<usize, Vec<Exit>>,
-    /// The lines of the loop or block each `break` or `continue` on a
-    /// source line leaves (its target expression's first and last line).
-    pub exit_scopes: BTreeMap<usize, Vec<(usize, usize)>>,
-    /// Each user variable's declaration line, by MIR local.
-    pub decl_lines: BTreeMap<usize, usize>,
     /// Each loan's kind (mutable?), by loan id, from its `Borrow` fact: a
     /// release's kind is its loan's.
     pub loan_kinds: BTreeMap<usize, bool>,
@@ -143,32 +138,6 @@ pub(crate) fn exit_rows(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::d
                 let line = self.tcx.sess.source_map().lookup_char_pos(e.span.lo()).line;
                 let row = self.out.entry(line).or_default();
                 if !row.contains(&exit) { row.push(exit); }
-            }
-            rustc_hir::intravisit::walk_expr(self, e);
-        }
-    }
-    let mut v = V { tcx, out: BTreeMap::new() };
-    rustc_hir::intravisit::Visitor::visit_body(&mut v, tcx.hir_body_owned_by(def_id));
-    v.out
-}
-
-/// The loop or block each `break` and `continue` of a body leaves, by the
-/// source line it is written on: the target expression's line span.
-pub(crate) fn exit_scopes(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId) -> BTreeMap<usize, Vec<(usize, usize)>> {
-    struct V<'tcx> { tcx: rustc_middle::ty::TyCtxt<'tcx>, out: BTreeMap<usize, Vec<(usize, usize)>> }
-    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
-        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
-            use rustc_hir::ExprKind;
-            let target = match e.kind {
-                ExprKind::Break(dest, _) | ExprKind::Continue(dest) => dest.target_id.ok(),
-                _ => None,
-            };
-            if let Some(rustc_hir::Node::Expr(t)) = target.map(|t| self.tcx.hir_node(t)) {
-                let sm = self.tcx.sess.source_map();
-                let span = t.span.source_callsite();
-                let lines = (sm.lookup_char_pos(span.lo()).line, sm.lookup_char_pos(span.hi()).line);
-                let row = self.out.entry(sm.lookup_char_pos(e.span.lo()).line).or_default();
-                if !row.contains(&lines) { row.push(lines); }
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
@@ -279,8 +248,6 @@ pub(crate) fn single_body<'tcx>(
         arm_labels: arm_labels(tcx, facts),
         loop_heads: model.loop_heads.clone(),
         exits: exit_rows(tcx, def_id),
-        exit_scopes: exit_scopes(tcx, def_id),
-        decl_lines: facts.vars.iter().map(|v| (v.local, v.decl_line)).collect(),
         loan_kinds: loan_kinds(facts),
         deref_writes: deref_writes(tcx, body, facts),
         boundary_hirs: BTreeMap::new(),
@@ -1635,14 +1602,21 @@ impl<'a> Ctx<'a> {
             }
             "join" => {
                 events.push("branch_join");
+                let perm = b.branch.as_ref().and_then(|key| self.place.plan.branches.get(key)?.join_cell.as_ref());
                 let join_info = b.branch.as_ref().and_then(|key| {
                         let branch = *self.body.branch_hirs.get(key)?;
                         let jc = self.table.join_cell(self.body.function.body, branch, self.rap)?;
-                        let perm = self.place.plan.branches.get(key).and_then(|pb| pb.join_cell.as_ref());
-                        Some((jc, perm))
-                    });
-                let text = if let Some((jc, perm)) = join_info {
-                    let cell = &jc.cell;
+                        Some((&jc.cell, Some(jc)))
+                    })
+                    // (A join that changes a place the branch doesn't
+                    // divide, with no join snapshot: the cell it observes.)
+                    .or_else(|| b.changed.then(|| b.point.and_then(|p| resolve_cell(self.table, self.body.function, self.column_key(), CellRef::Point(p)))
+                        .and_then(|o| o.cell.ok()).or(after_cell)).flatten().map(|cell| (cell, None)));
+                // (A loop's head the body goes round to with the value moved
+                // out, `draw_model`'s loop-head merge.)
+                let text = if b.changed && b.branch.is_none() && b.looped.is_some() {
+                    hm::event_dot_loop_head_maybe_moved(name)
+                } else if let Some((cell, jc)) = join_info {
                     if self.rap.is_ref() {
                         if cell.init == Init::Own && cell.reference_live() == Some(false) {
                             format!("{}. Its reference slot is still initialized.", hm::event_dot_branch_merge_borrow_ended(name))
@@ -1676,16 +1650,19 @@ impl<'a> Ctx<'a> {
                         hm::event_dot_branch_merge_move(
                             name, self.rap.drops_nothing(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(cell),
                         )
-                    } else if cell.init == Init::Maybe && cell.cause == Some("unassigned") {
+                    } else if cell.init == Init::Maybe && (cell.cause == Some("unassigned") || b.changed) {
                         hm::state_maybe_init(name, cell)
                     } else if cell.init == Init::Unassigned {
                         hm::event_dot_branch_merge_still_unassigned(name, &[])
                     } else if cell.init == Init::Partly || titles::has_partial_move(cell) {
                         titles::partly_moved_cell_title(
                             self.rap, self.table, self.body.function, b.row, cell,
-                            &|f| self.table.join_field_cell(self.body.function, jc, f),
+                            &|f| jc.and_then(|jc| self.table.join_field_cell(self.body.function, jc, f)),
                         )
-                        .unwrap_or_else(hm::event_dot_branch_merge_conditional_ends)
+                        // (At a merge the model adds, a part with no name of
+                        // its own, an enum's payload, may be moved out.)
+                        .unwrap_or_else(|| if b.changed && b.branch.is_none() { hm::state_unnamed_part(name, true) }
+                            else { hm::event_dot_branch_merge_conditional_ends() })
                     } else {
                         hm::event_dot_branch_merge_conditional_ends()
                     }
@@ -1695,6 +1672,50 @@ impl<'a> Ctx<'a> {
                     hm::event_dot_branch_merge_conditional_ends()
                 };
                 lines.push(text);
+            }
+            // A loop's closing brace, where the place's line goes round
+            // again, or (in a loop nothing breaks out of) runs on: the code
+            // after the loop never runs, so nothing is dropped here (#1057).
+            // A call that never returns, where the place's line ends: the
+            // code after it never runs, and whether anything is dropped
+            // depends on how the call leaves (a panic unwinds and drops it).
+            "never_returns" => if let Some(call) = &b.call {
+                events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+                let call = styled_name_html(call);
+                lines.push(if self.rap.is_ref() || self.rap.drops_nothing() {
+                    format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
+                } else {
+                    format!("{call} doesn't return here, so the code after it never runs. If it panics, {n}'s {res} is dropped as the panic unwinds; if it never ends or ends the program, it is never dropped")
+                });
+            }
+            // Where a loop's exits meet and the place holds its value on
+            // every one of them (`draw_model`'s loop exit).
+            "loop_exit" => if let Some(lp) = b.looped {
+                events.push("loop_exit_kept");
+                // (A recorded note for this exit, which knows whether every
+                // `break` comes after a new value, says it instead.)
+                let noted = self.annotations(b.row, AnnKind::Note).iter().any(|a| a.ingredients.iter()
+                    .any(|i| matches!(i, Ingredient::NoteEvent(ev) if matches!(**ev, ExternalEvent::LoopExitKept { .. }))));
+                let way = if lp.bare { "the code after the loop is reached only through a `break`, and it holds one at every `break`" }
+                    else { "it holds one on every way out of the loop" };
+                if !noted {
+                    lines.push(if self.rap.is_ref() { format!("{n} holds a reference here: {way}") }
+                        else if lp.bare { hm::event_dot_loop_exit_kept(name, false, self.rap.holds_value()) }
+                        else { format!("{n} owns a {res} here: it owns one on every way out of the loop") });
+                }
+            }
+            "loop_end" => if let Some(lp) = b.looped {
+                if lp.ends {
+                    events.push("loop_end");
+                    let what = if self.rap.is_ref() { "reference" } else { res };
+                    lines.push(format!("{n} still holds its {what} where the loop goes back to its start"));
+                } else {
+                    use crate::svg_generator::data::LoopExits;
+                    events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
+                    let owns = !self.rap.is_ref() && !self.rap.drops_nothing();
+                    let moved = self.place.boundaries.iter().any(|o| o.row >= lp.head && o.row <= lp.end && o.effects.contains(&Fx::Move));
+                    lines.push(hm::event_dot_loop_runs_on(name, owns, if lp.returns { LoopExits::Dropping } else { LoopExits::Other }, moved));
+                }
             }
             _ => {}
         }
@@ -2177,8 +2198,14 @@ impl<'a> Ctx<'a> {
                     let lender_side = self.arrows_at(b.row).any(|a| matches!(a,
                         Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } if l == name));
                     let holder_live = before.is_some_and(has_value);
+                    // (With no release arrow on the row, a lender's kinds are
+                    // those of the loans of it the boundary's facts end.)
+                    let ended_kinds = |kinds: BTreeSet<bool>, lender: bool| if kinds.is_empty() && lender {
+                        b.loans.iter().filter(|l| self.table.loan(self.body.function, **l).is_some_and(|info| info.lender == *name))
+                            .filter_map(|l| self.body.loan_kinds.get(l).copied()).collect()
+                    } else { kinds };
                     if holder_live && (holder_side || !lender_side && self.rap.is_ref()) {
-                        let kinds = self.released_kinds(b.row, name, false);
+                        let kinds = ended_kinds(self.released_kinds(b.row, name, false), false);
                         let mutable = if kinds.len() == 1 {
                             kinds.contains(&true)
                         } else {
@@ -2207,7 +2234,7 @@ impl<'a> Ctx<'a> {
                         }
                     }
                     if lender_side || !holder_side && !self.rap.is_ref() {
-                        let kinds = self.released_kinds(b.row, name, true);
+                        let kinds = ended_kinds(self.released_kinds(b.row, name, true), true);
                         let mutable = if kinds.len() == 1 { kinds.contains(&true) } else { before.is_some_and(|p| p.mutable) };
                         events.push(if mutable { "mutable_reacquire" } else { "static_reacquire" });
                         let dead_holder = self.arrows_at(b.row).find_map(|a| match a {
@@ -2333,9 +2360,7 @@ impl<'a> Ctx<'a> {
         // A `break` or `continue` out of a loop or block the place isn't
         // declared in ends the leg's path, not the place's scope: the place
         // lives on where the loop or block goes on.
-        let breaks_past_decl = breaks_only(self.body, b.row)
-            && self.place.local.and_then(|l| self.body.decl_lines.get(&l)).is_some_and(|decl| self.body.exit_scopes.get(&b.row)
-                .is_some_and(|scopes| !scopes.is_empty() && scopes.iter().all(|&(lo, hi)| *decl < lo || *decl > hi)));
+        let breaks_past_decl = b.route.as_ref().is_some_and(|r| r.outlived);
         let path_end_only = b.structure == "fn_exit" && b.effects.is_empty() && breaks_past_decl;
         let ends = !early_exit && !path_end_only && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
             || b.effects.contains(&Fx::Drop) && !reassigned_val);
@@ -2469,15 +2494,18 @@ impl<'a> Ctx<'a> {
                 lines.push(format!("{cond}, {n} goes out of scope here"));
             }
         }
+        // A reference's last use (D9) that nothing else on the row states:
+        // its line ends here, where rustc's liveness ends its use. What it
+        // borrows stays borrowed as long as the borrow checker says (a
+        // caller's loan, until the call returns), and no destructor runs.
+        if events.is_empty() && b.effects.is_empty() && b.attachment == Some(crate::facts::draw_model::Attachment::LivenessEnd)
+            && self.rap.is_ref()
+        {
+            events.push("ref_last_use");
+            lines.push(format!("The reference {n} holds is not used after this point"));
+        }
         (events, lines, draw_drop)
     }
-}
-
-/// Whether the ways out written on `row` are all `break`s or `continue`s
-/// (none leaves the function).
-fn breaks_only(body: &SingleBody, row: usize) -> bool {
-    body.exits.get(&row).is_some_and(|exits| !exits.is_empty()
-        && exits.iter().all(|e| matches!(e, Exit::BreakLoop | Exit::BreakBlock | Exit::Continue)))
 }
 
 fn arrow_row(arrow: &Arrow) -> usize {
@@ -2611,7 +2639,17 @@ fn render_with(
         // on the lane its branch leaves, at the branch's anchor.
         let mut at: BTreeMap<(String, usize), DotEntry> = BTreeMap::new();
         for b in &place.boundaries {
-            if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup") { continue; }
+            if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup" | "loop_end" | "loop_exit" | "never_returns") { continue; }
+            // A join no arm reaches, that leaves the place no value: every
+            // arm's lane ended inside the branch (moved in each arm), and no
+            // arm's edge into the join holds a value (nor is an arm with no
+            // rows of its own drawn inactive up to it); nothing meets there.
+            if b.structure == "join" && !b.changed && b.branch.as_ref().and_then(|key| Some((key, plan.get(key)?))).is_some_and(|(key, pb)|
+                !pb.join_cell.as_ref().is_some_and(Permission::has_value) && pb.join.is_some_and(|j| pb.arms.iter().all(|a| {
+                    let lane = arm_lane(pb.lane.as_deref().unwrap_or(""), key, a.index);
+                    a.exit.as_ref().is_some_and(|e| !e.has_value()) && (a.rows.is_some() || !pb.fork_cell.as_ref().is_some_and(Permission::has_value))
+                        && !place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to >= j))
+                }))) { continue; }
             // The model can name one path with its arms in either order
             // ("65.0/58.1", "58.1/65.0"): read the boundary's path from both.
             let canon = |l: &str| { let mut c: Vec<String> = l.split('/').filter(|c| !c.is_empty()).map(str::to_owned).collect(); c.sort_unstable(); c };
@@ -2636,6 +2674,22 @@ fn render_with(
                 .map(|iv| &iv.state);
             // The place keeps a value on this leg past the row (a point
             // observed after it), not just at the row itself.
+            // (A scope end or drop no stroke of its lane arrives at, after
+            // the path ran on a deeper leg the boundary's leg doesn't name
+            // (an arm the place isn't divided at): the place's state before
+            // it is the table's cell right before the boundary's statement,
+            // when that holds no value. Not at a reassignment.)
+            let lane = lane_at(&b.leg, b.row);
+            let arrives = place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.from < b.row && sp.to >= b.row));
+            let reassigns = place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Init));
+            let exact_before = (!arrives && !reassigns && b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)))
+                .then(|| b.at.or_else(|| b.point.map(|p| match p {
+                    crate::facts::schema::SegmentPoint::Before(at) | crate::facts::schema::SegmentPoint::After(at) => at,
+                    crate::facts::schema::SegmentPoint::Edge { from, .. } => from,
+                }))).flatten()
+                .and_then(|at| vd.state_table.row_plan_cell(body.function, ctx.column_key(), crate::facts::schema::SegmentPoint::Before(at)))
+                .map(|o| permission_of(o.cell));
+            let before = match &exact_before { Some(p) if !p.has_value() => Some(p), _ => before };
             let continues = path.iter().any(|iv| has_value(&iv.state) && iv.to > b.row);
             // A boundary on an arm the place isn't divided at, drawn on the
             // lane the branch leaves: when that arm leaves (a `break`, a
@@ -2668,13 +2722,21 @@ fn render_with(
                     .any(|c| c.from <= b.row && c.to > b.row && has_value(&c.state));
             let joined_own = b.structure == "join" && b.branch.as_ref().and_then(|key| plan.get(key)?.join_cell.as_ref())
                 .is_some_and(|p| p.init == "own" && !p.partial);
-            let (events, lines, draw_drop) = ctx.dot(b, starts, before, continues, reassigned, joined_own, leaves_undivided);
+            let (mut events, lines, draw_drop) = ctx.dot(b, starts, before, continues, reassigned, joined_own, leaves_undivided);
+            // (A reference's last use is a dot only where its line ends on
+            // its lane: where the lane's line goes on past the row, the use
+            // ends on another path, an arm the place isn't divided at.)
+            if events == ["ref_last_use"] && place.plan.lanes.get(&lane_at(&b.leg, b.row))
+                .is_some_and(|l| l.spans.iter().any(|sp| sp.from <= b.row && sp.to > b.row)) { events.clear(); }
             if events.is_empty() { continue; }
             let (lane, mark) = if matches!(b.structure, "fork" | "join") {
                 // The lane its own branch leaves (the boundary names the
                 // branch: two can fork or join on one row).
                 match b.branch.as_ref().filter(|key| forked.contains(key)).and_then(|key| Some((key, plan.get(key)?.lane.clone()?))) {
                     Some((key, lane)) => (lane, Some((b.structure == "join", key.clone()))),
+                    // (A join that changes a place the branch doesn't
+                    // divide: a dot on the lane it is on.)
+                    None if b.structure == "join" && b.changed => (lane, None),
                     None => continue,
                 }
             } else { (lane, None) };
@@ -2684,6 +2746,25 @@ fn render_with(
             entry.drop |= draw_drop;
             if entry.mark.is_none() { entry.mark = mark; }
         }
+        // An arm whose place's scope ends on its branch's join row (a
+        // binding a let-chain's condition makes, dropped as the arm or the
+        // failed condition leaves): its lane ends at that dot, with no
+        // slant to the join. A join every arm's lane ends before, or at
+        // such a dot, joins nothing: no join dot either.
+        let ends_at = |at: &BTreeMap<(String, usize), DotEntry>, lane: &str, row: usize| at.get(&(lane.to_owned(), row))
+            .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope")));
+        let empty_joins: Vec<(String, usize)> = at.iter().filter(|(_, e)| e.events == ["branch_join"])
+            .filter_map(|((lane, row), e)| {
+                let key = e.mark.as_ref().filter(|(join, _)| *join)?.1.clone();
+                let pb = plan.get(&key)?;
+                let reaches = pb.arms.iter().any(|a| {
+                    let arm = arm_lane(pb.lane.as_deref().unwrap_or(""), &key, a.index);
+                    place.plan.lanes.get(&arm).is_some_and(|l| l.spans.iter().any(|sp| sp.to >= *row)) && !ends_at(&at, &arm, *row)
+                });
+                let all_end = pb.arms.iter().any(|a| ends_at(&at, &arm_lane(pb.lane.as_deref().unwrap_or(""), &key, a.index), *row));
+                (!reaches && all_end && !pb.join_cell.as_ref().is_some_and(has_value)).then(|| (lane.clone(), *row))
+            }).collect();
+        for k in empty_joins { at.remove(&k); }
         // A reference written through (`*slot = &ALT;`, MIR's deref write)
         // whose dot states nothing else: the write, not a new loan.
         if rap.is_ref() {
@@ -2852,7 +2933,7 @@ fn render_with(
                     let left = at.contains_key(&(lane.clone(), q)).then(|| place.legs.get(&span.leg)
                             .and_then(|ivs| ivs.iter().filter(|iv| iv.from == q).last()))
                         .flatten().map(|iv| iv.state.clone());
-                    if to_join && left.as_ref().is_none_or(has_value) {
+                    if to_join && left.as_ref().is_none_or(has_value) && !ends_at(&at, lane, q) {
                         let out = left.filter(has_value).unwrap_or_else(|| state.clone());
                         let out_title = || if out == *state { seg_title() } else {
                             stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, false, false)
@@ -3034,7 +3115,9 @@ fn render_with(
                     // Slanted in from the fork, out to the join, vertical on
                     // the arm's column between.
                     let top = if p == fork { anchors.top.get(&lane).copied().unwrap_or(fork_y) } else { anchors.on_lane(&lane, y1) };
-                    let to_join = join_y.filter(|_| q == join);
+                    // (Not into a join the arm's scope end on the join row
+                    // ends it before.)
+                    let to_join = join_y.filter(|_| q == join && !ends_at(&at, &lane, join));
                     let low = match to_join { Some(join_y) => anchors.bottom.get(&lane).copied().unwrap_or(join_y), None => anchors.on_lane(&lane, y2) };
                     let mut segments = Vec::new();
                     // (An arm entered on a dot of its own already has its
