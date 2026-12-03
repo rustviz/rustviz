@@ -56360,6 +56360,106 @@ fn contract_verified_false_marks_fx_rules() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// cal1o: the contract check calibrated against ver8's hand judgments
+/// (`judged-contract.tsv`, its 120 records, and the three false sample
+/// marks the check passed). Each row is one judged record whose verdict
+/// intU7's check got wrong, and the corrected predicate's verdict now; on
+/// intU7 every row fails (cx-rv3-cal1o.report.md lists each base record).
+/// Evidence, from rustc: p.id/p.b are intact Strings dropped on every
+/// normal path (F002/F006); a competing use of o/v/vr/a/w where the
+/// iterator or q carries the loan gets E0502/E0499 (F008–F036); `Box::leak`
+/// and `id` return `&mut i32`/`&String` whose referent the callee
+/// receives (F001/F016/F023/F028); the loop assigns s/p before every
+/// `break` (F004/F026); r2 = &*m is a local loan that ends (F005); h.r's
+/// old `longest` value may refer to s or t (F025/F038); jl's owner stroke
+/// precedes `drop(jl.a)` and the diagonal follows it (F031); `*bp = P {..}`
+/// replaces bp's whole pointee, b included (F019). No loan is
+/// issued for a string literal (NLL BorrowSet; c6_10's `msg` passed as
+/// `&'static str`), so no `<static>` lender is owed (C001/C007/C033) or
+/// stateable (STATIC.F1); h.r gets &t only at L5 (C005); p.name/e's parts
+/// leave on a `return` (C008/C036) and t's fields are restored by the swap
+/// (C011); `it` keeps v's loan through `v.iter()`'s result (C026); `**pp =
+/// s4` stores into the referent, the slot pp is unchanged (S059, E0308
+/// assigning a B to the slot); `o.0`/`pm.0` on an `Option` is E0609
+/// (S072/S080); the one-row block's `b` leaves its scope at L3 (P002).
+#[test]
+fn contract_calibration_cal1o() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    #[derive(Debug)]
+    enum Want { NoForbidden(&'static str), Forbidden(&'static str), NoMissing(&'static str, &'static [&'static str]),
+        Missing(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]) }
+    use Want::*;
+    let pins: &[(&str, &str, &str, &str, usize, Want)] = &[
+        // Forbidden false alarms.
+        ("F002", "edition2024/if_let_chain_field_move", "dot", "p.id", 15, NoForbidden("DROP.F4")),
+        ("F006", "let_else_exit_drops_906", "dot", "p.b", 33, NoForbidden("DROP.F4")),
+        ("F008", "edition2024/progen_1906_review_iterator_break", "branch_line", "o", 3, NoForbidden("G6.F1")),
+        ("F009", "if_exit_borrow_end", "line", "v", 7, NoForbidden("G6.F1")),
+        ("F030", "edition2024/progen_1906_1127_remaining_04", "line", "vr", 8, NoForbidden("G6.F1")),
+        ("F034", "rv3_option_holder_title_1880", "line", "a", 49, NoForbidden("G6.F1")),
+        ("F036", "for_break_borrow_end", "line", "w", 27, NoForbidden("G6.F1")),
+        ("F001", "p4_iterator_review", "arrow", "Box::leak", 13, NoForbidden("ARROW.F3")),
+        ("F016", "known_bugs/1715_nested_downgrade", "arrow", "id", 9, NoForbidden("ARROW.F3")),
+        ("F023", "known_bugs/1715_nested_downgrade", "arrow", "downgrade", 36, NoForbidden("ARROW.F3")),
+        ("F028", "known_bugs/1715_nested_downgrade", "arrow", "id", 18, NoForbidden("ARROW.F3")),
+        ("F004", "loop_exit_kept_1000", "dot", "s", 24, NoForbidden("REASSIGN.F1")),
+        ("F026", "loop_exit_kept_1000", "dot", "p", 60, NoForbidden("REASSIGN.F1")),
+        ("F005", "edition2024/progen_1968_6607_nested_caller_return", "dot", "r2", 10, NoForbidden("REL.F4")),
+        ("F025", "known_bugs/1604_field_two_lender_repoint", "arrow", "h.r", 21, NoForbidden("ARROW.F1")),
+        ("F038", "rv3_issues/1588_field_repoint_two_lender_branch", "arrow", "h.r", 12, NoForbidden("ARROW.F1")),
+        ("F031", "known_bugs/1595_struct_arm_parts_moved", "branch_line", "jl", 271, NoForbidden("OWN.F1")),
+        ("F019", "box_payload_reassign_893", "dot", "bp.b", 34, NoForbidden("REASSIGN.F1")),
+        // Missing false alarms, and the accurate demands that replace them.
+        ("C001", "for_ref_copy_str", "line", "pairs", 23, NoMissing("OWN.C4", &[])),
+        ("C005", "repeated_field_loan_1888", "bracket", "h.r", 4, NoMissing("REF.R2", &[])),
+        ("C008", "early_return_field_1141", "dot", "p.name", 9, NoMissing("PART.R2", &[])),
+        ("C011", "known_bugs/1138_tuple_self_swap", "dot", "t.0", 5, NoMissing("PART.R2", &[])),
+        ("C028", "rv3_issues/1804_runtime_moved_or_unassigned", "line", "x", 8, NoMissing("OWN.C3", &[])),
+        ("C033", "arm_binding_value_1327", "dot", "r5", 42, NotRequired("REL.H1", &["<static>"])),
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, NotRequired("OWN.C4", &["<static>"])),
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, Missing("OWN.C4", &["s1", "s2"])),
+        ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NotRequired("REL.R2", &["iter"])),
+        ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, Missing("REL.R2", &["it"])),
+        ("C036", "early_return_field_1141", "dot", "e", 43, NotRequired("PART.R2", &["partial"])),
+        ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "true"])),
+        ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "false"])),
+        // Misses: false or incomplete marks the check passed.
+        ("P002", "rv3_issues/1813_same_name_blocks_boxes", "dot", "b", 3, Missing("DROP.R1", &[])),
+        ("S059", "struct_parts_follow_moves_1154_1168", "dot", "s4", 69, Forbidden("MOVE.F3")),
+        ("S072", "holder_mut_moved_by_pattern", "dot", "s", 3, Forbidden("G1")),
+        ("S080", "branch_holder_lenders_1404", "dot", "p2", 57, Forbidden("G1")),
+        ("c6_10", "book/c6_10_match_guard", "dot", "msg", 7, Forbidden("STATIC.F1")),
+        ("lit", "ref_static_lender_branches", "dot", "a", 10, Forbidden("STATIC.F1")),
+        // The fresh re-judge sample (seed 2026120391): its false alarms and
+        // its missed omission, as the corrected predicates now read them.
+        // (`value` is never assigned on the path to L15; the moving path
+        // returned. m2's last use is stated. x2 is never used. M26's
+        // "prevents using" is pinned in `common::contract`: intU7 passed
+        // that record only on its sibling stroke's pooled text.)
+        ("M18", "rv3_issues/1845_guard_and_return_causes", "line", "value", 15, NotRequired("OWN.C3", &["moved"])),
+        ("M18", "rv3_issues/1845_guard_and_return_causes", "line", "value", 15, NoMissing("OWN.C3", &[])),
+        ("M28", "destructure_cycle_1343", "dot", "m2", 23, NoMissing("REL.C3", &["m2"])),
+        ("P03", "ref_reassigned_other_ref_dead_1439", "dot", "x2", 27, Missing("REL.C3", &["x2"])),
+    ];
+    let mut failures = Vec::new();
+    for (uid, fixture, elem, var, line, want) in pins {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let marks: Vec<_> = judged.iter().filter(|m| m.elem == *elem && m.var == *var && m.line == *line).collect();
+        let has = |v: &[(String, String, String, Vec<String>)], rule: &str, args: &[&str]| v.iter()
+            .any(|q| q.0 == rule && (args.is_empty() || q.3.iter().map(String::as_str).eq(args.iter().copied())));
+        let ok = !marks.is_empty() && match want {
+            NoForbidden(rule) => !marks.iter().any(|m| m.forbidden.iter().any(|q| q.0 == *rule)),
+            Forbidden(rule) => marks.iter().any(|m| m.forbidden.iter().any(|q| q.0 == *rule)),
+            NoMissing(rule, args) => !marks.iter().any(|m| has(&m.missing, rule, args)),
+            Missing(rule, args) => marks.iter().any(|m| has(&m.missing, rule, args)),
+            NotRequired(rule, args) => !marks.iter().any(|m| has(&m.required, rule, args)),
+        };
+        if !ok { failures.push(format!("{uid} {fixture} {var}@{line} {elem}: want {want:?}, got {marks:#?}")); }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// rustc closure captures include Copy operands as well as moves. The three
 /// Book figures capture s by value, count by mutable reference and list by
 /// shared reference respectively. No tooltip wording supplies these facts.

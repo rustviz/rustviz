@@ -5370,6 +5370,13 @@ fn render_with(
             if let Some(index) = dot {
                 append_drop_note(&mut pending_dots, index, &text, &identity);
                 let d = &pending_dots[index];
+                if contract::enabled() {
+                    // (Each coincident copy the note reached, `append_drop_note`.)
+                    let key = (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
+                    for c in pending_dots.iter().filter(|c| (c.body, c.locals.clone(), c.hash, c.row, c.x, c.y) == key) {
+                        contract::scope_end_stated(&c.var, rv_attrs::line_of(c.row, &vd.panel_lines).unwrap_or(end.row), c.hash, &c.at);
+                    }
+                }
                 scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row)));
             } else {
                 let lines = scope_notes.entry((end.row, name.clone())).or_default();

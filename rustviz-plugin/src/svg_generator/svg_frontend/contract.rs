@@ -133,6 +133,8 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("OWN.C5", "stroke:own", "a closure names the variables it captures"),
     ("OWN.F2", "stroke:own", "a closure capture count includes copied by-value captures"),
     ("JOIN.F2", "dot:join", "no definite initialization when the join may have no value"),
+    ("STATIC.F1", "*", "no loan, lender or loan end stated for a constant (a promoted literal has no loan)"),
+    ("MOVE.F3", "dot:move_out", "a move into a referent names the projected destination, not the reference slot"),
 ];
 
 /// One required or forbidden fact: the contract rule, the mark kind it
@@ -166,6 +168,14 @@ pub(crate) struct Mark {
     /// Requirements the model can't decide yet (the contract's "facts the
     /// model doesn't have"), for the report.
     pub info: Vec<String>,
+    /// A dot's resolved loan-end qualifiers (the place, then each end that
+    /// really ends a loan this place holds): what a "…'s borrow ends"
+    /// clause may describe, for every continuing-loan rule.
+    #[serde(skip)]
+    pub end_args: Vec<String>,
+    /// A dot's MIR locations (`SingleDot::at`): which pending dot it is.
+    #[serde(skip)]
+    pub locations: BTreeSet<rustc_middle::mir::Location>,
 }
 
 /// A model-side census item (answer 5): a fact some mark must state
@@ -450,6 +460,14 @@ fn part_words(path: &str) -> String {
     path.split("[_]").next().unwrap_or(path).to_owned()
 }
 
+/// A synthetic record for a reference to a constant (`"hi"`, a promoted
+/// `&5`, `LoanInfo.source` "static"): borrowck issues no loan for it and
+/// no place is borrowed, so no text owes (or may state) a lender, a loan
+/// or its end for it (cal1o: C001/C007/C033, c6_10).
+pub(crate) fn static_loan(info: &LoanInfo) -> bool {
+    info.source == "static"
+}
+
 /// The lender a text names for a loan: its place's variable, the caller,
 /// a constant or a temporary (`LoanInfo.source`).
 fn lender_words(info: &LoanInfo) -> String {
@@ -513,7 +531,7 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
     // its own lender: `&*r` names r.)
     let infos: Vec<&LoanInfo> = holds.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
     let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-    infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words)
+    infos.into_iter().filter(|i| !through.contains(&i.loan) && !static_loan(i)).map(lender_words)
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
@@ -554,7 +572,7 @@ pub(super) fn stroke(
     if let Some(label) = inactive_label {
         m.kinds.push("lane:inactive");
         m.required.push(req("LANE.R1", "lane:inactive", "path", &[label]));
-        general_forbidden(&mut m, "lane:inactive", lines.1);
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
         push_mark(m);
         return;
     }
@@ -583,7 +601,7 @@ pub(super) fn stroke(
             }
         }
         m.info.push("routing after the compiler temporary ceased to hold a value".to_owned());
-        general_forbidden(&mut m, "lane:inactive", lines.1);
+        general_forbidden(&mut m, "lane:inactive", lines.1, Some(ctx.body.function.body));
         push_mark(m);
         return;
     }
@@ -608,7 +626,14 @@ pub(super) fn stroke(
         // (M0: the loans the reference can contain, from the model's value
         // flow, not every loan borrowck keeps through its lifetime; a cell
         // whose contents the model doesn't know asks for no referent.)
-        let rows = if elem == rv_attrs::BRACKET { row..=row + lines.1.saturating_sub(lines.0) } else { let r = observed_row.unwrap_or(row); r..=r };
+        // (A bracket ending where the reference is given a new value
+        // describes the old one: the new value's cell is the next
+        // interval's, C005.)
+        let last = row + lines.1.saturating_sub(lines.0);
+        let assigned_last = last > row && with_index(ctx.body.function.body, |ix| ix.facts.get(&last).into_iter().flatten()
+            .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name) || matches!(f, Fact::Repoint { holder, .. } if *holder == name)))
+            .unwrap_or(false);
+        let rows = if elem == rv_attrs::BRACKET { row..=if assigned_last { last - 1 } else { last } } else { let r = observed_row.unwrap_or(row); r..=r };
         let contents: Vec<_> = rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect();
         let unknown = contents.iter().any(Option::is_none);
         let ls: BTreeSet<String> = if unknown { BTreeSet::new() } else {
@@ -658,8 +683,12 @@ pub(super) fn stroke(
                 }
             }
             if state.init == "maybe" {
+                // (The cell's own state where it records no cause: a stroke
+                // drawn "maybe" over a cell that is unassigned on its path
+                // owes "not assigned", not "moved", M18.)
                 let why = if cell.borrowck_maybe || cell.cause == Some("imaginary") { "checked" }
-                    else if cell.cause == Some("unassigned") { "unassigned" } else { "moved" };
+                    else if cell.cause == Some("unassigned") || cell.cause.is_none() && cell.init == crate::facts::table::Init::Unassigned { "unassigned" }
+                    else { "moved" };
                 m.required.push(req("OWN.C3", kind, "maybe_why", &[why]));
             }
             let ls = lenders(ctx, &cell.holds);
@@ -674,13 +703,14 @@ pub(super) fn stroke(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
     evidence::stroke(ctx, &mut m, cell, leg, row, source_end.saturating_sub(row));
-    general_forbidden(&mut m, kind, lines.1);
+    general_forbidden(&mut m, kind, lines.1, Some(ctx.body.function.body));
     push_mark(m);
 }
 
 /// G1 and G6, on every mark.
-fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize) {
+fn general_forbidden(m: &mut Mark, kind: &'static str, last_line: usize, body: Option<rustc_hir::def_id::DefId>) {
     m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    if let Some(body) = body { enum_forbidden(m, kind, body); }
     m.forbidden.push(req("G6", kind, "later_row", &[&last_line.to_string()]));
 }
 
@@ -704,9 +734,13 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
             let mut alternatives = vec![last.as_str()];
             alternatives.extend(call.as_deref());
             m.required.push(req("REL.C3", kind, "end_reason", &alternatives));
-        } else if h.last_use.is_none() && with_index(body.function.body, |ix|
+        } else if h.last_use.is_none() && (with_index(body.function.body, |ix|
             ix.evidence.definitions.get(&end.occurrence.at).is_some_and(|p| p.local.index() == h.place.local && p.projection == h.place.projection)
                 && end.occurrence.successor == Some(end.occurrence.at.successor_within_block())).unwrap_or(false)
+            // (Or the end is the statement right after the holder's own
+            // definition, by its proof: an unused `let x2 = &s2;`, P03.)
+            || h.proofs.iter().any(|p| p.slot.local == h.place.local && p.slot.projection == h.place.projection
+                && p.definition.is_some_and(|d| d.at.successor_within_block() == end.occurrence.at)))
             && end.reason == EndReason::LoanEnds {
             m.required.push(req("REL.C3", kind, "unused_holder", &[&h.place.name]));
         }
@@ -805,7 +839,7 @@ pub(super) fn dot(
     let k = place_kind(ctx);
     let mut m = Mark {
         elem: rv_attrs::DOT, var: var.clone(), line, detail: events.join(" "), hash: Some(hash), fn_line: ctx.body.fn_line,
-        ..Default::default()
+        locations: locations.clone(), ..Default::default()
     };
     let facts = row_facts(ctx, row, members);
     let before = ctx.cell_before_at(leg, row).and_then(|o| o.cell.ok());
@@ -884,7 +918,17 @@ pub(super) fn dot(
                 let dest_rule = if part {
                     let parent = if path == &name { name.rsplit_once('.').map_or(name.clone(), |(p, _)| p.to_owned()) } else { name.clone() };
                     m.required.push(req("PART.R1", kind, "part", &[&part_words(path)]));
-                    m.required.push(req("PART.R2", kind, "usable", &["partial"]));
+                    // (No partly moved parent outlives this row where its
+                    // scope ends here (a return's or a cleanup's terminal
+                    // transfer, C008/C036: after a store into the return
+                    // place only cleanup and `Return` run) or the row stores
+                    // into it again (a self-swap, C011).)
+                    let terminal = endpoint(to).as_deref() == Some("<caller>") || facts.iter().any(|(f, _, _)| match f {
+                        Fact::Drop { path: p, at_reassign: false, .. } | Fact::ScopeEnd { path: p, .. } => *p == name || whole(p),
+                        Fact::Init { path: p, .. } => *p == name || whole(p) || p == path || is_part_of(path, p),
+                        _ => false,
+                    });
+                    if !terminal { m.required.push(req("PART.R2", kind, "usable", &["partial"])); }
                     m.forbidden.push(req("PART.F1", kind, "whole_move", &[&crate::expr_visitor_utils::display_text(&parent)]));
                     if path.starts_with('*') && ctx.table.is_box(ctx.body.function, &root_of(path)) {
                         m.required.push(req("PART.C1", kind, "box_freed", &[]));
@@ -896,7 +940,16 @@ pub(super) fn dot(
                     "MOVE.R3"
                 };
                 match named_endpoint(ctx.body, to, *occurrence) {
-                    Ok(dest) => m.required.push(req(dest_rule, kind, "name", &[&dest])),
+                    Ok(dest) => {
+                        // (A store through a reference, `**pp = s4`: the value
+                        // goes to the referent, not into the reference slot
+                        // `pp`, whose own value is unchanged, S059. A Box owns
+                        // its contents: `*b = u` does move u into b's value.)
+                        if to.starts_with('*') && dest != "<caller>" && !ctx.table.is_box(ctx.body.function, &root_of(to)) {
+                            m.forbidden.push(req("MOVE.F3", kind, "moved_to_slot", &[&dest]));
+                        }
+                        m.required.push(req(dest_rule, kind, "name", &[&dest]))
+                    }
                     Err(why) => m.info.push(format!("{dest_rule}: destination {to:?} ({why})")),
                 }
                 if dead { m.forbidden.push(req("MOVE.F2", kind, "moved_as_fact", &[])); }
@@ -925,7 +978,7 @@ pub(super) fn dot(
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
                     let info = ctx.table.loan(ctx.body.function, *loan);
                     let who = info.map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
-                    if who != var { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
+                    if who != var && !info.is_some_and(static_loan) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
                     match named_endpoint(ctx.body, holder, *occurrence) {
@@ -944,7 +997,7 @@ pub(super) fn dot(
                 m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
                 let infos: Vec<&LoanInfo> = new.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
                 let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words).filter(|w| *w != var).collect();
+                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !static_loan(i)).map(lender_words).filter(|w| *w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
             }
@@ -1011,9 +1064,13 @@ pub(super) fn dot(
         }).collect();
     let mut end_args = vec![var.as_str()];
     end_args.extend(allowed_ends.iter().map(String::as_str));
+    m.end_args = end_args.iter().map(|a| (*a).to_owned()).collect();
     for b in members {
         for &i in &b.ends {
             let end = &ctx.body.model.ends[i];
+            // (A constant's synthetic record: no loan ends, so nothing is
+            // owed about one; `static_claims` forbids stating one.)
+            if ctx.table.loan(ctx.body.function, end.loan).is_some_and(static_loan) { continue; }
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
             // several holders' uses and release several restricted columns.
@@ -1053,7 +1110,18 @@ pub(super) fn dot(
                         let named: Vec<String> = end.holders.iter().filter(|h| h.proven || h.last_use.is_some())
                             .map(|h| h.place.name.clone()).collect();
                         let consumers = with_index(ctx.body.function.body, |ix| ix.evidence.protocol_consumers.get(&(end.loan, end.occurrence.at)).cloned()).flatten();
-                        if named.is_empty() && consumers.is_some() {
+                        // (The binding that keeps the consumer's result, and
+                        // with it this loan, is its holder, not the call that
+                        // made it: `it` for `&mut v.iter()`, C026.)
+                        // (A binding the end's occurrence finds live, else the
+                        // loan's one binding; several former holders don't
+                        // say which kept it here.)
+                        let ever = ctx.table.loan(ctx.body.function, end.loan).map(|info| info.holders.clone()).unwrap_or_default();
+                        let live: Vec<String> = ever.iter().filter(|n| end.holders.iter().any(|h| h.live && h.place.name == **n)).cloned().collect();
+                        let kept = if !live.is_empty() { live } else if end.holders.is_empty() && ever.len() == 1 { ever } else { Vec::new() };
+                        if named.is_empty() && consumers.is_some() && !kept.is_empty() {
+                            kept
+                        } else if named.is_empty() && consumers.is_some() {
                             consumers.unwrap().into_iter().collect()
                         } else if named.is_empty() && !with_index(ctx.body.function.body,
                             |ix| ix.evidence.protocol_calls.contains(&end.occurrence.at)).unwrap_or(false) {
@@ -1189,7 +1257,18 @@ pub(super) fn dot(
     let own_init = with_index(ctx.body.function.body, |ix| ix.facts.values().flatten()
         .any(|(f, at, _)| matches!(f, Fact::Init { path, .. } if *path == name) && members.iter().any(|b| b.at == Some(at.at))))
         .unwrap_or(false);
-    if !any_init && !own_init && !facts.iter().any(|(f, _, _)| matches!(f, Fact::Repoint { .. })) {
+    // (A loop's exit mark explains the state it has there by the
+    // assignment that runs earlier in each pass, before every `break`
+    // (F004/F026): an assignment in that loop runs, if not on this row.)
+    let loop_assigned = structures.contains("loop_exit") && with_index(ctx.body.function.body, |ix| ix.loops.iter()
+        .filter(|(first, last)| *first <= row && row <= *last)
+        .any(|(first, last)| ix.facts.range(*first..=*last).flat_map(|(_, fs)| fs)
+            .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name)))).unwrap_or(false);
+    // (A store into a whole the column is an owned field of, `*bp = P {..}`
+    // for `bp.b`, assigns the field too: the model's `reassigned_value`,
+    // from the MIR destination's place prefix, F019.)
+    let whole_assigned = members.iter().any(|b| b.reassigned_value);
+    if !any_init && !own_init && !loop_assigned && !whole_assigned && !facts.iter().any(|(f, _, _)| matches!(f, Fact::Repoint { .. })) {
         m.forbidden.push(req("REASSIGN.F1", kind, if ref_write || part_init { "reassign_self" } else { "reassign_word" }, &[&var]));
     }
     // D5: "only if no branch above moved it" is false where nothing moved
@@ -1215,10 +1294,20 @@ pub(super) fn dot(
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
     evidence::dot(ctx, &mut m, leg, row, members, before, after);
-    general_forbidden(&mut m, kind, line);
+    general_forbidden(&mut m, kind, line, Some(ctx.body.function.body));
     m.required.sort();
     m.required.dedup();
     push_mark(m);
+}
+
+/// G1: no field of an enum-typed place in the body (S072/S080: `o.0` for
+/// the Some payload of `o: Option<&mut String>`), by the MIR types of the
+/// mark's body.
+fn enum_forbidden(m: &mut Mark, kind: &'static str, body: rustc_hir::def_id::DefId) {
+    let paths: Vec<String> = with_index(body, |ix| ix.evidence.enum_paths.iter().cloned().collect()).unwrap_or_default();
+    if !paths.is_empty() {
+        m.forbidden.push(req("G1", kind, "enum_field", &paths.iter().map(String::as_str).collect::<Vec<_>>()));
+    }
 }
 
 /// The source an `Init`'s `from` names: a call's function, the place a
@@ -1239,7 +1328,7 @@ pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
     let var = crate::expr_visitor_utils::display_text(ctx.rap.name());
     let mut m = Mark { elem: rv_attrs::STOP_BAR, var: var.clone(), line, hash: Some(hash), fn_line: ctx.body.fn_line, ..Default::default() };
     m.kinds.push("exit_bar");
-    general_forbidden(&mut m, "exit_bar", line);
+    general_forbidden(&mut m, "exit_bar", line, Some(ctx.body.function.body));
     push_mark(m);
 }
 
@@ -1302,9 +1391,14 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
             if let Arrow::Release { holder: Some(holder), .. } = arrow {
                 // (Known only where the holder can hold this loan alone: one
                 // lender among what it holds, G5.)
-                let held = body.model.records_of(arrow)
-                    .flat_map(|r| &r.ends).any(|&i| body.model.ends[i].holders.iter()
-                        .any(|h| &h.place.name == holder && h.live && h.proven));
+                // (A holder's old value overwritten on this row, which the
+                // facts don't prove held this loan, may refer to either
+                // lender: a definite new loan stored on the same row proves
+                // nothing about it, and the hedge is justified, F025/F038.)
+                let live: Vec<_> = body.model.records_of(arrow)
+                    .flat_map(|r| &r.ends).flat_map(|&i| body.model.ends[i].holders.iter())
+                    .filter(|h| &h.place.name == holder && h.live).collect();
+                let held = live.iter().any(|h| h.proven) && !live.iter().any(|h| h.reassigned_here && !h.proven);
                 if held { m.forbidden.push(req("ARROW.F1", kind, "hedge", &[])); }
             }
         }
@@ -1312,6 +1406,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
         _ => if let Some(e) = endpoint(to) { m.required.push(req("ARROW.R3", kind, "name", &[&e])); },
     }
     m.forbidden.push(req("G1", kind, "mir_name", &[]));
+    enum_forbidden(&mut m, kind, body.function.body);
     m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
     evidence::arrow(body, arrow, rec, table, &mut m);
     push_mark(m);
@@ -1492,6 +1587,24 @@ fn transports(select: impl Fn(&Census) -> bool) -> Vec<FoldTarget> {
 
 /// The renderer records the actual carrying mark selected by compiler
 /// identity. The census checks its words; recording a target is not a pass.
+/// The renderer states a binding's scope end on an existing dot after
+/// that dot was recorded (`body.drops.scope_notes`, appended to the
+/// place's dot on the end's row): the dot then owes "it goes out of
+/// scope" too, and may say so (P002: a one-row block's `b`).
+pub(super) fn scope_end_stated(var: &str, line: usize, hash: u64, at: &BTreeSet<rustc_middle::mir::Location>) {
+    if !enabled() { return; }
+    let var = crate::expr_visitor_utils::display_text(var);
+    OUT.with(|cell| {
+        for m in cell.borrow_mut().marks.iter_mut().filter(|m| m.elem == rv_attrs::DOT && m.var == var && m.line == line
+            && m.hash == Some(hash) && m.locations == *at) {
+            if !m.kinds.contains(&"dot:drop") { m.kinds.push("dot:drop"); }
+            let q = req("DROP.R1", "dot:drop", "scope_end", &[]);
+            if !m.required.contains(&q) { m.required.push(q); m.required.sort(); }
+            m.forbidden.retain(|q| !(q.rule == "DROP.F2" && q.fact == "out_of_scope"));
+        }
+    });
+}
+
 pub(super) fn drop_target(id: &crate::facts::draw_model::EffectId, var: &str, line: usize) {
     if enabled() { OUT.with(|cell| cell.borrow_mut().drop_targets.insert(id.clone(), (crate::expr_visitor_utils::display_text(var), line))); }
 }
@@ -1585,7 +1698,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
 pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'static str) {
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
         kinds: vec![kind], ..Default::default() };
-    general_forbidden(&mut mark, kind, line);
+    general_forbidden(&mut mark, kind, line, None);
     push_mark(mark);
 }
 

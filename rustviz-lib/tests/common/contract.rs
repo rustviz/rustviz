@@ -30,6 +30,9 @@ pub struct SvgMark {
     pub leg: Option<String>,
     /// A model-labelled stroke arriving at a dot, not leaving it (G4).
     pub incoming: bool,
+    /// Which of several marks sharing one `data-rv-id` base this element
+    /// belongs to (`#2` in `x@L3-4:line:full_privilege#2/side1`; 1 if none).
+    pub ordinal: usize,
     pub text: String,
 }
 
@@ -67,6 +70,8 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
             hash: n.attribute("data-hash").unwrap_or("").to_owned(),
             leg: n.attribute("data-rv-leg").map(str::to_owned),
             incoming: n.attribute("data-rv-incoming") == Some("true"),
+            ordinal: n.attribute("data-rv-id").and_then(|id| id.split('/').next())
+                .and_then(|base| base.rsplit_once('#')).and_then(|(_, n)| n.parse().ok()).unwrap_or(1),
             text: clean(t),
         });
     }
@@ -109,7 +114,7 @@ fn usable(lc: &str, how: &str) -> bool {
         "readonly" => any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
             "can't be changed", "can't be written", "can't be mutated", "cannot be modified"]),
         "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
-            "can't be accessed", "no access"]),
+            "can't be accessed", "no access", "prevents using"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
         "moved" => any(lc, &["was moved", "moved out", "already moved", "has been moved"]),
         "unassigned" => any(lc, &["no value yet", "not initialized", "uninitialized", "never initialized", "never assigned", "hasn't been made yet"]),
@@ -198,7 +203,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "maybe_why" => match arg(0) {
             "checked" => any(&lc, &["borrow checker", "checked", "imaginary"]),
             "unassigned" => any(&lc, &["assigned", "uninitiali", "no value", "initialized", "not given", "unset"]),
-            _ => any(&lc, &["moved"]),
+            // ("moves" states it too: "both skipped assignments and moves",
+            // C028; not "removed".)
+            _ => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
         },
         "moved" => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
         "copied" => any(&lc, &["copy", "copied", "copies"]),
@@ -236,14 +243,17 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             && any(&c.to_lowercase(), &["unused", "never used", "not used", "isn't used", "no use"])),
         "call_end" => clauses(text).any(|c| names(c, arg(0)) && c.to_lowercase().contains("return")
             && states("released", &[], c)),
+        // (The region holder's own last use is that reason, M28.)
         "region_end" => names(text, arg(0)) && any(&lc, &["lifetime", "borrow checker"])
-            && any(&lc, &["last use", "until", "kept"]),
+            && any(&lc, &["last use", "until", "kept"]) || states("last_use_of", args, text),
         "returned_loan" => lc.contains("caller") && any(&lc, &["returned", "passes", "return"])
             && states("still_borrowed", &[], text),
         "continuing_holder" => clauses(text).any(|c| names(c, arg(0)) && states("still_borrowed", &[], c)),
         "dropped" => dropped(&lc, arg(0)),
         "temp_dropped" => any(&lc, &["temporar"]) && any(&lc, &["drop", "freed"]),
-        "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),
+        // (A value "dropped here" is not the binding leaving its scope: a
+        // drop also happens at a reassignment, P002.)
+        "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "its scope"]),
         "exit_path" => any(&lc, &["if the", "on the path", "path", "through the", "early", "exit", "`?`", "break", "return", "continue"]),
         "path" => names(&lc, &arg(0).to_lowercase()) || any(&lc, &["path", "branch", "arm", "case"]),
         "end_path" => clauses(text).any(|c| states("exact_path", args, c)
@@ -473,6 +483,27 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                 (!clause.contains("some paths")).then(|| (*phrase).to_owned())
             })
         }),
+        // A constant's synthetic record is no loan: no clause names it as
+        // borrowed, lent or a loan (c6_10).
+        "constant_loan" => clauses(text).find(|c| {
+            let lc = c.to_lowercase();
+            args.iter().any(|k| if k.starts_with('"') || k.starts_with('\'') { c.contains(k.as_str()) } else { names(c, k) })
+                && any(&lc, &["borrow", "lend", "lent", "loan"])
+        }).map(str::to_owned),
+        // G1: an enum-typed place has no fields (`o.0` for `Some`'s payload
+        // is E0609). A method call (`o.as_ref()`) is source.
+        "enum_field" => args.iter().find_map(|path| text.match_indices(&format!("{path}.")).find_map(|(i, m)| {
+            if text[..i].chars().next_back().is_some_and(|c| ident(c) || c == '.') { return None; }
+            let rest = &text[i + m.len()..];
+            let field: String = rest.chars().take_while(|c| ident(*c)).collect();
+            (!field.is_empty() && !rest[field.len()..].starts_with('(')).then(|| format!("{path}.{field}"))
+        })),
+        // A store through a reference: the value goes to the referent, not
+        // the reference slot (S059: "moved to pp" for `**pp = s4`).
+        "moved_to_slot" => ["moved to ", "moves to ", "moved into "].iter().find_map(|w| text.match_indices(&format!("{w}{}", arg(0))).find_map(|(i, m)| {
+            let after = text[i + m.len()..].chars().next();
+            (!after.is_some_and(|c| ident(c) || c == '.' || c == '[')).then(|| m.to_owned())
+        })),
         "write_misread" => first(&["(moved from"])
             .or_else(|| subject(&[" is given a copy", " is borrowed here"]))
             // Compiler evidence may identify a separate binding on this
@@ -551,17 +582,35 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             _ => false,
         }).map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ")
     };
-    let mut out = Vec::new();
+    // Several records sharing one key (two strokes of a column over the
+    // same rows, the second `#2` in the SVG): when the SVG has exactly
+    // one id ordinal per record, record i is judged against ordinal i's
+    // elements alone, not their pooled text (F031: an owner stroke before
+    // a partial move and the partly-moved diagonal after it).
+    let mut split: Vec<(String, Vec<&SvgMark>, Vec<&serde_json::Value>)> = Vec::new();
     for (k, ms) in &groups {
+        let recs = by_key.get(k).cloned().unwrap_or_default();
+        let ordinals: BTreeSet<usize> = ms.iter().map(|m| m.ordinal).collect();
+        if recs.len() > 1 && ordinals.len() == recs.len() {
+            for (o, r) in ordinals.iter().zip(&recs) {
+                split.push((k.clone(), ms.iter().copied().filter(|m| m.ordinal == *o).collect(), vec![*r]));
+            }
+        } else {
+            split.push((k.clone(), ms.clone(), recs));
+        }
+    }
+    let mut out = Vec::new();
+    for (_, ms, recs) in &split {
+        let ms = ms.as_slice();
         let m = ms[0];
         let text = pooled(ms);
-        let Some(recs) = by_key.get(k) else {
+        if recs.is_empty() {
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: m.elem.clone(), var: m.var.clone(), line: m.line, line_end: m.line_end,
                 kinds: vec!["unmatched".to_owned()], text, required: Vec::new(), missing: Vec::new(), forbidden: Vec::new(), info: Vec::new(),
             });
             continue;
-        };
+        }
         let mut kinds: Vec<String> = Vec::new();
         let mut required = Vec::new();
         let mut forbid = Vec::new();
@@ -913,4 +962,58 @@ fn transfer_fold_requires_one_clause_on_its_selected_mark() {
     let mut unnamed = fold(serde_json::Value::Null);
     unnamed["census"][0]["targets"] = serde_json::json!([]);
     assert!(!check("fixture", svg, &unnamed).last().unwrap().missing.is_empty());
+}
+
+/// cal1o: the phrase families corrected against ver8's hand judgments.
+#[test]
+fn cal1o_phrase_families_follow_the_judged_records() {
+    let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    // C028: "moves" states the moved reason as well as "moved" does.
+    let c028 = "x has no value here. The borrow checker considers both skipped assignments and moves, so x can't be used here";
+    assert!(states("maybe_why", &a(&["moved"]), c028));
+    assert!(!states("maybe_why", &a(&["moved"]), "x was removed from the list"));
+    // P002: a value dropped here is not the binding leaving its scope.
+    assert!(!states("scope_end", &[], "On this path, b's value is dropped here; any Box allocation it still owns is freed."));
+    assert!(states("scope_end", &[], "b goes out of scope. Its resource is dropped."));
+    // c6_10: no clause names a constant as borrowed.
+    let consts = a(&["\"negative\"", "\"positive\"", "\"zero\""]);
+    assert!(claims("constant_loan", &consts,
+        "msg holds a shared reference here | The borrow checker keeps \"negative\" and \"positive\" and \"zero\" borrowed while msg is in use").is_some());
+    assert!(claims("constant_loan", &consts, "msg holds a shared reference to the string literal \"zero\"").is_none());
+    assert!(claims("constant_loan", &a(&["5"]), "r immutably borrows 5").is_some());
+    assert!(claims("constant_loan", &a(&["5"]), "r's borrow ends at L5").is_none());
+    // S072/S080: an Option has no field `.0`; its methods are source.
+    assert_eq!(claims("enum_field", &a(&["o"]), "s's resource is mutably borrowed by o.0; s can't be used").as_deref(), Some("o.0"));
+    assert!(claims("enum_field", &a(&["o"]), "the Some payload of o is moved; o.as_ref() borrows it").is_none());
+    assert!(claims("enum_field", &a(&["o"]), "Move from po.0 to x").is_none());
+    assert!(claims("enum_field", &a(&["p.o"]), "p.o.0 is moved").is_some());
+    // M26: "prevents using" states that the place can't be used.
+    assert!(states("usable", &a(&["unusable"]), "s2 is the owner of the resource. An exclusive borrow prevents using s2 here"));
+    // M28: a region holder's stated last use is the reason its loans end.
+    assert!(states("region_end", &a(&["m2"]), "m2's mutable borrow ends; this is the borrow of u | This is the last use of this reference in m2 on this path."));
+    assert!(!states("region_end", &a(&["m2"]), "m2's mutable borrow ends; this is the borrow of u"));
+    // S059: `**pp = s4` moves into the referent, not the reference slot.
+    assert!(claims("moved_to_slot", &a(&["pp"]), "s4's resource is moved to pp").is_some());
+    assert!(claims("moved_to_slot", &a(&["pp"]), "s4's resource is moved to **pp").is_none());
+    assert!(claims("moved_to_slot", &a(&["pp"]), "s4's resource is moved to pp.0").is_none());
+}
+
+/// cal1o F031: two records with one key (an owner stroke before a partial
+/// move, the partly moved diagonal after it, `#2` in the SVG) are each
+/// judged on their own elements, not on the pooled text.
+#[test]
+fn cal1o_same_key_records_pair_by_svg_ordinal() {
+    let svg = r##"<svg>
+<line data-hash="2" data-rv-id="jl@L1-2:branch_line:full_privilege/side1" data-rv-kind="branch_line" data-rv-state="full_privilege" data-rv-var="jl" data-rv-line="1" data-rv-line-end="2" data-rv-leg="6.0" data-tooltip-text="jl is the owner of the resource"/>
+<line data-hash="2" data-rv-id="jl@L1-2:branch_line:full_privilege#2/side1" data-rv-kind="branch_line" data-rv-state="full_privilege" data-rv-var="jl" data-rv-line="1" data-rv-line-end="2" data-rv-leg="6.0" data-tooltip-text="jl is partially moved: jl.a was moved out"/>
+</svg>"##;
+    let rec = |forbid: bool| serde_json::json!({"elem": "branch_line", "var": "jl", "line": 1, "line_end": 2, "detail": "full_privilege", "leg": "6.0",
+        "kinds": ["stroke:own"], "required": [],
+        "forbidden": if forbid { serde_json::json!([{"rule": "OWN.F1", "kind": "stroke:own", "fact": "owner_word", "args": ["jl"]}]) } else { serde_json::json!([]) }});
+    let judged = check("f", svg, &serde_json::json!({"marks": [rec(false), rec(true)]}));
+    assert_eq!(judged.len(), 2);
+    assert!(judged.iter().all(|j| j.forbidden.is_empty()), "{judged:#?}");
+    // The owner text itself on the partly moved record is still caught.
+    let judged = check("f", svg, &serde_json::json!({"marks": [rec(true), rec(false)]}));
+    assert!(judged.iter().any(|j| !j.forbidden.is_empty()));
 }

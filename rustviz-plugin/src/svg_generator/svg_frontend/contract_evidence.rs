@@ -35,6 +35,15 @@ pub(super) struct Evidence {
     pub return_rows: BTreeSet<usize>,
     pub receipts: BTreeMap<(Local, Location), BTreeSet<String>>,
     pub unborrowed_initializers: BTreeSet<(Local, usize)>,
+    /// Per row, the places borrowck's loans in scope borrow at some MIR
+    /// point of that row (`Borrows`, before and after each statement).
+    pub borrowed_rows: BTreeMap<usize, BTreeSet<TransientPlace>>,
+    /// Calls (`{at:?}`) whose return value is itself a reference.
+    pub reference_results: BTreeSet<String>,
+    /// G1: the places, as the drawing names them (`o`, `p.kind`), whose
+    /// type (through references and boxes) is an enum: nothing after them
+    /// is a field (`o.0` for `Option<&mut String>`'s payload is E0609).
+    pub enum_paths: BTreeSet<String>,
 }
 
 pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &str, row: usize, length: usize) {
@@ -49,7 +58,14 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
             mark.forbidden.push(req("G5.F1", kind, "definite_contents", &[&var, mode]));
         }
     }
-    if kind == "stroke:own" && length > 0 &&
+    // (G6.F1 is a claim about the interval: borrowck's loans in scope on
+    // the stroke's rows decide it, not the first cell alone. An iterator
+    // or a holder carried across a loop restricts the lender on rows its
+    // own cell doesn't list: F008/F009/F030/F034/F036.)
+    let restricted = with_index(ctx.body.function.body, |ix| (row..row + length.max(1))
+        .any(|r| ix.evidence.borrowed_rows.get(&r).is_some_and(|places| places.iter().any(|p| ix.evidence.overlaps_column(ctx, p)))))
+        .unwrap_or(false);
+    if kind == "stroke:own" && length > 0 && !restricted &&
         ctx.place.cell_after.get(&(leg.to_owned(), row)).and_then(|&site|
             super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
             .and_then(|o| o.cell.ok()).is_some_and(|c| c.lent.is_empty() && !c.may_lend) {
@@ -58,14 +74,28 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     // Every cell under the stroke contributes its holder requirement; the
     // first cell cannot name a dead holder for the remainder of a stroke.
     let mut hs = BTreeSet::new();
+    let mut held = BTreeSet::new();
     for r in row..row + length.max(1) {
         if let Some(c) = ctx.place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|&site| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
             .and_then(|o| o.cell.ok()) {
             hs.extend(holders(ctx, c).into_iter().filter(|name| with_index(ctx.body.function.body,
                 |ix| ix.evidence.holder_in_scope(name, r)).unwrap_or(false)));
+            held.extend(c.holds.iter().copied());
         }
     }
+    held.extend(cell.into_iter().flat_map(|c| c.holds.iter().copied()));
+    // (Every cell under an owner's stroke contributes the lenders its value
+    // keeps borrowed, as for its holders: a stroke crossing a store of new
+    // references owes them, C007.)
+    if kind == "stroke:own" && mark.required.iter().any(|q| q.rule == "OWN.R1" || q.rule == "OWN.R2") {
+        let ls = lenders(ctx, &held.iter().copied().collect::<Vec<_>>());
+        mark.required.retain(|q| q.rule != "OWN.C4");
+        if !ls.is_empty() {
+            mark.required.push(req("OWN.C4", kind, "names_all", &ls.iter().map(String::as_str).collect::<Vec<_>>()));
+        }
+    }
+    static_claims(ctx, mark, kind, held);
     if hs.len() > 1 && kind == "stroke:own" {
         mark.required.retain(|q| q.rule != "OWN.C1");
         for h in hs { mark.required.push(req("OWN.C1", kind, "name", &[&h])); }
@@ -85,7 +115,7 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
                 mark.forbidden.push(req("INIT.F1", kind, "premature_binding", &[&var]));
             }
         }
-        if kind == "stroke:own" && length > 0 && ctx.place.locals.iter()
+        if kind == "stroke:own" && length > 0 && !restricted && ctx.place.locals.iter()
             .any(|local| ix.evidence.unborrowed_initializers.contains(&(*local, row))) {
             mark.forbidden.push(req("G6.F1", kind, "borrowed_state", &[&var]));
             let later_borrow = ix.evidence.events.iter().any(|(r, ev)| row < *r && *r < row + length
@@ -94,7 +124,10 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
             if !later_borrow {
                 // Do not demand the same future borrow that G6 forbids.
                 mark.required.retain(|q| q.rule != "OWN.C1");
-                for q in mark.required.iter_mut().filter(|q| q.rule == "OWN.R2") { q.args = vec!["full".into()]; }
+                // (Only a borrowed state: a possibly missing value stays one.)
+                for q in mark.required.iter_mut().filter(|q| q.rule == "OWN.R2" && matches!(q.args.first().map(String::as_str), Some("readonly" | "unusable"))) {
+                    q.args = vec!["full".into()];
+                }
             }
         }
         for local in &ctx.place.locals {
@@ -108,9 +141,33 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     mark.forbidden.sort(); mark.forbidden.dedup();
 }
 
+/// A constant a reference keeps (`"hi"`, a promoted `&5`) is no borrowed
+/// place: borrowck issues no loan for it (its record is synthetic,
+/// `LoanInfo.source` "static"). A clause naming it as borrowed, lent or
+/// a loan is false (cal1o: c6_10's "keeps \"negative\" … borrowed").
+fn static_claims(ctx: &Ctx<'_>, mark: &mut Mark, kind: &'static str, loans: impl IntoIterator<Item = usize>) {
+    let constants: BTreeSet<String> = loans.into_iter().filter_map(|l| ctx.table.loan(ctx.body.function, l))
+        .filter(|info| super::static_loan(info)).map(|info| crate::expr_visitor_utils::display_text(&info.lender))
+        .filter(|c| !c.is_empty()).collect();
+    if !constants.is_empty() {
+        mark.forbidden.push(req("STATIC.F1", kind, "constant_loan", &constants.iter().map(String::as_str).collect::<Vec<_>>()));
+    }
+}
+
+fn end_qualifiers(mark: &Mark, var: &str) -> Vec<String> {
+    if mark.end_args.is_empty() { vec![var.to_owned()] } else { mark.end_args.clone() }
+}
+
 pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, members: &[&ModelBoundary], before: Option<&Cell>, after: Option<&Cell>) {
     let kind = mark.kinds[0];
     let var = mark.var.clone();
+    // (Every leg's cell on the row: a branch's arms each store a constant
+    // into a value the dot's own leg resolves no cell for.)
+    let legs: Vec<&Cell> = ctx.place.cell_after.iter().filter(|((_, r), _)| *r == row)
+        .filter_map(|(_, &site)| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
+        .filter_map(|o| o.cell.ok()).collect();
+    static_claims(ctx, mark, kind, before.into_iter().chain(after).chain(legs).flat_map(|c| c.holds.iter().copied())
+        .chain(members.iter().flat_map(|b| b.ends.iter().map(|&i| ctx.body.model.ends[i].loan))));
     with_index(ctx.body.function.body, |ix| {
         let e = &ix.evidence;
         if ctx.rap.is_ref() && members.iter().flat_map(|b| &b.ends).any(|&i| {
@@ -140,8 +197,35 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
             if b.at.and_then(|at| e.transfers.get(&format!("{at:?}"))).is_some_and(|t| e.is_whole_column(ctx, t)) {
                 mark.forbidden.push(req("PART.F2", kind, "inside_whole", &[&var]));
             }
-            if b.drops.iter().any(|d| d.how == "nothing_to_drop") {
+            // (Only a drop of this place, a part of it or a whole it is part
+            // of: a sibling field's moved-out payload leaves this one's
+            // drop unconditional, F002/F006.)
+            if b.drops.iter().any(|d| d.how == "nothing_to_drop" && d.place.as_ref().is_none_or(|p| e.overlaps_column(ctx, p))) {
                 mark.forbidden.push(req("DROP.F4", kind, "unconditional_drop", &[&var]));
+            }
+        }
+        // Drop alternatives of this place on one dot, one per exit edge,
+        // that leave different parts to drop (`return if d { e.name } else
+        // { e.bio }`, C036): each clause owes the named boolean condition
+        // that selects its edge, from the SwitchInt's reachability.
+        let mut alternatives: BTreeMap<Location, BTreeSet<(Vec<crate::facts::schema::EndProjection>, &'static str)>> = BTreeMap::new();
+        // (The row's facts, as `row_facts` reads them for a dot whose
+        // boundaries are structural: a function exit's.)
+        let drops_here: Vec<&Ev> = if members.iter().all(|b| b.effects.is_empty() && b.drops.is_empty()) {
+            e.events.iter().filter(|(r, _)| *r == row).map(|(_, ev)| ev).collect()
+        } else { e.events_at(members).collect() };
+        for ev in drops_here {
+            if let (Fact::Drop { how, at_reassign: false, .. }, Some(exit), Some(place)) = (&ev.fact, ev.occurrence.exit, ev.drop_place.as_ref()) {
+                if e.overlaps_column(ctx, place) { alternatives.entry(exit).or_default().insert((place.projection.clone(), *how)); }
+            }
+        }
+        if alternatives.len() > 1 && alternatives.values().collect::<BTreeSet<_>>().len() > 1 {
+            let conditions: Vec<(Location, &Vec<(String, bool)>)> = alternatives.keys()
+                .filter_map(|at| e.boolean_paths.get(at).map(|c| (*at, c))).collect();
+            for (at, paths) in &conditions {
+                for (name, value) in paths.iter().filter(|(n, v)| conditions.iter().any(|(other, ps)| other != at && ps.contains(&(n.clone(), !v)))) {
+                    mark.required.push(req("DROP.C1", "dot:drop", "boolean_path", &[name, if *value { "true" } else { "false" }]));
+                }
             }
         }
         let mut borrowed = Vec::new();
@@ -154,8 +238,10 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
                         // Every continuing-loan rule shares the resolved
                         // end qualifiers. A caller loan can continue on the
                         // same dot where a separately named reborrow ends.
+                        // (F005: a local child loan that really ends here
+                        // qualifies its own end, beside the caller's.)
                         let args = mark.forbidden.iter().find(|q| q.rule == "REL.F2" && q.fact == "borrow_ends")
-                            .map_or_else(|| vec![var.clone()], |q| q.args.clone());
+                            .map_or_else(|| end_qualifiers(mark, &var), |q| q.args.clone());
                         if holder && info.source == "caller" {
                             mark.forbidden.push(req("REL.F4", kind, "borrow_ends", &args.iter().map(String::as_str).collect::<Vec<_>>()));
                             // R1 already assigns the caller end its semantic
@@ -313,7 +399,12 @@ pub(super) fn arrow(body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>
         }
     });
     if let Some(rec) = rec {
-        if rec.call_result.as_ref().is_some_and(|o| !o.projection.is_empty()) {
+        // (A reborrow of the referent of a call's whole reference result
+        // is that same reference, F001/F016/F023/F028: no projected part.)
+        let whole_reference = |o: &crate::facts::draw_model::CallResultOrigin| o.borrow.is_some()
+            && o.projection == [crate::facts::draw_model::ResultProjection::Deref]
+            && with_index(body.function.body, |ix| ix.evidence.reference_results.contains(&o.at)).unwrap_or(false);
+        if rec.call_result.as_ref().is_some_and(|o| !o.projection.is_empty() && !whole_reference(o)) {
             mark.forbidden.push(req("ARROW.F3", kind, "whole_call_result", &[]));
         }
         let hold_end = rec.ends.iter().any(|&i| body.model.ends[i].reason != EndReason::LoanEnds);
@@ -321,6 +412,30 @@ pub(super) fn arrow(body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>
             mark.forbidden.push(req("REL.F3", kind, "unrestricted", &[mark.to.as_deref().unwrap_or("")]));
             if hold_end { mark.forbidden.push(req("REL.F3", kind, "borrow_ends", &[&mark.var])); }
         }
+    }
+}
+
+/// The place `path` of type `ty` and its struct/tuple fields (the
+/// program's own types, three levels): whether each is an enum.
+fn enum_places<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, path: String, depth: usize, out: &mut BTreeMap<String, bool>) {
+    let mut ty = ty;
+    loop {
+        ty = ty.peel_refs();
+        if ty.is_box() { ty = ty.expect_boxed_ty(); } else { break; }
+    }
+    match ty.kind() {
+        TyKind::Adt(def, _) if def.is_enum() => { out.insert(path, true); }
+        TyKind::Adt(def, args) if def.is_struct() && def.did().is_local() && depth < 3 => {
+            out.insert(path.clone(), false);
+            for field in def.non_enum_variant().fields.iter() {
+                enum_places(tcx, field.ty(tcx, args), format!("{path}.{}", field.name), depth + 1, out);
+            }
+        }
+        TyKind::Tuple(fields) if depth < 3 => {
+            out.insert(path.clone(), false);
+            for (i, field) in fields.iter().enumerate() { enum_places(tcx, field, format!("{path}.{i}"), depth + 1, out); }
+        }
+        _ => { out.insert(path, false); }
     }
 }
 
@@ -369,6 +484,15 @@ impl Evidence {
                 out.closures.insert(local, (names, by_value));
             }
         }
+        // G1, by MIR type: every binding of a name agrees, or the path is
+        // left out (a shadowed name of another type).
+        let mut enums: BTreeMap<String, bool> = BTreeMap::new();
+        for v in &facts.vars {
+            let mut paths = BTreeMap::new();
+            enum_places(tcx, body.local_decls[Local::from_usize(v.local)].ty, crate::expr_visitor_utils::display_text(&v.name), 0, &mut paths);
+            for (path, is_enum) in paths { *enums.entry(path).or_insert(true) &= is_enum; }
+        }
+        out.enum_paths = enums.into_iter().filter(|(_, e)| *e).map(|(p, _)| p).collect();
         // These are rustc's binding -> MIR-local identities and the lexical
         // initializer's actual span, not a search for names or `let` text.
         // A destination store can run inside an initializer before the Rust
@@ -450,6 +574,16 @@ impl Evidence {
             out.decision_rows.insert(body.terminator_loc(switch), tcx.sess.source_map()
                 .lookup_char_pos(data.terminator().source_info.span.source_callsite().lo()).line);
             let Some(place) = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool()) else { continue };
+            // (`if d` tests a temporary copy of `d`, assigned in the
+            // switch's own block: the condition is the copied place.)
+            let place = data.statements.iter().rev().find_map(|st| match &st.kind {
+                rustc_middle::mir::StatementKind::Assign(a) if a.0 == place => match &a.1 {
+                    rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Copy(p) | rustc_middle::mir::Operand::Move(p))
+                        if place.projection.is_empty() && !facts.bindings.locals.contains_key(&place.local) => Some(*p),
+                    _ => None,
+                },
+                _ => None,
+            }).unwrap_or(place);
             let Some((name, _)) = crate::facts::draw_model::resolved_place_label(tcx, body, facts, place) else { continue };
             let reach = |start| {
                 let mut seen = BTreeSet::new();
@@ -577,6 +711,23 @@ impl Evidence {
                 out.live_at_ends.insert(ev.occurrence, live);
             }
         }
+        // Borrowck's loans in scope at every point of each row (G6.F1).
+        let sm = tcx.sess.source_map();
+        for (bb, data) in body.basic_blocks.iter_enumerated() {
+            if !running.contains(&bb) { continue; }
+            for statement_index in 0..=data.statements.len() {
+                let at = Location { block: bb, statement_index };
+                let row = sm.lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+                let places = out.borrowed_rows.entry(row).or_default();
+                loans.seek_before_primary_effect(at);
+                places.extend(loans.get().iter().map(|l| TransientPlace::new(tcx, bwf.borrow_set[l].borrowed_place())));
+                loans.seek_after_primary_effect(at);
+                places.extend(loans.get().iter().map(|l| TransientPlace::new(tcx, bwf.borrow_set[l].borrowed_place())));
+            }
+            if let rustc_middle::mir::TerminatorKind::Call { destination, .. } = &data.terminator().kind {
+                if destination.ty(body, tcx).ty.is_ref() { out.reference_results.insert(format!("{:?}", body.terminator_loc(bb))); }
+            }
+        }
         for (bb, data) in body.basic_blocks.iter_enumerated() {
             for i in 0..=data.statements.len() {
                 let at = Location { block: bb, statement_index: i };
@@ -613,6 +764,13 @@ impl Evidence {
     pub fn is_whole_column(&self, ctx: &Ctx<'_>, transfer: &Transfer) -> bool {
         ctx.place.locals.iter().any(|local| self.columns.get(&(*local, ctx.rap.name().clone()))
             .is_some_and(|ps| ps.contains(&transfer.place)))
+    }
+
+    /// `p` and the column's compiler place overlap: the same place, a part
+    /// of it, or a whole it is part of (not a sibling).
+    pub fn overlaps_column(&self, ctx: &Ctx<'_>, p: &TransientPlace) -> bool {
+        ctx.place.locals.iter().filter(|local| **local == p.local).any(|local| self.columns.get(&(*local, ctx.rap.name().clone()))
+            .is_some_and(|ps| ps.iter().any(|c| c.projection.starts_with(&p.projection) || p.projection.starts_with(&c.projection))))
     }
 
     fn holder_in_scope(&self, name: &str, row: usize) -> bool {
