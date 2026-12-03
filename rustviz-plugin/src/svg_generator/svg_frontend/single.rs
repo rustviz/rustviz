@@ -1791,6 +1791,7 @@ struct SingleDot {
     /// Scope ends this dot already states (`exit_scope_title`), so the
     /// drop census doesn't state them again.
     stated_ends: Vec<crate::facts::ScopeEnd>,
+    drops: Vec<crate::facts::draw_model::DropEffect>,
 }
 
 // The SVG pass coalesces coincident copies of a mark. A neighbour's
@@ -2187,6 +2188,22 @@ impl<'a> Ctx<'a> {
         let has_whole_move_out = self.arrows_at(b.row).any(|a| mine(&a))
             || before.is_some_and(has_value) && after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Moved { .. })));
         let has_move_out = has_whole_move_out || !proj_moves.is_empty();
+        // Checked-only moves have an effect but no runtime arrow. Parent
+        // attachment boundaries can instead carry the child's arrow at the
+        // same compiler occurrence. Both identify the projected source.
+        let projected_move = b.occurrences.iter().any(|occurrence| {
+            let crate::facts::draw_model::EffectSlot::Place(source) = &occurrence.id.slot else { return false };
+            occurrence.id.role == Fx::Move && self.body.model.column_places.get(name).is_some_and(|columns|
+                !columns.contains(source) && columns.iter().any(|p|
+                    p.local == source.local && source.projection.starts_with(&p.projection)))
+        }) || self.body.model.arrow_records.iter().any(|record| record.effect.as_ref()
+            .is_some_and(|effect| b.at == Some(effect.occurrence.at))
+            && matches!(&record.arrow, Arrow::Move { .. } | Arrow::Return { .. })
+            && self.body.model.source_is_part(record, name) == Some(true));
+        if self.table.is_box(self.body.function, name)
+            && projected_move {
+            lines.push("Moving the contents does not move the Box; any allocation it still owns is freed when the Box is dropped".to_owned());
+        }
         let assigned_here = after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { .. })))
             || self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name));
         let gains_value = self.place.legs.iter()
@@ -4248,6 +4265,7 @@ fn render_with(
                 notes: Vec::new(),
                 never_initialized: false,
                 stated_ends: ctx.stated_ends.borrow().iter().filter(|(r, _)| *r == row).map(|(_, end)| end.clone()).collect(),
+                drops: members.get(&(leg.clone(), row)).into_iter().flatten().flat_map(|b| b.drops.iter().cloned()).collect(),
             });
         }
     }
@@ -4257,6 +4275,7 @@ fn render_with(
     // do not manufacture an owner or extend any variable's lifetime.
     for body in bodies {
         let mut scope_notes: BTreeMap<(usize, String), Vec<String>> = BTreeMap::new();
+        let mut scope_targets = Vec::new();
         for (local, name, end) in &body.drops.scope_notes {
             let Some((display_row, _)) = y_of(end.row) else { continue };
             // The place's dot stating this end's MIR effect, else its dot
@@ -4267,9 +4286,12 @@ fn render_with(
             // The existing triangle already states a whole-value drop, and
             // an exit dot states its own scope end, also when a shared
             // cleanup anchors it on another row.
-            if pending_dots.iter().filter(column).any(|d| (d.row == display_row || end.effect_locations.iter().any(|l| d.at.contains(l))) && d.drop)
-                && end.effect == crate::facts::schema::ScopeDrop::Whole { continue; }
-            if pending_dots.iter().filter(column).any(|d| d.stated_ends.contains(end)) { continue; }
+            if let Some(d) = pending_dots.iter().filter(column).find(|d| d.stated_ends.contains(end)
+                || (d.row == display_row || end.effect_locations.iter().any(|l| d.at.contains(l))) && d.drop
+                    && end.effect == crate::facts::schema::ScopeDrop::Whole) {
+                scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row)));
+                continue;
+            }
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
             let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
                 Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row))),
@@ -4277,68 +4299,79 @@ fn render_with(
             };
             if let Some(index) = dot {
                 append_drop_note(&mut pending_dots, index, &text);
+                let d = &pending_dots[index];
+                scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(end.row)));
             } else {
                 let lines = scope_notes.entry((end.row, name.clone())).or_default();
                 if !lines.contains(&text) { lines.push(text); }
+                scope_targets.push((*local, name.clone(), end.clone(), rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(end.row)));
             }
         }
-        // Some MIR drops (notably labeled-block exits and replacement
-        // values) have no scope-end record or model boundary. State those
-        // occurrences too, without inventing a scope-end or a reassignment.
-        for (row, local, name, ev) in body.drops.named() {
-            if body.drops.scope_notes.iter().any(|(l, n, end)| *l == local && n == name && scope::same_occurrence(end, ev)) { continue; }
-            let Some((display_row, _)) = y_of(row) else { continue };
-            // The place's dot stating this drop's MIR occurrence (a drop at
-            // a reassignment the model draws below a late join), else its
-            // dot on the drop's row.
-            let column = |d: &&SingleDot| d.body == body.function.body.index && d.locals.contains(&local) && d.var == name;
-            let own = |d: &SingleDot| d.at.contains(&ev.occurrence.at);
+        // One reconciliation path for named, projected and temporary drops.
+        // The selected column is a compiler-place prefix; a hidden subject
+        // gets its own statement note. No same-row variable lends identity.
+        for drop in &body.model.drop_records {
+            if drop.how == "nothing_to_drop" { continue; }
+            let Some((display_row, _)) = y_of(drop.row) else { continue };
+            let column = |d: &&SingleDot| d.body == body.function.body.index
+                && drop.column.as_ref().is_some_and(|name| d.var == *name)
+                && d.locals.contains(&drop.place.local);
+            let own = |d: &SingleDot| d.drops.iter().any(|effect| effect.occurrence == drop.id.occurrence
+                    && effect.place.as_ref() == Some(&drop.place) && effect.route == drop.route)
+                || d.at.contains(&drop.id.occurrence.at)
+                || drop.id.occurrence.exit.is_some_and(|at| d.at.contains(&at));
             let dot = pending_dots.iter().position(|d| column(&d) && own(d))
-                .or_else(|| pending_dots.iter().position(|d| column(&d) && d.row == display_row));
-            let crate::facts::schema::Fact::Drop { how, early_exit, at_reassign, .. } = ev.fact else { continue };
-            if pending_dots.iter().filter(column).any(|d| (d.row == display_row || own(d)) && d.drop) && how == "drops" { continue; }
-            // (A reassignment's dot that states its old value's drop.)
-            if at_reassign && pending_dots.iter().filter(column).any(|d| own(d) && d.events.contains(&"owner_drop_at_reassign")) { continue; }
-            if pending_dots.iter().filter(column).any(|d| d.stated_ends.iter().any(|end| scope::same_occurrence(end, ev)
-                || end.effect_locations.contains(&ev.occurrence.at))) { continue; }
-            let text = scope::named_text(name, ev, body.drops.generic(Some(local)));
-            let text = match early_exit.and_then(|r| body.exits.get(&r)).map(Vec::as_slice) {
-                Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&row).unwrap_or(&row))),
-                _ => format!("On this path, {text}"),
-            };
-            if let Some(index) = dot {
+                .or_else(|| drop.scope.as_ref().and_then(|end| pending_dots.iter().position(|d|
+                    column(&d) && d.stated_ends.contains(end))));
+            // A RefMut guard's exact destructor occurrence is already folded
+            // onto its RefCell explanation by the shared teaching model.
+            if drop.temporary && drop.route != crate::facts::schema::DropRoute::Unwind {
+                if let Some((name, row)) = body.teaching.guard_drops.get(&drop.id.occurrence.at) {
+                    if let Some(d) = pending_dots.iter().find(|d| d.body == body.function.body.index
+                        && d.var == *name && Some(d.row) == y_of(*row).map(|p| p.0) && d.events.contains(&"temporary_drop")) {
+                        contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(*row));
+                        continue;
+                    }
+                }
+            }
+            let normal = drop.route != crate::facts::schema::DropRoute::Unwind;
+            if let Some(index) = dot.filter(|_| normal) {
+                if drop.frees_box {
+                    let text = format!("On this path, any Box allocation still owned by {} is freed here", styled_name_html(&drop.label));
+                    append_drop_note(&mut pending_dots, index, &text);
+                }
+                let d = &pending_dots[index];
+                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                if drop.scope.as_ref().is_some_and(|end| d.stated_ends.contains(end))
+                    || d.drop && drop.how == "drops" && drop.column.as_deref() == Some(drop.label.as_str())
+                    || drop.at_reassign && drop.column.as_deref() == Some(drop.label.as_str()) && d.events.contains(&"owner_drop_at_reassign") {
+                    continue;
+                }
+            }
+            // A containing scope note is a semantic G4 fold target too.
+            if let Some((_, name, _, line)) = normal.then(|| drop.scope.as_ref()).flatten().and_then(|end|
+                scope_targets.iter().find(|(local, name, e, _)| *local == drop.place.local && drop.column.as_ref() == Some(name) && e == end)) {
+                contract::drop_target(&drop.id, name, *line);
+                continue;
+            }
+            let mut text = scope::drop_text(drop);
+            if normal {
+                text = match drop.id.occurrence.exit.and_then(|_| body.exits.get(&drop.row)).map(Vec::as_slice) {
+                    Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row))),
+                    _ => format!("On this path, {text}"),
+                };
+            }
+            // Cleanup text belongs to the initiating operation, never a later
+            // normal scope dot. The route qualifier is mandatory.
+            if let Some(index) = dot.filter(|_| normal) {
+                let d = &pending_dots[index];
+                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
                 append_drop_note(&mut pending_dots, index, &text);
             } else {
-                let lines = scope_notes.entry((row, name.to_owned())).or_default();
+                let name = drop.column.clone().unwrap_or_default();
+                let lines = scope_notes.entry((drop.row, name.clone())).or_default();
                 if !lines.contains(&text) { lines.push(text); }
-            }
-        }
-        let mut notes: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-        for (row, ev) in body.drops.temporaries() {
-            let crate::facts::schema::Fact::TempDrop { place, early_exit, .. } = &ev.fact else { continue };
-            let row = early_exit.unwrap_or(row);
-            // A RefMut guard's drop is already stated on its RefCell's dot
-            // (with the runtime borrow it releases).
-            if let Some((column, guard_row)) = body.teaching.guard_drops.get(&ev.occurrence.at) {
-                let display_row = y_of(*guard_row).map(|(r, _)| r);
-                if pending_dots.iter().any(|d| d.body == body.function.body.index && d.var == *column && Some(d.row) == display_row
-                    && d.events.contains(&"temporary_drop")) { continue; }
-            }
-            let Some(mut text) = scope::temporary_text(ev, body.drops.generic(Some(place.local))) else { continue };
-            if let Some([exit]) = early_exit.and_then(|r| body.exits.get(&r)).map(Vec::as_slice) {
-                text = format!("{}, {}", exit.condition(*source_to_panel.get(&row).unwrap_or(&row)), text.replacen("On this path, ", "", 1));
-            }
-            let lines = notes.entry(row).or_default();
-            if !lines.contains(&text) { lines.push(text); }
-        }
-        for (row, texts) in notes {
-            let Some((display_row, _)) = y_of(row) else { continue };
-            if let Some(index) = pending_dots.iter().position(|d| d.body == body.function.body.index && d.row == display_row) {
-                for text in texts { append_drop_note(&mut pending_dots, index, &text); }
-                // This is a neighbouring temporary's destructor, not a drop
-                // of the variable carrying the explanatory text.
-            } else {
-                scope_notes.entry((row, String::new())).or_default().extend(texts);
+                contract::drop_target(&drop.id, &name, rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(drop.row));
             }
         }
         // A statement note has no ownership stroke. Keep each named place's

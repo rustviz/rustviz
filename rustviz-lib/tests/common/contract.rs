@@ -173,6 +173,19 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "released" => any(&lc, &["no longer", "ends", "ended", "released", "stops", "is over", "returns", "can be used again", "isn't borrowed"]),
         "still_borrowed" => any(&lc, &["still", "stays", "remains", "continues", "keeps", "goes on"]),
         "last_use" => any(&lc, &["last use", "last used"]),
+        "drop_outcome" => {
+            // A normal destructor cannot discharge an unwind requirement (or
+            // vice versa). Inspect the route-qualified clause itself.
+            let routed = text.split(" || ").flat_map(|t| t.split(" | ")).filter(|clause| {
+                let unwind = clause.to_lowercase().contains("if this operation unwinds");
+                (arg(1) == "unwind") == unwind
+            }).collect::<Vec<_>>().join(" | ");
+            let lc = routed.to_lowercase();
+            let remaining_scope = arg(2).is_empty() && arg(0) == "drops_rest"
+                && any(&lc, &["partially moved", "partly moved"]) && lc.contains(" is dropped");
+            (arg(2).is_empty() || names(&routed, arg(2))) && (dropped(&lc, arg(0)) || remaining_scope)
+                && (arg(3) != "box" || lc.contains("allocation") && lc.contains("freed"))
+        },
         "dropped" => dropped(&lc, arg(0)),
         "temp_dropped" => any(&lc, &["temporar"]) && any(&lc, &["drop", "freed"]),
         "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),
@@ -257,8 +270,10 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             " goes out of scope. Its resource", "'s previous resource"]),
         "resource_any" => found("resource"),
         "copyable_word" => subject(&[" holds a copyable", " is bound to a copyable", " is copyable", "'s copyable", " is a copyable", " holds a copy"]),
-        "drop_word" => subject(&[" is dropped", "'s resource is dropped", "'s value is dropped", " goes out of scope. Its resource is dropped",
-            " goes out of scope and is dropped", " goes out of scope. Its value is dropped"]),
+        "drop_word" => after_name(text, arg(0), true).into_iter().find_map(|rest|
+            [" is dropped", "'s resource is dropped", "'s value is dropped", " goes out of scope. Its resource is dropped",
+             " goes out of scope and is dropped", " goes out of scope. Its value is dropped"].iter()
+                .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))),
         "reassign_word" => subject(&[" acquires ownership of a new", " gets a new", " is assigned a new", " is reassigned", " is given a new"])
             .or_else(|| first(&["replacement is stored", "previous resource is dropped", "previous value is dropped", "old value is dropped"])),
         // (`r` itself as the subject: not `*r` or a field `x.r`.)
@@ -480,6 +495,28 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None, kinds: vec![kind],
                 text: status.clone(), required: vec![req.clone()], missing: if ok { Vec::new() } else { vec![req] },
                 forbidden: Vec::new(), info,
+            });
+            continue;
+        }
+        if rule == "CENSUS.DROP" && (c["required"]["fact"] == "drop_outcome" || c["disposition"] == "proven_no_op") {
+            let no_op = c["disposition"] == "proven_no_op";
+            let q = req_of(&c["required"]);
+            let mut texts = Vec::new();
+            for target in c["targets"].as_array().into_iter().flatten() {
+                let var = target["var"].as_str().unwrap_or("");
+                let line = target["line"].as_u64().unwrap_or(0) as usize;
+                for m in marks.iter().filter(|m| m.var == var && m.line == line && matches!(m.elem.as_str(), "dot" | "note")) {
+                    texts.push(format!("{} || {}", m.text, neighbours(var, line)));
+                }
+            }
+            let text = texts.join(" || ");
+            let stated = no_op || states(&q.2, &q.3, &text);
+            out.push(Judged {
+                fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None,
+                kinds: vec!["census:drop".to_owned()], text,
+                required: if no_op { Vec::new() } else { vec![q.clone()] },
+                missing: if stated { Vec::new() } else { vec![q] }, forbidden: Vec::new(),
+                info: [c["disposition"].as_str(), c["why"].as_str()].into_iter().flatten().map(str::to_owned).collect(),
             });
             continue;
         }

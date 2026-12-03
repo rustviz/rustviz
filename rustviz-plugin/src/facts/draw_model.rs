@@ -1658,6 +1658,86 @@ pub(crate) struct EffectOccurrence {
     pub after: Option<CellRef>,
 }
 
+/// A drop's semantic subject and selected containing display column. The
+/// projection and route remain distinct even when several effects share a dot.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct DropRecord {
+    pub id: EffectId,
+    pub row: usize,
+    pub route: DropRoute,
+    pub place: TransientPlace,
+    pub label: String,
+    pub column: Option<String>,
+    pub how: &'static str,
+    pub at_reassign: bool,
+    pub flag: bool,
+    pub frees_box: bool,
+    pub temporary: bool,
+    pub generic: bool,
+    pub extended: bool,
+    /// A projection covered by the containing scope end's proven outcome.
+    #[serde(skip)]
+    pub scope: Option<super::schema::ScopeEnd>,
+}
+
+fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+    flow: &ModelFlow<'_, 'tcx>, row: usize, ev: &Ev, id: EffectId) -> Option<DropRecord> {
+    use rustc_middle::ty::TypeVisitableExt;
+    use super::schema::TempValue;
+    let (mut how, at_reassign, temporary, extended, flag) = match &ev.fact {
+        Fact::Drop { how, at_reassign, path, .. } => (*how, *at_reassign, false, false,
+            facts.drop_flags.contains(&ev.occurrence.at) || facts.drop_part_flags.contains(&(ev.location, path.clone()))),
+        Fact::TempDrop { remainder, extended, flag, .. } => (match remainder.value {
+            TempValue::Whole => "drops", TempValue::Remaining => "drops_rest",
+            TempValue::Conditional => "drops_if_init", TempValue::Empty => "nothing_to_drop",
+        }, false, true, *extended, *flag),
+        _ => return None,
+    };
+    let EffectSlot::Place(place) = &id.slot else { return None };
+    let place = place.clone();
+    let typed = mir_place(tcx, body, &place)?;
+    let ty = typed.ty(body, tcx).ty;
+    let generic = ty.has_non_region_param();
+    if !ty.needs_drop(tcx, body.typing_env(tcx)) { how = "nothing_to_drop"; }
+    // Prefer the written place. Hidden deref temporaries resolve through the
+    // shared reaching-definition service, never a new backwards tracer.
+    let displayed = if facts.bindings.locals.contains_key(&typed.local) { Some(typed) }
+        else { referent_place(tcx, body, flow, typed, ev.occurrence.exit.unwrap_or(ev.occurrence.at)) };
+    let column = displayed.and_then(|p| column_of_place(tcx, facts, p));
+    let label = if let Fact::TempDrop { what, .. } = &ev.fact {
+        let part = if place.projection.is_empty() { "" } else { "an initialized part of " };
+        format!("{part}the temporary created by {what}")
+    }
+        else { displayed.and_then(|p| payload_label(tcx, body, facts, p)
+            .or_else(|| resolved_place_label(tcx, body, facts, p).map(|p| p.0)))? };
+    // An owned payload's conservative fact may survive after refinement
+    // proves its containing enum empty. Dereferencing a reference is not an
+    // owned subplace, so the reference's storage end cannot discharge it.
+    let scope = column.as_ref().filter(|_| !temporary && ev.drop_route != DropRoute::Unwind)
+        .and_then(|column| {
+            let displayed = displayed?;
+            if displayed.projection.iter().any(|p| matches!(p, ProjectionElem::Deref))
+                && body.local_decls[displayed.local].ty.is_ref() { return None; }
+            let candidates: Vec<_> = facts.scope_ends.for_place(displayed.local, column).iter()
+                .filter(|end| end.effect_locations.contains(&ev.occurrence.at)).collect();
+            let mut exact = candidates.iter().copied().filter(|end|
+                    end.inputs.iter().any(|input| match input {
+                        super::schema::ScopeInput::Normal { effect, .. } => ev.occurrence.exit.is_none() && effect.at == ev.occurrence.at,
+                        super::schema::ScopeInput::Exit(SegmentPoint::Before(at) | SegmentPoint::After(at)) => ev.occurrence.exit == Some(*at),
+                        super::schema::ScopeInput::Exit(SegmentPoint::Edge { from, to }) => ev.occurrence.exit == Some(*from) && ev.occurrence.successor == Some(*to),
+                        _ => false,
+                    }));
+            // A shared destructor can have several path-specific scope
+            // inputs. Select an exact input, or the sole scope occurrence
+            // of this destructor; never choose the first of several exits.
+            exact.next().filter(|_| exact.next().is_none())
+                .or_else(|| (candidates.len() == 1).then(|| candidates[0])).cloned()
+        });
+    if scope.as_ref().is_some_and(|end| !end.effect.runs()) { how = "nothing_to_drop"; }
+    Some(DropRecord { id, row, route: ev.drop_route, place, label, column, how, at_reassign,
+        flag, frees_box: ty.is_box() && how != "nothing_to_drop", temporary, generic, extended, scope })
+}
+
 /// The drop attached to this exact MIR sample. Permission changes cannot
 /// distinguish a replacement from cleanup on an exit edge.
 #[derive(Clone, Debug, Serialize)]
@@ -1667,6 +1747,8 @@ pub(crate) struct DropEffect {
     /// Drop elaboration guards this whole value or this particular field.
     pub flag: bool,
     pub occurrence: Occurrence,
+    pub place: Option<TransientPlace>,
+    pub route: DropRoute,
 }
 
 /// A point on one place's leg where a dot belongs: its drawn state changes,
@@ -2776,6 +2858,8 @@ pub(crate) struct BodyModel {
     pub function: String,
     /// Existing effect IDs in BodyFacts row/fact order (census adapter).
     pub fact_effects: Vec<EffectId>,
+    /// Every drop outcome, including hidden projections and unwind routes.
+    pub drop_records: Vec<DropRecord>,
     /// The exact places represented by each column, including Box fields.
     pub column_places: BTreeMap<String, BTreeSet<TransientPlace>>,
     pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
@@ -2854,14 +2938,20 @@ pub(crate) struct ParamPart {
 /// The MIR place of a typed projection (`TransientPlace`), from the local's
 /// type: fields, variants and dereferences.
 pub(crate) fn mir_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &TransientPlace) -> Option<Place<'tcx>> {
-    use super::call_relationships::Projection;
-    let steps: Option<Vec<_>> = place.projection.iter().map(|p| match p {
-        EndProjection::Deref => Some(Projection::Deref),
-        EndProjection::Field(i) => Some(Projection::Field(*i)),
-        EndProjection::Downcast(i) => Some(Projection::Variant(*i)),
-        _ => None,
-    }).collect();
-    super::call_relationships::project(tcx, body, Place::from(place.local), &steps?)
+    use super::call_relationships::{Projection, project};
+    let mut p = Place::from(place.local);
+    for step in &place.projection {
+        p = match *step {
+            EndProjection::Deref => project(tcx, body, p, &[Projection::Deref])?,
+            EndProjection::Field(i) => project(tcx, body, p, &[Projection::Field(i)])?,
+            EndProjection::Downcast(i) => project(tcx, body, p, &[Projection::Variant(i)])?,
+            EndProjection::Index(i) => p.project_deeper(&[ProjectionElem::Index(Local::from_usize(i))], tcx),
+            EndProjection::ConstantIndex { offset, min_length, from_end } => p.project_deeper(&[ProjectionElem::ConstantIndex { offset, min_length, from_end }], tcx),
+            EndProjection::Subslice { from, to, from_end } => p.project_deeper(&[ProjectionElem::Subslice { from, to, from_end }], tcx),
+            _ => return None,
+        };
+    }
+    Some(p)
 }
 
 /// The MIR location a sample point reads state at: after a statement is
@@ -3949,7 +4039,10 @@ fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowc
         Fact::Borrow { loan: l, .. } | Fact::BorrowEnd { loan: l, .. } | Fact::HoldEnd { loan: l, .. } => return loan(*l),
         Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, facts, ev).map(|(p, _)| p),
         Fact::Init { .. } => stored(),
-        Fact::Drop { .. } => dropped(),
+        Fact::Drop { .. } => {
+            if let Some(place) = &ev.drop_place { return EffectSlot::Place(place.clone()); }
+            dropped()
+        },
         Fact::TempDrop { place, .. } => return EffectSlot::Place(place.clone()),
         Fact::Repoint { .. } | Fact::ScopeEnd { .. } => None,
     };
@@ -4253,11 +4346,15 @@ impl BodyModel {
             sample_of.entry(sample.output).or_default().push(index);
         }
         let mut fact_effects = Vec::new();
+        let mut drop_records = Vec::new();
         for row in &facts.rows {
             for ev in &row.facts {
                 let kind = EffectKind::of(&ev.fact);
                 let fact_effect = EffectId { body: body_name.clone(), occurrence: ev.occurrence,
                     slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind };
+                if let Some(drop) = drop_record(tcx, body, facts, &flow, row.line, ev, fact_effect.clone()) {
+                    drop_records.push(drop);
+                }
                 fact_effects.push(fact_effect.clone());
                 coverage.effects += 1;
                 let places = effect_places(tcx, body, bwf, facts, ev);
@@ -4395,7 +4492,7 @@ impl BodyModel {
                                 DropEffect { how, at_reassign: *at_reassign,
                                     flag: facts.drop_flags.contains(&ev.location)
                                         || facts.drop_part_flags.contains(&(ev.location, place.clone())),
-                                    occurrence: ev.occurrence }));
+                                    occurrence: ev.occurrence, place: ev.drop_place.clone(), route: ev.drop_route }));
                         }
                     }
                     for place in &places {
@@ -4410,7 +4507,7 @@ impl BodyModel {
                                     DropEffect { how, at_reassign: *at_reassign,
                                         flag: facts.drop_flags.contains(&ev.location)
                                             || facts.drop_part_flags.contains(&(ev.location, field.clone())),
-                                        occurrence: ev.occurrence }));
+                                        occurrence: ev.occurrence, place: ev.drop_place.clone(), route: ev.drop_route }));
                             }
                         }
                         by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
@@ -6391,7 +6488,7 @@ impl BodyModel {
                 }
                 columns
             },
-            fact_effects, call_kinds, rc_calls, function: tcx.def_path_str(function.body),
+            fact_effects, drop_records, call_kinds, rc_calls, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,

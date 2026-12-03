@@ -978,34 +978,6 @@ pub(crate) fn terminal_argument<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, span
     Some(if formatted { TerminalArgument::Formatted } else { TerminalArgument::Borrowed })
 }
 
-/// Look for a compiler panic entry point with a route out of the closure.
-/// A generic call's MIR unwind edge alone says nothing about whether it
-/// can panic: rustc can retain that edge even for process termination.
-fn closure_has_panic_route<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
-    use rustc_hir::LangItem::{BeginPanic, PanicDisplay, PanicFmt};
-
-    let mut work = vec![rustc_middle::mir::START_BLOCK];
-    let mut seen = BTreeSet::new();
-    while let Some(bb) = work.pop() {
-        if !seen.insert(bb) { continue; }
-        if let TerminatorKind::Call { func, unwind, .. } = &body.basic_blocks[bb].terminator().kind {
-            if func.const_fn_def().is_some_and(|(id, _)| [PanicFmt, PanicDisplay, BeginPanic].into_iter()
-                .any(|item| tcx.is_lang_item(id, item))) {
-                let propagates = match *unwind {
-                    UnwindAction::Continue => true,
-                    UnwindAction::Cleanup(start) => cleanup_path(body, start).last().is_some_and(|bb|
-                        matches!(body.basic_blocks[bb].terminator().kind, TerminatorKind::UnwindResume)),
-                    _ => false,
-                };
-                if propagates { return true; }
-            }
-            if closure_has_no_return(tcx, func) { continue; }
-        }
-        work.extend(real_successor_blocks(body, bb));
-    }
-    false
-}
-
 /// An ordinary call may return or unwind. For a call that cannot return,
 /// distinguish a propagating panic from process termination or a closed loop.
 fn scope_call_can_unwind<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, loc: Location,
@@ -1728,7 +1700,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         if matches!(fact, Fact::BorrowEnd { .. }) {
             order.2 = 1;
         }
-        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
+        let ev = Ev { location: l, display_location: at, place_local: None, drop_route: DropRoute::Normal, drop_place: None, occurrence: Occurrence { at: l, exit: (at != l).then_some(at), successor: None }, end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: BTreeSet::new(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![], col: self.rows.col.get(&at).copied().unwrap_or(0), arm: self.rows.arm_of(at), fact, order };
         (row, ev)
     }
 }
@@ -3236,7 +3208,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         out
     };
-    let mut loan_cleanups = BTreeSet::new();
     let mut terminal_ends = BTreeSet::new();
     // The CFG edges each loan ends on (for `HoldEnd`s below).
     let mut usable_after_release = BTreeSet::new();
@@ -3401,7 +3372,6 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 let f = Fact::BorrowEnd { loan: b.index(), lender: li.lender.clone(), holder, why, to_line, to_col };
                 let mut event = cx.ev(call, f);
                 if loc != call {
-                    loan_cleanups.insert(call);
                     event.1.occurrence = Occurrence { at: loc, exit: Some(call), successor: None };
                     event.1.location = loc;
                     event.1.order = cx.rows.order(loc);
@@ -4974,7 +4944,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     // also frees its own allocation, after its contents (deeper parts sort
     // first). A field with no move path of its own holds a value exactly
     // where its parent (as a whole) does.
-    let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Vec<(Vec<usize>, std::cmp::Reverse<usize>, String, &'static str)> {
+    let field_drops = |rt: &mut Flow<'_, '_, 'tcx>, at: &[Location], after: bool, top: MovePathIndex| -> Vec<(Vec<usize>, std::cmp::Reverse<usize>, String, &'static str, Place<'tcx>)> {
         let key = |p: &Place<'tcx>| -> Vec<usize> {
             p.projection.iter().filter_map(|e| match e {
                 ProjectionElem::Field(f, _) => Some(f.index()),
@@ -5009,7 +4979,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                         if inner {
                             k.push(usize::MAX);
                         }
-                        out.push((k, std::cmp::Reverse(cp.projection.len()), n, drop_how(&cst)));
+                        out.push((k, std::cmp::Reverse(cp.projection.len()), n, drop_how(&cst), cp));
                     }
                 }
             }
@@ -5027,12 +4997,12 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && fp.projection[..mplace.projection.len()] == mplace.projection[..];
                 if direct && ty_info(fp.ty(&body.local_decls, tcx).ty).1 {
                     if let Some(h) = parent_how {
-                        out.push((key(fp), std::cmp::Reverse(fp.projection.len()), n.clone(), h));
+                        out.push((key(fp), std::cmp::Reverse(fp.projection.len()), n.clone(), h, *fp));
                     }
                 }
             }
         }
-        out.sort();
+        out.sort_by(|a, b| (&a.0, &a.1, &a.2, &a.3).cmp(&(&b.0, &b.1, &b.2, &b.3)));
         out
     };
     // What a `Drop` of a place does where it runs (`drop_how`), except that
@@ -5449,7 +5419,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                 }
             }
-            for (_, _, name, how) in fields {
+            for (_, _, name, how, _) in fields {
                 if how == "drops" && columns.iter().chain(&synth).any(|(_, p, n)| p.local == place.local && *n == name) {
                     if !split.dropped.contains(&name) {
                         split.dropped.push(name);
@@ -6034,7 +6004,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             local: place.local, name: cx.name(payload.unwrap_or(place))?, payload: payload.is_some(),
         })
     };
-    let vec_buffers: std::collections::HashSet<_> = body.basic_blocks.iter().filter_map(|b| cx.r.vec_buffer(b.terminator())).collect();
+
     for (&loc, _) in &cx.rows.row {
         let data = &body.basic_blocks[loc.block];
         let statement = data.statements.get(loc.statement_index);
@@ -6438,10 +6408,26 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                 } => Some(*bb),
             _ => None,
         };
-        if let Some(start) = temp_cleanup.filter(|_| executes_at(loc.block) && !temps.is_empty() && tcx.sess.panic_strategy().unwinds()) {
+        if let Some(start) = temp_cleanup.filter(|_| executes_at(loc.block) && tcx.sess.panic_strategy().unwinds()) {
             rt.unwind_from = Some(loc);
             for (at, place) in cleanup_drops(body, start) {
-                if let Some(temp) = temps.get_mut(&place.local) {
+                if cx.is_user(place) && ty_info(place.ty(body, tcx).ty).1 {
+                    let sites = runtime_sites(loc);
+                    let how = match rt_md.rev_lookup.find(place.as_ref()) {
+                        LookupResult::Exact(path) => rest_how(&mut rt, &sites, true, path),
+                        LookupResult::Parent(_) => "drops",
+                    };
+                    let mut event = cx.place_ev(loc, place.local, Fact::Drop {
+                        path: cx.name(place).unwrap_or_default(), how, at_reassign: false,
+                        early_exit: None, also_on_exits: Vec::new(),
+                    });
+                    event.1.occurrence = Occurrence { at, exit: Some(loc), successor: Some(start.start_location()) };
+                    event.1.drop_route = DropRoute::Unwind;
+                    if tests_flag(at, place) { drop_flags.insert(at); }
+                    event.1.drop_place = Some(TransientPlace::new(tcx, place));
+                    event.1.order = cx.rows.order(at);
+                    push(&mut evs, event);
+                } else if let Some(temp) = temps.get_mut(&place.local) {
                     let edge = Some((body.source_info(loc).span.source_callsite(), loc, Some(start.start_location())));
                     if let Some(event) = temporaries::drop_event(&cx, &mut rt, temp, at, place, &runtime_sites(loc), true,
                         edge, DropRoute::Unwind, tests_flag(at, place), false, &rt_moved_entry) { push(&mut evs, event); }
@@ -6528,36 +6514,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                     rt.unwind_from = None;
                 }
-                let UnwindAction::Cleanup(start) = *unwind else { continue };
-                let loan_cleanup = loan_cleanups.contains(&loc);
-                if !loan_cleanup && vec_buffers.is_empty() { continue; }
-                let runtime = runtime_locations(loc).collect::<Vec<_>>();
-                let drops = cleanup_drops(body, start);
-                if !loan_cleanup {
-                    let Some(closure) = called_closure(tcx, func) else { continue };
-                    if closure_can_return(tcx, closure) || !closure_has_panic_route(tcx, closure) { continue; }
-                    if !drops.iter().any(|(_, place)| vec_buffers.contains(place)
-                        && matches!(rt_md.rev_lookup.find(place.as_ref()), LookupResult::Exact(mpi)
-                            if rt.state(&runtime, false, mpi).may_init)) { continue; }
-                }
-                // Read init at this call, before other unwind edges
-                // merge into the cleanup block. Moves at the call and
-                // earlier drops of the same local would change it.
-                let mut touched: BTreeSet<_> = rt_md.loc_map[loc].iter()
-                    .map(|m| rt_md.move_paths[rt_md.moves[*m].path].place.local).collect();
-                for (at, place) in drops {
-                    if !touched.insert(place.local) || !place.projection.is_empty() { continue; }
-                    let Some(path) = cx.name(place) else { continue };
-                    if !ty_info(place.ty(&body.local_decls, tcx).ty).1 { continue; }
-                    let LookupResult::Exact(mpi) = rt_md.rev_lookup.find(place.as_ref()) else { continue };
-                    let how = rest_how(&mut rt, &runtime, false, mpi);
-                    if how == "nothing_to_drop" { continue; }
-                    let mut ev = cx.ev(loc, Fact::Drop { path, how, at_reassign: false, early_exit: None, also_on_exits: Vec::new() });
-                    ev.1.drop_route = DropRoute::Unwind;
-                    ev.1.occurrence = Occurrence { at, exit: Some(loc), successor: None };
-                    ev.1.order = cx.rows.order(at);
-                    push(&mut evs, ev);
-                }
+
             }
             TerminatorKind::Drop { place, target, replace, .. } => {
                 let at_reassign = drops_at_reassign(*place, *target);
@@ -6653,13 +6610,13 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 continue;
                             }
                             let parts = field_drops(&mut rt, &edge, true, mpi);
-                            let mut items: Vec<(String, &'static str)> = parts.into_iter().map(|(_, _, n, h)| (n, h)).collect();
+                            let mut items: Vec<_> = parts.into_iter().map(|(_, _, n, h, p)| (n, h, p)).collect();
                             if is_box {
-                                items.push((path.clone(), how_there));
+                                items.push((path.clone(), how_there, *place));
                             } else {
-                                items.insert(0, (path.clone(), how_there));
+                                items.insert(0, (path.clone(), how_there, *place));
                             }
-                            for (n, h) in items {
+                            for (n, h, dropped) in items {
                                 let mut ev = cx.place_ev(loc, place.local, Fact::Drop { path: n, how: h, at_reassign: false, early_exit: Some(*r), also_on_exits: Vec::new() });
                                 ev.0 = *r;
                                 ev.1.col = cx.rows.col.get(at).copied().unwrap_or(0);
@@ -6671,6 +6628,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                 ev.1.order = cx.rows.order(loc);
                                 ev.1.display_location = *at;
                                 ev.1.occurrence.exit = Some(*at);
+                                ev.1.drop_place = Some(TransientPlace::new(tcx, dropped));
                                 push(&mut evs, ev);
                             }
                         }
@@ -6681,15 +6639,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     };
                     // Only early exits reach this drop: each has its own above.
                     if !cx.rows.exit_only.contains(&loc) {
-                        let whole = (path, how, also_on_exits);
-                        let mut items: Vec<(String, &'static str, Vec<usize>)> = parts.into_iter().map(|(_, _, n, h)| (n, h, Vec::new())).collect();
+                        let whole = (path, how, also_on_exits, *place);
+                        let mut items: Vec<_> = parts.into_iter().map(|(_, _, n, h, p)| (n, h, Vec::new(), p)).collect();
                         // A runtime path can hold the complete aggregate even
                         // when drop elaboration emitted a guarded field drop.
                         for (part, name) in flagged_parts {
-                            if items.iter().any(|(n, _, _)| *n == name) { continue; }
+                            if items.iter().any(|(_, _, _, place)| *place == part) { continue; }
                             if let LookupResult::Exact(mpi) = rt_md.rev_lookup.find(part.as_ref()) {
                                 let how = rest_how(&mut rt, &runtime, false, mpi);
-                                items.push((name, how, Vec::new()));
+                                items.push((name, how, Vec::new(), part));
                             }
                         }
                         if is_box {
@@ -6709,9 +6667,10 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                                         .map(|(local, name, parts)| (site, local, name, parts)));
                             }
                         }
-                        for (n, h, also) in items {
+                        for (n, h, also, dropped) in items {
                             let mut ev = cx.place_ev(loc, place.local, Fact::Drop { path: n, how: h, at_reassign, early_exit, also_on_exits: also });
                             ev.1.drop_route = route;
+                            ev.1.drop_place = Some(TransientPlace::new(tcx, dropped));
                             push(&mut evs, ev);
                         }
                     }

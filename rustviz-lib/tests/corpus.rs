@@ -36701,9 +36701,10 @@ fn facts_pin_review_1851() {
     let b = body("two_returns");
     assert_eq!(fact_row(b, src_row_in(&src, b, "let Some(x) = o else"))["state"]["x"], "own");
     // `?` in a `try` block in tail position leaves the block, not the fn:
-    // d is dropped at the fn's end, not on the `?` row.
+    // On the normal path d is dropped at the fn's end, not on the `?`
+    // row. Calls implementing `?` can still enter unwind cleanup.
     let b = body("try_tail");
-    assert!(!row_facts(b, src_row_in(&src, b, "o?;")).iter().any(|f| f["ev"] == "Drop" && f["path"] == "d"));
+    assert!(!row_facts(b, src_row_in(&src, b, "o?;")).iter().any(|f| f["ev"] == "Drop" && f["path"] == "d" && f["drop_route"] != "unwind"));
     // A capture borrow is on the closure's first row, even after the
     // closure's own reads of matched places spanned inside its body.
     let b = body("capture_match");
@@ -36791,7 +36792,7 @@ fn facts_pin_review_1833() {
     let b = body("break_arm");
     let line = "        if c { break; } else { n += t.len(); }";
     let row = src_row_in(&src, b, line);
-    let d = row_facts(b, row).into_iter().find(|f| ev(f, "Drop") && f["path"] == "t").expect("t dropped on the break path");
+    let d = row_facts(b, row).into_iter().find(|f| ev(f, "Drop") && f["path"] == "t" && f["drop_route"] != "unwind").expect("t dropped on the break path");
     assert_eq!(d["early_exit"], row);
     assert_eq!(d["col"], line.find("break").unwrap() as u64 + 1);
     assert!(!d["arm"].is_null());
@@ -36892,7 +36893,7 @@ fn facts_pin_review_1833() {
     // Two returns on one row both drop s, each in its arm; nothing at `}`.
     let b = body("two_returns");
     let line = src_row_in(&src, b, "if c { return 0; }");
-    let drops: Vec<serde_json::Value> = row_facts(b, line).into_iter().filter(|f| ev(f, "Drop") && f["path"] == "s").collect();
+    let drops: Vec<serde_json::Value> = row_facts(b, line).into_iter().filter(|f| ev(f, "Drop") && f["path"] == "s" && f["drop_route"] != "unwind").collect();
     assert_eq!(drops.len(), 2, "{drops:#?}");
     assert!(drops[0]["arm"] != drops[1]["arm"] && drops.iter().all(|d| d["how"] == "drops" && d["early_exit"] == line));
     assert!(!row_facts(b, b["last_line"].as_u64().unwrap()).iter().any(|f| ev(f, "Drop") && f["path"] == "s"));
@@ -46219,8 +46220,10 @@ fn vec_closure_unwind_drops_the_unevaluated_element_1779() {
     let rv = run_with_local_backend("rv3_issues/1779_vec_macro_loop_and_closure_elements");
     let facts = rv.facts().expect("expected MIR facts");
     let row = fact_row(fact_body(facts, "closure_call_element"), 8);
+    // Borrowck MIR places Fn::call at bb5[7]; earlier allocation and
+    // formatting calls on the same source row have separate unwind edges.
     let drops: Vec<_> = row["facts"].as_array().unwrap().iter()
-        .filter(|event| event["ev"] == "Drop").collect();
+        .filter(|event| event["ev"] == "Drop" && event["occurrence"]["exit"] == serde_json::json!([5, 7])).collect();
     assert_eq!(drops.len(), 1, "{drops:?}");
     assert_eq!(drops[0]["path"], "call_s");
     assert_eq!(drops[0]["how"], "drops");
@@ -46253,7 +46256,10 @@ fn vec_closure_cleanup_1779_abort_does_not_unwind() {
     // terminates without running either element's destructor.
     let rv = run_with_local_backend("vec_closure_cleanup_1779");
     let body = fact_body(rv.facts().unwrap(), "abort_element");
-    assert!(row_facts(body, 20).iter().all(|e| e["drop_route"] != "unwind"));
+    // The aborting Fn::call is bb5[7] in borrowck MIR. The earlier
+    // formatting/allocation calls can unwind before that call is reached.
+    assert!(row_facts(body, 20).iter().filter(|e| e["occurrence"]["exit"] == serde_json::json!([5, 7]))
+        .all(|e| e["drop_route"] != "unwind"));
     check_review_tip(&rv.timeline_panel_string(), "after_abort@L20:dot:move",
         &["the transfer never runs"], &["after_abort's resource is dropped", "unwinding reaches after_abort"]);
 }
@@ -55717,7 +55723,7 @@ fn single_capture_contract_owned_body_write() {
     assert_review_title(&title, &["value reached through the closure's captured r", "capture itself is not reassigned"], &["changes the closure's captured r", "captured reference to r"]);
 }
 
-/// One MIR drop, one statement. ast-exit's exit dots state a scope end,
+/// One normal MIR drop, one statement. ast-exit's exit dots state a scope end,
 /// ast-capture states a RefMut guard's drop on its RefCell's dot, and
 /// ast-scope's drop census must not state either again (intT1e: each dot
 /// below said it two or three times).
@@ -55733,7 +55739,11 @@ fn single_scope_exit_drop_is_stated_once_intt1e() {
     ] {
         let text = single_scope_row_text(fixture, row, Some(var));
         assert!(text.contains(required), "{fixture} {var}@L{row}: {text}");
-        assert_eq!(text.matches("dropped here").count(), 1, "{fixture} {var}@L{row}: {text}");
+        // A separate conditional unwind note describes a distinct MIR
+        // edge; it must not be counted as a duplicate normal scope drop.
+        let normal: String = text.lines().filter(|line| !line.starts_with("If this operation unwinds"))
+            .collect::<Vec<_>>().join("\n");
+        assert_eq!(normal.matches("dropped here").count(), 1, "{fixture} {var}@L{row}: {text}");
     }
 }
 
@@ -56702,9 +56712,13 @@ fn single_projection_whole_box_fields() {
     let svg = run_with_local_backend("box_payload_whole_move_898").timeline_panel_string();
     check_review_tip(&svg, "b1.0>s@L12:arrow:", &["Move from b1.0 to s"], &["travels with *b1", "whole value moves"]);
     // A whole Box payload move is still partial relative to the Box.
-    // Preserve its true allocation/remaining-parts cleanup clause.
+    // Preserve its true allocation/remaining-parts cleanup clause. D2's
+    // exact Drop occurrence has its own note when the move/acquire dot
+    // represents the surrounding calls rather than the destructor.
     let svg = run_with_local_backend("box_rebox_contents_1423").timeline_panel_string();
-    check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved", "initialized parts remaining"], &[]);
+    check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved"], &[]);
+    let row = single_scope_row_text("box_rebox_contents_1423", 6, Some("b"));
+    assert!(row.contains("initialized parts remaining in the previous value of b") && row.contains("are dropped here"), "{row}");
 }
 
 // MIR's Downcast(Some), Field(0) selects the single payload, not a
@@ -56902,4 +56916,126 @@ fn single_t2_book_folded_transfers_keep_their_fact() {
         assert!(t.contains(required), "{fixture} {id}: {t}");
         assert!(!t.contains(forbidden), "{fixture} {id}: {t}");
     }
+}
+
+/// D2's independent executable witness prints each old pointee before its
+/// replacement; MIR has Drop((*slot)), Drop((**slot)), and Drop(indexed place).
+#[test]
+fn single_d2_projected_destructors() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, label) in [
+        ("anonymous_deref", "the previous value of *s"),
+        ("box_payload_write_through_ref_941", "the previous value of **p"),
+        ("box_payload_write_through_ref_941", "the previous value of **rb"),
+        ("box_payload_write_through_ref_941", "the previous value of ***rrc"),
+        ("d2_projected_drop_outcomes", "the previous value of (*values)[_]"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let text = timeline_tooltips(&rv.timeline_panel_string()).join(" | ");
+        assert!(text.contains(label) && text.contains("is dropped here"), "{fixture}: {text}");
+    }
+}
+
+/// The panic terminator's cleanup drops v, whereas its normal scope drop is
+/// a different occurrence. A normal-path sentence cannot satisfy cleanup.
+#[test]
+fn single_d2_unwind_census() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for fixture in ["book/c9_06_panic_branch", "d2_projected_drop_outcomes"] {
+        let rv = run_with_local_backend(fixture);
+        let facts = rv.facts().unwrap();
+        let census = facts["contract"]["census"].as_array().unwrap();
+        let unwinds: Vec<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP" && c["required"]["args"][1] == "unwind").collect();
+        assert!(!unwinds.is_empty(), "{fixture}: unwind destruction is not measured");
+        let svg = rv.timeline_panel_string();
+        let text = timeline_tooltips(&svg).join(" | ");
+        assert!(text.contains("If this operation unwinds and cleanup completes") && text.contains("Execution does not continue along the normal path"), "{text}");
+        assert!(!text.contains("If this operation unwinds, "), "cleanup can stop at an earlier destructor: {text}");
+        let judged = common::contract::check(fixture, &svg, &facts["contract"]);
+        assert!(!judged.iter().any(|j| j.missing.iter().any(|q| q.0 == "CENSUS.DROP" && q.3.get(1).is_some_and(|v| v == "unwind"))), "{fixture}: cleanup not stated");
+        let q = &unwinds[0]["required"];
+        let args: Vec<_> = q["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect();
+        assert!(!common::contract::states("drop_outcome", &args, "Its resource is dropped here at the end of its scope"));
+    }
+    // Independent runtime witness: Guard::First panics during cleanup,
+    // aborting before Guard::Last's destructor. A cleanup edge alone does
+    // not promise that every later destructor will be reached.
+    let svg = run_with_local_backend("vec_closure_cleanup_1779").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join(" | ");
+    assert!(text.contains("If this operation unwinds and cleanup completes"));
+    assert!(!text.contains("If this operation unwinds, "));
+}
+
+/// A parent drop and its elaborated Some payload share an instruction but
+/// are different slots. Conditional extraction does not prove the payload
+/// absent on the path where the guard fails (Drop witness: optional twice).
+#[test]
+fn single_d2_payload_drop_identity() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("arm_join_boundaries_1966");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    let payload = census.iter().find(|c| c["rule"] == "CENSUS.DROP" && c["var"] == "the Some payload of input").expect("typed payload label");
+    assert!(!payload["effect"]["slot"]["Place"]["projection"].as_array().unwrap().is_empty());
+    assert_ne!(payload["disposition"], "proven_no_op");
+    assert!(!payload["targets"].as_array().unwrap().is_empty());
+    let svg = rv.timeline_panel_string();
+    let judged = common::contract::check("arm_join_boundaries_1966", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|j| j.var == "the Some payload of input" && !j.missing.is_empty()));
+    // Borrowck drops the array at one instruction; elaboration guards
+    // each remaining element separately. Both display as values[_], so
+    // neither display spelling nor the parent instruction is its identity.
+    let rv = run_with_local_backend("d2_projected_drop_outcomes");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    let offsets: BTreeSet<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP"
+        && c["effect"]["body"] == "array_parts" && c["required"]["args"][1] == "normal")
+        .filter_map(|c| c["effect"]["slot"]["Place"]["projection"][0]["constant_index"]["offset"].as_u64()).collect();
+    assert_eq!(offsets, BTreeSet::from([0, 1]));
+    // The selected normal scope mark can be on a different panel row.
+    // NLL drops the remaining String fields; their existing field-by-field
+    // sentences discharge the parent outcome without another drop sentence.
+    for fixture in ["p4_loop_review", "drop_paths_1904", "let_else_nested_part_899", "manually_drop_maybe_moved_1147"] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let judged = common::contract::check(fixture, &svg, &rv.facts().unwrap()["contract"]);
+        assert!(!judged.iter().any(|j| j.missing.iter().any(|q| q.0 == "CENSUS.DROP")), "{fixture}: a stated drop lost its fold target or outcome");
+    }
+}
+
+/// MIR leaves the Box allocation initialized after moving its payload. The
+/// payload's Drop witness prints once; Box cleanup still frees allocation.
+#[test]
+fn single_d2_box_allocation_after_payload_move() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("d2_projected_drop_outcomes");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    assert!(census.iter().any(|c| c["rule"] == "CENSUS.DROP" && c["var"] == "value" && c["required"]["args"][3] == "box"));
+    let text = timeline_tooltips(&rv.timeline_panel_string()).join(" | ");
+    assert!(text.contains("allocation") && text.contains("freed"));
+    // Moved-then-reinitialized: the replacement must still be destroyed.
+    let conditional = fact_body(rv.facts().unwrap(), "conditional");
+    assert!(conditional["rows"].as_array().unwrap().iter().flat_map(|r| r["facts"].as_array().unwrap())
+        .any(|f| f["ev"] == "Drop" && f["path"] == "value" && f["at_reassign"] == true && f["how"] == "drops_if_init"));
+    for (fixture, mark) in [
+        ("box_contents_maybe_moved_join_921", "b@L45:dot:"),
+        ("box_payload_whole_move_898", "b2@L19:dot:move"),
+        ("box_plain_contents_scope_end_929", "b@L15:dot:"),
+        ("issue_1909_review_drop", "b@L2:dot:"),
+        ("scope_drop_review", "b@L6:dot:"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = tooltip_of_id(&svg, mark).unwrap();
+        assert!(text.contains("allocation") && text.contains("freed"), "{fixture}: {text}");
+    }
+}
+
+/// Closure bodies with no displayed model must remain visible as census
+/// debt. Independently, dropping a String pointee does not drop its reference.
+#[test]
+fn single_d2_unmodeled_cleanup_is_explicit() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("book/c9_08_unwrap_or_else");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    assert!(census.iter().any(|c| c["disposition"] == "unresolved:no_body_model" && c["var"] == "e"));
+    assert!(common::contract::claims("drop_word", &["r".into()], "r is dropped here").is_some());
+    assert!(common::contract::claims("drop_word", &["r".into()], "The previous value of *r is dropped here").is_none());
 }
