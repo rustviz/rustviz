@@ -50,8 +50,10 @@ pub(crate) struct EndOccurrence {
     pub lender: Option<Lender>,
     pub borrowed: Option<TransientPlace>,
     /// None means no exact successor cell; it does not mean unrestricted.
-    pub remaining: Option<Vec<usize>>,
+    pub remaining: Option<Vec<crate::facts::schema::Lent>>,
     pub continuing: Vec<EndPlace>,
+    /// A restriction reached after this edge, separated by a permitted gap.
+    pub later_continuing: Vec<EndPlace>,
     pub region_holder: Option<String>,
     pub fieldless: Option<EndPlace>,
     pub call_return: Option<String>,
@@ -193,6 +195,7 @@ pub(super) fn resolve<'tcx>(
     table: &StateTable, function: FunctionStart, ev: &Ev, sample: usize, row: usize,
     live: &mut Liveness<'_, 'tcx>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
     sample_of: &BTreeMap<SegmentPoint, Vec<usize>>,
+    later_continuing: &[EndPlace],
     flow: &ModelFlow<'_, 'tcx>,
 ) -> Option<EndOccurrence> {
     let loan = match ev.fact { Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => loan, _ => return None };
@@ -205,8 +208,8 @@ pub(super) fn resolve<'tcx>(
         Some(Lender::Column(name) | Lender::Deref(name)) => {
             let col = RowPlanColumn { name, local: info.lender_local, locals: None, synthetic: None };
             table.row_plan_cell(function, col, after).map(|obs| match obs.cell {
-                Ok(c) => c.lent.iter().map(|l| l.loan).collect(),
-                Err(c) => c.lent.iter().map(|l| l.loan).collect(),
+                Ok(c) => c.lent.clone(),
+                Err(c) => c.lent.clone(),
             })
         }
         _ => None,
@@ -338,7 +341,7 @@ pub(super) fn resolve<'tcx>(
     // carries the loan) stops using it, the caller's value stays
     // borrowed. That is the holder stopping, not the loan ending.
     let caller_loan = info.source == "caller";
-    let reason = if returned { EndReason::Returned } else if matches!(ev.fact, Fact::BorrowEnd { .. }) && !caller_loan { EndReason::LoanEnds } else {
+    let reason = if returned { EndReason::Returned } else if matches!(ev.fact, Fact::BorrowEnd { .. }) && !caller_loan && later_continuing.is_empty() { EndReason::LoanEnds } else {
         let forwarded = body[at.block].statements.get(at.statement_index).and_then(|st| {
             let StatementKind::Assign(a) = &st.kind else { return None };
             let source = match &a.1 {
@@ -373,7 +376,7 @@ pub(super) fn resolve<'tcx>(
     }
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
-        remaining, continuing: ev.continuing_places.clone(), region_holder: info.region_holder.clone(),
+        remaining, continuing: ev.continuing_places.clone(), later_continuing: later_continuing.to_vec(), region_holder: info.region_holder.clone(),
         fieldless: ev.fieldless_operand.clone(), call_return,
         qualify_path: facts.legs.samples.iter().any(|other| other.row == row
             && facts.legs.samples[sample].leg.iter().any(|arm|

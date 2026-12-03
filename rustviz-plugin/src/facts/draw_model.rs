@@ -25,6 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "transfers.rs"]
 pub(crate) mod transfers;
+#[path = "edge_truth.rs"]
+mod edge_truth;
 
 #[path = "release_ends.rs"]
 mod release_ends;
@@ -430,7 +432,7 @@ pub(crate) struct ArrowRecord {
     pub staged_branch_result: bool,
     /// Exact sampled CFG leg of a release, before any drawing folds.
     pub release_leg: Option<String>,
-    pub release_condition: Option<String>,
+    pub release_condition: Option<ReleaseCondition>,
     pub release_holder_proven: bool,
     /// Other restrictions on the lender at this exact end's successor.
     pub release_remaining: Vec<usize>,
@@ -1046,6 +1048,7 @@ pub(crate) enum ExitKind { Break, Continue, Return, Try }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HirExit {
     pub hir: rustc_hir::HirId,
+    pub site: rustc_span::Span,
     pub kind: ExitKind,
     pub row: usize,
     pub target: Option<rustc_hir::HirId>,
@@ -1070,7 +1073,7 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
             if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
                 let row = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo()).line;
                 let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
-                self.out.push(HirExit { hir: e.hir_id, kind, row, target, arm });
+                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, target, arm });
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
@@ -1141,7 +1144,7 @@ impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for NamedLocals {
 impl Routes {
     fn route_of(&self, exit: usize) -> Route {
         let (exit, leaves) = &self.exits[exit];
-        Route { kind: Some(exit.kind), row: exit.row, leaves_fn: matches!(exit.kind, ExitKind::Return | ExitKind::Try), leaves: leaves.clone(), outlived: false }
+        Route { kind: Some(exit.kind), site: Some(exit.site), row: exit.row, leaves_fn: matches!(exit.kind, ExitKind::Return | ExitKind::Try), leaves: leaves.clone(), outlived: false }
     }
 
     /// A terminal's route: its written exit, else a call that never
@@ -1149,7 +1152,7 @@ impl Routes {
     fn terminal_route(&self, terminal: usize, row: usize) -> Option<Route> {
         Some(match self.terminal_exits.get(terminal).copied().flatten() {
             Some(exit) => self.route_of(exit),
-            None => Route { kind: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false },
+            None => Route { kind: None, site: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false },
         })
     }
 
@@ -1159,7 +1162,7 @@ impl Routes {
         let written: Vec<usize> = (0..self.exits.len()).filter(|&i| self.exits[i].0.arm.is_some_and(|a| leg_label(&[a]) == arm)).collect();
         match written[..] {
             [exit] => Some(self.route_of(exit)),
-            _ if returning => Some(Route { kind: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false }),
+            _ if returning => Some(Route { kind: None, site: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false }),
             _ => None,
         }
     }
@@ -1762,6 +1765,10 @@ pub(crate) struct ArmId {
 /// How a path leaves where it ends (`ModelBoundary::route`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Route {
+    /// Source exit identity resolved from its MIR route, including distinct
+    /// `?` expressions on one row that execute a shared cleanup.
+    #[serde(skip)]
+    pub site: Option<rustc_span::Span>,
     /// The written exit; `None` for a call that never returns or the
     /// function's own end.
     pub kind: Option<ExitKind>,
@@ -2766,9 +2773,14 @@ pub(crate) struct ReleaseNote {
     pub edge: Option<String>,
     pub arrow: Arrow,
     pub leg: String,
-    pub condition: String,
+    pub condition: ReleaseCondition,
     pub holder_proven: bool,
 }
+
+/// The compiler-resolved reason an end is conditional. A displayed arm
+/// label must not replace the stronger guard or macro execution condition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum ReleaseCondition { MatchGuardFails, Alternative, MacroAlternative }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
@@ -2821,6 +2833,7 @@ pub(crate) struct BodyModel {
     pub return_is_ref: bool,
     /// The caller sees this type after all return coercions/reborrows.
     pub return_type: super::semantics::ValueType,
+    pub return_paths: Vec<edge_truth::ReturnPath>,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
     pub payload_borrows: Vec<PayloadBorrow>,
@@ -2979,7 +2992,7 @@ pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
 }
 
 /// Qualify an edge using compiler control identity, never source text.
-fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location, leg: &[SourceArm]) -> String {
+fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location, leg: &[SourceArm]) -> ReleaseCondition {
     let hir = body.location_to_hir_id(at);
     let mut child = hir;
     let mut guard = None;
@@ -2990,7 +3003,7 @@ fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Lo
                 if let rustc_hir::ExprKind::Match(_, arms, _) = expr.kind {
                     if let Some(index) = arms.iter().position(|arm| Some(arm.hir_id) == guard) {
                         if leg.iter().any(|selected| selected.branch == parent && selected.index != index) {
-                            return "If this match guard fails".to_owned();
+                            return ReleaseCondition::MatchGuardFails;
                         }
                     }
                 }
@@ -3000,9 +3013,9 @@ fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Lo
         child = parent;
     }
     if is_macro_expansion(body.source_info(at).span) {
-        "On an alternative path inside this macro invocation".to_owned()
+        ReleaseCondition::MacroAlternative
     } else {
-        "On an alternative control-flow path from this row".to_owned()
+        ReleaseCondition::Alternative
     }
 }
 
@@ -4063,6 +4076,8 @@ impl BodyModel {
             .filter(|s| point_locations(s.input).iter().chain(point_locations(s.output).iter()).all(|l| reachable.contains(&l.block)))
             .map(|s| decided_sample(s, &decided)).collect();
         let samples = &samples[..];
+        let continuing = edge_truth::continuations(body, facts);
+        let return_paths = edge_truth::returns(tcx, body, facts);
         let terminals: Vec<(usize, Vec<SourceArm>, SegmentPoint)> = facts.legs.terminals.iter()
             .map(|(row, leg, point)| (*row, leg.iter().copied().filter(|a| decided.contains(&a.branch)).collect(), *point)).collect();
         // Fact effects, with the samples they occupy.
@@ -4255,7 +4270,13 @@ impl BodyModel {
         let mut fact_effects = Vec::new();
         for row in &facts.rows {
             for ev in &row.facts {
-                let kind = EffectKind::of(&ev.fact);
+                let caller_end = matches!(ev.fact, Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. }
+                    if facts.loans.iter().any(|l| l.loan == loan && l.source == "caller"));
+                let continued = match ev.fact {
+                    Fact::BorrowEnd { loan, .. } => continuing.get(&(loan, ev.occurrence)),
+                    _ => None,
+                };
+                let kind = if caller_end || continued.is_some() { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
                 let fact_effect = EffectId { body: body_name.clone(), occurrence: ev.occurrence,
                     slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind };
                 fact_effects.push(fact_effect.clone());
@@ -4306,6 +4327,10 @@ impl BodyModel {
                 }
                 let Some(found) = found else {
                     coverage.placed += 1;
+                    // An unsampled destructor keeps its exact occurrence in
+                    // DropFacts. The named-drop pass states it at that exit;
+                    // a row-only cleanup effect invents an unconditional drop.
+                    if matches!(ev.fact, Fact::Drop { .. }) { continue; }
                     for place in &places {
                         extra.entry(place.clone()).or_default().extend(cleanup.iter().map(|&r| (r, kind, "cleanup")));
                     }
@@ -4422,7 +4447,7 @@ impl BodyModel {
                 }
                 let row = samples[found[0]].row;
                 let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                    found[0], row, &mut end_liveness, &runs, &sample_of, &flow).map(|end| {
+                    found[0], row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow).map(|end| {
                         let index = end_occurrences.len();
                         end_occurrences.push(EndOccurrence { columns: places.clone(), ..end });
                         index
@@ -4434,7 +4459,7 @@ impl BodyModel {
                 if end.is_some() {
                     for &other in &found[1..] {
                         if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                            other, samples[other].row, &mut end_liveness, &runs, &sample_of, &flow) {
+                            other, samples[other].row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow) {
                             end_occurrences.push(EndOccurrence { columns: places.clone(), ..more });
                         }
                     }
@@ -4504,7 +4529,7 @@ impl BodyModel {
                         rec.release_leg = Some(leg_label(&sample.leg));
                         rec.release_condition = Some(release_condition(tcx, body, ev.occurrence.at, &sample.leg));
                         rec.release_holder_proven = end_occurrences[end].holders.iter().any(|h| h.live && h.proven);
-                        rec.release_remaining = end_occurrences[end].remaining.clone().unwrap_or_default();
+                        rec.release_remaining = end_occurrences[end].remaining.iter().flatten().map(|l| l.loan).collect();
                     }
                     rec.effect = Some(ctx.ids[id].0.clone());
                     if let Some((place, transfer)) = fact_transfer(tcx, body, facts, ev)
@@ -6169,6 +6194,7 @@ impl BodyModel {
         let mut off_path = BTreeSet::new();
         for (index, rec) in arrow_records.iter().enumerate() {
             let Arrow::Release { holder, lender, row, .. } = &rec.arrow else { continue };
+            if rec.ends.iter().any(|&i| end_occurrences[i].reason != EndReason::LoanEnds) { continue; }
             // D10 folds into a displayed lender. Holder-only HoldEnd facts
             // keep their own explanation; they do not claim a loan release.
             let Some(Lender::Column(_) | Lender::Deref(_)) = lender else { continue };
@@ -6217,7 +6243,7 @@ impl BodyModel {
                 if let Some(end) = rec.ends.first().map(|&i| &end_occurrences[i]) {
                     let values: Vec<_> = end.holders.iter().map(|h| (h.place.clone(), h.proofs.clone(), h.live, h.last_use, h.proven)).collect();
                     let key = (holder.clone(), lender.clone(), *row, end.occurrence,
-                        end.reason.clone(), end.kind, end.remaining.clone(), end.borrowed.clone(), values,
+                        end.reason.clone(), end.kind, end.remaining.as_ref().map(|loans| loans.iter().map(|l| (l.loan, l.kind, l.holder.clone())).collect::<Vec<_>>()), end.borrowed.clone(), values,
                         (end.region_holder.clone(), end.continuing.clone(), end.fieldless.clone(), end.call_return.clone()));
                     if let Some(&index) = groups.get(&key) {
                         coalesced[index].ends.extend(rec.ends);
@@ -6395,7 +6421,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), params, writes, payload_borrows, temporaries, identity,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, identity,
             transfers, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }
@@ -6759,7 +6785,7 @@ impl BodyModel {
         }
         for &(row, effect, structure) in extra {
             // (A parameter's end where the function returns.)
-            let route = (structure == "fn_exit").then(|| Route { kind: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false });
+            let route = (structure == "fn_exit").then(|| Route { kind: None, site: None, row, leaves_fn: true, leaves: Vec::new(), outlived: false });
             boundaries.push(ModelBoundary { row, effects: BTreeSet::from([effect]), structure, route, ..Default::default() });
         }
         // Exits the place outlives (a `break` out of a loop it was declared
@@ -7692,10 +7718,10 @@ mod tests {
 
     #[test]
     fn a_route_leaves_the_branches_inside_its_target() {
-        let cont = Route { kind: Some(ExitKind::Continue), row: 25, leaves_fn: false, leaves: vec!["20".to_owned()], outlived: false };
+        let cont = Route { kind: Some(ExitKind::Continue), site: None, row: 25, leaves_fn: false, leaves: vec!["20".to_owned()], outlived: false };
         assert!(cont.leaves("20"));
         assert!(!cont.leaves("75"), "a continue stays in its loop's own branch");
-        let ret = Route { kind: Some(ExitKind::Return), row: 9, leaves_fn: true, leaves: Vec::new(), outlived: false };
+        let ret = Route { kind: Some(ExitKind::Return), site: None, row: 9, leaves_fn: true, leaves: Vec::new(), outlived: false };
         assert!(ret.leaves("20") && ret.leaves("75"));
     }
 

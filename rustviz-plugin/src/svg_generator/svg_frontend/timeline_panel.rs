@@ -93,6 +93,8 @@ impl ApproxDot for PendingDot {
 /// icons and need the dot positions) are done.
 #[derive(Default)]
 struct DotLayer {
+    /// Event glyphs already emitted by the model painter.
+    painted_dots: BTreeSet<(u64, i64, i64)>,
     dots: Vec<PendingDot>,
     at: BTreeMap<(u64, i64, i64), usize>,
     positions: DotPositions,
@@ -136,6 +138,19 @@ struct ColumnMarks {
     legs: Vec<Piece>,
     branch_cols: Vec<Piece>,
     cols: Vec<Piece>,
+}
+
+/// Geometry actually painted by a model renderer. The router consumes the
+/// same obstacle classes as the history adapter, including glyph ownership.
+#[derive(Default)]
+pub(super) struct PaintedMarks {
+    positions: DotPositions,
+    dots: Vec<(u64, i64, i64)>,
+    bars: Vec<(f64, f64)>,
+    legs: Vec<Piece>,
+    branch_cols: Vec<Piece>,
+    cols: Vec<Piece>,
+    brackets: Vec<Piece>,
 }
 
 impl DotLayer {
@@ -5918,9 +5933,7 @@ pub(super) fn render_given_arrows(
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
     lanes: BTreeMap<u64, BTreeSet<i64>>,
-    positions: DotPositions,
-    legs: Vec<Piece>,
-    cols: Vec<Piece>,
+    marks: PaintedMarks,
     width: i32,
 ) -> (f64, i32) {
     let mut line_map: BTreeMap<usize, Vec<ExternalEvent>> = BTreeMap::new();
@@ -5941,7 +5954,9 @@ pub(super) fn render_given_arrows(
     ARROW_NAMED_ENDS.with(|t| *t.borrow_mut() = named_ends);
     ARROW_END_YS.with(|t| *t.borrow_mut() = end_ys);
     ARROW_LANES.with(|t| *t.borrow_mut() = lanes);
-    let mut dots = DotLayer { positions, legs, cols, ..Default::default() };
+    let PaintedMarks { positions, dots: glyphs, bars, legs, branch_cols, cols, brackets } = marks;
+    let mut dots = DotLayer { positions, bars, legs, branch_cols, cols, brackets,
+        painted_dots: glyphs.into_iter().collect(), ..Default::default() };
     render_arrows_string_external_events_version(output, vd, layout, &mut dots, registry);
     // Call-into-call transfers (`String::from -> Box::new`) have no column
     // endpoint; draw them alongside the timelines just like `render_argument_results`.
@@ -7382,8 +7397,8 @@ fn dot_and_bar_hits(drawn: &[Drawn], dots: &DotLayer, clearance: MarkClearance) 
                 }
                 continue;
             }
-            let belongs_to = |column: Option<u64>| column.and_then(|hash| dots.at.get(&(hash, x, y)))
-                .is_some_and(|&dot| dots.dots[dot].event);
+            let belongs_to = |column: Option<u64>| column.is_some_and(|hash| dots.painted_dots.contains(&(hash, x, y))
+                || dots.at.get(&(hash, x, y)).is_some_and(|&dot| dots.dots[dot].event));
             let shaft = d.pieces.iter().enumerate().any(|(n, &(p, q))| {
                 let gap = off_piece(c, (p, q));
                 gap < DOT_SHAFT_CLEARANCE

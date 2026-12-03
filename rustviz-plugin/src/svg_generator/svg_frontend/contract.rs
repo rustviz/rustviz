@@ -27,6 +27,10 @@ use super::*;
 use crate::facts::draw_model::{Arrow, ArrowRecord, EffectKind as Fx, EndEndpoint, EndReason, Lender, ModelBoundary, Permission};
 use crate::facts::schema::{Fact, LoanInfo};
 use crate::facts::table::Cell;
+use crate::svg_generator::hover_messages as hm;
+
+#[path = "contract_evidence.rs"]
+mod evidence;
 
 /// The contract's rules, by id: (id, mark kind, what it asks).
 pub(crate) const RULES: &[(&str, &str, &str)] = &[
@@ -108,6 +112,25 @@ pub(crate) const RULES: &[(&str, &str, &str)] = &[
     ("CENSUS.DROP", "census:drop", "every drop that drops something is stated on some mark"),
     ("CENSUS.TRANSFER", "census:transfer", "every true transfer is drawn or deliberately folded (D13)"),
     ("CENSUS.RESULT", "census:result", "every call result's transport is drawn or stated where it goes (T2)"),
+    ("INIT.F1", "dot:*", "no binding claim inside its unfinished initializer (D1)"),
+    ("INIT.F2", "dot:init", "an aggregate is not a copy of one of its operands"),
+    ("G5.F1", "stroke:*", "possible or region-only loans do not prove actual contents"),
+    ("G6.F1", "stroke:own", "no present borrowed state before the interval's first restriction"),
+    ("G3.F1", "dot:*", "a transfer on one incoming edge is not unconditional"),
+    ("LEND.F1", "dot:borrow", "a reborrow of a referent does not borrow the reference slot"),
+    ("LEND.F2", "dot:borrow", "the borrow kind agrees with the issued loan"),
+    ("PART.F2", "dot:partial", "a complete field move is not a move of a value inside that field"),
+    ("ARROW.F2", "arrow:*", "a single-field variant's payload is not a field inside that payload"),
+    ("ARROW.F3", "arrow:*", "a projected call result is not the complete return value"),
+    ("ARROW.F4", "arrow:return", "a shared reference result is not a moved mutable reference"),
+    ("REL.F3", "*:release", "no unrestricted lender or loan end while a carrier still restricts it"),
+    ("REL.F4", "dot:release", "a reference parameter's last use does not end the caller's loan (D14)"),
+    ("DROP.F4", "dot:drop", "no unconditional destructor claim across different drop routes"),
+    ("DROP.F5", "dot:reassign", "no old-value drop without the possible-uninitialized guard"),
+    ("DROP.F6", "dot:drop", "scope end agrees with the compiler's storage boundary"),
+    ("OWN.C5", "stroke:own", "a closure names the variables it captures"),
+    ("OWN.F2", "stroke:own", "a closure capture count includes copied by-value captures"),
+    ("JOIN.F2", "dot:join", "no definite initialization when the join may have no value"),
 ];
 
 /// One required or forbidden fact: the contract rule, the mark kind it
@@ -125,6 +148,7 @@ pub(crate) struct Req {
 /// test to find it) and what the contract asks of it.
 #[derive(Debug, Serialize, Default)]
 pub(crate) struct Mark {
+    pub loan_ends: Vec<serde_json::Value>,
     pub elem: &'static str,
     pub var: String,
     pub to: Option<String>,
@@ -209,6 +233,7 @@ pub(crate) struct Output {
 /// What the fact layer says about one body, beside its model.
 pub(crate) struct BodyIndex {
     pub def_id: rustc_hir::def_id::DefId,
+    evidence: evidence::Evidence,
     pub vars: Vec<VarLite>,
     /// Every fact by row.
     /// Every fact by row, with its full MIR occurrence (M0 identity).
@@ -256,6 +281,7 @@ pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts:
         let (loops, let_else) = b.def_id.as_local().map(|d| hir_shapes(tcx, d)).unwrap_or_default();
         BodyIndex {
             def_id: b.def_id,
+            evidence: evidence::Evidence::new(tcx, b),
             vars: b.vars.iter().map(|v| VarLite { name: v.name.clone(), local: v.local, copy: v.copy, needs_drop: v.needs_drop }).collect(),
             facts: by_row,
             transfers,
@@ -422,7 +448,10 @@ fn holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
         let info = ctx.table.loan(ctx.body.function, lent.loan);
-        if let Some(region) = info.and_then(|i| i.region_holder.as_deref()) {
+        let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_loans.contains(&lent.loan)).unwrap_or(false);
+        if iterator {
+            out.insert("<iterator>".to_owned());
+        } else if let Some(region) = info.and_then(|i| i.region_holder.as_deref()) {
             out.insert(crate::expr_visitor_utils::display_text(region));
         } else if let Some(h) = endpoint(&lent.holder) {
             out.insert(h);
@@ -458,7 +487,7 @@ fn usable(p: &Permission) -> &'static str {
 /// in the drawn state `state`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stroke(
-    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, state: Option<&Permission>, shown: &State,
+    ctx: &Ctx<'_>, elem: &'static str, leg: &str, row: usize, source_end: usize, state: Option<&Permission>, shown: &State,
     lines: (usize, usize), hash: u64, inactive_label: Option<&str>,
 ) {
     let name = ctx.rap.name().clone();
@@ -478,7 +507,7 @@ pub(super) fn stroke(
     }
     // (A parameter's bracket starts on its signature row, where the place
     // has no cell yet: its first observed one.)
-    let observed_row = (row..=row + lines.1.saturating_sub(lines.0)).find(|&r| ctx.cell_after_at(leg, r).is_some());
+    let observed_row = (row..=source_end).find(|&r| ctx.cell_after_at(leg, r).is_some());
     let observed = observed_row.and_then(|r| ctx.cell_after_at(leg, r));
     let cell = observed.and_then(|o| o.cell.ok());
     // (A synthetic cell, a temporary's, has its loans too.)
@@ -569,6 +598,7 @@ pub(super) fn stroke(
     }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
+    evidence::stroke(ctx, &mut m, cell, leg, row, source_end.saturating_sub(row));
     general_forbidden(&mut m, kind, lines.1);
     push_mark(m);
 }
@@ -803,11 +833,38 @@ pub(super) fn dot(
     // A holder's read before a later lender-only end (D12) is its last
     // use there; the end itself is the lender's.
     let is_here = |p: &crate::facts::EndPlace| p.name == name && ctx.place.locals.contains(&rustc_middle::mir::Local::from_usize(p.local));
-    // (A mark where one of this holder's loans really ends may say so,
-    // beside another loan it hands on.)
-    let own_end = members.iter().flat_map(|b| b.ends.iter().map(move |&i| (b, &ctx.body.model.ends[i])))
-        .any(|(b, end)| end.reason == EndReason::LoanEnds && !(end.folded && b.row == end.row)
-            && end.holders.iter().any(|h| (h.live || h.proven) && is_here(&h.place)));
+    m.loan_ends = members.iter().flat_map(|b| b.ends.iter()).map(|&i| {
+        let end = &ctx.body.model.ends[i];
+        serde_json::json!({ "body": ctx.body.model.function, "occurrence": end.occurrence,
+            "loan": end.loan, "hold_end": end.hold_end, "reason": end.reason,
+            "held": end.holders.iter().any(|h| (h.live || h.proven) && is_here(&h.place)),
+            "leg": end.leg, "end": end })
+    }).collect();
+    let allowed_ends: Vec<String> = members.iter().flat_map(|b| b.ends.iter().map(move |&i| (b, &ctx.body.model.ends[i])))
+        .filter(|(b, end)| end.reason == EndReason::LoanEnds && !(end.folded && b.row == end.row)
+            && end.holders.iter().any(|h| (h.live || h.proven) && is_here(&h.place)))
+        .flat_map(|(_, end)| {
+            let mut allowed = Vec::new();
+            if end.qualify_path {
+                if let Some(label) = leg_arms(&end.leg).into_iter().rev()
+                    .find_map(|(branch, arm)| ctx.body.arm_labels.get(&branch)?.get(arm).cloned()) {
+                    allowed.push(format!("On the {label} path: "));
+                }
+            } else if end.conditional { allowed.push("On an outgoing branch, ".to_owned()); }
+            if let Some(info) = ctx.table.loan(ctx.body.function, end.loan) {
+                // A qualifier identifies the resolved borrowed place, not
+                // merely its root variable (v and the data behind v differ).
+                let lender = info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
+                    Some(Lender::Column(l)) => styled_name_html(l),
+                    Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                    _ => String::new(),
+                });
+                if !lender.is_empty() { allowed.push(format!("loan:{lender}")); }
+            }
+            allowed
+        }).collect();
+    let mut end_args = vec![var.as_str()];
+    end_args.extend(allowed_ends.iter().map(String::as_str));
     for b in members {
         for &i in &b.ends {
             let end = &ctx.body.model.ends[i];
@@ -831,7 +888,7 @@ pub(super) fn dot(
                 } else {
                     // Handed on, returned, or a caller's loan: the borrow goes on.
                     m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
-                    if !own_end { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
+                    m.forbidden.push(req("REL.F2", kind, "borrow_ends", &end_args));
                 }
             } else if lender && end.reason == EndReason::LoanEnds {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
@@ -856,6 +913,9 @@ pub(super) fn dot(
                 }
                 if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
                     m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
+                    for h in end.remaining.iter().flatten().filter_map(|l| shown(&l.holder)).filter(|h| *h != var) {
+                        m.required.push(req("REL.C1", kind, "name", &[&h]));
+                    }
                 }
             } else if !folded && end.columns.contains(&name) {
                 // An attached projected base need not be a proved holder or
@@ -871,7 +931,7 @@ pub(super) fn dot(
             let kind = "dot:last_use";
             if !m.kinds.contains(&kind) { m.kinds.push(kind); }
             m.required.push(req("REL.H2", kind, "last_use", &[]));
-            if !own_end { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
+            m.forbidden.push(req("REL.F2", kind, "borrow_ends", &end_args));
         }
     }
     // A parameter's entry: its value comes from the caller.
@@ -986,6 +1046,7 @@ pub(super) fn dot(
     if !k.resource && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
+    evidence::dot(ctx, &mut m, leg, row, members, before, after);
     general_forbidden(&mut m, kind, line);
     m.required.sort();
     m.required.dedup();
@@ -1020,7 +1081,7 @@ pub(super) fn stop_bar(ctx: &Ctx<'_>, line: usize, hash: u64) {
 
 /// A drawn arrow: the model's `arrow` (with its MIR record) as the arrow
 /// pass draws it, between `from` and `to` as the SVG names them.
-pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, _table: &crate::facts::table::StateTable) {
+pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>, from: &str, to: &str, line: usize, copied: bool, table: &crate::facts::table::StateTable) {
     let caller = to == "the caller" || matches!(arrow, Arrow::Return { .. });
     let (kind, fact, args): (&'static str, &'static str, Vec<String>) = match arrow {
         _ if caller => ("arrow:return", if copied { "copied" } else { "moved_or_ref" }, vec![]),
@@ -1035,6 +1096,12 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
         elem: rv_attrs::ARROW, var: crate::expr_visitor_utils::display_text(from), to: Some(crate::expr_visitor_utils::display_text(to)),
         line, fn_line: body.fn_line, ..Default::default()
     };
+    if let Some(rec) = rec.filter(|r| !r.ends.is_empty()) {
+        let ends: Vec<_> = rec.ends.iter().map(|&i| &body.model.ends[i]).collect();
+        m.info.push(format!("REL.arrow {}", serde_json::json!({
+            "body": rec.body, "effect": rec.effect, "ends": ends,
+        })));
+    }
     m.kinds.push(kind);
     // (A call's result into a variable or back to the caller: what the
     // call returns is the source; moved or copied says nothing more there.)
@@ -1078,6 +1145,7 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
     }
     m.forbidden.push(req("G1", kind, "mir_name", &[]));
     m.forbidden.push(req("G6", kind, "later_row", &[&line.to_string()]));
+    evidence::arrow(body, arrow, rec, table, &mut m);
     push_mark(m);
 }
 
