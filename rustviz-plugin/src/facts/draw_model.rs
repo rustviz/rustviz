@@ -25,6 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "transfers.rs"]
 pub(crate) mod transfers;
+#[path = "edge_truth.rs"]
+mod edge_truth;
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
@@ -986,6 +988,7 @@ pub(crate) enum ExitKind { Break, Continue, Return, Try }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HirExit {
     pub hir: rustc_hir::HirId,
+    pub site: rustc_span::Span,
     pub kind: ExitKind,
     pub row: usize,
     pub target: Option<rustc_hir::HirId>,
@@ -1010,7 +1013,7 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
             if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
                 let row = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo()).line;
                 let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
-                self.out.push(HirExit { hir: e.hir_id, kind, row, target, arm });
+                self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, target, arm });
             }
             rustc_hir::intravisit::walk_expr(self, e);
         }
@@ -1072,7 +1075,7 @@ impl<'tcx> rustc_middle::mir::visit::Visitor<'tcx> for NamedLocals {
 impl Routes {
     fn route_of(&self, exit: usize) -> Route {
         let (exit, leaves) = &self.exits[exit];
-        Route { kind: Some(exit.kind), row: exit.row, leaves_fn: matches!(exit.kind, ExitKind::Return | ExitKind::Try), leaves: leaves.clone() }
+        Route { kind: Some(exit.kind), site: Some(exit.site), row: exit.row, leaves_fn: matches!(exit.kind, ExitKind::Return | ExitKind::Try), leaves: leaves.clone() }
     }
 
     /// A terminal's route: its written exit, else a call that never
@@ -1080,7 +1083,7 @@ impl Routes {
     fn terminal_route(&self, terminal: usize, row: usize) -> Option<Route> {
         Some(match self.terminal_exits.get(terminal).copied().flatten() {
             Some(exit) => self.route_of(exit),
-            None => Route { kind: None, row, leaves_fn: true, leaves: Vec::new() },
+            None => Route { kind: None, site: None, row, leaves_fn: true, leaves: Vec::new() },
         })
     }
 
@@ -1090,7 +1093,7 @@ impl Routes {
         let written: Vec<usize> = (0..self.exits.len()).filter(|&i| self.exits[i].0.arm.is_some_and(|a| leg_label(&[a]) == arm)).collect();
         match written[..] {
             [exit] => Some(self.route_of(exit)),
-            _ if returning => Some(Route { kind: None, row, leaves_fn: true, leaves: Vec::new() }),
+            _ if returning => Some(Route { kind: None, site: None, row, leaves_fn: true, leaves: Vec::new() }),
             _ => None,
         }
     }
@@ -1509,6 +1512,12 @@ pub(crate) struct LoanEnds {
     pub stopped: BTreeSet<usize>,
     /// The end is on a SwitchInt successor, not unconditional at the fork.
     pub conditional: BTreeSet<usize>,
+    /// A later CFG join still needs this loan through these carrier lifetimes.
+    pub continuing: BTreeMap<usize, Vec<String>>,
+    /// Incoming universal regions are owned by the caller, not ended here.
+    pub caller: BTreeSet<usize>,
+    /// Original holder handoffs retain their continuation explanation.
+    pub handoff: BTreeSet<usize>,
 }
 
 /// A point on one place's leg where a dot belongs: its drawn state changes,
@@ -1579,6 +1588,10 @@ pub(crate) struct ArmId {
 /// How a path leaves where it ends (`ModelBoundary::route`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Route {
+    /// Source exit identity resolved from its MIR route, including distinct
+    /// `?` expressions on one row that execute a shared cleanup.
+    #[serde(skip)]
+    pub site: Option<rustc_span::Span>,
     /// The written exit; `None` for a call that never returns or the
     /// function's own end.
     pub kind: Option<ExitKind>,
@@ -2464,6 +2477,7 @@ pub(crate) struct BodyModel {
     /// Whether the body's MIR return type is `Copy`.
     pub return_is_copy: bool,
     pub return_is_ref: bool,
+    pub return_paths: Vec<edge_truth::ReturnPath>,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
     pub payload_borrows: Vec<PayloadBorrow>,
@@ -3278,6 +3292,8 @@ impl BodyModel {
             .filter(|s| point_locations(s.input).iter().chain(point_locations(s.output).iter()).all(|l| reachable.contains(&l.block)))
             .map(|s| decided_sample(s, &decided)).collect();
         let samples = &samples[..];
+        let continuing = edge_truth::continuations(body, facts);
+        let return_paths = edge_truth::returns(tcx, body, facts);
         let terminals: Vec<(usize, Vec<SourceArm>, SegmentPoint)> = facts.legs.terminals.iter()
             .map(|(row, leg, point)| (*row, leg.iter().copied().filter(|a| decided.contains(&a.branch)).collect(), *point)).collect();
         // Fact effects, with the samples they occupy.
@@ -3417,7 +3433,13 @@ impl BodyModel {
         }
         for row in &facts.rows {
             for ev in &row.facts {
-                let kind = EffectKind::of(&ev.fact);
+                let caller_end = matches!(ev.fact, Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. }
+                    if facts.loans.iter().any(|l| l.loan == loan && l.source == "caller"));
+                let continued = match ev.fact {
+                    Fact::BorrowEnd { loan, .. } => continuing.get(&(loan, ev.occurrence)),
+                    _ => None,
+                };
+                let kind = if caller_end || continued.is_some() { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
                 coverage.effects += 1;
                 let places = effect_places(tcx, body, bwf, facts, ev);
                 if ev.drop_route == DropRoute::Unwind {
@@ -3458,6 +3480,10 @@ impl BodyModel {
                 }
                 let Some(found) = found else {
                     coverage.placed += 1;
+                    // An unsampled destructor keeps its exact occurrence in
+                    // DropFacts. The named-drop pass states it at that exit;
+                    // a row-only cleanup effect invents an unconditional drop.
+                    if matches!(ev.fact, Fact::Drop { .. }) { continue; }
                     for place in &places {
                         extra.entry(place.clone()).or_default().extend(cleanup.iter().map(|&r| (r, kind, "cleanup")));
                     }
@@ -3536,16 +3562,21 @@ impl BodyModel {
                         let holder_column = column_of(facts, holder);
                         for place in &places {
                             let ends = ctx.loan_ends.entry(index).or_default().entry(place.clone()).or_default();
+                            if matches!(ev.fact, Fact::HoldEnd { .. }) { ends.handoff.insert(*loan); }
+                            if caller_end { ends.caller.insert(*loan); }
+                            if let Some(holders) = continued {
+                                ends.continuing.insert(*loan, holders.iter().map(|p| p.name.clone()).collect());
+                            }
                             if ev.occurrence.successor.is_some()
                                 && ev.occurrence.at == body.terminator_loc(ev.occurrence.at.block)
                                 && matches!(body[ev.occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) {
                                 ends.conditional.insert(*loan);
                             }
                             if holder_column.as_ref() == Some(place) || ev.end_places.iter().any(|p| p.name == *place) {
-                                if matches!(ev.fact, Fact::HoldEnd { .. }) { ends.stopped.insert(*loan); }
+                                if kind == EffectKind::HoldEnd { ends.stopped.insert(*loan); }
                                 else { ends.held.insert(*loan); }
                             }
-                            if matches!(ev.fact, Fact::BorrowEnd { .. }) && (borrowed_column.as_ref() == Some(place)
+                            if kind == EffectKind::BorrowEnd && (borrowed_column.as_ref() == Some(place)
                                 || info.is_some_and(|info| info.columns.contains(place))) {
                                 ends.lent.insert(*loan);
                             }
@@ -3643,12 +3674,15 @@ impl BodyModel {
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, forced_transfer);
                     if matches!(a, Arrow::Release { .. }) {
-                        rec.hold_end = matches!(ev.fact, Fact::HoldEnd { .. });
+                        rec.hold_end = kind == EffectKind::HoldEnd;
                         rec.release_samples = found.clone();
                         rec.release_columns = places.clone();
                         rec.release_holders = candidates.clone();
                         rec.continuing_holders = ev.continuing_places.iter()
                             .filter(|p| release_holder(facts, p).is_some()).map(|p| p.name.clone()).collect();
+                        if let Some(holders) = continued {
+                            rec.continuing_holders.extend(holders.iter().map(|p| p.name.clone()));
+                        }
                         rec.continuing_iterator = ev.continuing_iterator.is_some();
                         release_samples.insert(arrow_records.len(), found[0]);
                         let sample = &samples[found[0]];
@@ -5142,6 +5176,7 @@ impl BodyModel {
         let mut off_path = BTreeSet::new();
         for (index, rec) in arrow_records.iter().enumerate() {
             let Arrow::Release { holder, lender, row, .. } = &rec.arrow else { continue };
+            if rec.hold_end { continue; }
             // D10 folds into a displayed lender. Holder-only HoldEnd facts
             // keep their own explanation; they do not claim a loan release.
             let Some(Lender::Column(_) | Lender::Deref(_)) = lender else { continue };
@@ -5215,7 +5250,9 @@ impl BodyModel {
         }
         // One drawing per equal arrow, but keep every occurrence and loan
         // behind it. A shared display row is not a loan or holder identity.
-        arrows = arrow_records.iter().map(|r| r.arrow.clone()).collect();
+        // Holder ends are explained on their exact boundary. They cannot
+        // become release arrows, including when a same-row loan really ends.
+        arrows = arrow_records.iter().filter(|r| !r.hold_end).map(|r| r.arrow.clone()).collect();
         arrows.sort();
         arrows.dedup();
         let mut seen_releases = BTreeSet::new();
@@ -5264,7 +5301,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, payload_borrows, temporaries,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_paths, params, writes, payload_borrows, temporaries,
             transfers, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }
@@ -5595,7 +5632,7 @@ impl BodyModel {
         }
         for &(row, effect, structure) in extra {
             // (A parameter's end where the function returns.)
-            let route = (structure == "fn_exit").then(|| Route { kind: None, row, leaves_fn: true, leaves: Vec::new() });
+            let route = (structure == "fn_exit").then(|| Route { kind: None, site: None, row, leaves_fn: true, leaves: Vec::new() });
             boundaries.push(ModelBoundary { row, effects: BTreeSet::from([effect]), structure, route, ..Default::default() });
         }
         // Exits the place outlives (a `break` out of a loop it was declared
@@ -6341,10 +6378,10 @@ mod tests {
 
     #[test]
     fn a_route_leaves_the_branches_inside_its_target() {
-        let cont = Route { kind: Some(ExitKind::Continue), row: 25, leaves_fn: false, leaves: vec!["20".to_owned()] };
+        let cont = Route { kind: Some(ExitKind::Continue), site: None, row: 25, leaves_fn: false, leaves: vec!["20".to_owned()] };
         assert!(cont.leaves("20"));
         assert!(!cont.leaves("75"), "a continue stays in its loop's own branch");
-        let ret = Route { kind: Some(ExitKind::Return), row: 9, leaves_fn: true, leaves: Vec::new() };
+        let ret = Route { kind: Some(ExitKind::Return), site: None, row: 9, leaves_fn: true, leaves: Vec::new() };
         assert!(ret.leaves("20") && ret.leaves("75"));
     }
 

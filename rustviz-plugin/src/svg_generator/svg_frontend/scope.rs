@@ -15,6 +15,7 @@ pub(crate) struct DropFacts {
     generic: BTreeSet<Local>,
     moves: BTreeMap<(Local, String, Location), (usize, String)>,
     named_columns: BTreeSet<(Local, String)>,
+    exit_positions: BTreeMap<crate::facts::Occurrence, (usize, usize)>,
     pub(super) scope_notes: Vec<(Local, String, ScopeEnd)>,
 }
 
@@ -53,6 +54,12 @@ impl DropFacts {
             }).collect(),
             moves: known_moves,
             named_columns: facts.columns.iter().filter(|c| c.needs_drop).map(|c| (c.local, c.name.clone())).collect(),
+            exit_positions: facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
+                let at = ev.occurrence.exit?;
+                let span = body.source_info(at).span.source_callsite();
+                let pos = tcx.sess.source_map().lookup_char_pos(span.lo());
+                Some((ev.occurrence, (pos.line, pos.col.0 + 1)))
+            }).collect(),
             scope_notes: facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name).iter()
                 .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some())
                 .map(move |end| (c.local, c.name.clone(), end.clone()))).collect(),
@@ -61,6 +68,14 @@ impl DropFacts {
 
     pub(super) fn generic(&self, local: Option<Local>) -> bool {
         local.is_some_and(|l| self.generic.contains(&l))
+    }
+
+    pub(super) fn exit_position(&self, ev: &Ev) -> Option<(usize, usize)> {
+        self.exit_position_of(ev.occurrence)
+    }
+
+    pub(super) fn exit_position_of(&self, occurrence: crate::facts::Occurrence) -> Option<(usize, usize)> {
+        self.exit_positions.get(&occurrence).copied()
     }
 
     /// Only name a destination when this place has one move site. Multiple
@@ -159,11 +174,15 @@ pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
 /// A scope input and a drop fact describe the same compiler occurrence.
 /// Sharing a source row is insufficient (two exits may be on that row).
 pub(super) fn same_occurrence(end: &ScopeEnd, ev: &Ev) -> bool {
+    matches_occurrence(end, ev.occurrence)
+}
+
+pub(super) fn matches_occurrence(end: &ScopeEnd, occurrence: crate::facts::Occurrence) -> bool {
     use crate::facts::schema::{ScopeInput, SegmentPoint};
     end.inputs.iter().any(|input| match input {
-        ScopeInput::Normal { effect, .. } => ev.occurrence.exit.is_none() && effect.at == ev.occurrence.at,
-        ScopeInput::Exit(SegmentPoint::Before(at) | SegmentPoint::After(at)) => ev.occurrence.exit == Some(*at),
-        ScopeInput::Exit(SegmentPoint::Edge { from, to }) => ev.occurrence.exit == Some(*from) && ev.occurrence.successor == Some(*to),
+        ScopeInput::Normal { effect, .. } => occurrence.exit.is_none() && effect.at == occurrence.at,
+        ScopeInput::Exit(SegmentPoint::Before(at) | SegmentPoint::After(at)) => occurrence.exit == Some(*at),
+        ScopeInput::Exit(SegmentPoint::Edge { from, to }) => occurrence.exit == Some(*from) && occurrence.successor == Some(*to),
         ScopeInput::Unlocated => false,
     })
 }

@@ -35078,7 +35078,7 @@ fn single_staged_branch_dots_follow_d1_1966() {
         ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+hold_end+acquire+mutable_die+mutable_reacquire",
             "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
             "m mutably borrows a resource"),
-        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
+        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+hold_end+acquire",
             "h.0 immutably borrows", "after the branches join"),
         ("rv3_1916_drop_holder_short_circuit_release", "a@L7:dot:static_lend",
             "a's resource is immutably borrowed", "after the branches join"),
@@ -42595,9 +42595,16 @@ fn chain_reference_borrows_end_on_each_path() {
         ("match_guard_assigns_ref_603", 7, Some(8), &[11, 14][..]),
     ] {
         let svg = run_with_local_backend(snippet).timeline_panel_string();
-        check_review_tip(&svg, &format!("r>t@L{write}:arrow:static_die"),
-            &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
-        assert_eq!(rv_elements(&svg, &format!("t@L{write}:dot:static_reacquire")).len(), 1);
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // Mutation just after the repoint compiles, but mutation on
+            // the joined continuation before reading r is E0502.
+            check_review_tip(&svg, &format!("t@L{write}:dot:hold_end"), &["lifetime carried by r constrains this loan there"], &["no longer restricts access"]);
+            assert!(rv_elements(&svg, &format!("r>t@L{write}:arrow:static_die")).is_empty());
+        } else {
+            check_review_tip(&svg, &format!("r>t@L{write}:arrow:static_die"),
+                &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
+            assert_eq!(rv_elements(&svg, &format!("t@L{write}:dot:static_reacquire")).len(), 1);
+        }
         if let Some(body) = body {
             assert_eq!(rv_elements(&svg, &format!("s@L{body}:dot:static_reacquire")).len(), 1);
             assert!(rv_elements(&svg, &format!("t@L{body}:dot:static_reacquire")).is_empty());
@@ -42809,8 +42816,14 @@ fn chain_writes_are_drawn_on_each_column_x_may_point_into() {
 #[test]
 fn chain_call_reference_borrows_end_on_each_path() {
     let svg = run_with_local_backend("edition2024/chain_assigns_call_ref_1068").timeline_panel_string();
-    check_review_tip(&svg, "r>t@L10:arrow:static_die",
-        &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
+    let single = env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
+    if single {
+        check_review_tip(&svg, "t@L10:dot:hold_end", &["lifetime carried by r constrains this loan there"], &["no longer restricts access"]);
+        assert!(rv_elements(&svg, "r>t@L10:arrow:static_die").is_empty());
+    } else {
+        check_review_tip(&svg, "r>t@L10:arrow:static_die",
+            &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
+    }
     assert_eq!(rv_elements(&svg, "v@L11:dot:static_reacquire").len(), 1);
     assert!(rv_elements(&svg, "t@L11:dot:static_reacquire").is_empty());
     for lender in ["t", "v"] {
@@ -42820,7 +42833,11 @@ fn chain_call_reference_borrows_end_on_each_path() {
     // The retained value borrows t. If the call supplied the replacement,
     // its result is tied to both c and d until the read after the join.
     let svg = run_with_local_backend("edition2024/chain_assigns_ref_lenders_1068").timeline_panel_string();
-    assert_eq!(rv_elements(&svg, "t@L24:dot:static_reacquire").len(), 1);
+    if single {
+        check_review_tip(&svg, "t@L24:dot:hold_end", &["lifetime carried by q constrains this loan there"], &["no longer restricts access"]);
+    } else {
+        assert_eq!(rv_elements(&svg, "t@L24:dot:static_reacquire").len(), 1);
+    }
     for lender in ["t", "c", "d"] {
         check_chain_release(&svg, "q", lender, 29);
     }
@@ -53817,7 +53834,7 @@ fn issue_1966_projected_holder_reaches_its_release() {
 #[test]
 fn issue_1966_owned_value_reaches_its_break_drop() {
     let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
-    let drop = if single { "w's resource is dropped" } else { "Its resource is dropped" };
+    let drop = "Its resource is dropped";
     let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
     let marks = drawn_clauses(&svg, "w", "22");
     let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains(drop))
@@ -54672,10 +54689,10 @@ fn single_exit_cleanup_is_not_reassignment() {
         ("exit_maybe_init_1436", "p", "88", "if it is initialized"),
         ("try_in_loop_two_on_a_line", "note", "13", "note's resource is dropped here"),
         ("rv3_review_value_results", "b", "38", "On the early-return path through the `?` expression at"),
-        // The MIR cleanup block is drawn after the source `?`; preserve
-        // its link to that exit instead of inventing a replacement.
-        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "29", "expression at L28:C22"),
-        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "21", "expression at L20:C22"),
+        // The destructor belongs to the source `?` exit, with no extra
+        // unconditional cleanup dot on the following source row.
+        ("edition2024/progen_1906_2711_42_oracle_borrowed", "s", "28", "expression at L28:C22"),
+        ("edition2024/progen_1906_2711_44_oracle_usable", "s", "20", "expression at L20:C22"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let text = drawn_clauses(&svg, variable, row).into_iter().map(|(_, _, t)| t).collect::<Vec<_>>().join(" | ");
@@ -54938,7 +54955,10 @@ fn transfer_round_merge_interactions_intt1b() {
     let svg = run_with_local_backend("rv3_call_relationships").timeline_panel_string();
     assert_eq!(tip(&svg, "replacement>slot@L50:arrow:static_borrow").as_deref(),
         Some("Immutable borrow from *replacement to *slot (via read_slot)"));
-    let dot = tip(&svg, "slot@L50:dot:mutable_lend+mutable_die+mutable_reacquire").expect("slot dot");
+    // D14 classifies the parameter's last use as a holder end; the call's
+    // own mutable reborrow still ends here.
+    let dot = rv_elements(&svg, "slot@L50:dot:").into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
+    assert!(dot.contains("caller's borrow continues"), "{dot}");
     assert!(!dot.contains("slot immutably borrows"), "{dot}");
     let svg = run_with_local_backend("known_bugs/1732_stored_loan_kinds").timeline_panel_string();
     assert_eq!(tip(&svg, "a>self@L45:arrow:static_borrow").as_deref(), Some("Immutable borrow from *a to *self (via push)"));
@@ -55298,7 +55318,7 @@ fn single_returned_references_keep_the_callers_borrow() {
     for (fixture, holder, row) in [("book/c4_09_first_word_str", "s", 8), ("book/m_13_return_ref_from_vec", "v", 2)] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         assert!(rv_elements(&svg, &format!("{holder}>caller@L{row}:arrow:")).is_empty(), "{fixture}: guessed return provenance");
-        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[&format!("{holder} stops using ")],
+        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &["last use of the caller's", "caller's borrow continues"],
             &[&format!("{holder}'s immutable borrow ends")]);
     }
     // A returned aggregate can contain a reference too. MIR builds
@@ -55329,8 +55349,11 @@ fn single_reference_handoffs_are_not_loan_ends() {
         // (q-occ's typed hold end names what the holder stops using: its
         // shared or mutable reference, or "this loan" for a holder that
         // isn't a reference, in place of ast-retref's "this reference".)
-        check_review_tip(&svg, &format!("{holder}@L{row}:dot:"),
-            &[&format!("{holder} stops using ")],
+        let id = format!("{holder}@L{row}:dot:");
+        let tips = rv_elements(&svg, &id);
+        assert!(tips.iter().any(|(_, text, ..)| text.contains(&format!("{holder} stops using "))
+            || text.contains("last use of the caller's") && text.contains("caller's borrow continues")), "{fixture}: {tips:?}");
+        check_review_tip(&svg, &id, &[],
             &[&format!("{holder}'s immutable borrow ends"), &format!("{holder}'s mutable borrow ends")]);
     }
 }
@@ -56173,4 +56196,93 @@ fn merged_text_reads_the_models_places_intu1() {
     let svg = run_with_local_backend("assign_diverging_rhs_1142").timeline_panel_string();
     assert!(rv_elements(&svg, "_x@L30-31:line").is_empty(), "no line past the break");
     assert!(!rv_elements(&svg, "_x@L30:dot:owner_go_out_of_scope").is_empty(), "_x goes out of scope at the break");
+}
+
+// fx-edge: MIR return operands, drop flags and NLL constraints are distinct
+// even when their effects share a row. The rustc witnesses are retained in
+// cx-rv3-fx-edge.artifacts/probes (including execution of all residual paths).
+#[test]
+fn edge_truth_same_row_returns() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, row) in [("edition2024/rv3_1969_00030", 19)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = rv_elements(&svg, &format!("a@L{row}:dot")).into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
+        assert!(text.contains("a reference from a is returned to the caller; the data it points to is not copied (on the If path)"), "{fixture}: {text}");
+        assert!(text.contains("On the Else path: a isn't returned on this path"), "{fixture}: {text}");
+        assert!(text.contains("signature ties") && text.contains("while it uses the result"), "retain the lifetime explanation: {text}");
+        assert!(!text.contains("a's immutable borrow ends"), "the caller owns that loan: {text}");
+    }
+}
+
+#[test]
+fn edge_truth_residual_drop_occurrences() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, row, end) in [("drop_exit_sites_1904", 76, 78)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = |var: &str, row| rv_elements(&svg, &format!("{var}@L{row}:dot")).into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
+        let exit = tips("replacement", row);
+        assert!(exit.contains(&format!("`?` expression at L{row}:C5, replacement goes out of scope here; replacement's resource is dropped here")), "{exit}");
+        assert!(exit.contains(&format!("`?` expression at L{row}:C30, replacement goes out of scope here; no resource is dropped because its value was moved out")), "{exit}");
+        let normal = tips("replacement", end);
+        assert!(normal.contains("No resource is dropped"), "{normal}");
+        assert!(!normal.contains("Its resource is dropped") && !normal.contains("value held in replacement is dropped"), "{normal}");
+        assert!(tips("s", end).contains("Its resource is dropped"), "the moved value is now dropped as s");
+    }
+    // The test of e.len() precedes the continue. Its structural anchor
+    // cannot already claim that the scope ends at that later exit.
+    let svg = run_with_local_backend("if_exit_borrow_end").timeline_panel_string();
+    for (_, text, ..) in rv_elements(&svg, "e@L24:dot") {
+        assert!(!text.contains("continue` at L25"), "premature exit note: {text}");
+    }
+}
+
+#[test]
+fn edge_truth_empty_carrier_keeps_constraint() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, row) in [("edition2024/normal_fork_ends_1884", 51)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        // After the join, s.clear() guarded by n == 0 is E0502 while
+        // value is still used. Inside the Empty arm it compiles: the
+        // holder's local end does not establish permission past the join.
+        let text = rv_elements(&svg, &format!("r@L{row}:dot")).into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
+        assert!(text.contains("lifetime carried by value constrains this loan there"), "{fixture}: {text}");
+        assert!(!text.contains("r's immutable borrow ends"), "{text}");
+        assert!(rv_elements(&svg, &format!("r>s@L{row}:arrow")).is_empty(), "no false release on the Empty arm");
+        check_review_tip(&svg, "s@L57:dot:static_reacquire", &["value no longer borrows the resource s points to"], &[]);
+    }
+}
+
+#[test]
+fn edge_truth_parameter_last_use_is_holder_end() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures = Vec::new();
+    for (fixture, name, row, kind) in [("rv3_1935_53", "m", 15, "mutable"),
+        ("ended_borrow_join_legs_1370", "r", 6, "mutable"), ("ended_borrow_join_legs_1370", "x", 13, "shared"),
+        ("book/c10_03_trait_impl", "self", 12, "shared"),
+        ("book/c5_06_method_mut_self", "self", 7, "mutable"),
+        ("book/c15_09_drop_early", "self", 7, "mutable")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = rv_elements(&svg, &format!("{name}@L{row}:dot")).into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
+        if !text.contains(&format!("last use of the caller's {kind} reference in this function"))
+            || !text.contains("caller's borrow continues at least until the call returns")
+            || text.contains(&format!("{name}'s mutable borrow ends"))
+            || text.contains(&format!("{name}'s immutable borrow ends")) {
+            failures.push(format!("{fixture} {name}@L{row}: {text}"));
+        }
+        if fixture == "book/c5_06_method_mut_self" {
+            assert!(text.contains("modified through self"), "retain the actual write: {text}");
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Returning a reference keeps the caller's loan live through the result.
+    // Mutating the caller's String before using that result is E0499.
+    let svg = run_with_local_backend("rv3_1935_53").timeline_panel_string();
+    let returned = rv_elements(&svg, "s@L7:dot").into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
+    assert!(!returned.contains("s's immutable borrow ends"), "{returned}");
+    assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("caller receives a reference, so the borrow continues")));
+    // D14 must retain the true handoff explanation, including the loop's
+    // iterator which keeps the loan live after the parameter is moved.
+    let svg = run_with_local_backend("mut_ref_moved_into_loop_1365").timeline_panel_string();
+    check_review_tip(&svg, "b@L12:dot:", &["caller's borrow continues", "The loan continues through another holder"], &[]);
+    check_review_tip(&svg, "y@L19:dot:", &["The borrow stays live in the loop's iterator"], &[]);
 }
