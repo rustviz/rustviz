@@ -54800,3 +54800,74 @@ fn geometry_terminals_and_merges_geop5() {
     let svg = run_with_local_backend("chain_wording_other_fn_1002").timeline_panel_string();
     assert!(dot_tips(&svg, "p.name@L21:dot:loop_end").iter().any(|(_, tip)| tip.contains("p.name still holds its resource where the loop goes back to its start")), "the loop's end");
 }
+
+#[test]
+fn branch_result_transfers_belong_to_the_mir_source_geop5() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // rustc's MIR stores each arm's tuple into a temporary, then moves
+    // its fields into x/y (or b) in the join block. The binding is not
+    // moved out of in either arm. The source operands still move there,
+    // and the initialized binding is later moved into drop().
+    // Witness: artifacts/probes/{let_tuple_branch_value_1007,
+    // let_tuple_wild_branch_1011}.mir, generated with -Zmir-opt-level=0.
+    for (fixture, destination, arm_rows, source, drop_row) in [
+        ("let_tuple_branch_value_1007", "x", [21, 22], "p", 24),
+        ("let_tuple_wild_branch_1011", "b", [14, 15], "q", 17),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for row in arm_rows {
+            let prefix = format!("{destination}@L{row}:dot:");
+            let false_moves: Vec<_> = rv_elements(&svg, &prefix).into_iter()
+                .filter(|(_, tip, ..)| tip.contains(&format!("{destination}'s resource is moved"))).collect();
+            assert!(false_moves.is_empty(), "{fixture}: destination has no value in the arm: {false_moves:?}");
+        }
+        assert!(rv_elements(&svg, &format!("{source}@L{}:dot:", arm_rows[0])).iter()
+            .any(|(_, tip, ..)| tip.contains("moved")), "{fixture}: keep the actual source's transfer");
+        assert!(rv_elements(&svg, &format!("{destination}@L{drop_row}:dot:")).iter()
+            .any(|(_, tip, ..)| tip.contains("moved")), "{fixture}: keep the later move into drop");
+    }
+}
+
+#[test]
+fn hollow_arm_corners_are_connected_geop5() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // s is an immutable String, shared by references used in nested
+    // branches. MIR keeps that same local across the fork and join;
+    // neither side of its hollow line should have a gap at a corner.
+    let svg = run_with_local_backend("two_ends_nested_arm_1559").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let lines: Vec<_> = doc.descendants().filter(|n| n.has_tag_name("line")
+        && n.attribute("data-rv-var") == Some("s") && n.attribute("class").is_some_and(|c| c.contains("hollow")))
+        .map(|n| {
+            let number = |key| n.attribute(key).unwrap().parse::<f64>().unwrap();
+            (n.attribute("data-rv-part").unwrap_or(""), (number("x1"), number("y1")), (number("x2"), number("y2")))
+        }).collect();
+    let bevels: Vec<_> = lines.iter().filter(|(part, ..)| part.starts_with("bevel")).collect();
+    assert!(!bevels.is_empty(), "hollow arm corners need connectors");
+    for (_, from, to) in bevels {
+        for end in [from, to] {
+            assert!(lines.iter().filter(|(part, ..)| !part.starts_with("bevel")).any(|(_, a, b)|
+                [a, b].iter().any(|p| (p.0 - end.0).abs() < 1e-6 && (p.1 - end.1).abs() < 1e-6)),
+                "connector endpoint {end:?} must meet a visible side");
+        }
+    }
+}
+
+#[test]
+fn a_fork_is_not_the_last_use_on_its_live_successor_geop5() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR has a use of each reference after the switch: format!(m),
+    // r3.is_empty(), or m.push(). The other edge ends its liveness,
+    // but the parent fork cannot claim there are no later uses.
+    for (fixture, name, fork_row) in [
+        ("geometry_1907/rv3_1907_1127_27_arrow_along_leg", "m", 5),
+        ("known_bugs/1580_repoint_nested_arm_live_loan", "r3", 50),
+        ("rv3_issues/1569_nested_return_other_arm_b", "m", 6),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let fork = rv_elements(&svg, &format!("{name}@L{fork_row}:dot:branch"));
+        assert!(!fork.is_empty(), "{fixture}: keep the fork");
+        assert!(fork.iter().all(|(_, tip, ..)| !tip.contains("not used after this point")),
+            "{fixture}: the reference is still used on a successor: {fork:?}");
+    }
+}

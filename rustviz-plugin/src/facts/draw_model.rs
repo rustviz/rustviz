@@ -2437,7 +2437,7 @@ fn effect_places<'tcx>(
     tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev,
 ) -> Vec<String> {
     let names: Vec<&str> = match &ev.fact {
-        Fact::Move { path, to, .. } | Fact::Copy { path, to, .. } => vec![path, to],
+        Fact::Move { path, .. } | Fact::Copy { path, .. } => vec![path],
         Fact::Init { path, .. } | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => vec![path],
         Fact::Borrow { holder, lender, .. } | Fact::BorrowEnd { holder, lender, .. } => {
             let mut names = vec![holder.as_str(), lender.as_str()];
@@ -2452,6 +2452,19 @@ fn effect_places<'tcx>(
         Fact::TempDrop { place, .. } => return vec![synthetic_name(place)],
     };
     let mut out: Vec<String> = names.into_iter().filter_map(|name| column_of(facts, name.trim_start_matches('*'))).collect();
+    // A transfer destination is either an exact published column or the
+    // column of its MIR store. A staging temporary can be labelled `a.0`
+    // even though the later binding `a` is not initialized yet; truncating
+    // that label would put a move on an unrelated, empty binding (D1).
+    if let Fact::Move { to, .. } | Fact::Copy { to, .. } = &ev.fact {
+        if facts.columns.iter().any(|c| c.name == *to) {
+            out.push(to.clone());
+        } else if let Some(StatementKind::Assign(a)) = body[ev.occurrence.at.block].statements
+            .get(ev.occurrence.at.statement_index).map(|s| &s.kind)
+        {
+            if let Some(column) = column_of_place(tcx, facts, a.0) { out.push(column); }
+        }
+    }
     // T2 + projected loans through `&mut`: resolve MIR places directly so
     // enum payloads `(opt as Some).0`, slice elements `br[_]` and deref fields
     // `(*self).other` / `(*r).items` attach to their base column.
@@ -5509,11 +5522,25 @@ impl BodyModel {
         // ends its line on its last live row, with that end as a dot. (And
         // one whose last use on a row, `println!("{}", c.x)`, changes no
         // drawn key: the use ends its liveness, with no other dot there.)
+        let selected_forks: BTreeSet<String> = boundaries.iter().filter(|b| b.structure == "fork")
+            .filter_map(|b| b.branch.clone()).collect();
         for (label, points) in &per_leg {
-            for pair in points.windows(2) {
+            for (i, pair) in points.windows(2).enumerate() {
                 let ((r1, Some(a)), (r2, Some(b))) = (&pair[0], &pair[1]) else { continue };
                 if r1 > r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
+                // Consecutive observations on a parent leg can straddle
+                // a whole drawn branch. Ending that leg at its selected
+                // fork isn't a last use when a successor still needs the
+                // reference. Undivided paths retain their own endpoints.
+                // Use the switch location and its borrowck edge cells;
+                // the display rows alone cannot establish a liveness end.
+                if per_leg_at.get(label).and_then(|ats| ats.get(i)).copied().flatten().is_some_and(|at|
+                    samples.iter().filter(|s| matches!(s.boundary, LegBoundary::ArmEntry(arm)
+                        if selected_forks.contains(&branch_key(arm.branch)))
+                        && matches!(s.output, SegmentPoint::Edge { from, .. } if from == at)).any(|s|
+                        table.row_plan_cell(function, column, s.output)
+                            .is_some_and(|c| c.reference_live() == Some(true)))) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
                 boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, attachment: Some(Attachment::LivenessEnd), ..Default::default() });
             }

@@ -370,50 +370,6 @@ fn has_value(p: &Permission) -> bool {
     matches!(p.init, "own" | "maybe" | "partly") && p.reference_live != Some(false)
 }
 
-/// Appends an arm's stroke so that every drawn `<line>` carries its own
-/// attributes: a solid stroke is one `line` part; a hollow stroke's two
-/// sides are `side1` / `side2` parts and a lent stroke's line a `line`
-/// part, inside the group that keeps the hover (the checks and the
-/// oracle read strokes by their parts). Flagged renderer only.
-#[allow(clippy::too_many_arguments)]
-fn append_arm_line(
-    state: &State, line: &mut VerticalLineData, rap: &ResourceAccessPoint, data: &TimelineColumnData,
-    output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars,
-    leg: &str, rv: &dyn Fn(Option<&'static str>) -> String,
-) {
-    let one_line = match rap {
-        ResourceAccessPoint::Owner(_) | ResourceAccessPoint::Struct(_) => matches!(determine_owner_line_styles(rap, state), OwnerLine::Solid),
-        _ => matches!((state, rap.is_mut()), (State::FullPrivilege { .. } | State::ResourceMoved { .. }, true)),
-    };
-    if one_line {
-        line.rv = format!(" data-rv-leg=\"{leg}\"{}", rv(Some("line")));
-        append_line(state, line, rap, data, output, registry);
-        return;
-    }
-    let group_rv = format!(" data-rv-leg=\"{leg}\"{}", rv(None));
-    line.rv = group_rv.clone();
-    let before: BTreeMap<i64, (usize, usize)> = output.iter().map(|(k, (a, b))| (*k, (a.timelines.len(), b.timelines.len()))).collect();
-    append_line(state, line, rap, data, output, registry);
-    let patch = |s: &mut String, from: usize| {
-        let chunk = s[from..].to_owned();
-        if !chunk.trim_start().starts_with("<g") || !chunk.contains(&group_rv) { return; }
-        // (The group keeps its own part-less id, as the default's hover
-        // polygon does: the checks skip it.)
-        let mut chunk = chunk;
-        let parts: &[&'static str] = if chunk.contains("class=\"lent\"") { &["line"] } else { &["side1", "side2"] };
-        for part in parts {
-            chunk = chunk.replacen("<line data-hash", &format!("<line data-rv-leg=\"{leg}\"{} data-hash", rv(Some(part))), 1);
-        }
-        s.truncate(from);
-        s.push_str(&chunk);
-    };
-    for (k, (a, b)) in output.iter_mut() {
-        let (la, lb) = before.get(k).copied().unwrap_or((0, 0));
-        if a.timelines.len() > la { patch(&mut a.timelines, la); }
-        if b.timelines.len() > lb { patch(&mut b.timelines, lb); }
-    }
-}
-
 /// The kind of each loan released at `row` on `name`'s side (lender or
 /// holder), from the borrow that made it: the latest `Borrow` between the
 /// same two places at or before the release (a release's kind is its
@@ -2833,6 +2789,7 @@ fn render_with(
         // The rows each lane's strokes cover, for the inactive arm
         // segments below.
         let mut drawn_spans: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut arm_segments: BTreeMap<String, Vec<layout::BranchSeg>> = BTreeMap::new();
         for (lane, lane_plan) in &place.plan.lanes {
             let x = anchors.x_of(lane);
             let arm = lane_plan.arm.as_ref().and_then(|a| Some((a, plan.get(&a.branch)?)));
@@ -2957,7 +2914,10 @@ fn render_with(
                         if lane.is_empty() {
                             append_line(&shown_part, &mut line, rap, data, output, registry);
                         } else {
-                            append_arm_line(&shown_part, &mut line, rap, data, output, registry, lane, &|part| rv_in(&shown_part, part));
+                            arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
+                                p1: (x1, y1 as f64), p2: (x2, y2 as f64), state: shown_part, title: line.title,
+                                inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\""),
+                            });
                         }
                     }
                     drawn_spans.entry(lane.clone()).or_default().push((p, q));
@@ -2987,16 +2947,11 @@ fn render_with(
                 || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, false, false),
                 crate::svg_generator::hover_messages::state_arm_split,
             );
-            let rv_of = |part: Option<&'static str>| {
-                let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&shown_state).var(rap.name()).rows(r1, r1);
-                match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
-            };
             strokes.push(((px, y1 as f64), (x, y2 as f64)));
-            let mut line = VerticalLineData {
-                line_class: String::new(), hash, x1: px, x2: x, y1, y2, title, opacity: 1.0, dasharray: "none".to_owned(),
-                rv: format!(" data-rv-leg=\"{lane}\"{}", rv_of(None)),
-            };
-            append_arm_line(&shown_state, &mut line, rap, data, output, registry, lane, &rv_of);
+            arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
+                p1: (px, y1 as f64), p2: (x, y2 as f64), state: shown_state, title,
+                inactive_arm: None, own_row: false, rows: (r1, r1), provenance: format!(" data-rv-leg=\"{lane}\""),
+            });
             entry_slants.insert(lane.clone());
         }
         // A forked arm whose path leaves (`return`, `break`, `?`) ends at its
@@ -3127,19 +3082,35 @@ fn render_with(
                     if let Some(join_y) = to_join { segments.push((x, low, parent_x, join_y)); }
                     for (sx, sy, ex, ey) in segments {
                         strokes.push(((sx, sy as f64), (ex, ey as f64)));
-                        let rv_of = |part: Option<&'static str>| {
-                            let rv = Rv::new(rv_attrs::BRANCH_LINE).state(&gray).var(rap.name()).rows(r1, r2);
-                            match part { Some(part) => rv.part(part).attrs(), None => rv.attrs() }
-                        };
-                        let mut line = VerticalLineData {
-                            line_class: String::new(), hash, x1: sx, x2: ex, y1: sy, y2: ey, title: title.clone(), opacity: 1.0,
-                            dasharray: "4 4".to_owned(), rv: String::new(),
-                        };
-                        append_arm_line(&gray, &mut line, rap, data, output, registry, &lane, &rv_of);
+                        arm_segments.entry(lane.clone()).or_default().push(layout::BranchSeg {
+                            p1: (sx, sy as f64), p2: (ex, ey as f64), state: gray.clone(), title: title.clone(),
+                            inactive_arm: None, own_row: false, rows: (r1, r2), provenance: format!(" data-rv-leg=\"{lane}\""),
+                        });
                     }
                     bottom = bottom.max(y2);
                 }
             }
+        }
+        // Paint complete arm runs with the shared geometry primitive. All
+        // pieces keep their model cell and title; contiguous hollow pieces
+        // receive bevels at their corners and share a hover region.
+        for (lane, mut segments) in arm_segments {
+            let arm = place.plan.lanes[&lane].arm.as_ref().expect("an arm lane");
+            let branch = &plan[&arm.branch];
+            let own = branch.arms.iter().find(|a| a.index == arm.index).expect("a reserved arm");
+            segments.sort_by(|a, b| a.p1.1.total_cmp(&b.p1.1).then(a.p2.1.total_cmp(&b.p2.1)));
+            let own_y = own.rows.and_then(|(lo, hi)| Some((y_of(lo)?.1 as f64, y_of(hi)?.1 as f64)));
+            let stop_at = exits_at.get(&lane).filter(|&&row| !at.contains_key(&(lane.clone(), row)))
+                .and_then(|&row| Some((anchors.x_of(&lane), anchors.on_lane(&lane, y_of(row)?.1) as f64)));
+            let paint = layout::ArmPaint {
+                rap, hash, branch: arm.branch.parse().expect("model HIR local id"), arm: arm.index, own_y,
+                split_row: branch.fork.and_then(|row| y_of(row)).map_or(0.0, |(_, y)| y as f64),
+                row_lines: Some(&vd.row_lines), stop_at, unreachable: false,
+            };
+            let svg = layout::paint_arm(&paint, &segments, &format!(" data-rv-leg=\"{lane}\""), "");
+            let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
+            let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
+            panel.timelines.push_str(&svg);
         }
         // A reference's bracket spans each run of its live trunk strokes.
         let mut run: Option<(usize, i64, usize, i64, State)> = None;
