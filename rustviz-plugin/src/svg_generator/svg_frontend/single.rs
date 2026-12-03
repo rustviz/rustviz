@@ -2515,6 +2515,7 @@ fn render_with(
     let mut bottom = 0i64;
     // Every dot drawn, by (function line, column) and y: arrows end on
     // dots (an arrow endpoint is a boundary of its place).
+    let mut painted = PaintedMarks::default();
     let mut col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, String, i64), Vec<i64>> = BTreeMap::new();
     let mut dot_ys: BTreeMap<(rustc_hir::def_id::DefIndex, String, i64, i64), i64> = BTreeMap::new();
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
@@ -2983,6 +2984,7 @@ fn render_with(
             let entry = ensure_owner_entry(output, if data.is_struct_group { data.owner as i64 } else { -1 });
             let panel = if data.is_struct_group && data.is_member { &mut entry.1 } else { &mut entry.0 };
             panel.dots.push_str(&render_stop_bar(rap.name(), hash, r, anchors.x_of(lane), y as f64, &title));
+            painted.bars.push((anchors.x_of(lane), y as f64));
             bottom = bottom.max(y);
         }
         // The inactive stretches of each arm of a forked branch: between
@@ -3095,6 +3097,7 @@ fn render_with(
         // pieces keep their model cell and title; contiguous hollow pieces
         // receive bevels at their corners and share a hover region.
         for (lane, mut segments) in arm_segments {
+            painted.branch_cols.extend(segments.iter().filter(|s| (s.p1.0 - s.p2.0).abs() <= 0.5).map(|s| (s.p1, s.p2)));
             let arm = place.plan.lanes[&lane].arm.as_ref().expect("an arm lane");
             let branch = &plan[&arm.branch];
             let own = branch.arms.iter().find(|a| a.index == arm.index).expect("a reserved arm");
@@ -3114,11 +3117,10 @@ fn render_with(
         }
         // A reference's bracket spans each run of its live trunk strokes.
         let mut run: Option<(usize, i64, usize, i64, State)> = None;
-        let flush = |run: Option<(usize, i64, usize, i64, State)>, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>| {
+        let mut flush = |run: Option<(usize, i64, usize, i64, State)>, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>| {
             let Some((r1, y1, r2, y2, state)) = run else { return };
             if y2 - y1 < LINE_SPACE as i64 { return; }
-            let mut pieces = Vec::new();
-            append_reference_bracket(output, registry, &mut pieces, vd, &[], rap, data, (r1, r2), (y1, y2), &state);
+            append_reference_bracket(output, registry, &mut painted.brackets, vd, &[], rap, data, (r1, r2), (y1, y2), &state);
         };
         for (r1, y1, r2, y2, state) in std::mem::take(&mut trunk_runs) {
             match &mut run {
@@ -3150,6 +3152,7 @@ fn render_with(
             col_dots.entry((body.function.body.index, rap.name().clone(), row_y)).or_default().push(x);
             if y != row_y { dot_ys.insert((body.function.body.index, rap.name().clone(), row_y, x), y); }
             dot_points.push((x, y));
+            painted.dots.push((hash, x, y));
             pending_dots.push(SingleDot {
                 hash,
                 x,
@@ -3197,9 +3200,9 @@ fn render_with(
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
     let arrows = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &dot_ys);
-    let positions: BTreeSet<(i64, i64)> = dot_points.iter().copied().collect();
-    let (legs, cols): (Vec<_>, Vec<_>) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, col_lanes, positions, legs, cols, width);
+    painted.positions = dot_points.iter().copied().collect();
+    (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, col_lanes, painted, width);
     (bottom.max(painted.ceil() as i64), width)
 }
 

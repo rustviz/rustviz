@@ -54871,3 +54871,23 @@ fn a_fork_is_not_the_last_use_on_its_live_successor_geop5() {
             "{fixture}: the reference is still used on a successor: {fork:?}");
     }
 }
+
+#[test]
+fn arrows_clear_the_painted_marks_geop6() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR witnesses (built with -Zmir-opt-level=0): r is repointed from
+    // a to b between the two len calls; words.last() lends to w; and
+    // zip's iter_mut reborrows *d for y. These transfers must remain,
+    // with routes that clear the actual dots painted below their ends.
+    for (fixture, arrow) in [
+        ("repoint_between_identical_calls_1668", "r>a@L5:arrow:static_die"),
+        ("copy_arrow_partial_result", "words>w@L28:arrow:static_borrow"),
+        ("chain_writes_1082", "d>y@L7:arrow:mutable_borrow"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(!rv_elements(&svg, arrow).is_empty(), "{fixture}: keep the true transfer {arrow}");
+        let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(fixture));
+        let conflicts: Vec<_> = findings.iter().filter(|(kind, _)| *kind == "arrow-near-dot").collect();
+        assert!(conflicts.is_empty(), "{fixture}: {conflicts:?}");
+    }
+}
