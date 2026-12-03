@@ -32,6 +32,8 @@ pub(crate) fn unreachable_title(checked: bool, title: &str) -> String {
 
 /// Column metadata lookup within a compiler body (no timeline history).
 pub(crate) trait ColumnIndex {
+    /// The single renderer has already supplied MIR type wording flags.
+    fn mir_type_words(&self) -> bool { false }
     fn column_in_body(&self, body: DefId, name: &str) -> Option<&ResourceAccessPoint>;
     fn other_column_in_body(&self, body: DefId, name: &str, exclude_hash: u64) -> Option<&ResourceAccessPoint>;
     fn has_mutref_in_body(&self, body: DefId, name: &str) -> bool;
@@ -45,6 +47,7 @@ pub(crate) trait ColumnIndex {
 /// single-source renderer leaves walk side tables empty and supplies a
 /// model-driven fallback.
 pub(crate) struct SideFacts<'a> {
+    pub model_occupancy: bool,
     pub unreached_value: bool,
     pub closure_result_holder: bool,
     pub enum_reference_holder: Option<bool>,
@@ -68,6 +71,7 @@ impl<'a> SideFacts<'a> {
         fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
     ) -> Self {
         Self {
+            model_occupancy: true,
             unreached_value,
             closure_result_holder: false,
             enum_reference_holder: None,
@@ -86,8 +90,6 @@ impl<'a> SideFacts<'a> {
 pub(crate) fn model_owner_fallback_title(
     rap: &ResourceAccessPoint,
     state: &State,
-    table: &StateTable,
-    function: FunctionStart,
     closure_move_captures: usize,
     cell: Option<&Cell>,
 ) -> String {
@@ -105,20 +107,19 @@ pub(crate) fn model_owner_fallback_title(
     if rap.is_closure() {
         if let State::FullPrivilege { .. } = state {
             if closure_move_captures > 0 {
-                return hover_messages::state_closure_full_privilege_with_resource(
-                    rap.name(),
-                    closure_move_captures,
-                );
+                // Capturing a value by move says nothing about drop glue
+                // (a closure may capture a RefCell<i32> or an i32).
+                let n = styled_name_html(rap.name());
+                let what = if rap.holds_value() { "value" } else { "resource" };
+                return format!("{n} holds a closure {what} with {closure_move_captures} captured value{} by value",
+                    if closure_move_captures == 1 { "" } else { "s" });
             }
             return hover_messages::state_closure_full_privilege_no_resource(rap.name());
         }
     }
     if rap.holds_borrow() {
         if let State::FullPrivilege { .. } = state {
-            let local = cell.and_then(|c| c.local).or_else(|| rap.owner_local());
-            let holds_value = table
-                .column_needs_drop(function, rap.name(), local)
-                .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop);
+            let holds_value = rap.holds_value();
             if let Some(copy) = cell.and_then(Cell::option_ref_copy) {
                 return hover_messages::state_value_holds_loans(rap.name(), copy, &[], false, holds_value);
             }
@@ -420,11 +421,16 @@ pub(crate) fn owner_value_title(
         );
     }
     let holds_value = || {
+        if columns.mir_type_words() { return rap.holds_value(); }
         table
             .column_needs_drop(fn_line, name, cell.local)
             .or_else(|| table.column_needs_drop(fn_line, name, rap.owner_local()))
             .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
     };
+    if side.model_occupancy && cell.holder_type != Some(HolderType::Primitive)
+        && (rap.holds_borrow() || cell.option_ref_copy().is_some()) {
+        return model_holder_title(rap, table, fn_line, cell, columns);
+    }
     if let Some(copy) = cell
         .option_ref_copy()
         .or_else(|| side.closure_result_holder.then_some(rap.is_copy_owner()))
@@ -502,6 +508,62 @@ pub(crate) fn owner_value_title(
         return hover_messages::state_holder_starts_empty(name, holds_value());
     }
     (side.fallback_owner_title)(&State::FullPrivilege { s: LineState::Full }, with_row)
+}
+
+/// Contents and lifetime restrictions have separate evidence in the cell.
+/// Use the same clause at initialization and on the following stroke.
+pub(crate) fn model_holder_title(
+    rap: &ResourceAccessPoint, table: &StateTable, function: FunctionStart,
+    cell: &Cell, columns: &impl ColumnIndex,
+) -> String {
+    use crate::facts::semantics::Occupancy;
+    let name = rap.name();
+    let n = styled_name_html(name);
+    let mut title = match table.column_value_type(function, name, cell.local) {
+        Some(ty) => hover_messages::state_holder_starts_empty(name, !ty.resource),
+        None => format!("{n} can hold references ({n} isn't a reference itself)"),
+    };
+    let ids = match &cell.occupancy {
+        Occupancy::Empty => { title.push_str(". It holds no reference here"); None }
+        Occupancy::Definite(ids) | Occupancy::Alternatives(ids) | Occupancy::RegionRestrictionOnly(ids) => Some(ids),
+        Occupancy::Unknown => None,
+    };
+    if let Some(ids) = ids {
+        let sources = display_loan_sources(table, function, name, ids, columns);
+        // An unresolved member must not turn a subset into the whole value.
+        if sources.iter().all(Option::is_some) && !sources.is_empty() {
+            let names: Vec<_> = sources.into_iter().flatten().collect();
+            match &cell.occupancy {
+                Occupancy::Definite(_) => title.push_str(&format!(". Its stored references refer to {}", names.join(" and "))),
+                Occupancy::Alternatives(_) => title.push_str(&format!(". Its stored references can refer to {}", names.join(" or "))),
+                Occupancy::RegionRestrictionOnly(_) => title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and "))),
+                _ => {}
+            }
+        }
+    }
+    if !matches!(cell.occupancy, Occupancy::RegionRestrictionOnly(_)) {
+        let mut restrictions: BTreeSet<_> = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
+        if let Some(actual) = ids { restrictions.retain(|id| !actual.contains(id)); }
+        if !restrictions.is_empty() {
+            title.push_str(&hover_messages::state_holder_tracks(name,
+                &display_loan_sources(table, function, name, &restrictions, columns)));
+        }
+    }
+    // Preserve the usability clause for optional references even when their
+    // actual variant/payload is unknown. This is a restriction, not contents.
+    if cell.option_ref_copy().is_some() {
+        let restrictions = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
+        let sources = display_loan_sources(table, function, name, &restrictions, columns);
+        if !sources.is_empty() && sources.iter().all(Option::is_some) {
+            let names = sources.into_iter().flatten().collect::<Vec<_>>().join(" and ");
+            title.push_str(&format!(". The borrow checker keeps {names} borrowed while {n} is in use"));
+        }
+    }
+    if cell.value_type.is_some_and(|t| t.copy) {
+        title.push_str(". ");
+        title.push_str(&hover_messages::state_full_privilege_copyable(name));
+    }
+    title
 }
 
 pub(crate) fn display_place(
@@ -1116,7 +1178,8 @@ pub(crate) fn reference_segment(
         }
     };
     let readable = || {
-        let value = kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop);
+        let value = if columns.mir_type_words() { rap.points_to_copy() }
+            else { kind.map_or_else(|| rap.points_to_copy(), |typ| !typ.referent_needs_drop) };
         if mutable {
             hover_messages::state_mut_ref_full_privilege(name, value)
         } else {
@@ -1259,7 +1322,7 @@ pub(crate) fn reference_segment(
             LentPlace::RefBinding
         } else {
             LentPlace::ThroughRef {
-                pointee_copy: !kind.referent_needs_drop,
+                pointee_copy: if columns.mir_type_words() { rap.points_to_copy() } else { !kind.referent_needs_drop },
                 binding_borrowed: extra_binding,
             }
         };
@@ -1375,7 +1438,7 @@ pub(crate) fn reference_segment(
         let title = if may_lend {
             format!("{held}. The borrow checker allows only shared access through {styled} while the borrow may be live")
         } else {
-            hover_messages::state_mut_ref_partial_privilege(name, !kind.referent_needs_drop)
+            hover_messages::state_mut_ref_partial_privilege(name, if columns.mir_type_words() { rap.points_to_copy() } else { !kind.referent_needs_drop })
         };
         return (partial, title);
     }

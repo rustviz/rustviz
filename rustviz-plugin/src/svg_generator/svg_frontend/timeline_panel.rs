@@ -5956,6 +5956,7 @@ pub(super) fn render_given_arrows(
             let value = hover_messages::function_result_value(from);
             format!("The {} is passed to {destination}", value.trim_start_matches("the "))
         };
+        let title = ARROW_TITLES.with(|t| t.borrow().get(&event.get_id()).cloned()).unwrap_or(title);
         let kind = rv_attrs::external_event_name(event);
         let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
         let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
@@ -8389,6 +8390,9 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
                     title.push_str(&hover_messages::break_alt_if_suffix(alt));
                 }
             }
+        }
+        if given_arrow(external_event.get_id()) {
+            if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&external_event.get_id()).cloned()) { title = given; }
         }
         let ev = rv_attrs::external_event_name(external_event);
         let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number).attrs();
@@ -10826,6 +10830,7 @@ fn planned_segment(
     let break_alt = |loan: usize| function.and_then(|f| reference_break_alt(&vd.external_events, vd, f, loan));
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, with_row.then_some(row));
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
         enum_reference_holder: vd.row_layout.enum_reference_holders.get(rap.hash()).copied(),
@@ -10851,6 +10856,7 @@ fn owner_segment_of<'a>(
     let loop_it = |st: &State| loop_iterator_title(st, rap, vd, row);
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, with_row.then_some(row));
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
         enum_reference_holder: vd.row_layout.enum_reference_holders.get(rap.hash()).copied(),
@@ -10880,6 +10886,7 @@ fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, id: u
 fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line: FunctionStart, cell: &crate::facts::table::Cell, row: Option<usize>) -> String {
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, if with_row { row } else { None });
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
         enum_reference_holder: vd.row_layout.enum_reference_holders.get(rap.hash()).copied(),
@@ -10904,6 +10911,7 @@ fn reference_segment(
     let break_alt = |loan: usize| function.and_then(|f| reference_break_alt(&vd.external_events, vd, f, loan));
     let fallback = |st: &State, _| st.print_message_with_name(rap.name());
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: false,
         closure_result_holder: false,
         enum_reference_holder: None,

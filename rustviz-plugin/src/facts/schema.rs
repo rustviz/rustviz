@@ -741,6 +741,9 @@ pub struct Join {
     pub state: State,
     /// Checked incoming edges, including any edges that cannot execute.
     pub incoming: Vec<JoinEdge>,
+    /// Moves on executable arms with no normal CFG route to this join.
+    /// Kept apart from incoming edges: these paths contribute no join state.
+    pub diverging: Vec<JoinDiverging>,
     #[serde(skip)]
     pub checked_only: bool,
     /// A checked-only join flows straight to an executable continuation
@@ -780,6 +783,14 @@ pub struct JoinEdge {
     pub state: BTreeMap<String, &'static str>,
     #[serde(skip)]
     pub(crate) synthetic: SyntheticCells,
+}
+
+#[derive(Serialize)]
+pub struct JoinDiverging {
+    #[serde(serialize_with = "location")]
+    pub from: Location,
+    pub moved: BTreeSet<String>,
+    pub returns: bool,
 }
 
 impl Join {
@@ -938,6 +949,8 @@ pub struct ColumnInfo {
     pub kind: &'static str,
     pub copy: bool,
     pub needs_drop: bool,
+    #[serde(skip)]
+    pub(crate) value_type: super::semantics::ValueType,
     /// It has fields this body can't name (private to another module):
     /// they have no columns, so its field columns aren't all of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1014,6 +1027,10 @@ pub(crate) type SyntheticCells = BTreeMap<TransientPlace, SyntheticCell>;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct LoanInfo {
+    #[serde(skip)]
+    pub(crate) borrowed_type: Option<super::semantics::ValueType>,
+    #[serde(skip)]
+    pub(crate) borrow_target: Option<super::semantics::BorrowTarget>,
     /// Holders the fact layer names for this loan's ends that the walk's own
     /// slots never held: a killed reborrow's holder, or the carrier left after
     /// the loan's variable got another reference. The release planner owns
@@ -1166,6 +1183,22 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    pub(crate) fn target_for(&self, local: Option<rustc_middle::mir::Local>, name: &str) -> super::semantics::BorrowTarget {
+        use super::semantics::BorrowTarget;
+        // This displayed reference column is the borrowed MIR place itself,
+        // including a field slot such as h.r (not a dereference of that slot).
+        if self.borrowed_type.is_some_and(|ty| ty.reference.is_some())
+            && local.is_none_or(|l| Some(l) == self.lender_local) && name == self.lender {
+            return BorrowTarget::BindingSlot;
+        }
+        match local.and_then(|l| self.reference_targets.get(&(l, name.to_owned()))) {
+            Some(ReferenceTarget::Binding | ReferenceTarget::Ancestor) => BorrowTarget::BindingSlot,
+            Some(ReferenceTarget::Referent | ReferenceTarget::NestedReferent | ReferenceTarget::Coerced) => BorrowTarget::Referent,
+            Some(ReferenceTarget::Part | ReferenceTarget::VariantPayload) => BorrowTarget::Projected,
+            None => self.borrow_target.unwrap_or(BorrowTarget::Unknown),
+        }
+    }
+
     pub(crate) fn alternative_to(&self, other: &Self) -> bool {
         self.issuance_path.iter().any(|a| other.issuance_path.iter()
             .any(|b| a.switch == b.switch && a.successor != b.successor))
@@ -1417,6 +1450,10 @@ pub struct State {
     /// Named values whose origins contain a live loan at this boundary.
     #[serde(skip)]
     pub holder_sources: BTreeMap<String, BTreeSet<usize>>,
+    #[serde(skip)]
+    pub(crate) occupancy: BTreeMap<String, super::semantics::Occupancy>,
+    #[serde(skip)]
+    pub(crate) value_types: BTreeMap<String, super::semantics::ValueType>,
 }
 
 #[derive(Serialize, Default)]

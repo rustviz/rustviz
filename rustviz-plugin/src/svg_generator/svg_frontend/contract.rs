@@ -348,7 +348,7 @@ fn lender_words(info: &LoanInfo) -> String {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
-struct PlaceKind { reference: bool, mutable_ref: bool, needs_drop: bool, copy: bool, field: bool }
+struct PlaceKind { reference: bool, mutable_ref: bool, needs_drop: bool, resource: bool, copy: bool, field: bool }
 
 fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
     let name = ctx.rap.name();
@@ -360,6 +360,8 @@ fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
         reference: ctx.rap.is_ref(),
         mutable_ref: ctx.rap.is_mutref(),
         needs_drop,
+        resource: ctx.table.column_value_type(ctx.body.function, name, ctx.place.locals.iter().next().copied())
+            .is_some_and(|t| t.resource),
         copy: var.as_ref().map_or(ctx.rap.is_copy_owner(), |v| v.copy),
         field: name.contains('.'),
     }
@@ -472,7 +474,7 @@ pub(super) fn stroke(
         let u = usable(state);
         // (A maybe-moved or partly moved stroke states that instead.)
         if matches!(u, "full" | "readonly" | "unusable") {
-            m.required.push(req("OWN.R1", kind, if k.needs_drop { "resource" } else { "value" }, &[]));
+            m.required.push(req("OWN.R1", kind, if k.resource { "resource" } else { "value" }, &[]));
         }
         if u != "full" { m.required.push(req("OWN.R2", kind, "usable", &[u])); }
         if let Some(cell) = cell {
@@ -500,7 +502,7 @@ pub(super) fn stroke(
             }
         }
         if u == "partial" { m.forbidden.push(req("OWN.F1", kind, "owner_word", &[&var])); }
-        if !k.needs_drop { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
+        if !k.resource { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
     }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", m.kinds[0], "copyable_word", &[&var])); }
     let kind = m.kinds[0];
@@ -603,7 +605,7 @@ pub(super) fn dot(
                 } else if let Some(src) = moved_in.first() {
                     let kind = "dot:move_in";
                     m.kinds.push(kind);
-                    m.required.push(req("MOVEIN.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
+                    m.required.push(req("MOVEIN.R1", kind, if k.resource && !k.reference { "resource" } else { "value" }, &[]));
                     match said(src, source, row) {
                         Ok(e) => m.required.push(req("MOVEIN.R2", kind, "name", &[&e])),
                         Err(why) => m.info.push(format!("MOVEIN.R2: source {src:?} ({why})")),
@@ -617,7 +619,7 @@ pub(super) fn dot(
                 } else {
                     let kind = "dot:init";
                     m.kinds.push(kind);
-                    m.required.push(req("INIT.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
+                    m.required.push(req("INIT.R1", kind, if k.resource && !k.reference { "resource" } else { "value" }, &[]));
                     let origin = copied_in.first().and_then(|p| said(p, source, row).ok())
                         .or_else(|| init_source(from).filter(|f| !f.ends_with('!'))
                             .and_then(|f| if from.ends_with("()") { said(&format!("{f}()"), source, row).ok() } else { Some(f) }));
@@ -678,8 +680,8 @@ pub(super) fn dot(
                 let kind = "dot:borrow";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 // (A closure's unique capture excludes other code, as `mut` does: E0501.)
-                let exclusive = matches!(*lk, "mut" | "unique");
-                let lk = if *lk == "mut" { "mut" } else { "shared" };
+                let exclusive = crate::facts::semantics::LoanKind::from_fact(lk).exclusive();
+                let lk = if exclusive { "mut" } else { "shared" };
                 if *holder == name {
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
                     let info = ctx.table.loan(ctx.body.function, *loan);
@@ -772,7 +774,7 @@ pub(super) fn dot(
     if structures.contains("fn_entry") && !any_init && m.kinds.is_empty() {
         let kind = "dot:init";
         m.kinds.push(kind);
-        m.required.push(req("INIT.R1", kind, if k.needs_drop && !k.reference { "resource" } else { "value" }, &[]));
+        m.required.push(req("INIT.R1", kind, if k.resource && !k.reference { "resource" } else { "value" }, &[]));
         m.required.push(req("INIT.R2", kind, "name", &["<caller>"]));
     }
     // A write through a reference (MIR's store `(*r) = …`, from the value
@@ -807,7 +809,7 @@ pub(super) fn dot(
             .find_map(|(key, _)| ctx.body.join_states.get(&(name.clone(), key.clone())));
         if let Some(p) = state.filter(|p| p.has_value()) {
             let u = usable(p);
-            m.required.push(req("JOIN.R1", kind, if u == "full" { if k.reference { "reference_any" } else if k.needs_drop { "resource" } else { "value" } } else { "usable" }, &[u]));
+            m.required.push(req("JOIN.R1", kind, if u == "full" { if k.reference { "reference_any" } else if k.resource { "resource" } else { "value" } } else { "usable" }, &[u]));
         }
         let moved_in_branch = ctx.body.branches.iter().filter(|(_, (_, join))| *join == Some(row))
             .any(|(_, (fork, _))| fork.is_some_and(|f| with_index(ctx.body.function.body, |ix| ix.facts.range(f..row).flat_map(|(_, fs)| fs)
@@ -859,7 +861,7 @@ pub(super) fn dot(
         .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name))).unwrap_or(false)
         || ctx.place.boundaries.iter().any(|b| b.row < row && b.structure == "fn_entry");
     if had_value { m.forbidden.push(req("DROP.F3", kind, "never_assigned", &[])); }
-    if !k.needs_drop && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
+    if !k.resource && !k.reference { m.forbidden.push(req("G2", kind, "resource_word", &[&var])); }
     if !k.copy && !k.reference { m.forbidden.push(req("G2", kind, "copyable_word", &[&var])); }
     if k.reference { m.forbidden.push(req("REF.F1", kind, "owner_word", &[&var])); }
     general_forbidden(&mut m, kind, line);

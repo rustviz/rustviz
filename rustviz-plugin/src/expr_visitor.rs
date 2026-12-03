@@ -2125,7 +2125,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
     let inline_closure = inline_key.is_some();
     let key = inline_key.unwrap_or_else(|| fn_key(&name));
     self.add_rap_with_key(ResourceAccessPoint::Function(Function {
-      mir_result: false, mir_constructor: false, operator, call_receiver: None, receiver_has_empty_args: false, inline_closure,
+      call_kind: None, mir_result: false, mir_constructor: false, operator, call_receiver: None, receiver_has_empty_args: false, inline_closure,
       callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None, name, hash: self.rap_hashes as u64,
       drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None,
     }), key, self.current_scope, true);

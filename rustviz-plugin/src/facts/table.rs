@@ -101,6 +101,8 @@ pub struct Cell {
     pub unnamed_maybe: bool,
     /// Lenders tracked through this column's own value.
     pub borrowed_from: BTreeSet<usize>,
+    pub(crate) occupancy: super::semantics::Occupancy,
+    pub(crate) value_type: Option<super::semantics::ValueType>,
     /// Lenders tracked through each current holder, on this same boundary.
     pub holder_sources: BTreeMap<String, BTreeSet<usize>>,
     /// For `Maybe`: "moved", "unassigned" or "imaginary".
@@ -303,6 +305,9 @@ pub struct JoinCell {
     /// All executable predecessors have the same initialization state.
     /// A checked-only join or a missing input supplies no runtime proof.
     pub runtime_init: Option<Init>,
+    /// Whether a move on an arm that cannot reach this join returns.
+    pub leaving_moves: Vec<bool>,
+    pub has_leaving_paths: bool,
 }
 
 type Cells = BTreeMap<String, Cell>;
@@ -551,7 +556,7 @@ struct BodyTable {
     parents: BTreeMap<String, String>,
     moved_places: BTreeMap<rustc_middle::mir::Local, BTreeSet<String>>,
     array_lengths: BTreeMap<(rustc_middle::mir::Local, String), usize>,
-    column_drop_glue: BTreeMap<String, BTreeMap<Local, bool>>,
+    column_types: BTreeMap<String, BTreeMap<Local, super::semantics::ValueType>>,
     boxes: BTreeSet<String>,
     uniform_option_refs: BTreeMap<String, bool>,
     /// Each loan's borrowed place (`s`, `p.a`, `*b`, `v[_]`).
@@ -1292,6 +1297,8 @@ impl StateTable {
             cell.live_reference = here.live_reference;
             cell.may_lend = here.may_lend;
             cell.borrowed_from = here.borrowed_from;
+            cell.occupancy = here.occupancy;
+            cell.value_type = here.value_type;
             cell.holder_sources = here.holder_sources;
             let same_type = cell.holder_type == here.holder_type;
             cell.holds = if same_type { here.holds } else { Vec::new() };
@@ -1717,12 +1724,18 @@ impl StateTable {
         self.bodies.get(&function.body).is_some_and(|b| b.boxes.contains(column))
     }
 
-    pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
-        let types = self.bodies.get(&function.body)?.column_drop_glue.get(column)?;
-        if let Some(local) = local {
-            return types.get(&local).copied();
-        }
+    pub(crate) fn column_value_type(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<super::semantics::ValueType> {
+        let types = self.bodies.get(&function.body)?.column_types.get(column)?;
+        if let Some(local) = local { return types.get(&local).copied(); }
         let mut values = types.values().copied();
+        let first = values.next()?;
+        values.all(|ty| ty == first).then_some(first)
+    }
+
+    pub(crate) fn column_needs_drop(&self, function: FunctionStart, column: &str, local: Option<Local>) -> Option<bool> {
+        let types = self.bodies.get(&function.body)?.column_types.get(column)?;
+        if let Some(local) = local { return types.get(&local).map(|ty| ty.needs_drop); }
+        let mut values = types.values().map(|ty| ty.needs_drop);
         let first = values.next()?;
         values.all(|needs_drop| needs_drop == first).then_some(first)
     }
@@ -1835,6 +1848,8 @@ fn cells_of(st: &State) -> Cells {
                 may_lend: st.may_lend.contains(col),
                 unnamed_maybe: st.unnamed_maybe.contains(col),
                 borrowed_from: st.holder_sources.get(col).cloned().unwrap_or_default(),
+                occupancy: st.occupancy.get(col).cloned().unwrap_or_default(),
+                value_type: st.value_types.get(col).copied(),
                 holder_sources: st
                     .lent
                     .get(col)
@@ -1927,9 +1942,9 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         rows.insert(r.line, rc);
     }
     let array_lengths = b.columns.iter().filter_map(|c| Some(((c.local, c.name.clone()), c.array_len?))).collect();
-    let mut column_drop_glue = BTreeMap::<_, BTreeMap<_, _>>::new();
+    let mut column_types = BTreeMap::<_, BTreeMap<_, _>>::new();
     for c in &b.columns {
-        column_drop_glue.entry(c.name.clone()).or_default().insert(c.local, c.needs_drop);
+        column_types.entry(c.name.clone()).or_default().insert(c.local, c.value_type);
     }
     let boxes = b.columns.iter().filter(|c| c.is_box).map(|c| c.name.clone()).collect();
     let loans = b.loans.iter().map(|l| (l.loan, l.clone())).collect();
@@ -2038,7 +2053,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
-        array_lengths, column_drop_glue, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
+        array_lengths, column_types, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
         hidden_fields, dead_lines: b.dead_lines.clone() }
 }
 
@@ -2052,7 +2067,8 @@ fn body_joins(b: &BodyFacts) -> BodyJoins {
             let checked_path_owns = join.incoming.iter().any(|edge| !edge.runs && edge.state.get(&name) == Some(&"own"));
             let runtime_init = agreed(join.incoming.iter().filter(|edge| edge.runs)
                 .map(|edge| edge.state.get(&name).and_then(|state| Init::parse(state)))).flatten();
-            (name, JoinCell { branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns, runtime_init })
+            let leaving_moves = join.diverging.iter().filter(|edge| edge.moved.contains(&name)).map(|edge| edge.returns).collect();
+            (name, JoinCell { leaving_moves, has_leaving_paths: !join.diverging.is_empty(), branch: id, cell, change, maybe_empty_box, shared_ref_unchanged, checked_only: join.checked_only, empty_at_runtime, checked_path_owns, runtime_init })
         }).collect();
         (id, places)
     }).collect();
@@ -2088,7 +2104,7 @@ mod tests {
     }
 
     fn col(name: &str) -> ColumnInfo {
-        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, is_box: false, array_len: None, hidden_fields: false }
+        ColumnInfo { local: rustc_middle::mir::Local::from_usize(1), name: name.into(), parent: None, root: name.split('.').next().unwrap().into(), kind: "var", copy: false, needs_drop: true, value_type: super::super::semantics::ValueType { copy: false, needs_drop: true, resource: true, reference: None, referent_resource: None }, is_box: false, array_len: None, hidden_fields: false }
     }
 
     fn body(func: &str, first: usize, cols: &[&str], rows: Vec<Row>) -> BodyFacts {
@@ -2154,6 +2170,7 @@ mod tests {
             binding_loans: BTreeMap::new(),
             swapped_holder_bindings: BTreeMap::new(),
             loans: vec![LoanInfo {
+                borrowed_type: None, borrow_target: None,
                 temp_fields: None, temp_borrow: None,
                 projected: None,
                 payload: None,

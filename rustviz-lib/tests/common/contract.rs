@@ -284,7 +284,14 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             (start && !word.is_empty() && rest[word.len()..].starts_with(" holds")).then(|| format!("if {word} holds"))
         }),
         "out_of_scope" => subject(&[" goes out of scope"]),
-        "never_assigned" => first(&["never assigned", "never been assigned", "was never given"]),
+        "never_assigned" => ["never assigned", "never been assigned", "was never given"].iter().find_map(|phrase| {
+            lc.match_indices(phrase).find_map(|(i, _)| {
+                let clause = lc[..i].rsplit(['.', '|']).next().unwrap_or_default();
+                // A mixed join can have both a moved predecessor and an
+                // unassigned predecessor. This is not a whole-binding claim.
+                (!clause.contains("some paths")).then(|| (*phrase).to_owned())
+            })
+        }),
         "write_misread" => first(&["(moved from"]).or_else(|| subject(&[" is given a copy", " mutably borrows", " immutably borrows", " is borrowed here"])),
         _ => None,
     }
@@ -559,4 +566,14 @@ pub fn json_line(j: &Judged) -> String {
         "text": j.text, "required": reqs(&j.required), "missing": reqs(&j.missing),
         "forbidden": j.forbidden.iter().map(|(r, k, f, e)| serde_json::json!([r, k, f, e])).collect::<Vec<_>>(), "info": j.info,
     }).to_string()
+}
+
+#[test]
+fn mixed_join_never_assigned_is_scoped_to_its_paths() {
+    let args = vec!["x".to_owned()];
+    assert!(claims("never_assigned", &args, "x was never assigned a value").is_some());
+    assert!(claims("never_assigned", &args,
+        "Some paths the borrow checker considers never assigned it. Other paths moved x.").is_none());
+    assert!(claims("never_assigned", &args,
+        "Some paths moved x. x was never assigned a value.").is_some());
 }
