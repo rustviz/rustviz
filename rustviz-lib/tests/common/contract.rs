@@ -312,7 +312,11 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                 (!clause.contains("some paths")).then(|| (*phrase).to_owned())
             })
         }),
-        "write_misread" => first(&["(moved from"]).or_else(|| subject(&[" is given a copy", " mutably borrows", " immutably borrows", " is borrowed here"])),
+        "write_misread" => first(&["(moved from"])
+            .or_else(|| subject(&[" is given a copy", " is borrowed here"]))
+            // Compiler evidence may identify a separate binding on this
+            // combined dot. Its holder clause does not describe the store.
+            .or_else(|| (arg(1) != "binding").then(|| subject(&[" mutably borrows", " immutably borrows"])).flatten()),
         _ => None,
     }
 }
@@ -647,4 +651,16 @@ fn s1_forbidden_families_read_present_claims_only() {
     let grid = vec!["grid".to_owned()];
     assert!(claims("reassign_self", &grid, "An element of grid is assigned a new value; the rest of grid is unchanged").is_none());
     assert!(claims("reassign_self", &grid, "grid is assigned a new value").is_some());
+}
+
+#[test]
+fn w2_separate_binding_does_not_excuse_false_write_claims() {
+    let binding = vec!["r".to_owned(), "binding".to_owned()];
+    assert!(claims("write_misread", &binding,
+        "r mutably borrows a value | *r is assigned a new value through r").is_none());
+    assert!(claims("write_misread", &["r".to_owned()], "r mutably borrows a value").is_some());
+    for false_clause in ["r is borrowed here", "r is given a copy", "(moved from x)"] {
+        assert!(claims("write_misread", &binding,
+            &format!("r mutably borrows a value | {false_clause}")).is_some());
+    }
 }

@@ -54694,6 +54694,96 @@ fn single_write_through_reference_is_stated_1966() {
     }
 }
 
+/// W2: MIR resolves the stored projection through the incoming parameter.
+/// The caller's variable name is unavailable in this body. Runtime probes
+/// check the changed field; E0506 rejects assigning it while the reborrow lives.
+#[test]
+fn single_w2_caller_write_targets() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, row, required) in [
+        ("book/c5_06_method_mut_self", "self", "7", "self.n is modified through self"),
+        ("book/x02_mut_self_field_assign_plain", "self", "7", "self.n is assigned a new value through self"),
+        ("book/x03_free_fn_mut_ref_field_compound", "c", "6", "c.n is modified through c"),
+        ("rv3_write_targets", "count", "12", "value.count is modified through count"),
+        ("rv3_write_targets", "parent", "7", "*parent is assigned a new value through parent"),
+        ("compound_assign", "v", "10", "(*v)[_] is modified through v"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, var, row).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &[required, "in the caller's value"], &["is given a copy", "is borrowed here"]);
+    }
+    // Parent stores of reference fields retain the proven new referent.
+    let svg = run_with_local_backend("holder_moved_borrow_1198_1199").timeline_panel_string();
+    let titles = single_mark_titles(&svg, "dot", "o.inner.r@L42:dot:acquire");
+    assert!(!titles.is_empty());
+    for title in titles {
+        assert_review_title(&title, &["is assigned a new reference", "is a shared reference to t"], &["reference to s"]);
+    }
+    // The iterator's write is an unchanged control. This base does not
+    // yet resolve x to v[_]; do not invent that missing provenance here.
+    let svg = run_with_local_backend("book/c13_08_iter_mut").timeline_panel_string();
+    let text = drawn_clauses(&svg, "x", "4").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["is modified through x (at *x)"], &["x is borrowed here"]);
+    // An enum downcast has no source-level field name. A moved or
+    // repointed reference parameter is not a current alias of its input.
+    let svg = run_with_local_backend("p4_reference_segments").timeline_panel_string();
+    for (var, row, forbidden) in [("number", "85", "as Only"), ("old", "22", "r.left is modified")] {
+        let text = drawn_clauses(&svg, var, row).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &["in the caller's value"], &[forbidden]);
+    }
+    let svg = run_with_local_backend("rv3_write_targets").timeline_panel_string();
+    let text = drawn_clauses(&svg, "moved", "32").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["in the caller's value", "modified through moved"], &["*input is modified"]);
+    let text = drawn_clauses(&svg, "kept", "38").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["in the caller's value", "modified through kept"], &["**slot is modified"]);
+}
+
+/// S099's MIR copies/reborrows r into Some, then stores the aggregate
+/// through hold. Neither that operation nor save's store borrows the slot.
+#[test]
+fn single_w2_stored_reference_is_not_a_borrow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, row) in [
+        ("stored_borrow_holder_copy_or_arm_997", "hold", "13"),
+        ("unwind_paths_1884", "slot", "3"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = drawn_clauses(&svg, var, row).into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+        assert_review_title(&text, &[&format!("*{var} is assigned a new value through {var}"), "last use"],
+            &[&format!("{var} is borrowed here"), &format!("{var} mutably borrows"), &format!("{var} immutably borrows")]);
+    }
+    // Replacement still explains the old String's actual destructor.
+    let svg = run_with_local_backend("field_mut_borrow_through_ref").timeline_panel_string();
+    let text = drawn_clauses(&svg, "f", "36").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["changing s.a", "the old value is dropped and the new one stored there"], &[]);
+    // Removing an invented lend must not remove the true access note
+    // that used to attach to it. The typed projected store anchors it.
+    let svg = run_with_local_backend("repoint_review").timeline_panel_string();
+    let text = drawn_clauses(&svg, "p", "73").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["p is a raw pointer; RustViz doesn't show this on what p points to"], &["p is borrowed here"]);
+}
+
+/// A binding and store on one dot are distinct MIR occurrences. Keep the
+/// true borrow clause for `let local = &mut *value; *local += 1`, and do
+/// not attribute the store to the structural fork sharing its source row.
+#[test]
+fn single_w2_write_contract_uses_occurrences() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for fixture in ["rv3_write_targets", "known_bugs/1638_borrow_ref_scrutinee", "iter_mut_holder_1399",
+        "p4_arm_review", "known_bugs/1750_mixed_arm_holder", "lent_fork_join_dots_1371",
+        "rv3_issues/1638_match_mut_ref_of_ref_var", "rv3_issues/1750_if_arms_mixed_kinds",
+        "field_mut_borrow_through_ref", "rv3_facts_review_1833", "edition2024/if_let_chain_field_write", "try_reassign_1151"] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let failures: Vec<_> = judged.iter().filter(|m| m.missing.iter().any(|r| r.0.starts_with("WRITE."))
+            || m.forbidden.iter().any(|r| r.0 == "WRITE.F1")).collect();
+        assert!(failures.is_empty(), "{fixture}: {failures:#?}");
+    }
+    let svg = run_with_local_backend("rv3_write_targets").timeline_panel_string();
+    let text = drawn_clauses(&svg, "local", "16").into_iter().map(|(_, _, text)| text).collect::<Vec<_>>().join(" | ");
+    assert_review_title(&text, &["local mutably borrows a value", "is modified through local"], &[]);
+}
+
 // D10: a drop that runs on a leaving arm's exit path keeps its drop
 // triangle (MIR drops s on the `return` edge at L9). The former input
 // assertion at arm_join_boundaries_1966 L53 was false: that return requires

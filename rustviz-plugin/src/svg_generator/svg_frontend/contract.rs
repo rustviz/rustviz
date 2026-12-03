@@ -622,7 +622,8 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
 /// (`source`: the body's source lines, for `said` only.)
 #[allow(clippy::too_many_arguments)]
 pub(super) fn dot(
-    ctx: &Ctx<'_>, source: &[String], leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str], members: &[&ModelBoundary],
+    ctx: &Ctx<'_>, source: &[String], leg: &str, row: usize, line: usize, hash: u64, events: &[&'static str],
+    locations: &BTreeSet<rustc_middle::mir::Location>, members: &[&ModelBoundary],
 ) {
     let name = ctx.rap.name().clone();
     let var = crate::expr_visitor_utils::display_text(&name);
@@ -632,7 +633,6 @@ pub(super) fn dot(
         ..Default::default()
     };
     let facts = row_facts(ctx, row, members);
-    let before = ctx.cell_before_at(leg, row).and_then(|o| o.cell.ok());
     let after = ctx.cell_after_at(leg, row).and_then(|o| o.cell.ok());
     let structures: BTreeSet<&str> = members.iter().map(|b| b.structure).collect();
     let dead = with_index(ctx.body.function.body, |ix| ix.dead_lines.contains(&row)).unwrap_or(false);
@@ -883,27 +883,33 @@ pub(super) fn dot(
     }
     // A write through a reference (MIR's store `(*r) = …`, from the value
     // flow's reference writes).
-    let ref_write = k.reference && ctx.body.writes.iter()
-        .any(|(w, _)| w.column == name && w.site.row == row && ctx.place.locals.contains(&w.local));
+    // Locations come from the selected display dot, including writes
+    // without another boundary. A fork sharing its row is not the store.
+    let ref_writes: Vec<_> = ctx.body.writes.iter().map(|(w, _)| w)
+        .filter(|w| w.column == name && locations.contains(&w.site.at) && ctx.place.locals.contains(&w.local)).collect();
+    let ref_write = !ref_writes.is_empty();
     if ref_write {
         let kind = "dot:write";
         m.kinds.retain(|k| *k != "dot:reassign");
         m.required.retain(|r| r.kind != "dot:reassign");
         m.kinds.push(kind);
         m.required.push(req("WRITE.R1", kind, "write", &[&var]));
-        if let Some(cell) = before.or(after) {
-            let ls = lenders(ctx, &cell.holds);
-            if ls.len() == 1 {
-                let l = ls.iter().next().cloned().unwrap_or_default();
-                m.required.push(req("WRITE.R2", kind, "name", &[&l]));
+        for write in &ref_writes {
+            // The exact stored projection, not the union of loans retained
+            // in the reference's region (which can name an intermediate holder).
+            if let Some(target) = &write.referent {
+                m.required.push(req("WRITE.R2", kind, "name", &[target]));
+            } else {
+                m.info.push(format!("WRITE.R2: no definite named target for {} at {:?}", write.place, write.site.at));
             }
+            if write.caller_referent { m.required.push(req("WRITE.R2", kind, "name", &["<caller>"])); }
+            if write.drops_old { m.required.push(req("WRITE.C1", kind, "dropped", &["drops"])); }
         }
-        // (The old value there needs drop: it is dropped and the new one
-        // stored.)
-        let old_dropped = facts.iter().any(|(f, _)| matches!(f, Fact::Drop { path, how, at_reassign: true, .. }
-            if path.starts_with('*') && is_part_of(path, &name) && *how != "nothing_to_drop"));
-        if old_dropped { m.required.push(req("WRITE.C1", kind, "dropped", &["drops"])); }
-        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var]));
+        // A separate reference binding and its pointee write can share a
+        // dot. Its true holder clause is not a description of the store.
+        let binding = k.reference && members.iter().any(|b| b.effects.contains(&Fx::Init) && b.at.is_some()
+            && !ref_writes.iter().any(|w| Some(w.site.at) == b.at));
+        m.forbidden.push(req("WRITE.F1", kind, "write_misread", &[&var, if binding { "binding" } else { "" }]));
     }
     // A join of a branch (and the deferred branch value's join).
     if structures.contains("join") || events.contains(&"branch_join") {

@@ -462,6 +462,7 @@ struct DotEntry {
     /// The MIR locations of the boundaries merged into it: the effects
     /// it states, whichever row their spans have.
     at: BTreeSet<rustc_middle::mir::Location>,
+    projected_access: bool,
 }
 
 fn has_value(p: &Permission) -> bool {
@@ -1776,6 +1777,7 @@ struct SingleDot {
     locals: BTreeSet<rustc_middle::mir::Local>,
     /// The MIR locations of the effects it states (`DotEntry::at`).
     at: BTreeSet<rustc_middle::mir::Location>,
+    projected_access: bool,
     hash: u64,
     x: i64,
     y: i64,
@@ -1810,7 +1812,7 @@ impl titles::ApproxDot for SingleDot {
     fn is_event(&self) -> bool { true }
     fn events(&self) -> &[&'static str] { &self.events }
     fn operation_ids(&self) -> &[usize] { &[] }
-    fn projected_access(&self) -> bool { false }
+    fn projected_access(&self) -> bool { self.projected_access }
     fn push_note(&mut self, note: titles::DotNote) {
         if !self.notes.contains(&note) {
             self.notes.push(note);
@@ -2706,7 +2708,13 @@ impl<'a> Ctx<'a> {
                                 None => format!("{n} holds a {} reference", if mutable { "mutable" } else { "shared" }),
                             }
                         });
-                    } else if !reference_receipt && lends.is_empty() && before.is_some_and(has_value) {
+                    } else if !reference_receipt && lends.is_empty() && before.is_some_and(has_value)
+                        // A loan propagated into a stored value is not a
+                        // borrow of this destination. Only the loan's actual
+                        // issuance on this lender permits a fallback clause.
+                        && b.loans.iter().any(|&loan| self.table.loan(self.body.function, loan)
+                            .is_some_and(|info| info.issue == b.at && b.at.is_some()
+                                && info.lender_local.is_some_and(|local| self.place.locals.contains(&local)))) {
                         let exclusive = after_cell.is_some_and(|c| c.lent.iter().any(|l| LoanKind::from_fact(l.kind).exclusive()));
                         let is_part = after_cell.is_some_and(|c| {
                             !c.lent.is_empty() && c.lent.iter().all(|l| {
@@ -3652,6 +3660,7 @@ fn render_with(
             for l in lines { if !entry.lines.contains(&l) { entry.lines.push(l); } }
             entry.drop |= draw_drop;
             entry.at.extend(b.at);
+            entry.projected_access |= b.assigned_part.is_some();
             if entry.mark.is_none() { entry.mark = mark; }
         }
         // An arm whose place's scope ends on its branch's join row (a
@@ -3771,6 +3780,8 @@ fn render_with(
                 let drawn = lane_at(leg, row);
                 let conditional = leg_arms(leg).iter().any(|(branch, _)| !body.loop_heads.contains_key(branch));
                 let entry = at.entry((drawn, row)).or_default();
+                entry.at.insert(write.site.at);
+                entry.projected_access = true;
                 let text = crate::svg_generator::hover_messages::event_dot_reference_store(write, conditional);
                 if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
                 if !entry.lines.contains(&text) { entry.lines.push(text); }
@@ -4207,7 +4218,7 @@ fn render_with(
                 }
             }
         }
-        for ((leg, row), DotEntry { mut events, mut lines, drop, mark, at: locations }) in at {
+        for ((leg, row), DotEntry { mut events, mut lines, drop, mark, at: locations, projected_access }) in at {
             let x = anchors.x_of(&leg) as i64;
             // A change the facts don't explain is only stated on a dot
             // that has nothing else to say.
@@ -4221,7 +4232,8 @@ fn render_with(
             let Some((r, row_y)) = y_of(row) else { continue };
             if recording {
                 let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
-                contract::dot(&ctx, &vd.source_lines, &leg, row, line, hash, &events, members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
+                contract::dot(&ctx, &vd.source_lines, &leg, row, line, hash, &events, &locations,
+                    members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
             }
             // A fork or join dot at its branch's anchor; an arm's other dot
             // on its fork row at the top of the arm's column (the end of
@@ -4232,6 +4244,7 @@ fn render_with(
             if y != row_y { dot_ys.insert((body.function.body.index, rap.name().clone(), row_y, x), y); }
             dot_points.push((x, y));
             pending_dots.push(SingleDot {
+                projected_access,
                 body: body.function.body.index,
                 locals: place.locals.clone(),
                 at: locations,
