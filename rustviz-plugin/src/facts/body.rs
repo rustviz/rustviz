@@ -2894,6 +2894,29 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let count = counts.next()??;
         counts.all(|n| n == Some(count)).then(|| (name.clone(), count))
     }).collect();
+    // What each closure column's closure captures and how (rustc's capture
+    // analysis), when every local of the column holds the same closure.
+    let closure_capture_list = cx.names.bindings.columns.iter().filter_map(|(name, locals)| {
+        let mut ids = locals.iter().map(|&l| match body.local_decls[l].ty.kind() {
+            TyKind::Closure(id, _) => Some(*id),
+            _ => None,
+        });
+        let id = ids.next()??;
+        if !ids.all(|other| other == Some(id)) { return None; }
+        let list: Vec<(String, &'static str)> = tcx.closure_captures(id.as_local()?).iter().map(|c| {
+            use rustc_middle::ty::{BorrowKind, UpvarCapture};
+            let place = if c.place.projections.is_empty() {
+                crate::expr_visitor_utils::binding_name(&tcx, c.get_root_variable())
+            } else { c.to_string(tcx) };
+            (place, match c.info.capture_kind {
+                UpvarCapture::ByValue | UpvarCapture::ByUse => "by value",
+                UpvarCapture::ByRef(BorrowKind::Immutable) => "by shared reference",
+                UpvarCapture::ByRef(BorrowKind::Mutable) => "by mutable reference",
+                UpvarCapture::ByRef(BorrowKind::UniqueImmutable) => "by unique borrow",
+            })
+        }).collect();
+        (!list.is_empty()).then(|| (name.clone(), list))
+    }).collect();
     let mut binding_loans = BTreeMap::new();
     let reference_slots: Vec<_> = columns.iter().chain(&synth).filter_map(|(_, slot, name)| {
         let TyKind::Ref(_, referent, mutability) = *slot.ty(body, tcx).ty.kind() else { return None };
@@ -9969,6 +9992,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         uniform_option_refs,
         loans,
         closure_captures,
+        closure_capture_list,
         iterators: for_loops,
         binding_loans,
         swapped_holder_bindings,

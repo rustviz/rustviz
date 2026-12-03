@@ -93,6 +93,12 @@ pub(crate) struct SingleBody {
     /// The transfers (by MIR location) whose value is read from a static,
     /// with the static's path.
     pub static_sources: BTreeMap<rustc_middle::mir::Location, String>,
+    /// The calls that run and never return (no normal successor), by
+    /// location: as written, and whether the callee starts a panic
+    /// (`draw_model::starts_panic`). Their cleanup is the only way on.
+    pub diverging: BTreeMap<rustc_middle::mir::Location, (String, bool)>,
+    /// The callees of the calls the desugaring makes (D13), by name.
+    pub protocol_calls: BTreeSet<String>,
 }
 
 pub(crate) fn reference_writes(
@@ -418,6 +424,16 @@ pub(crate) fn single_body<'tcx>(
             .filter(|(row, _)| !facts.dead_regions.iter().any(|r| r.rows.0 <= row + 1 && *row <= r.rows.1 + 1)).collect(),
         boundary_hirs: BTreeMap::new(),
         static_sources: BTreeMap::new(),
+        protocol_calls: BTreeSet::new(),
+        diverging: {
+            let running = crate::facts::draw_model::running_blocks(tcx, body);
+            body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && running.contains(bb))
+                .filter_map(|(bb, data)| match &data.terminator().kind {
+                    rustc_middle::mir::TerminatorKind::Call { target: None, func, fn_span, .. } => Some((body.terminator_loc(bb),
+                        (crate::facts::draw_model::written_call(tcx, func, *fn_span), crate::facts::draw_model::starts_panic(tcx, func)))),
+                    _ => None,
+                }).collect()
+        },
         run_rows: facts.run_lines.clone(),
         label: match tcx.def_kind(def_id) {
             rustc_hir::def::DefKind::Closure => "the closure".to_owned(),
@@ -429,6 +445,19 @@ pub(crate) fn single_body<'tcx>(
     out.static_sources = out.model.transfers.iter()
         .filter_map(|t| Some((t.at, tcx.def_path_str(crate::facts::notes::static_source(tcx, body, t.at)?)))).collect();
     out.boundary_hirs = boundary_hirs(tcx, body, &out.model);
+    out.protocol_calls = out.model.arrow_records.iter().filter(|r| r.protocol.is_some() || r.from_protocol.is_some())
+        .flat_map(|r| [r.call.as_deref().filter(|_| r.protocol.is_some()), r.from_call.as_deref().filter(|_| r.from_protocol.is_some())])
+        .flatten().map(|c| { let c = c.trim_end_matches("()"); c.rsplit("::").next().unwrap_or(c).to_owned() })
+        // (Operator calls are named by their symbol, `[]`: the protocol's
+        // own trait methods, which a loan's holder names.)
+        .chain(out.model.arrow_records.iter().flat_map(|r| [r.protocol, r.from_protocol]).flatten().flat_map(|p| match p {
+            "index" => &["index", "index_mut"][..],
+            "deref" => &["deref", "deref_mut"][..],
+            "for-loop" => &["into_iter", "next"][..],
+            "try" => &["branch", "from_residual"][..],
+            "closure-call" => &["call", "call_mut", "call_once"][..],
+            _ => &[][..],
+        }).map(|m| (*m).to_owned())).collect();
     out
 }
 
@@ -2164,7 +2193,8 @@ fn stroke_title(
         let fallback = |st: &State, _with_row: bool| {
             titles::model_owner_fallback_title(rap, st, captures, cell_opt)
         };
-        let side = SideFacts::for_model(unreached, &fallback);
+        let mut side = SideFacts::for_model(unreached, &fallback);
+        side.protocol_calls = Some(&body.protocol_calls);
         let arm = !leg.is_empty();
         titles::planned_segment(
             rap,
@@ -2196,6 +2226,15 @@ fn stroke_title(
             if jc.runtime_init == Some(crate::facts::table::Init::Own) && !titles::has_partial_move(&jc.cell) {
                 title.push_str(&join_reason(rap.name(), jc));
             }
+        }
+    }
+    // OWN.C5: what a closure it owns captured, and how (rustc's capture
+    // analysis), not only how many values it holds.
+    if rap.is_closure() && state.init == "own" && !state.partial {
+        let list = table.closure_capture_list(body.function, rap.name());
+        if !list.is_empty() {
+            let items: Vec<Option<String>> = list.iter().map(|(place, how)| Some(format!("{} {how}", styled_name_html(place)))).collect();
+            title.push_str(&format!(". The closure captures {}", crate::svg_generator::hover_messages::place_list(&items, "and")));
         }
     }
     if !rap.is_ref() && state.init == "own" && !state.partial {
@@ -2414,9 +2453,49 @@ struct Ctx<'a> {
     /// identity only (`stated_ends` is the drop notes' bookkeeping).
     identity_ends: std::cell::RefCell<Vec<(rustc_middle::mir::Local, crate::facts::ScopeEnd)>>,
     cols: &'a BodyColumns<'a>,
+    /// The never-returning calls' cleanup drops (`EffectId` tokens) a dot
+    /// states, so the drop reconciliation doesn't state them again.
+    stated_cleanup: &'a std::cell::RefCell<BTreeSet<String>>,
 }
 
 impl<'a> Ctx<'a> {
+    /// The record of a closure call's whole result that this store (at
+    /// `at`, into `name`) installs: the call itself, or the assignment that
+    /// installs its result (`result_store`). Not a part of it (`Some(c())`).
+    fn closure_result_at(&self, at: rustc_middle::mir::Location, name: &str) -> Option<&'a crate::facts::draw_model::ArrowRecord> {
+        let at = format!("{at:?}");
+        self.body.model.arrow_records.iter().find(|r| r.from_protocol == Some("closure-call") && r.destination_part.is_none()
+            && (r.at.as_deref() == Some(at.as_str()) || r.result_store.as_deref() == Some(at.as_str()))
+            && matches!(&r.arrow, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name))
+    }
+
+    /// The drops a never-returning call's cleanup edge (at `at`) makes of
+    /// this column's value: its places' own records and their parts'.
+    fn cleanup_drops_at(&self, at: rustc_middle::mir::Location) -> Vec<&'a crate::facts::draw_model::DropRecord> {
+        let places = self.body.model.column_places.get(self.rap.name());
+        self.body.model.drop_records.iter().filter(|d| d.route == crate::facts::schema::DropRoute::Unwind
+            && d.id.occurrence.exit == Some(at) && d.how != "nothing_to_drop" && !d.temporary
+            && self.place.locals.contains(&d.place.local)
+            && places.is_some_and(|ps| ps.iter().any(|p| p.local == d.place.local && d.place.projection.starts_with(&p.projection))))
+            .collect()
+    }
+
+    /// A cleanup drop's clause: "s's resource is dropped" for the whole
+    /// column's value, else the drop's own wording ("the initialized parts
+    /// remaining in p are dropped", "the value held in p.b is dropped").
+    fn cleanup_drop_clause(&self, d: &crate::facts::draw_model::DropRecord) -> (String, bool) {
+        let n = styled_name_html(self.rap.name());
+        let whole = d.how == "drops" && self.body.model.column_places.get(self.rap.name()).is_some_and(|ps| ps.contains(&d.place));
+        if whole {
+            let mut clause = format!("{n}'s {} is dropped", noun(self.rap));
+            if d.frees_box { clause.push_str(" and any Box allocation it still owns is freed"); }
+            return (clause, true);
+        }
+        let normal = crate::facts::draw_model::DropRecord { route: crate::facts::schema::DropRoute::Normal, ..d.clone() };
+        let text = scope::drop_text(&normal);
+        (lower_first(text.strip_suffix('.').unwrap_or(&text)).replace(" is dropped here", " is dropped").replace(" are dropped here", " are dropped"), false)
+    }
+
     /// A column's MIR type: its cell's own local's when it has one, else
     /// the one the place's locals agree on (the model's identity, geoP1;
     /// never another binding that shares the name).
@@ -2824,10 +2903,32 @@ impl<'a> Ctx<'a> {
             "never_returns" => if let Some(call) = &b.call {
                 events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
                 let call = styled_name_html(call);
+                // (What its cleanup drops of the place: the call's own
+                // unwind drop records, which know a part already moved.)
+                let (at, panics) = b.never_returns.map_or((None, false), |(at, panics)| (Some(at), panics));
+                let drops = at.map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
+                let stated: Vec<(String, bool)> = drops.iter().map(|d| self.cleanup_drop_clause(d)).collect();
+                let whole = stated.iter().all(|(_, whole)| *whole);
+                let clauses: Vec<String> = stated.into_iter().map(|(clause, _)| clause).collect();
+                for d in &drops {
+                    self.stated_effects.borrow_mut().push(d.id.clone());
+                    self.stated_cleanup.borrow_mut().insert(effect_token(&d.id));
+                }
                 lines.push(if self.rap.is_ref() || self.rap.drops_nothing() {
                     format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 } else {
-                    format!("{call} doesn't return here, so the code after it never runs. If it panics, {n}'s {res} is dropped as the panic unwinds; if it never ends or ends the program, it is never dropped")
+                    // (Without a record of its own (a cleanup shared with an
+                    // earlier call's), say only what the place's state shows.)
+                    let owned = before.is_some_and(|p| p.init == "own" && !p.partial);
+                    let (clauses, whole) = if !clauses.is_empty() { (clauses.join("; "), whole) }
+                        else if owned { (format!("{n}'s {res} is dropped"), true) }
+                        else { (format!("whatever {n} still holds is dropped"), false) };
+                    if panics {
+                        format!("{call} doesn't return here, so the code after it never runs: it starts a panic. As the panic unwinds, {n} goes out of scope here; {clauses} here")
+                    } else {
+                        let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
+                        format!("{call} doesn't return here, so the code after it never runs. If it panics, {clauses} as the panic unwinds; if it never ends or ends the program, {rest}")
+                    }
                 });
             }
             // Where a loop's exits meet and the place holds its value on
@@ -2954,10 +3055,16 @@ impl<'a> Ctx<'a> {
                     let staged = b.staged.expect("guarded");
                     events.push("staged_init");
                     // (A reference says what the staged value borrows.)
+                    // (The closure called, as written: the result record's
+                    // callable at this store.)
+                    // (Only a store of the call's own result is that result:
+                    // `Some(c())` stored is a Some value, not what c returns.)
+                    let result = b.at.and_then(|at| self.closure_result_at(at, name));
+                    let call = result.and_then(|r| r.callable.clone()).map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&format!("{c}()")));
                     let holds = staged_holds(self.table, self.body.function, self.rap, after_cell)
-                        .or_else(|| matches!(self.init_protocol(b.row), Some(Protocol::Call)).then(||
-                            if self.binding_value(local).0 == Some("owns a resource") { "is the resource the closure call returns" }
-                            else { "is the value the closure call returns" }.to_owned()));
+                        .or_else(|| result.is_some().then(||
+                            if self.binding_value(local).0 == Some("owns a resource") { format!("is the resource {call} returns") }
+                            else { format!("is the value {call} returns") }));
                     // (A reference with no borrow here, a literal's: what it refers to.)
                     let refers = reference_lenders_at(self.body, self.table, self.place, self.rap, &b.leg, b.row, self.cols).filter(|_| self.rap.is_ref())
                         .map(|ls| format!("is a {} reference to {}", if self.rap.is_mutref() { "mutable" } else { "shared" }, ls.into_iter().collect::<Vec<_>>().join(" or ")));
@@ -2969,12 +3076,35 @@ impl<'a> Ctx<'a> {
                 // construct's.
                 Fx::Init if matches!(self.init_protocol(b.row), Some(Protocol::ForLoop | Protocol::Call)) => {
                     events.push("acquire");
-                    lines.push(match self.init_protocol(b.row) {
-                        Some(Protocol::ForLoop) => format!("Each pass of the `for` loop gives {n} the iterator's next item"),
-                        _ => format!("{n} is given the value the closure call returns"),
-                    });
-                    if self.value_type(name, local).is_some_and(|ty| ty.resource) {
-                        lines.push(hm::event_dot_acquire(name));
+                    let resource = self.value_type(name, local).is_some_and(|ty| ty.resource);
+                    // (The closure called, as written: the result record's
+                    // callable at this store.)
+                    // (Only a store of the call's own result is that result:
+                    // `Some(c())` stored is a Some value, not what c returns.)
+                    let result = b.at.and_then(|at| self.closure_result_at(at, name));
+                    match (self.init_protocol(b.row), result) {
+                        (Some(Protocol::ForLoop), _) => {
+                            lines.push(format!("Each pass of the `for` loop gives {n} the iterator's next item"));
+                            if resource { lines.push(hm::event_dot_acquire(name)); }
+                        }
+                        (_, Some(result)) => {
+                            let call = result.callable.as_ref().map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&format!("{c}()")));
+                            lines.push(if resource { format!("{n} acquires ownership of the resource {call} returns") }
+                                else { format!("{n} is given the value {call} returns") });
+                        }
+                        _ => {
+                            lines.push(self.binding_value(local).1);
+                            // (A part of the new value is the call's result:
+                            // `Some((|| 7)())`.)
+                            let at = b.at.map(|at| format!("{at:?}"));
+                            if let Some(r) = self.body.model.arrow_records.iter().find(|r| r.from_protocol == Some("closure-call") && r.destination_part.is_some()
+                                && at.is_some() && (r.at == at || r.result_store == at)
+                                && matches!(&r.arrow, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name)) {
+                                let call = r.callable.as_ref().map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&format!("{c}()")));
+                                let how = if r.copy_value == Some(true) { "copied" } else { "moved" };
+                                lines.push(format!("The value {call} returns is {how} into {}", styled_name_html(r.destination_part.as_deref().unwrap_or_default())));
+                            }
+                        }
                     }
                 }
                 Fx::Init if b.structure == "fn_entry" => {
@@ -3892,12 +4022,54 @@ impl<'a> Ctx<'a> {
             events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
 
             let init_here = b.effects.contains(&Fx::Init) || events.iter().any(|e| matches!(*e, "acquire" | "init_ref_param"));
+            // The scope end this mark states: its occurrence's, or for a
+            // structural boundary with no MIR location (a path end), the
+            // place's one normal scope end on this row.
+            let row_end = scope_end.clone().or_else(|| b.at.is_none().then(|| {
+                let ends: Vec<_> = self.place.locals.iter().flat_map(|&l| self.body.scope_ends.for_place(l, name))
+                    .filter(|e| e.row == b.row && e.inputs.iter().any(|i| matches!(i, crate::facts::ScopeInput::Normal { .. }))).collect();
+                (ends.len() == 1).then(|| ends[0].clone())
+            }).flatten());
             let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial)
                 || before.is_none() && starts && init_here && proj_moves.is_empty();
             if self.rap.is_static() {
                 lines.push(hm::event_dot_static(name));
             } else if self.rap.is_ref() {
                 lines.push(hm::event_dot_ref_go_out_of_scope(name));
+            // An array some elements of which were moved out (the scope
+            // end's `ScopeArray`): what each element still drops. (Whether
+            // a maybe-moved element still holds its value is a drop flag's
+            // to decide: "only if it still holds it".)
+            } else if let Some((_, parts)) = row_end.clone().filter(|e| e.array.is_some())
+                // (A column several bindings share has no one local: the
+                // end whose normal input is this boundary's occurrence.)
+                .or_else(|| b.at.and_then(|at| self.place.locals.iter().flat_map(|&l| self.body.scope_ends.for_place(l, name))
+                    .find(|e| e.array.is_some() && e.inputs.iter().any(|i| matches!(i, crate::facts::ScopeInput::Normal { effect, .. } if effect.at == at)))
+                    .cloned()))
+                .and_then(|e| e.array.clone().map(|a| (e, a))).filter(|_| needs_drop) {
+                let parts = &parts;
+                let base = hm::event_dot_owner_go_out_of_scope(name);
+                let drops = !parts.conditional.is_empty() || !parts.left.is_empty();
+                lines.push(if !parts.empty_payload.is_empty() {
+                    hm::array_payload_scope_drop(format!("{base}."), parts)
+                } else if drops {
+                    hm::event_dot_struct_partial_go_out_of_scope(name, &parts.moved, &parts.conditional, &parts.left, false, false, true, false)
+                } else {
+                    format!("{base}{}", hm::event_dot_no_resource_dropped_suffix())
+                });
+                // (The scope note still says the initialized parts remaining
+                // are dropped: these clauses name which.)
+                if drops && dropped_fact && can_draw_drop { draw_drop = true; }
+            // Every payload the place still had was moved out on each path
+            // that reaches here (the scope end's refined effect is empty).
+            } else if let Some(split) = row_end.as_ref().filter(|e| e.effect == crate::facts::ScopeDrop::Empty && e.has_value && needs_drop)
+                .and(local).and_then(|l| self.table.partial_drop(self.body.function, name, b.row, l, None)).filter(|p| p.drops_resource) {
+                let mut text = format!("{}. No payload remains to drop. Rust drops its remaining parts, which hold nothing that needs dropping.", hm::event_dot_owner_go_out_of_scope(name));
+                if split.variant_drops.iter().any(|v| v.variant == "None" && matches!(v.payload, crate::facts::VariantPayload::Empty)) {
+                    text.push_str(" None carries no payload.");
+                }
+                lines.push(text);
+                if let Some(end) = &row_end { self.stated_ends.borrow_mut().push((b.row, end.clone())); }
             } else if drop_how == Some("nothing_to_drop") && needs_drop {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
                 let reason = if scope_end.as_ref().is_some_and(|e| e.moved) || moved_here || before.is_some_and(|p| p.init == "moved") {
@@ -3966,10 +4138,16 @@ impl<'a> Ctx<'a> {
                 if can_draw_drop { draw_drop = true; }
             } else if dropped_fact && (had_own_whole || init_here && proj_moves.is_empty()) {
                 let base = hm::event_dot_owner_go_out_of_scope(name);
+                // (Drop elaboration tests a runtime flag at this drop: the
+                // borrow checker also considers a path that moved it.)
+                let flagged = b.at.is_some_and(|at| self.body.model.drop_records.iter().any(|d| d.route == crate::facts::schema::DropRoute::Normal
+                    && d.flag && d.how == "drops" && d.id.occurrence.at == at && self.place.locals.contains(&d.place.local)
+                    && self.body.model.column_places.get(name).is_some_and(|ps| ps.contains(&d.place))));
+                let flag = if flagged { " Rust tracks this with a runtime drop flag." } else { "" };
                 if self.rap.holds_borrow() {
-                    lines.push(format!("{base}{}", hm::event_dot_holder_drop_suffix()));
+                    lines.push(format!("{base}{}{flag}", hm::event_dot_holder_drop_suffix()));
                 } else {
-                    lines.push(format!("{base}{}", hm::event_dot_resource_dropped_suffix(&self.rap.drop_note())));
+                    lines.push(format!("{base}{}{flag}", hm::event_dot_resource_dropped_suffix(&self.rap.drop_note())));
                 }
                 if self.table.is_box(self.body.function, name) {
                     lines.push("The Box's heap allocation, if it has one, is freed here".to_owned());
@@ -4091,6 +4269,31 @@ impl<'a> Ctx<'a> {
                 // Its repeated explanation is not another destruction:
                 // keep the triangle on the source exit's own mark.
                 draw_drop |= end.row == b.row && drops && end.definitely_initialized && !end.payload_moved && !moved_here;
+            }
+        }
+        // A call that never returns (`panic!`, `process::exit`): its cleanup
+        // edge is the only way on, so its drops aren't an optional unwind.
+        // A panic unwinds through them; another such call reaches them only
+        // if it panics. (The drop's own record, by the call's location.)
+        if let Some(((call, panics), at)) = b.at.and_then(|at| self.body.diverging.get(&at).zip(Some(at))) {
+            let mut stated = false;
+            for d in self.cleanup_drops_at(at) {
+                let (clause, whole) = self.cleanup_drop_clause(d);
+                let clause = format!("{clause} here");
+                let text = if *panics {
+                    format!("As the panic unwinds, {n} goes out of scope here; {clause}")
+                } else {
+                    format!("{} doesn't return here. If it panics, {n} goes out of scope here as the panic unwinds; {clause}. If it never ends or ends the program, nothing is dropped",
+                        styled_name_html(call))
+                };
+                if !lines.contains(&text) { lines.push(text); }
+                self.stated_effects.borrow_mut().push(d.id.clone());
+                self.stated_cleanup.borrow_mut().insert(effect_token(&d.id));
+                draw_drop |= *panics && whole && !continues_on_drawing;
+                stated = true;
+            }
+            if stated && !events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
+                events.push(if continues_on_drawing { "exit_path_drop" } else { "owner_go_out_of_scope" });
             }
         }
         if exit_ends.is_empty() && self.body.exits.get(&b.row).is_some_and(|exits|
@@ -4273,6 +4476,7 @@ fn render_with(
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
+    let stated_cleanup: std::cell::RefCell<BTreeSet<String>> = Default::default();
     // (N2: the regions that never run whose note a column's stroke carries.)
     let mut noted_regions: BTreeSet<(rustc_hir::def_id::DefIndex, (usize, usize))> = BTreeSet::new();
     // The column strokes drawn (centre lines), for the arrow pass's
@@ -4329,7 +4533,7 @@ fn render_with(
         }
         let typed = typed_rap(rap, &vd.state_table, body.function, &place.locals);
         let rap = &typed;
-        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols };
+        let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols, stated_cleanup: &stated_cleanup };
         let x0 = data.x_val as f64;
         // This place's branches and lanes: the model's plan decides which
         // branches divide it and which leg owns each row of each lane, in
@@ -5280,6 +5484,12 @@ fn render_with(
                     lines.retain(|l| *l != unexplained);
                 }
             }
+            // A clause another clause of the mark already states in full
+            // (two boundaries' "s goes out of scope", one of which says
+            // what is dropped) is a repeat (G4).
+            let full = lines.clone();
+            lines.retain(|l| !full.iter().any(|m| m.len() > l.len() && m.starts_with(l.as_str())
+                && matches!(m.as_bytes()[l.len()], b'.' | b';')));
             let Some((r, row_y)) = y_of(row) else { continue };
             if recording {
                 let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
@@ -5363,8 +5573,8 @@ fn render_with(
             }
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
             let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
-                Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row))),
-                _ => format!("On this path, {text}"),
+                Some([exit]) => format!("{}, {}", exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row)), lower_first(&text)),
+                _ => format!("On this path, {}", lower_first(&text)),
             };
             let identity = scope_end_identity(&body.model, *local, end);
             if let Some(index) = dot {
@@ -5411,6 +5621,13 @@ fn render_with(
                 }
             }
             let normal = drop.route != crate::facts::schema::DropRoute::Unwind;
+            // (A never-returning call's cleanup drop that the place's dot at
+            // the call already states, `Ctx::dot`.)
+            let token = effect_token(&drop.id);
+            if let Some(d) = pending_dots.iter().filter(|d| column(d)).find(|d| !normal && stated_cleanup.borrow().contains(&token) && d.identity.effects.contains(&token)) {
+                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                continue;
+            }
             if let Some(index) = dot.filter(|_| normal) {
                 if drop.frees_box {
                     let text = format!("On this path, any Box allocation still owned by {} is freed here", styled_name_html(&drop.label));
@@ -5432,15 +5649,44 @@ fn render_with(
                 continue;
             }
             let mut text = scope::drop_text(drop);
+            if let Some((call, panics)) = drop.id.occurrence.exit.filter(|_| !normal).and_then(|at| body.diverging.get(&at)) {
+                let normal = crate::facts::draw_model::DropRecord { route: crate::facts::schema::DropRoute::Normal, ..drop.clone() };
+                // (The whole value of a column: its scope ends with it.)
+                let whole = drop.how == "drops" && drop.column.as_ref().is_some_and(|c| body.model.column_places.get(c).is_some_and(|ps| ps.contains(&drop.place)));
+                let rap = drop.column.as_ref().filter(|_| whole).and_then(|c| BodyColumns::from_registration(vd).column_in_body(body.function.body, c).cloned());
+                let clause = match &rap {
+                    Some(rap) => {
+                        let n = styled_name_html(rap.name());
+                        format!("{n} goes out of scope here; {n}'s {} is dropped here", noun(rap))
+                    }
+                    None => { let text = lower_first(&scope::drop_text(&normal)); text.strip_suffix('.').unwrap_or(&text).to_owned() }
+                };
+                text = if *panics { format!("As the panic unwinds, {clause}") }
+                    else { format!("If {} panics, {clause} as the panic unwinds. If it never ends or ends the program, it is never dropped.", styled_name_html(call)) };
+            }
             if normal {
                 text = match drop.id.occurrence.exit.and_then(|_| body.exits.get(&drop.row)).map(Vec::as_slice) {
                     Some([Exit::Try]) => match body.drops.exit_position_of(drop.id.occurrence) {
-                        Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}, {text}"),
-                        None => format!("On an early-return path through `?`, {text}"),
+                        Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}, {}", lower_first(&text)),
+                        None => format!("On an early-return path through `?`, {}", lower_first(&text)),
                     },
-                    Some([exit]) => format!("{}, {text}", exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row))),
-                    _ => format!("On this path, {text}"),
+                    Some([exit]) => format!("{}, {}", exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row)), lower_first(&text)),
+                    _ => format!("On this path, {}", lower_first(&text)),
                 };
+            }
+            // A never-returning call's cleanup is the path's only way on: its
+            // drop belongs on the place's one dot on the call's row, if any.
+            let certain = !normal && drop.id.occurrence.exit.is_some_and(|at| body.diverging.contains_key(&at));
+            let row_dots: Vec<usize> = pending_dots.iter().enumerate().filter(|(_, d)| column(d) && d.row == display_row).map(|(i, _)| i).collect();
+            if let (true, [index]) = (certain, row_dots.as_slice()) {
+                let index = *index;
+                append_drop_note(&mut pending_dots, index, &text, &identity);
+                let d = &mut pending_dots[index];
+                if !d.events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_drop")) {
+                    d.events.push("exit_path_drop");
+                }
+                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                continue;
             }
             // Cleanup text belongs to the initiating operation, never a later
             // normal scope dot. The route qualifier is mandatory.
@@ -5574,6 +5820,14 @@ fn render_with(
     // (The single renderer places its loop notes from the model, below.)
     let approx: Vec<_> = vd.approx_notes.iter().filter(|n| !matches!(n, ApproxNote::Loop { .. })).cloned().collect();
     titles::apply_approx_notes(&mut pending_dots, &approx, &vd.row_lines);
+    // An operation's note goes on its column's dot that states an effect
+    // at the operation's MIR location (the walk's event ids aren't ours).
+    for note in &approx {
+        let ApproxNote::Operation { hash, at: Some(at), text, .. } = note else { continue };
+        for dot in pending_dots.iter_mut().filter(|d| d.hash == *hash && d.at.contains(at)) {
+            dot.push_note_once(titles::DotNote::Other(text.clone()));
+        }
+    }
     for body in bodies {
         body_notes(body, &mut pending_dots, &source_to_panel, &vd.row_lines);
     }

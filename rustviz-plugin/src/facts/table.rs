@@ -534,6 +534,7 @@ impl RowCells {
 struct BodyTable {
     borrowed_result: bool,
     closure_captures: BTreeMap<String, usize>,
+    closure_capture_list: BTreeMap<String, Vec<(String, &'static str)>>,
     first_line: usize,
     last_line: usize,
     function_body_start: Option<(usize, usize)>,
@@ -1312,6 +1313,11 @@ impl StateTable {
         self.bodies.get(&function.body)?.closure_captures.get(column).copied()
     }
 
+    /// What a closure column's closure captures, and how.
+    pub(crate) fn closure_capture_list(&self, function: FunctionStart, column: &str) -> &[(String, &'static str)] {
+        self.bodies.get(&function.body).and_then(|b| b.closure_capture_list.get(column)).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn join_cell(
         &self, body: DefId, id: rustc_hir::HirId,
         column: &crate::svg_generator::data::ResourceAccessPoint,
@@ -2060,7 +2066,7 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         row_plan_points, legs: b.legs.map_cells(|state| (cells_of(state), state.synthetic.clone())), cleanup_rows,
         #[cfg(test)]
         synthetic_cleanup,
-        synthetic_joins, closure_captures: b.closure_captures.clone(),
+        synthetic_joins, closure_captures: b.closure_captures.clone(), closure_capture_list: b.closure_capture_list.clone(),
         drop_holders: b.drop_holders.clone(), branch_entries, synthetic_branch_entries, arm_boundaries, loops, first_line: b.first_line,
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
@@ -2176,7 +2182,7 @@ mod tests {
             vars: Vec::new(),
             columns: cols.iter().map(|c| col(c)).collect(),
             uniform_option_refs: Default::default(),
-            closure_captures: Default::default(),
+            closure_captures: Default::default(), closure_capture_list: Default::default(),
             iterators: Vec::new(),
             binding_loans: BTreeMap::new(),
             swapped_holder_bindings: BTreeMap::new(),

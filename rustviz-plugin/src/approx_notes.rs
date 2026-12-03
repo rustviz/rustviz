@@ -127,8 +127,23 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     // than for any compiler-inserted deref call with the same span.
     let Some(site) = self.mir_call(e).and_then(|call| call.site) else { return };
     if !e.span.from_expansion() && self.runs_at(site.at) {
-      self.approx_notes.push(ApproxNote::Operation { hash, id, text });
+      self.approx_notes.push(ApproxNote::Operation { hash, id, at: self.receiver_borrow(site.at), text });
     }
+  }
+
+  /// Where the receiver a call at `at` is passed was borrowed: the
+  /// assignment in the call's block to the local its first argument moves
+  /// (`_3 = &_1; _2 = RefCell::borrow_mut(move _3)`).
+  fn receiver_borrow(&self, at: Location) -> Option<Location> {
+    use rustc_middle::mir::{Operand, TerminatorKind};
+    let data = &self.mir_body.basic_blocks[at.block];
+    let TerminatorKind::Call { args, .. } = &data.terminator().kind else { return None };
+    let (Operand::Move(arg) | Operand::Copy(arg)) = &args.first()?.node else { return None };
+    data.statements.iter().enumerate().rev().find_map(|(statement_index, st)| match &st.kind {
+      StatementKind::Assign(a) if a.0.local == arg.local && a.0.projection.is_empty()
+        && matches!(a.1, Rvalue::Ref(..)) => Some(Location { block: at.block, statement_index }),
+      _ => None,
+    })
   }
 
   fn binding_local(&self, expr: &Expr<'_>) -> Option<Local> {

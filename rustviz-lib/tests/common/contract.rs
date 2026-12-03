@@ -218,7 +218,10 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             const LABEL: &str = "\u{0}label\u{0}";
             let guarded = if arg(2).contains(" | ") || arg(2).contains(" || ") { text.replace(arg(2), LABEL) } else { text.to_owned() };
             let routed = guarded.split(" || ").flat_map(|t| t.split(" | ")).filter(|clause| {
-                let unwind = clause.to_lowercase().contains("if this operation unwinds");
+                // (A call that never returns states its cleanup as the
+                // panic's: "As the panic unwinds, s goes out of scope here".)
+                let lc = clause.to_lowercase();
+                let unwind = lc.contains("if this operation unwinds") || lc.contains("as the panic unwinds");
                 (arg(1) == "unwind") == unwind
             }).collect::<Vec<_>>().join(" | ").replace(LABEL, arg(2));
             let lc = routed.to_lowercase();

@@ -30168,12 +30168,29 @@ fn closure_receiver_and_result_are_separate() {
 
 #[test]
 fn fnonce_result_dot_and_arrow_show_ownership() {
+    let single = env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
     for (name, receiver, row, callee) in [
         ("book/c13_02_fnonce_move_return", "t", 4, "f"),
         ("fnonce_call_value_tail_1526", "t", 22, "c2"),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let received = format!("{receiver} acquires ownership of the resource {callee}() returns");
+        if single {
+            // RV3_SINGLE (D13): a closure call's result is stated on its
+            // destination's bind, with no arrow from the closure's column.
+            // In fnonce_call_value_tail_1526 the call is the else arm's
+            // value: it is stored before `let t` finishes (E0425 names t
+            // there, cx-rv3-intU7 probes/e0425_staged.rs), so the arm's
+            // value, not t, receives it (s2's staging).
+            if row == 22 {
+                check_review_tip(&svg, &format!("{receiver}@L{row}:dot:staged_init"),
+                    &[&format!("This branch's value is the resource {callee}() returns; it is stored in {receiver} after the branches join")],
+                    &[&received, "the closure call returns"]);
+            } else {
+                check_review_tip(&svg, &format!("{receiver}@L{row}:dot:acquire"), &[&received], &["Move from", "the closure call returns", "previously taken"]);
+            }
+            continue;
+        }
         for id in [format!("{receiver}@L{row}:dot:acquire"), format!("{callee}>{receiver}@L{row}:arrow:move")] {
             check_review_tip(&svg, &id, &[&received], &["Move from"]);
         }
@@ -48492,7 +48509,18 @@ fn diverging_end_before_unwind_drop_1884() {
         }
     }
     let svg = rv.timeline_panel_string();
-    assert!(svg.contains("v@L37:dot:mutable_reacquire+owner_go_out_of_scope"));
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        // RV3_SINGLE: v's lane isn't divided by the `if` (D10), so its line
+        // goes on to the else arm's rows and the panic's cleanup is an exit
+        // path's drop on that lane (`exit_path_drop`), stated with its route:
+        // panic_fmt has no normal successor (target: None), so the cleanup
+        // edge bb2 -> bb7 that drops v is the only way on.
+        check_review_tip(&svg, "v@L37:dot:mutable_reacquire+exit_path_drop",
+            &["v's resource is no longer mutably borrowed", "As the panic unwinds, v goes out of scope here; v's resource is dropped here"],
+            &["If this operation unwinds"]);
+    } else {
+        assert!(svg.contains("v@L37:dot:mutable_reacquire+owner_go_out_of_scope"));
+    }
 }
 
 /// The branch to return precedes the MIR move of w into w2. The other
@@ -52959,7 +52987,10 @@ fn approximation_guard_note_follows_the_reachable_call() {
     assert_eq!(mark.attribute("data-rv-line"), Some("16"));
     assert!(mark.attribute("data-rv-event").is_some_and(|events|
         events.split_whitespace().any(|event| event == "static_lend")), "{notes:?}");
-    assert_review_title(&notes[0].1, &["borrow borrows cell immutably"], &["as_ptr borrows"]);
+    // (RV3_SINGLE states the same receiver borrow as the passing of cell
+    // to borrow by shared reference, `&self`.)
+    let receiver = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "cell is passed to borrow by shared reference" } else { "borrow borrows cell immutably" };
+    assert_review_title(&notes[0].1, &[receiver], &["as_ptr borrows", "as_ptr by shared reference"]);
 }
 
 #[test]
@@ -53020,7 +53051,11 @@ fn approximation_review_access_anchors_exclude_a_lone_scope_end() {
 #[test]
 fn approximation_review_async_execution_is_driven_by_polling() {
     let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
-    check_review_tip(&svg, "fut@L57:dot:static_borrow",
+    // RV3_SINGLE: fut's creation is its acquisition (the future holds data
+    // borrowed from job; the model says the borrow checker tracks it through
+    // fut rather than drawing a loan fut holds), so the note is on that dot.
+    let id = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "fut@L57:dot:acquire" } else { "fut@L57:dot:static_borrow" };
+    check_review_tip(&svg, id,
         &["run is an async fn", "RustViz doesn't draw its body", "which runs when fut is polled"],
         &["which runs when fut is awaited"]);
 }
@@ -58459,10 +58494,11 @@ fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
     }
     // FnOnce::call_once returns String into the block result's MIR place.
     // (intU7: S2 stages it there, inside s2's own initializer (E0425); s2
-    // acquires the resource where its `let` finishes, L7.)
+    // acquires the resource where its `let` finishes, L7.) (tx1: the
+    // closure called is named, as written: `c()`.)
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
     let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
-    assert_review_title(&title, &["The block's value is the resource the closure call returns; s2 is initialized with it when the block ends"],
+    assert_review_title(&title, &["The block's value is the resource c() returns; s2 is initialized with it when the block ends"],
         &["copyable", "s2 acquires ownership", "s2 is given"]);
     let title = tooltip_of_id(&svg, "s2@L7:dot:").unwrap();
     assert_review_title(&title, &["s2 acquires ownership of a resource here, where its `let` finishes"], &["copyable"]);
@@ -59456,4 +59492,49 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     for (id, tip, ..) in slants { assert!(!tip.contains("n holds"), "{id}: {tip}"); }
     // (Control: after the `let` finishes, the binding's own state is said.)
     check_review_tip(&svg, "n@L81:dot:", &["n is bound to a copyable value here, where its `let` finishes"], &[]);
+}
+
+/// cx-rv3-tx1 (RV3_SINGLE): an owner's stroke names every live holder of
+/// its loans (OWN.C1: two `&s` held by r1 and r2; a call's autoref; a
+/// closure passed to a call) but never a call the desugaring makes (D13:
+/// `slots[..]`'s `Index::index`); a closure's stroke names what it captured
+/// and how (OWN.C5, rustc's capture analysis); a call that never returns
+/// has its cleanup stated as the panic's (its drops are not an optional
+/// unwind: `panic_fmt` has no normal successor); and a closure call's
+/// result names the closure called, only where the store is that result.
+#[test]
+fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
+    env::set_var("RV_RUNNER", "local");
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c4_06_nll_shared_then_mut").timeline_panel_string();
+    check_review_tip(&svg, "s@L4-5:line:", &["r1 and r2 hold shared borrows"], &["being shared by one or more variables. r1 holds"]);
+    // (index's results keep s borrowed: D2's wording, for both.)
+    let svg = run_with_local_backend("book/c4_08_string_slices").timeline_panel_string();
+    check_review_tip(&svg, "s@L4-5:line:", &["s stays borrowed while hello and world are in use"], &["hold shared borrows"]);
+    let svg = run_with_local_backend("book/c13_11_sort_by_key_fnmut").timeline_panel_string();
+    check_review_tip(&svg, "list@L4-7:line:", &["list's value is mutably borrowed by sort_by_key"], &[]);
+    check_review_tip(&svg, "num_sort_operations@L4-5:line:",
+        &["num_sort_operations's value is mutably borrowed by the closure passed to sort_by_key"], &[]);
+    let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
+    check_review_tip(&svg, "slots@L27-28:line:", &["slots's resource is being shared"], &["index holds", "by index"]);
+    let svg = run_with_local_backend("book/c13_02_fnonce_move_return").timeline_panel_string();
+    check_review_tip(&svg, "f@L3-4:line:", &["The closure captures s by value"], &[]);
+    check_review_tip(&svg, "t@L4:dot:acquire", &["t acquires ownership of the resource f() returns", "t receives the value returned by f()"],
+        &["previously taken", "the closure call returns"]);
+    let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
+    check_review_tip(&svg, "inc@L4-5:line:", &["The closure captures count by mutable reference"], &[]);
+    // (`break 'blk Some(c())` stores a Some value, not what c returns.)
+    let svg = run_with_local_backend("issue_1909_review_closure").timeline_panel_string();
+    check_review_tip(&svg, "z@L13:dot:staged_init", &["The block's value owns a resource"], &["the closure call returns", "c() returns"]);
+    // NLL MIR: `panic_fmt(..) -> unwind bb7`, bb7: drop(v).
+    let svg = run_with_local_backend("exit_outer_borrow_return").timeline_panel_string();
+    check_review_tip(&svg, "v@L37:dot:", &["As the panic unwinds, v goes out of scope here; v's resource is dropped here"], &[]);
+    assert!(!timeline_tooltips(&svg).iter().any(|t| t.contains("cleanup completes, The")), "a clause joined mid-sentence keeps its capital");
+    // (s has no mark on the panic's row: a note states its drop there.)
+    let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
+    check_review_tip(&svg, "s@L15:note", &["As the panic unwinds, s goes out of scope here; s's resource is dropped here"], &[]);
+    // (process::exit: p.a was moved, so p still holds only p.b.)
+    let svg = run_with_local_backend("drop_hidden_exit_1904").timeline_panel_string();
+    check_review_tip(&svg, "p@L8:dot:", &["If it panics, whatever p still holds is dropped as the panic unwinds"],
+        &["p's resource is dropped", "holds no resource"]);
 }

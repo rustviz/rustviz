@@ -257,6 +257,10 @@ pub struct BodyFacts {
     /// Number of owned resource fields in the binding's closure type.
     #[serde(skip)]
     pub closure_captures: BTreeMap<String, usize>,
+    /// What the binding's closure captures, and how ("by value", "by
+    /// mutable reference", …), in rustc's capture order.
+    #[serde(skip)]
+    pub closure_capture_list: BTreeMap<String, Vec<(String, &'static str)>>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
     /// Additional point cells for the row planner. These do not affect

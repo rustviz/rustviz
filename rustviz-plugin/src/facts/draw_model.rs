@@ -1146,8 +1146,9 @@ pub(crate) struct Routes {
     pub loops: Vec<LoopSpan>,
     /// The calls that run and never return (no normal successor: a
     /// `panic!`, `process::exit`, a `-> !` function), by row, with the
-    /// callee as written.
-    pub diverging: Vec<(usize, String)>,
+    /// callee as written, the call's location, and whether the callee is
+    /// one of the standard library's panic entry points (`starts_panic`).
+    pub diverging: Vec<(usize, String, rustc_middle::mir::Location, bool)>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
     /// Per leaving arm (leg label) whose written exits are all `break`s or
@@ -1400,6 +1401,18 @@ pub(crate) fn written_call<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Op
     }
     written.or_else(|| tcx.sess.source_map().span_to_snippet(fn_span).ok().and_then(|s| written_callee(&s)))
         .or_else(|| callee_name(tcx, func, fn_span)).unwrap_or_else(|| "this call".to_owned())
+}
+
+/// Whether a call's callee is one of the standard library's panic entry
+/// points: a function of `core::panicking` or `std::panicking` (what
+/// `panic!`, `assert!`, `unreachable!`, `todo!` call), or `std::rt::begin_panic`.
+/// Such a call starts unwinding; it neither returns nor ends the program.
+pub(crate) fn starts_panic<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Operand<'tcx>) -> bool {
+    let Some((def_id, _)) = func.const_fn_def() else { return false };
+    if tcx.lang_items().begin_panic_fn() == Some(def_id) { return true; }
+    let parent = tcx.parent(def_id);
+    matches!(tcx.def_kind(parent), rustc_hir::def::DefKind::Mod)
+        && matches!(tcx.def_path_str(parent).as_str(), "core::panicking" | "std::panicking")
 }
 
 /// An overloaded operator's method as written in operator syntax
@@ -1934,6 +1947,9 @@ pub(crate) struct ModelBoundary {
     pub looped: Option<LoopSpan>,
     /// A call that never returns (`never_returns`), as written.
     pub call: Option<String>,
+    /// That call's MIR location, and whether it starts a panic.
+    #[serde(skip)]
+    pub never_returns: Option<(rustc_middle::mir::Location, bool)>,
     /// Task A: the boundary's sites in the body's arena, in phase order (a
     /// sample's input, its effects in MIR order, its output; one site for
     /// a structural or control boundary).
@@ -1945,7 +1961,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, call: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -6075,9 +6091,10 @@ impl BodyModel {
         routes.loop_body = loop_heads.clone();
         routes.loops = body_loops(tcx, function.body.expect_local());
         routes.diverging = body.basic_blocks.iter_enumerated().filter(|(b, data)| !data.is_cleanup && runs.contains(b))
-            .filter_map(|(_, data)| match &data.terminator().kind {
+            .filter_map(|(bb, data)| match &data.terminator().kind {
                 TerminatorKind::Call { target: None, func, fn_span, .. } =>
-                    Some((line_of(data.terminator().source_info.span), written_call(tcx, func, *fn_span))),
+                    Some((line_of(data.terminator().source_info.span), written_call(tcx, func, *fn_span),
+                        body.terminator_loc(bb), starts_panic(tcx, func))),
                 _ => None,
             }).collect();
         {
@@ -7904,7 +7921,7 @@ impl BodyModel {
         // A call that never returns, on the row a lane's line ends on with
         // no mark of its own: the place's path ends there (the code after
         // the call never runs).
-        for (row, call) in &routes.diverging {
+        for (row, call, at, panics) in &routes.diverging {
             for (lane, l) in &lanes {
                 let Some(span) = l.spans.iter().find(|sp| sp.to == *row) else { continue };
                 if l.spans.iter().any(|n| n.from == *row) { continue; }
@@ -7913,7 +7930,8 @@ impl BodyModel {
                 if marked { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.derived(place_ix, "never_returns", span.sites.to.or(span.sites.from), route, *row);
-                boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()), sites: vec![site], ..Default::default() });
+                boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()),
+                    never_returns: Some((*at, *panics)), sites: vec![site], ..Default::default() });
             }
         }
         // A loop's closing brace where a lane's line ends with no mark of

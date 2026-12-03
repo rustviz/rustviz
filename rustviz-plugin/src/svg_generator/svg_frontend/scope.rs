@@ -169,6 +169,8 @@ pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
     text.push('.');
     if drop.extended { text.push_str(" A let binding extended this temporary's lifetime beyond its statement."); }
     if drop.route == DropRoute::Unwind {
+        let mut chars = text.chars();
+        let text = chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect());
         format!("If this operation unwinds and cleanup completes, {text} Execution does not continue along the normal path.")
     } else { text }
 }

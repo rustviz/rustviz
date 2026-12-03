@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::Local;
 
-use crate::facts::schema::{DropLoanHolder, HolderType};
+use crate::facts::schema::{DropLoanHolder, HolderType, Lent};
 use crate::facts::table::{Cell, FunctionStart, Init, RowCell, StateTable};
 use crate::svg_generator::data::{
     ApproxNote, BreakAlt, LineState, MutRef, NoteEvent, ResourceAccessPoint, ResourceTy, State,
@@ -62,6 +62,9 @@ pub(crate) struct SideFacts<'a> {
     pub reference_break_alt: Option<&'a dyn Fn(usize) -> Option<(&'a BreakAlt, Option<&'a ResourceAccessPoint>)>>,
     /// Fallback owner/closure title for a given `State` and whether to use the row.
     pub fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
+    /// RV3: the calls the compiler's desugaring makes in the body (`index`,
+    /// `deref`, `next`, …), by callee name: never named as a holder (D13).
+    pub protocol_calls: Option<&'a BTreeSet<String>>,
 }
 
 impl<'a> SideFacts<'a> {
@@ -82,6 +85,7 @@ impl<'a> SideFacts<'a> {
             loop_iterator_title: None,
             reference_break_alt: None,
             fallback_owner_title,
+            protocol_calls: None,
         }
     }
 }
@@ -671,14 +675,20 @@ pub(crate) fn owner_loan_title(
     let holder = holder.filter(|_| shown_holder.is_some());
     let holder_rap = |h: &str| columns.column_in_body(fn_line.body, h);
     let subject = borrowed.first().copied().filter(|_| borrowed.len() == 1);
-    let inherited = subject.is_some_and(|p| p != name && rap.is_member());
-    let exact = holder.is_some_and(|h| {
+    // Whether `h` holds every loan in `ls`, each of one lender (`borrowed`
+    // of `ls`), as its direct holder or the reference it was forwarded to.
+    let exact_for = |h: &str, ls: &[&Lent]| {
         if holder_rap(h).is_some_and(|r| r.is_closure()) {
             return true;
         }
+        let borrowed: BTreeSet<_> = ls
+            .iter()
+            .filter_map(|l| table.loan(fn_line, l.loan).map(|info| info.lender.as_str()))
+            .collect();
+        let inherited = borrowed.first().is_some_and(|p| *p != name && rap.is_member());
         let sources = cell.holder_sources.get(h);
         borrowed.len() == 1
-            && loans.iter().all(|l| {
+            && ls.iter().all(|l| {
                 !table.kept_through_drop(fn_line, l.loan, h)
                     && table.loan(fn_line, l.loan).is_some_and(|i| {
                         (i.direct_holders.iter().any(|d| d == h) || l.forwarded_to.contains(h))
@@ -697,8 +707,35 @@ pub(crate) fn owner_loan_title(
                     })
             })
             && !(exclusive && holder_rap(h).is_some_and(|r| r.is_ref() && !r.is_mutref()))
-    }) && !iterator;
+    };
+    let exact = holder.is_some_and(|h| exact_for(h, &loans)) && !iterator;
     let exact_holder = shown_holder.as_deref().filter(|_| exact);
+    // RV3: several shared loans live at once, each carried by one variable
+    // (`r1` and `r2`, both `&s`): name them all. Whether every one is the
+    // loan's proven holder decides the wording, as for one holder.
+    let several_holders: Option<(Vec<String>, bool)> = (side.model_occupancy && !exclusive && !iterator
+        && holder.is_none() && !cell.may_lend && table.shared_drop_holder(fn_line, name, cell).is_none() && loans.len() > 1)
+        .then(|| loans.iter().map(|l| {
+            let h = l.current.first().filter(|_| l.current.len() == 1)?;
+            Some((display_place(fn_line, name, h, columns)?, exact_for(h, &[*l])))
+        }).collect::<Option<Vec<(String, bool)>>>())
+        .flatten()
+        .map(|hs| (hs.iter().map(|(h, _)| h.clone()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>(), hs.iter().all(|(_, e)| *e)))
+        .filter(|(hs, _)| hs.len() > 1);
+    // RV3: a loan held by the call it was passed to (`list.sort_by_key(..)`,
+    // the autoref of `list`), or by a closure literal passed to a call (its
+    // capture), while that call runs: no variable holds it.
+    let call_holder: Option<String> = (side.model_occupancy && !iterator && exact_holder.is_none() && !loans.is_empty())
+        .then(|| loans.first().map(|l| l.holder.clone()))
+        .flatten()
+        .filter(|h| loans.iter().all(|l| l.current.is_empty() && l.holder == *h))
+        .and_then(|h| {
+            let (closure, call) = match h.strip_prefix("closure ") { Some(c) => (true, c), None => (false, h.as_str()) };
+            let callee = call.strip_suffix("()").filter(|c| !c.is_empty() && !c.starts_with('<'))?;
+            if side.protocol_calls.is_some_and(|p| p.contains(callee.rsplit("::").next().unwrap_or(callee))) { return None; }
+            let callee = styled_name_html(callee);
+            Some(if closure { format!("the closure passed to {callee}") } else { callee })
+        });
     let kept_by = shown_holder.as_deref().filter(|_| !exact && !iterator);
     let to = match exact_holder {
         _ if iterator => hover_messages::LentTo::LoopIterator,
@@ -706,7 +743,10 @@ pub(crate) fn owner_loan_title(
             hover_messages::LentTo::Closure(h)
         }
         Some(h) => hover_messages::LentTo::Var(h),
-        None => hover_messages::LentTo::Unknown,
+        None => match &call_holder {
+            Some(phrase) => hover_messages::LentTo::Phrase(phrase),
+            None => hover_messages::LentTo::Unknown,
+        },
     };
     let whole = loans.iter().all(|l| {
         table.loan(fn_line, l.loan).is_some_and(|i| {
@@ -852,6 +892,10 @@ pub(crate) fn owner_loan_title(
         )
     } else if checked_carrier {
         checker_shared("The borrow checker")
+    } else if let Some((holders, exact)) = &several_holders {
+        hover_messages::state_shared_by_several(name, holders, *exact, rap.holds_value())
+    } else if let Some(phrase) = call_holder.as_deref().filter(|_| exact_holder.is_none()) {
+        format!("{}. {phrase} holds a shared borrow", hover_messages::state_partial_privilege(name, rap.holds_value()))
     } else {
         hover_messages::state_shared_by(name, exact_holder, rap.holds_value())
     };
@@ -1791,7 +1835,7 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
         }
     }
     for note in notes {
-        if let ApproxNote::Operation { hash, id, text } = note {
+        if let ApproxNote::Operation { hash, id, text, .. } = note {
             for dot in dots.iter_mut() {
                 if dot.hash() == *hash && dot.operation_ids().contains(id) {
                     dot.push_note(DotNote::Other(text.clone()));

@@ -1204,8 +1204,11 @@ pub(super) fn dot(
     }).unwrap_or((None, false));
     if first_move.is_none() || refill { m.forbidden.push(req("REASSIGN.F3", kind, "nothing_above", &[])); }
     if !k.needs_drop || k.reference { m.forbidden.push(req("DROP.F1", kind, "drop_word", &[&var])); }
+    // (A call that never returns: as a panic unwinds out of it, every
+    // place of the frame goes out of scope there.)
     let ends_here = members.iter().any(|b| b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)))
-        || structures.contains("fn_exit") || structures.contains("cleanup");
+        || structures.contains("fn_exit") || structures.contains("cleanup") || structures.contains("never_returns")
+        || members.iter().any(|b| b.at.is_some_and(|at| ctx.body.diverging.contains_key(&at)));
     if !ends_here { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
     let had_value = with_index(ctx.body.function.body, |ix| ix.facts.range(..row).flat_map(|(_, fs)| fs)
         .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name))).unwrap_or(false)

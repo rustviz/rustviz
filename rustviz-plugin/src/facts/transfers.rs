@@ -109,7 +109,11 @@ impl<'tcx> Labels<'_, 'tcx> {
                 let traced = self.flow.flow.place_of(self.tcx.mk_place_deref(receiver), at, crate::facts::flow::Stop::At(&self.stop));
                 let crate::facts::flow::Origin::Place(p) = traced.definite()?.origin else { return None }; p
             } else { receiver };
-            return Some(format!("{}()", self.place(receiver, at, BTreeSet::new())?));
+            // (The closure a call dispatches on is the one the student
+            // called, also when MIR first moved it into a temporary.)
+            let name = self.place(receiver, at, BTreeSet::new())?;
+            let name = name.strip_prefix("the value previously taken from ").map_or_else(|| name.clone(), str::to_owned);
+            return Some(format!("{name}()"));
         }
         if occurrence_protocol(self.tcx, self.body, at).is_some() { return None; }
         if fn_span.from_expansion() { return callee_name(self.tcx, func, *fn_span); }
