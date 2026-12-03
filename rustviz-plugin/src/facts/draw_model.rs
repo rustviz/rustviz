@@ -391,6 +391,7 @@ pub(crate) struct ArrowRecord {
     /// Whether the transferred MIR value's type is `Copy` (from MIR types,
     /// replacing source-text `Copy` heuristics).
     pub copy_value: Option<bool>,
+    pub value_type: Option<super::semantics::ValueType>,
     /// D1: true when this arm transfer writes into a conditional's staging
     /// temporary and the visible destination receives the selected value only
     /// at the common MIR assignment after the branches join (`Join::changes`'s
@@ -402,6 +403,17 @@ pub(crate) struct ArrowRecord {
     pub release_holder_proven: bool,
     /// Other restrictions on the lender at this exact end's successor.
     pub release_remaining: Vec<usize>,
+}
+
+impl ArrowRecord {
+    pub(crate) fn transfer_kind(&self) -> super::semantics::TransferKind {
+        use super::semantics::TransferKind;
+        let kind = TransferKind::from_fact(self.transfer);
+        match kind {
+            TransferKind::Move | TransferKind::Capture | TransferKind::Unknown if self.value_type.map(|t| t.copy).or(self.copy_value) == Some(true) => TransferKind::Copy,
+            _ => kind,
+        }
+    }
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -1026,6 +1038,8 @@ pub(crate) struct AttachCtx {
     pub records: Vec<EffectRec>,
     pub by_location: BTreeMap<rustc_middle::mir::Location, Vec<usize>>,
     drops: BTreeMap<usize, Vec<(String, Option<Local>, DropEffect)>>,
+    loan_ends: BTreeMap<usize, BTreeMap<String, LoanEnds>>,
+    reassignments: BTreeMap<usize, BTreeSet<String>>,
     /// Locals each location stores into (an assignment, a call's return).
     pub writes: BTreeMap<rustc_middle::mir::Location, BTreeSet<Local>>,
 }
@@ -1103,7 +1117,7 @@ pub(crate) struct Drawn {
 }
 
 impl Drawn {
-    fn of(cell: RowCell<'_>) -> Self {
+    pub(crate) fn of(cell: RowCell<'_>) -> Self {
         let (init, partial, lent, reference_live, holds) = match cell {
             Ok(cell) => (cell.init, cell.parts.is_some(), &cell.lent, cell.reference_live(), cell.holds.clone()),
             Err(cell) => (cell.init, !cell.absent.is_empty() || !cell.maybe_absent.is_empty(), &cell.lent,
@@ -1125,8 +1139,8 @@ impl Drawn {
             init: self.init, partial: self.partial,
             // (A closure's unique capture, `kind == "unique"`, excludes every
             // other use as a mutable loan does: rustc's E0501.)
-            shared: self.lent.iter().any(|(_, kind)| *kind == "shared"),
-            mutable: self.lent.iter().any(|(_, kind)| matches!(*kind, "mut" | "unique")),
+            shared: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind) == super::semantics::LoanKind::Shared),
+            mutable: self.lent.iter().any(|(_, kind)| super::semantics::LoanKind::from_fact(kind).exclusive()),
             reference_live: self.reference_live,
         }
     }
@@ -1169,6 +1183,17 @@ pub(crate) struct DropEffect {
     pub occurrence: Occurrence,
 }
 
+/// Ended loan identities and the place's role in each end.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct LoanEnds {
+    pub held: BTreeSet<usize>,
+    pub lent: BTreeSet<usize>,
+    /// This holder stops carrying the loan; another holder keeps it live.
+    pub stopped: BTreeSet<usize>,
+    /// The end is on a SwitchInt successor, not unconditional at the fork.
+    pub conditional: BTreeSet<usize>,
+}
+
 /// A point on one place's leg where a dot belongs: its drawn state changes,
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
@@ -1185,6 +1210,10 @@ pub(crate) struct ModelBoundary {
     pub at: Option<rustc_middle::mir::Location>,
     pub effects: BTreeSet<EffectKind>,
     pub drops: Vec<DropEffect>,
+    /// Ended loans attached to this compiler sample, including ends with no arrow.
+    pub loan_ends: LoanEnds,
+    /// An actual Init(reassign) fact for this column at this compiler sample.
+    pub reassigned_value: bool,
     /// The leg structure the MIR sample sits on (arm entry, exit route, …),
     /// or the structural boundary (fork, join, fn entry and exit, cleanup).
     pub structure: &'static str,
@@ -1321,6 +1350,7 @@ pub(crate) struct ReleaseNote {
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
     pub function: String,
+    pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
     pub first_line: usize,
     pub last_line: usize,
     pub places: BTreeMap<String, PlaceModel>,
@@ -2050,6 +2080,17 @@ impl BodyModel {
         let return_is_copy = tcx.type_is_copy_modulo_regions(typing_env, ret_ty);
         let mut release_candidates: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
         let body_name = tcx.def_path_str(function.body);
+        let mut call_kinds = BTreeMap::new();
+        for data in body.basic_blocks.iter() {
+            if let TerminatorKind::Call { func, fn_span, .. } = &data.terminator().kind {
+                if let Some(name) = callee_name(tcx, func, *fn_span) {
+                    let kind = super::semantics::CallKind::of(tcx, func);
+                    call_kinds.entry(name).and_modify(|old| {
+                        if *old != kind { *old = super::semantics::CallKind::Unknown; }
+                    }).or_insert(kind);
+                }
+            }
+        }
         let callee_at = |at: rustc_middle::mir::Location| -> Option<String> {
             let data = body.basic_blocks.get(at.block)?;
             if at.statement_index != data.statements.len() { return None; }
@@ -2066,7 +2107,7 @@ impl BodyModel {
                 Arrow::Return { .. } => transfer.or(moved.map(|(_, k)| k)).unwrap_or("return"),
                 _ => transfer.or(moved.map(|(_, k)| k)).unwrap_or(match arrow {
                     Arrow::Move { .. } => "move", Arrow::Copy { .. } => "copy",
-                    Arrow::Borrow { kind, .. } => if *kind == "mut" { "mut" } else { "shared" }, _ => "move",
+                    Arrow::Borrow { kind, .. } => kind, _ => "move",
                 }),
             };
             let copy_value = moved.map(|(p, _)| {
@@ -2083,7 +2124,8 @@ impl BodyModel {
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, from_protocol: None,
-                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false,
+                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value,
+                value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
             }
         };
@@ -2205,6 +2247,56 @@ impl BodyModel {
                     _ => Vec::new(),
                 };
                 for &index in found {
+                    if matches!(ev.fact, Fact::Init { reassign: true, .. }) {
+                        let at = ev.occurrence.at;
+                        let data = &body[at.block];
+                        let destination = match data.statements.get(at.statement_index).map(|s| &s.kind) {
+                            Some(StatementKind::Assign(assign)) => Some(assign.0),
+                            None => match &data.terminator().kind {
+                                TerminatorKind::Call { destination, .. } => Some(*destination),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if let Some(destination) = destination {
+                            let assigned = ctx.reassignments.entry(index).or_default();
+                            if destination.projection.is_empty() {
+                                assigned.extend(facts.bindings.locals.get(&destination.local).cloned());
+                            }
+                            let slot = TransientPlace::new(tcx, destination);
+                            // Replacing an aggregate assigns its owned fields too,
+                            // but does not write through a pointer or prove a variant.
+                            assigned.extend(facts.projected_columns.iter()
+                                .filter(|((local, _), slots)| *local == destination.local && slots.iter().any(|part|
+                                    part.projection.starts_with(&slot.projection)
+                                        && part.projection[slot.projection.len()..].iter().all(|step| matches!(step,
+                                            super::schema::EndProjection::Field(_) | super::schema::EndProjection::Index(_)
+                                            | super::schema::EndProjection::ConstantIndex { .. }))))
+                                .map(|((_, column), _)| column.clone()));
+                        }
+                    }
+                    if let Fact::BorrowEnd { loan, holder, .. } | Fact::HoldEnd { loan, holder, .. } = &ev.fact {
+                        let info = facts.loans.iter().find(|info| info.loan == *loan);
+                        let borrowed_column = info.and_then(|info| borrowed_place(tcx, body, bwf, info))
+                            .and_then(|place| column_of_place(tcx, facts, place));
+                        let holder_column = column_of(facts, holder);
+                        for place in &places {
+                            let ends = ctx.loan_ends.entry(index).or_default().entry(place.clone()).or_default();
+                            if ev.occurrence.successor.is_some()
+                                && ev.occurrence.at == body.terminator_loc(ev.occurrence.at.block)
+                                && matches!(body[ev.occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) {
+                                ends.conditional.insert(*loan);
+                            }
+                            if holder_column.as_ref() == Some(place) || ev.end_places.iter().any(|p| p.name == *place) {
+                                if matches!(ev.fact, Fact::HoldEnd { .. }) { ends.stopped.insert(*loan); }
+                                else { ends.held.insert(*loan); }
+                            }
+                            if matches!(ev.fact, Fact::BorrowEnd { .. }) && (borrowed_column.as_ref() == Some(place)
+                                || info.is_some_and(|info| info.columns.contains(place))) {
+                                ends.lent.insert(*loan);
+                            }
+                        }
+                    }
                     if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
                         for place in &places {
                             ctx.drops.entry(index).or_default().push((place.clone(), ev.place_local,
@@ -2309,8 +2401,8 @@ impl BodyModel {
                         rec.projected = resolved.is_some_and(|(_, proj)| proj);
                         rec.from_columns = source_columns(tcx, facts, place);
                         rec.transfer = forced_transfer.unwrap_or(transfer);
-                        rec.copy_value = Some(tcx.type_is_copy_modulo_regions(typing_env,
-                            tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty)));
+                        rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, place.ty(body, tcx).ty));
+                        rec.copy_value = rec.value_type.map(|t| t.copy);
                     }
                     if let Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = ev.fact {
                         rec.loan = Some(loan);
@@ -2472,6 +2564,7 @@ impl BodyModel {
                                         rec.place = Some(format!("{p:?}"));
                                         rec.projected = true;
                                         rec.copy_value = Some(is_copy);
+                                        rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty));
                                         arrow_records.push(rec);
                                         record_locs.push(Some(at));
                                         arrows.push(arrow);
@@ -2496,6 +2589,7 @@ impl BodyModel {
                         rec.projected = origin.projected;
                         rec.via = origin.via;
                         rec.copy_value = origin.copy_value;
+                        rec.value_type = origin.place.map(|p| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty));
                         arrow_records.push(rec);
                         record_locs.push(Some(at));
                         arrows.push(arrow);
@@ -2552,7 +2646,14 @@ impl BodyModel {
                         }))
                     });
                     let edge = target.map(|t| format!("{at:?} -> {:?}", t.start_location()));
+                    let loans: BTreeSet<_> = defining.filter(|_| passed.is_some_and(|p|
+                        matches!(single_temp_def(body, p.local), Some(SingleDef::Assign(Rvalue::Ref(..)))))).into_iter()
+                        .flat_map(|at| ctx.by_location.get(&at).into_iter().flatten())
+                        .map(|&i| &ctx.records[i]).filter(|r| r.kind == EffectKind::Borrow)
+                        .filter_map(|r| r.loan).collect();
+                    let loan = (loans.len() == 1).then(|| *loans.first().unwrap());
                     let mut rec = record(&arrow, defining.or(Some(at)), edge, None);
+                    rec.loan = loan;
                     rec.at = Some(format!("{at:?}"));
                     rec.call = Some(callee.clone());
                     rec.protocol = protocol;
@@ -2562,7 +2663,8 @@ impl BodyModel {
                             let resolved = resolved_place_label(tcx, body, facts, p);
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
-                            rec.copy_value = Some(tcx.type_is_copy_modulo_regions(typing_env, tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)));
+                            rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty));
+                            rec.copy_value = rec.value_type.map(|t| t.copy);
                         }
                     }
                     if call_runs {
@@ -2613,6 +2715,7 @@ impl BodyModel {
                                     rec.place = Some(format!("{destination:?}"));
                                     rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
                                     rec.copy_value = Some(ret_copy);
+                                    rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                                     arrow_records.push(rec);
                                     record_locs.push(Some(at));
                                     arrows.push(result);
@@ -2637,6 +2740,7 @@ impl BodyModel {
                                     rec.protocol = consumer_proto;
                                     rec.place = Some(format!("{destination:?}"));
                                     rec.copy_value = Some(ret_copy);
+                                    rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                                     arrow_records.push(rec);
                                     record_locs.push(Some(at));
                                     arrows.push(result);
@@ -2657,6 +2761,7 @@ impl BodyModel {
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
                                     rec.copy_value = Some(ret_copy);
+                                    rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                                     arrow_records.push(rec);
                                     record_locs.push(Some(at));
                                     arrows.push(result);
@@ -2681,6 +2786,7 @@ impl BodyModel {
                             rec.place = Some(format!("{destination:?}"));
                             rec.place_label = resolved_place_label(tcx, body, facts, *destination).map(|(l, _)| l);
                             rec.copy_value = Some(ret_copy);
+                                    rec.value_type = Some(super::semantics::ValueType::of(tcx, typing_env, ret_ty));
                             arrow_records.push(rec);
                             record_locs.push(Some(at));
                             arrows.push(result);
@@ -3635,7 +3741,7 @@ impl BodyModel {
         }
         let rows = facts.rows.iter().map(|row| row.line);
         Self {
-            function: tcx.def_path_str(function.body),
+            call_kinds, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
@@ -3912,11 +4018,13 @@ impl BodyModel {
                 let drops = ctx.drops.get(&index).into_iter().flatten()
                     .filter(|(path, local, _)| path == name && local.is_some_and(|l| locals.contains(&l)))
                     .map(|(_, _, drop)| drop.clone()).collect();
-                boundaries.push(ModelBoundary { row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                let loan_ends = ctx.loan_ends.get(&index).and_then(|places| places.get(name)).cloned().unwrap_or_default();
+                let reassigned_value = ctx.reassignments.get(&index).is_some_and(|places| places.contains(name));
+                boundaries.push(ModelBoundary { row: row, leg: label, drops, loan_ends, reassigned_value, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
-            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
+            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false, effects: BTreeSet::from([effect]), structure });
         }
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
@@ -3952,7 +4060,7 @@ impl BodyModel {
                 }
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
+                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false, effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
@@ -4014,7 +4122,7 @@ impl BodyModel {
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
-                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
+                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false, effects: BTreeSet::new(), structure });
                 }
             }
         }
@@ -4094,7 +4202,7 @@ impl BodyModel {
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {
-                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
+                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false,
                     effects: BTreeSet::from([EffectKind::ScopeEnd]), structure: "fn_exit" });
             }
         }
@@ -4154,7 +4262,7 @@ impl BodyModel {
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
                 boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
-                    attachment: Some(Attachment::LivenessEnd), at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "row" });
+                    attachment: Some(Attachment::LivenessEnd), at: None, drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false, effects: BTreeSet::new(), structure: "row" });
             }
         }
         let live = live_rows(&per_leg, &join_marks);

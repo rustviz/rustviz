@@ -2033,18 +2033,44 @@ pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_o
 // o<--*   the star event (&mut)
 // |
 //
-// D1: the arm's temporary borrows now; the named destination receives
-// its value only at the join. Keep the lender's live-loan restriction.
-pub fn event_dot_lend_to_branch_value(my_name: &String, dest: &String, mutable: bool, holds_value: bool, is_ref: bool) -> String {
-    let n = styled_name_html(my_name);
-    let (how, rule) = if mutable { ("mutably", "can't be used") } else { ("immutably", "is read-only") };
-    let dest = styled_name_html(dest);
-    match (is_ref, mutable) {
-        (true, false) => format!("The data behind {n} is {how} borrowed by this branch's value, which is stored in {dest} after the branches join"),
-        (true, true) => format!("The data behind {n} is {how} borrowed by this branch's value, which is stored in {dest} after the branches join; the original reference held in {n} can't be used to access that data while the borrow is live"),
-        (false, _) => format!("{n}'s {} is {how} borrowed by this branch's value, which is stored in {dest} after the branches join; {n} {rule} while the borrow is live",
-            held(holds_value)),
-    }
+/// The new renderer supplies the borrowed MIR place's kind and exact type.
+/// A reference's binding slot and its referent have different restrictions.
+pub(crate) fn event_dot_lend_typed(
+    name: &str, dest: &str, kind: crate::facts::semantics::LoanKind,
+    target: crate::facts::semantics::BorrowTarget,
+    value_type: Option<crate::facts::semantics::ValueType>, staged: bool,
+) -> String {
+    use crate::facts::semantics::{BorrowTarget, LoanKind};
+    let n = styled_name_html(name);
+    let d = styled_name_html(dest);
+    let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
+        LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
+    let by = if staged { format!("this branch's value, which is stored in {d} after the branches join") } else { d };
+    let noun = if value_type.is_some_and(|t| t.needs_drop) { "resource" } else { "value" };
+    let what = match target {
+        BorrowTarget::BindingSlot => format!("The reference stored in {n}"),
+        BorrowTarget::Referent => format!("The {noun} behind {n}"),
+        BorrowTarget::Projected => format!("A projected place of {n}"),
+        BorrowTarget::Value => format!("{n}'s {noun}"),
+        BorrowTarget::Unknown => n.clone(),
+    };
+    let restriction = if kind == LoanKind::Unknown {
+        "the borrow checker restricts conflicting access while this loan is live".to_owned()
+    } else if kind == LoanKind::Reserved {
+        "shared reads are allowed until the call starts, but conflicting writes and moves are restricted".to_owned()
+    } else { match (target, kind.exclusive()) {
+        (BorrowTarget::BindingSlot, false) => format!("{n} cannot be replaced while the borrow is live"),
+        (BorrowTarget::BindingSlot, true) => format!("{n} cannot be used or replaced while the borrow is live"),
+        (BorrowTarget::Referent, true) => format!("the original reference held in {n} can't be used to access that data while the borrow is live"),
+        (BorrowTarget::Referent, false) => format!("the borrowed data can only be read through {n} while the borrow is live"),
+        (BorrowTarget::Projected, true) => "the borrowed place cannot be used while the borrow is live".to_owned(),
+        (BorrowTarget::Projected, false) => "the borrowed place is read-only while the borrow is live".to_owned(),
+        (BorrowTarget::Unknown, _) => "the borrow checker restricts conflicting access while this loan is live".to_owned(),
+        (_, true) => format!("{n} can't be used while the borrow is live"),
+        (_, false) => format!("{n} is read-only while the borrow is live"),
+    }};
+    let action = if kind == LoanKind::Reserved { how.to_owned() } else { format!("{how} borrowed") };
+    format!("{what} is {action} by {by}; {restriction}")
 }
 
 // D1: the arm's dot on the destination's lane, where the arm's value takes
@@ -7567,9 +7593,9 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
             reference_inside_call(&styled_from_string, &f.name, f.inside.as_deref(), f.mir_result, f.mir_constructor), styled_to_string);
     }
     if let (ExternalEvent::Copy { into_closure: false, .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
-        let callee = &f.name;
-        let last = callee.rsplit("::").next().unwrap_or(&callee);
-        if (f.mir_result || !last.starts_with(|c: char| c.is_uppercase()) && !callee.ends_with('!')) && title.starts_with("Copy from ") {
+        let is_call = f.call_kind.map_or(f.mir_result || !f.mir_constructor && !f.name.ends_with('!'),
+            |kind| kind == crate::facts::semantics::CallKind::Function);
+        if is_call && title.starts_with("Copy from ") {
             // When `to` gets only part of the result (a pattern or
             // `?`), mirror the dot's wording (#733): never claim the
             // call returns the copied value itself.

@@ -677,7 +677,7 @@ pub(super) fn dot(
             Fact::Borrow { lender, holder, kind: lk, loan } => {
                 let kind = "dot:borrow";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
-                let lk = if *lk == "mut" { "mut" } else { "shared" };
+                let lk = if crate::facts::semantics::LoanKind::from_fact(lk).exclusive() { "mut" } else { "shared" };
                 if *holder == name {
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
                     let info = ctx.table.loan(ctx.body.function, *loan);

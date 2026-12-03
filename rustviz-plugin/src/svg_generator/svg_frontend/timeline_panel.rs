@@ -10826,6 +10826,7 @@ fn planned_segment(
     let break_alt = |loan: usize| function.and_then(|f| reference_break_alt(&vd.external_events, vd, f, loan));
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, with_row.then_some(row));
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
         enum_reference_holder: vd.row_layout.enum_reference_holders.get(rap.hash()).copied(),
@@ -10851,6 +10852,7 @@ fn owner_segment_of<'a>(
     let loop_it = |st: &State| loop_iterator_title(st, rap, vd, row);
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, with_row.then_some(row));
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
         enum_reference_holder: vd.row_layout.enum_reference_holders.get(rap.hash()).copied(),
@@ -10880,6 +10882,7 @@ fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, id: u
 fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line: FunctionStart, cell: &crate::facts::table::Cell, row: Option<usize>) -> String {
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, if with_row { row } else { None });
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
         enum_reference_holder: vd.row_layout.enum_reference_holders.get(rap.hash()).copied(),
@@ -10904,6 +10907,7 @@ fn reference_segment(
     let break_alt = |loan: usize| function.and_then(|f| reference_break_alt(&vd.external_events, vd, f, loan));
     let fallback = |st: &State, _| st.print_message_with_name(rap.name());
     let side = SideFacts {
+        model_occupancy: false,
         unreached_value: false,
         closure_result_holder: false,
         enum_reference_holder: None,

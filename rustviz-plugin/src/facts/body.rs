@@ -2469,7 +2469,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         } else {
             "field"
         };
-        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
+        column_info.push(ColumnInfo { local: mp.place.local, name: n.clone(), parent: None, root, kind, copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), mp.place.ty(body, tcx).ty), is_box: mp.place.ty(&body.local_decls, tcx).ty.is_box(), array_len: array_len(mp.place), hidden_fields: false });
         columns.push((mpi, mp.place, n));
     }
     // Fields with no move path of their own (nothing moves or assigns them
@@ -2564,7 +2564,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             // name; each keeps its own places.)
             if !column_info.iter().any(|c| c.name == n) {
                 let (copy, needs_drop, _) = ty_info(fty);
-                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
+                column_info.push(ColumnInfo { local: fp.local, name: n.clone(), parent: None, root, kind: "field", copy, needs_drop, value_type: super::semantics::ValueType::of(tcx, body.typing_env(tcx), fty), is_box: fty.is_box(), array_len: array_len(fp), hidden_fields: false });
             }
             synth.push((mpi, fp, n));
             // (Nested structs and tuples; never through a reference or a
@@ -3056,6 +3056,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     && p.projection.as_slice() == [ProjectionElem::Deref, ProjectionElem::Deref]))
         });
         loans.push(LoanInfo {
+            borrowed_type: Some(super::semantics::ValueType::of(tcx, body.typing_env(tcx), bp.ty(body, tcx).ty)),
+            borrow_target: Some(super::semantics::BorrowTarget::of(tcx, body, bp)),
             issue: Some(*loc),
             issued_on: cx.rows.edge_at(*loc),
             issuance_path: issuance_path(*loc),
@@ -3160,6 +3162,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             _ => (0, 0),
         };
         loans.push(LoanInfo {
+            borrowed_type: u.place.map(|p| super::semantics::ValueType::of(tcx, body.typing_env(tcx), p.ty(body, tcx).ty)),
+            borrow_target: u.place.map(|p| super::semantics::BorrowTarget::of(tcx, body, p)),
             issue: u.at,
             issued_on: u.at.and_then(|at| cx.rows.edge_at(at)),
             issuance_path: u.at.map(issuance_path).unwrap_or_default(),
@@ -7841,6 +7845,19 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     }
                     if forwarded { loan.forwarded_to.insert(name.clone()); }
                 }
+            }
+        }
+        if std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            for (_, place, name) in columns.iter().chain(&synth) {
+                if st.locals.get(name) != Some(&Some(place.local)) { continue; }
+                st.value_types.insert(name.clone(), super::semantics::ValueType::of(tcx, body.typing_env(tcx), place.ty(body, tcx).ty));
+                if st.state.get(name) != Some(&"own") { continue; }
+                let restrictions = st.holder_sources.get(name).into_iter().flatten().copied()
+                    .chain(st.holds.get(name).into_iter().flatten().copied())
+                    .chain(st.option_holds.get(name).into_iter().flatten().copied())
+                    .chain(st.field_holds.get(name).into_iter().flatten().copied()).collect();
+                let occupancy = direct.occupancy(&boundaries, *place, &array_offsets, restrictions);
+                st.occupancy.insert(name.clone(), occupancy);
             }
         }
         // Use the same point's live holder origins. In particular, an

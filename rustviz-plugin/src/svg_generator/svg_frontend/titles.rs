@@ -45,6 +45,7 @@ pub(crate) trait ColumnIndex {
 /// single-source renderer leaves walk side tables empty and supplies a
 /// model-driven fallback.
 pub(crate) struct SideFacts<'a> {
+    pub model_occupancy: bool,
     pub unreached_value: bool,
     pub closure_result_holder: bool,
     pub enum_reference_holder: Option<bool>,
@@ -68,6 +69,7 @@ impl<'a> SideFacts<'a> {
         fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
     ) -> Self {
         Self {
+            model_occupancy: true,
             unreached_value,
             closure_result_holder: false,
             enum_reference_holder: None,
@@ -425,6 +427,10 @@ pub(crate) fn owner_value_title(
             .or_else(|| table.column_needs_drop(fn_line, name, rap.owner_local()))
             .map_or_else(|| rap.holds_value(), |needs_drop| !needs_drop)
     };
+    if side.model_occupancy && cell.holder_type != Some(HolderType::Primitive)
+        && (rap.holds_borrow() || cell.option_ref_copy().is_some()) {
+        return model_holder_title(rap, table, fn_line, cell, columns);
+    }
     if let Some(copy) = cell
         .option_ref_copy()
         .or_else(|| side.closure_result_holder.then_some(rap.is_copy_owner()))
@@ -502,6 +508,62 @@ pub(crate) fn owner_value_title(
         return hover_messages::state_holder_starts_empty(name, holds_value());
     }
     (side.fallback_owner_title)(&State::FullPrivilege { s: LineState::Full }, with_row)
+}
+
+/// Contents and lifetime restrictions have separate evidence in the cell.
+/// Use the same clause at initialization and on the following stroke.
+pub(crate) fn model_holder_title(
+    rap: &ResourceAccessPoint, table: &StateTable, function: FunctionStart,
+    cell: &Cell, columns: &impl ColumnIndex,
+) -> String {
+    use crate::facts::semantics::Occupancy;
+    let name = rap.name();
+    let n = styled_name_html(name);
+    let mut title = match table.column_needs_drop(function, name, cell.local) {
+        Some(needs_drop) => hover_messages::state_holder_starts_empty(name, !needs_drop),
+        None => format!("{n} can hold references ({n} isn't a reference itself)"),
+    };
+    let ids = match &cell.occupancy {
+        Occupancy::Empty => { title.push_str(". It holds no reference here"); None }
+        Occupancy::Definite(ids) | Occupancy::Alternatives(ids) | Occupancy::RegionRestrictionOnly(ids) => Some(ids),
+        Occupancy::Unknown => None,
+    };
+    if let Some(ids) = ids {
+        let sources = display_loan_sources(table, function, name, ids, columns);
+        // An unresolved member must not turn a subset into the whole value.
+        if sources.iter().all(Option::is_some) && !sources.is_empty() {
+            let names: Vec<_> = sources.into_iter().flatten().collect();
+            match &cell.occupancy {
+                Occupancy::Definite(_) => title.push_str(&format!(". Its stored references refer to {}", names.join(" and "))),
+                Occupancy::Alternatives(_) => title.push_str(&format!(". Its stored references can refer to {}", names.join(" or "))),
+                Occupancy::RegionRestrictionOnly(_) => title.push_str(&format!(". The borrow checker tracks borrowed data from {} through {n}; this does not establish which references it contains", names.join(" and "))),
+                _ => {}
+            }
+        }
+    }
+    if !matches!(cell.occupancy, Occupancy::RegionRestrictionOnly(_)) {
+        let mut restrictions: BTreeSet<_> = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
+        if let Some(actual) = ids { restrictions.retain(|id| !actual.contains(id)); }
+        if !restrictions.is_empty() {
+            title.push_str(&hover_messages::state_holder_tracks(name,
+                &display_loan_sources(table, function, name, &restrictions, columns)));
+        }
+    }
+    // Preserve the usability clause for optional references even when their
+    // actual variant/payload is unknown. This is a restriction, not contents.
+    if cell.option_ref_copy().is_some() {
+        let restrictions = cell.holds.iter().chain(&cell.borrowed_from).chain(&cell.option_holds).copied().collect();
+        let sources = display_loan_sources(table, function, name, &restrictions, columns);
+        if !sources.is_empty() && sources.iter().all(Option::is_some) {
+            let names = sources.into_iter().flatten().collect::<Vec<_>>().join(" and ");
+            title.push_str(&format!(". The borrow checker keeps {names} borrowed while {n} is in use"));
+        }
+    }
+    if cell.value_type.is_some_and(|t| t.copy) {
+        title.push_str(". ");
+        title.push_str(&hover_messages::state_full_privilege_copyable(name));
+    }
+    title
 }
 
 pub(crate) fn display_place(

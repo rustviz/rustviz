@@ -187,6 +187,100 @@ impl<'tcx> DirectHolders<'_, 'tcx> {
         self.resolve(sites.iter().map(|&site| (site.at, place, Some(site), Path::Value)).collect())
     }
 
+    /// Whole-referent reborrows in aggregate contents may name a reference
+    /// local whose scope has already ended. Follow that exact MIR operand to
+    /// its reaching values, without treating region ancestors as provenance.
+    fn content_origins(&self, ids: &BTreeSet<usize>, active: &mut BTreeSet<usize>) -> Option<BTreeSet<usize>> {
+        let mut out = BTreeSet::new();
+        for &id in ids {
+            if !active.insert(id) { return None; }
+            let issue = self.issues.iter().find_map(|(at, loans)| loans.iter().any(|(_, loan)| *loan == id).then_some(*at)).flatten();
+            let borrowed = issue.and_then(|at| self.stores.body[at.block].statements.get(at.statement_index))
+                .and_then(|statement| match &statement.kind {
+                    StatementKind::Assign(pair) => match pair.1 { Rvalue::Ref(_, _, place) => Some(place), _ => None },
+                    _ => None,
+                });
+            let base = borrowed.filter(|p| p.projection.last() == Some(&ProjectionElem::Deref))
+                .map(|p| Place { local: p.local, projection: self.stores.tcx.mk_place_elems(&p.projection[..p.projection.len() - 1]) })
+                .filter(|p| p.ty(self.stores.body, self.stores.tcx).ty.is_ref());
+            if let Some((at, base)) = issue.zip(base) {
+                let source = self.before(at, base);
+                if source.unknown || source.unpictured || source.may_be_absent || !source.calls.is_empty() || source.loans.is_empty() {
+                    return None;
+                }
+                out.extend(self.content_origins(&source.loans, active)?);
+            } else { out.insert(id); }
+            active.remove(&id);
+        }
+        Some(out)
+    }
+
+    /// Contents at the same MIR boundaries used for the row state. Every
+    /// reference slot must be explained; opaque calls retain only constraints.
+    pub(super) fn occupancy(&self, boundaries: &[(Location, bool)], place: Place<'tcx>,
+        offsets: &BTreeMap<u64, BTreeSet<u64>>, restrictions: BTreeSet<usize>) -> super::semantics::Occupancy {
+        use super::semantics::Occupancy;
+        let mut slots = Vec::new();
+        reference_slots(self.stores.tcx, self.stores.body, place, offsets, &mut slots);
+        fn transparent<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, seen: &mut Vec<Ty<'tcx>>) -> bool {
+            if seen.contains(&ty) { return false; }
+            seen.push(ty);
+            let result = match ty.kind() {
+                TyKind::Ref(..) => true,
+                TyKind::Tuple(fields) => fields.iter().all(|t| transparent(tcx, t, seen)),
+                TyKind::Array(t, _) => transparent(tcx, *t, seen),
+                TyKind::Adt(def, args) if !def.is_union() && !def.is_box() =>
+                    def.all_fields().all(|f| transparent(tcx, f.ty(tcx, args), seen)),
+                TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => true,
+                _ => false,
+            };
+            seen.pop();
+            result
+        }
+        let mut complete = !slots.is_empty() && !boundaries.is_empty()
+            && transparent(self.stores.tcx, place.ty(self.stores.body, self.stores.tcx).ty, &mut Vec::new());
+        let mut definite = complete;
+        let mut loans = BTreeSet::new();
+        for slot in slots {
+            let mut same = None;
+            for &(at, after) in boundaries {
+                // A completed terminator is observed on its normal successor.
+                let next = if after && at == self.stores.body.terminator_loc(at.block) {
+                    match self.stores.body[at.block].terminator().kind {
+                        rustc_middle::mir::TerminatorKind::Call { target: Some(bb), .. } => bb.start_location(),
+                        _ => at,
+                    }
+                } else { Location { statement_index: at.statement_index + usize::from(after), ..at } };
+                let origins = self.before(next, slot);
+                complete &= !origins.unknown && !origins.unpictured && origins.calls.is_empty();
+                let one = origins.definite_loan();
+                definite &= one.is_some() && same.is_none_or(|old| Some(old) == one);
+                same = one;
+                loans.extend(origins.loans);
+            }
+        }
+        if complete && !place.ty(self.stores.body, self.stores.tcx).ty.is_ref() {
+            let mut contents = BTreeSet::new();
+            for id in &loans {
+                match self.content_origins(&BTreeSet::from([*id]), &mut BTreeSet::new()) {
+                    Some(origins) => {
+                        // One stored reference can reach more than one lender.
+                        // Those are alternatives, not simultaneous contents.
+                        definite &= origins.len() == 1;
+                        contents.extend(origins);
+                    }
+                    None => complete = false,
+                }
+            }
+            if complete { loans = contents; }
+        }
+        if complete && loans.is_empty() { Occupancy::Empty }
+        else if complete && definite { Occupancy::Definite(loans) }
+        else if complete { Occupancy::Alternatives(loans) }
+        else if !restrictions.is_empty() { Occupancy::RegionRestrictionOnly(restrictions) }
+        else { Occupancy::Unknown }
+    }
+
     pub(super) fn end_proofs(&self, input: Location, slot: Place<'tcx>, name: &str, loan: usize,
         proofs: &mut BTreeSet<HolderEndProof>) {
         let tcx = self.stores.tcx;

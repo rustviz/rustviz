@@ -514,6 +514,7 @@ pub struct StaticRef {                // let (mut) r1 = & a;
 
 #[derive(Clone, Hash, PartialEq, Eq, Debug)]
 pub struct Function {
+    pub(crate) call_kind: Option<crate::facts::semantics::CallKind>,
     /// This endpoint comes from an actual call terminator.
     pub mir_result: bool,
     pub mir_constructor: bool,

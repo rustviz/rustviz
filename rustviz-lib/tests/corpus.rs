@@ -35008,13 +35008,14 @@ fn single_staged_branch_dots_follow_d1_1966() {
         // (The text port states both sides of a row where m lends and is
         // given its new reference, so the dot also carries mutable_borrow.
         // ast-guard drops the m>s release arrow at L23, which is false on
-        // the else path, so mutable_die is no longer the dot's first event.)
-        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+mutable_die+acquire",
+        // the else path. Exact ended-loan roles also retain the lender end
+        // as mutable_reacquire on this dot.)
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+mutable_die+acquire+mutable_reacquire",
             "the original reference held in m can't be used to access that data while the borrow is live",
             "m can't be used while the borrow is live"),
         // MIR: the then arm borrows t, the else arm reborrows *m, and m is
         // assigned the selected value after the join.
-        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+mutable_die+acquire",
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+mutable_die+acquire+mutable_reacquire",
             "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
             "m mutably borrows a resource"),
         ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
@@ -35236,7 +35237,7 @@ fn single_source_text_port_pins_1966() {
             &["Part of b2 was moved out"]),
         // holder_type & holder scope-end drop wording
         ("known_bugs/1823_shared_ref_of_mut_siblings", "v8", Some(93),
-            &["v8 holds a resource that borrows from a8"],
+            &["v8 owns a resource that can hold references", "borrow checker tracks borrowed data from a8"],
             &["v8 is the owner of the resource"]),
         ("known_bugs/1823_shared_ref_of_mut_siblings", "v8", Some(99),
             &["Its resource is dropped, but not the data it borrowed."],
@@ -38388,6 +38389,11 @@ fn moved_struct_returns_its_borrow_from_the_new_holder() {
         let plain = format!("{}'s resource is no longer {} borrowed", v, kind);
         let mut dots = dots_with_tooltip(&svg, &plain);
         dots.extend(dots_with_tooltip(&svg, &format!("{plain}. The borrow checker kept it borrowed until other's last use, because other's single lifetime also covered the reference other held before.")));
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // A SwitchInt-successor end is qualified; its position and the
+            // permission-recovery clause still have to satisfy this pin.
+            dots.extend(dots_with_tooltip(&svg, &format!("On an outgoing branch, {plain}")));
+        }
         dots
     };
     for (v, kind, line) in [
@@ -40737,7 +40743,12 @@ fn scrutinee_call_borrow_ends_in_an_arm_that_binds_nothing() {
         let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
         let (used_y, other_y) = (code_row_y(&code, used), code_row_y(&code, other));
         let back = format!("{}'s resource is no longer {}y borrowed", lender, m);
-        let ys: Vec<f64> = dots_listing_tooltip(&tl, &back).into_iter().map(|d| d.1).collect();
+        let mut ends = dots_listing_tooltip(&tl, &back);
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // MIR's branch edge ends the loan only on this successor.
+            ends.extend(dots_listing_tooltip(&tl, &format!("On an outgoing branch, {back}")));
+        }
+        let ys: Vec<f64> = ends.into_iter().map(|d| d.1).collect();
         assert!(ys.iter().any(|&y| y == used_y),
             "{}: {}'s borrow doesn't end at the binding's last use (y={}): {:?}", name, lender, used_y, ys);
         assert!(ys.iter().any(|&y| y > used_y && y <= other_y),
@@ -43661,9 +43672,17 @@ fn a_ref_field_ends_where_its_struct_is_moved_into_a_call() {
     let (tl, code) = (rv.timeline_panel_string(), rv.code_panel_string());
     let row = |src: &str| code_row_y(&code, src);
     let ys = |text: &str| -> Vec<f64> { dots_listing_tooltip(&tl, text).into_iter().map(|(_, y)| y).collect() };
-    assert_eq!(ys("e.part's immutable borrow ends"), vec![row("drop(e);")]);
-    assert_eq!(ys("f.part's immutable borrow ends"), vec![row("drop(f);")]);
-    assert_eq!(ys("o.ex.part's immutable borrow ends"), vec![row("drop(o);")]);
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        // MIR copies e.part / o.ex.part and the method result before moving
+        // the structs to drop. Those references keep the same loan live.
+        for (field, call) in [("e.part", "drop(e);"), ("f.part", "drop(f);"), ("o.ex.part", "drop(o);")] {
+            assert_eq!(ys(&format!("{field} stops using its shared reference. The loan continues through another holder.")), vec![row(call)]);
+        }
+    } else {
+        assert_eq!(ys("e.part's immutable borrow ends"), vec![row("drop(e);")]);
+        assert_eq!(ys("f.part's immutable borrow ends"), vec![row("drop(f);")]);
+        assert_eq!(ys("o.ex.part's immutable borrow ends"), vec![row("drop(o);")]);
+    }
 }
 
 /// #1198: a value holding a borrow (`o: Option<Part>`), moved by a
@@ -53130,9 +53149,18 @@ fn issue_1969_initialized_box_allocation() {
 fn issue_1969_reference_holder_with_drop_glue() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00030").timeline_panel_string();
     // rustc gives vr the type Vec<&str>, which needs drop.
-    check_review_tip(&svg, "vr@L28:dot:", &["vr holds a resource that immutably borrows s's resource"],
-        &["vr holds a value"]);
-    check_review_tip(&svg, "vr@L28-30:line:", &["vr holds a resource that borrows from s"], &["vr holds a value"]);
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        // Vec allocation/calls are opaque to occupancy tracing. The exact
+        // Vec<&str> type still requires resource wording; MIR contains both
+        // the s.as_str() result and the promoted literal, not just one lender.
+        for id in ["vr@L28:dot:", "vr@L28-30:line:"] {
+            check_review_tip(&svg, id, &["vr owns a resource that can hold references", "borrow checker tracks borrowed data"],
+                &["vr holds a value", "borrows s's resource", "that borrows from s"]);
+        }
+    } else {
+        check_review_tip(&svg, "vr@L28:dot:", &["vr holds a resource that immutably borrows s's resource"], &["vr holds a value"]);
+        check_review_tip(&svg, "vr@L28-30:line:", &["vr holds a resource that borrows from s"], &["vr holds a value"]);
+    }
 }
 
 #[test]
@@ -53141,8 +53169,13 @@ fn issue_1969_union_reference_holder_has_no_drop_glue() {
     // Slots contains arrays of shared references and has no Drop impl.
     // MIR writes a union field between the two strokes.
     for id in ["slots@L30-31:line:", "slots@L31-32:line:"] {
-        check_review_tip(&svg, id, &["slots holds a value that borrows from a"],
-            &["slots holds a resource"]);
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // A union's active reference storage is not a proven occupancy.
+            check_review_tip(&svg, id, &["slots owns a value that can hold references", "borrow checker tracks borrowed data from a"],
+                &["slots holds a resource", "that borrows from a"]);
+        } else {
+            check_review_tip(&svg, id, &["slots holds a value that borrows from a"], &["slots holds a resource"]);
+        }
     }
 }
 
@@ -54487,7 +54520,7 @@ fn single_unassigned_self_reborrow_is_not_held_1966() {
         }
     }
     let svg = run_with_local_backend("reslice_in_place_1123").timeline_panel_string();
-    let titles = single_mark_titles(&svg, "dot", "r@L28:dot:mutable_lend+mutable_borrow+mutable_die+acquire");
+    let titles = single_mark_titles(&svg, "dot", "r@L28:dot:mutable_lend+mutable_borrow+mutable_die+acquire+mutable_reacquire");
     assert!(!titles.is_empty() && titles.iter().all(|t| t.contains("r mutably borrows a value")), "reslice_in_place_1123 r@L28: {titles:?}");
 }
 
@@ -55038,4 +55071,111 @@ fn contract_check_reads_write_and_copy_wording_intt1d() {
     assert!(claims("reassign_word", &args("r"), "r is assigned a new value").is_some());
     assert!(claims("copyable_word", &args("user2"), "user2 is bound to a copyable value").is_some());
     assert_eq!(claims("copyable_word", &args("user2"), "A value is copied for a component of user2"), None);
+}
+
+/// rustc rejects a competing shared borrow of the uniquely captured `r`
+/// with E0501. Borrowing `&r` instead freezes the slot (E0506 on replacement),
+/// while `&mut *r` borrows the i32 referent. The MIR witnesses are kept with
+/// the q-occ worker report; none of these expectations come from SVG output.
+#[test]
+fn single_typed_borrows_q_occ() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("borrow_target_types_q_occ").timeline_panel_string();
+    let tips = |prefix: &str| rv_elements(&svg, prefix).into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
+    // The entry boundary has no row cell, but c's exact MIR type is bool.
+    assert!(tips("c@L4:dot:").contains("copy of the caller's value"));
+    let slot = tips("r@L9:dot:");
+    assert!(slot.contains("reference stored in r") && slot.contains("cannot be replaced"), "{slot}");
+    assert!(slot.contains("stored in rr after the branches join"), "{slot}");
+    assert!(!slot.contains("data behind r") && !slot.contains("value behind r"), "{slot}");
+    let referent = tips("r@L18:dot:");
+    assert!(referent.contains("value behind r") && referent.contains("original reference held in r"), "{referent}");
+    let unique = tips("r@L25:dot:");
+    assert!(unique.contains("uniquely (exclusively)") && (unique.contains("can't be used") || unique.contains("cannot be used")), "{unique}");
+    assert!(!unique.contains("immutably borrowed"), "{unique}");
+    let capture = tips("f@L25:dot:");
+    assert!(capture.contains("uniquely borrowed"), "{capture}");
+    assert!(!capture.contains("borrows a resource"), "{capture}");
+    let call = tips("Upper>x@L34:arrow:");
+    assert!(call.contains("Upper() returns"), "{call}");
+    let arrow = tips("r>f@L25:");
+    assert!(arrow.contains("unique"), "{arrow}");
+    let join = tips("r@L26-");
+    assert!(join.contains("exclusive") || join.contains("unique"), "{join}");
+    assert!(!join.contains("resource") && !join.contains("read-only"), "{join}");
+    // NLL: r's loan ends on bb2 -> bb3, but survives bb2 -> bb4 for
+    // r.to_string(). A fork dot must not state an unconditional end.
+    let svg = run_with_local_backend("geometry_1907/rv3_1907_1127_15_fork_without_dot").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let tips: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("r@L4:dot:")))
+        .filter_map(|n| n.attribute("data-rv-id")).flat_map(|id| single_mark_titles(&svg, "dot", id)).collect();
+    assert!(!tips.is_empty());
+    for tip in tips {
+        assert!(tip.contains("On an outgoing branch, r's immutable borrow ends"), "{tip}");
+        assert!(!tip.contains("r's mutable borrow ends"), "{tip}");
+    }
+}
+
+/// MIR installs None without a payload and selects either a's or b's
+/// reference. The program executes the b/None paths and asserts them.
+/// Vec::new is independently checked by the ver3 empty-vector witness.
+#[test]
+fn single_holder_occupancy_q_occ() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("holder_occupancy_q_occ").timeline_panel_string();
+    let tips = |prefix: &str| rv_elements(&svg, prefix).into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
+    let empty = tips("refs@L9");
+    assert!(empty.contains("can hold references"), "{empty}");
+    assert!(!empty.contains("contains a reference") && !empty.contains("that borrows from"), "{empty}");
+    let none = tips("none@L17");
+    assert!(none.contains("holds no reference here"), "{none}");
+    let selected = tips("selected@L15");
+    assert!(selected.contains("can refer to a or b"), "{selected}");
+    assert!(!selected.contains("borrows a's resource"), "{selected}");
+    let joined = run_with_local_backend("ctor_cond_ref_value_1472").timeline_panel_string();
+    let joined = rv_elements(&joined, "y@L20").into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
+    assert!(joined.contains("can refer to s1 or s2"), "{joined}");
+    assert!(!joined.contains("borrows s1's resource"), "{joined}");
+    // Occupancy must not erase the true reassignment clause (MIR writes
+    // a selected Some reference into the previously initialized field).
+    let assigned = run_with_local_backend("ctor_cond_assign_holder_1470").timeline_panel_string();
+    let text = rv_elements(&assigned, "t.0@L80:dot:").into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("is assigned a new value") && text.contains("can refer to a or b"), "{text}");
+    for fixture in ["rv3_issues/1732_extend_mixed_tuple", "known_bugs/1750_mixed_arm_holder"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for (id, text, ..) in rv_elements(&svg, "") {
+            if (id.starts_with("v@L5-") || id.starts_with("dst@L19-")) && id.contains(":line:") {
+                assert!(!text.contains("contains a reference") && !text.contains("that borrows from"), "{fixture} {id}: {text}");
+            }
+        }
+    }
+}
+
+/// Three Book controls: the captured i32 has no drop glue; Iter is an opaque
+/// call result; Vec::get may return None. The latter's signature ties its
+/// result to v but does not prove that an element reference was returned.
+#[test]
+fn single_book_occupancy_and_capture_types_q_occ() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let projected = run_with_local_backend("book/m_15_struct_vec_field_method").timeline_panel_string();
+    for (_, text, ..) in rv_elements(&projected, "self@L7:call:") {
+        assert!(text.contains("self.items"), "{text}");
+        assert!(!text.contains("self can't be used until"), "{text}");
+    }
+
+    for (fixture, prefix, required, forbidden) in [
+        ("book/c13_03_fnmut_counter", "inc@L3:dot:", "count (mutably borrowed)", "borrows a resource"),
+        ("book/c13_10_iter_next", "v1_iter@L3", "borrow checker tracks borrowed data from v1", "that borrows from v1"),
+        ("book/c8_03_vec_get_match", "third@L3:dot:", "borrow checker tracks borrowed data from v", "borrows v's resource"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = rv_elements(&svg, prefix).into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
+        assert!(text.contains(required), "{fixture}: {text}");
+        assert!(!text.contains(forbidden), "{fixture}: {text}");
+        if fixture == "book/c13_10_iter_next" {
+            let end = rv_elements(&svg, "v1_iter@L5:dot:").into_iter().map(|(_, text, ..)| text).collect::<Vec<_>>().join("\n");
+            assert!(end.contains("immutable borrow ends") && end.contains("no longer mutably borrowed"), "{end}");
+            assert!(!end.contains("v1_iter's mutable borrow ends"), "{end}");
+        }
+    }
 }
