@@ -1,6 +1,6 @@
-# intU5 integration (v2, tr1, w2, y2, geoF onto intU4): remeasured with the merged checker.
-# Measured: 5,683 missing / 465 forbidden; Book 52 / 3. intU4 was 10,321 / 515; Book 98 / 4.
-# This is counted debt, not an allowance to restore false teaching. See cx-rv3-intU5.report.md.
+# mf2 (typed components and occurrence identity through staging and same-row calls, on intU5): remeasured.
+# Measured by the harness: 5,573 missing / 465 forbidden; Book 52 / 3 (the 2,188 original fixtures captured: 5,572). intU5 was 5,683 / 465; Book 52 / 3.
+# This is counted debt, not an allowance to restore false teaching. See cx-rv3-mf2.report.md.
 # fixture	rule	missing	forbidden (corpus_teaching_contract_coverage; counts may only go down)
 adapter_loops_on_mut_1066	CENSUS.TRANSFER	2	0
 advanced_deref	OWN.C1	1	0
@@ -54,7 +54,6 @@ arm_ref_handoff_1333	OWN.C1	1	0
 arm_ref_handoff_1333	OWN.C4	1	0
 arm_ref_handoff_1333	REL.R2	2	0
 arm_value_after_early_exit_1501	INIT.F1	0	4
-arm_value_after_early_exit_1501	INIT.R2	1	0
 arm_value_after_early_exit_1501	REF.R2	2	0
 arm_value_after_early_exit_1501	REL.R2	2	0
 array_elem_mut_ref_1319	LEND.R1	1	0
@@ -92,7 +91,6 @@ assign_branch_struct_fields_1483	INIT.F1	0	2
 assign_branch_struct_fields_1483	OWN.C1	15	0
 assign_branch_struct_fields_1483	OWN.C4	5	0
 assign_branch_struct_fields_1483	REF.R2	1	0
-assign_branch_value_1006	INIT.R2	4	0
 assign_branch_vec_holder_1477	OWN.C1	2	0
 assign_branch_vec_holder_1477	OWN.C4	1	0
 assign_branch_vec_holder_1477	REL.R2	1	0
@@ -396,7 +394,6 @@ cond_holder_moved_1464	OWN.C1	2	0
 cond_holder_moved_1464	REL.R2	6	0
 cond_with_for_loop	NOTE.LOOP	1	0
 conditional_literal_part_1256	MOVE.R3	1	0
-conditional_literal_part_1256	MOVEIN.R2	4	0
 control_flow_try_1607	CENSUS.TRANSFER	1	0
 control_flow_try_1607	INIT.R2	1	0
 copied_ref_end_in_arm_then_fn_1532	OWN.C1	1	0
@@ -419,7 +416,6 @@ ctor_cond_holder_1457	REL.R2	2	0
 ctor_cond_ref_value_1472	OWN.C4	2	0
 ctor_let_950	MOVE.R3	2	0
 ctor_let_950	NOTE.CHECKED	1	0
-ctor_literals_768	MOVE.R3	1	0
 ctor_literals_768	OWN.C1	15	0
 ctor_not_actor_873	CENSUS.TRANSFER	2	0
 ctor_not_actor_873	REL.R2	1	0
@@ -469,9 +465,6 @@ destructure_cond_struct_1471	OWN.C1	2	0
 destructure_cond_struct_1471	OWN.C4	1	0
 destructure_cond_struct_1471	REF.R2	2	0
 destructure_cycle_1343	OWN.C1	1	0
-destructuring_assign_block_1253	INIT.R2	9	0
-destructuring_assign_branches_1253	INIT.R2	9	0
-destructuring_assign_loop_1253	INIT.R2	2	0
 destructuring_assign_loop_1253	NOTE.LOOP	2	0
 diverging_call_arm	INIT.F1	0	1
 diverging_field_holder_1884	CENSUS.TRANSFER	1	0
@@ -1161,8 +1154,6 @@ inline_exit_1004	NOTE.UNREACHABLE	1	0
 inline_exit_nested_1013	DROP.F6	0	2
 inline_exit_nested_1013	NOTE.CHECKED	2	0
 inline_exit_nested_1013	NOTE.UNREACHABLE	1	0
-inline_exit_nested_body	CENSUS.TRANSFER	1	0
-inline_exit_nested_body	COPY.R3	1	0
 inline_exit_nested_body	NOTE.CHECKED	1	0
 inline_exit_nested_body	NOTE.LOOP	1	0
 inline_exit_nested_body	NOTE.UNREACHABLE	1	0
@@ -1356,7 +1347,7 @@ known_bugs/1689_kept_field_loans	OWN.C4	5	0
 known_bugs/1689_kept_field_loans	REF.R1	1	0
 known_bugs/1689_kept_field_loans	REL.R2	1	0
 known_bugs/1694_nested_overlapping_loans	OWN.C1	11	0
-known_bugs/1699_try_projected_place	CENSUS.TRANSFER	8	0
+known_bugs/1699_try_projected_place	CENSUS.TRANSFER	6	0
 known_bugs/1699_try_projected_place	DROP.F6	0	1
 known_bugs/1699_try_projected_place	INIT.R2	3	0
 known_bugs/1700_promoted_named_constant	INIT.R2	1	0
@@ -1415,9 +1406,7 @@ known_bugs/projected_receiver_loans_1898	OWN.C1	9	0
 known_bugs/projected_receiver_loans_1898	REL.R2	9	0
 labeled_block_move_in_arm_1531	DROP.F6	0	1
 labeled_block_move_in_arm_1531	REF.R2	1	0
-labeled_block_pattern_1226	INIT.R2	4	0
 labeled_block_value_1134	INIT.F1	0	3
-labeled_block_value_1134	INIT.R2	2	0
 labeled_block_value_1134	OWN.C3	7	0
 lender_via_trait_or_ref_1089	OWN.C1	3	0
 lent_fork_join_dots_1371	REF.R2	3	0
@@ -1489,12 +1478,8 @@ let_temp_dropped_at_return_only	REF.R1	1	0
 let_temp_dropped_at_return_only	REF.R2	1	0
 let_temp_dropped_at_return_only	REL.H1	1	0
 let_tuple_branch_value_1007	INIT.F1	0	2
-let_tuple_branch_value_1007	INIT.R2	4	0
 let_tuple_branch_value_1007	MOVE.R3	2	0
-let_tuple_branch_value_1007	MOVEIN.R2	2	0
-let_tuple_wild_branch_1011	INIT.R2	2	0
 let_tuple_wild_branch_1011	MOVE.R3	2	0
-let_tuple_wild_branch_1011	MOVEIN.R2	2	0
 let_x_block_break_skip_1507	NOTE.LOOP	1	0
 let_x_block_break_skip_1507	OWN.C3	3	0
 let_x_block_break_skip_1507	OWN.C5	1	0
@@ -1526,7 +1511,6 @@ loop_break_destructure_init_1396	NOTE.LOOP	9	0
 loop_break_join_1296	INIT.F1	0	1
 loop_break_join_1296	REF.R1	2	0
 loop_break_join_1296	REF.R2	2	0
-loop_break_reassign_drop	INIT.R2	1	0
 loop_break_reassign_drop	NOTE.LOOP	1	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	NOTE.LOOP	3	0
@@ -1534,9 +1518,7 @@ loop_break_ref_lender	OWN.C1	3	0
 loop_break_ref_lender	REL.R2	1	0
 loop_break_several_fallthrough	INIT.F1	0	1
 loop_break_several_locals	NOTE.LOOP	3	0
-loop_break_several_receivers	INIT.R2	1	0
 loop_break_several_receivers	NOTE.LOOP	3	0
-loop_break_several_tuple	MOVEIN.R2	2	0
 loop_break_several_tuple	NOTE.LOOP	1	0
 loop_break_several_values	NOTE.LOOP	1	0
 loop_break_value	INIT.F1	0	1
@@ -1669,8 +1651,6 @@ mut_ref_moved_into_loop_1365	OWN.C1	1	0
 mut_ref_moved_into_result_1128	OWN.C1	7	0
 mut_ref_moved_into_result_1128	OWN.C4	1	0
 mut_ref_moved_into_result_1128	REL.R2	3	0
-mut_ref_param_into_holder_1289	CENSUS.TRANSFER	1	0
-mut_ref_param_into_holder_1289	MOVE.R3	1	0
 mut_ref_param_into_holder_1289	OWN.C4	4	0
 mut_ref_param_into_holder_1289	REL.H1	1	0
 mut_ref_passed_as_shared_1329	REF.R2	2	0
@@ -1689,7 +1669,6 @@ nested_arm_local_borrowed_1522	NOTE.CHECKED	1	0
 nested_arm_reads_lender_1520	REF.R1	1	0
 nested_arm_reads_lender_1520	REF.R2	1	0
 nested_arm_reads_lender_1520	REL.R2	2	0
-nested_arm_store_1966	INIT.R2	1	0
 nested_fields_params_patterns	CENSUS.TRANSFER	2	0
 nested_fields_params_patterns	MOVE.R3	2	0
 nested_fields_params_patterns	MOVEIN.R2	1	0
@@ -1705,14 +1684,11 @@ one_line_arm_events_1200_1223	INIT.F1	0	1
 one_line_arm_join_leg_1321	OWN.C1	2	0
 one_line_arm_join_leg_1321	OWN.C4	3	0
 one_line_arm_join_leg_1321	REL.R2	3	0
-one_line_arm_ref_end_1277	MOVEIN.R2	3	0
 one_line_arm_ref_end_1277	REL.R2	3	0
-one_line_arm_rows_1187	MOVEIN.R2	20	0
 one_line_arms_review_1871	NOTE.UNREACHABLE	1	0
 one_line_arms_review_1871	REL.C2	1	0
 one_line_cond_events	OWN.C1	6	0
 one_line_cond_events	REL.H1	3	0
-one_line_diamond_1306_1308_1309	MOVEIN.R2	3	0
 one_line_diamond_1306_1308_1309	REF.R2	2	0
 one_line_diverging_arm_1295	CENSUS.TRANSFER	1	0
 one_line_diverging_arm_1295	INIT.F1	0	2
@@ -1807,9 +1783,7 @@ p4_iterator_storage	CENSUS.TRANSFER	1	0
 p4_iterator_storage	OWN.C1	1	0
 p4_iterator_storage	REL.R2	1	0
 p4_join_review	CENSUS.DROP	1	0
-p4_join_review	CENSUS.TRANSFER	2	0
-p4_join_review	COPY.R3	4	0
-p4_join_review	INIT.R2	1	0
+p4_join_review	COPY.R3	2	0
 p4_join_review	NOTE.CHECKED	1	0
 p4_loop_continuation	INIT.F1	0	1
 p4_loop_continuation	NOTE.LOOP	1	0
@@ -1898,7 +1872,6 @@ push_owned_not_holder	REL.R2	1	0
 read_ref_through_element_ref	OWN.C1	4	0
 read_ref_through_element_ref	REL.R2	2	0
 read_through_element_ref	REL.R2	4	0
-reassign_branch_value_1010	INIT.R2	3	0
 reassign_co_lender_shared_1493	OWN.C1	7	0
 reassign_co_lender_shared_1493	REF.R1	1	0
 reassign_co_lender_shared_1493	REL.R2	2	0
@@ -2236,7 +2209,6 @@ rv3_issues/1632_extend_array_of_field_ref	REL.R2	1	0
 rv3_issues/1634_unwrap_or_else_closure_ref	OWN.C1	1	0
 rv3_issues/1635_transitive_outlives	OWN.C4	2	0
 rv3_issues/1636_struct_update_same_variable	PART.R2	2	0
-rv3_issues/1640_for_collect_copied_head_borrow	CENSUS.TRANSFER	1	0
 rv3_issues/1643_join_then_return_then_reassign_b	OWN.C3	1	0
 rv3_issues/1647_loop_back_edge	OWN.C1	4	0
 rv3_issues/1648_match_reborrow_inner_if_reads	REF.R2	6	0
@@ -2418,6 +2390,7 @@ rv3_let_else_nested_ends	NOTE.CHECKED	1	0
 rv3_let_else_nested_ends	OWN.C1	2	0
 rv3_m0_value_identity	CENSUS.TRANSFER	1	0
 rv3_m0_value_identity	OWN.C1	1	0
+rv3_mf2_staging_occurrences	MOVE.R3	1	0
 rv3_option_holder_title_1880	G6.F1	0	1
 rv3_option_holder_title_1880	OWN.C1	1	0
 rv3_owner_lines_1852	CENSUS.TRANSFER	1	0
@@ -2463,7 +2436,6 @@ rv3_v2_reference_contents	LEND.R2	1	0
 rv3_v2_reference_contents	OWN.C1	3	0
 rv3_v2_reference_contents	REL.C2	1	0
 rv3_v2_reference_contents	REL.R2	2	0
-rv3_value_origins	MOVE.R3	4	0
 rv3_wrapped_call_resources	CENSUS.RESULT	1	0
 rv3_write_targets	LEND.R2	1	0
 rv3_write_targets	OWN.C4	4	0
@@ -2597,12 +2569,12 @@ struct_literal_moves_1143	CENSUS.DROP	1	0
 struct_literal_moves_1143	CENSUS.RESULT	1	0
 struct_literal_moves_1143	CENSUS.TRANSFER	1	0
 struct_literal_moves_1143	INIT.R2	2	0
-struct_literal_moves_1143	MOVE.R3	10	0
-struct_literal_moves_1143	PART.R3	2	0
+struct_literal_moves_1143	MOVE.R3	3	0
+struct_literal_moves_1143	PART.R3	1	0
 struct_literal_moves_1143	REL.R2	1	0
 struct_literal_moves_1173	CENSUS.DROP	1	0
 struct_literal_moves_1173	CENSUS.RESULT	1	0
-struct_literal_moves_1173	MOVE.R3	3	0
+struct_literal_moves_1173	MOVE.R3	2	0
 struct_literal_ref_unused_1310	OWN.C1	2	0
 struct_literal_ref_unused_1310	REL.H1	1	0
 struct_parts_follow_moves_1154_1168	CENSUS.DROP	4	0
@@ -2624,8 +2596,7 @@ struct_update_after_return_1530	PART.R3	1	0
 struct_update_after_return_1530	REF.R1	4	0
 struct_update_after_return_1530	REF.R2	6	0
 struct_update_after_return_1530	REL.R2	6	0
-struct_update_ref_field_1126	CENSUS.TRANSFER	1	0
-struct_update_ref_field_1126	PART.R3	2	0
+struct_update_ref_field_1126	PART.R3	1	0
 struct_update_syntax	COPY.R1	1	0
 struct_update_syntax	COPY.R3	1	0
 struct_update_syntax	PART.R3	1	0
@@ -2688,7 +2659,6 @@ tuple_scrutinee_var_field_977	MOVE.R3	1	0
 tuple_self_swap_1138	PART.R2	7	0
 tuple_self_swap_1138	REASSIGN.R2	4	0
 tuple_struct_ref_field_1197	OWN.C1	2	0
-tuple_through_calls	MOVE.R3	1	0
 two_ends_nested_arm_1559	G6.F1	0	1
 two_ends_nested_arm_1559	OWN.C1	28	0
 two_ends_nested_arm_1559	REF.R1	2	0
@@ -2715,9 +2685,7 @@ unwind_paths_1884	NOTE.LOOP	1	0
 unwind_paths_1884	OWN.C1	1	0
 unwind_paths_1884	REL.R2	1	0
 value_if_arm_reads_then_yields_1410	INIT.F1	0	7
-value_if_arm_reads_then_yields_1410	MOVEIN.R2	1	0
 value_not_resource_1163	MOVE.R3	2	0
-value_not_resource_1163	MOVEIN.R2	2	0
 value_not_resource_1163	OWN.C1	1	0
 value_not_resource_1163	OWN.C5	1	0
 value_not_resource_1163	REL.R2	1	0

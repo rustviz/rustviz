@@ -57944,3 +57944,118 @@ fn single_intu5_moved_reference_into_a_loop_is_a_reference() {
     assert!(dots.iter().any(|m| m.text.contains("iterator's reference is moved into the `for` loop's iterator")), "{dots:?}");
     assert!(!dots.iter().any(|m| m.text.contains("iterator's resource")), "{dots:?}");
 }
+
+/// MF2 (ver7 must-fix 2, T064): a join selects one arm's tuple, so each
+/// binding receives that arm's component. Flow's complete alternatives, each
+/// said on the path of the definition that selects it. NLL MIR (probes/
+/// mir-nll/…joined…): arm 0 `_8 = (move _9, move _10)` with `_9 = move _2`
+/// (f), arm `_` `_8 = (move _11, move _12)` from h, join `_6 = move (_8.0)`;
+/// the fixture asserts a's heap pointer is f's (n = 0) or h's (n = 1).
+#[test]
+fn single_mf2_join_receipts_name_each_arms_component() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, line, wanted, wrong) in [
+        ("one_line_arm_rows_1187", "a", 23,
+            &["On the 0 path: Move from the value previously taken from f to a", "On the 1 path: Move from the value previously taken from h to a",
+              "On the _ path: Move from the value previously taken from x to a"][..],
+            &["from g to a", "from y to a"][..]),
+        ("destructuring_assign_branches_1253", "x", 22,
+            &["On the 0 path: Move from the value previously taken from s to x", "On the 1 path: Move from the value previously taken from t to x",
+              "On the _ path: Move from the value previously taken from u to x"][..], &[][..]),
+        ("rv3_mf2_staging_occurrences", "a", 16,
+            &["On the 0 path: Move from the value previously taken from f to a", "On the _ path: Move from the value previously taken from h to a"][..],
+            &["from g to a", "from k to a"][..]),
+        ("rv3_mf2_staging_occurrences", "b", 16,
+            &["On the 0 path: Move from the value previously taken from g to b", "On the _ path: Move from the value previously taken from k to b"][..],
+            &["from f to b", "from h to b"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
+        for clause in wanted { assert!(dots.iter().any(|m| m.text.contains(clause)), "{fixture} {var}@L{line} lacks {clause:?}: {dots:?}"); }
+        for clause in wrong { assert!(!dots.iter().any(|m| m.text.contains(clause)), "{fixture} {var}@L{line} says {clause:?}: {dots:?}"); }
+        // Each receipt is one possibility: never an unconditional one.
+        assert!(!dots.iter().any(|m| m.text.split(" | ").any(|c| c.trim_start_matches("• ").starts_with("Move from"))), "{fixture}: {dots:?}");
+    }
+}
+
+/// MF2 (T046): calls on one row are distinct occurrences. Each transport is
+/// said at its call's position (MIR spans), not collapsed into one clause;
+/// alternatives (an or-pattern's two stores) stay possibilities, and a
+/// multi-line macro's note never names a later row (G6).
+#[test]
+fn single_mf2_same_row_occurrences_are_distinct() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, line, wanted) in [
+        ("rv3_issues/1723_five_calls_one_line", "s", 3, &["At L3:C29: Move from the value returned by make() to s", "At L3:C41: Move from the value returned by make() to s",
+            "At L3:C53: Move from the value returned by make() to s", "At L3:C65: Move from the value returned by make() to s"][..]),
+        ("rv3_mf2_staging_occurrences", "s", 22, &["At L22:C30: Move from the value returned by make() to s", "At L22:C43: Move from the value returned by make() to s"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
+        for clause in wanted { assert!(dots.iter().any(|m| m.text.contains(clause)), "{fixture} lacks {clause:?}: {dots:?}"); }
+    }
+    let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.line == 3 && m.text.contains("At L3:")), "or-pattern alternatives are not sequential occurrences");
+    let svg = run_with_local_backend("rv3_return_provenance").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.line == 21 && (m.text.contains("At L22:") || m.text.contains("At L23:"))), "a note names a later row");
+}
+
+/// MF2: an aggregate built for a written call's argument. Each operand fills
+/// its typed component (MIR: `_31 = move _32; …; consume(move (_31, _33))`),
+/// checked by Flow: the argument is exactly that aggregate. The fixture
+/// asserts consume receives a's and b's heap buffers. `take((left,
+/// right).0)` passes only field 0: right is not said to reach take.
+#[test]
+fn single_mf2_aggregate_arguments_name_their_component() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, line, clause) in [
+        ("rv3_value_origins", "a", 29, "Move from a to field 0 of the argument passed to consume()"),
+        ("tuple_through_calls", "m", 18, "Move from m to field 0 of the argument passed to show()"),
+        ("rv3_mf2_staging_occurrences", "a", 29, "Move from a to field 0 of the argument passed to consume()"),
+        ("rv3_mf2_staging_occurrences", "b", 29, "Move from b to field 1 of the argument passed to consume()"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
+        assert!(dots.iter().any(|m| m.text.contains(clause)), "{fixture} lacks {clause:?}: {dots:?}");
+    }
+    let svg = run_with_local_backend("rv3_review_value_arguments").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.var == "right" && m.text.contains("passed to take")), "right never reaches take");
+}
+
+/// MF2 (T023, T074, T080, T090): a binding that borrows a compiler
+/// temporary. Its referent is the temporary, never the moved-from binding;
+/// what the temporary holds comes from Flow at the borrow (MIR `_5 = (move
+/// _6, const 1_i32); _3 = &(_5.0)`; the fixture asserts a points to u's
+/// former buffer).
+#[test]
+fn single_mf2_borrowed_temporaries_say_what_they_hold() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, line, clause) in [
+        ("let_ref_binding_borrows", "a", 15, "The referent, field 0 of a temporary value, holds the value moved out of u"),
+        ("let_pattern_literal_temp_scopes", "y", 15, "The referent, field 1 of a temporary value, holds the value moved out of d"),
+        ("rv3_facts_constructs", "t", 25, "The referent, a temporary value, holds the value returned by from()"),
+        ("rv3_facts_review_1854", "s", 156, "the Ok payload of a temporary value, holds the Ok payload of the value returned by make_res()"),
+        ("rv3_mf2_staging_occurrences", "a", 35, "The referent, field 0 of a temporary value, holds the value moved out of u"),
+        ("rv3_mf2_staging_occurrences", "t", 36, "The referent, a temporary value, holds the value returned by from()"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
+        assert!(dots.iter().any(|m| m.text.contains(clause)), "{fixture} {var}@L{line} lacks {clause:?}: {dots:?}");
+        assert!(!dots.iter().any(|m| m.text.contains("reference to u") || m.text.contains("reference to d")), "{fixture}: the referent is the temporary");
+    }
+}
+
+/// MF2: a transport's path qualifier names the arms outer first, as the
+/// dot's own path qualifiers do. `if c { (s, t) } else if d { (t, s) } …`:
+/// the `(t, s)` arm is the outer `else`'s inner `if` (HIR nesting), so s's
+/// move into y is "On the Else / If path", never "If / Else" (the outer `if`
+/// arm). Samples list a leg's arms in either order; one path is one label.
+#[test]
+fn single_mf2_transport_paths_name_outer_arms_first() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("destructuring_assign_branches_1253").timeline_panel_string();
+    let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == "s" && m.line == 30).collect();
+    assert!(dots.iter().any(|m| m.text.contains("(on the Else / If path)")
+        && m.text.contains("On the Else / If path: Move from s to the value being prepared for y")), "{dots:?}");
+    assert!(!dots.iter().any(|m| m.text.contains("If / Else path")), "{dots:?}");
+}
