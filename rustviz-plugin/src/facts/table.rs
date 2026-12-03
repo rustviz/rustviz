@@ -1398,6 +1398,17 @@ impl StateTable {
             .then_some((ObservedCell { cell: Ok(first), snapshot: RowSnapshot::Places(None, None) }, landing?))
     }
 
+    /// Every loan a `for` loop's hidden iterator releases on its loop's
+    /// `None` edge, in any loop of the body: a loan that lasts until its
+    /// loop ends.
+    /// (Not a loan a binding stores directly, `LoanMaker(&n)`: that one
+    /// is the binding's, though its lifetime reaches the iterator.)
+    pub(crate) fn loop_long_loans(&self, function: FunctionStart) -> BTreeSet<usize> {
+        self.bodies.get(&function.body).map(|body| body.loops.values()
+            .flat_map(|cells| cells.exhaustion_releases.iter().map(|r| r.loan))
+            .filter(|id| self.loan(function, *id).is_some_and(|info| info.direct_holders.is_empty())).collect()).unwrap_or_default()
+    }
+
     /// Loans the hidden iterator releases on this loop's `None` edge.
     pub(crate) fn iterator_releases(
         &self, function: FunctionStart, target: rustc_hir::HirId,

@@ -3153,6 +3153,10 @@ pub(crate) struct BodyModel {
     pub places_by_locals: BTreeMap<String, PlaceModel>,
     /// The `for` loops' heads (`for_loop_heads`).
     pub loop_heads: BTreeMap<String, (usize, usize)>,
+    /// Each MIR block's position in reverse postorder, by block index: the
+    /// order the effects of one row run in (`exec_key`).
+    #[serde(skip)]
+    pub block_order: Vec<usize>,
     /// M0: the identity census.
     pub identity: IdentityCensus,
 }
@@ -4302,6 +4306,13 @@ pub(crate) enum Binding {
 }
 
 impl BodyModel {
+    /// Where a MIR location runs among the effects of one row: its block's
+    /// reverse-postorder position, then its statement. Effects on one row
+    /// sort by this into the order they execute in.
+    pub(crate) fn exec_key(&self, at: rustc_middle::mir::Location) -> (usize, usize) {
+        (self.block_order.get(at.block.index()).copied().unwrap_or(usize::MAX), at.statement_index)
+    }
+
     /// Is this operand a strict part of the displayed column? Compare MIR
     /// locals and projections, never spelling (`(*b).0` and `b.0` alias).
     pub(crate) fn source_is_part(&self, record: &ArrowRecord, column: &str) -> Option<bool> {
@@ -6939,6 +6950,7 @@ impl BodyModel {
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, identity,
             transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
+            block_order: rpo,
         }
     }
 

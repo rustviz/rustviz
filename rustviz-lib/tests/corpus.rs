@@ -29751,9 +29751,13 @@ fn issue_1972_method_iterator_exhaustion_keeps_the_release() {
     check_review_tip(&svg, "by_mut@L23:dot:", if single { &["stays borrowed while the `for` loop's iterator is in use"] } else { &["The iterator still keeps the collection borrowed."] },
         &["no longer restricts access"]);
     // D12: the iterator is dead after its last next() call, so the lender's
-    // dot names it as the holder whose borrow ended.
+    // dot names it as the holder whose borrow ended. (tx2o: the loan is the
+    // one the iterator releases on the loop's `None` edge, so the release
+    // names the iterator as the borrower, as the default does and as
+    // `loop_over_a_mut_ref_keeps_it_borrowed_until_the_loop_ends` pins; it
+    // was "the value xs points to is no longer borrowed through xs".)
     check_review_tip(&svg, "xs@L24:dot:", if single { &[
-        "the value xs points to is no longer borrowed through xs",
+        "the `for` loop's iterator no longer borrows the value xs points to",
         "its holder, the `for` loop's iterator, was last used at L22",
     ] } else { &[
         "When the iterator runs out of items, its mutable borrow of what xs points to ends.",
@@ -34120,10 +34124,18 @@ fn write_through_ref_comes_before_its_borrow_end() {
     for r in ["x", "y"] {
         let end = format!("{r}'s mutable borrow ends");
         if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // (tx2o: y is an item the loop's `it.next()` hands out; the loan of
+            // v is iter_mut's, held by `it` for the whole loop, so y's last
+            // use stops y's use of it and the borrow continues (HoldEnd).
+            // "y's mutable borrow ends" was false. MIR: `y = move ((_ as
+            // Some).0)` from `next(&mut it)`; no loan is issued for y.)
+            let end = if r == "y" { "y stops using its mutable reference; the borrow continues.".to_owned() } else { end };
             // The read, the write and the end, in that order, on one dot.
             let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| l.starts_with(&end))).collect();
             assert_eq!(dots.len(), 1, "{r}: dots ending its borrow: {:?}", dots);
             let at = |c: &str| dots[0].iter().position(|l| l.starts_with(c)).unwrap_or_else(|| panic!("{r}: no {c:?} in {:?}", dots[0]));
+            // (y's store is in the loop's body: "When this assignment runs, …".)
+            let at = |c: &str| dots[0].iter().position(|l| l.starts_with(c) || l.contains(&format!(", {c}"))).unwrap_or_else(|| panic!("{r}: no {c:?} in {:?}", dots[0]));
             let (read, write, ended) = (at(&format!("*{r}'s value is copied")), at(&format!("The value at *{r} is modified through {r}")), at(&end));
             assert!(read < write && write < ended, "{r}: the dot ending its borrow reads {:?}: the write must come before the end", dots[0]);
             continue;
@@ -37883,8 +37895,12 @@ fn progen_1906_owner_legs_meet_the_value_on_their_path() {
         let (x, y) = dot_xy(&doc, dot).unwrap();
         let single = env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
         if starts_at_dot {
-            check_review_tip(&svg, dot, &[if single { "o acquires ownership of a new resource" } else { "o is assigned None" }, "Rust drops the initialized parts of its previous value"],
-                &["no branch above moved it"]);
+            // (tx2o: `o = None` stores a variant with no payload, which owns
+            // no resource; single said "o acquires ownership of a new
+            // resource" here, which was false. Both modes now say what the
+            // default says.)
+            check_review_tip(&svg, dot, &["o is assigned None", "Rust drops the initialized parts of its previous value"],
+                &["no branch above moved it", "o acquires ownership of a new resource"]);
         }
         if single && !starts_at_dot {
             // D10: the returning path's drop is an exit dot on tp's
@@ -41775,6 +41791,20 @@ fn a_block_tail_is_bound_before_it_is_copied() {
         let bound = format!("{} is bound to a copyable value", v);
         let copied = format!("{}'s value is copied", v);
         let gone = format!("{} goes out of scope", v);
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+            // (tx2o: single states the copy by its transport, "Copy from t to
+            // k", on the dot where t is bound. MIR: `_k = copy _t;` then
+            // `StorageDead(_t)`, so the clauses read bound, copied, out of
+            // scope, in that order. The stacking of u's rows is geometry.)
+            let copy = format!("Copy from {v} to ");
+            let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| *l == bound)).collect();
+            assert_eq!(dots.len(), 1, "dots binding {}: {:?}", v, dots);
+            let at = |p: &dyn Fn(&String) -> bool| dots[0].iter().position(|l| p(l));
+            let (b, c) = (at(&|l| *l == bound).unwrap(), at(&|l| l.starts_with(&copy)).unwrap_or_else(|| panic!("{v}: no copy clause in {:?}", dots[0])));
+            assert!(b < c, "{v} is bound before it is copied: {:?}", dots[0]);
+            if let Some(g) = at(&|l| *l == gone) { assert!(c < g, "{v} goes out of scope after it is copied: {:?}", dots[0]); }
+            continue;
+        }
         let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| *l == copied)).collect();
         assert_eq!(dots.len(), 1, "dots copying {} out: {:?}", v, dots);
         let want = [bound.clone(), copied.clone()];
@@ -47278,9 +47308,13 @@ fn same_line_repoint_reads_each_loan_in_turn_1668() {
         ("rv3_issues/1668_repoint_read_oneline", "6", "is_empty"),
         ("repoint_between_identical_calls_1668", "5", "len"),
     ] {
+        // (tx2o: r's first loan, of a, ends after len reads it and before
+        // `r = &b` stores the new one; the single renderer says so on r's
+        // own dot, "r's immutable borrow ends; this is the borrow of a", where
+        // this pin had the release arrow's "The shared borrow of a ends".)
         assert_drawn_sequence(fixture, "r", row,
             &["A shared reference through r is passed to len (as self). len may read through it",
-              "The shared borrow of a ends. This borrow no longer restricts access to a.",
+              "r's immutable borrow ends; this is the borrow of a",
               "r immutably borrows a resource",
               &format!("A shared reference through r is passed to {second} (as self). {second} may read through it"),
               "r's immutable borrow ends"]);
@@ -50756,8 +50790,19 @@ fn p4_write_review_returning_repoint_does_not_change_the_referent_at_the_store()
     let rv = run_with_local_backend("rv3_issues/1626_let_else_repoint_return");
     let svg = rv.timeline_panel_string();
     let (_, title, ..) = rv_elements(&svg, "r@L9:dot:").into_iter().find(|(_, title, ..)| title.contains("*r")).unwrap();
+    // (tx2o: single states the store through r with its old value, as
+    // "*r is assigned a new value through r, changing a; the old value is
+    // dropped and the new one stored there", and in MIR order: the store,
+    // then r's last use ends the borrow of a.)
+    if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        assert_review_title(&title, &["*r is assigned a new value through r, changing a; the old value is dropped and the new one stored there"],
+            &["previous contents were moved out"]);
+        let (store, end) = (title.find("*r is assigned a new value").unwrap(), title.find("r's mutable borrow ends").expect("r's end"));
+        assert!(store < end, "the store comes before r's borrow ends: {title}");
+    } else {
     assert_review_title(&title, &["The old value at *r is dropped and the replacement is stored there"],
         &["previous contents were moved out"]);
+    }
     assert!(rv_elements(&svg, "b@L9:dot:").iter().all(|(id, ..)| !id.contains("owner_drop_at_reassign")));
     let body = fact_body(rv.facts().unwrap(), "main");
     assert!(row_facts(body, 9).iter().any(|f| f["ev"] == "BorrowEnd" && f["holder"] == "r" && f["lender"] == "a"));
@@ -59456,4 +59501,61 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     for (id, tip, ..) in slants { assert!(!tip.contains("n holds"), "{id}: {tip}"); }
     // (Control: after the `let` finishes, the binding's own state is said.)
     check_review_tip(&svg, "n@L81:dot:", &["n is bound to a copyable value here, where its `let` finishes"], &[]);
+}
+
+/// tx2o (borrow-side renderer defects from gate2): the single renderer's
+/// mechanisms that no gate2 test pins on its own. Each expectation is a
+/// MIR/borrowck fact of the fixture, checked against the source:
+/// - `let [[s, _], _] = a;` moves the constant-index element `a[0][0]`
+///   (MIR `ConstantIndex`), not an unknown `a[_]`;
+/// - a write through a reference is stated on the column whose data it
+///   lands in: `*e += 1` with `r = &mut s; for e in r.iter_mut()` writes s's
+///   elements (r's loan of *r is made through r's loan of s: one place, so
+///   no hedge), while `for x in e.iter_mut().chain(f)` may write e's or f's
+///   (f's caller loan reaches x too), so the claim is hedged;
+/// - `*z = &c` with `z = &mut y` replaces the reference in y, and changes
+///   nothing c owns;
+/// - `let b = &a; let c = &a;` is two loans of a on one row, each stated;
+/// - `LoanMaker(&n)` stores n's loan in `maker.0`: the `for` loop's
+///   iterator releases it later, but isn't its borrower at L114;
+/// - a write through a reference that changes nothing of the lender's state
+///   doesn't cut the lender's stroke: c's stroke runs from r's borrow (L53)
+///   to its end (L55) through the `*r += 1` dot;
+/// - `self.items.push(0)` with `self: &mut Self`: the end is of self.items;
+/// - the borrow checker's list of three lenders reads "a, b and c".
+#[test]
+fn single_tx2o_borrow_side_mechanisms() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("p4_array_moves").timeline_panel_string();
+    check_review_tip(&svg, "a@L2:dot:move", &["a[0][0]'s resource is moved to s (part of a's resource)"], &["a[_]"]);
+
+    let svg = run_with_local_backend("param_writes_1046").timeline_panel_string();
+    check_review_tip(&svg, "s@L16:dot:write_through_ref", &["s's resource is modified through e"], &["when e points into it"]);
+    check_review_tip(&svg, "r@L16:dot:write_through_ref", &["the resource r points to is modified through e"], &["when e points into it"]);
+    let svg = run_with_local_backend("chain_writes_1082").timeline_panel_string();
+    check_review_tip(&svg, "e@L13:dot:write_through_ref",
+        &["when x points into the resource e points to (x points into the resource e or f points to)"], &[]);
+    for (_, tip, ..) in rv_elements(&svg, "e@L13:dot:") {
+        assert!(!tip.contains("the resource e points to is modified through x") || tip.contains("when x points into"), "unhedged write on e: {tip}");
+    }
+
+    let svg = run_with_local_backend("advanced_deref").timeline_panel_string();
+    check_review_tip(&svg, "y@L6:dot:write_through_ref", &["The reference in y is replaced through z"], &["is assigned a new"]);
+    assert!(rv_elements(&svg, "c@L6:dot:write_through_ref").is_empty(), "*z = &c changes y, not c");
+
+    let svg = run_with_local_backend("arrow_tail_off_source_dot").timeline_panel_string();
+    check_review_tip(&svg, "a@L13:dot:", &["a's resource is immutably borrowed by b", "a's resource is immutably borrowed by c"], &[]);
+
+    let svg = run_with_local_backend("p4_iterator_review").timeline_panel_string();
+    check_review_tip(&svg, "n@L114:dot:", &[], &["the `for` loop's iterator"]);
+
+    let svg = run_with_local_backend("repoint_review").timeline_panel_string();
+    check_review_tip(&svg, "c@L54:dot:write_through_ref", &["c's value is modified through r"], &[]);
+    assert!(!rv_elements(&svg, "c@L53-55:line:revoked_privilege").is_empty(), "c's stroke runs through the write");
+
+    let svg = run_with_local_backend("iter_on_mut_ref_1059").timeline_panel_string();
+    check_review_tip(&svg, "self@L10:dot:", &["self.items is no longer mutably borrowed", "This borrow ends when push returns."], &["A borrow of self ends here"]);
+
+    let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
+    check_review_tip(&svg, "chosen@L10:dot:", &["The borrow checker keeps a, b and c borrowed while chosen is in use"], &["a and b and c"]);
 }

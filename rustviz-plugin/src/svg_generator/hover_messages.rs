@@ -5368,7 +5368,16 @@ pub fn event_dot_branch_merge_move(
     };
     let mut out = format!("{moved}{again}.");
     if value { return out; }
+    out.push_str(&branch_merge_move_drops(&my_name_fmt, note, partial || by_cond.is_some(), cell));
+    out
+}
 
+/// What `event_dot_branch_merge_move` says after its first sentence: the
+/// drop at a later assignment, an unwind's cleanup, the drop at the scope's
+/// end (each a sentence with a leading space).
+fn branch_merge_move_drops(my_name_fmt: &str, note: &str, partial: bool, cell: Option<&crate::facts::table::Cell>) -> String {
+    let reassigned = cell.and_then(|c| c.reassigned);
+    let mut out = String::new();
     let (holds, rest) = split_drop_note(note);
     if reassigned.is_some() {
         out.push_str(&format!(" If the assignment runs and {my_name_fmt} still holds its old resource{holds}, that resource is dropped{rest} when {my_name_fmt} is assigned again."));
@@ -5377,13 +5386,24 @@ pub fn event_dot_branch_merge_move(
         out.push_str(&format!(" If a panic unwinds before the assignment, cleanup can drop the resource {my_name_fmt} still holds."));
     }
     if reassigned != Some(true) {
-        let condition = if partial || by_cond.is_some() {
+        let condition = if partial {
             format!("If execution reaches the end of {my_name_fmt}'s scope while it still holds its resource{holds}")
         } else {
             format!("If the branch that ran didn't move it, and execution reaches the end of {my_name_fmt}'s scope with the resource{holds} still held")
         };
         out.push_str(&format!(" {condition}, it is dropped{rest} there."));
     }
+    out
+}
+
+/// JOIN.R1 (single): after a join's account of what each arm moved, the
+/// same consequences `event_dot_branch_merge_move` states: until when the
+/// place can't be used, and what a later assignment or its scope end drops.
+pub(crate) fn branch_merge_partly_moved_consequences(my_name: &String, value: bool, mutable: bool, note: &str, cell: &crate::facts::table::Cell) -> String {
+    let my_name_fmt = styled_name_html(my_name);
+    let again = if cell.reassigned.is_some() { " until it's assigned again" } else if mutable { " (until it's assigned again)" } else { "" };
+    let mut out = format!("{again}.");
+    if !value { out.push_str(&branch_merge_move_drops(&my_name_fmt, note, true, Some(cell))); }
     out
 }
 
