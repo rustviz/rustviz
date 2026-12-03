@@ -173,14 +173,43 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "moved_or_ref" => any(&lc, &["move", "cop", "reference", "borrow"]),
         "borrowed" => (if arg(0) == "mut" { says_mutable(&lc) } else { says_shared(&lc) }) && any(&lc, &["borrow", "lend", "lent", "reference", "shared"]),
         "released" => any(&lc, &["no longer", "ends", "ended", "released", "stops", "is over", "returns", "can be used again", "isn't borrowed"]),
-        "still_borrowed" => any(&lc, &["still", "stays", "remains", "continues", "keeps", "goes on"]),
+        "still_borrowed" => any(&lc, &["still", "stays", "remains", "continues", "keeps", "goes on", "constrains this loan"]),
         "last_use" => any(&lc, &["last use", "last used"]),
         "holder_last_use" => any(&lc, &["last use", "last time", "stops using"]),
+        "end_reason" => args.iter().any(|a| a.split_once(':').is_some_and(|(kind, name)|
+            states(if kind == "call" { "call_end" } else { "last_use_of" }, &[name.to_owned()], text))),
+        "last_use_of" => clauses(text).any(|c| names(c, arg(0))
+            && any(&c.to_lowercase(), &["last use", "last time", "stops using"]))
+            || names(text, arg(0)) && any(&lc, &["this is the last use", "this is its last use"]),
+        "unused_holder" => clauses(text).any(|c| names(c, arg(0))
+            && any(&c.to_lowercase(), &["unused", "never used", "not used", "isn't used", "no use"])),
+        "call_end" => clauses(text).any(|c| names(c, arg(0)) && c.to_lowercase().contains("return")
+            && states("released", &[], c)),
+        "region_end" => names(text, arg(0)) && any(&lc, &["lifetime", "borrow checker"])
+            && any(&lc, &["last use", "until", "kept"]),
+        "returned_loan" => lc.contains("caller") && any(&lc, &["returned", "passes", "return"])
+            && states("still_borrowed", &[], text),
+        "continuing_holder" => clauses(text).any(|c| names(c, arg(0)) && states("still_borrowed", &[], c)),
         "dropped" => dropped(&lc, arg(0)),
         "temp_dropped" => any(&lc, &["temporar"]) && any(&lc, &["drop", "freed"]),
         "scope_end" => any(&lc, &["out of scope", "scope ends", "end of its scope", "scope end", "dropped here", "its scope"]),
         "exit_path" => any(&lc, &["if the", "on the path", "path", "through the", "early", "exit", "`?`", "break", "return", "continue"]),
         "path" => names(&lc, &arg(0).to_lowercase()) || any(&lc, &["path", "branch", "arm", "case"]),
+        "end_path" => clauses(text).any(|c| states("exact_path", args, c)
+            && (states("released", &[], c) || states("still_borrowed", &[], c))),
+        "exact_path" => clauses(text).any(|c| {
+            let c = c.to_lowercase();
+            // The path must be identified, not merely called a branch.
+            any(&c, &["path", "branch", "arm", "case", "if ", "when "])
+                && args.iter().all(|a| names(&c, &a.to_lowercase()))
+        }),
+        "boolean_path" => clauses(text).any(|c| {
+            let lc = c.to_lowercase();
+            names(c, arg(0)) && (lc.contains(&format!("{} is {}", arg(0).to_lowercase(), arg(1)))
+                || lc.contains(&format!("{} == {}", arg(0).to_lowercase(), arg(1)))
+                || arg(1) == "true" && lc.contains(&format!("if {}:", arg(0).to_lowercase()))
+                || arg(1) == "false" && lc.contains(&format!("if !{}", arg(0).to_lowercase())))
+        }),
         "write" => {
             let v = arg(0);
             (any(&lc, &["through", "points to", "referent"]) || text.contains(&format!("*{v}")))
@@ -246,9 +275,11 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
     match fact {
         "released_as_fact" => (states("released", &[], text)
             && !any(&lc, &["stays borrowed", "still borrowed", "loan continues", "borrow continues", "borrow checker keeps"])) .then(|| text.to_owned()),
-        "premature_binding" => clauses(text).filter(|c| !conditioned(c)).find_map(|c| {
-            let lc = c.to_lowercase();
-            (c.starts_with(arg(0)) && any(&lc, &[" acquires ownership", " is given", " now holds", " takes ownership", "'s resource is moved", "'s value is copied", " is bound", " receives"]))
+        "premature_binding" => clauses(text).find_map(|c| {
+            let subject = if c.starts_with("On ") { c.split_once(": ").map_or(c, |(_, rest)| rest) } else { c };
+            let lc = subject.to_lowercase();
+            (subject.strip_prefix(arg(0)).is_some_and(|rest| !rest.chars().next().is_some_and(ident))
+                && any(&lc, &[" acquires ownership", " is given", " now holds", " takes ownership", "'s resource is moved", "'s value is copied", " is bound", " receives", " owns ", " holds ", " is the owner"]))
                 .then(|| c.to_owned())
         }),
         "inside_whole" => found(&format!("value inside {}", arg(0).to_lowercase())),

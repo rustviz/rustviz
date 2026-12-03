@@ -16,6 +16,17 @@ pub(super) struct Evidence {
     pub initializer_effects: BTreeMap<Local, BTreeSet<Location>>,
     pub continuation_names: BTreeSet<String>,
     pub iterator_loans: BTreeSet<usize>,
+    pub iterator_names: BTreeMap<usize, BTreeSet<String>>,
+    pub iterator_items: BTreeSet<String>,
+    pub decision_rows: BTreeMap<Location, usize>,
+    pub or_pattern_bindings: BTreeSet<Local>,
+    pub boolean_paths: BTreeMap<Location, Vec<(String, bool)>>,
+    pub transfer_destinations: BTreeMap<Location, TransientPlace>,
+    pub definitions: BTreeMap<Location, TransientPlace>,
+    pub protocol_calls: BTreeSet<Location>,
+    pub protocol_consumers: BTreeMap<(usize, Location), BTreeSet<String>>,
+    pub unrun_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
+    pub synthetic_places: BTreeMap<String, TransientPlace>,
     pub return_shared: bool,
     pub still_live_ends: BTreeSet<(Occurrence, usize)>,
     pub live_at_ends: BTreeMap<Occurrence, BTreeSet<usize>>,
@@ -70,6 +81,20 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
         for h in hs { mark.required.push(req("OWN.C1", kind, "name", &[&h])); }
     }
     with_index(ctx.body.function.body, |ix| {
+        // D1 includes field strokes. Require a compiler point inside this
+        // binding's initializer and a row before its lexical end; a call's
+        // internal point can also back the stroke after the binding exists.
+        if let Some(crate::facts::draw_model::CellRef::Point(point)) = ctx.place.cell_after.get(&(leg.to_owned(), row)) {
+            let at = match point {
+                crate::facts::SegmentPoint::Before(at) | crate::facts::SegmentPoint::After(at) => at,
+                crate::facts::SegmentPoint::Edge { from, .. } => from,
+            };
+            if ctx.place.locals.iter().any(|local|
+                ix.evidence.initializer_rows.get(local).is_some_and(|&(first, end)| first <= row && row < end)
+                && ix.evidence.initializer_effects.get(local).is_some_and(|sites| sites.contains(at))) {
+                mark.forbidden.push(req("INIT.F1", kind, "premature_binding", &[&var]));
+            }
+        }
         if kind == "stroke:own" && length > 0 && ctx.place.locals.iter()
             .any(|local| ix.evidence.unborrowed_initializers.contains(&(*local, row))) {
             mark.forbidden.push(req("G6.F1", kind, "borrowed_state", &[&var]));
@@ -98,6 +123,18 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
     let var = mark.var.clone();
     with_index(ctx.body.function.body, |ix| {
         let e = &ix.evidence;
+        if ctx.rap.is_ref() && members.iter().flat_map(|b| &b.ends).any(|&i| {
+            let end = &ctx.body.model.ends[i];
+            !end.later_continuing.is_empty() && end.lent_columns.contains(ctx.rap.name())
+        }) {
+            let mut origins = before.map_or_else(Vec::new, |c| c.holds.clone());
+            for ev in e.events_at(members) {
+                if let Fact::Repoint { reaching, .. } = &ev.fact { origins.extend(reaching.iter().flatten().copied()); }
+            }
+            for lender in lenders(ctx, &origins) {
+                mark.required.push(req("REL.C2", "dot:release", "name", &[&lender]));
+            }
+        }
         for local in &ctx.place.locals {
             for source in members.iter().filter_map(|b| b.at)
                 .filter_map(|at| e.receipts.get(&(*local, at))).flatten() {
@@ -141,7 +178,10 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
                             for p in &ev.continuing_places {
                                 mark.required.push(req("REL.C2", kind, "name", &[&p.name]));
                             }
-                            if ev.continuing_iterator.is_some() { mark.required.push(req("REL.C2", kind, "name", &["<iterator>"])); }
+                            if let Some(local) = ev.continuing_iterator {
+                                let name = ix.vars.iter().find(|v| v.local == local.index()).map_or("<iterator>", |v| v.name.as_str());
+                                mark.required.push(req("REL.C2", kind, "name", &[name]));
+                            }
                         }
                     }
                 }
@@ -167,7 +207,11 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
         if !borrowed.is_empty() && borrowed.iter().all(|l| crate::facts::semantics::LoanKind::from_fact(l.kind).exclusive()) {
             mark.forbidden.push(req("LEND.F2", kind, "shared_lend", &[&var]));
         }
-        if !borrowed.is_empty() && borrowed.iter().all(|l| l.borrowed_type.is_some_and(|t| !t.resource)) {
+        // A formatting borrow of the reference slot does not decide the
+        // type of the payload the reference already points to (e.g. &String).
+        if !borrowed.is_empty() && borrowed.iter().all(|l| l.borrowed_type.is_some_and(|t| !t.resource))
+            && (!ctx.rap.is_ref() || before.or(after).is_some_and(|c|
+                c.value_type.is_some_and(|t| t.referent_resource == Some(false)))) {
             mark.forbidden.push(req("G2", kind, "borrowed_resource", &[]));
         }
         if after.is_some_and(|c| e.events_at(members).any(|ev| e.live_at_ends.get(&ev.occurrence)
@@ -205,7 +249,8 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
             if matches!(q.rule, "OWN.C1" | "LEND.R2" | "REL.R2") {
                 let loans: BTreeSet<_> = members.iter().flat_map(|b| b.loans.iter().copied()).collect();
                 if !loans.is_empty() && loans.iter().all(|l| e.iterator_loans.contains(l)) {
-                    q.fact = "name"; q.args = vec!["<iterator>".to_owned()];
+                    q.fact = "names_any";
+                    q.args = loans.iter().filter_map(|l| e.iterator_names.get(l)).flatten().cloned().collect();
                 }
             }
         }
@@ -238,6 +283,19 @@ pub(super) fn arrow(body: &SingleBody, _arrow: &Arrow, rec: Option<&ArrowRecord>
     let mut continuing = false;
     with_index(body.function.body, |ix| {
         if let Some(r) = rec {
+            if let Some(id) = &r.effect {
+                let at = id.occurrence.at;
+                if let Some(dest) = ix.evidence.transfer_destinations.get(&at)
+                    .filter(|d| ix.evidence.or_pattern_bindings.contains(&d.local)) {
+                    for (name, value) in ix.evidence.boolean_paths.get(&at).into_iter().flatten() {
+                        let alternative = ix.evidence.transfer_destinations.iter().any(|(other, d)| d == dest && *other != at
+                            && ix.evidence.boolean_paths.get(other).is_some_and(|ps| ps.contains(&(name.clone(), !value))));
+                        if alternative {
+                            mark.required.push(req("G3", kind, "boolean_path", &[name, if *value { "true" } else { "false" }]));
+                        }
+                    }
+                }
+            }
             continuing = ix.evidence.live_at_ends.iter().any(|(occ, live)|
                 r.at.as_deref() == Some(format!("{:?}", occ.at).as_str())
                     && r.edge == occ.successor.map(|to| format!("{:?} -> {to:?}", occ.at))
@@ -285,7 +343,10 @@ impl Evidence {
         let Some(def) = facts.def_id.as_local() else { return Self::default() };
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &bwf.body;
+        let running = crate::facts::draw_model::running_blocks(tcx, body);
         let mut out = Self {
+            unrun_blocks: body.basic_blocks.indices().filter(|bb| !running.contains(bb)
+                || facts.skipped_closure_returns.contains_key(bb)).collect(),
             events: facts.rows.iter().flat_map(|r| r.facts.iter()
                 .filter(|e| e.drop_route != crate::facts::schema::DropRoute::Unwind)
                 .map(move |e| (r.line, e.clone()))).collect(),
@@ -295,6 +356,10 @@ impl Evidence {
             return_rows: BTreeSet::from([tcx.sess.source_map().lookup_char_pos(body.span.source_callsite().hi()).line]),
             ..Self::default()
         };
+        for place in facts.temps.iter().map(|t| TransientPlace { local: t.local, projection: Vec::new() })
+            .chain(out.events.iter().filter_map(|(_, ev)| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.clone()), _ => None })) {
+            out.synthetic_places.insert(crate::facts::draw_model::synthetic_name(&place), place);
+        }
         for v in &facts.vars {
             let local = Local::from_usize(v.local);
             out.columns.entry((local, v.name.clone())).or_default()
@@ -317,6 +382,10 @@ impl Evidence {
         for (&local, _) in &facts.bindings.locals {
             let Some(hir) = body.local_decls[local].source_info.scope.lint_root(&body.source_scopes) else { continue };
             if facts.bindings.declarations.get(&hir) != Some(&local) { continue; }
+            if tcx.hir_parent_iter(hir).take_while(|(_, node)| !matches!(node, rustc_hir::Node::Expr(_) | rustc_hir::Node::LetStmt(_)))
+                .any(|(_, node)| matches!(node, rustc_hir::Node::Pat(pat) if matches!(pat.kind, rustc_hir::PatKind::Or(_)))) {
+                out.or_pattern_bindings.insert(local);
+            }
             for (_, node) in tcx.hir_parent_iter(hir) {
                 if let rustc_hir::Node::LetStmt(stmt) = node {
                     let mut binds_this = false;
@@ -340,6 +409,91 @@ impl Evidence {
             }
         }
         out.iterator_loans.extend(facts.iterators.iter().flat_map(|i| i.loans.iter().copied()));
+        for iterator in &facts.iterators {
+            out.iterator_items.extend(iterator.bindings.iter().filter_map(|b| facts.bindings.locals.get(&b.local)).cloned());
+            let name = facts.bindings.locals.get(&iterator.storage)
+                .map(|n| crate::expr_visitor_utils::display_text(n)).unwrap_or_else(|| "<iterator>".to_owned());
+            for loan in &iterator.loans { out.iterator_names.entry(*loan).or_default().insert(name.clone()); }
+            // A written iterator moved into the for-loop's hidden storage
+            // is still its named holder before that move. A collection
+            // converted into an iterator is not: require equal MIR types.
+            if let Some(head) = &iterator.head {
+                let local = Local::from_usize(head.place.local);
+                if head.place.projection.is_empty() && facts.bindings.locals.contains_key(&local)
+                    && body.local_decls[local].ty == body.local_decls[iterator.storage].ty {
+                    for loan in &iterator.loans {
+                        out.iterator_names.entry(*loan).or_default().insert(crate::expr_visitor_utils::display_text(&head.place.name));
+                    }
+                }
+            }
+        }
+        // Named boolean SwitchInt operands retain exact path conditions
+        // even when several or-pattern alternatives share one source arm.
+        // Reachability stops at a loop backedge to this switch; a block
+        // reachable from both outcomes has no definite condition.
+        use rustc_middle::mir::TerminatorKind;
+        let flow = crate::facts::flow::Flow::new(tcx, body);
+        let source_bindings: BTreeSet<_> = facts.bindings.locals.keys().copied().collect();
+        let mut protocol_loans = BTreeSet::new();
+        let mut consumers: BTreeMap<usize, Vec<(Location, String)>> = BTreeMap::new();
+        for (switch, data) in body.basic_blocks.iter_enumerated() {
+            if let TerminatorKind::Call { func, args, fn_span, .. } = &data.terminator().kind {
+                let at = body.terminator_loc(switch);
+                let protocol = crate::facts::draw_model::call_protocol(tcx, func).is_some();
+                if protocol { out.protocol_calls.insert(at); }
+                // The shared MIR value-flow service follows copies and
+                // reborrows through coercions; names never identify loans.
+                for (loan, (definition, _)) in bwf.borrow_set.location_map().iter().enumerate() {
+                    if !args.iter().filter_map(|a| a.node.place()).any(|p|
+                        flow.carries(p, at, *definition, crate::facts::flow::Stop::At(&source_bindings))) { continue; }
+                    if protocol { protocol_loans.insert(loan); }
+                    else if let Some(name) = crate::facts::draw_model::callee_name(tcx, func, *fn_span) {
+                        consumers.entry(loan).or_default().push((at, name));
+                    }
+                }
+            }
+            let TerminatorKind::SwitchInt { discr, targets } = &data.terminator().kind else { continue };
+            out.decision_rows.insert(body.terminator_loc(switch), tcx.sess.source_map()
+                .lookup_char_pos(data.terminator().source_info.span.source_callsite().lo()).line);
+            let Some(place) = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool()) else { continue };
+            let Some((name, _)) = crate::facts::draw_model::resolved_place_label(tcx, body, facts, place) else { continue };
+            let reach = |start| {
+                let mut seen = BTreeSet::new();
+                let mut work = vec![start];
+                while let Some(bb) = work.pop() {
+                    if bb == switch || !seen.insert(bb) { continue; }
+                    match &body[bb].terminator().kind {
+                        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => work.push(*real_target),
+                        term => work.extend(term.successors().filter(|bb| !body[*bb].is_cleanup)),
+                    }
+                }
+                seen
+            };
+            let yes = reach(targets.target_for_value(1));
+            let no = reach(targets.target_for_value(0));
+            for (bb, data) in body.basic_blocks.iter_enumerated() {
+                if yes.contains(&bb) == no.contains(&bb) { continue; }
+                for statement_index in 0..=data.statements.len() {
+                    out.boolean_paths.entry(Location { block: bb, statement_index }).or_default().push((name.clone(), yes.contains(&bb)));
+                }
+            }
+        }
+        let dominators = body.basic_blocks.dominators();
+        for (_, ev) in &out.events {
+            let Fact::BorrowEnd { loan, .. } = ev.fact else { continue };
+            if !protocol_loans.contains(&loan) { continue; }
+            let at = ev.occurrence.at;
+            let names = out.protocol_consumers.entry((loan, at)).or_default();
+            for (call, name) in consumers.get(&loan).into_iter().flatten() {
+                // A sibling-path call cannot explain this end. Only a
+                // consumer that ran before this occurrence is required.
+                if dominators.is_reachable(at.block) && dominators.is_reachable(call.block)
+                    && dominators.dominates(call.block, at.block)
+                    && (call.block != at.block || call.statement_index <= at.statement_index) {
+                    names.insert(name.clone());
+                }
+            }
+        }
         // Value flow follows each operand through staging aggregates to its
         // eventual binding store. Different branch sources remain separate
         // obligations; the G4 reader can satisfy them on touching arrows.
@@ -436,6 +590,10 @@ impl Evidence {
                 // aggregate is still a new value, never a copy of one input.
                 if let Some(st) = data.statements.get(i) {
                     if let rustc_middle::mir::StatementKind::Assign(a) = &st.kind {
+                        out.definitions.insert(at, TransientPlace::new(tcx, a.0));
+                        if matches!(a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(_) | rustc_middle::mir::Operand::Copy(_))) {
+                            out.transfer_destinations.insert(at, TransientPlace::new(tcx, a.0));
+                        }
                         if matches!(a.1, rustc_middle::mir::Rvalue::Aggregate(..)) {
                             out.aggregates.insert((at, a.0.local));
                         }

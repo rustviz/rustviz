@@ -57402,3 +57402,136 @@ fn single_l1_mixed_deref_end_uses_the_resolved_lender() {
         .any(|q| q["rule"] == "REL.H1" && q["fact"] == "released"),
         "the continuing caller loan must not erase the separate local release requirement");
 }
+
+/// MF3 checker pins reuse compiler witnesses from ver7. k.0 and s are
+/// unavailable inside their initializers (E0425); the match payload is
+/// &String (not the &s formatting borrow); unused x's loan ends at its
+/// MIR definition. The or-pattern routes swap t.1 and t.2 according to
+/// t.0, and the short-circuit end selects the Else edge.
+#[test]
+fn contract_initializer_strokes_mf3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, row) in [("tuple_elem_holder_1454", "k.0", 36), ("book/m_04_loop_break_string", "s", 6)] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        assert!(judged.iter().any(|m| m.var == var && m.line == row && matches!(m.elem.as_str(), "line" | "branch_line")
+            && m.forbidden.iter().any(|q| q.0 == "INIT.F1")), "{fixture}: missing D1 stroke detection");
+    }
+    // A call/aggregate initializer's internal point can back the stroke
+    // after that initializer completes. Its binding is available there.
+    for (fixture, var, row) in [("pointer_into_holder_1382", "el", 9), ("staged_residual_drop_1911", "value.0", 11)] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        assert!(!judged.iter().any(|m| m.var == var && m.line == row && m.elem != "dot"
+            && m.forbidden.iter().any(|q| q.0 == "INIT.F1")), "{fixture}: completed initializer is not premature");
+    }
+}
+
+#[test]
+fn contract_projected_referent_mf3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fixture = "book/c6_05_match_on_ref";
+    let rv = run_with_local_backend(fixture);
+    let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|m| m.var == "s" && m.forbidden.iter().any(|q| q.0 == "G2")),
+        "s refers to a String payload, which needs drop");
+    let fixture = "mut_borrow_of_ref_var_914";
+    let rv = run_with_local_backend(fixture);
+    let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|m| m.var == "k" && m.line == 9 && m.elem == "dot"
+        && m.forbidden.iter().any(|q| q.0 == "G2" && q.2 == "borrowed_resource")),
+        "push borrows the String through automatic dereferencing; its target needs drop");
+}
+
+#[test]
+fn contract_end_reasons_and_paths_mf3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, var, row, fact, arg) in [
+        ("unused_arm_binding_move_1503", "x", 11, "unused_holder", "x"),
+        ("edition2024/chain_multiline_split_1291", "v", 85, "end_path", "Else"),
+        ("rv3_issues/1804_or_pattern_sibling_bindings", "t.2", 3, "boolean_path", "t.0"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+        assert!(marks.iter().filter(|m| m["var"] == var && m["line"] == row)
+            .flat_map(|m| m["required"].as_array().unwrap())
+            .any(|q| q["fact"] == fact && q["args"].as_array().unwrap().iter().any(|a| a == arg)),
+            "{fixture}: {var}@{row} lacks {fact}({arg})");
+    }
+}
+
+#[test]
+fn contract_phrase_precision_mf3() {
+    use common::contract::{claims, states};
+    let args = |a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    assert!(states("still_borrowed", &[], "The lifetime carried by o12 constrains this loan there"));
+    assert!(!states("exact_path", &args(&["Else"]), "On an outgoing branch, the borrow ends"));
+    assert!(states("exact_path", &args(&["Else"]), "On the Else path: the borrow ends"));
+    assert!(!states("end_path", &args(&["Else"]), "On an outgoing branch, the borrow ends || This segment leads into the Else branch"));
+    assert!(states("end_path", &args(&["Else"]), "On the Else path: the borrow ends"));
+    assert!(!states("unused_holder", &args(&["x"]), "x's shared borrow ends"));
+    assert!(states("unused_holder", &args(&["x"]), "x is unused, so its borrow ends immediately"));
+    assert!(!states("boolean_path", &args(&["t.0", "true"]), "Move from t.2 to y on an alternative path"));
+    assert!(states("boolean_path", &args(&["t.0", "true"]), "When t.0 is true, move from t.2 to y"));
+    assert!(claims("premature_binding", &args(&["k.0"]), "k.0 owns a value whose references refer to s2").is_some());
+    assert!(claims("premature_binding", &args(&["k.0"]), "The branch result holds a value").is_none());
+    assert!(claims("premature_binding", &args(&["s"]), "s2 owns a value").is_none());
+    assert!(claims("premature_binding", &args(&["s"]), "s2 holds a reference to s").is_none());
+}
+
+/// The seeded ver7 audit's four false alarms and three omissions, pinned
+/// without requiring a hidden protocol call or a private column suffix.
+/// The continuation of a12 is an NLL restriction through o12; `it` is the
+/// written iterator; the two x locals transport the same String; the
+/// condition's String is dropped before entering either arm.
+#[test]
+fn contract_audited_records_mf3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // Protocol-consumer tracing stops at source bindings: repeatedly
+    // reslicing a named holder must not recurse through its own contents.
+    assert!(run_with_local_backend("reslice_in_place_1123").facts().is_some());
+    for (fixture, var, row, fact) in [
+        ("one_line_else_if_rows_1426", "r4", 32, "end_path"),
+        ("known_bugs/1682_vec_macro_element_move", "cv", 69, "end_reason"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        assert!(!judged.iter().any(|m| m.var == var && m.line == row && m.missing.iter().any(|q| q.2 == fact)),
+            "{fixture}: an identified inner arm or an unreachable call does not owe this explanation");
+    }
+    let mut failures = Vec::new();
+    let rv = run_with_local_backend("borrow_through_aggregate_1340");
+    let marks = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap();
+    let required: Vec<_> = marks.iter().filter(|m| m["var"] == "s8" && m["line"] == 135 && m["elem"] == "dot")
+        .flat_map(|m| m["required"].as_array().unwrap()).collect();
+    assert!(required.iter().all(|q| !q["args"].as_array().unwrap().iter().any(|a| a == "deref")));
+    for name in ["trimmed", "sliced", "some_trim"] {
+        assert!(required.iter().any(|q| q["args"].as_array().unwrap().iter().any(|a| a == name)), "missing written consumer {name}");
+    }
+    for (fixture, var, row, elem) in [
+        ("known_bugs/1823_shared_ref_of_mut_siblings", "a12", 119, "dot"),
+        ("call_while_shared", "v", 13, "line"),
+        ("pattern_columns_lenders_1201_1222", "x", 27, "dot"),
+        ("unbound_temporary", "(temporary 6)", 30, "branch_line"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let js = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let matches: Vec<_> = js.iter().filter(|m| m.var == var && m.line == row && m.elem == elem).collect();
+        if matches.is_empty() || matches.iter().any(|m| !m.missing.is_empty()) {
+            failures.push(format!("false alarm {fixture} {var}@{row}: {matches:#?}"));
+        }
+    }
+    for (fixture, var, row, fact) in [
+        ("rv3_issues/1804_or_pattern_sibling_bindings", "t.2", 3, "boolean_path"),
+        ("edition2024/chain_multiline_split_1291", "r", 54, "end_path"),
+        ("unused_arm_binding_move_1503", "v", 30, "unused_holder"),
+        ("ref_column_styles_1860", "w", 35, "name"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let js = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        if !js.iter().any(|m| m.var == var && m.line == row && m.missing.iter().any(|q| q.2 == fact)) {
+            failures.push(format!("missed omission {fixture} {var}@{row}: {fact}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
