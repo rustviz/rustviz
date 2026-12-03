@@ -59,7 +59,7 @@ impl Site {
 }
 
 /// A returned operand's position, ordered from the enclosing value inward.
-#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 pub(crate) enum ReturnPart {
     Tuple(usize),
     Array(usize),
@@ -71,7 +71,7 @@ pub(crate) enum ReturnPart {
 pub(crate) enum ResultDestination {
     Argument(Location, usize, Option<usize>),
     Binding(Local, Vec<ReturnPart>, Location),
-    Return(Vec<ReturnPart>),
+    Return(Vec<ReturnPart>, Location),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,7 +79,7 @@ enum Destination {
     Constructor(Location, usize),
     Argument(Location, usize, Option<usize>),
     Binding(Local, Vec<ReturnPart>, Location),
-    Return(Vec<ReturnPart>),
+    Return(Vec<ReturnPart>, Location),
 }
 
 #[derive(Clone, Debug)]
@@ -311,7 +311,7 @@ impl ValueFlow {
         self.results.get(&at).into_iter().flatten().filter_map(|destination| match destination {
             Destination::Binding(local, path, store) => Some(ResultDestination::Binding(*local, path.clone(), *store)),
             Destination::Argument(call, arg, field) => Some(ResultDestination::Argument(*call, *arg, *field)),
-            Destination::Return(path) => Some(ResultDestination::Return(path.clone())),
+            Destination::Return(path, at) => Some(ResultDestination::Return(path.clone(), *at)),
             Destination::Constructor(..) => None,
         }).collect()
     }
@@ -448,7 +448,7 @@ fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
 
 fn returned_part(destinations: &BTreeSet<Destination>) -> Option<&[ReturnPart]> {
     unique(destinations.iter().filter_map(|destination| match destination {
-        Destination::Return(path) => Some(path.as_slice()),
+        Destination::Return(path, _) => Some(path.as_slice()),
         _ => None,
     }))
 }
@@ -1116,7 +1116,7 @@ fn collect_blocks<'tcx>(
             };
             if place.local == RETURN_PLACE {
                 if let Some(path) = aggregate_path(body, place) {
-                    found.insert(Destination::Return(path));
+                    found.insert(Destination::Return(path, at));
                 }
                 continue;
             }
@@ -1172,7 +1172,8 @@ fn collect_blocks<'tcx>(
         let destinations = trace(read.site.at, None, targets.clone(), matches!(read.effect, OperandEffect::Borrow { .. }), true, true)
             .into_iter().filter_map(|d| match d {
                 Destination::Binding(local, path, at) => Some(ResultDestination::Binding(local, path, at)),
-                Destination::Return(path) => Some(ResultDestination::Return(path)),
+                Destination::Return(path, at) => Some(ResultDestination::Return(path, at)),
+                Destination::Argument(at, arg, part) => Some(ResultDestination::Argument(at, arg, part)),
                 _ => None,
             }).collect::<Vec<_>>();
         if runs && !destinations.is_empty() { out.transfers.push((read.clone(), destinations)); }

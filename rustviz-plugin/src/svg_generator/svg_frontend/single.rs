@@ -569,14 +569,22 @@ struct ModelArrows {
 /// One sentence template for both a transfer dot and its return arrow.
 fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
     let source = styled_name_html(&transfer.source);
-    let destination = styled_name_html(&transfer.destination);
+    let destination = if transfer.staged {
+        format!("the value being prepared for {}", styled_name_html(&transfer.destination))
+    } else { styled_name_html(&transfer.destination) };
     let mut text = match transfer.how {
         "constant" if transfer.alternative => format!("{destination} can be initialized with the constant {source}"),
         "constant" => format!("{destination} is initialized with the constant {source}"),
         "copy" => format!("Copy from {source} to {destination}"),
+        "shared" => format!("{destination} receives a shared reference to {source}"),
+        "mut" => format!("{destination} receives a mutable reference to {source}"),
+        "receipt" => format!("{destination} receives {source}"),
+        "return" => format!("{source} is returned to {destination}"),
+        "argument" => format!("{source} is passed to {destination}"),
+        "carried" => format!("{source} travels with the moved value into {destination}"),
         _ => format!("Move from {source} to {destination}"),
     };
-    if transfer.alternative && transfer.how != "constant" { text.push_str(" is possible here"); }
+    if transfer.alternative && transfer.how != "constant" { text = format!("Depending on the path, {text}"); }
     if transfer.reference { text.push_str(". The reference itself is transferred; the data it points to is not copied"); }
     if let Some(cond) = exit { text = format!("{cond}: {text}"); }
     else if !leg.is_empty() {
@@ -689,8 +697,6 @@ fn model_arrow_events(
                 .map(|(o, c)| (o.row, c.rsplit("::").next().unwrap_or(c).to_owned()));
             at_transfer.into_iter().chain(at_producer)
         }).collect();
-        // (RV3_CONTRACT: the arrows drawn, by row and fact endpoints.)
-        let mut drawn: BTreeSet<(usize, String, String)> = BTreeSet::new();
         let mut return_titles: BTreeMap<(usize, u64, bool), usize> = BTreeMap::new();
         // (M0: the model arrows drawn, by identity, for the dispositions.)
         let mut drawn_arrows: BTreeSet<Arrow> = BTreeSet::new();
@@ -736,6 +742,11 @@ fn model_arrow_events(
                 }
                 _ => continue,
             };
+            // A producer occurrence is a call endpoint even if its spelling
+            // is also a binding (`let len = xs.len()` or a function pointer).
+            let from = if rec.is_some_and(|r| r.from_call.is_some()) {
+                format!("{}()", from.trim_end_matches("()"))
+            } else { from };
             // D13: an arrow to or from a call the desugaring makes (the
             // `for` loop's `into_iter`/`next`, a closure's `Fn*` dispatch,
             // `?`'s `branch`/`from_residual`, an implicit `index` or `deref`)
@@ -772,7 +783,7 @@ fn model_arrow_events(
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
             let from_ty = column(&from).or_else(|| function(&from, result_call.as_deref(), true));
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false)) };
-            let (from_name, to_name) = (from.clone(), to.clone());
+            let (from_name, to_name) = (if rec.is_some_and(|r| r.from_call.is_some()) { callee(&from) } else { from.clone() }, to.clone());
             let (Some(from_base), Some(to_base)) = (from_ty, to_ty) else { continue };
             let from_fn = matches!(from_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
             let to_fn = matches!(to_base, ResourceTy::Value(ResourceAccessPoint::Function(_)));
@@ -1235,7 +1246,6 @@ fn model_arrow_events(
                     let (f, t) = ResourceAccessPoint_extract(&ev);
                     let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
                     contract::arrow(body, arrow, rec, &f.name(), &t.name(), line, copied, &vd.state_table);
-                    drawn.insert((row, from_name.clone(), to_name.clone()));
                     drawn_arrows.insert(arrow.clone());
                 }
                 // Several projected returns can share a drawn source column
@@ -1259,7 +1269,7 @@ fn model_arrow_events(
         if contract::enabled() {
             // (Source rows as the code panel numbers them, as marks are.)
             let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
-            contract::transfers(body, &drawn, &drawn_arrows, &vd.source_lines, &panel);
+            contract::transfers(body, &drawn_arrows, &panel);
             contract::body_census(body, &vd.state_table, &panel);
         }
     }
@@ -2147,7 +2157,8 @@ impl<'a> Ctx<'a> {
                 r.arrow == *a && r.projected && r.place_label.as_deref().is_some_and(|l| l != name.as_str())
             })
         };
-        let mine = |a: &&Arrow| match a {
+        let place_source = |a: &Arrow| self.body.model.records_of(a).any(|r| r.from_call.is_none());
+        let mine = |a: &&Arrow| place_source(a) && match a {
             Arrow::Move { from, .. } if from == name && !is_projected_move_arrow(a) => true,
             Arrow::Copy { from, .. } | Arrow::Return { from, .. } if from == name => true,
             _ => false,
@@ -2443,7 +2454,7 @@ impl<'a> Ctx<'a> {
                     let incoming_copy = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Copy { to, .. } if to == name))
                         || after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { .. })))
                         || !before.is_some_and(has_value);
-                    let to_caller = self.arrows_at(b.row).any(|a| matches!(a, Arrow::Return { from, .. } if from == name));
+                    let to_caller = self.arrows_at(b.row).any(|a| place_source(a) && matches!(a, Arrow::Return { from, .. } if from == name));
                     if source || deref_copy {
                         events.push("duplicate");
                         if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
@@ -3235,14 +3246,6 @@ impl<'a> Ctx<'a> {
             lines.push(format!("{cond}, {n} goes out of scope here"));
             events.push(if early_exit || continues_on_drawing { "exit_path_scope_end" }
                 else if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
-        }
-        // A transfer's own MIR occurrence determines the dot receiving its
-        // clause. Do not borrow a same-row sibling's source or destination.
-        for transfer in &self.body.model.transfers {
-            if b.at != Some(transfer.at) || !self.place.locals.contains(&transfer.local)
-                || transfer.column != *name { continue; }
-            let text = transfer_title(self.body, transfer, &b.leg, exit_cond.as_deref());
-            if !lines.contains(&text) { lines.push(text); }
         }
         (events, lines, draw_drop)
     }
@@ -4074,7 +4077,7 @@ fn render_with(
             let Some((r, row_y)) = y_of(row) else { continue };
             if recording {
                 let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
-                contract::dot(&ctx, &vd.source_lines, &leg, row, line, hash, &events, members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
+                contract::dot(&ctx, &leg, row, line, hash, &events, members.get(&(leg.clone(), row)).map_or(&[][..], Vec::as_slice));
             }
             // A fork or join dot at its branch's anchor; an arm's other dot
             // on its fork row at the top of the arm's column (the end of
@@ -4196,14 +4199,45 @@ fn render_with(
         }
         // A statement note has no ownership stroke. Keep each named place's
         // identity and allocate margin space rather than overlapping a column.
-        let mut margin: BTreeMap<usize, Vec<(String, Vec<String>)>> = BTreeMap::new();
-        for ((row, name), texts) in scope_notes { margin.entry(row).or_default().push((name, texts)); }
+        let mut margin: BTreeMap<usize, Vec<(String, Vec<String>, Option<usize>)>> = BTreeMap::new();
+        for ((row, name), texts) in scope_notes { margin.entry(row).or_default().push((name, texts, None)); }
+        // One attachment mechanism for every transport: its exact dot, else
+        // a statement note anchored at the actual MIR occurrence. A note
+        // has no ownership stroke and never borrows a nearby column's identity.
+        for (index, transfer) in body.model.transfers.iter().enumerate() {
+            let text = transfer_title(body, transfer, &transfer.leg, None);
+            let targets: Vec<_> = pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index
+                && d.locals.contains(&transfer.local) && d.var == transfer.column && d.at.contains(&transfer.at))
+                .map(|(i, _)| i).collect();
+            if targets.is_empty() {
+                margin.entry(transfer.row).or_default().push((transfer.destination.clone(), vec![text], Some(index)));
+            } else {
+                for index in targets {
+                    append_drop_note(&mut pending_dots, index, &text);
+                    if contract::enabled() {
+                        let dot = &pending_dots[index];
+                        let line = rv_attrs::line_of(dot.row, &vd.panel_lines).unwrap_or(transfer.row);
+                        contract::transport(body, transfer, Some((&dot.var, line, Some(dot.hash), &dot.events)));
+                    }
+                }
+            }
+        }
         for (row, entries) in margin {
-            let Some((display_row, y)) = y_of(row) else { continue };
-            for (index, (name, texts)) in entries.iter().enumerate() {
+            let mut grouped: BTreeMap<String, (Vec<String>, Vec<usize>)> = BTreeMap::new();
+            for (name, texts, transfer) in entries {
+                let (clauses, transfers) = grouped.entry(name).or_default();
+                for text in texts { if !clauses.contains(&text) { clauses.push(text); } }
+                transfers.extend(transfer);
+            }
+            let Some((display_row, y)) = y_of(row) else {
+                if contract::enabled() { for (_, (_, transfers)) in grouped { for index in transfers { contract::transport(body, &body.model.transfers[index], None); } } }
+                continue;
+            };
+            for (index, (name, (texts, transfers))) in grouped.iter().enumerate() {
                 if contract::enabled() {
                     let line = rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(row);
-                    contract::statement_note(body.fn_line, line, name);
+                    contract::statement_note(body.fn_line, line, name, !transfers.is_empty());
+                    for index in transfers { contract::transport(body, &body.model.transfers[*index], Some((name, line, None, &[]))); }
                 }
                 let title = texts.join("&lt;br&gt;");
                 let x = width + 12 + index as i32 * 18;

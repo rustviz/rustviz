@@ -117,10 +117,8 @@ impl Origin<'_> {
 
 /// Where a call's whole result is inside another value (`contains_result`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Containment<'tcx> {
+pub(crate) struct Containment {
     pub path: Vec<usize>,
-    /// The value was converted by a cast to this type on the way.
-    pub cast: Option<rustc_middle::ty::Ty<'tcx>>,
 }
 
 /// One source alternative, with how it was reached.
@@ -716,27 +714,20 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// reference it returned, `&*r`) is in the value of `place` at `at`, on
     /// the paths from that call: the value itself, or a component of the
     /// new aggregates built around it, by operand index from the outside in.
-    /// A numeric cast on the way is a new value made from it (`cast`).
-    pub(crate) fn contains_result(&self, place: Place<'tcx>, at: Location, call: Location, stop: Stop<'_>) -> Option<Containment<'tcx>> {
+    /// A cast makes a new value and cannot preserve whole-result identity.
+    pub(crate) fn contains_result(&self, place: Place<'tcx>, at: Location, call: Location, stop: Stop<'_>) -> Option<Containment> {
         let provenance = self.value(place, at, stop);
         provenance.alternatives.iter().find_map(|t| match &t.origin {
             Origin::CallResult { call: c, projection } if *c == call && projection.is_empty() =>
-                Some(Containment { path: Vec::new(), cast: None }),
+                Some(Containment { path: Vec::new() }),
             Origin::Borrow { referent, .. } if matches!(&**referent,
                 Origin::CallResult { call: c, projection } if *c == call && projection.as_slice() == [ProjectionElem::Deref]) =>
-                Some(Containment { path: Vec::new(), cast: None }),
+                Some(Containment { path: Vec::new() }),
             Origin::New { at: built, what: "aggregate" } => self.operands(*built).into_iter().find_map(|(i, op)| {
                 let mut inner = self.contains_result(op, *built, call, stop)?;
                 inner.path.insert(0, i);
                 Some(inner)
             }),
-            Origin::New { at: built, what: "cast" } => {
-                let Some(StatementKind::Assign(a)) = self.body.basic_blocks[built.block].statements.get(built.statement_index).map(|s| &s.kind)
-                    else { return None };
-                let Rvalue::Cast(_, op, ty) = &a.1 else { return None };
-                let inner = self.contains_result(op.place()?, *built, call, stop)?;
-                Some(Containment { cast: Some(*ty), ..inner })
-            }
             _ => None,
         })
     }

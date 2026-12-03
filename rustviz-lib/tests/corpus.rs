@@ -34326,7 +34326,9 @@ fn scrutinee_move_is_on_the_parent_column() {
     ] {
         let rv = run_with_local_backend(name);
         let timeline = rv.timeline_panel_string();
-        let parent = dots_with_tooltip(&timeline, born);
+        // A receipt may share this dot; the ownership clause and column
+        // must remain even when provenance adds another tooltip line.
+        let parent = dots_listing(&timeline, born);
         let moved_text = format!("{}'s resource is moved", var);
         let moved = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
             // The move now also names its MIR destination. Keep checking
@@ -39794,7 +39796,11 @@ fn reassignment_dot_has_one_line() {
     let dot = tooltip_lines(&timeline).into_iter()
         .find(|l| l.iter().any(|t| t.contains("its previous resource is dropped")))
         .expect("a reassignment dot");
-    assert_eq!(dot, vec![
+    // Transport provenance may add a line, but acquisition and the old
+    // resource's drop must remain one combined clause (the #482 pin).
+    let ownership: Vec<_> = dot.into_iter().filter(|t|
+        t.contains("acquires ownership") || t.contains("previous resource")).collect();
+    assert_eq!(ownership, vec![
         "s acquires ownership of a new resource; its previous resource is dropped".to_owned(),
     ]);
 }
@@ -40000,7 +40006,9 @@ fn tuple_reassignment_dots_have_one_line() {
     let dots: Vec<Vec<String>> = tooltip_lines(&timeline).into_iter()
         .filter(|l| l.iter().any(|t| t.contains("its previous resource is dropped")))
         .collect();
-    let mut got: Vec<String> = dots.iter().map(|l| l.join(" | ")).collect();
+    let mut got: Vec<String> = dots.iter().map(|l| l.iter().filter(|t|
+        t.contains("acquires ownership") || t.contains("previous resource"))
+        .cloned().collect::<Vec<_>>().join(" | ")).collect();
     got.sort();
     assert_eq!(got, vec![
         "t acquires ownership of a new resource; its previous resource is dropped".to_owned(),
@@ -55027,7 +55035,8 @@ fn transfer_round_merge_interactions_intt1b() {
     // partial move: opt keeps its other parts.
     let svg = run_with_local_backend("match_guard_reads_binding").timeline_panel_string();
     let dot = tip(&svg, "opt@L7:dot:move").expect("payload move dot");
-    assert_eq!(dot, "Part of opt's resource (the Some payload of opt) is moved to t");
+    assert!(dot.contains("Part of opt's resource (the Some payload of opt) is moved to t"), "{dot}");
+    assert!(!dot.contains("opt's resource is moved to t"), "the whole Option is not moved: {dot}");
 }
 
 // Origin pins: borrowck MIR assigns the aggregate only after evaluating its
@@ -55572,7 +55581,7 @@ fn single_copy_sources_name_elements_payloads_and_constants() {
     // bb3 and bb4 copy different tuple fields into the same x local, then
     // join. The combined receipt must not imply that both copies run.
     let svg = run_with_local_backend("or_pattern_different_places_copy").timeline_panel_string();
-    check_review_tip(&svg, "x@L4:dot:", &["Copy from t.0 to x is possible here", "Copy from t.1 to x is possible here"], &[]);
+    check_review_tip(&svg, "x@L4:dot:", &["Depending on the path, Copy from t.0 to x", "Depending on the path, Copy from t.1 to x"], &[]);
 }
 
 // MIR stages each operand independently, then constructs the returned
@@ -55588,7 +55597,7 @@ fn single_returns_name_exact_sources_and_result_components() {
         ("p@L6:dot:", "Copy from (*p).right to field 1 of the return value for the caller", "Copy from p to the caller"),
         ("text@L10:dot:", "Move from text to field text of the return value for the caller", "text is copied"),
         ("count@L10:dot:", "Copy from count to field count of the return value for the caller", "count's resource"),
-        ("n@L14:dot:", "Copy from the Ok payload of r on the successful `?` path to n", "Copy from r to n"),
+        ("n@L14:dot:", "Copy from the Ok payload of the value previously taken from r on the successful `?` path to n", "Copy from r to n"),
         ("n@L15:dot:", "Copy from n to the Ok payload of the return value for the caller", "n's resource"),
         ("first@L27:dot:", "Copy from values[0] to first", "Copy from values to first"),
         ("item@L29:dot:", "Copy from tuple.0 to item", "Copy from tuple to item"),
@@ -56512,4 +56521,136 @@ fn single_handoff_liveness_is_not_a_loan_end_intu2() {
     assert!(text.contains("a stays borrowed while keep is in use"), "{text}");
     assert!(text.contains("last use of this reference in r"), "{text}");
     assert!(!text.contains("r's immutable borrow ends"), "{text}");
+}
+// TR1 witnesses live in rv3_transfer_destinations_tr1.rs. Its executable
+// assertions check pointer/value identity; MIR supplies the transfer paths.
+fn tr1_transfer_clause(fixture: &str, required: &[&str]) {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let marks = common::contract::svg_marks(&svg);
+    assert!(marks.iter().any(|m| required.iter().all(|s| m.text.contains(s))),
+        "{fixture}: no carrying mark states {required:?}");
+}
+
+#[test]
+fn tr1_tuple_swap_names_final_receiver() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["Move from the value previously taken from left to right"]);
+}
+#[test]
+fn tr1_nested_staging_names_final_field() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["b", "field 0 of field 1 of field pair of value"]);
+}
+#[test]
+fn tr1_producer_through_slot_has_receipt() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["(*slot)", "the value returned by make()"]);
+}
+#[test]
+fn tr1_loop_tuple_component_has_source() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "the .1 part of each element of values"]);
+}
+#[test]
+fn tr1_indirect_call_has_receipt() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["result receives the value returned by f()"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("rv3_transfer_destinations_tr1");
+    let facts = rv.facts().unwrap();
+    let checked = common::contract::check("rv3_transfer_destinations_tr1", &rv.timeline_panel_string(), &facts["contract"]);
+    let arrows: Vec<_> = checked.iter().filter(|j| j.elem == "arrow" && j.var == "f").collect();
+    assert!(!arrows.is_empty());
+    assert!(arrows.iter().all(|j| j.missing.iter().all(|q| q.0 != "ARROW.R1")), "{arrows:?}");
+}
+#[test]
+fn tr1_indirect_reference_has_caller_receipt() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["caller receives", "shared reference", "f() returns", "referent is not established"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_return_provenance").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.var == "f" && m.elem == "dot"
+        && m.text.contains("f's value is copied to the caller")), "The caller receives f's result, not the function pointer");
+}
+#[test]
+fn tr1_macro_element_has_final_source() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["element", "element 0 of values"]);
+}
+#[test]
+fn tr1_static_reference_has_caller_receipt() {
+    tr1_transfer_clause("return_static_ref", &["PRIMES[0]", "returned to the caller"]);
+}
+
+#[test]
+fn tr1_macro_input_and_return_keep_receipts() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["make()", "passed to format!"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the value returned by format!", "returned to the caller"]);
+}
+
+#[test]
+fn tr1_format_fields_keep_projected_inputs() {
+    // MIR borrows the fields for formatting; neither String is moved.
+    tr1_transfer_clause("book/c10_03_trait_impl", &["shared reference", "(*self).username", "passed to format!"]);
+    tr1_transfer_clause("book/c10_03_trait_impl", &["shared reference", "(*self).content", "passed to format!"]);
+    tr1_transfer_clause("book/c15_09_drop_early", &["shared reference", "(*self).data", "passed to println!"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c10_03_trait_impl").timeline_panel_string();
+    assert!(common::svg::rv_problems(&svg).is_empty(), "The carrying notes need valid SVG element identities");
+}
+
+#[test]
+fn tr1_question_mark_keeps_payload_source() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["checked", "the Ok payload of the value returned by fallible()", "successful `?` path"]);
+}
+
+#[test]
+fn tr1_cast_does_not_preserve_whole_result_identity() {
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["converting the value returned by wide() to u8", "returned to the caller"]);
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_transfer_destinations_tr1").timeline_panel_string();
+    assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.elem == "arrow" && m.var == "wide" && m.to == "caller"),
+        "259_u16 is converted to 3_u8; the caller does not receive wide's whole result");
+}
+
+#[test]
+fn tr1_written_multiline_call_is_not_exempt() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("rv3_transfer_destinations_tr1");
+    let facts = rv.facts().unwrap();
+    let candidates: Vec<_> = facts["contract"]["census"].as_array().unwrap().iter()
+        .filter(|c| c["rule"] == "CENSUS.TRANSFER" && matches!(c["from"].as_str(), Some("a" | "b"))
+            && c["fn_line"].as_u64() == Some(50)).collect();
+    assert!(candidates.len() >= 2, "written operands must stay in the inventory");
+    assert!(candidates.iter().all(|c| !c["status"].as_str().unwrap().contains("folded:")
+        && !c["status"].as_str().unwrap().contains("exempt:")), "{candidates:?}");
+}
+
+#[test]
+fn tr1_branch_producer_names_staged_destination_on_its_path() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("value_if_arm_reads_then_yields_1410").timeline_panel_string();
+    assert!(common::contract::svg_marks(&svg).iter().any(|m| m.line == 95
+        && m.text.contains("Else path") && m.text.contains("prepared for th")
+        && m.text.contains("new()")), "The call produces th's value on the else path, before the final store");
+}
+
+#[test]
+fn tr1_shadowed_receipts_have_verifiable_targets() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // A second destructuring loop reuses n/s. Its own MIR locals and column
+    // hashes identify its receipts; the private shadow suffix is not prose.
+    let rv = run_with_local_backend("for_tuple_pattern_borrow");
+    let facts = rv.facts().unwrap();
+    let checked = common::contract::check("for_tuple_pattern_borrow", &rv.timeline_panel_string(), &facts["contract"]);
+    let receipts: Vec<_> = checked.iter().filter(|j| j.elem == "census" && j.required.iter()
+        .any(|q| matches!(q.0.as_str(), "CENSUS.RESULT" | "CENSUS.STORE"))).collect();
+    assert!(!receipts.is_empty());
+    assert!(receipts.iter().all(|j| j.missing.is_empty()), "{receipts:?}");
+}
+
+#[test]
+fn tr1_receipt_targets_distinguish_events_on_one_row() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // MIR assigns a String::new result to t/t4 on the surviving branch.
+    // The receipt and join are different events on the same column/row.
+    let rv = run_with_local_backend("arm_value_after_early_exit_1501");
+    let facts = rv.facts().unwrap();
+    let checked = common::contract::check("arm_value_after_early_exit_1501", &rv.timeline_panel_string(), &facts["contract"]);
+    assert!(checked.iter().any(|j| j.elem == "census" && j.required.iter().any(|q| q.0 == "CENSUS.RESULT")));
+    assert!(checked.iter().all(|j| j.missing.iter().all(|q| q.0 != "CENSUS.RESULT")), "{checked:?}");
 }

@@ -2589,6 +2589,9 @@ pub(crate) struct BodyModel {
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
     pub transfers: Vec<transfers::Transfer>,
+    /// D13's operator/condition-copy exemptions, decided at MIR occurrences.
+    pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
+    pub transfer_inventory: Vec<(usize, String, String, &'static str, EffectId, bool)>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -3333,13 +3336,12 @@ fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &Model
 /// aggregate the operand is (`Box::new(P { name: f() })`); never a fresh
 /// borrow of an owned result (`&String::from("e")`) or a part of it.
 fn whole_result_reaches<'tcx>(body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
-    call: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> Option<super::flow::Containment<'tcx>> {
+    call: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> Option<super::flow::Containment> {
     let data = &body[to.block];
     let within = |p: Place<'tcx>| flow.flow.contains_result(p, to, call, flow.stop());
     match data.statements.get(to.statement_index).map(|st| &st.kind) {
         Some(StatementKind::Assign(a)) => match &a.1 {
             Rvalue::Use(op) => op.place().and_then(within),
-            Rvalue::Cast(_, op, ty) => op.place().and_then(within).map(|inner| super::flow::Containment { cast: Some(*ty), ..inner }),
             Rvalue::Aggregate(_, ops) => ops.iter().enumerate().find_map(|(i, op)| {
                 let mut inner = op.place().and_then(within)?;
                 inner.path.insert(0, i);
@@ -3532,6 +3534,15 @@ fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_middle::mir
 
 /// The typed place or loan a fact acts on (M0 item 1's slot).
 fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev, body_name: &str) -> EffectSlot {
+    if matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. }) {
+        let at = ev.occurrence.at;
+        if at.statement_index == body[at.block].statements.len() {
+            if let (TerminatorKind::Call { args, .. }, Some((place, _))) = (&body[at.block].terminator().kind, fact_transfer(tcx, body, facts, ev)) {
+                let slots: Vec<_> = args.iter().enumerate().filter(|(_, arg)| arg.node.place() == Some(place)).map(|(i, _)| i).collect();
+                if let [slot] = slots.as_slice() { return EffectSlot::Operand(*slot); }
+            }
+        }
+    }
     let loan = |loan: usize| {
         let origin = if facts.loans.iter().any(|info| info.loan == loan && info.source == "caller") { "caller" } else { "borrowck" };
         EffectSlot::Loan(LoanId { body: body_name.to_owned(), loan, origin })
@@ -3665,7 +3676,27 @@ impl BodyModel {
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
         // M0: the one value-flow service every tracer below asks.
         let flow = ModelFlow::new(tcx, body, facts);
-        let transfers = transfers::collect(tcx, body, facts, &flow);
+        let mut transfers = transfers::collect(tcx, body, facts, &flow);
+        let transfer_exemptions = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
+            if !matches!(ev.fact, Fact::Copy { .. }) { return None; }
+            let at = ev.occurrence.at;
+            let data = &body[at.block];
+            let reason = match data.statements.get(at.statement_index).map(|s| &s.kind) {
+                Some(StatementKind::Assign(a)) => match &a.1 {
+                    Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) => "operator",
+                    Rvalue::Discriminant(..) => "condition",
+                    _ => return None,
+                },
+                None => match data.terminator().kind {
+                    TerminatorKind::Call { call_source: rustc_middle::mir::CallSource::OverloadedOperator, .. } => "operator",
+                    TerminatorKind::Call { call_source: rustc_middle::mir::CallSource::MatchCmp, .. }
+                        | TerminatorKind::SwitchInt { .. } => "condition",
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some((ev.occurrence, reason))
+        }).collect();
         // Each drawn arm's executable edge into its conditional's join, with
         // the init state of every column on it (`Join::incoming`).
         let mut arm_ends: Vec<(SourceArm, usize)> = Vec::new();
@@ -4311,7 +4342,12 @@ impl BodyModel {
             let at = body.terminator_loc(block);
             let TerminatorKind::Call { func, args, destination, fn_span, target, .. } = &data.terminator().kind else { continue };
             ctx.writes.entry(at).or_default().insert(destination.local);
-            let Some(callee) = callee_name(tcx, func, *fn_span) else { continue };
+            let Some(callee) = callee_name(tcx, func, *fn_span).or_else(|| {
+                let operand = func.place()?;
+                let traced = flow.value(operand, at)?;
+                let super::flow::Origin::Place(place) = traced.origin else { return None };
+                resolved_place_label(tcx, body, facts, place).map(|(name, _)| name)
+            }) else { continue };
             let row = facts.call_relationships.call(at).map(|call| call.row)
                 .or_else(|| sample_of.get(&SegmentPoint::After(at)).map(|found| samples[found[0]].row))
                 .unwrap_or_else(|| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
@@ -4563,7 +4599,7 @@ impl BodyModel {
                                     record_locs.push(Some(at));
                                     arrows.push(result);
                                 }
-                                super::value_flow::ResultDestination::Return(path) => {
+                                super::value_flow::ResultDestination::Return(path, _) => {
                                     if return_is_unit { continue; }
                                     if destination.local != rustc_middle::mir::RETURN_PLACE
                                         && !whole_result_returned(body, &flow, at)
@@ -5811,13 +5847,36 @@ impl BodyModel {
             Arrow::Release { holder, .. } => holder.as_deref().is_some_and(|h| !displayed(h)),
         }).count();
         let rows = facts.rows.iter().map(|row| row.line);
+        let transfer_inventory: Vec<_> = facts.rows.iter().flat_map(|row| row.facts.iter()
+            .filter(|ev| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. } | Fact::Borrow { .. }))
+            .map(|ev| {
+                let (from, to, how) = match &ev.fact {
+                    Fact::Move { path, to, .. } => (path.clone(), to.clone(), "move"),
+                    Fact::Copy { path, to, .. } => (path.clone(), to.clone(), "copy"),
+                    Fact::Borrow { lender, holder, .. } => (lender.clone(), holder.clone(), "borrow"),
+                    _ => unreachable!(),
+                };
+                (row.line, from, to, how, EffectId {
+                body: body_name.clone(), occurrence: ev.occurrence,
+                slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: EffectKind::of(&ev.fact),
+            }, runs.contains(&ev.occurrence.at.block) && !body[ev.occurrence.at.block].is_cleanup) })).collect();
+        for transfer in transfers.iter_mut().filter(|t| t.source_side) {
+            transfer.proof.effects = transfer_inventory.iter().filter(|(_, _, _, _, id, _)| id.occurrence.at == transfer.at
+                && match &id.slot {
+                    EffectSlot::Place(p) => transfer.proof.source.as_ref() == Some(p)
+                        && matches!(id.role, EffectKind::Move | EffectKind::Copy),
+                    EffectSlot::Loan(l) => matches!(transfer.how, "shared" | "mut") && id.role == EffectKind::Borrow
+                        && facts.loans.iter().any(|info| info.loan == l.loan && info.issue == Some(transfer.at)),
+                    _ => false,
+                }).map(|(_, _, _, _, id, _)| id.clone()).collect();
+        }
         Self {
             call_kinds, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, payload_borrows, temporaries, identity,
-            transfers, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
+            transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }
 

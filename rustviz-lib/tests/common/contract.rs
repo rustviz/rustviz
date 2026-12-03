@@ -138,6 +138,31 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         _ => names(text, n) || n.contains("::") && names(text, n.rsplit("::").next().unwrap_or(n)),
     };
     match fact {
+        "protocol_transport" => {
+            name(arg(0)) && match arg(2) {
+                "for-loop" => any(&lc, &["iterator", "each element", "each pass"]),
+                "try" => any(&lc, &["`?`", "successful", "residual"]),
+                "closure-call" => any(&lc, &["closure call", "called", "call to"]),
+                "index" => any(&lc, &["element", "indexed", "[", "index"]),
+                "deref" => any(&lc, &["referent", "points to", "contents", "deref"]),
+                _ => false,
+            } && match arg(1) {
+                "copy" => any(&lc, &["cop", "receives", "gives"]),
+                "move" => any(&lc, &["mov", "receives", "gives"]),
+                _ => any(&lc, &["borrow", "reference"]),
+            }
+        }
+        "transport_clause" => {
+            let how = match arg(0) {
+                "copy" => "copy", "move" => "move", "receipt" => "receives",
+                "return" => "returned", "argument" => "passed", "shared" => "shared reference", "mut" => "mutable reference",
+                "constant" => "constant", "carried" => "travels with", _ => return false,
+            };
+            // Both endpoints must occur in the same clause. An unrelated
+            // neighbour that merely mentions the destination is not a fold.
+            text.split(" || ").flat_map(|mark| mark.split(" | ")).any(|clause| clause.to_lowercase().contains(how)
+                && names(clause, arg(1)) && names(clause, arg(2)))
+        }
         "name" => name(arg(0)),
         "names_all" => args.iter().all(|a| name(a)),
         "part" => {
@@ -417,11 +442,21 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         let var = c["var"].as_str().unwrap_or("").to_owned();
         let lines: Vec<usize> = c["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_u64().map(|l| l as usize)).collect();
         let line = lines.first().copied().unwrap_or(0);
+        let target = |m: &&SvgMark| c["target"].as_array().is_none_or(|t| {
+            t[0].as_str() == Some(m.elem.as_str()) && match t[1].as_u64() {
+                Some(hash) => m.hash == hash.to_string(), None => m.hash.is_empty(),
+            } && t.get(2).and_then(|d| d.as_str()).is_none_or(|detail| m.detail == detail)
+        });
         if rule == "CENSUS.TRANSFER" {
             let status = c["status"].as_str().unwrap_or("").to_owned();
             let (from, to) = (c["from"].as_str().unwrap_or(""), c["to"].as_str().unwrap_or(""));
             let kind = "census:transfer".to_owned();
-            let ok = !status.ends_with(" not_drawn") && !status.ends_with(" no_model_arrow");
+            let carrying_text = marks.iter().filter(target).filter(|m| lines.contains(&m.line) && (m.var == var || m.to == var))
+                .map(|m| m.text.as_str()).collect::<Vec<_>>().join(" || ");
+            let fold = c["required"].is_object().then(|| req_of(&c["required"]));
+            let ok = status.ends_with(" drawn") || status.contains(" exempt:")
+                || status.contains(" folded:") && c["target"].is_array()
+                    && fold.as_ref().is_some_and(|q| states(&q.2, &q.3, &carrying_text));
             // (A borrow passed to a call is drawn as the call's icon on the
             // lender's column.)
             // (The census names a place by its variable; a field's arrow
@@ -446,7 +481,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         // a temporary or a note), in this body.
         let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
             && r["line"].as_u64() == Some(m.line as u64));
-        let cands: Vec<&SvgMark> = marks.iter().filter(|m| (var.is_empty() || m.var == var) && in_body(m)
+        let cands: Vec<&SvgMark> = marks.iter().filter(target).filter(|m| (var.is_empty() || m.var == var) && in_body(m)
             && lines.iter().any(|&l| l >= m.line && l <= m.line_end.unwrap_or(m.line))).collect();
         let text = cands.iter().map(|m| m.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
         let stated = states(&q.2, &q.3, &text);
@@ -588,4 +623,28 @@ fn loan_end_subject_is_the_whole_place() {
     assert!(claims("borrow_ends", &["h.r".to_owned()], field).is_some());
     assert!(claims("borrow_ends", &args, "r's shared borrow ends").is_some());
     assert!(claims("borrow_ends", &args, &format!("{field}; r's shared borrow ends")).is_some());
+}
+
+#[test]
+fn transfer_fold_requires_one_clause_on_its_selected_mark() {
+    let args = vec!["move".to_owned(), "source".to_owned(), "destination".to_owned()];
+    assert!(states("transport_clause", &args, "Move from source to destination"));
+    assert!(!states("transport_clause", &args, "source is moved | destination holds a value"));
+    assert!(!states("transport_clause", &args, "source is moved || destination holds a value"));
+    let svg = r#"<svg><circle data-rv-kind="dot" data-rv-var="source" data-rv-line="3" data-hash="7" data-tooltip-text="Move from source to destination"/></svg>"#;
+    let contract = serde_json::json!({"marks": [], "census": [{
+        "rule": "CENSUS.TRANSFER", "var": "source", "lines": [3], "from": "source", "to": "destination",
+        "status": "move folded:transport", "target": ["dot", 8],
+        "required": {"rule": "CENSUS.TRANSFER", "kind": "census:transfer", "fact": "transport_clause", "args": args}
+    }]});
+    assert!(!check("fixture", svg, &contract).last().unwrap().missing.is_empty());
+    let mut correct = contract;
+    correct["census"][0]["target"][1] = serde_json::json!(7);
+    assert!(check("fixture", svg, &correct).last().unwrap().missing.is_empty());
+    // Another event on the same column and row cannot carry this fold.
+    correct["census"][0]["target"] = serde_json::json!(["dot", 7, "move"]);
+    assert!(!check("fixture", svg, &correct).last().unwrap().missing.is_empty());
+    // A protocol label plus a nearby sentence is not an identified mark.
+    correct["census"][0]["target"] = serde_json::Value::Null;
+    assert!(!check("fixture", svg, &correct).last().unwrap().missing.is_empty());
 }
