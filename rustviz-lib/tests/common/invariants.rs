@@ -58,6 +58,20 @@ pub const KNOWN_INVARIANT_FAILURES: &[(&str, &str, u32)] = &[
     // Ownership failures that predate the geometry fixes in #1907.
 ];
 
+/// Listed violations the single-source renderer (`RV3_SINGLE=1`) no
+/// longer draws, though the default renderer still does: GONE under
+/// single, so the comparison leaves them out there. Verified on the
+/// single renders: 1625's event-on-dead-column and 1645's
+/// drop-of-moved-value-at-reassign no longer occur (gate report).
+pub const GONE_UNDER_SINGLE: &[(&str, &str)] = &[
+    ("known_bugs/1625_repoint_live_reborrow", "event-on-dead-column"),
+    ("known_bugs/1645_move_then_two_reassigns", "drop-of-moved-value-at-reassign"),
+];
+
+fn listed_for_this_renderer(snippet: &str, invariant: &str) -> bool {
+    !(std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") && GONE_UNDER_SINGLE.contains(&(snippet, invariant)))
+}
+
 /// Former replay diagnostic cases. Run the table boundary invariant on
 /// all six independently of the corpus filters used by the invariant gate.
 pub const FACT_BOUNDARY_REPROS: &[(&str, u32)] = &[
@@ -948,8 +962,8 @@ fn loan_kinds_into(
 /// it, for the snippets in `checked`) and `KNOWN_INVARIANT_FAILURES`:
 /// one paragraph per new violation, and per listed one that's gone.
 pub fn report(found: &BTreeMap<(String, &'static str), Vec<String>>, checked: &HashSet<String>) -> String {
-    let known: BTreeMap<(&str, &str), u32> =
-        KNOWN_INVARIANT_FAILURES.iter().map(|(s, i, n)| ((*s, *i), *n)).collect();
+    let known: BTreeMap<(&str, &str), u32> = KNOWN_INVARIANT_FAILURES.iter()
+        .filter(|(s, i, _)| listed_for_this_renderer(s, i)).map(|(s, i, n)| ((*s, *i), *n)).collect();
     let mut out = String::new();
     for ((snippet, inv), whats) in found {
         if known.contains_key(&(snippet.as_str(), *inv)) {
