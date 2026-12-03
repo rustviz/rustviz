@@ -46,6 +46,7 @@ mod runtime;
 pub mod schema;
 pub mod table;
 pub(crate) mod value_flow;
+pub(crate) mod teaching;
 
 use rustc_hir::def::DefKind;
 use rustc_middle::ty::TyCtxt;

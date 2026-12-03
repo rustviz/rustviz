@@ -105,7 +105,7 @@ fn usable(lc: &str, how: &str) -> bool {
         "full" => any(lc, &["owner", "owns", "holds", "usable", "can be used", "can read", "acquires", "value", "resource"]),
         "readonly" => any(lc, &["read-only", "read only", "only read", "can read", "shared", "immutably borrowed", "can't be modified",
             "can't be changed", "can't be written", "can't be mutated", "cannot be modified"]),
-        "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "not usable",
+        "unusable" => any(lc, &["can't be used", "cannot be used", "mutably borrowed", "unusable", "can't be read", "can't use", "cannot use", "not usable",
             "can't be accessed", "no access"]),
         "partial" => any(lc, &["partial", "partly", "part of", "as a whole", "rest of", "some of its", "moved out of"]),
         "maybe" => any(lc, &["may ", "might", "maybe", "some paths", "possibly", "one path", "if ", "depending", "borrow checker"]),
@@ -120,7 +120,8 @@ fn dropped(lc: &str, how: &str) -> bool {
         "nothing_to_drop" => any(lc, &["nothing is dropped", "nothing to drop", "no resource is dropped", "no value is dropped", "isn't dropped",
             "not dropped", "drops nothing", "nothing left to drop", "was moved", "already moved", "moved out", "no value to drop",
             "no resource to drop", "nothing is freed", "has no value", "holds no", "was never"]),
-        "drops_rest" => drop && any(lc, &["rest", "remaining", "other field", "still-owned", "initialized part", "field", "parts", "what's left", "allocation"]),
+        "drops_rest" => drop && any(lc, &["rest", "remaining", "other field", "still-owned", "initialized part", "field", "parts", "what's left", "allocation",
+            "so only", "values that are still there"]),
         "drops_if_init" => drop && any(lc, &["if ", "only", "still", "whether", "flag", "may", "on the path", "path"]),
         _ => drop,
     }
@@ -471,6 +472,9 @@ pub struct Tally {
     pub rules: BTreeMap<(bool, String), (usize, usize, usize)>,
     /// (fixture, rule) -> (missing, forbidden), for the baseline.
     pub per_fixture: BTreeMap<(String, String), (usize, usize)>,
+    /// fixture -> (drawn marks that carry required facts, those facts),
+    /// so a coverage gain can't come from a mark disappearing.
+    pub carrying: BTreeMap<String, (usize, usize)>,
 }
 
 impl Tally {
@@ -489,6 +493,11 @@ impl Tally {
         for r in &j.required {
             let e = self.rules.entry((book, r.0.clone())).or_default();
             e.0 += 1;
+        }
+        if j.elem != "census" && !j.required.is_empty() {
+            let e = self.carrying.entry(j.fixture.clone()).or_default();
+            e.0 += 1;
+            e.1 += j.required.len();
         }
         for r in &j.missing {
             self.rules.entry((book, r.0.clone())).or_default().1 += 1;
@@ -525,6 +534,8 @@ impl Tally {
             let b = self.rules.get(&(true, r.clone())).copied().unwrap_or_default();
             s.push_str(&format!("{:<18} {:>7} {:>7} {:>6}   {:>5} {:>5} {:>4}\n", r, a.0, a.1, a.2, b.0, b.1, b.2));
         }
+        let carrying = self.carrying.values().fold((0, 0), |(m, r), c| (m + c.0, r + c.1));
+        s.push_str(&format!("\ncontract-carrying: marks {} required {}\n", carrying.0, carrying.1));
         s.push_str(&format!("\n{}\n", self.summary_line()));
         s
     }

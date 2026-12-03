@@ -677,6 +677,8 @@ pub(super) fn dot(
             Fact::Borrow { lender, holder, kind: lk, loan } => {
                 let kind = "dot:borrow";
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+                // (A closure's unique capture excludes other code, as `mut` does: E0501.)
+                let exclusive = matches!(*lk, "mut" | "unique");
                 let lk = if *lk == "mut" { "mut" } else { "shared" };
                 if *holder == name {
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
@@ -691,7 +693,7 @@ pub(super) fn dot(
                         Err(why) => m.info.push(format!("LEND.R2: holder {holder:?} ({why})")),
                     }
                     if lender != &name { m.required.push(req("LEND.R1", kind, "part", &[&part_words(lender)])); }
-                    m.required.push(req("LEND.R3", kind, "usable", &[if lk == "mut" { "unusable" } else { "readonly" }]));
+                    m.required.push(req("LEND.R3", kind, "usable", &[if exclusive { "unusable" } else { "readonly" }]));
                 }
             }
             Fact::BorrowEnd { lender, holder, loan, .. } => {
@@ -1092,4 +1094,13 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
         });
     }
+}
+
+/// A statement note in the margin (a drop with no column to carry it,
+/// e.g. a temporary's): a mark the censuses can find; it requires nothing.
+pub(super) fn statement_note(fn_line: usize, line: usize, var: &str) {
+    let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
+        kinds: vec!["note:drop"], ..Default::default() };
+    general_forbidden(&mut mark, "note:drop", line);
+    push_mark(mark);
 }

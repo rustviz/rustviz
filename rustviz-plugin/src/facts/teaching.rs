@@ -1,0 +1,213 @@
+//! Effects whose values have no column: closure environments and RefMut guards.
+//! These adapters retain MIR identity until a proven source column is selected.
+use std::collections::{BTreeMap, BTreeSet};
+
+use rustc_middle::mir::{Body, Location, Operand, Place, ProjectionElem, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::ty::{TyCtxt, TyKind};
+use rustc_span::Symbol;
+
+use super::{BodyFacts, DropRoute, Fact, TempValue};
+use super::call_relationships::CallKind;
+use crate::svg_generator::data::CapturedFate;
+
+#[derive(Default)]
+pub(crate) struct TeachingEffects {
+    pub captures: BTreeMap<(String, usize), (String, bool)>,
+    pub calls: BTreeMap<(String, usize), Vec<CapturedFate>>,
+    pub writes: BTreeSet<(String, usize, CaptureWrite)>,
+    pub guards: BTreeSet<(String, usize, GuardEffect)>,
+    /// The MIR TempDrop occurrences behind the guard drops above: the
+    /// RefCell's column and row that state each.
+    pub guard_drops: BTreeMap<Location, (String, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CaptureWrite { Value, Reference, ThroughValue }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum GuardEffect { Write, Drop, ConditionalDrop }
+
+/// A unique reaching definition, stopping at merges and writes to the slot.
+/// No line proximity, local-number ordering, or source spelling is evidence.
+fn definition<'tcx>(body: &Body<'tcx>, mut at: Location, place: Place<'tcx>) -> Option<Location> {
+    place.as_local()?;
+    let mut seen = BTreeSet::new();
+    while seen.insert(at.block) {
+        for (i, stmt) in body[at.block].statements[..at.statement_index].iter().enumerate().rev() {
+            match &stmt.kind {
+                StatementKind::Assign(a) if a.0.local == place.local && !a.0.is_indirect() =>
+                    return (a.0 == place).then_some(Location { block: at.block, statement_index: i }),
+                StatementKind::StorageDead(l) | StatementKind::StorageLive(l) if *l == place.local => return None,
+                _ => {}
+            }
+        }
+        let &[pred] = body.basic_blocks.predecessors()[at.block].as_slice() else { return None };
+        let term = body[pred].terminator();
+        if let TerminatorKind::Call { destination, target: Some(target), .. } = term.kind {
+            if target != at.block { return None; }
+            if destination.local == place.local {
+                return (destination == place).then_some(body.terminator_loc(pred));
+            }
+        }
+        if body[pred].is_cleanup { return None; }
+        at = body.terminator_loc(pred);
+    }
+    None
+}
+
+/// Trace a receiver through references and the language's Deref protocol.
+/// An opaque call never supplies a guessed lender.
+fn receiver_column<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
+    mut at: Location, mut place: Place<'tcx>, root: bool,
+) -> Option<String> {
+    let names = super::places::Names::new(tcx, body);
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert((at, place)) {
+        if let Some((name, _, _)) = names.root(place) {
+            return if root { Some(name) } else { names.name(tcx, body, place) };
+        }
+        if place.projection.first() == Some(&ProjectionElem::Deref) {
+            place = Place::from(place.local);
+        }
+        at = definition(body, at, place)?;
+        let data = &body[at.block];
+        if let Some(stmt) = data.statements.get(at.statement_index) {
+            let StatementKind::Assign(a) = &stmt.kind else { return None };
+            place = match a.1 {
+                Rvalue::Ref(_, _, p) | Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) => p,
+                _ => return None,
+            };
+        } else {
+            let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return None };
+            let (def, _) = func.const_fn_def()?;
+            if !tcx.trait_of_assoc(def).is_some_and(|id|
+                Some(id) == tcx.lang_items().deref_trait() || Some(id) == tcx.lang_items().deref_mut_trait())
+            { return None; }
+            place = args.first()?.node.place()?;
+        }
+    }
+    None
+}
+
+fn is_refmut(tcx: TyCtxt<'_>, ty: rustc_middle::ty::Ty<'_>) -> bool {
+    ty.ty_adt_def().is_some_and(|def| tcx.is_diagnostic_item(Symbol::intern("RefCellRefMut"), def.did()))
+}
+
+pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> TeachingEffects {
+    let mut out = TeachingEffects::default();
+    let names = super::places::Names::new(tcx, body);
+    let row = |at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line;
+    for cap in &facts.call_relationships.captures {
+        let Some(source) = &cap.source else { continue };
+        let StatementKind::Assign(aggregate) = &body[cap.aggregate.block].statements[cap.aggregate.statement_index].kind else { continue };
+        let target = names.name(tcx, body, aggregate.0).map(|n| (n, false)).or_else(|| {
+            body.basic_blocks.iter_enumerated().find_map(|(bb, data)| {
+                if data.is_cleanup { return None; }
+                let TerminatorKind::Call { func, args, .. } = &data.terminator().kind else { return None };
+                let at = body.terminator_loc(bb);
+                if !args.iter().filter_map(|a| a.node.place()).any(|p| definition(body, at, p) == Some(cap.aggregate)) { return None; }
+                let (def, _) = func.const_fn_def()?;
+                Some((tcx.def_path_str(def), true))
+            })
+        });
+        if let Some(target) = target {
+            if cap.transfer == super::call_relationships::CaptureTransfer::Move {
+                out.captures.insert((source.clone(), cap.row), target);
+            }
+        }
+        let Some(id) = cap.closure.as_local() else { continue };
+        let child = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id).body;
+        let child_names = super::places::Names::new(tcx, child);
+        for (alias, _, kind) in &child_names.aliases {
+            // The environment field is the upvar index, not a source name.
+            if !alias.projection.iter().find_map(|p| match p {
+                ProjectionElem::Field(f, _) => Some(f.index()), _ => None,
+            }).is_some_and(|f| f == cap.field) { continue; }
+            for data in child.basic_blocks.iter().filter(|b| !b.is_cleanup) {
+                for stmt in &data.statements {
+                    let StatementKind::Assign(a) = &stmt.kind else { continue };
+                    if !super::places::place_under(a.0, *alias) { continue; }
+                    let line = tcx.sess.source_map().lookup_char_pos(stmt.source_info.span.source_callsite().lo()).line;
+                    // A one-line closure shares its creation row. State its body
+                    // condition explicitly; never claim the write runs at capture.
+                    let how = if *kind != super::places::Capture::ByValue { CaptureWrite::Reference }
+                        else if a.0.projection[alias.projection.len()..].contains(&ProjectionElem::Deref) { CaptureWrite::ThroughValue }
+                        else { CaptureWrite::Value };
+                    out.writes.insert((source.clone(), line, how));
+                }
+            }
+        }
+    }
+    for call in &facts.call_relationships.calls {
+        if call.kind != CallKind::FnOnce { continue; }
+        let TerminatorKind::Call { args, .. } = &body[call.location.block].terminator().kind else { continue };
+        let Some(receiver) = args.first().and_then(|a| a.node.place()) else { continue };
+        let TyKind::Closure(def, args) = *receiver.ty(body, tcx).ty.kind() else { continue };
+        let Some(name) = receiver_column(tcx, body, call.location, receiver, false) else { continue };
+        let mut fates = Vec::new();
+        for (field, outcomes) in call.capture_fates.iter().enumerate() {
+            // A by-reference field's fate describes the reference, not the
+            // captured lender. Only account for values actually moved in.
+            let mut sources = facts.call_relationships.captures(def, field)
+                .filter(|c| c.transfer == super::call_relationships::CaptureTransfer::Move)
+                .filter_map(|c| c.source.as_ref());
+            let Some(source) = sources.next() else { continue };
+            if !sources.all(|s| s == source) { continue; }
+            fates.push(CapturedFate { name: source.clone(), outcomes: outcomes.clone(),
+                needs_drop: args.as_closure().upvar_tys()[field].needs_drop(tcx, body.typing_env(tcx)),
+                borrowed: call.borrowed_captures.contains(&field) });
+        }
+        out.calls.insert((name, call.row), fates);
+    }
+    // Associate each standard RefCell::borrow_mut result with its receiver by
+    // typed MIR operands. Its drop comes from the ElaborateDrops-backed facts.
+    let mut guards = BTreeMap::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup) {
+        let TerminatorKind::Call { func, args, destination, .. } = &data.terminator().kind else { continue };
+        if !is_refmut(tcx, destination.ty(body, tcx).ty) { continue; }
+        let Some((def, _)) = func.const_fn_def() else { continue };
+        let standard = tcx.inherent_impl_of_assoc(def).is_some_and(|id| tcx.type_of(id).instantiate_identity().skip_normalization().ty_adt_def()
+            .is_some_and(|adt| tcx.is_diagnostic_item(Symbol::intern("RefCell"), adt.did())))
+            && tcx.item_name(def) == Symbol::intern("borrow_mut");
+        if !standard { continue; }
+        let Some(arg) = args.first().and_then(|a| a.node.place()) else { continue };
+        let at = body.terminator_loc(bb);
+        if let Some(column) = receiver_column(tcx, body, at, arg, true) {
+            guards.insert(destination.local, (at, column));
+        }
+    }
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup) {
+        let TerminatorKind::Call { func, args, destination, .. } = &data.terminator().kind else { continue };
+        let Some((def, _)) = func.const_fn_def() else { continue };
+        if tcx.trait_of_assoc(def) != tcx.lang_items().deref_mut_trait() { continue; }
+        let at = body.terminator_loc(bb);
+        let Some(arg) = args.first().and_then(|a| a.node.place()) else { continue };
+        let Some((borrow, guard)) = super::call_wording::operand_borrow(body, at, arg) else { continue };
+        let Some((created, column)) = guards.get(&guard.local) else { continue };
+        if guard.as_local().is_none() || definition(body, borrow, guard) != Some(*created) { continue; }
+        for (wb, block) in body.basic_blocks.iter_enumerated().filter(|(_, b)| !b.is_cleanup) {
+            for (i, stmt) in block.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &stmt.kind else { continue };
+                let at_write = Location { block: wb, statement_index: i };
+                if a.0.local == destination.local && a.0.projection.first() == Some(&ProjectionElem::Deref)
+                    && definition(body, at_write, *destination) == Some(at)
+                { out.guards.insert((column.clone(), row(at_write), GuardEffect::Write)); }
+            }
+        }
+    }
+    for r in &facts.rows {
+        for ev in &r.facts {
+            if ev.drop_route == DropRoute::Unwind { continue; }
+            let Fact::TempDrop { place, remainder, early_exit, .. } = &ev.fact else { continue };
+            let Some((created, column)) = guards.get(&place.local) else { continue };
+            if !place.projection.is_empty() || remainder.value == TempValue::Empty { continue; }
+            // A later definition could be a different guard. Require the same
+            // reaching constructor at the destructor's original MIR location.
+            if definition(body, ev.occurrence.at, Place::from(place.local)) != Some(*created) { continue; }
+            let how = if remainder.value == TempValue::Conditional { GuardEffect::ConditionalDrop } else { GuardEffect::Drop };
+            out.guards.insert((column.clone(), early_exit.unwrap_or(r.line), how));
+            out.guard_drops.insert(ev.occurrence.at, (column.clone(), early_exit.unwrap_or(r.line)));
+        }
+    }
+    out
+}

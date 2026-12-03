@@ -23,6 +23,9 @@ use rustc_utils::BodyExt;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "transfers.rs"]
+pub(crate) mod transfers;
+
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
 // ---------------------------------------------------------------------------
@@ -359,6 +362,14 @@ pub(crate) struct ArrowRecord {
     pub place: Option<String>,
     /// The same place in source terms (`*list[_]`, `pair.0`, `*b`).
     pub place_label: Option<String>,
+    /// A typed enum projection in teaching language. The MIR spelling in
+    /// `place_label` remains the identity used by the model.
+    pub payload_label: Option<String>,
+    /// The assignment which installs a call result in its destination.
+    /// In a multiline literal this differs from the producer's location.
+    pub result_store: Option<String>,
+    /// A destination with no column, such as an aggregate literal.
+    pub destination_label: Option<String>,
     /// Whether the transferred place is a projection of its local (a field,
     /// a pointee, an element), not the whole column.
     pub projected: bool,
@@ -375,6 +386,9 @@ pub(crate) struct ArrowRecord {
     /// T1: the producer callee when this arrow's source is a call's return
     /// value (only set when that call has a normal return edge).
     pub from_call: Option<String>,
+    /// The consuming call occurrence for a call-result argument. Two calls
+    /// of the same function must not collapse to one invocation.
+    pub consumer: Option<String>,
     /// D13: the desugared protocol of `from_call`, when `from_call` is set.
     pub from_protocol: Option<&'static str>,
     /// D13: the desugared protocol this transfer belongs to, when the call is
@@ -402,6 +416,16 @@ pub(crate) struct ArrowRecord {
     pub release_holder_proven: bool,
     /// Other restrictions on the lender at this exact end's successor.
     pub release_remaining: Vec<usize>,
+    /// Holder liveness ends independently of the loan's NLL restriction.
+    pub hold_end: bool,
+    /// Samples of this exact occurrence, shared with ModelBoundary::sample.
+    pub release_samples: Vec<usize>,
+    pub release_columns: Vec<String>,
+    /// Candidates proven at this occurrence, never pooled by display row.
+    pub release_holders: Vec<String>,
+    /// Named successor slots whose origins still contain this loan.
+    pub continuing_holders: Vec<String>,
+    pub continuing_iterator: bool,
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -583,6 +607,85 @@ pub(crate) fn resolved_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, f
         }
     }
     Some((out, !place.projection.is_empty()))
+}
+
+/// Name enum payloads from the typed projection, including nested and
+/// multi-field variants. No parsing of a printed MIR place is involved.
+fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, place: Place<'tcx>) -> Option<String> {
+    let place = super::resolve_temp_deref(tcx, body, place);
+    if !place.projection.iter().any(|p| matches!(p, ProjectionElem::Downcast(..))) { return None; }
+    let mut label = facts.bindings.locals.get(&place.local)?.clone();
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(body.local_decls[place.local].ty);
+    let mut prose = false;
+    for elem in place.projection.iter() {
+        let base = ty;
+        ty = base.projection_ty(tcx, elem);
+        match elem {
+            ProjectionElem::Downcast(..) => {}
+            ProjectionElem::Field(field, _) => {
+                if let Some(variant) = base.variant_index {
+                    let variant = base.ty.ty_adt_def()?.variant(variant);
+                    let payload = format!("the {} payload of {label}", variant.name);
+                    label = if variant.fields.len() == 1 { payload }
+                        else { format!("field {} of {payload}", variant.fields[field].name) };
+                    prose = true;
+                } else {
+                    let field = match base.ty.kind() {
+                        rustc_middle::ty::Adt(adt, _) => adt.non_enum_variant().fields[field].name.to_string(),
+                        _ => field.index().to_string(),
+                    };
+                    label = if prose { format!("field {field} of {label}") } else { format!("{label}.{field}") };
+                }
+            }
+            ProjectionElem::Deref => label = if prose { format!("the value pointed to by {label}") } else { format!("*{label}") },
+            // An unknown element is not an exact payload location.
+            _ => return None,
+        }
+    }
+    Some(label)
+}
+
+/// A literal is a real destination even when MIR stages it in an unnamed
+/// local. Keep the aggregate's type and the caller destination when known.
+fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<String> {
+    if is_macro_expansion(body.source_info(at).span) { return None; }
+    let StatementKind::Assign(mut assign) = body[at.block].statements.get(at.statement_index)?.kind.clone() else { return None };
+    let mut seen = BTreeSet::new();
+    // MIR evaluates aggregate operands into temporaries before assembling
+    // them. Follow only a single-definition temporary and its unique value
+    // consumer, stopping at any named binding or ambiguous use.
+    while !matches!(assign.1, Rvalue::Aggregate(..)) {
+        let local = assign.0.as_local()?;
+        if facts.bindings.locals.contains_key(&local) || !seen.insert(local) || single_temp_def(body, local).is_none() { return None; }
+        let mut consumers = body.basic_blocks.iter().filter(|data| !data.is_cleanup)
+            .flat_map(|data| &data.statements).filter_map(|stmt| match &stmt.kind {
+                StatementKind::Assign(a) if match &a.1 {
+                    Rvalue::Use(op) => op.place() == Some(Place::from(local)),
+                    Rvalue::Aggregate(_, ops) => ops.iter().any(|op| op.place() == Some(Place::from(local))),
+                    _ => false,
+                } => Some(a),
+                _ => None,
+            });
+        let next = consumers.next()?;
+        if consumers.next().is_some() { return None; }
+        assign = next.clone();
+    }
+    let Rvalue::Aggregate(kind, _) = &assign.1 else { unreachable!() };
+    // Fn* dispatch packages written arguments in a compiler-created tuple.
+    // D13 folds that protocol; it is not a tuple literal the student wrote.
+    if matches!(**kind, rustc_middle::mir::AggregateKind::Tuple)
+        && body.basic_blocks.iter_enumerated().any(|(bb, data)| match &data.terminator().kind {
+            TerminatorKind::Call { args, .. } => args.iter().any(|a| a.node.place() == Some(assign.0))
+                && occurrence_protocol(tcx, body, body.terminator_loc(bb)) == Some("closure-call"),
+            _ => false,
+        }) { return None; }
+    let what = match **kind {
+        rustc_middle::mir::AggregateKind::Tuple => "a tuple".to_owned(),
+        rustc_middle::mir::AggregateKind::Array(_) => "an array".to_owned(),
+        rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => format!("a {} value", tcx.adt_def(def).variant(variant).name),
+        _ => return None,
+    };
+    Some(if assign.0.local == rustc_middle::mir::RETURN_PLACE { format!("{what} returned to the caller") } else { what })
 }
 
 /// An arrow between two places, from one fact effect.
@@ -1139,7 +1242,7 @@ impl Permission {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop }
+pub(crate) enum EffectKind { Init, Move, Copy, Borrow, BorrowEnd, HoldEnd, Repoint, Drop, ScopeEnd, StorageDead, TempDrop, ValueTransfer }
 
 impl EffectKind {
     fn of(fact: &Fact) -> Self {
@@ -1173,6 +1276,8 @@ pub(crate) struct DropEffect {
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ModelBoundary {
+    /// Exact MIR sample, including its CFG edge; None for structural marks.
+    pub sample: Option<usize>,
     pub row: usize,
     pub leg: String,
     pub changed: bool,
@@ -1278,6 +1383,16 @@ pub(crate) struct ModelWrite {
     pub replacing_how: Option<&'static str>,
 }
 
+/// A pattern binding borrows a projected payload at this assignment. Its
+/// parent loan may have started at the match head; that is a different effect.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct PayloadBorrow {
+    pub at: String,
+    pub column: String,
+    pub label: String,
+    pub mutable: bool,
+}
+
 /// A compiler temporary tracked as a model place (`BodyFacts::temps` and
 /// `Fact::TempDrop`), linking `Lender::Temporary(local)` to its synthetic place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1316,6 +1431,7 @@ pub(crate) struct ReleaseNote {
     pub leg: String,
     pub condition: String,
     pub holder_proven: bool,
+    pub samples: Vec<usize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1334,6 +1450,8 @@ pub(crate) struct BodyModel {
     pub arrow_records: Vec<ArrowRecord>,
     /// Ends on a different path from the holder's drawn continuation (D10/D12).
     pub release_notes: Vec<ReleaseNote>,
+    /// Exact source/receiver clauses keyed by MIR local and occurrence.
+    pub transfers: Vec<transfers::Transfer>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -1353,8 +1471,10 @@ pub(crate) struct BodyModel {
     pub return_is_unit: bool,
     /// Whether the body's MIR return type is `Copy`.
     pub return_is_copy: bool,
+    pub return_is_ref: bool,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
+    pub payload_borrows: Vec<PayloadBorrow>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
 }
@@ -2008,6 +2128,7 @@ impl BodyModel {
         // Fact effects, with the samples they occupy.
         // (Each effect's place name, kind, and MIR local when the fact names it.)
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
+        let transfers = transfers::collect(tcx, body, facts);
         // Each drawn arm's executable edge into its conditional's join, with
         // the init state of every column on it (`Join::incoming`).
         let mut arm_ends: Vec<(SourceArm, usize)> = Vec::new();
@@ -2048,7 +2169,7 @@ impl BodyModel {
         let ret_ty = tcx.erase_and_anonymize_regions(body.return_ty());
         let return_is_unit = ret_ty.is_unit();
         let return_is_copy = tcx.type_is_copy_modulo_regions(typing_env, ret_ty);
-        let mut release_candidates: BTreeMap<(usize, usize), Vec<String>> = BTreeMap::new();
+
         let body_name = tcx.def_path_str(function.body);
         let callee_at = |at: rustc_middle::mir::Location| -> Option<String> {
             let data = body.basic_blocks.get(at.block)?;
@@ -2080,11 +2201,17 @@ impl BodyModel {
             ArrowRecord {
                 arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+                // A call may have several operands. Its individual argument
+                // records below supply the operand; the first argument alone
+                // cannot identify a fact's payload.
+                payload_label: moved.filter(|_| at.is_some_and(|at| at.statement_index < body[at.block].statements.len()))
+                    .and_then(|(p, _)| payload_label(tcx, body, facts, p)),
+                result_store: None,
+                destination_label: at.and_then(|at| aggregate_destination(tcx, body, facts, at)),
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
-                transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, from_protocol: None,
-                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false,
-                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
+                transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
+                protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value, staged_branch_result: false, release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -2244,12 +2371,7 @@ impl BodyModel {
                     if let Some(place) = stored_receiver(body, facts, loan, ev.occurrence) {
                         if !candidates.contains(&place.name) { candidates.push(place.name.clone()); }
                     }
-                    if !candidates.is_empty() {
-                        let entry = release_candidates.entry((loan, row)).or_default();
-                        for c in &candidates {
-                            if !entry.contains(c) { entry.push(c.clone()); }
-                        }
-                    }
+
                 }
                 let holder = || candidates.first().cloned();
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
@@ -2301,24 +2423,14 @@ impl BodyModel {
                     }
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, forced_transfer);
-                    if let Some((place, transfer)) = fact_transfer(tcx, body, facts, ev)
-                        .filter(|_| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. })) {
-                        let resolved = resolved_place_label(tcx, body, facts, place);
-                        rec.place = Some(format!("{place:?}"));
-                        rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
-                        rec.projected = resolved.is_some_and(|(_, proj)| proj);
-                        rec.from_columns = source_columns(tcx, facts, place);
-                        rec.transfer = forced_transfer.unwrap_or(transfer);
-                        rec.copy_value = Some(tcx.type_is_copy_modulo_regions(typing_env,
-                            tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty)));
-                    }
-                    if let Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = ev.fact {
-                        rec.loan = Some(loan);
-                    }
-                    if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
-                        rec.copy_value = Some(true);
-                    }
                     if matches!(a, Arrow::Release { .. }) {
+                        rec.hold_end = matches!(ev.fact, Fact::HoldEnd { .. });
+                        rec.release_samples = found.clone();
+                        rec.release_columns = places.clone();
+                        rec.release_holders = candidates.clone();
+                        rec.continuing_holders = ev.continuing_places.iter()
+                            .filter(|p| release_holder(facts, p).is_some()).map(|p| p.name.clone()).collect();
+                        rec.continuing_iterator = ev.continuing_iterator.is_some();
                         release_samples.insert(arrow_records.len(), found[0]);
                         let sample = &samples[found[0]];
                         rec.release_leg = Some(leg_label(&sample.leg));
@@ -2337,9 +2449,47 @@ impl BodyModel {
                             }
                         }
                     }
+                    if let Some((place, transfer)) = fact_transfer(tcx, body, facts, ev)
+                        .filter(|_| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. })) {
+                        let resolved = resolved_place_label(tcx, body, facts, place);
+                        rec.place = Some(format!("{place:?}"));
+                        rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                        rec.payload_label = (ev.occurrence.at.statement_index < body[ev.occurrence.at.block].statements.len())
+                            .then(|| payload_label(tcx, body, facts, place)).flatten();
+                        rec.projected = resolved.is_some_and(|(_, proj)| proj);
+                        rec.from_columns = source_columns(tcx, facts, place);
+                        rec.transfer = forced_transfer.unwrap_or(transfer);
+                        rec.copy_value = Some(tcx.type_is_copy_modulo_regions(typing_env,
+                            tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty)));
+                    }
+                    if let Fact::Borrow { loan, .. } | Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = ev.fact {
+                        rec.loan = Some(loan);
+                    }
+                    if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
+                        rec.copy_value = Some(true);
+                    }
                     arrow_records.push(rec);
                     record_locs.push(Some(ev.occurrence.at));
                     arrows.push(a);
+                }
+            }
+        }
+        // A transferred projected operand acts on its actual source column
+        // even when its exact subplace has no column. This explanatory effect
+        // does not turn a field transfer into a whole-owner move. Attach by
+        // occurrence, so two field reads on one row both survive.
+        for transfer in transfers.iter().filter(|t| t.source_side) {
+            if let Some(found) = sample_of.get(&SegmentPoint::After(transfer.at)) {
+                let kind = EffectKind::ValueTransfer;
+                for &index in found {
+                    // An existing effect already supplies the boundary. In
+                    // particular, keep terminal moves as moves: an extra
+                    // explanatory effect would make the renderer treat them
+                    // as continuing through a branch join.
+                    if by_sample.get(&index).into_iter().flatten().any(|(column, effect, local)|
+                        column == &transfer.column && local.is_none_or(|l| l == transfer.local)
+                            && !matches!(effect, EffectKind::StorageDead | EffectKind::ScopeEnd)) { continue; }
+                    by_sample.entry(index).or_default().push((transfer.column.clone(), kind, Some(transfer.local)));
                 }
             }
         }
@@ -2388,6 +2538,7 @@ impl BodyModel {
         // Explicit writes from `facts.writes`, plus MIR indirect writes
         // through `&mut` references, carried into the model.
         let mut writes: Vec<ModelWrite> = Vec::new();
+        let mut payload_borrows = Vec::new();
         for group in facts.writes.values() {
             for w in group {
                 if !w.runs { continue; }
@@ -2411,6 +2562,20 @@ impl BodyModel {
                 let StatementKind::Assign(assign) = &stmt.kind else { continue };
                 let at = rustc_middle::mir::Location { block, statement_index };
                 ctx.writes.entry(at).or_default().insert(assign.0.local);
+                if runs.contains(&block) {
+                    if let Rvalue::Ref(_, kind, source) = assign.1 {
+                        if !matches!(kind, rustc_middle::mir::BorrowKind::Fake(_)) {
+                            if let Some((column, label)) = column_of_place(tcx, facts, assign.0)
+                                .zip(payload_label(tcx, body, facts, source))
+                            {
+                                payload_borrows.push(PayloadBorrow {
+                                    at: format!("{at:?}"), column, label,
+                                    mutable: matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }),
+                                });
+                            }
+                        }
+                    }
+                }
                 // Every operand and store of a drawn place is an effect on
                 // its column (round C1): the facts record some of these only
                 // for whole named places.
@@ -2493,6 +2658,7 @@ impl BodyModel {
                         rec.place = origin.place.map(|p| format!("{p:?}"));
                         rec.from_columns = origin.place.map_or_else(Vec::new, |p| source_columns(tcx, facts, p));
                         rec.place_label = origin.place_label;
+                        rec.payload_label = origin.place.and_then(|p| payload_label(tcx, body, facts, p));
                         rec.projected = origin.projected;
                         rec.via = origin.via;
                         rec.copy_value = origin.copy_value;
@@ -2561,6 +2727,7 @@ impl BodyModel {
                             rec.place = Some(format!("{p:?}"));
                             let resolved = resolved_place_label(tcx, body, facts, p);
                             rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                            rec.payload_label = payload_label(tcx, body, facts, p);
                             rec.projected = resolved.is_some_and(|(_, proj)| proj);
                             rec.copy_value = Some(tcx.type_is_copy_modulo_regions(typing_env, tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)));
                         }
@@ -2608,6 +2775,10 @@ impl BodyModel {
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(callee.clone());
                                     rec.from_call = Some(callee.clone());
+                                    // Reference results can be projected/reborrowed on
+                                    // their way to the binding; don't describe those
+                                    // as receipt of the whole producer result.
+                                    if !ret_ty.is_ref() { rec.result_store = Some(format!("{store_at:?}")); }
                                     rec.from_protocol = protocol;
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
@@ -2632,6 +2803,7 @@ impl BodyModel {
                                     let mut rec = record(&result, None, edge.clone(), Some(if ret_copy { "copy" } else { "move" }));
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(consumer_callee);
+                                    rec.consumer = Some(format!("{consumer_at:?}"));
                                     rec.from_call = Some(callee.clone());
                                     rec.from_protocol = protocol;
                                     rec.protocol = consumer_proto;
@@ -3545,7 +3717,7 @@ impl BodyModel {
             release_notes.push(ReleaseNote { body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
                 arrow: rec.arrow.clone(), leg: leg.clone(),
                 condition: rec.release_condition.clone().expect("release occurrence condition"),
-                holder_proven: rec.release_holder_proven });
+                holder_proven: rec.release_holder_proven, samples: rec.release_samples.clone() });
             off_path.insert(index);
         }
         // Keep other occurrences of the same arrow, even when drawing folds
@@ -3562,41 +3734,22 @@ impl BodyModel {
         // anonymous reacquire (D12).
         let is_holder_live = |h: &str, row: usize| places.get(h).is_some_and(|place: &PlaceModel| place.legs.values().flatten()
             .any(|iv| iv.from <= row && row <= iv.to && live_value(&iv.state)));
-        let resolve_live_holder = |holder: &mut Option<String>, loan: usize, row: usize| {
-            if holder.as_deref().is_some_and(|h| is_holder_live(h, row)) { return; }
-            *holder = release_candidates.get(&(loan, row))
-                .and_then(|cands| cands.iter().find(|h| is_holder_live(h, row)).cloned());
-        };
-        for arrow in &mut arrows {
-            if let Arrow::Release { holder, loan, row, .. } = arrow {
-                resolve_live_holder(holder, *loan, *row);
+        for rec in &mut arrow_records {
+            if let Arrow::Release { holder, row, .. } = &mut rec.arrow {
+                if !holder.as_deref().is_some_and(|h| is_holder_live(h, *row)) {
+                    *holder = rec.release_holders.iter().find(|h| is_holder_live(h, *row)).cloned();
+                }
             }
         }
+        // One drawing per equal arrow, but keep every occurrence and loan
+        // behind it. A shared display row is not a loan or holder identity.
+        arrows = arrow_records.iter().map(|r| r.arrow.clone()).collect();
         arrows.sort();
         arrows.dedup();
-        // (arrj1) One release per holder, lender and row: two loans ending
-        // together on one holder (a struct built from two borrowed
-        // arguments, its unread sibling field's loan attributed to the
-        // displayed field) are one release on the drawing, not two.
-        let mut seen_releases: BTreeSet<(Option<String>, Option<Lender>, usize)> = BTreeSet::new();
-        let mut kept_loans: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut seen_releases = BTreeSet::new();
         arrows.retain(|a| match a {
-            Arrow::Release { holder: Some(h), lender, loan, row } => {
-                let keep = seen_releases.insert((Some(h.clone()), lender.clone(), *row));
-                if keep { kept_loans.insert((*loan, *row)); }
-                keep
-            }
-            _ => true,
-        });
-        // (The records name the arrows as drawn: apply the same live-holder
-        // resolution before filtering by `kept_loans`.)
-        for rec in &mut arrow_records {
-            if let Arrow::Release { holder, loan, row, .. } = &mut rec.arrow {
-                resolve_live_holder(holder, *loan, *row);
-            }
-        }
-        arrow_records.retain(|r| match &r.arrow {
-            Arrow::Release { holder: Some(_), loan, row, .. } => kept_loans.contains(&(*loan, *row)),
+            Arrow::Release { holder: Some(h), lender, row, .. } =>
+                seen_releases.insert((h.clone(), lender.clone(), *row)),
             _ => true,
         });
         arrow_records.sort();
@@ -3639,7 +3792,8 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, params, writes, temporaries,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, payload_borrows, temporaries,
+            transfers,
         }
     }
 
@@ -3912,11 +4066,11 @@ impl BodyModel {
                 let drops = ctx.drops.get(&index).into_iter().flatten()
                     .filter(|(path, local, _)| path == name && local.is_some_and(|l| locals.contains(&l)))
                     .map(|(_, _, drop)| drop.clone()).collect();
-                boundaries.push(ModelBoundary { row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
+                boundaries.push(ModelBoundary { sample: Some(index), row: row, leg: label, drops, changed: key_changed, selection, attachment, at, effects, structure: structure(sample.boundary) });
             }
         }
         for &(row, effect, structure) in extra {
-            boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
+            boundaries.push(ModelBoundary { sample: None, row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::from([effect]), structure });
         }
         // A function exit ends every place that still has a cell there.
         for (row, leg, point) in terminals {
@@ -3952,7 +4106,7 @@ impl BodyModel {
                 }
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
-                boundaries.push(ModelBoundary { row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
+                boundaries.push(ModelBoundary { sample: None, row: *row, leg: leg_label(&leg), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "fn_exit" });
             }
         }
         let mut joins = Vec::new();
@@ -4014,7 +4168,7 @@ impl BodyModel {
                 let join = arm_joins.last().copied().flatten();
                 for (row, structure) in [(fork, "fork"), (join, "join")] {
                     let Some(row) = row else { continue };
-                    boundaries.push(ModelBoundary { row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
+                    boundaries.push(ModelBoundary { sample: None, row, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(), effects: BTreeSet::new(), structure });
                 }
             }
         }
@@ -4094,7 +4248,7 @@ impl BodyModel {
             let ends = |b: &ModelBoundary| b.row == row && b.leg == *label && (b.structure == "fn_exit"
                 || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
             if !boundaries.iter().any(ends) {
-                boundaries.push(ModelBoundary { row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
+                boundaries.push(ModelBoundary { sample: None, row, leg: label.clone(), changed: false, selection: Selection::Effect, attachment: None, at: None, drops: Vec::new(),
                     effects: BTreeSet::from([EffectKind::ScopeEnd]), structure: "fn_exit" });
             }
         }
@@ -4153,7 +4307,7 @@ impl BodyModel {
                 if r1 >= r2 || a.reference_live != Some(true) || b.reference_live != Some(false) { continue; }
                 if (Permission { reference_live: None, ..a.clone() }) != (Permission { reference_live: None, ..b.clone() }) { continue; }
                 if boundaries.iter().any(|x: &ModelBoundary| x.leg == *label && x.row == *r1 && x.selection.is_dot()) { continue; }
-                boundaries.push(ModelBoundary { row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
+                boundaries.push(ModelBoundary { sample: None, row: *r1, leg: label.clone(), changed: true, selection: Selection::Effect,
                     attachment: Some(Attachment::LivenessEnd), at: None, drops: Vec::new(), effects: BTreeSet::new(), structure: "row" });
             }
         }

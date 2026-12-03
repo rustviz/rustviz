@@ -292,6 +292,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
                 .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
                 .collect();
               single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
+                drops: crate::svg_generator::svg_frontend::timeline_panel::single::scope::DropFacts::new(tcx, body, facts),
                 fn_line: fn_start_line,
                 function,
                 model,
@@ -310,6 +311,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
                 whole_copies: facts.value_flow.whole_copies.clone(),
                 aggregate_copies: facts.value_flow.aggregate_copies.clone(),
                 deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
+                teaching: crate::facts::teaching::collect(tcx, body, facts),
                 boundary_hirs: BTreeMap::new(),
                 join_states: BTreeMap::new(),
                 annotations: Vec::new(),
@@ -402,6 +404,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             .filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b)))
             .collect();
           single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::SingleBody {
+                drops: crate::svg_generator::svg_frontend::timeline_panel::single::scope::DropFacts::new(tcx, body, facts),
             fn_line: fn_start_line,
             function,
             model,
@@ -420,6 +423,7 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
             whole_copies: facts.value_flow.whole_copies.clone(),
                 aggregate_copies: facts.value_flow.aggregate_copies.clone(),
             deref_writes: crate::svg_generator::svg_frontend::timeline_panel::single::deref_writes(tcx, body, facts),
+                teaching: crate::facts::teaching::collect(tcx, body, facts),
             boundary_hirs: BTreeMap::new(),
             join_states: BTreeMap::new(),
             annotations: Vec::new(),
