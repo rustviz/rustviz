@@ -578,6 +578,17 @@ struct ModelArrows {
     end_ys: BTreeMap<(usize, u64), i64>,
 }
 
+/// Each lifecycle sentence retains its own model-selected path, even when
+/// several occurrences share one dot. HIR arm names only label that identity.
+fn loan_end_path(body: &SingleBody, end: &crate::facts::draw_model::LoanEnd, text: String) -> String {
+    let labels: Vec<_> = leg_arms(&end.leg).into_iter().filter_map(|(branch, arm)|
+        body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
+    if !labels.is_empty() {
+        format!("On the {} path: {text}", styled_name_html(&labels.join(" / ")))
+    } else if end.conditional { format!("On an outgoing branch: {text}") }
+    else { text }
+}
+
 /// One sentence template for both a transfer dot and its return arrow.
 fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, leg: &str, exit: Option<&str>) -> String {
     let source = styled_name_html(&transfer.source);
@@ -1296,17 +1307,6 @@ fn holder_live_at(place: Option<&crate::facts::draw_model::PlaceModel>, row: usi
         .any(|ivs| ivs.iter().filter(|iv| iv.from < row).max_by_key(|iv| iv.from).is_some_and(|iv| has_value(&iv.state))))
 }
 
-/// The last row before `row` where a holder is used: its last boundary
-/// with an effect (a loan given or taken, a move, a copy), else the end
-/// of its last observation with a value (D12).
-fn holder_last_use(place: Option<&crate::facts::draw_model::PlaceModel>, row: usize) -> Option<usize> {
-    let place = place?;
-    place.boundaries.iter()
-        .filter(|b| b.row < row && b.effects.iter().any(|e| !matches!(e, Fx::BorrowEnd | Fx::HoldEnd | Fx::ScopeEnd | Fx::StorageDead | Fx::Drop)))
-        .map(|b| b.row).max()
-        .or_else(|| place.legs.values().flatten().filter(|iv| iv.to < row && has_value(&iv.state)).map(|iv| iv.to).max())
-}
-
 /// `(branch key, arm index)` of each component of a leg label.
 fn leg_arms(leg: &str) -> Vec<(String, usize)> {
     leg.split('/').filter(|c| !c.is_empty()).filter_map(|c| {
@@ -1809,6 +1809,12 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
+    fn end_lender(&self, end: &crate::facts::draw_model::LoanEnd) -> Option<String> {
+        end.lender_payload.as_ref().map(|p| styled_name_html(p)).or_else(||
+            titles::display_loan_sources(self.table, self.body.function, self.rap.name(),
+                &BTreeSet::from([end.loan]), self.cols).into_iter().next().flatten())
+    }
+
     /// A column's MIR type: its cell's own local's when it has one, else
     /// the one the place's locals agree on (the model's identity, geoP1;
     /// never another binding that shares the name).
@@ -2075,33 +2081,13 @@ impl<'a> Ctx<'a> {
             .or_else(|| (self.place.locals.len() == 1).then(|| *self.place.locals.first().unwrap()));
         let destination_copy = self.value_type(name, local).is_some_and(|t| t.copy);
 
-        // A reference's last use (D9: its liveness ends with no fact of its
-        // own on the place) on the row a loan made in this body is released
-        // from it: its borrow ends here, where its line ends. (Not where it
-        // is passed on, copied, moved or returned: the loan lives on in the
-        // copy, or in the caller.)
-        // (A loan this body issues: not the caller's loan a reference
-        // parameter holds, which the caller keeps, nor a constant's.)
-        let made_here = |loan: usize| self.table.loan(self.body.function, loan)
-            .is_some_and(|info| matches!(info.source, "borrow" | "untracked" | "temporary"));
-        let passed_on = self.arrows_at(b.row).any(|a| matches!(a,
-            Arrow::Copy { from, .. } | Arrow::Move { from, .. } | Arrow::Return { from, .. } if from == name));
-        if b.effects.is_empty() && b.attachment == Some(crate::facts::draw_model::Attachment::LivenessEnd) && self.rap.is_ref() && !passed_on
-            && self.arrows_at(b.row).any(|a| matches!(a, Arrow::Release { holder: Some(h), loan, .. } if h == name && made_here(*loan)))
+        // A MIR liveness endpoint still needs a dot. It proves the holder
+        // stops being used, not that a loan ends: another place may keep it.
+        if b.effects.is_empty() && b.attachment == Some(crate::facts::draw_model::Attachment::LivenessEnd)
+            && self.rap.is_ref()
         {
-            // (The released loans' kinds, q-occ's `LoanKind`; mixed or
-            // unknown kinds stay unspecified.)
-            let kinds: BTreeSet<LoanKind> = self.arrows_at(b.row).filter_map(|a| match a {
-                Arrow::Release { holder: Some(h), loan, .. } if h == name && made_here(*loan) => self.body.loan_kinds.get(loan).copied(),
-                _ => None,
-            }).collect();
-            let mutable = !kinds.is_empty() && kinds.iter().all(|kind| kind.exclusive());
-            events.push(if mutable { "mutable_die" } else if kinds == BTreeSet::from([LoanKind::Shared]) { "static_die" } else { "borrow_end" });
-            lines.push(if kinds.len() != 1 || kinds.contains(&LoanKind::Unknown) {
-                format!("{n}'s borrow ends here")
-            } else if kinds.contains(&LoanKind::Unique) {
-                format!("{n}'s unique borrow ends here")
-            } else if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) });
+            events.push("last_use");
+            lines.push(format!("{n} is no longer used on this path"));
         }
 
         match b.structure {
@@ -2676,172 +2662,157 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 Fx::HoldEnd => {
-                    // HoldEnd is an exact NLL proof that this holder stops
-                    // carrying the loan while the loan itself continues.
-                    // In particular, returning or passing a reference on is
-                    // never a release of its referent. The loans and this
-                    // column's role are the model boundary's `loan_ends`.
-                    let stopped = &b.loan_ends.stopped;
-                    if stopped.is_empty() {
-                        // The model attached an end, but cannot identify this
-                        // column's role. Preserve the endpoint without guessing.
-                        events.push("borrow_end");
-                        lines.push("A holder stops keeping this loan live; the loan continues through another holder".to_owned());
-                        continue;
+                    for end in b.loan_ends.iter().filter(|e| e.hold_end) {
+                        let lender = self.end_lender(end);
+                        let continuing: BTreeSet<_> = end.continuing.iter().map(|p| styled_name_html(&p.name)).collect();
+                        let continuation = if end.iterator {
+                            "The borrow stays live in the loop's iterator.".to_owned()
+                        } else if !continuing.is_empty() {
+                            format!("The borrow checker keeps the loan live while {} is in use.", continuing.into_iter().collect::<Vec<_>>().join(" or "))
+                        } else { "The loan continues through another holder.".to_owned() };
+                        let what = match self.value_type(name, local).and_then(|ty| ty.reference) {
+                            Some(LoanKind::Mutable) => "its mutable reference",
+                            Some(LoanKind::Shared) => "its shared reference",
+                            _ => "this loan",
+                        };
+                        let continuation = lender.map_or(continuation.clone(), |l| format!("{continuation} The continued loan borrows {l}."));
+                        events.push("hold_end");
+                        let text = if end.held { format!("{n} stops using {what}. {continuation}") }
+                            else { format!("A holder stops keeping this loan live. {continuation}") };
+                        lines.push(loan_end_path(self.body, end, text));
                     }
-                    // (No value check before the row: a binding can receive
-                    // a reference and hand it on on one row, `Some(x) => x`.)
-                    // (Who keeps the loan live: the fact's continuing places,
-                    // from its release records.)
-                    let records: Vec<_> = self.body.model.arrow_records.iter().filter(|r| r.hold_end
-                        && b.sample.is_some_and(|sample| r.release_samples.contains(&sample))
-                        && r.loan.is_some_and(|loan| stopped.contains(&loan))).collect();
-                    let continuing: BTreeSet<_> = records.iter().flat_map(|r| &r.continuing_holders).collect();
-                    let continuation = if records.iter().any(|r| r.continuing_iterator) {
-                        "The borrow stays live in the loop's iterator.".to_owned()
-                    } else if !continuing.is_empty() {
-                        let holders = continuing.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
-                        format!("The borrow checker keeps the loan live while {holders} is in use.")
-                    } else {
-                        "The loan continues through another holder.".to_owned()
-                    };
-                    let what = match before_cell.or(after_cell).and_then(|c| c.reference_type) {
-                        Some(ty) if ty.mutable => "its mutable reference",
-                        Some(_) => "its shared reference",
-                        None => "this loan",
-                    };
-                    events.push("hold_end");
-                    lines.push(format!("{n} stops using {what}. {continuation}"));
                 }
                 Fx::BorrowEnd => {
-                    // (Folded: the note states this occurrence on this row. A
-                    // note drawn on another row, the loop head for a loop
-                    // iterator's exit, leaves this dot to state the end.)
-                    let folded = self.body.model.release_notes.iter().any(|note|
-                        b.sample.is_some_and(|sample| note.samples.contains(&sample)) && arrow_row(&note.arrow) == b.row
-                        && matches!(&note.arrow, Arrow::Release { holder, lender, .. }
-                            if holder.as_ref() == Some(name) || matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)));
-                    let retained = self.body.model.arrow_records.iter().any(|rec|
-                        b.sample.is_some_and(|sample| rec.release_samples.contains(&sample))
-                        && matches!(&rec.arrow, Arrow::Release { holder, lender, .. }
-                            if holder.as_ref() == Some(name) || matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)));
-                    if folded && !retained { continue; }
+                    for end in b.loan_ends.iter().filter(|e| !e.hold_end) {
+                        let first_end_line = lines.len();
+                        // (Folded: the note states this occurrence on this row. A
+                        // note drawn on another row, the loop head for a loop
+                        // iterator's exit, leaves this dot to state the end.)
+                        let folded = self.body.model.release_notes.iter().any(|note|
+                            note.occurrence == Some(end.occurrence) && matches!(note.arrow, Arrow::Release { loan, .. } if loan == end.loan) && arrow_row(&note.arrow) == b.row
+                            && matches!(&note.arrow, Arrow::Release { holder, lender, .. }
+                                if holder.as_ref() == Some(name) || matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)));
+                        let retained = self.body.model.arrow_records.iter().any(|rec|
+                            rec.release_occurrence == Some(end.occurrence) && rec.loan == Some(end.loan)
+                            && matches!(&rec.arrow, Arrow::Release { holder, lender, .. }
+                                if holder.as_ref() == Some(name) || matches!(lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)));
+                        if folded && !retained { continue; }
 
-                    // The ended loans and this column's role in each are the
-                    // model boundary's `loan_ends`; this sample's release
-                    // records add the arrows' facts (the borrower, the loans
-                    // still live after the end).
-                    let releases: Vec<_> = self.body.model.arrow_records.iter().filter(|rec| !rec.hold_end
-                        && b.sample.is_some_and(|sample| rec.release_samples.contains(&sample))).collect();
-                    let held = &b.loan_ends.held;
-                    let holder_side = !held.is_empty();
-                    let lender_side = !b.loan_ends.lent.is_empty();
-                    if !holder_side && !lender_side {
-                        // The end can be attached to a parameter or projected
-                        // base without a proven live holder. State the exact
-                        // loan's end without inventing a holder or freeing all
-                        // other loans of this place.
-                        let stated = lines.len();
-                        for rec in releases.iter().filter(|r| r.release_columns.contains(name)) {
-                            let kind = rec.loan.and_then(|loan| self.table.loan(self.body.function, loan))
-                                .and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
-                            events.push("loan_end");
-                            lines.push(format!("This{kind} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
+                        // The ended loans and this column's role in each are the
+                        // model boundary's `loan_ends`; this sample's release
+                        // records add the arrows' facts (the borrower, the loans
+                        // still live after the end).
+                        let releases: Vec<_> = self.body.model.arrow_records.iter().filter(|rec| !rec.hold_end
+                            && rec.release_occurrence == Some(end.occurrence) && rec.loan == Some(end.loan)).collect();
+                        let held = if end.held { BTreeSet::from([end.loan]) } else { BTreeSet::new() };
+                        let holder_side = !held.is_empty();
+                        let lender_side = end.lent;
+                        if !holder_side && !lender_side {
+                            // The end can be attached to a parameter or projected
+                            // base without a proven live holder. State the exact
+                            // loan's end without inventing a holder or freeing all
+                            // other loans of this place.
+                            let stated = lines.len();
+                            for rec in releases.iter().filter(|r| r.release_columns.contains(name)) {
+                                let kind = rec.loan.and_then(|loan| self.table.loan(self.body.function, loan))
+                                    .and_then(hm::loan_kind_word).map_or(String::new(), |k| format!(" {k}"));
+                                events.push("loan_end");
+                                lines.push(format!("This{kind} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
+                            }
+                            if lines.len() == stated {
+                                // The model attached an end, but cannot identify this
+                                // column's role. Preserve the endpoint without guessing.
+                                events.push("borrow_end");
+                                lines.push("A borrow ends here".to_owned());
+                            }
                         }
-                        if lines.len() == stated {
-                            // The model attached an end, but cannot identify this
-                            // column's role. Preserve the endpoint without guessing.
-                            events.push("borrow_end");
-                            lines.push("A borrow ends here".to_owned());
+                        let holder_live = before.is_some_and(has_value);
+                        if holder_live && holder_side {
+                            let kinds: BTreeSet<_> = held.iter().map(|id| self.body.loan_kinds.get(id).copied().unwrap_or(LoanKind::Unknown)).collect();
+                            let mutable = !kinds.is_empty() && kinds.iter().all(|kind| kind.exclusive());
+                            events.push(if self.rap.is_ref() && mutable != self.rap.is_mutref() { "borrow_end" }
+                                else if mutable { "mutable_die" } else if kinds == BTreeSet::from([LoanKind::Shared]) { "static_die" } else { "borrow_end" });
+                            let end_text = if kinds.len() != 1 || kinds.contains(&LoanKind::Unknown) {
+                                format!("{n}'s borrow ends here")
+                            } else if kinds.contains(&LoanKind::Unique) {
+                                format!("{n}'s unique borrow ends here")
+                            } else if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) };
+                            let lender = self.end_lender(end);
+                            let end_text = if end.holders.iter().any(|h| h.name == *name) { end_text }
+                                else { "This borrow ends here".to_owned() };
+                            let text = lender.map_or(end_text.clone(), |l| format!("{end_text}; this is the borrow of {l}"));
+                            lines.push(text);
                         }
-                    }
-                    let holder_live = before.is_some_and(has_value);
-                    if holder_live && holder_side {
-                        let kinds: BTreeSet<_> = held.iter().map(|id| self.body.loan_kinds.get(id).copied().unwrap_or(LoanKind::Unknown)).collect();
-                        let mutable = !kinds.is_empty() && kinds.iter().all(|kind| kind.exclusive());
-                        events.push(if mutable { "mutable_die" } else if kinds == BTreeSet::from([LoanKind::Shared]) { "static_die" } else { "borrow_end" });
-                        let end = if kinds.len() != 1 || kinds.contains(&LoanKind::Unknown) {
-                            format!("{n}'s borrow ends here")
-                        } else if kinds.contains(&LoanKind::Unique) {
-                            format!("{n}'s unique borrow ends here")
-                        } else if mutable { hm::event_dot_mut_return(name) } else { hm::event_dot_static_return(name) };
-                        lines.push(if held.iter().any(|id| b.loan_ends.conditional.contains(id)) {
-                            format!("On an outgoing branch, {end}")
-                        } else { end });
-                    }
-                    if lender_side {
-                        let first_lender_line = lines.len();
-                        let lent = &b.loan_ends.lent;
-                        let kinds: BTreeSet<_> = lent.iter().map(|id| self.body.loan_kinds.get(id).copied().unwrap_or(LoanKind::Unknown)).collect();
-                        let mutable = !kinds.is_empty() && kinds.iter().all(|kind| kind.exclusive());
-                        events.push(if mutable { "mutable_reacquire" } else if kinds == BTreeSet::from([LoanKind::Shared]) { "static_reacquire" } else { "borrow_reacquire" });
-                        let lender_releases: Vec<_> = releases.iter().filter(|rec| rec.loan.is_some_and(|loan| lent.contains(&loan))
-                            && matches!(&rec.arrow, Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } if l == name)).collect();
-                        let dead_holder = lender_releases.iter().find_map(|rec| match &rec.arrow {
-                            Arrow::Release { holder: Some(h), loan, .. }
-                                if !holder_live_at(self.body.model.release_holder_place(rec), b.row)
-                                    && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender: ln, holder: hh, .. } if hh == h && shown(ln).as_deref() == Some(name.as_str()))) => Some((h.clone(), *loan)),
-                            _ => None,
-                        }).map(|(h, loan)| (h, loan, lender_releases.iter().find_map(|rec| self.body.model.release_holder_place(rec)
-                            .filter(|_| rec.loan == Some(loan)))));
-                        // (With no record, the table's cell after the end says
-                        // whether another loan of this column is still live.)
-                        let still_restricted = lender_releases.iter().any(|rec| !rec.release_remaining.is_empty())
-                            || lender_releases.is_empty() && after_cell.is_some_and(|c| c.lent.iter().any(|l| !lent.contains(&l.loan)));
-                        if kinds.len() != 1 || kinds.contains(&LoanKind::Unknown) || kinds.contains(&LoanKind::Unique) {
-                            let kind = if kinds.contains(&LoanKind::Unique) && kinds.len() == 1 { "unique " } else { "" };
-                            lines.push(format!("A {kind}borrow of {n} ends here"));
-                        } else if still_restricted {
-                            lines.push(format!("At this borrow end, another loan of {n} is still live."));
-                        } else if self.rap.is_ref() {
-                            let facts: BTreeSet<_> = lent.iter().map(|id| {
-                                self.table.loan(self.body.function, *id).map(|info|
-                                    (info.target_for(local, name), info.borrowed_type))
-                            }).collect();
-                            let (target, value_type) = if facts.len() == 1 {
-                                facts.first().copied().flatten().unwrap_or((BorrowTarget::Unknown, None))
-                            } else { (BorrowTarget::Unknown, None) };
-                            let borrowers: BTreeSet<_> = lender_releases.iter().filter_map(|rec| match &rec.arrow {
-                                Arrow::Release { holder, .. } => holder.as_deref().and_then(shown),
+                        if lender_side {
+                            let lent = &BTreeSet::from([end.loan]);
+                            let kinds: BTreeSet<_> = lent.iter().map(|id| self.body.loan_kinds.get(id).copied().unwrap_or(LoanKind::Unknown)).collect();
+                            let mutable = !kinds.is_empty() && kinds.iter().all(|kind| kind.exclusive());
+                            events.push(if mutable { "mutable_reacquire" } else if kinds == BTreeSet::from([LoanKind::Shared]) { "static_reacquire" } else { "borrow_reacquire" });
+                            let lender_releases: Vec<_> = releases.iter().filter(|rec| rec.loan.is_some_and(|loan| lent.contains(&loan))
+                                && matches!(&rec.arrow, Arrow::Release { lender: Some(Lender::Column(l) | Lender::Deref(l)), .. } if l == name)).collect();
+                            let dead_holder = lender_releases.iter().find_map(|rec| match &rec.arrow {
+                                Arrow::Release { holder: Some(h), loan, .. }
+                                    if !holder_live_at(self.body.model.release_holder_place(rec), b.row)
+                                        && rec.release_holder_proven => Some((h.clone(), *loan)),
                                 _ => None,
-                            }).collect();
-                            let mut borrower = (borrowers.len() == 1).then(|| borrowers.first().unwrap().clone());
-                            let still_lent = after_cell.is_some_and(|c| !c.lent.is_empty());
-                            if borrower.is_none() && !still_lent {
-                                // (The ended loans' MIR call: the one call each
-                                // was passed to, when they agree.)
-                                let calls: BTreeSet<_> = lent.iter().filter_map(|id| self.table.loan(self.body.function, *id)
-                                    .and_then(|info| info.to_call.clone())).collect();
-                                borrower = lender_releases.iter().find_map(|rec| rec.call.clone())
-                                    .or_else(|| (calls.len() == 1).then(|| calls.first().unwrap().trim_end_matches("()").to_owned()));
+                            }).map(|(h, loan)| (h, loan, lender_releases.iter().find_map(|rec| self.body.model.release_holder_place(rec)
+                                .filter(|_| rec.loan == Some(loan)))));
+                            // (With no record, the table's cell after the end says
+                            // whether another loan of this column is still live.)
+                            let still_restricted = !end.remaining.is_empty();
+                            if !end.successor_known || kinds.len() != 1 || kinds.contains(&LoanKind::Unknown) || kinds.contains(&LoanKind::Unique) {
+                                let kind = if kinds.contains(&LoanKind::Unique) && kinds.len() == 1 { "unique " } else { "" };
+                                lines.push(format!("A {kind}borrow of {n} ends here"));
+                            } else if still_restricted {
+                                lines.push(format!("At this borrow end, another loan of {n} is still live."));
+                            } else if self.rap.is_ref() {
+                                let facts: BTreeSet<_> = lent.iter().map(|id| {
+                                    self.table.loan(self.body.function, *id).map(|info|
+                                        (info.target_for(local, name), info.borrowed_type))
+                                }).collect();
+                                let (target, value_type) = if facts.len() == 1 {
+                                    facts.first().copied().flatten().unwrap_or((BorrowTarget::Unknown, None))
+                                } else { (BorrowTarget::Unknown, None) };
+                                let borrowers: BTreeSet<_> = lender_releases.iter().filter(|rec| rec.release_holder_proven).filter_map(|rec| match &rec.arrow {
+                                    Arrow::Release { holder, .. } => holder.as_deref().and_then(shown),
+                                    _ => None,
+                                }).collect();
+                                let mut borrower = (borrowers.len() == 1).then(|| borrowers.first().unwrap().clone());
+                                let still_lent = !end.remaining.is_empty();
+                                if borrower.is_none() && !still_lent {
+                                    // (The ended loans' MIR call: the one call each
+                                    // was passed to, when they agree.)
+                                    let calls: BTreeSet<_> = lent.iter().filter_map(|id| self.table.loan(self.body.function, *id)
+                                        .and_then(|info| info.to_call.clone())).collect();
+                                    borrower = lender_releases.iter().find_map(|rec| rec.call.clone())
+                                        .or_else(|| (calls.len() == 1).then(|| calls.first().unwrap().trim_end_matches("()").to_owned()));
+                                }
+                                match target {
+                                    BorrowTarget::Referent => lines.push(hm::event_dot_reacquire_through_ref(name, borrower.as_ref(), mutable, self.rap.is_mutref(), value_type.is_none_or(|t| !t.resource))),
+                                    BorrowTarget::BindingSlot if mutable => lines.push(hm::event_dot_mut_reacquire_ref_var(name)),
+                                    BorrowTarget::BindingSlot => lines.push(hm::event_dot_static_reacquire_ref_var(name)),
+                                    _ => lines.push(format!("A borrow of {n} ends here")),
+                                }
+                            } else {
+                                lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
+                                    else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
                             }
-                            match target {
-                                BorrowTarget::Referent => lines.push(hm::event_dot_reacquire_through_ref(name, borrower.as_ref(), mutable, self.rap.is_mutref(), value_type.is_none_or(|t| !t.resource))),
-                                BorrowTarget::BindingSlot if mutable => lines.push(hm::event_dot_mut_reacquire_ref_var(name)),
-                                BorrowTarget::BindingSlot => lines.push(hm::event_dot_static_reacquire_ref_var(name)),
-                                _ => lines.push(format!("A borrow of {n} ends here")),
+                            let proven: BTreeSet<_> = end.holders.iter().filter_map(|p| shown(&p.name)).collect();
+                            if !proven.is_empty() {
+                                let names = proven.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" and ");
+                                lines.push(format!("This loan was held in {names}."));
                             }
-                        } else {
-                            lines.push(if mutable { hm::event_dot_mut_reacquire(name, self.rap.holds_value()) }
-                                else { hm::event_dot_static_reacquire(name, self.rap.holds_value()) });
+                            let continuing: BTreeSet<_> = end.remaining.iter().filter_map(|l| shown(&l.holder)).collect();
+                            if !continuing.is_empty() {
+                                let names = continuing.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
+                                lines.push(format!("The borrow checker keeps {n} borrowed while {names} is in use."));
+                            }
+                            if let Some((h, _, _)) = dead_holder {
+                                lines.push(format!("This borrow of {n} ended here; the reference previously held in {} is no longer used on this path", styled_name_html(&h)));
+                            }
                         }
-                        let lent_at = |h: &str| self.body.model.arrows.iter().filter_map(|a| match a {
-                            Arrow::Borrow { lender, holder, row, .. } if lender == name && holder == h && *row <= b.row => Some(*row),
-                            _ => None,
-                        }).max();
-                        if let Some((h, loan_id, holder_place)) = dead_holder.filter(|(_, id, _)| !b.loan_ends.conditional.contains(id)) {
-                            if let Some(last) = holder_last_use(holder_place, b.row) {
-                                lines.push(format!("This borrow of {n} ended here (its holder {} was last used at L{last})", styled_name_html(&h)));
-                            } else if let Some(lent) = lent_at(&h) {
-                                lines.push(format!("This borrow of {n} ended here (it was lent to {} at L{lent})", styled_name_html(&h)));
-                            } else if let Some(line) = self.table.loan_line(self.body.function, loan_id) {
-                                lines.push(format!("This borrow of {n}, from L{line}, ended here"));
-                            }
-                        }
-                        if lent.iter().any(|id| b.loan_ends.conditional.contains(id)) {
-                            for line in &mut lines[first_lender_line..] {
-                                *line = format!("On an outgoing branch, {line}");
-                            }
+                        for line in &mut lines[first_end_line..] {
+                            *line = loan_end_path(self.body, end, std::mem::take(line));
                         }
                     }
                 }
@@ -3420,6 +3391,13 @@ fn render_with(
             if recording { members.entry((lane.clone(), b.row)).or_default().push(b); }
             let entry = at.entry((lane, b.row)).or_default();
             for e in events { if !entry.events.contains(&e) { entry.events.push(e); } }
+            for (shared, mutable, mixed) in [("static_die", "mutable_die", "borrow_end"),
+                ("static_reacquire", "mutable_reacquire", "borrow_reacquire")] {
+                if entry.events.contains(&shared) && entry.events.contains(&mutable) {
+                    entry.events.retain(|e| *e != shared && *e != mutable);
+                    if !entry.events.contains(&mixed) { entry.events.push(mixed); }
+                }
+            }
             for l in lines { if !entry.lines.contains(&l) { entry.lines.push(l); } }
             entry.drop |= draw_drop;
             entry.at.extend(b.at);

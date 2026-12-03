@@ -275,8 +275,16 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                     .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
             }),
         "moved_as_fact" => (states("moved", &[], text) && !any(&lc, &["never runs", "checked", "imaginary", "would", "never reach"])).then(|| "moved".to_owned()),
-        "borrow_ends" => after_name(text, arg(0)).into_iter().find(|rest| rest.starts_with("'s") && rest.contains("borrow") && rest.contains(" ends"))
-            .map(|rest| format!("{}{}", arg(0), rest)),
+        "borrow_ends" => text.split(['•', '|']).find_map(|clause| {
+            let allowed = args.iter().skip(1).map(|p| clean(&clean(p))).any(|qualifier| {
+                if let Some(lender) = qualifier.strip_prefix("loan:") {
+                    clause.trim().ends_with(&format!("; this is the borrow of {lender}"))
+                } else { clause.trim_start().starts_with(qualifier.trim()) }
+            });
+            if allowed { return None; }
+            after_name(clause, arg(0)).into_iter().find(|rest| rest.starts_with("'s") && rest.contains("borrow") && rest.contains(" ends"))
+                .map(|rest| format!("{}{}", arg(0), rest))
+        }),
         "hedge" => text.match_indices("f ").find_map(|(i, _)| {
             let start = text[..i].ends_with('I') || text[..i].ends_with('i');
             let rest = &text[i + 2..];
@@ -576,4 +584,18 @@ fn mixed_join_never_assigned_is_scoped_to_its_paths() {
         "Some paths the borrow checker considers never assigned it. Other paths moved x.").is_none());
     assert!(claims("never_assigned", &args,
         "Some paths moved x. x was never assigned a value.").is_some());
+}
+
+
+#[test]
+fn mixed_loan_end_claims_require_the_exact_qualifier() {
+    let path = vec!["r".to_owned(), "On the Else path: ".to_owned()];
+    assert!(claims("borrow_ends", &path, "r's immutable borrow ends").is_some());
+    assert!(claims("borrow_ends", &path, "On the If path: r's immutable borrow ends").is_some());
+    assert!(claims("borrow_ends", &path, "On the Else path: r's immutable borrow ends").is_none());
+    assert!(claims("borrow_ends", &path,
+        "On the Else path: r stops using its reference | r's immutable borrow ends").is_some());
+    let loan = vec!["r".to_owned(), "loan:a".to_owned()];
+    assert!(claims("borrow_ends", &loan, "r's immutable borrow ends; this is the borrow of a").is_none());
+    assert!(claims("borrow_ends", &loan, "r's immutable borrow ends; this is the borrow of another").is_some());
 }

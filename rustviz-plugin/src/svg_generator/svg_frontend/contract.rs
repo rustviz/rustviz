@@ -138,6 +138,8 @@ pub(crate) struct Mark {
     /// Requirements the model can't decide yet (the contract's "facts the
     /// model doesn't have"), for the report.
     pub info: Vec<String>,
+    /// Exact body-scoped lifecycle obligations on this mark.
+    pub loan_ends: Vec<crate::facts::draw_model::LoanEnd>,
 }
 
 /// A model-side census item (answer 5): a fact some mark must state
@@ -536,8 +538,8 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
                 Fact::Init { path, .. } | Fact::Drop { path, .. } | Fact::ScopeEnd { path, .. } => mine(path) || whole(path),
                 Fact::Move { path, to, .. } | Fact::Copy { path, to, .. } => mine(path) || whole(path) || *to == name,
                 Fact::Borrow { lender, holder, .. } => mine(lender) || *holder == name,
-                Fact::BorrowEnd { lender, holder, .. } => mine(lender) || *holder == name || ends.contains(&name),
-                Fact::HoldEnd { holder, .. } | Fact::Repoint { holder, .. } => *holder == name || ends.contains(&name),
+                Fact::BorrowEnd { .. } | Fact::HoldEnd { .. } => false,
+                Fact::Repoint { holder, .. } => *holder == name || ends.contains(&name),
                 Fact::TempDrop { .. } => false,
             };
             let kind = match fact {
@@ -568,6 +570,54 @@ pub(super) fn dot(
         elem: rv_attrs::DOT, var: var.clone(), line, detail: events.join(" "), hash: Some(hash), fn_line: ctx.body.fn_line,
         ..Default::default()
     };
+    m.loan_ends = members.iter().flat_map(|b| b.loan_ends.iter().cloned()).collect();
+    for end in &m.loan_ends {
+        if let Ok(identity) = serde_json::to_string(end) { m.info.push(format!("REL.occurrence {identity}")); }
+        let kind = "dot:release";
+        if !m.kinds.contains(&kind) { m.kinds.push(kind); }
+        let info = ctx.table.loan(ctx.body.function, end.loan);
+        if end.hold_end {
+            m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
+            for h in &end.continuing {
+                if h.name != name { m.required.push(req("REL.C2", kind, "name", &[&crate::expr_visitor_utils::display_text(&h.name)])); }
+            }
+            // Mixed dots can legitimately end a different occurrence. Only
+            // explicitly qualified clauses for those exact ends are allowed.
+            let allowed: Vec<String> = m.loan_ends.iter().filter(|e| !e.hold_end && e.held)
+                .filter_map(|e| {
+                    if e.loan != end.loan {
+                        // A separate, named loan may end on this very path.
+                        // The lender qualifier must be present in that clause.
+                        ctx.end_lender(e).map(|l| format!("loan:{l}"))
+                    } else if e.occurrence != end.occurrence {
+                        let path = super::loan_end_path(ctx.body, e, String::new());
+                        (!path.is_empty()).then_some(path)
+                    } else { None }
+                }).collect();
+            let args: Vec<&str> = std::iter::once(var.as_str()).chain(allowed.iter().map(String::as_str)).collect();
+            m.forbidden.push(req("REL.F2", kind, "borrow_ends", &args));
+        } else if end.held {
+            m.required.push(req("REL.H1", kind, "released", &[]));
+            if let Some(info) = info {
+                let who = lender_words(info);
+                if who != var && who != "<caller>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
+            }
+            if end.holders.iter().any(|p| p.name == name) { m.forbidden.push(req("REL.F1", kind, "hedge", &[])); }
+        } else if end.lent {
+            m.required.push(req("REL.R1", kind, "released", &[]));
+            for h in &end.holders {
+                if h.name != name { m.required.push(req("REL.R2", kind, "name", &[&crate::expr_visitor_utils::display_text(&h.name)])); }
+            }
+            if !end.remaining.is_empty() {
+                m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
+                for loan in &end.remaining {
+                    if let Some(h) = super::shown(&loan.holder).filter(|h| *h != var) {
+                        m.required.push(req("REL.C1", kind, "name", &[&h]));
+                    }
+                }
+            }
+        }
+    }
     let facts = row_facts(ctx, row, members);
     let before = ctx.cell_before_at(leg, row).and_then(|o| o.cell.ok());
     let after = ctx.cell_after_at(leg, row).and_then(|o| o.cell.ok());
@@ -581,7 +631,7 @@ pub(super) fn dot(
     let mut any_init = false;
     // (A field column takes part in its variable's init, move and drop.)
     let whole = |p: &str| name.starts_with(&format!("{p}.")) || name.starts_with(&format!("{p}["));
-    for (fact, ends) in &facts {
+    for (fact, _) in &facts {
         match fact {
             Fact::Init { path, from, reassign, .. } if *path == name || whole(path) => {
                 any_init = true;
@@ -698,28 +748,6 @@ pub(super) fn dot(
                     m.required.push(req("LEND.R3", kind, "usable", &[if exclusive { "unusable" } else { "readonly" }]));
                 }
             }
-            Fact::BorrowEnd { lender, holder, loan, .. } => {
-                let kind = "dot:release";
-                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
-                if *holder == name || ends.contains(&name) {
-                    let who = ctx.table.loan(ctx.body.function, *loan).map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
-                    m.required.push(req("REL.H1", kind, "released", &[]));
-                    // (A parameter's loan is the caller's, outside the drawing.)
-                    if who != var && who != "<caller>" { m.required.push(req("REL.H1", kind, "name", &[&who])); }
-                    // (The model knows when the holder can hold this loan only:
-                    // one lender among what it holds, G5.)
-                    if before.is_some_and(|c| c.holds.contains(loan) && lenders(ctx, &c.holds).len() <= 1) { m.forbidden.push(req("REL.F1", kind, "hedge", &[])); }
-                } else {
-                    m.required.push(req("REL.R1", kind, "released", &[]));
-                    if let Ok(h) = said(holder, source, row).map_err(|_| ()).and_then(|h| if h != var { Ok(h) } else { Err(()) }) {
-                        m.required.push(req("REL.R2", kind, "name", &[&h]));
-                    }
-                    if let Some(after) = after.filter(|c| !c.lent.is_empty()) {
-                        m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
-                        for h in holders(ctx, after) { if h != var { m.required.push(req("REL.C1", kind, "name", &[&h])); } }
-                    }
-                }
-            }
             // A reference given another loan: what it refers to now.
             Fact::Repoint { holder, new, .. } if *holder == name => {
                 let kind = "dot:reassign";
@@ -730,19 +758,6 @@ pub(super) fn dot(
                 let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan)).map(lender_words).filter(|w| *w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
-            }
-            Fact::HoldEnd { holder, .. } if *holder == name => {
-                let kind = "dot:release";
-                if !m.kinds.contains(&kind) { m.kinds.push(kind); }
-                m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
-                // (Its reference is copied or moved on, or returned: the
-                // loan goes on in the copy or the caller.)
-                let passed_on = facts.iter().any(|(f, _)| match f {
-                    Fact::Copy { path, .. } | Fact::Move { path, .. } => *path == name,
-                    Fact::Borrow { lender, holder, .. } => holder == "<return>" && (lender == &name || is_part_of(lender, &name)),
-                    _ => false,
-                });
-                if passed_on { m.forbidden.push(req("REL.F2", kind, "borrow_ends", &[&var])); }
             }
             Fact::Drop { path, how, at_reassign: false, early_exit, .. } if *path == name || whole(path) => {
                 let kind = "dot:drop";
@@ -925,6 +940,12 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
         elem: rv_attrs::ARROW, var: crate::expr_visitor_utils::display_text(from), to: Some(crate::expr_visitor_utils::display_text(to)),
         line, fn_line: body.fn_line, ..Default::default()
     };
+    if let Some(rec) = rec.filter(|r| r.release_occurrence.is_some()) {
+        if let Ok(identity) = serde_json::to_string(&serde_json::json!({
+            "body": rec.body, "occurrence": rec.release_occurrence, "loan": rec.loan,
+            "holders": rec.release_holders, "holder_proven": rec.release_holder_proven,
+        })) { m.info.push(format!("REL.arrow {identity}")); }
+    }
     m.kinds.push(kind);
     // (A call's result into a variable or back to the caller: what the
     // call returns is the source; moved or copied says nothing more there.)

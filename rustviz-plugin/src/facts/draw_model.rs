@@ -417,6 +417,7 @@ pub(crate) struct ArrowRecord {
     pub staged_branch_result: bool,
     /// Exact sampled CFG leg of a release, before any drawing folds.
     pub release_leg: Option<String>,
+    pub release_occurrence: Option<Occurrence>,
     pub release_condition: Option<String>,
     pub release_holder_proven: bool,
     /// Other restrictions on the lender at this exact end's successor.
@@ -1355,7 +1356,7 @@ pub(crate) struct AttachCtx {
     pub records: Vec<EffectRec>,
     pub by_location: BTreeMap<rustc_middle::mir::Location, Vec<usize>>,
     drops: BTreeMap<usize, Vec<(String, Option<Local>, DropEffect)>>,
-    loan_ends: BTreeMap<usize, BTreeMap<String, LoanEnds>>,
+    loan_ends: BTreeMap<usize, BTreeMap<String, Vec<LoanEnd>>>,
     reassignments: BTreeMap<usize, BTreeSet<String>>,
     /// Locals each location stores into (an assignment, a call's return).
     pub writes: BTreeMap<rustc_middle::mir::Location, BTreeSet<Local>>,
@@ -1500,15 +1501,26 @@ pub(crate) struct DropEffect {
     pub occurrence: Occurrence,
 }
 
-/// Ended loan identities and the place's role in each end.
-#[derive(Clone, Debug, Default, Serialize)]
-pub(crate) struct LoanEnds {
-    pub held: BTreeSet<usize>,
-    pub lent: BTreeSet<usize>,
-    /// This holder stops carrying the loan; another holder keeps it live.
-    pub stopped: BTreeSet<usize>,
-    /// The end is on a SwitchInt successor, not unconditional at the fork.
-    pub conditional: BTreeSet<usize>,
+/// One loan lifecycle occurrence on this column. The enclosing body scopes
+/// the borrowck loan id. Keep its successor and roles through final composition:
+/// two ends on the same drawn row need not describe the same path or loan.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct LoanEnd {
+    pub body: String,
+    pub occurrence: Occurrence,
+    pub loan: usize,
+    pub lender_payload: Option<String>,
+    pub hold_end: bool,
+    pub held: bool,
+    pub lent: bool,
+    pub conditional: bool,
+    pub leg: String,
+    pub holders: Vec<EndPlace>,
+    pub continuing: Vec<EndPlace>,
+    pub iterator: bool,
+    /// Exact successor restrictions, not the union for the displayed row.
+    pub remaining: Vec<super::schema::Lent>,
+    pub successor_known: bool,
 }
 
 /// A point on one place's leg where a dot belongs: its drawn state changes,
@@ -1530,7 +1542,7 @@ pub(crate) struct ModelBoundary {
     pub effects: BTreeSet<EffectKind>,
     pub drops: Vec<DropEffect>,
     /// Ended loans attached to this compiler sample, including ends with no arrow.
-    pub loan_ends: LoanEnds,
+    pub loan_ends: Vec<LoanEnd>,
     /// An actual Init(reassign) fact for this column at this compiler sample.
     pub reassigned_value: bool,
     /// The leg structure the MIR sample sits on (arm entry, exit route, …),
@@ -1557,7 +1569,7 @@ pub(crate) struct ModelBoundary {
 impl Default for ModelBoundary {
     fn default() -> Self {
         Self { sample: None, row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
-            effects: BTreeSet::new(), drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false,
+            effects: BTreeSet::new(), drops: Vec::new(), loan_ends: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new() }
     }
 }
@@ -2416,6 +2428,7 @@ pub(crate) struct Coverage {
 #[derive(Debug, Serialize)]
 pub(crate) struct ReleaseNote {
     pub body: String,
+    pub occurrence: Option<Occurrence>,
     pub at: Option<String>,
     pub edge: Option<String>,
     pub arrow: Arrow,
@@ -3380,7 +3393,7 @@ impl BodyModel {
                 call_result: None, provenance_known: true,
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false,
-                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false,
+                release_leg: None, release_occurrence: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -3529,26 +3542,31 @@ impl BodyModel {
                                 .map(|((_, column), _)| column.clone()));
                         }
                     }
-                    if let Fact::BorrowEnd { loan, holder, .. } | Fact::HoldEnd { loan, holder, .. } = &ev.fact {
+                    if let Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = &ev.fact {
                         let info = facts.loans.iter().find(|info| info.loan == *loan);
                         let borrowed_column = info.and_then(|info| borrowed_place(tcx, body, bwf, info))
                             .and_then(|place| column_of_place(tcx, facts, place));
-                        let holder_column = column_of(facts, holder);
                         for place in &places {
-                            let ends = ctx.loan_ends.entry(index).or_default().entry(place.clone()).or_default();
-                            if ev.occurrence.successor.is_some()
-                                && ev.occurrence.at == body.terminator_loc(ev.occurrence.at.block)
-                                && matches!(body[ev.occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) {
-                                ends.conditional.insert(*loan);
-                            }
-                            if holder_column.as_ref() == Some(place) || ev.end_places.iter().any(|p| p.name == *place) {
-                                if matches!(ev.fact, Fact::HoldEnd { .. }) { ends.stopped.insert(*loan); }
-                                else { ends.held.insert(*loan); }
-                            }
-                            if matches!(ev.fact, Fact::BorrowEnd { .. }) && (borrowed_column.as_ref() == Some(place)
-                                || info.is_some_and(|info| info.columns.contains(place))) {
-                                ends.lent.insert(*loan);
-                            }
+                            let held = ev.end_places.iter().any(|p| p.name == *place && release_holder(facts, p).is_some());
+                            let lent = matches!(ev.fact, Fact::BorrowEnd { .. }) && (borrowed_column.as_ref() == Some(place)
+                                || info.is_some_and(|info| info.columns.contains(place)));
+                            let column = RowPlanColumn { name: place, local: info.and_then(|i| i.lender_local), locals: None, synthetic: None };
+                            let successor = lent.then(|| table.row_plan_cell(function, column, effect_point(ev.occurrence))
+                                .and_then(|o| o.cell.ok())).flatten();
+                            let remaining = successor.map_or_else(Vec::new, |c|
+                                c.lent.iter().filter(|l| l.loan != *loan).cloned().collect());
+                            ctx.loan_ends.entry(index).or_default().entry(place.clone()).or_default().push(LoanEnd {
+                                body: body_name.clone(), occurrence: ev.occurrence, loan: *loan,
+                                lender_payload: info.and_then(|i| borrowed_place(tcx, body, bwf, i)).and_then(|p| payload_label(tcx, body, facts, p)),
+                                hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), held, lent,
+                                conditional: ev.occurrence.successor.is_some()
+                                    && ev.occurrence.at == body.terminator_loc(ev.occurrence.at.block)
+                                    && matches!(body[ev.occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. }),
+                                leg: leg_label(&samples[index].leg),
+                                holders: ev.end_places.iter().filter(|p| ev.holder_proofs.iter().any(|proof| proof.slot == **p && !proof.retains)).cloned().collect(),
+                                continuing: ev.continuing_places.clone(), iterator: ev.continuing_iterator.is_some(), remaining,
+                                successor_known: successor.is_some(),
+                            });
                         }
                     }
                     if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
@@ -3644,6 +3662,7 @@ impl BodyModel {
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, forced_transfer);
                     if matches!(a, Arrow::Release { .. }) {
                         rec.hold_end = matches!(ev.fact, Fact::HoldEnd { .. });
+                        rec.release_occurrence = Some(ev.occurrence);
                         rec.release_samples = found.clone();
                         rec.release_columns = places.clone();
                         rec.release_holders = candidates.clone();
@@ -5169,7 +5188,7 @@ impl BodyModel {
                 && live.state.as_ref().is_some_and(|state| state.reference_live == Some(true)
                     || holder.is_none() && (state.shared || state.mutable));
             if !raw_different_arm && !different_arm && !continuing_trunk { continue; }
-            release_notes.push(ReleaseNote { body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
+            release_notes.push(ReleaseNote { body: rec.body.clone(), occurrence: rec.release_occurrence, at: rec.at.clone(), edge: rec.edge.clone(),
                 arrow: rec.arrow.clone(), leg: leg.clone(),
                 condition: rec.release_condition.clone().expect("release occurrence condition"),
                 holder_proven: rec.release_holder_proven, samples: rec.release_samples.clone() });
