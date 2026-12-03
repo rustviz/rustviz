@@ -40078,7 +40078,12 @@ fn field_write_in_an_arm_ends_the_old_loan_after_the_join() {
 #[test]
 fn arrowhead_stops_before_a_call_icon_on_its_dot() {
     let tl = run_with_local_backend("edition2024/if_let_chain_first_part").timeline_panel_string();
-    let arrows = arrow_points(&tl, "Move from wrap to w");
+    // (The single-source renderer names the part of wrap's result that w
+    // takes, the Some payload; the geometry is the same arrow's.)
+    let title = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        "Move of the Some payload of the value wrap() returns to w"
+    } else { "Move from wrap to w" };
+    let arrows = arrow_points(&tl, title);
     assert_eq!(arrows.len(), 1, "{:?}", arrows);
     // The shaft is written source first and ends 12.75px short of the
     // head's tip; the arrow runs left, into `w`.
@@ -54660,8 +54665,10 @@ fn missing_transfers_m2_t1_to_t4() {
     // T1 call-into-call + T1 pattern payload from a call.
     let svg = run_with_local_backend("box_deref_move_if_no_else_905").timeline_panel_string();
     assert!(tip(&svg, "String::from>Box::new@L10:arrow:move").is_some_and(|t| t.contains("String::from") && t.contains("Box::new")));
+    // (M0: s takes the Some payload of what pop() returns, `move ((_ as
+    // Some).0)` in MIR, not the whole Option: the title names that part.)
     let svg = run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string();
-    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move from pop to s"));
+    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move of the Some payload of the value pop() returns to s"));
     // T1 soundness: a borrowed temporary (`let r = &String::from("e")`) does NOT move to `r`.
     let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
     assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
@@ -54682,7 +54689,12 @@ fn missing_transfers_m2_t1_to_t4() {
     assert_eq!(unbox, "Move from *b to the caller");
     assert!(!unbox.contains("b's resource is moved"), "{unbox}");
     let svg = run_with_local_backend("return_call_reborrow").timeline_panel_string();
-    assert!(tip(&svg, "v>caller@L10:arrow:copy").is_some_and(|t| t.contains("mutable reference") && t.contains("returned to the caller")));
+    // (M0 item 4: get_mut's signature ties its result's lifetime to the
+    // borrow of *v; that is a restriction, not proof that the returned
+    // reference points into *v. MIR returns unwrap's `&mut i32`: the
+    // value unwrap() returns goes to the caller, with no invented origin.)
+    assert!(tip(&svg, "v>caller@L10:arrow:copy").is_none());
+    assert!(tip(&svg, "unwrap>caller@L10:arrow:move").is_some_and(|t| t.contains("unwrap") && t.contains("caller")));
     assert!(tip(&svg, "rows>caller@L30:arrow:copy").is_none(), "inner lifetime return must not claim rows stays borrowed");
     assert!(tip(&svg, "names>caller@L36:arrow:copy").is_none(), "copied_out return must not claim names stays borrowed");
     // T4: loans carried by a call result (`as_str`, `downgrade`, `Index::index`),
@@ -55038,4 +55050,93 @@ fn contract_check_reads_write_and_copy_wording_intt1d() {
     assert!(claims("reassign_word", &args("r"), "r is assigned a new value").is_some());
     assert!(claims("copyable_word", &args("user2"), "user2 is bound to a copyable value").is_some());
     assert_eq!(claims("copyable_word", &args("user2"), "A value is copied for a component of user2"), None);
+}
+
+/// M0 pins: what an arrow or stroke says comes from the value-flow
+/// service's typed identities. Each case lists a mark id, text it must
+/// contain and text it must not (the false claim the base plugin made).
+/// rustc evidence (MIR in the cx-rv3-m0 artifacts): `[x, rest @ ..]` of
+/// `v.as_slice()` is `x = &(*_10)[0 of 1]`, `rest = &(*_10)[1:]` (the
+/// runtime prints `1 [2, 3]`); `v.get(0)`'s `Some(x)` copies
+/// `((_ as Some).0)`, a `&i32`, out of the returned `Option`;
+/// `add(add(1, 2), 3)` passes the first call's `_3` to a second, distinct
+/// `add` call terminator; `Box::new(P { name: String::from("a") })` moves
+/// the String into the `P` aggregate `_2` and passes `_2`;
+/// `o.inner = other;` stores `other.r` (`&t`) into `o.inner.r`, so the
+/// reference there is t's (`std::ptr::eq(o.inner.r, &t)` is true); a
+/// branch's `&a` or `&b` reaches `r` on its own path.
+#[test]
+fn single_m0_value_identity() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, must_contain, must_not_contain) in [
+        ("rv3_m0_value_identity", "as_slice>rest@L19:arrow:copy",
+            "rest receives a shared reference to the part of the slice as_slice() returns from element 1 on",
+            "receives the value as_slice() returns"),
+        ("rv3_m0_value_identity", "as_slice>x@L19:arrow:copy",
+            "x receives a shared reference to element 0 of the slice as_slice() returns",
+            "receives the value as_slice() returns"),
+        ("edition2024/progen_1906_2711_03_drop_without_value", "as_slice>rest@L4:arrow:copy",
+            "the part of the slice as_slice() returns from element 1 on",
+            "receives the value as_slice() returns"),
+        ("arm_one_line_borrow_return_710", "get>x@L4:arrow:copy",
+            "Copy of the Some payload of the value get() returns to x",
+            "x receives the value get() returns"),
+        ("if_let_temp_exit_fork_1360", "pop>s@L12:arrow:move",
+            "Move of the Some payload of the value pop() returns to s",
+            "Move from pop to s"),
+        ("book/x13_nested_same_fn_call", "add>add@L6:arrow:copy",
+            "The value add() returns is passed to add", "x receives"),
+        ("book/x14_nested_string_fn", "shout>shout@L6:arrow:move",
+            "The value shout() returns is passed to shout", "Move from shout to s"),
+        ("box_contents_move", "String::from>Box::new@L4:arrow:move",
+            "The value String::from() returns is moved into a P value, which is passed to Box::new",
+            "The value String::from() returns is passed to Box::new"),
+        ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move",
+            "The value Box::new() returns is moved into a Cons value, which is passed to Box::new",
+            "The value Box::new() returns is passed to Box::new"),
+        ("rv3_m0_value_identity", "a>take@L50:arrow:move",
+            "On the path where it is the branch's value, a is moved into it, and that value is passed to take",
+            "Move from a to take"),
+        ("rv3_m0_value_identity", "b>take@L50:arrow:move",
+            "On the path where it is the branch's value, b is moved into it, and that value is passed to take",
+            "Move from b to take"),
+        ("holder_moved_borrow_1198_1199", "o.inner.r@L42-43:line:partial_privilege",
+            "o.inner.r is a shared reference to t", "can refer to s or t"),
+        ("borrow_field_overwrite_direct", "hold.r@L16-17:line:partial_privilege",
+            "hold.r is a shared reference to t", "can refer to s or t"),
+        ("borrow_struct_field_overwrite_var", "p.inner.r@L34-35:line:full_privilege",
+            "p.inner.r is a mutable reference to v", "can refer to u or v"),
+        // The store's dot states the slot's new referent (W1: it was empty).
+        ("holder_moved_borrow_1198_1199", "o.inner.r@L42:dot:acquire",
+            "o.inner.r is given another reference", "can refer to s or t"),
+        ("holder_moved_borrow_1198_1199", "o.inner.r@L42:dot:acquire",
+            "o.inner.r is a shared reference to t", "reference to s"),
+        // `reset(&mut r)` runs `*r = &7` before the else branch on the
+        // Some path: r is not &a there (`std::ptr::eq(r, &a)` is false).
+        ("rv3_issues/1802_letchain_mut_of_ref_local", "r@L7-8:branch_line:partial_privilege",
+            "r holds an immutable reference", "r is a shared reference to a"),
+        // Preserved: complete alternatives, and `&s[..]` of std's Index,
+        // which returns a reference into what s points to.
+        ("rv3_m0_value_identity", "r@L34-35:line:partial_privilege",
+            "r can refer to a or b", "r is a shared reference to"),
+        ("book/c4_09_first_word_str", "s>caller@L5:arrow:copy",
+            "a reference into *s (from [])", "the value"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let titles: Vec<String> = rv_elements(&svg, id).into_iter().filter(|(i, ..)| i == id).map(|(_, t, ..)| t).collect();
+        assert!(!titles.is_empty(), "{fixture}: missing {id}");
+        for title in titles {
+            assert!(title.contains(must_contain), "{fixture} {id}: expected {must_contain:?}, got {title:?}");
+            assert!(!title.contains(must_not_contain), "{fixture} {id}: forbidden {must_not_contain:?}, got {title:?}");
+        }
+    }
+    // An `Err` arm can't take the payload of the `Ok` the call result is
+    // put in (MIR: `_1 = Ok(move _2)`, the Err arm reads `(_1 as Err).0`).
+    let svg = run_with_local_backend("rv3_m0_value_identity").timeline_panel_string();
+    assert!(rv_elements(&svg, "make>e@").is_empty(), "rv3_m0_value_identity: an arrow claims e receives make()'s value");
+    // A branch whose other path reads a call with no summary has no
+    // complete referent set: no lender claim for r2 (only a restriction).
+    for (id, text, ..) in rv_elements(&svg, "r2@") {
+        assert!(!text.contains("reference to a") && !text.contains("can refer to"), "rv3_m0_value_identity {id}: {text}");
+    }
 }

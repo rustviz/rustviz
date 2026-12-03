@@ -562,45 +562,14 @@ pub(super) fn collect<'tcx>(
 }
 
 /// Resolve a reference at this store, not from all assignments sharing a
-/// source name or lifetime. Every normal reaching definition must agree.
-/// Address-taken reference slots and cycles are deliberately inconclusive.
-fn write_referent<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>, at: Location,
-    runs: &BTreeSet<BasicBlock>, budget: &mut usize,
-) -> Option<Place<'tcx>> {
-    if place.projection.first() != Some(&ProjectionElem::Deref) || !body.local_decls[place.local].ty.is_ref() {
-        return Some(place);
+/// source name or lifetime: the value-flow service's one definite referent
+/// (M0). Alternatives, address-taken reference slots and cycles are
+/// inconclusive.
+fn write_referent<'tcx>(flow: &super::flow::Flow<'_, 'tcx>, place: Place<'tcx>, at: Location) -> Option<Place<'tcx>> {
+    match &flow.place_of(place, at, super::flow::Stop::Contents).definite()?.origin {
+        super::flow::Origin::Place(p) => Some(*p),
+        _ => None,
     }
-    if *budget == 0 { return None; }
-    *budget -= 1;
-    if body.basic_blocks.iter().flat_map(|bb| &bb.statements).any(|st| matches!(&st.kind,
-        StatementKind::Assign(a) if matches!(a.1,
-            Rvalue::Ref(_, BorrowKind::Mut { .. }, p) | Rvalue::RawPtr(_, p)
-            if p.as_local() == Some(place.local)))) { return None; }
-    for (i, st) in body[at.block].statements[..at.statement_index].iter().enumerate().rev() {
-        let StatementKind::Assign(a) = &st.kind else { continue };
-        if a.0.local != place.local || a.0.is_indirect() { continue; }
-        if a.0.as_local().is_none() { return None; }
-        let source = match a.1 {
-            Rvalue::Ref(_, _, p) => p.project_deeper(&place.projection[1..], tcx),
-            Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => p.project_deeper(place.projection.as_slice(), tcx),
-            _ => return None,
-        };
-        return write_referent(tcx, body, source, Location { block: at.block, statement_index: i }, runs, budget);
-    }
-    let mut predecessors = super::rows::real_predecessors(body, at.block).into_iter()
-        .filter(|bb| runs.contains(bb) && !body[*bb].is_cleanup);
-    let Some(first) = predecessors.next() else { return Some(place) };
-    let mut resolve = |block| {
-        if matches!(body[block].terminator().kind,
-            TerminatorKind::Call { destination, .. } if destination.local == place.local) { return None; }
-        write_referent(tcx, body, place, body.terminator_loc(block), runs, budget)
-    };
-    let source = resolve(first)?;
-    for block in predecessors {
-        if !super::places::same_place(source, resolve(block)?) { return None; }
-    }
-    Some(source)
 }
 
 fn collect_blocks<'tcx>(
@@ -612,6 +581,7 @@ fn collect_blocks<'tcx>(
     runs: bool,
 ) -> ValueFlow {
     let mut out = ValueFlow::default();
+    let flow = super::flow::Flow::over(tcx, body, Some(blocks));
     let env = body.typing_env(tcx);
     let copyable = |ty| tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(ty));
     let try_kind = |ty: rustc_middle::ty::Ty<'tcx>| match ty.ty_adt_def() {
@@ -795,7 +765,7 @@ fn collect_blocks<'tcx>(
         // receiver. Do not invent suffixes for more complex projections.
         if indexed && destination.projection.as_slice() != [ProjectionElem::Deref] { return None; }
         let place = if indexed { format!("{reference}[_]") } else { written.label };
-        let resolved = write_referent(tcx, body, normalized, at, blocks, &mut 128).unwrap_or(normalized);
+        let resolved = write_referent(&flow, normalized, at).unwrap_or(normalized);
         let referent = (resolved != normalized && names.through(tcx, body, resolved).is_none())
             .then(|| names.name(tcx, body, resolved)).flatten()
             .map(|name| if indexed { format!("{name}[_]") } else { name });

@@ -5956,6 +5956,7 @@ pub(super) fn render_given_arrows(
             let value = hover_messages::function_result_value(from);
             format!("The {} is passed to {destination}", value.trim_start_matches("the "))
         };
+        let title = ARROW_TITLES.with(|t| t.borrow().get(&event.get_id()).cloned()).unwrap_or(title);
         let kind = rv_attrs::external_event_name(event);
         let rv = |mark| Rv::new(mark).event(kind).var(&from.name).to(&to.name).row(row).attrs();
         let shaft = format!("{} {y} {} {y}", x + 16, x + 38);
@@ -8389,6 +8390,9 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
                     title.push_str(&hover_messages::break_alt_if_suffix(alt));
                 }
             }
+        }
+        if given_arrow(external_event.get_id()) {
+            if let Some(given) = ARROW_TITLES.with(|t| t.borrow().get(&external_event.get_id()).cloned()) { title = given; }
         }
         let ev = rv_attrs::external_event_name(external_event);
         let rv = Rv::new(rv_attrs::ARROW).event(ev).var(&f.name).to("caller").row(*line_number).attrs();

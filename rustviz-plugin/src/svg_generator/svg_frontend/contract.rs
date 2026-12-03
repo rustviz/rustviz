@@ -156,6 +156,21 @@ pub(crate) struct Census {
     pub from: Option<String>,
     pub to: Option<String>,
     pub status: Option<String>,
+    /// M0 item 7: the transfer's semantic identity and its disposition by
+    /// that identity ("emitted", "folded:<why>", "unresolved:<why>").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effect: Option<crate::facts::draw_model::EffectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disposition: Option<String>,
+}
+
+/// M0's effect-identity census for one body: how many effects carry each
+/// handle, and the provenance results the model could and couldn't decide.
+#[derive(Debug, Serialize, Default)]
+pub(crate) struct Identity {
+    pub fn_line: usize,
+    pub body: String,
+    pub census: crate::facts::draw_model::IdentityCensus,
 }
 
 #[derive(Default, Serialize)]
@@ -163,6 +178,7 @@ pub(crate) struct Output {
     pub rules: Vec<(&'static str, &'static str, &'static str)>,
     pub marks: Vec<Mark>,
     pub census: Vec<Census>,
+    pub identity: Vec<Identity>,
 }
 
 /// What the fact layer says about one body, beside its model.
@@ -170,7 +186,8 @@ pub(crate) struct BodyIndex {
     pub def_id: rustc_hir::def_id::DefId,
     pub vars: Vec<VarLite>,
     /// Every fact by row.
-    pub facts: BTreeMap<usize, Vec<(Fact, rustc_middle::mir::Location, Vec<String>)>>,
+    /// Every fact by row, with its full MIR occurrence (M0 identity).
+    pub facts: BTreeMap<usize, Vec<(Fact, crate::facts::Occurrence, Vec<String>)>>,
     pub dead_lines: BTreeSet<usize>,
     /// Each loop's first and last line.
     pub loops: Vec<(usize, usize)>,
@@ -198,11 +215,11 @@ pub(crate) fn enabled() -> bool {
 pub(crate) fn set_facts(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::CrateFacts) {
     if !enabled() { return; }
     let index = facts.bodies.iter().map(|b| {
-        let mut by_row: BTreeMap<usize, Vec<(Fact, rustc_middle::mir::Location, Vec<String>)>> = BTreeMap::new();
+        let mut by_row: BTreeMap<usize, Vec<(Fact, crate::facts::Occurrence, Vec<String>)>> = BTreeMap::new();
         for row in &b.rows {
             // (Unwind drops are never drawn, by design.)
             for ev in row.facts.iter().filter(|ev| ev.drop_route != crate::facts::schema::DropRoute::Unwind) {
-                by_row.entry(row.line).or_default().push((ev.fact.clone(), ev.occurrence.at, ev.end_places.iter().map(|p| p.name.clone()).collect()));
+                by_row.entry(row.line).or_default().push((ev.fact.clone(), ev.occurrence, ev.end_places.iter().map(|p| p.name.clone()).collect()));
             }
         }
         let (loops, let_else) = b.def_id.as_local().map(|d| hir_shapes(tcx, d)).unwrap_or_default();
@@ -427,7 +444,8 @@ pub(super) fn stroke(
     }
     // (A parameter's bracket starts on its signature row, where the place
     // has no cell yet: its first observed one.)
-    let observed = (row..=row + lines.1.saturating_sub(lines.0)).find_map(|r| ctx.cell_after_at(leg, r));
+    let observed_row = (row..=row + lines.1.saturating_sub(lines.0)).find(|&r| ctx.cell_after_at(leg, r).is_some());
+    let observed = observed_row.and_then(|r| ctx.cell_after_at(leg, r));
     let cell = observed.and_then(|o| o.cell.ok());
     // (A synthetic cell, a temporary's, has its loans too.)
     let (holds, lent): (Vec<usize>, Vec<crate::facts::schema::Lent>) = match observed.map(|o| o.cell) {
@@ -447,8 +465,21 @@ pub(super) fn stroke(
         let kind = "stroke:ref";
         m.kinds.push(kind);
         m.required.push(req("REF.R1", kind, "reference", &[if k.mutable_ref { "mut" } else { "shared" }]));
-        let ls = lenders(ctx, &holds);
-        if !ls.is_empty() {
+        // (M0: the loans the reference can contain, from the model's value
+        // flow, not every loan borrowck keeps through its lifetime; a cell
+        // whose contents the model doesn't know asks for no referent.)
+        let rows = if elem == rv_attrs::BRACKET { row..=row + lines.1.saturating_sub(lines.0) } else { let r = observed_row.unwrap_or(row); r..=r };
+        let contents: Vec<_> = rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect();
+        let unknown = contents.iter().any(Option::is_none);
+        let known: BTreeSet<usize> = contents.iter().flatten().flat_map(|c| c.iter().copied()).collect();
+        let held: Vec<usize> = if contents.is_empty() { holds.clone() } else {
+            holds.iter().copied().filter(|&l| known.contains(&l) || ctx.table.loan(ctx.body.function, l)
+                .is_some_and(|info| info.made_through.iter().any(|m| known.contains(m)))).collect()
+        };
+        let ls = if unknown { BTreeSet::new() } else { lenders(ctx, &held) };
+        if unknown {
+            m.info.push("REF.R2: what it refers to is not known here (value flow)".to_owned());
+        } else if !ls.is_empty() {
             let args: Vec<&str> = ls.iter().map(String::as_str).collect();
             m.required.push(req("REF.R2", kind, "names_all", &args));
         } else if param {
@@ -968,10 +999,11 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
 /// The transfer census for one body: every `Move`, `Copy` and `Borrow`
 /// fact, against the model's arrows and the ones the arrow pass drew
 /// (`drawn`: (row, from, to) of each arrow event, as the facts name them).
-pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<(usize, String, String)>, source: &[String], panel: &dyn Fn(usize) -> Option<usize>) {
-    let Some(rows) = with_index(body.function.body, |ix| ix.facts.iter().map(|(r, fs)| (*r, fs.iter().map(|(f, _, _)| f.clone()).collect::<Vec<_>>())).collect::<Vec<_>>()) else { return };
+pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<(usize, String, String)>, drawn_arrows: &BTreeSet<Arrow>,
+    source: &[String], panel: &dyn Fn(usize) -> Option<usize>) {
+    let Some(rows) = with_index(body.function.body, |ix| ix.facts.iter().map(|(r, fs)| (*r, fs.iter().map(|(f, o, _)| (f.clone(), *o)).collect::<Vec<_>>())).collect::<Vec<_>>()) else { return };
     for (row, facts) in rows {
-        for fact in facts {
+        for (fact, occurrence) in facts {
             let (from, to, transfer) = match &fact {
                 Fact::Move { path, to, .. } => (path.clone(), to.clone(), "move"),
                 Fact::Copy { path, to, .. } => (path.clone(), to.clone(), "copy"),
@@ -1018,9 +1050,31 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<(usize, String, Stri
                     }
                 }
             };
+            // M0: the same transfer by its identity, not by names and row:
+            // the model's records of exactly this occurrence and role.
+            use crate::facts::draw_model::EffectKind as Role;
+            let role = match &fact { Fact::Move { .. } => Role::Move, Fact::Copy { .. } => Role::Copy, _ => Role::Borrow };
+            let recs: Vec<&ArrowRecord> = body.model.arrow_records.iter()
+                .filter(|r| r.effect.as_ref().is_some_and(|e| e.occurrence == occurrence && e.role == role)).collect();
+            let effect = recs.first().and_then(|r| r.effect.clone());
+            let disposition = if recs.is_empty() {
+                "unresolved:no_model_record".to_owned()
+            } else if recs.iter().any(|r| drawn_arrows.contains(&r.arrow)) {
+                "emitted".to_owned()
+            } else if let Some(p) = recs.iter().find_map(|r| r.protocol) {
+                format!("folded:{p}")
+            } else if recs.iter().any(|r| r.staged_branch_result) {
+                "folded:staged".to_owned()
+            } else if status.starts_with("folded:") {
+                // (The record exists and isn't drawn for a reason the census
+                // already names: a copied operand, a macro's, a self call.)
+                status.clone()
+            } else {
+                "unresolved:not_drawn".to_owned()
+            };
             push_census(Census {
                 rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
-                from: Some(f), to: t, status: Some(format!("{transfer} {status}")),
+                from: Some(f), to: t, status: Some(format!("{transfer} {status}")), effect, disposition: Some(disposition),
             });
         }
     }
@@ -1031,22 +1085,25 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<(usize, String, Stri
 /// (or exit row); a temporary's on that row's marks; each dead region,
 /// loop and `let … else` gets its note (answers 4 and 5).
 pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateTable, panel: &dyn Fn(usize) -> Option<usize>) {
+    OUT.with(|cell| cell.borrow_mut().identity.push(Identity {
+        fn_line: body.fn_line, body: body.model.function.clone(), census: body.model.identity.clone(),
+    }));
     let panel_lines = |lines: Vec<usize>| -> Vec<usize> { lines.into_iter().filter_map(panel).collect() };
     let Some((drops, dead, loops, let_else, checked)) = with_index(body.function.body, |ix| {
         let checked: Vec<rustc_hir::HirId> = ix.joins.iter().filter(|(_, (only, _))| *only).map(|(hir, _)| *hir).collect();
         let mut drops = Vec::new();
         for (row, fs) in &ix.facts {
-            for (f, _, _) in fs {
+            for (f, occurrence, _) in fs {
                 match f {
                     Fact::Drop { path, how, early_exit, also_on_exits, .. } if *how != "nothing_to_drop" => {
                         let mut lines = vec![early_exit.unwrap_or(*row), *row];
                         lines.extend(also_on_exits.iter().copied());
                         lines.sort_unstable();
                         lines.dedup();
-                        drops.push((crate::expr_visitor_utils::display_text(path), lines, *how));
+                        drops.push((crate::expr_visitor_utils::display_text(path), lines, *how, *occurrence));
                     }
                     Fact::TempDrop { remainder, early_exit, .. } if remainder.value != crate::facts::schema::TempValue::Empty => {
-                        drops.push((String::new(), vec![early_exit.unwrap_or(*row)], "temporary"));
+                        drops.push((String::new(), vec![early_exit.unwrap_or(*row)], "temporary", *occurrence));
                     }
                     _ => {}
                 }
@@ -1054,11 +1111,22 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         }
         (drops, ix.dead_lines.clone(), ix.loops.clone(), ix.let_else.clone(), checked)
     }) else { return };
-    for (var, lines, how) in drops {
+    // M0 item 7: each drop's disposition by its identity: attached to a
+    // displayed place's boundary with its cells, or not placed.
+    use crate::facts::draw_model::EffectKind as Role;
+    let placed = |occurrence: crate::facts::Occurrence| body.model.places.values().chain(body.model.places_by_local.values())
+        .flat_map(|p| p.occurrences.iter().flat_map(move |((_, row), os)| os.iter().map(move |o| (p, *row, o))))
+        .find(|(_, _, o)| o.id.occurrence == occurrence && matches!(o.id.role, Role::Drop | Role::TempDrop));
+    for (var, lines, how, occurrence) in drops {
         let fact = if how == "temporary" { "temp_dropped" } else { "dropped" };
+        let found = placed(occurrence);
+        let disposition = match &found {
+            Some((p, row, _)) => format!("emitted:{}@L{row}", p.name),
+            None => "unresolved:no_displayed_boundary".to_owned(),
+        };
         push_census(Census {
             rule: "CENSUS.DROP", fn_line: body.fn_line, var, lines: panel_lines(lines), required: Some(req("CENSUS.DROP", "census:drop", fact, &[how])),
-            from: None, to: None, status: None,
+            from: None, to: None, status: None, effect: found.map(|(_, _, o)| o.id.clone()), disposition: Some(disposition),
         });
     }
     // Dead regions: maximal runs of dead lines.
@@ -1070,12 +1138,14 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a.saturating_sub(1)..=b).collect()),
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
+            effect: None, disposition: None,
         });
     }
     for (a, b) in loops {
         push_census(Census {
             rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a..=b).collect()),
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
+            effect: None, disposition: None,
         });
     }
     for (line, names) in let_else {
@@ -1083,6 +1153,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             push_census(Census {
                 rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
                 required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
+                effect: None, disposition: None,
             });
         }
     }
@@ -1090,6 +1161,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         push_census(Census {
             rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines: panel_lines(vec![line]),
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
+            effect: None, disposition: None,
         });
     }
 }

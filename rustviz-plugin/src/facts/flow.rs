@@ -1,0 +1,923 @@
+//! M0: one value-flow service per body (qual1 finding 16). It answers
+//! where the value in a MIR place came from at a MIR location, and which
+//! place a reference created there points to, from reaching definitions
+//! over the body's runtime CFG. No source text, name or row takes part.
+//!
+//! Reaching definitions are a forward fixed point over the blocks that
+//! run (no borrowck-only edge, no cleanup). A definition stores into a
+//! place without a dereference: an assignment, a call's return (on its
+//! return edge only), an incoming argument. A later store into part of a
+//! defined place leaves a hole in the older definition, so a read of that
+//! part sees only the newer one, on exactly the paths it runs on. A
+//! mutable borrow or raw address of a place (or a shared borrow of a type
+//! with interior mutability) clobbers it: what is read there afterwards is
+//! unknown until a new definition, because a write through the reference
+//! can happen at any later point. There is no hop limit: a chain of
+//! copies, aggregates and borrows is followed to its end, and a cycle is
+//! reported as unknown.
+//!
+//! The result keeps the cases apart: one definite source, complete
+//! alternatives (each with the reaching definitions that select it), and
+//! unknown or incomplete sources with the reason. A call result keeps its
+//! call occurrence and the exact typed projection read out of it, so a
+//! subslice or a payload is never the whole returned value. A new value
+//! (an aggregate, an operator, a cast) is a new value, not its inputs.
+
+use rustc_middle::mir::{
+    BasicBlock, Body, BorrowKind, CastKind, Local, Location, Operand, Place, PlaceElem, ProjectionElem, Rvalue,
+    StatementKind, TerminatorKind,
+};
+use rustc_middle::ty::{TyCtxt, TypeVisitableExt};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How a definition writes its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum DefKind {
+    /// `place = rvalue` at this statement.
+    Assign,
+    /// A call returns into the place, on the call's return edge.
+    CallReturn,
+    /// The value a parameter has on entry.
+    Argument,
+    /// A mutable borrow, raw address or interior-mutable shared borrow:
+    /// the place may change through it at any later point.
+    Clobber,
+    /// `SetDiscriminant` or inline assembly output: an unknown store.
+    Opaque,
+}
+
+#[derive(Clone, Debug)]
+struct Def<'tcx> {
+    place: Place<'tcx>,
+    at: Location,
+    kind: DefKind,
+}
+
+/// A reaching definition and the later stores into parts of its place
+/// (by definition index) on the path it reaches by.
+type Reach = (usize, Vec<usize>);
+
+/// Why a source isn't known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub(crate) enum Unknown {
+    /// Nothing defines the place on any path reaching the read.
+    NoDefinition,
+    /// The place may have changed through a reference taken at this location.
+    Clobbered(#[serde(serialize_with = "location")] Location),
+    /// Part of the read place was stored separately (a composite value).
+    Partial(#[serde(serialize_with = "location")] Location),
+    /// A store the service doesn't model (inline assembly, a discriminant write).
+    Opaque(#[serde(serialize_with = "location")] Location),
+    /// The definitions form a cycle with no source outside it.
+    Cycle,
+    /// A projection the definition can't select (another enum variant, an
+    /// index into a new array, a part of a constant).
+    Projection(#[serde(serialize_with = "location")] Location),
+    /// A raw pointer's referent.
+    RawPointer(#[serde(serialize_with = "location")] Location),
+}
+
+fn location<S: serde::Serializer>(at: &Location, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format!("{at:?}"))
+}
+
+/// The source of a value or the place a reference denotes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Origin<'tcx> {
+    /// The value at this place: a stop place (a displayed binding, a
+    /// parameter's incoming value, a static), with its full projection. A
+    /// dereference of a stop reference stays a dereference (`*r`).
+    Place(Place<'tcx>),
+    /// The part `projection` of the value the call at `call` returned. A
+    /// leading `Deref` reads through a returned reference.
+    CallResult { call: Location, projection: Vec<PlaceElem<'tcx>> },
+    /// A new reference made by the borrow at `at`, to `referent` (a
+    /// `Place`, a `CallResult` place or a `Temporary`).
+    Borrow { at: Location, mutable: bool, referent: Box<Origin<'tcx>> },
+    /// An anonymous compiler temporary (or part of it) as a place: what a
+    /// borrow of `&String::new()` points to.
+    Temporary(Place<'tcx>),
+    Constant { at: Location },
+    /// A new value made at `at` (an aggregate, an operator result, a
+    /// cast): it is not any of its inputs.
+    New { at: Location, what: &'static str },
+}
+
+impl Origin<'_> {
+    /// The call occurrence this value or place comes out of, if any.
+    pub(crate) fn call(&self) -> Option<Location> {
+        match self {
+            Origin::CallResult { call, .. } => Some(*call),
+            Origin::Borrow { referent, .. } => referent.call(),
+            _ => None,
+        }
+    }
+}
+
+/// Where a call's whole result is inside another value (`contains_result`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Containment<'tcx> {
+    pub path: Vec<usize>,
+    /// The value was converted by a cast to this type on the way.
+    pub cast: Option<rustc_middle::ty::Ty<'tcx>>,
+}
+
+/// One source alternative, with how it was reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Traced<'tcx> {
+    pub origin: Origin<'tcx>,
+    /// Reaching definitions that select this alternative, from the read
+    /// outward: the path condition, as MIR stores.
+    pub via: Vec<Location>,
+    /// Some step copied the value (rather than moving it).
+    pub copied: bool,
+    /// Borrows dereferenced on the way (a reborrow reads through them).
+    pub through: Vec<Location>,
+    /// A pointer coercion (`&[T; N]` to `&[T]`) on the way: the referent is
+    /// the same place, the reference value is new.
+    pub coerced: bool,
+}
+
+/// The provenance result (M0 item 4): complete alternatives, and the
+/// reasons some sources aren't known. One alternative and no unknown is a
+/// definite source.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Provenance<'tcx> {
+    pub alternatives: Vec<Traced<'tcx>>,
+    pub unknown: Vec<Unknown>,
+}
+
+/// The provenance result's class, as the census counts it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+pub(crate) enum Class { Definite, Alternatives, Incomplete, Unknown }
+
+
+impl<'tcx> Provenance<'tcx> {
+    fn unknown(why: Unknown) -> Self {
+        Self { alternatives: Vec::new(), unknown: vec![why] }
+    }
+
+    fn one(traced: Traced<'tcx>) -> Self {
+        Self { alternatives: vec![traced], unknown: Vec::new() }
+    }
+
+    pub(crate) fn class(&self) -> Class {
+        match (self.alternatives.len(), self.unknown.is_empty()) {
+            (0, _) => Class::Unknown,
+            (_, false) => Class::Incomplete,
+            (1, true) => Class::Definite,
+            _ => Class::Alternatives,
+        }
+    }
+
+    /// The source, when it is the only one on every path.
+    pub(crate) fn definite(&self) -> Option<&Traced<'tcx>> {
+        match self.alternatives.as_slice() {
+            [one] if self.unknown.is_empty() => Some(one),
+            _ => None,
+        }
+    }
+
+    /// Every alternative, when the set is complete.
+    pub(crate) fn complete(&self) -> Option<&[Traced<'tcx>]> {
+        (self.unknown.is_empty() && !self.alternatives.is_empty()).then_some(self.alternatives.as_slice())
+    }
+
+    fn add(&mut self, other: Self) {
+        for traced in other.alternatives {
+            // The same source on two paths is one source.
+            if let Some(same) = self.alternatives.iter_mut().find(|t| t.origin == traced.origin) {
+                same.copied |= traced.copied;
+                same.coerced |= traced.coerced;
+                continue;
+            }
+            self.alternatives.push(traced);
+        }
+        for why in other.unknown {
+            if !self.unknown.contains(&why) { self.unknown.push(why); }
+        }
+    }
+
+    fn map(mut self, f: impl Fn(&mut Traced<'tcx>)) -> Self {
+        self.alternatives.iter_mut().for_each(f);
+        self
+    }
+}
+
+/// Which locals a value query stops at: their places are the source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop<'s> {
+    /// Displayed bindings (the drawing's columns), parameters and statics:
+    /// where a transfer comes from.
+    At(&'s BTreeSet<Local>),
+    /// Only parameters' incoming values: what a value actually contains,
+    /// through user variables too.
+    Contents,
+}
+
+impl Stop<'_> {
+    /// The memo key of a stop set (by content: two queries with equal sets share results).
+    fn key(self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        match self {
+            Stop::Contents => 0,
+            Stop::At(locals) => {
+                let mut hasher = std::hash::DefaultHasher::new();
+                locals.hash(&mut hasher);
+                hasher.finish() | 1
+            }
+        }
+    }
+}
+
+/// A place as a memo key, without its types: hashing a type with
+/// region variables panics in some compiler sessions.
+type PlaceKey = (Local, Vec<(u8, u64, u64)>);
+
+fn place_key(place: Place<'_>) -> PlaceKey {
+    (place.local, place.projection.iter().map(|elem| match elem {
+        ProjectionElem::Deref => (0, 0, 0),
+        ProjectionElem::Field(f, _) => (1, f.index() as u64, 0),
+        ProjectionElem::Index(l) => (2, l.index() as u64, 0),
+        ProjectionElem::ConstantIndex { offset, min_length, from_end } => (3 + u8::from(from_end), offset, min_length),
+        ProjectionElem::Subslice { from, to, from_end } => (5 + u8::from(from_end), from, to),
+        ProjectionElem::Downcast(_, v) => (7, v.index() as u64, 0),
+        _ => (8, 0, 0),
+    }).collect())
+}
+
+/// Place comparison by MIR identity: fields and variants by index, a
+/// runtime index never equal to another (its value may differ).
+fn same_elem<'tcx>(a: &PlaceElem<'tcx>, b: &PlaceElem<'tcx>) -> bool {
+    match (a, b) {
+        (ProjectionElem::Field(x, _), ProjectionElem::Field(y, _)) => x == y,
+        (ProjectionElem::Downcast(_, x), ProjectionElem::Downcast(_, y)) => x == y,
+        (ProjectionElem::Index(_), _) | (_, ProjectionElem::Index(_)) => false,
+        (ProjectionElem::OpaqueCast(_), ProjectionElem::OpaqueCast(_)) => true,
+        _ => a == b,
+    }
+}
+
+/// `prefix` is `place` or encloses it.
+fn encloses<'tcx>(prefix: &Place<'tcx>, place: &Place<'tcx>) -> bool {
+    prefix.local == place.local && prefix.projection.len() <= place.projection.len()
+        && prefix.projection.iter().zip(place.projection.iter()).all(|(a, b)| same_elem(&a, &b))
+}
+
+/// `prefix` is `place` or encloses it (by MIR identity).
+pub(crate) fn encloses_place<'tcx>(prefix: &Place<'tcx>, place: &Place<'tcx>) -> bool {
+    encloses(prefix, place)
+}
+
+/// No memory in common: different fields, or different constant indices.
+fn disjoint<'tcx>(a: &Place<'tcx>, b: &Place<'tcx>) -> bool {
+    if a.local != b.local { return true; }
+    for (x, y) in a.projection.iter().zip(b.projection.iter()) {
+        match (x, y) {
+            (ProjectionElem::Field(i, _), ProjectionElem::Field(j, _)) if i != j => return true,
+            (ProjectionElem::ConstantIndex { offset: i, from_end: false, .. },
+                ProjectionElem::ConstantIndex { offset: j, from_end: false, .. }) if i != j => return true,
+            _ if same_elem(&x, &y) => continue,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// The first dereference of a reference or raw pointer in `place`. What a
+/// Box points to is part of the place that owns the Box: no indirection.
+fn reference_deref<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<usize> {
+    place.iter_projections().position(|(base, elem)| elem == ProjectionElem::Deref && !base.ty(body, tcx).ty.is_box())
+}
+
+/// The service for one body.
+pub(crate) struct Flow<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    defs: Vec<Def<'tcx>>,
+    /// Definitions each statement makes, in order (the location's index).
+    made: BTreeMap<Location, Vec<usize>>,
+    /// The call-return definition each call makes on its return edge.
+    returns: BTreeMap<BasicBlock, usize>,
+    entry: BTreeMap<BasicBlock, BTreeSet<Reach>>,
+    runs: BTreeSet<BasicBlock>,
+    /// Memoized value queries (place, location, contents?) and those in progress.
+    memo: RefCell<BTreeMap<(PlaceKey, Location, u64), Provenance<'tcx>>>,
+    active: RefCell<BTreeSet<(PlaceKey, Location, u64)>>,
+}
+
+/// The successors a block's terminator takes at runtime: the real target
+/// of a borrowck-only edge, the taken target of a switch on a constant,
+/// no cleanup (`draw_model::running_blocks` walks the same edges).
+pub(crate) fn runtime_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, block: BasicBlock) -> Vec<BasicBlock> {
+    let data = &body.basic_blocks[block];
+    let constant_of = |op: &Operand<'tcx>| -> Option<u128> {
+        let c = match op {
+            Operand::Constant(c) => c.clone(),
+            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => data.statements.iter().rev().find_map(|st| match &st.kind {
+                StatementKind::Assign(a) if a.0 == *p => match &a.1 { Rvalue::Use(Operand::Constant(c)) => Some(c.clone()), _ => None },
+                _ => None,
+            })?,
+            _ => return None,
+        };
+        c.const_.try_eval_bits(tcx, body.typing_env(tcx))
+    };
+    let targets = match &data.terminator().kind {
+        TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
+        TerminatorKind::SwitchInt { discr, targets } => match constant_of(discr) {
+            Some(value) => vec![targets.target_for_value(value)],
+            None => targets.all_targets().to_vec(),
+        },
+        TerminatorKind::Unreachable => Vec::new(),
+        other => other.successors().collect(),
+    };
+    targets.into_iter().filter(|b| !body.basic_blocks[*b].is_cleanup).collect()
+}
+
+impl<'a, 'tcx> Flow<'a, 'tcx> {
+    /// The service over the blocks that run, with a switch on a constant
+    /// taking only its taken edge (the drawing's view).
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>) -> Self {
+        Self::over(tcx, body, None)
+    }
+
+    /// The service over exactly `blocks` and their real edges (the fact
+    /// layer's view, which keeps both arms of a switch on a constant).
+    pub(crate) fn over(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, blocks: Option<&BTreeSet<BasicBlock>>) -> Self {
+        // A borrow can change its place only where something writes through
+        // it: on the conservative graph (every such borrow clobbers its
+        // place from the borrow on), find those writes; then rebuild with
+        // the place clobbered at each write instead.
+        let conservative = Self::build(tcx, body, None, blocks);
+        let writes: BTreeMap<Location, Vec<Place<'tcx>>> = conservative.defs.iter()
+            .filter(|def| def.kind == DefKind::Clobber)
+            .flat_map(|def| conservative.clobber_writes(def).into_iter().map(move |at| (at, def.place)))
+            .fold(BTreeMap::new(), |mut map, (at, place)| { map.entry(at).or_insert_with(Vec::new).push(place); map });
+        Self::build(tcx, body, Some(&writes), blocks)
+    }
+
+    /// `writes`: where each borrowed place may change through its borrow
+    /// (`None`: from the borrow on, conservatively).
+    fn build(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, writes: Option<&BTreeMap<Location, Vec<Place<'tcx>>>>,
+        blocks: Option<&BTreeSet<BasicBlock>>) -> Self {
+        let env = body.typing_env(tcx);
+        let mut defs = Vec::new();
+        let mut made: BTreeMap<Location, Vec<usize>> = BTreeMap::new();
+        let mut returns = BTreeMap::new();
+        let push = |defs: &mut Vec<Def<'tcx>>, place: Place<'tcx>, at, kind| { defs.push(Def { place, at, kind }); defs.len() - 1 };
+        // The blocks that run, by the same edges as the fixed point.
+        let mut runs = BTreeSet::new();
+        let successors = |block: BasicBlock| -> Vec<BasicBlock> {
+            match blocks {
+                Some(set) => super::rows::real_successor_blocks(body, block).into_iter().filter(|b| set.contains(b)).collect(),
+                None => runtime_successors(tcx, body, block),
+            }
+        };
+        let mut queue = vec![rustc_middle::mir::START_BLOCK];
+        while let Some(block) = queue.pop() {
+            if body.basic_blocks[block].is_cleanup || !runs.insert(block) { continue; }
+            queue.extend(successors(block));
+        }
+        for &block in &runs {
+            let data = &body.basic_blocks[block];
+            for (statement_index, st) in data.statements.iter().enumerate() {
+                let at = Location { block, statement_index };
+                let mut here = Vec::new();
+                match &st.kind {
+                    StatementKind::Assign(a) => {
+                        let clobbered = match &a.1 {
+                            Rvalue::Ref(_, BorrowKind::Mut { .. }, p) | Rvalue::RawPtr(_, p) => Some(*p),
+                            Rvalue::Ref(_, BorrowKind::Shared, p)
+                                if !tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty).is_freeze(tcx, env) => Some(*p),
+                            _ => None,
+                        };
+                        let direct = |p: &Place<'tcx>| reference_deref(tcx, body, *p).is_none();
+                        if let Some(p) = clobbered.filter(|p| direct(p) && writes.is_none()) {
+                            here.push(push(&mut defs, p, at, DefKind::Clobber));
+                        }
+                        if direct(&a.0) { here.push(push(&mut defs, a.0, at, DefKind::Assign)); }
+                    }
+                    StatementKind::SetDiscriminant { place, .. } if reference_deref(tcx, body, **place).is_none() => {
+                        here.push(push(&mut defs, **place, at, DefKind::Opaque));
+                    }
+                    _ => {}
+                }
+                for &p in writes.and_then(|w| w.get(&at)).into_iter().flatten() {
+                    here.push(push(&mut defs, p, at, DefKind::Clobber));
+                }
+                if !here.is_empty() { made.insert(at, here); }
+            }
+            let at = body.terminator_loc(block);
+            for &p in writes.and_then(|w| w.get(&at)).into_iter().flatten() {
+                let def = push(&mut defs, p, at, DefKind::Clobber);
+                made.entry(at).or_default().push(def);
+            }
+            match &data.terminator().kind {
+                TerminatorKind::Call { destination, target: Some(_), .. } if reference_deref(tcx, body, *destination).is_none() => {
+                    returns.insert(block, push(&mut defs, *destination, at, DefKind::CallReturn));
+                }
+                TerminatorKind::InlineAsm { operands, .. } => {
+                    use rustc_middle::mir::InlineAsmOperand;
+                    let here: Vec<_> = operands.iter().filter_map(|op| match op {
+                        InlineAsmOperand::Out { place: Some(p), .. } | InlineAsmOperand::InOut { out_place: Some(p), .. }
+                            if reference_deref(tcx, body, *p).is_none() => Some(*p),
+                        _ => None,
+                    }).map(|p| push(&mut defs, p, at, DefKind::Opaque)).collect();
+                    if !here.is_empty() { made.entry(at).or_default().extend(here); }
+                }
+                _ => {}
+            }
+        }
+        let arguments: Vec<_> = body.args_iter().map(|local| push(&mut defs, Place::from(local), Location::START, DefKind::Argument)).collect();
+        let mut flow = Self {
+            tcx, body, defs, made, returns, entry: BTreeMap::new(), runs,
+            memo: RefCell::new(BTreeMap::new()), active: RefCell::new(BTreeSet::new()),
+        };
+        // The fixed point, in reverse postorder.
+        let order: Vec<BasicBlock> = body.basic_blocks.reverse_postorder().iter().copied()
+            .filter(|b| flow.runs.contains(b)).collect();
+        let start: BTreeSet<Reach> = arguments.iter().map(|&d| (d, Vec::new())).collect();
+        flow.entry.insert(rustc_middle::mir::START_BLOCK, start);
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for &block in &order {
+                let Some(state) = flow.entry.get(&block).cloned() else { continue };
+                let out = flow.through_statements(block, state, usize::MAX);
+                for next in successors(block) {
+                    let mut out = out.clone();
+                    if let (Some(&def), TerminatorKind::Call { target: Some(t), .. }) =
+                        (flow.returns.get(&block), &body.basic_blocks[block].terminator().kind)
+                    {
+                        if *t == next { flow.apply(&mut out, def); }
+                    }
+                    for &def in flow.made.get(&body.terminator_loc(block)).into_iter().flatten() {
+                        flow.apply(&mut out, def);
+                    }
+                    let entry = flow.entry.entry(next).or_default();
+                    let before = entry.len();
+                    entry.extend(out);
+                    changed |= entry.len() != before;
+                }
+            }
+        }
+        flow
+    }
+
+    /// The reaching state after the statements before `upto` in `block`.
+    fn through_statements(&self, block: BasicBlock, mut state: BTreeSet<Reach>, upto: usize) -> BTreeSet<Reach> {
+        for (statement_index, st) in self.body.basic_blocks[block].statements.iter().enumerate().take(upto) {
+            match st.kind {
+                StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
+                    state.retain(|(d, _)| self.defs[*d].place.local != local);
+                }
+                _ => {
+                    for &def in self.made.get(&Location { block, statement_index }).into_iter().flatten() {
+                        self.apply(&mut state, def);
+                    }
+                }
+            }
+        }
+        state
+    }
+
+    /// One definition's effect: it kills what it overwrites and leaves a
+    /// hole in what it overwrites part of.
+    fn apply(&self, state: &mut BTreeSet<Reach>, def: usize) {
+        let place = self.defs[def].place;
+        let old = std::mem::take(state);
+        for (d, mut holes) in old {
+            let other = self.defs[d].place;
+            if other.local != place.local || disjoint(&other, &place) {
+                state.insert((d, holes));
+            } else if encloses(&place, &other) {
+                // Overwritten as a whole.
+            } else {
+                if !holes.iter().any(|&h| self.defs[h].place == place) {
+                    holes.push(def);
+                    holes.sort_unstable();
+                }
+                state.insert((d, holes));
+            }
+        }
+        state.insert((def, Vec::new()));
+    }
+
+    /// The definitions that supply `place`'s value at `at`, or why none
+    /// do completely.
+    fn supplying(&self, place: Place<'tcx>, at: Location) -> Result<Vec<usize>, Unknown> {
+        let Some(entry) = self.entry.get(&at.block) else { return Err(Unknown::NoDefinition) };
+        let state = self.through_statements(at.block, entry.clone(), at.statement_index);
+        let mut out = Vec::new();
+        for (d, holes) in state {
+            let def = &self.defs[d];
+            if def.place.local != place.local || disjoint(&def.place, &place) { continue; }
+            if !encloses(&def.place, &place) { return Err(Unknown::Partial(def.at)); }
+            // Shadowed on this path by a later store into an enclosing part.
+            if holes.iter().any(|&h| encloses(&self.defs[h].place, &place)) { continue; }
+            if let Some(&h) = holes.iter().find(|&&h| !disjoint(&self.defs[h].place, &place)) {
+                return Err(Unknown::Partial(self.defs[h].at));
+            }
+            out.push(d);
+        }
+        if out.is_empty() { Err(Unknown::NoDefinition) } else { Ok(out) }
+    }
+
+    /// A source local: its place is where a value comes from. Statics
+    /// always are; displayed bindings are in a transfer query. (A
+    /// parameter's incoming value is its `Argument` definition, which a
+    /// reassignment of a `mut` parameter kills.)
+    fn is_source(&self, local: Local, stop: Stop<'_>) -> bool {
+        matches!(self.body.local_decls[local].local_info(), rustc_middle::mir::LocalInfo::StaticRef { .. })
+            || matches!(stop, Stop::At(locals) if locals.contains(&local))
+    }
+
+    fn source(place: Place<'tcx>) -> Provenance<'tcx> {
+        Provenance::one(Traced { origin: Origin::Place(place), via: Vec::new(), copied: false, through: Vec::new(), coerced: false })
+    }
+
+    /// Where the value in `place` at `at` came from.
+    pub(crate) fn value(&self, place: Place<'tcx>, at: Location, stop: Stop<'_>) -> Provenance<'tcx> {
+        if !self.runs.contains(&at.block) { return Provenance::unknown(Unknown::NoDefinition); }
+        if self.is_source(place.local, stop) { return Self::source(place); }
+        // A read through a reference reads its referent.
+        if let Some(k) = reference_deref(self.tcx, self.body, place) {
+            let base = Place { local: place.local, projection: self.tcx.mk_place_elems(&place.projection[..k]) };
+            return self.through_reference(base, &place.projection[k + 1..], at, stop, false);
+        }
+        let key = (place_key(place), at, stop.key());
+        if let Some(done) = self.memo.borrow().get(&key) { return done.clone(); }
+        if !self.active.borrow_mut().insert(key.clone()) { return Provenance::unknown(Unknown::Cycle); }
+        let result = match self.supplying(place, at) {
+            Err(why) => Provenance::unknown(why),
+            Ok(defs) => {
+                let mut out = Provenance::default();
+                for d in defs {
+                    let def = &self.defs[d];
+                    let rest = &place.projection[def.place.projection.len()..];
+                    out.add(self.through_def(def, rest, place, at, stop).map(|t| t.via.insert(0, def.at)));
+                }
+                out
+            }
+        };
+        self.active.borrow_mut().remove(&key);
+        self.memo.borrow_mut().insert(key, result.clone());
+        result
+    }
+
+    /// `(*base).rest`, read at `at` (`place`: as a place, not its value):
+    /// through each reference `base` may hold.
+    fn through_reference(&self, base: Place<'tcx>, rest: &[PlaceElem<'tcx>], at: Location, stop: Stop<'_>, place: bool) -> Provenance<'tcx> {
+        let traced = |origin| Provenance::one(Traced { origin, via: Vec::new(), copied: false, through: Vec::new(), coerced: false });
+        let reference = self.value(base, at, stop);
+        let mut out = Provenance { alternatives: Vec::new(), unknown: reference.unknown.clone() };
+        for t in reference.alternatives {
+            let next = match &t.origin {
+                Origin::Borrow { at: issued, referent, .. } => {
+                    let issued = *issued;
+                    let next = match &**referent {
+                        Origin::Place(p) | Origin::Temporary(p) if !place => self.value(p.project_deeper(rest, self.tcx), at, stop),
+                        Origin::Place(p) => self.place_of(p.project_deeper(rest, self.tcx), at, stop),
+                        Origin::Temporary(p) => traced(Origin::Temporary(p.project_deeper(rest, self.tcx))),
+                        Origin::CallResult { call, projection } => {
+                            let mut projection = projection.clone();
+                            projection.extend_from_slice(rest);
+                            traced(Origin::CallResult { call: *call, projection })
+                        }
+                        // A reborrow of a constant reference's data.
+                        Origin::Constant { at: c } if place && rest.is_empty() => traced(Origin::Constant { at: *c }),
+                        _ => Provenance::unknown(Unknown::Projection(issued)),
+                    };
+                    next.map(|n| n.through.insert(0, issued))
+                }
+                // A returned reference: the place it points to is part of the result.
+                Origin::CallResult { call, projection } => {
+                    let mut projection = projection.clone();
+                    projection.push(ProjectionElem::Deref);
+                    projection.extend_from_slice(rest);
+                    traced(Origin::CallResult { call: *call, projection })
+                }
+                // A source reference: its referent is named through it (`*r`).
+                Origin::Place(p) => traced(Origin::Place(p.project_deeper(&[ProjectionElem::Deref], self.tcx).project_deeper(rest, self.tcx))),
+                // A constant reference (`"hi"`, a promoted `&5`): its data.
+                Origin::Constant { at: c } if place && rest.is_empty() => traced(Origin::Constant { at: *c }),
+                _ => Provenance::unknown(Unknown::Projection(at)),
+            };
+            out.add(next.map(|n| {
+                n.via.splice(0..0, t.via.iter().copied());
+                n.through.splice(0..0, t.through.iter().copied());
+                n.coerced |= t.coerced;
+            }));
+        }
+        out
+    }
+
+    /// The value of an index local at `at`, when it is one known constant.
+    fn constant_index(&self, index: Local, at: Location) -> Option<usize> {
+        let traced = self.value(Place::from(index), at, Stop::Contents).definite().cloned()?;
+        let Origin::Constant { at: c } = traced.origin else { return None };
+        let Some(StatementKind::Assign(a)) = self.body.basic_blocks[c.block].statements.get(c.statement_index).map(|s| &s.kind) else { return None };
+        let Rvalue::Use(Operand::Constant(constant)) = &a.1 else { return None };
+        constant.const_.try_eval_target_usize(self.tcx, self.body.typing_env(self.tcx)).map(|i| i as usize)
+    }
+
+    fn through_def(&self, def: &Def<'tcx>, rest: &[PlaceElem<'tcx>], read: Place<'tcx>, read_at: Location, stop: Stop<'_>) -> Provenance<'tcx> {
+        let at = def.at;
+        let traced = |origin| Provenance::one(Traced { origin, via: Vec::new(), copied: false, through: Vec::new(), coerced: false });
+        match def.kind {
+            DefKind::Argument => return traced(Origin::Place(read)),
+            DefKind::Clobber => return Provenance::unknown(Unknown::Clobbered(at)),
+            DefKind::Opaque => return Provenance::unknown(Unknown::Opaque(at)),
+            DefKind::CallReturn => return traced(Origin::CallResult { call: at, projection: rest.to_vec() }),
+            DefKind::Assign => {}
+        }
+        let Some(StatementKind::Assign(assign)) = self.body.basic_blocks[at.block].statements.get(at.statement_index).map(|s| &s.kind)
+            else { return Provenance::unknown(Unknown::Opaque(at)) };
+        let operand = |op: &Operand<'tcx>, rest: &[PlaceElem<'tcx>]| match op {
+            Operand::Copy(p) => self.value(p.project_deeper(rest, self.tcx), at, stop).map(|t| t.copied = true),
+            Operand::Move(p) => self.value(p.project_deeper(rest, self.tcx), at, stop),
+            Operand::Constant(_) if rest.is_empty() => traced(Origin::Constant { at }),
+            _ => Provenance::unknown(Unknown::Projection(at)),
+        };
+        match &assign.1 {
+            Rvalue::Use(op) => operand(op, rest),
+            Rvalue::CopyForDeref(p) => operand(&Operand::Copy(*p), rest),
+            Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) => match rest {
+                // (A read through the reference is resolved by `value` before
+                // it reaches the reference's definition.)
+                [] => {
+                    let mutable = matches!(kind, BorrowKind::Mut { .. });
+                    self.place_of(*p, at, stop).map(|t| {
+                        let referent = std::mem::replace(&mut t.origin, Origin::Constant { at });
+                        t.origin = Origin::Borrow { at, mutable, referent: Box::new(referent) };
+                    })
+                }
+                _ => Provenance::unknown(Unknown::Projection(at)),
+            },
+            Rvalue::RawPtr(..) => Provenance::unknown(Unknown::RawPointer(at)),
+            // A pointer coercion (`&[T; N]` to `&[T]`, `Box<T>` to `Box<dyn Tr>`)
+            // keeps the pointer's referent or allocation.
+            Rvalue::Cast(CastKind::PointerCoercion(..), op, _) => operand(op, rest).map(|t| t.coerced = true),
+            Rvalue::Aggregate(kind, ops) => {
+                use rustc_middle::mir::AggregateKind;
+                if rest.is_empty() { return traced(Origin::New { at, what: "aggregate" }); }
+                let rest = match (&**kind, rest) {
+                    (AggregateKind::Adt(def, variant, ..), [ProjectionElem::Downcast(_, v), rest @ ..])
+                        if self.tcx.adt_def(*def).is_enum() => if v == variant { rest } else { return Provenance::unknown(Unknown::Projection(at)) },
+                    (AggregateKind::Adt(def, ..), _) if self.tcx.adt_def(*def).is_enum() => return Provenance::unknown(Unknown::Projection(at)),
+                    (_, rest) => rest,
+                };
+                let (index, rest) = match (&**kind, rest) {
+                    (AggregateKind::Adt(_, _, _, _, Some(active)), [ProjectionElem::Field(field, _), rest @ ..]) if field == active => (0, rest),
+                    (_, [ProjectionElem::Field(field, _), rest @ ..]) => (field.index(), rest),
+                    (AggregateKind::Array(_), [ProjectionElem::ConstantIndex { offset, from_end, .. }, rest @ ..]) => {
+                        let index = if *from_end { ops.len().checked_sub(*offset as usize) } else { Some(*offset as usize) };
+                        match index { Some(i) => (i, rest), None => return Provenance::unknown(Unknown::Projection(at)) }
+                    }
+                    // A runtime index whose value is a known constant
+                    // (`items[0]`); any other index is not known.
+                    (AggregateKind::Array(_), [ProjectionElem::Index(index), rest @ ..]) => match self.constant_index(*index, read_at) {
+                        Some(i) => (i, rest),
+                        None => return Provenance::unknown(Unknown::Projection(at)),
+                    },
+                    _ => return Provenance::unknown(Unknown::Projection(at)),
+                };
+                match ops.iter().nth(index) {
+                    Some(op) => operand(op, rest),
+                    None => Provenance::unknown(Unknown::Projection(at)),
+                }
+            }
+            rv if rest.is_empty() => traced(Origin::New { at, what: match rv {
+                Rvalue::Cast(..) => "cast",
+                Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) => "operator",
+                Rvalue::Repeat(..) => "repeat",
+                Rvalue::Discriminant(..) => "discriminant",
+                _ => "value",
+            } }),
+            _ => Provenance::unknown(Unknown::Projection(at)),
+        }
+    }
+
+    /// The place `place` denotes at `at`: itself when it has no
+    /// dereference (a temporary stays a temporary), else the referent of
+    /// the reference it reads through.
+    pub(crate) fn place_of(&self, place: Place<'tcx>, at: Location, stop: Stop<'_>) -> Provenance<'tcx> {
+        if self.is_source(place.local, stop) { return Self::source(place); }
+        let Some(k) = reference_deref(self.tcx, self.body, place) else {
+            let origin = if self.body.local_decls[place.local].is_user_variable() { Origin::Place(place) } else { Origin::Temporary(place) };
+            return Provenance::one(Traced { origin, via: Vec::new(), copied: false, through: Vec::new(), coerced: false });
+        };
+        let base = Place { local: place.local, projection: self.tcx.mk_place_elems(&place.projection[..k]) };
+        self.through_reference(base, &place.projection[k + 1..], at, stop, true)
+    }
+
+    /// Where the whole result of the call at `call` (or a reborrow of the
+    /// reference it returned, `&*r`) is in the value of `place` at `at`, on
+    /// the paths from that call: the value itself, or a component of the
+    /// new aggregates built around it, by operand index from the outside in.
+    /// A numeric cast on the way is a new value made from it (`cast`).
+    pub(crate) fn contains_result(&self, place: Place<'tcx>, at: Location, call: Location, stop: Stop<'_>) -> Option<Containment<'tcx>> {
+        let provenance = self.value(place, at, stop);
+        provenance.alternatives.iter().find_map(|t| match &t.origin {
+            Origin::CallResult { call: c, projection } if *c == call && projection.is_empty() =>
+                Some(Containment { path: Vec::new(), cast: None }),
+            Origin::Borrow { referent, .. } if matches!(&**referent,
+                Origin::CallResult { call: c, projection } if *c == call && projection.as_slice() == [ProjectionElem::Deref]) =>
+                Some(Containment { path: Vec::new(), cast: None }),
+            Origin::New { at: built, what: "aggregate" } => self.operands(*built).into_iter().find_map(|(i, op)| {
+                let mut inner = self.contains_result(op, *built, call, stop)?;
+                inner.path.insert(0, i);
+                Some(inner)
+            }),
+            Origin::New { at: built, what: "cast" } => {
+                let Some(StatementKind::Assign(a)) = self.body.basic_blocks[built.block].statements.get(built.statement_index).map(|s| &s.kind)
+                    else { return None };
+                let Rvalue::Cast(_, op, ty) = &a.1 else { return None };
+                let inner = self.contains_result(op.place()?, *built, call, stop)?;
+                Some(Containment { cast: Some(*ty), ..inner })
+            }
+            _ => None,
+        })
+    }
+
+    /// The operand places a statement or call at `at` reads, by operand index.
+    pub(crate) fn operands(&self, at: Location) -> Vec<(usize, Place<'tcx>)> {
+        let data = &self.body.basic_blocks[at.block];
+        let places = |ops: &mut dyn Iterator<Item = &Operand<'tcx>>| ops.enumerate().filter_map(|(i, op)| Some((i, op.place()?))).collect();
+        match data.statements.get(at.statement_index).map(|s| &s.kind) {
+            Some(StatementKind::Assign(a)) => match &a.1 {
+                Rvalue::Use(op) | Rvalue::Cast(_, op, _) | Rvalue::UnaryOp(_, op) | Rvalue::Repeat(op, _) => places(&mut std::iter::once(op)),
+                Rvalue::BinaryOp(_, ops) => places(&mut [&ops.0, &ops.1].into_iter()),
+                Rvalue::Aggregate(_, ops) => places(&mut ops.iter()),
+                Rvalue::Ref(_, _, p) | Rvalue::CopyForDeref(p) => vec![(0, *p)],
+                _ => Vec::new(),
+            },
+            Some(_) => Vec::new(),
+            None => match &data.terminator().kind {
+                TerminatorKind::Call { args, .. } => places(&mut args.iter().map(|a| &a.node)),
+                _ => Vec::new(),
+            },
+        }
+    }
+
+    /// Whether the value at `place` derives from the reference the borrow
+    /// at `issue` made: the reference itself, a copy of it, or a reborrow
+    /// through it, on some path.
+    pub(crate) fn carries(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
+        let provenance = self.value(place, at, stop);
+        provenance.alternatives.iter().any(|t| t.through.contains(&issue) || match &t.origin {
+            Origin::Borrow { at, referent, .. } => *at == issue || self.result_carries(referent, issue, stop)
+                || matches!(&**referent, Origin::Temporary(p) if self.carries(*p, *at, issue, stop)),
+            Origin::CallResult { call, .. } => self.call_carries(*call, issue, stop),
+            // A new aggregate (a tuple, a struct, a closure's captures) carries
+            // what its operands carry.
+            Origin::New { at: built, what: "aggregate" } =>
+                self.operands(*built).into_iter().any(|(_, op)| self.carries(op, *built, issue, stop)),
+            _ => false,
+        })
+    }
+
+    fn result_carries(&self, origin: &Origin<'tcx>, issue: Location, stop: Stop<'_>) -> bool {
+        origin.call().is_some_and(|call| self.call_carries(call, issue, stop))
+    }
+
+    /// A deref or index protocol call returns a reference derived from its
+    /// receiver: its result carries what the receiver carries.
+    fn call_carries(&self, call: Location, issue: Location, stop: Stop<'_>) -> bool {
+        let TerminatorKind::Call { func, args, .. } = &self.body.basic_blocks[call.block].terminator().kind else { return false };
+        if !matches!(super::draw_model::call_protocol(self.tcx, func), Some("deref" | "index")) { return false; }
+        args.first().and_then(|a| a.node.place()).is_some_and(|p| self.carries(p, call, issue, stop))
+    }
+
+    /// Where something may write the place a clobbering borrow takes
+    /// through that borrow: an indirect store or a call reached by a
+    /// reference derived from it, of a type that overlaps the place's
+    /// (`rb.push('0')` writes `**rb`, a String, not `*rb`, the reference
+    /// `rb` borrows). A raw address can be written anywhere after it is
+    /// taken; an unknown source may carry the borrow.
+    fn clobber_writes(&self, def: &Def<'tcx>) -> Vec<Location> {
+        let body = self.body;
+        let erase = |ty| self.tcx.erase_and_anonymize_regions(ty);
+        let target = erase(def.place.ty(body, self.tcx).ty);
+        if let Some(StatementKind::Assign(a)) = body.basic_blocks[def.at.block].statements.get(def.at.statement_index).map(|s| &s.kind) {
+            if matches!(a.1, Rvalue::RawPtr(..)) { return vec![def.at]; }
+        }
+        let base_of = |place: Place<'tcx>| {
+            let k = reference_deref(self.tcx, body, place)?;
+            Some(Place { local: place.local, projection: self.tcx.mk_place_elems(&place.projection[..k]) })
+        };
+        let mut out = Vec::new();
+        for &block in &self.runs {
+            let data = &body.basic_blocks[block];
+            for (statement_index, st) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &st.kind else { continue };
+                let at = Location { block, statement_index };
+                let Some(base) = base_of(a.0) else { continue };
+                if overlaps(self.tcx, erase(a.0.ty(body, self.tcx).ty), target, false)
+                    && self.may_carry(base, at, def.at, &mut BTreeSet::new()) { out.push(at); }
+            }
+            let at = body.terminator_loc(block);
+            match &data.terminator().kind {
+                TerminatorKind::Call { args, destination, .. } => {
+                    let into = base_of(*destination).is_some_and(|base|
+                        overlaps(self.tcx, erase(destination.ty(body, self.tcx).ty), target, false)
+                            && self.may_carry(base, at, def.at, &mut BTreeSet::new()));
+                    let through = args.iter().filter_map(|arg| arg.node.place()).any(|place|
+                        overlaps(self.tcx, erase(place.ty(body, self.tcx).ty), target, true)
+                            && self.may_carry(place, at, def.at, &mut BTreeSet::new()));
+                    if into || through { out.push(at); }
+                }
+                TerminatorKind::InlineAsm { .. } => out.push(at),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Whether the value in `place` at `at` may derive from the reference
+    /// the borrow at `issue` made (an unknown source may).
+    fn may_carry(&self, place: Place<'tcx>, at: Location, issue: Location, seen: &mut BTreeSet<(Location, String)>) -> bool {
+        if !seen.insert((at, format!("{place:?}"))) { return false; }
+        let provenance = self.value(place, at, Stop::Contents);
+        !provenance.unknown.is_empty() || provenance.alternatives.iter().any(|t| t.through.contains(&issue) || match &t.origin {
+            Origin::Borrow { at: issued, referent, .. } => *issued == issue || match &**referent {
+                Origin::Temporary(p) => self.may_carry(*p, *issued, issue, seen),
+                Origin::CallResult { call, .. } => self.call_may_carry(*call, issue, seen),
+                _ => false,
+            },
+            Origin::CallResult { call, .. } => self.call_may_carry(*call, issue, seen),
+            Origin::New { at: built, what: "aggregate" } =>
+                self.operands(*built).into_iter().any(|(_, op)| self.may_carry(op, *built, issue, seen)),
+            _ => false,
+        })
+    }
+
+    fn call_may_carry(&self, call: Location, issue: Location, seen: &mut BTreeSet<(Location, String)>) -> bool {
+        let TerminatorKind::Call { args, .. } = &self.body.basic_blocks[call.block].terminator().kind else { return true };
+        args.iter().filter_map(|a| a.node.place()).any(|p| self.may_carry(p, call, issue, seen))
+    }
+
+    pub(crate) fn is_argument(&self, local: Local) -> bool {
+        local != rustc_middle::mir::RETURN_PLACE && local.index() <= self.body.arg_count
+    }
+
+    pub(crate) fn runs(&self, block: BasicBlock) -> bool {
+        self.runs.contains(&block)
+    }
+}
+
+/// Whether a write of a value of type `written` (or, `through_pointer`,
+/// anything reachable by writes through a pointer of that type) can change
+/// a place of type `place`: one contains the other. A type parameter or an
+/// opaque type may be anything.
+fn overlaps<'tcx>(tcx: TyCtxt<'tcx>, written: rustc_middle::ty::Ty<'tcx>, place: rustc_middle::ty::Ty<'tcx>, through_pointer: bool) -> bool {
+    use rustc_middle::ty::TyKind;
+    fn contains<'tcx>(tcx: TyCtxt<'tcx>, outer: rustc_middle::ty::Ty<'tcx>, inner: rustc_middle::ty::Ty<'tcx>,
+        mutable_refs: bool, seen: &mut Vec<rustc_middle::ty::Ty<'tcx>>) -> bool {
+        if outer == inner { return true; }
+        if seen.contains(&outer) { return false; }
+        seen.push(outer);
+        let found = match *outer.kind() {
+            TyKind::Param(_) | TyKind::Alias(..) | TyKind::Infer(_) | TyKind::Dynamic(..) | TyKind::Foreign(_) => true,
+            TyKind::Adt(def, args) => def.all_fields().any(|f| contains(tcx, f.ty(tcx, args), inner, mutable_refs, seen))
+                || (def.is_box() && contains(tcx, args.type_at(0), inner, mutable_refs, seen)),
+            TyKind::Tuple(fields) => fields.iter().any(|f| contains(tcx, f, inner, mutable_refs, seen)),
+            TyKind::Array(elem, _) | TyKind::Slice(elem) => contains(tcx, elem, inner, mutable_refs, seen),
+            TyKind::Closure(_, args) => contains(tcx, args.as_closure().tupled_upvars_ty(), inner, mutable_refs, seen),
+            TyKind::Ref(_, pointee, m) if mutable_refs && m.is_mut() => contains(tcx, pointee, inner, mutable_refs, seen),
+            TyKind::RawPtr(..) if mutable_refs => true,
+            _ => false,
+        };
+        seen.pop();
+        found
+    }
+    let generic = |ty: rustc_middle::ty::Ty<'tcx>| ty.has_param() || ty.has_aliases();
+    if generic(written) || generic(place) { return true; }
+    let written = match (*written.kind(), through_pointer) {
+        (TyKind::Ref(_, pointee, m), true) if m.is_mut() => pointee,
+        (TyKind::RawPtr(..), true) => return true,
+        (TyKind::Ref(_, pointee, _), true) if !pointee.is_freeze(tcx, rustc_middle::ty::TypingEnv::fully_monomorphized()) => pointee,
+        // (Nothing is written through a shared reference to frozen data.)
+        (TyKind::Ref(..), true) => return false,
+        (_, true) => return contains(tcx, written, place, true, &mut Vec::new()),
+        (_, false) => written,
+    };
+    contains(tcx, written, place, through_pointer, &mut Vec::new()) || contains(tcx, place, written, false, &mut Vec::new())
+}
+
+/// Walk single successors from `block` (skipping cleanup), visiting each
+/// block once: the chain of blocks a path runs with no choice, until it
+/// branches, joins (when `stop_at_join`), returns or loops.
+pub(crate) fn single_successor_chain(body: &Body<'_>, mut block: BasicBlock, stop_at_join: bool) -> Vec<BasicBlock> {
+    let mut chain = vec![block];
+    let mut seen = BTreeSet::from([block]);
+    loop {
+        let mut next = body.basic_blocks[block].terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup);
+        let (Some(b), None) = (next.next(), next.next()) else { return chain };
+        if stop_at_join && body.basic_blocks.predecessors()[b].len() != 1 { return chain; }
+        if !seen.insert(b) { return chain; }
+        chain.push(b);
+        block = b;
+    }
+}

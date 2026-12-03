@@ -1,7 +1,3 @@
 borrow_struct_field_overwrite_call	3
-borrow_struct_field_overwrite_var	4
 field_arms_lenders_assign_1402	1
-field_write_in_arm_end_659	2
-holder_moved_borrow_1198_1199	1
-skip_field_move_fresh_loop_1869	1
-skip_field_move_guards_1869	3
+field_write_in_arm_end_659	1
