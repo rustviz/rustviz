@@ -746,6 +746,19 @@ fn has_value(p: &Permission) -> bool {
 
 /// A sentence continued after a leading clause ("On an outgoing branch,
 /// this loan …"): its first word in lower case, unless it is a styled name.
+/// The MIR location a boundary's point is at (an edge's source).
+fn segment_location(point: Option<SegmentPoint>) -> Option<rustc_middle::mir::Location> {
+    match point? {
+        SegmentPoint::Before(at) | SegmentPoint::After(at) => Some(at),
+        SegmentPoint::Edge { from, .. } => Some(from),
+    }
+}
+
+fn upper_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
 fn lower_first(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -934,7 +947,7 @@ fn model_arrow_events(
                 Some((r, place))
             });
         let column = |name: &str| bound(name).map(|(r, place)|
-            ResourceTy::Value(typed_rap(r, &vd.state_table, body.function, &place.map(|p| p.locals.clone()).unwrap_or_default())));
+            ResourceTy::Value(typed_rap(r, &vd.state_table, body, place)));
         let column_local = |name: &str| bound(name).and_then(|(_, place)| place)
             .and_then(|p| p.locals.iter().copied().next().filter(|_| p.locals.len() == 1));
         let is_caller = |name: &str| name == "the caller" || name == "caller" || name == "_0";
@@ -1762,8 +1775,11 @@ fn state_of(rap: &ResourceAccessPoint, p: &Permission) -> State {
 /// Adapt the old sentence-template arguments from the MIR type. This
 /// copy is local to the single renderer; it never changes registrations,
 /// the default renderer, or the fact that generic drop glue may run.
-fn typed_rap(rap: &ResourceAccessPoint, table: &StateTable, function: FunctionStart, locals: &BTreeSet<rustc_middle::mir::Local>) -> ResourceAccessPoint {
-    let ty = table.place_value_type(function, rap.name(), locals);
+fn typed_rap(rap: &ResourceAccessPoint, table: &StateTable, body: &SingleBody, place: Option<&crate::facts::draw_model::PlaceModel>) -> ResourceAccessPoint {
+    let locals = place.map(|p| p.locals.clone()).unwrap_or_default();
+    // (A compiler temporary's place has its own type: no column of the facts names it.)
+    let ty = table.place_value_type(body.function, rap.name(), &locals)
+        .or_else(|| place.and_then(|p| body.model.synthetic_types.get(&p.name).copied()));
     let copy = ty.is_some_and(|t| t.copy);
     let value = !ty.is_some_and(|t| t.resource);
     let mut out = rap.clone();
@@ -1975,7 +1991,7 @@ fn fallback_permission_title(rap: &ResourceAccessPoint, p: &Permission) -> Strin
         let held = if rap.is_ref() { format!("{n} holds a reference") }
             else if rap.holds_value() { hm::state_full_privilege_value(name) }
             else { hm::state_full_privilege(name) };
-        return format!("{held}. An exclusive borrow prevents using {n} here");
+        return format!("{held}. {n} can't be used here: an exclusive borrow of it is live");
     }
     if p.shared {
         return hm::state_partial_privilege(name, rap.holds_value());
@@ -2462,6 +2478,116 @@ impl<'a> Ctx<'a> {
     fn value_type(&self, column: &str, local: Option<rustc_middle::mir::Local>) -> Option<crate::facts::semantics::ValueType> {
         local.and_then(|l| self.table.column_value_type(self.body.function, column, Some(l)))
             .or_else(|| self.table.place_value_type(self.body.function, column, &self.place.locals))
+            .or_else(|| self.body.model.synthetic_types.get(&self.place.name).copied())
+    }
+
+    /// The compiler temporary whose own place this column draws (not a
+    /// part of one): `BodyModel::temporaries`.
+    fn temporary(&self) -> Option<&'a crate::facts::draw_model::TempPlaceModel> {
+        let local = self.place.locals.first()?;
+        self.body.model.temporaries.get(&local.index()).filter(|t| t.name == self.place.name)
+    }
+
+    /// TEMP: a temporary's creation, from its MIR assignment: what it
+    /// holds, as the call it stores the result of names it.
+    fn temporary_init_line(&self, t: &crate::facts::draw_model::TempPlaceModel) -> String {
+        match (&t.returned_by, t.iterator) {
+            (Some(call), true) => format!("A temporary holds the iterator that {} returns. The iterator lives through the loop and is dropped when the loop exits", styled_name_html(call)),
+            (Some(call), false) => format!("A temporary holds the value that {} returns", styled_name_html(call)),
+            (None, _) => format!("A temporary holds the value of {}", styled_name_html(&t.what)),
+        }
+    }
+
+    /// TEMP: the moves out of a temporary at this boundary's MIR locations
+    /// (`TempInfo::moves`): what left it, where to, and what it still owns
+    /// (when two paths' moves share the dot and leave it different
+    /// remainders, that depends on the path).
+    fn temporary_move_lines(&self, t: &crate::facts::draw_model::TempPlaceModel, b: &ModelBoundary) -> Vec<String> {
+        use crate::facts::schema::TempValue;
+        let n = styled_name_html(self.rap.name());
+        // (Every move of it this row's dot on the leg shows: two paths'
+        // moves can share one, `One(x) | Two(x, _)`.)
+        let at: BTreeSet<rustc_middle::mir::Location> = self.place.boundaries.iter().filter(|o| o.row == b.row && o.leg == b.leg)
+            .flat_map(|o| &o.occurrences).filter(|o| o.id.role == Fx::Move).map(|o| o.id.occurrence.at).collect();
+        let mut moves: Vec<((bool, Option<String>, Option<String>), Vec<TempValue>)> = Vec::new();
+        for m in t.moves.iter().filter(|m| at.contains(&m.at)) {
+            let key = (m.whole, m.part.clone(), m.to.clone());
+            match moves.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, afters)) => if !afters.contains(&m.after) { afters.push(m.after); },
+                None => moves.push((key, vec![m.after])),
+            }
+        }
+        moves.into_iter().map(|((whole, part, to), afters)| {
+            let to = to.as_deref().map(|to| format!(" into {}", styled_name_html(to.strip_suffix("()").unwrap_or(to)))).unwrap_or_default();
+            let what = match (part, whole) {
+                (_, true) => format!("{n}'s value is moved out{to}"),
+                (Some(part), false) => format!("{} is moved out of {n}{to}", styled_name_html(&format!("{}{part}", self.rap.name()))),
+                (None, false) => format!("Part of {n}'s value is moved out{to}"),
+            };
+            match afters.as_slice() {
+                [TempValue::Empty] => format!("{what}; nothing that needs dropping is left in {n}"),
+                [TempValue::Remaining] => format!("{what}; {n} keeps the rest"),
+                [TempValue::Whole] => what,
+                _ => format!("{what}; what is left in {n} to drop depends on the path"),
+            }
+        }).collect()
+    }
+
+    /// TEMP: a temporary's destructor run, from its drop record (what
+    /// elaboration drops of it, its drop flag) and the exit it is on.
+    fn temporary_drop_text(&self, t: &crate::facts::draw_model::TempPlaceModel, d: &crate::facts::draw_model::DropRecord, qualified: bool) -> String {
+        // (Named as its drop record names it: the code that makes it.)
+        let n = styled_name_html(self.rap.name());
+        let made = format!("the temporary created by {}", t.what);
+        let label = match d.label.strip_suffix(&made) {
+            Some(part) => format!("{part}the temporary created by {}", styled_name_html(&t.what)),
+            None => styled_name_html(&d.label),
+        };
+        let subject = if t.iterator { format!("{n}, the `for` loop's iterator ({label})") } else { format!("{n}, {label}") };
+        let exit = d.id.occurrence.exit.and_then(|_| self.body.exits.get(&d.row)).and_then(|exits| match exits.as_slice() {
+            [exit] => Some(exit.condition(*self.source_to_panel.get(&d.row).unwrap_or(&d.row))),
+            _ => None,
+        });
+        // (Where: the loop's end for its iterator, the end of the statement
+        // the region scope tree gives it, when no exit leaves early.)
+        let here = match (exit.is_none() && d.id.occurrence.exit.is_none(), t.iterator, t.statement_scope && !d.extended) {
+            (true, true, _) => " here, when the `for` loop ends",
+            (true, false, true) => " at the end of this statement",
+            _ => " here",
+        };
+        let mut text = match d.how {
+            "drops_rest" => format!("{subject}, is dropped{here}, with what is left of its value (the parts not moved out)"),
+            "drops_if_init" => format!("{subject}, is dropped{here} if it still holds a value"),
+            _ => format!("{subject}, is dropped{here}"),
+        };
+        if d.flag { text.push_str(if d.how == "drops_rest" { "; a runtime drop flag decides what still needs dropping" } else { " (a runtime drop flag decides)" }); }
+        if d.generic { text.push_str(" if its concrete type needs drop"); }
+        if d.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
+        if d.extended { text.push_str(". A let binding extended its lifetime beyond its statement"); }
+        match exit.filter(|_| !qualified) {
+            Some(exit) => format!("{exit}, {text}"),
+            None => upper_first(&text),
+        }
+    }
+
+    /// TEMP: the destructor runs of a temporary at this boundary (its own
+    /// `TempDrop` effects, by identity), in the drop record's words. A run on
+    /// one exit's edge is stated where that exit leaves (`fn_exit`), not at
+    /// the drop block several exits share: `None` when that is all of them.
+    fn temporary_drop_lines(&self, b: &ModelBoundary, qualified: bool) -> Option<Vec<String>> {
+        let mut lines: Vec<String> = Vec::new();
+        let t = self.temporary()?;
+        let records: Vec<_> = self.body.model.drop_records.iter().filter(|d| d.temporary && d.how != "nothing_to_drop"
+            && b.occurrences.iter().any(|o| o.id == d.id)).collect();
+        let at_exit = |d: &&crate::facts::draw_model::DropRecord| self.place.boundaries.iter().any(|o| o.structure == "fn_exit"
+            && d.id.occurrence.exit.is_some() && segment_location(o.point) == d.id.occurrence.exit);
+        if !records.is_empty() && records.iter().all(at_exit) { return None; }
+        for d in records.into_iter().filter(|d| !at_exit(d)) {
+            let text = self.temporary_drop_text(t, d, qualified);
+            self.stated_effects.borrow_mut().push(d.id.clone());
+            if !lines.contains(&text) { lines.push(text); }
+        }
+        Some(lines)
     }
 
     fn column_key(&self) -> RowPlanColumn<'_> {
@@ -2470,7 +2596,8 @@ impl<'a> Ctx<'a> {
             name: self.rap.name(),
             local: self.place.locals.iter().copied().next().filter(|_| self.place.locals.len() == 1),
             locals,
-            synthetic: None,
+            // (A compiler temporary's place: its synthetic cells.)
+            synthetic: self.body.model.sites.places.get(self.place.place_ix.0 as usize).and_then(|p| p.synthetic.as_ref()),
         }
     }
 
@@ -2825,11 +2952,30 @@ impl<'a> Ctx<'a> {
             "never_returns" => if let Some(call) = &b.call {
                 events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
                 let call = styled_name_html(call);
+                // TEMP: a temporary's line ends with the call; its cleanup
+                // drop is the call's own unwind record, if it has one.
+                if let Some(t) = self.temporary() {
+                    let mut text = format!("The timeline for {n} ends here because this call never returns.");
+                    if t.extended { text.push_str(" A let binding kept this temporary alive past the end of its statement."); }
+                    let cleanup: Vec<_> = b.never_returns.map(|(at, _)| self.body.model.drop_records.iter().filter(|d| d.temporary
+                        && d.route == crate::facts::schema::DropRoute::Unwind && d.how != "nothing_to_drop"
+                        && d.place.local.index() == t.local && d.id.occurrence.exit == Some(at)).collect()).unwrap_or_default();
+                    // (The cleanup's own margin note states each drop record.)
+                    if !cleanup.is_empty() {
+                        let panics = b.never_returns.is_some_and(|(_, panics)| panics);
+                        text.push_str(if panics { " As the panic unwinds, the temporary is dropped during cleanup." }
+                            else { " If the call unwinds, the temporary is dropped during cleanup." });
+                    } else if t.needs_drop && before.is_some_and(has_value) {
+                        text.push_str(" Whatever it holds is never dropped.");
+                    }
+                    lines.push(text);
+                } else {
                 lines.push(if self.rap.is_ref() || self.rap.drops_nothing() {
                     format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 } else {
                     format!("{call} doesn't return here, so the code after it never runs. If it panics, {n}'s {res} is dropped as the panic unwinds; if it never ends or ends the program, it is never dropped")
                 });
+                }
             }
             // Where a loop's exits meet and the place holds its value on
             // every one of them (`draw_model`'s loop exit).
@@ -2944,8 +3090,28 @@ impl<'a> Ctx<'a> {
         let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
             .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e });
 
+        let temporary = self.temporary();
         for effect in effects {
             match effect {
+                // TEMP: a compiler temporary's own place, from its MIR facts:
+                // its creation, the moves out of it, its destructor.
+                Fx::Init if temporary.is_some() => {
+                    events.push("acquire");
+                    lines.push(self.temporary_init_line(temporary.expect("guarded")));
+                }
+                Fx::Move if temporary.is_some() => {
+                    let moved = self.temporary_move_lines(temporary.expect("guarded"), b);
+                    if !moved.is_empty() { events.push("move"); }
+                    lines.extend(moved);
+                }
+                Fx::TempDrop if temporary.is_some() => {
+                    // (Its exit's condition qualifies the dot's lines below.)
+                    if let Some(dropped) = self.temporary_drop_lines(b, exit_cond.is_some()) {
+                        events.push("temporary_drop");
+                        if dropped.is_empty() { lines.push("The temporary value is dropped here".to_owned()); }
+                        lines.extend(dropped);
+                    }
+                }
                 // S2: a store into the binding's slot before its `let`
                 // finishes: the initializer's value, not yet the binding's.
                 // (Before the binding exists nothing moves or copies out of
@@ -4063,11 +4229,32 @@ impl<'a> Ctx<'a> {
                 *line = format!("{cond}, {}", lower.unwrap_or_else(|| line.clone()));
             }
         }
+        // TEMP: an exit's own destructor run of a temporary (the drop
+        // elaboration puts on that exit's edge, `Occurrence::exit`), stated
+        // where the path leaves.
+        let mut temporary_exit = false;
+        if let Some(t) = self.temporary().filter(|_| b.structure == "fn_exit") {
+            // (Every exit this row's dot on the leg stands for.)
+            let exits: BTreeSet<rustc_middle::mir::Location> = self.place.boundaries.iter()
+                .filter(|o| o.structure == "fn_exit" && o.row == b.row && o.leg == b.leg)
+                .filter_map(|o| segment_location(o.point)).collect();
+            for d in self.body.model.drop_records.iter().filter(|d| d.temporary && d.route != crate::facts::schema::DropRoute::Unwind
+                && d.how != "nothing_to_drop" && d.place.local.index() == t.local && d.id.occurrence.exit.is_some_and(|e| exits.contains(&e))) {
+                let text = self.temporary_drop_text(t, d, false);
+                self.stated_effects.borrow_mut().push(d.id.clone());
+                if !lines.contains(&text) { lines.push(text); }
+                if !temporary_exit {
+                    events.push(if early_exit || continues_on_drawing { "exit_path_drop" } else { "owner_go_out_of_scope" });
+                }
+                temporary_exit = true;
+                draw_drop |= d.how == "drops";
+            }
+        }
         // Each exit has its own elaborated drop input. In particular, a
         // None edge has no payload, and two `?` operators on one row can
         // leave different resources to destroy. Do not use the merged
         // before-row permission to claim an unconditional destructor.
-        if !exit_ends.is_empty() && (b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
+        if !exit_ends.is_empty() && !temporary_exit && (b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead))
             || b.structure == "fn_exit") {
             for end in &exit_ends {
                 let moved = end.moved.then(|| self.body.drops.moved_site(drop_local, name,
@@ -4094,7 +4281,7 @@ impl<'a> Ctx<'a> {
                 draw_drop |= end.row == b.row && drops && end.definitely_initialized && !end.payload_moved && !moved_here;
             }
         }
-        if exit_ends.is_empty() && self.body.exits.get(&b.row).is_some_and(|exits|
+        if exit_ends.is_empty() && !temporary_exit && self.body.exits.get(&b.row).is_some_and(|exits|
             exits.as_slice() == [Exit::Return])
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead)))
             && before.is_some_and(|p| p.init != "unassigned")
@@ -4328,7 +4515,7 @@ fn render_with(
             eprintln!("RV3_SINGLE_DUMP {} fn {fn_line} branches {:?} loops {:?}\n{}", rap.name(), body.branches, body.loop_heads,
                 serde_json::to_string(place).unwrap_or_default());
         }
-        let typed = typed_rap(rap, &vd.state_table, body.function, &place.locals);
+        let typed = typed_rap(rap, &vd.state_table, body, Some(place));
         let rap = &typed;
         let ctx = Ctx { body, table: &vd.state_table, rap, place, source_to_panel: &source_to_panel, stated_ends: Default::default(), exit_conditions: Default::default(), stated_effects: Default::default(), identity_ends: Default::default(), cols: &body_cols };
         let x0 = data.x_val as f64;
@@ -5389,9 +5576,16 @@ fn render_with(
             let mut identity = MarkIdentity::default();
             identity.effect(effect_token(&drop.id));
             let Some((display_row, _)) = y_of(drop.row) else { continue };
+            // (A temporary's drop is its own place's: no column names it.)
             let column = |d: &&SingleDot| d.body == body.function.body.index
-                && drop.column.as_ref().is_some_and(|name| d.var == *name)
+                && (drop.column.as_ref().is_some_and(|name| d.var == *name) || drop.temporary && drop.column.is_none())
                 && d.locals.contains(&drop.place.local);
+            // TEMP: the temporary's own dot already states this destructor
+            // run, or (at a call that never returns) its cleanup.
+            if let Some(d) = pending_dots.iter().filter(column).find(|d| drop.temporary && d.identity.effects.contains(&effect_token(&drop.id))) {
+                contract::drop_target(&drop.id, &d.var, rv_attrs::line_of(d.row, &vd.panel_lines).unwrap_or(drop.row));
+                continue;
+            }
             let own = |d: &SingleDot| d.drops.iter().any(|effect| effect.occurrence == drop.id.occurrence
                     && effect.place.as_ref() == Some(&drop.place) && effect.route == drop.route)
                 || d.at.contains(&drop.id.occurrence.at)

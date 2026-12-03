@@ -1150,8 +1150,9 @@ pub(crate) struct Routes {
     pub loops: Vec<LoopSpan>,
     /// The calls that run and never return (no normal successor: a
     /// `panic!`, `process::exit`, a `-> !` function), by row, with the
-    /// callee as written.
-    pub diverging: Vec<(usize, String)>,
+    /// callee as written, the call's location, and whether the callee is
+    /// one of the standard library's panic entry points (`starts_panic`).
+    pub diverging: Vec<(usize, String, rustc_middle::mir::Location, bool)>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
     /// Per leaving arm (leg label) whose written exits are all `break`s or
@@ -1409,6 +1410,18 @@ pub(crate) fn written_call<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Op
     }
     written.or_else(|| tcx.sess.source_map().span_to_snippet(fn_span).ok().and_then(|s| written_callee(&s)))
         .or_else(|| callee_name(tcx, func, fn_span)).unwrap_or_else(|| "this call".to_owned())
+}
+
+/// Whether a call's callee is one of the standard library's panic entry
+/// points: a function of `core::panicking` or `std::panicking` (what
+/// `panic!`, `assert!`, `unreachable!`, `todo!` call), or `std::rt::begin_panic`.
+/// Such a call starts unwinding; it neither returns nor ends the program.
+pub(crate) fn starts_panic<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Operand<'tcx>) -> bool {
+    let Some((def_id, _)) = func.const_fn_def() else { return false };
+    if tcx.lang_items().begin_panic_fn() == Some(def_id) { return true; }
+    let parent = tcx.parent(def_id);
+    matches!(tcx.def_kind(parent), rustc_hir::def::DefKind::Mod)
+        && matches!(tcx.def_path_str(parent).as_str(), "core::panicking" | "std::panicking")
 }
 
 /// An overloaded operator's method as written in operator syntax
@@ -1943,6 +1956,9 @@ pub(crate) struct ModelBoundary {
     pub looped: Option<LoopSpan>,
     /// A call that never returns (`never_returns`), as written.
     pub call: Option<String>,
+    /// That call's MIR location, and whether it starts a panic.
+    #[serde(skip)]
+    pub never_returns: Option<(rustc_middle::mir::Location, bool)>,
     /// Task A: the boundary's sites in the body's arena, in phase order (a
     /// sample's input, its effects in MIR order, its output; one site for
     /// a structural or control boundary).
@@ -1954,7 +1970,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, call: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -2976,6 +2992,36 @@ pub(crate) struct TempPlaceModel {
     pub row: usize,
     pub extended: bool,
     pub held_by: Vec<String>,
+    /// The expression that makes it, as written (`TempInfo::what`).
+    pub what: String,
+    /// The callee whose result it holds from its creation (`TempInfo::returned_by`).
+    pub returned_by: Option<String>,
+    /// A `for` loop's iterator.
+    pub iterator: bool,
+    /// Dropped where its enclosing statement ends (`TempInfo::statement_scope`).
+    pub statement_scope: bool,
+    /// Its type needs drop (G2: it owns a resource).
+    pub needs_drop: bool,
+    /// The model states its creation (`TempInfo::created_at`): its line
+    /// starts at an `Init` effect there.
+    pub created: bool,
+    /// The moves out of it (`TempInfo::moves`), each its place's `Move` effect.
+    #[serde(skip)]
+    pub moves: Vec<TempMoveModel>,
+}
+
+/// A move out of a temporary, or out of a part of it (`TempMove`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TempMoveModel {
+    pub at: rustc_middle::mir::Location,
+    /// The part moved, as a field suffix of the temporary (`.1`), when
+    /// it is not the whole value.
+    pub part: Option<String>,
+    pub whole: bool,
+    /// Its destination as `Fact::Move` names one (a variable, `f()`).
+    pub to: Option<String>,
+    /// What the temporary still owns after it.
+    pub after: super::schema::TempValue,
 }
 
 /// A fact effect the model does not place, and why.
@@ -3155,6 +3201,9 @@ pub(crate) struct BodyModel {
     pub payload_borrows: Vec<PayloadBorrow>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
+    /// Each temporary's place's value type, by model place name (a
+    /// synthetic place has no column type in the facts).
+    pub synthetic_types: BTreeMap<String, super::semantics::ValueType>,
     /// The statics the body uses, by path (places with no local).
     pub statics: BTreeSet<String>,
     /// The places of columns that draw several locals (`locals_key`), where
@@ -4302,6 +4351,22 @@ fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowc
     }
 }
 
+/// The MIR type of a compiler place by its typed projection: fields of
+/// tuples and structs, and derefs. `None` past any other step.
+pub(crate) fn transient_ty<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &TransientPlace) -> Option<rustc_middle::ty::Ty<'tcx>> {
+    let mut ty = tcx.erase_and_anonymize_regions(body.local_decls.get(place.local)?.ty);
+    for step in &place.projection {
+        ty = match (step, ty.kind()) {
+            (super::schema::EndProjection::Deref, _) => ty.builtin_deref(true)?,
+            (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Tuple(fields)) => *fields.get(*f)?,
+            (super::schema::EndProjection::Field(f), rustc_middle::ty::TyKind::Adt(def, args)) if def.is_struct() =>
+                def.non_enum_variant().fields.iter().nth(*f)?.ty(tcx, args),
+            _ => return None,
+        };
+    }
+    Some(ty)
+}
+
 pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
     let mut name = format!("_{}", place.local.index());
     for step in &place.projection {
@@ -4725,7 +4790,9 @@ impl BodyModel {
                     // An unsampled destructor keeps its exact occurrence in
                     // DropFacts. The named-drop pass states it at that exit;
                     // a row-only cleanup effect invents an unconditional drop.
-                    if matches!(ev.fact, Fact::Drop { .. }) { continue; }
+                    // (So does a temporary's run on one exit's edge into a
+                    // drop block several exits share: its exit states it.)
+                    if matches!(ev.fact, Fact::Drop { .. }) || matches!(ev.fact, Fact::TempDrop { .. }) && ev.occurrence.exit.is_some() { continue; }
                     for place in &places {
                         extra.entry(place.clone()).or_default().extend(cleanup.iter().map(|&r| (r, kind, "cleanup", Some(EffectIx(id as u32)))));
                     }
@@ -5023,6 +5090,42 @@ impl BodyModel {
                     None => coverage.unplaced.push(Unplaced {
                         kind: EffectKind::StorageDead, row: 0, place: name.clone(), reason: "no MIR sample at the occurrence",
                     }),
+                }
+            }
+        }
+        // A temporary's own place (`BodyFacts::temporary_places`) gets its
+        // value at its MIR assignment (`TempInfo::created_at`) and loses it,
+        // or a part of it, at each move out (`TempInfo::moves`): effects of
+        // their own, so its line runs from its creation to its drop.
+        let temp_places = facts.temporary_places();
+        let mut created_temps: BTreeSet<Local> = BTreeSet::new();
+        for temp in facts.temps.iter().filter(|t| t.has_cells()) {
+            let root = TransientPlace { local: temp.local, projection: Vec::new() };
+            if !temp_places.contains(&root) { continue; }
+            let creations = temp.created_at.iter().map(|&at| (at, root.clone(), EffectKind::Init));
+            // (A move of a part acts on the part's own place, where the model
+            // has one, and on the temporary's.)
+            let moves = temp.moves.iter().flat_map(|m| [Some(m.from.clone()).filter(|p| *p != root && temp_places.contains(p)), Some(root.clone())]
+                .into_iter().flatten().map(move |place| (m.at, place, EffectKind::Move)));
+            for (at, place, kind) in creations.chain(moves).collect::<Vec<_>>() {
+                let name = synthetic_name(&place);
+                coverage.effects += 1;
+                let Some(found) = sample_of.get(&SegmentPoint::After(at)) else {
+                    coverage.unplaced.push(Unplaced { kind, row: 0, place: name, reason: "no MIR sample at the occurrence" });
+                    continue;
+                };
+                coverage.placed += 1;
+                if kind == EffectKind::Init { created_temps.insert(temp.local); }
+                let (hir, ancestors) = label_of(at);
+                push_effect(&mut effects, ModelEffect { place: name.clone(), kind: if kind == EffectKind::Init { "Init" } else { "Move" },
+                    row: samples[found[0]].row, hir, ancestors });
+                let id = ctx.ids.len();
+                let edge = if runs.contains(&at.block) { EdgeKind::Runtime } else { EdgeKind::CheckedOnly };
+                ctx.ids.push((EffectId { body: body_name.clone(), occurrence: Occurrence { at, exit: None, successor: None },
+                    slot: EffectSlot::Place(place.clone()), role: kind }, edge, (rpo_of(at.block), at.statement_index, 0)));
+                for &index in found {
+                    by_sample.entry(index).or_default().push((name.clone(), kind, Some(temp.local)));
+                    ctx.sample_ids.entry(index).or_default().push((name.clone(), Some(temp.local), id));
                 }
             }
         }
@@ -6113,9 +6216,10 @@ impl BodyModel {
         routes.loop_body = loop_heads.clone();
         routes.loops = body_loops(tcx, function.body.expect_local());
         routes.diverging = body.basic_blocks.iter_enumerated().filter(|(b, data)| !data.is_cleanup && runs.contains(b))
-            .filter_map(|(_, data)| match &data.terminator().kind {
+            .filter_map(|(bb, data)| match &data.terminator().kind {
                 TerminatorKind::Call { target: None, func, fn_span, .. } =>
-                    Some((line_of(data.terminator().source_info.span), written_call(tcx, func, *fn_span))),
+                    Some((line_of(data.terminator().source_info.span), written_call(tcx, func, *fn_span),
+                        body.terminator_loc(bb), starts_panic(tcx, func))),
                 _ => None,
             }).collect();
         {
@@ -6534,30 +6638,47 @@ impl BodyModel {
             }
             model.contents = contents;
         }
-        let mut synthetic: BTreeSet<TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
-            .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.clone()), _ => None }).collect();
+        let synthetic = facts.temporary_places();
         let mut temporaries: BTreeMap<usize, TempPlaceModel> = BTreeMap::new();
         for temp in &facts.temps {
             let place = TransientPlace { local: temp.local, projection: Vec::new() };
             let name = synthetic_name(&place);
             let extended = temp.extended || temp.extension.is_some();
-            if extended { synthetic.insert(place); }
             temporaries.insert(temp.local.index(), TempPlaceModel {
                 local: temp.local.index(),
                 name,
                 row: temp.created_line,
                 extended,
                 held_by: temp.held_by.clone(),
+                what: temp.what.clone(),
+                returned_by: temp.returned_by.clone(),
+                iterator: temp.iterator_binding.is_some(),
+                statement_scope: temp.statement_scope,
+                needs_drop: temp.needs_drop,
+                created: created_temps.contains(&temp.local),
+                moves: temp.moves.iter().filter(|m| m.from.local == temp.local).map(|m| TempMoveModel {
+                    at: m.at, whole: m.from.projection.is_empty(),
+                    part: m.field.clone().filter(|_| !m.from.projection.is_empty()),
+                    to: m.to.clone(), after: m.after,
+                }).collect(),
             });
         }
+        let mut synthetic_types = BTreeMap::new();
         for place in &synthetic {
             let name = synthetic_name(place);
+            if let Some(ty) = transient_ty(tcx, body, place) {
+                synthetic_types.insert(name.clone(), super::semantics::ValueType::of(tcx, typing_env, ty));
+            }
             temporaries.entry(place.local.index()).or_insert_with(|| TempPlaceModel {
                 local: place.local.index(),
                 name: name.clone(),
                 row: facts.rows.iter().find_map(|r| r.facts.iter().any(|ev| matches!(&ev.fact, Fact::TempDrop { place: p, .. } if p == place)).then_some(r.line)).unwrap_or(function.line),
                 extended: facts.temporary(place.local).is_some_and(|t| t.extended || t.extension.is_some()),
                 held_by: facts.temporary(place.local).map_or_else(Vec::new, |t| t.held_by.clone()),
+                what: facts.rows.iter().flat_map(|r| &r.facts).find_map(|ev| match &ev.fact {
+                    Fact::TempDrop { place: p, what, .. } if p.local == place.local => Some(what.clone()), _ => None,
+                }).unwrap_or_default(),
+                returned_by: None, iterator: false, statement_scope: false, needs_drop: true, created: false, moves: Vec::new(),
             });
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
@@ -7000,7 +7121,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, identity,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }
@@ -7483,6 +7604,9 @@ impl BodyModel {
         }
         let mut joins = Vec::new();
         let mut arm_joins = Vec::new();
+        // (A compiler temporary whose creation the model states is a place
+        // like a variable's from there on: TEMP.)
+        let tracked = column.synthetic.is_none() || boundaries.iter().any(|b| b.effects.contains(&EffectKind::Init));
         // The place's own cell at each branch's join (`PlaceBranch::join_cell`).
         let mut own_join_cells: BTreeMap<String, Permission> = BTreeMap::new();
         for (branch, arms) in &branches {
@@ -7544,7 +7668,7 @@ impl BodyModel {
                 // into the join, whether it holds one or all of it, the join
                 // changes the place: a dot of its own, drawn on the lane it
                 // is on when the branch doesn't divide it.)
-                let changed = column.synthetic.is_none() && joined.as_ref().is_some_and(|j| exits.iter().flatten().any(|e| (e.init, e.partial) != (j.init, j.partial)));
+                let changed = tracked && joined.as_ref().is_some_and(|j| exits.iter().flatten().any(|e| (e.init, e.partial) != (j.init, j.partial)));
                 if changed {
                     for (_, parent) in parents.iter().filter(|(b, _)| b == branch) {
                         let route = arena.route(leg_arm_list(parent).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), parent);
@@ -7563,7 +7687,7 @@ impl BodyModel {
             // (A variable declared before the branch and assigned in some
             // of its arms, `let s; if c { s = … }`, exists at the fork too: its
             // arms leave it with and without a value, and the join says so.)
-            let declared = column.synthetic.is_none() && arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
+            let declared = tracked && arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
                 .is_some_and(|cell| Drawn::of(cell.cell).init == "unassigned"))
                 && exits.iter().flatten().any(Permission::has_value) && exits.iter().flatten().any(|e| !e.has_value());
             let on_entry = declared || arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
@@ -7923,7 +8047,7 @@ impl BodyModel {
         // (where paths with different states meet: an or-pattern's
         // alternatives, a loop's exits, a branch the place isn't divided at):
         // a merge boundary there, with the merged cell.
-        for (lane, l) in lanes.iter().filter(|_| column.synthetic.is_none()) {
+        for (lane, l) in lanes.iter().filter(|_| tracked) {
             for (i, sp) in l.spans.iter().enumerate() {
                 // (A line that starts holding its value on a loop's last
                 // line, where the loop's exits meet: a loop exit of its own.)
@@ -7973,7 +8097,7 @@ impl BodyModel {
         // A call that never returns, on the row a lane's line ends on with
         // no mark of its own: the place's path ends there (the code after
         // the call never runs).
-        for (row, call) in &routes.diverging {
+        for (row, call, at, panics) in &routes.diverging {
             for (lane, l) in &lanes {
                 let Some(span) = l.spans.iter().find(|sp| sp.to == *row) else { continue };
                 if l.spans.iter().any(|n| n.from == *row) { continue; }
@@ -7982,7 +8106,8 @@ impl BodyModel {
                 if marked { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.derived(place_ix, "never_returns", span.sites.to.or(span.sites.from), route, *row);
-                boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()), sites: vec![site], ..Default::default() });
+                boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()),
+                    never_returns: Some((*at, *panics)), sites: vec![site], ..Default::default() });
             }
         }
         // A loop's closing brace where a lane's line ends with no mark of

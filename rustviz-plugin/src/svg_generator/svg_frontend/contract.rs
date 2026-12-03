@@ -472,7 +472,9 @@ fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
     let name = ctx.rap.name();
     let var = with_index(ctx.body.function.body, |ix| ix.vars.iter()
         .find(|v| v.name == *name && ctx.place.local.is_none_or(|l| l == v.local)).cloned()).flatten();
-    let ty = ctx.table.place_value_type(ctx.body.function, name, &ctx.place.locals);
+    // (A compiler temporary's place has its MIR type in the model.)
+    let ty = ctx.table.place_value_type(ctx.body.function, name, &ctx.place.locals)
+        .or_else(|| ctx.body.model.synthetic_types.get(&ctx.place.name).copied());
     let needs_drop = ty.map(|t| t.needs_drop)
         .or(var.as_ref().map(|v| v.needs_drop)).unwrap_or(!ctx.rap.never_drops());
     PlaceKind {

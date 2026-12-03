@@ -2206,6 +2206,10 @@ pub struct TempMove {
     /// Direct value transfers only. A call argument needn't produce the result.
     pub into: Option<TransientPlace>,
     pub after: TempValue,
+    /// Where the value goes, as `Fact::Move` names a destination: a user
+    /// place the assignment stores into, or the call (`f()`) it is passed to.
+    #[serde(skip)]
+    pub(crate) to: Option<String>,
     /// The remainder of each enclosing field when the displayed value was staged there.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub enclosing: Vec<(TransientPlace, TempValue)>,
@@ -2245,6 +2249,17 @@ pub struct TempInfo {
     pub extended: bool,
     /// User variables that hold a loan of it.
     pub held_by: Vec<String>,
+    /// Its type needs drop: only then does it own a resource.
+    #[serde(skip)]
+    pub(crate) needs_drop: bool,
+    /// The callee (as written, `Cx::call_name`) whose result every creating
+    /// assignment stores, directly or moved from the call's destination.
+    #[serde(skip)]
+    pub(crate) returned_by: Option<String>,
+    /// Its lifetime is its enclosing statement's (the region scope tree's
+    /// temporary scope is a statement): it is dropped where that ends.
+    #[serde(skip)]
+    pub(crate) statement_scope: bool,
 }
 
 /// The compiler's remainder scope identifies the very let that extends
@@ -2263,6 +2278,26 @@ impl BodyFacts {
 
     pub(crate) fn expression_temp(&self, id: rustc_hir::HirId) -> Option<&TempInfo> {
         self.temps.iter().find(|t| t.expression == Some(id))
+    }
+
+    /// The compiler places the model tracks as temporaries' own places:
+    /// every destroyed temporary's (`Fact::TempDrop`), a `let`-extended
+    /// one's, and every temporary that needs drop and has per-point cells
+    /// (`TempInfo::has_cells`), from its creation on.
+    pub(crate) fn temporary_places(&self) -> BTreeSet<TransientPlace> {
+        let dropped = self.rows.iter().flat_map(|row| &row.facts)
+            .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.clone()), _ => None });
+        let held = self.temps.iter().filter(|t| t.extended || t.extension.is_some() || t.needs_drop && t.has_cells())
+            .map(|t| TransientPlace { local: t.local, projection: Vec::new() });
+        dropped.chain(held).collect()
+    }
+}
+
+impl TempInfo {
+    /// The fact layer keeps a per-point cell for this temporary (its
+    /// `synthetic_places`): it has one expression, or is a loop's iterator.
+    pub(crate) fn has_cells(&self) -> bool {
+        self.expression.is_some() || self.iterator_binding.is_some()
     }
 }
 
