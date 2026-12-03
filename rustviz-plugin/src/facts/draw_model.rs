@@ -26,6 +26,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "transfers.rs"]
 pub(crate) mod transfers;
 
+#[path = "release_ends.rs"]
+mod release_ends;
+pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason};
+
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
 // ---------------------------------------------------------------------------
@@ -355,6 +359,8 @@ pub(crate) fn select(
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct ArrowRecord {
     pub arrow: Arrow,
+    /// All proofs represented by this render mark, including coalesced loans.
+    pub ends: Vec<usize>,
     pub body: String,
     /// The MIR location (`bb3[4]`).
     pub at: Option<String>,
@@ -386,10 +392,11 @@ pub(crate) struct ArrowRecord {
     /// T1: the producer callee when this arrow's source is a call's return
     /// value (only set when that call has a normal return edge).
     pub from_call: Option<String>,
-    /// The consuming call occurrence for a call-result argument. Two calls
-    /// of the same function must not collapse to one invocation.
+    /// M0: the call occurrence a transfer into a call reaches (`bb3[4]`):
+    /// two calls of one function are two occurrences.
     pub consumer: Option<String>,
-    /// The producer occurrence and the exact part of its return value.
+    /// M0: the part of a call's result this transfer carries, by the
+    /// producer's call occurrence and the exact typed projection.
     pub call_result: Option<CallResultOrigin>,
     /// A region constraint alone does not establish pointer provenance.
     pub provenance_known: bool,
@@ -421,17 +428,15 @@ pub(crate) struct ArrowRecord {
     pub release_holder_proven: bool,
     /// Other restrictions on the lender at this exact end's successor.
     pub release_remaining: Vec<usize>,
-    /// Holder liveness ends independently of the loan's NLL restriction.
-    pub hold_end: bool,
-    /// Samples of this exact occurrence, shared with ModelBoundary::sample.
-    pub release_samples: Vec<usize>,
-    pub release_columns: Vec<String>,
-    /// Candidates proven at this occurrence, never pooled by display row:
-    /// each holder's column name and its MIR local (the place's identity).
-    pub release_holders: Vec<(String, usize)>,
-    /// Named successor slots whose origins still contain this loan.
-    pub continuing_holders: Vec<String>,
-    pub continuing_iterator: bool,
+    /// M0: the semantic effect the arrow draws (`EffectId`).
+    pub effect: Option<EffectId>,
+    /// M0: the new value the transferred one is put in before the consumer
+    /// receives it (`P` in `Box::new(P { name: f() })`): a tuple, an array
+    /// or the named type.
+    pub wrapped_in: Option<String>,
+    /// M0: one of a complete set of alternative sources (a branch's value
+    /// passed on): the reaching store (`bb4[1]`) that selects this one.
+    pub alternative: Option<String>,
 }
 
 impl ArrowRecord {
@@ -443,45 +448,6 @@ impl ArrowRecord {
             _ => kind,
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) struct CallResultOrigin {
-    pub at: String,
-    pub row: usize,
-    pub projection: Vec<ResultProjection>,
-    /// A reference formed to the projected value, rather than a value read.
-    pub borrow: Option<&'static str>,
-}
-
-/// Typed MIR projections, with presentation names taken from type definitions.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum ResultProjection {
-    Deref,
-    Field(String),
-    Variant(String),
-    Element { offset: Option<u64>, from_end: bool },
-    Subslice { from: u64, to: u64, from_end: bool },
-}
-
-fn result_projection<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) -> Option<Vec<ResultProjection>> {
-    place.iter_projections().map(|(base, elem)| Some(match elem {
-        ProjectionElem::Deref => ResultProjection::Deref,
-        ProjectionElem::Field(i, _) => {
-            let ty = base.ty(body, tcx);
-            let name = match ty.ty.kind() {
-                rustc_middle::ty::TyKind::Adt(def, _) => def.variant(ty.variant_index.unwrap_or(rustc_abi::FIRST_VARIANT)).fields[i].name.to_string(),
-                rustc_middle::ty::TyKind::Tuple(_) => i.index().to_string(),
-                _ => return None,
-            };
-            ResultProjection::Field(name)
-        }
-        ProjectionElem::Downcast(Some(name), _) => ResultProjection::Variant(name.to_string()),
-        ProjectionElem::ConstantIndex { offset, from_end, .. } => ResultProjection::Element { offset: Some(offset), from_end },
-        ProjectionElem::Index(_) => ResultProjection::Element { offset: None, from_end: false },
-        ProjectionElem::Subslice { from, to, from_end } => ResultProjection::Subslice { from, to, from_end },
-        _ => return None,
-    })).collect()
 }
 
 /// D13: the desugared protocol a call belongs to (see `ArrowRecord::protocol`).
@@ -703,28 +669,35 @@ fn payload_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, 
 
 /// A literal is a real destination even when MIR stages it in an unnamed
 /// local. Keep the aggregate's type and the caller destination when known.
-fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, at: rustc_middle::mir::Location) -> Option<String> {
+fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    at: rustc_middle::mir::Location) -> Option<String> {
     if is_macro_expansion(body.source_info(at).span) { return None; }
     let StatementKind::Assign(mut assign) = body[at.block].statements.get(at.statement_index)?.kind.clone() else { return None };
+    let mut store = at;
     let mut seen = BTreeSet::new();
     // MIR evaluates aggregate operands into temporaries before assembling
-    // them. Follow only a single-definition temporary and its unique value
-    // consumer, stopping at any named binding or ambiguous use.
+    // them. Follow a temporary to the one statement that reads the value
+    // this store put there (the value-flow service's reaching definition),
+    // stopping at any named binding or ambiguous use.
     while !matches!(assign.1, Rvalue::Aggregate(..)) {
         let local = assign.0.as_local()?;
-        if facts.bindings.locals.contains_key(&local) || !seen.insert(local) || single_temp_def(body, local).is_none() { return None; }
-        let mut consumers = body.basic_blocks.iter().filter(|data| !data.is_cleanup)
-            .flat_map(|data| &data.statements).filter_map(|stmt| match &stmt.kind {
+        if facts.bindings.locals.contains_key(&local) || !seen.insert(local) { return None; }
+        let reads_this_store = |there: rustc_middle::mir::Location| flow.flow.value(Place::from(local), there, flow.stop())
+            .definite().is_some_and(|traced| traced.via.first() == Some(&store));
+        let mut consumers = body.basic_blocks.iter_enumerated().filter(|(block, data)| !data.is_cleanup && flow.flow.runs(*block))
+            .flat_map(|(block, data)| data.statements.iter().enumerate().map(move |(i, stmt)| (rustc_middle::mir::Location { block, statement_index: i }, stmt)))
+            .filter_map(|(there, stmt)| match &stmt.kind {
                 StatementKind::Assign(a) if match &a.1 {
                     Rvalue::Use(op) => op.place() == Some(Place::from(local)),
                     Rvalue::Aggregate(_, ops) => ops.iter().any(|op| op.place() == Some(Place::from(local))),
                     _ => false,
-                } => Some(a),
+                } && reads_this_store(there) => Some((there, a)),
                 _ => None,
             });
-        let next = consumers.next()?;
+        let (next_at, next) = consumers.next()?;
         if consumers.next().is_some() { return None; }
         assign = next.clone();
+        store = next_at;
     }
     let Rvalue::Aggregate(kind, _) = &assign.1 else { unreachable!() };
     // Fn* dispatch packages written arguments in a compiler-created tuple.
@@ -1185,45 +1158,56 @@ pub(crate) fn attach_rule<'r>(
     None
 }
 
-/// The name an arrow endpoint at a call gives a MIR operand, as the code
+/// The names an arrow endpoint at a call gives a MIR operand, as the code
 /// is written: a user variable's column, the place a temporary reference
 /// borrows (`&s` passed as `s`), the variable a temporary copies or moves,
 /// or the function whose result a temporary holds (`iter` in
-/// `iter().zip(..)`). `None` for an operand the program never names.
-pub(crate) fn operand_name<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, operand: &rustc_middle::mir::Operand<'tcx>,
-) -> Option<(String, &'static str)> {
+/// `iter().zip(..)`). The temporary's source at the call `at` comes from
+/// the value-flow service, never its first store in block order: one
+/// definite source, or every alternative of a complete set (a branch's
+/// value, `take(if c { a } else { b })`), each with the store that selects
+/// it. Empty for an operand the program never names.
+pub(crate) fn operand_names<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    operand: &rustc_middle::mir::Operand<'tcx>, at: rustc_middle::mir::Location,
+) -> Vec<(String, &'static str, Option<rustc_middle::mir::Location>, Option<Place<'tcx>>)> {
     use rustc_middle::mir::Operand;
+    use super::flow::Origin;
     let (place, kind) = match operand {
         Operand::Move(p) => (*p, "Move"),
         Operand::Copy(p) => (*p, "Copy"),
-        Operand::Constant(_) => return None,
-        _ => return None,
+        _ => return Vec::new(),
     };
     if let Some(name) = facts.bindings.locals.get(&place.local) {
-        return Some((name.clone(), kind));
+        return vec![(name.clone(), kind, None, None)];
     }
-    // A temporary: its one defining store in this body.
-    for (block, data) in body.basic_blocks.iter_enumerated() {
-        for stmt in &data.statements {
-            let StatementKind::Assign(assign) = &stmt.kind else { continue };
-            if assign.0.local != place.local || !assign.0.projection.is_empty() { continue; }
-            return match &assign.1 {
-                Rvalue::Ref(_, borrow, lent) => facts.bindings.locals.get(&lent.local)
-                    .map(|name| (name.clone(), if matches!(borrow, rustc_middle::mir::BorrowKind::Mut { .. }) { "LendMut" } else { "Lend" })),
-                Rvalue::Use(Operand::Move(p)) => facts.bindings.locals.get(&p.local).map(|n| (n.clone(), "Move")),
-                Rvalue::Use(Operand::Copy(p)) => facts.bindings.locals.get(&p.local).map(|n| (n.clone(), "Copy")),
-                _ => None,
-            };
-        }
-        if let TerminatorKind::Call { func, destination, fn_span, .. } = &data.terminator().kind {
-            if destination.local == place.local && destination.projection.is_empty() {
-                let _ = block;
-                return callee_name(tcx, func, *fn_span).map(|name| (name, kind));
-            }
-        }
-    }
-    None
+    let provenance = flow.flow.value(place, at, flow.stop());
+    let Some(all) = provenance.complete() else { return Vec::new() };
+    let named = |p: &Place<'tcx>| facts.bindings.locals.get(&p.local).cloned();
+    // (A reborrow of another kind through a temporary reference, `&mut a`
+    // passed where `&` is expected, is the compiler's coercion: the written
+    // borrow is its own fact.)
+    let same_kind = |mutable: bool, through: &[rustc_middle::mir::Location]| through.iter().all(|at| matches!(
+        body[at.block].statements.get(at.statement_index).map(|st| &st.kind),
+        Some(StatementKind::Assign(a)) if matches!(a.1, Rvalue::Ref(_, kind, _) if matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }) == mutable)));
+    let name = |traced: &super::flow::Traced<'tcx>| match &traced.origin {
+        Origin::Borrow { mutable, .. } if !same_kind(*mutable, &traced.through) => None,
+        Origin::Borrow { mutable, referent, .. } => match &**referent {
+            Origin::Place(p) => named(p).map(|name| (name, if *mutable { "LendMut" } else { "Lend" }, Some(*p))),
+            _ => None,
+        },
+        Origin::Place(p) => named(p).map(|name| (name, if traced.copied { "Copy" } else { "Move" }, Some(*p))),
+        Origin::CallResult { call, projection } if projection.is_empty() && all.len() == 1 => match &body[call.block].terminator().kind {
+            TerminatorKind::Call { func, fn_span, .. } => callee_name(tcx, func, *fn_span).map(|name| (name, kind, None)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let names: Option<Vec<_>> = all.iter().map(|traced| {
+        let (name, how, origin) = name(traced)?;
+        Some((name, how, (all.len() > 1).then(|| traced.via.last().copied()).flatten(), origin))
+    }).collect();
+    names.unwrap_or_default()
 }
 
 /// The callee of a call as the code writes it: the path before the
@@ -1234,8 +1218,15 @@ pub(crate) fn callee_name<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Ope
     let (def, _) = func.const_fn_def()?;
     let item = tcx.item_name(def).to_string();
     if fn_span.from_expansion() {
-        // A call a macro makes (`vec![..]`) is the macro's, as written.
-        let data = fn_span.ctxt().outer_expn_data();
+        // A call a macro makes (`vec![..]`) is the macro's, as written: the
+        // outermost one, the student's (`debug_assert_eq!`, not the
+        // `$crate::assert_eq!` it expands to).
+        let mut data = fn_span.ctxt().outer_expn_data();
+        while data.call_site.from_expansion() {
+            let outer = data.call_site.ctxt().outer_expn_data();
+            if !matches!(outer.kind, rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, _)) { break; }
+            data = outer;
+        }
         if let rustc_span::hygiene::ExpnKind::Macro(rustc_span::hygiene::MacroKind::Bang, name) = data.kind {
             return Some(format!("{name}!"));
         }
@@ -1355,10 +1346,13 @@ pub(crate) struct AttachCtx {
     pub records: Vec<EffectRec>,
     pub by_location: BTreeMap<rustc_middle::mir::Location, Vec<usize>>,
     drops: BTreeMap<usize, Vec<(String, Option<Local>, DropEffect)>>,
-    loan_ends: BTreeMap<usize, BTreeMap<String, LoanEnds>>,
     reassignments: BTreeMap<usize, BTreeSet<String>>,
     /// Locals each location stores into (an assignment, a call's return).
     pub writes: BTreeMap<rustc_middle::mir::Location, BTreeSet<Local>>,
+    /// M0: every effect's identity, its edge and its MIR order.
+    pub ids: Vec<(EffectId, EdgeKind, (usize, usize, u8))>,
+    /// M0: per sample, the effects on each place there (`ids` indices).
+    pub sample_ids: BTreeMap<usize, Vec<(String, Option<Local>, usize)>>,
 }
 
 /// One effect per place, kind and row: the coverage census keys an
@@ -1489,6 +1483,67 @@ impl EffectKind {
     }
 }
 
+/// M0 item 1: a semantic effect's identity. A source row, callee name,
+/// displayed name or loan number without its body is not one: two calls
+/// of one function on a row, or an init and a move of one place, differ
+/// here by occurrence and slot.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct EffectId {
+    /// The body (`def_path_str`).
+    pub body: String,
+    /// The MIR instruction, with the exit and successor that distinguish
+    /// this execution of it.
+    pub occurrence: Occurrence,
+    pub slot: EffectSlot,
+    pub role: EffectKind,
+}
+
+/// What within an occurrence an effect acts on.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum EffectSlot {
+    /// A typed place of this body (its local and full projection).
+    Place(TransientPlace),
+    /// A call's or an aggregate's operand, by index.
+    Operand(usize),
+    /// A call's result, on its return edge.
+    Result,
+    /// A loan, by its body-scoped borrowck identity.
+    Loan(LoanId),
+    /// No MIR occurrence names it (a parameter's value on entry, a scope
+    /// end at the function's exit): the model's structural boundary.
+    Structural(&'static str),
+}
+
+/// A loan's identity: rustc's borrow index in its body, or a typed
+/// synthetic origin for a restriction borrowck has no loan for here.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct LoanId {
+    pub body: String,
+    pub loan: usize,
+    /// "borrowck" (a loan issued in this body), "caller" (a parameter's
+    /// incoming loan), or the synthetic kind.
+    pub origin: &'static str,
+}
+
+/// The edge an effect is reached by: one that runs, one only the borrow
+/// checker considers (a `FalseEdge`), or unwinding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum EdgeKind { Runtime, CheckedOnly, Cleanup }
+
+/// M0 item 2: one effect occurrence at a boundary, in MIR order, with the
+/// exact cells before and after it and the edge that reaches it.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct EffectOccurrence {
+    pub id: EffectId,
+    pub edge: EdgeKind,
+    /// The raw sampled CFG leg (before drawing folds) the effect is on.
+    pub raw_leg: String,
+    #[serde(skip)]
+    pub before: Option<CellRef>,
+    #[serde(skip)]
+    pub after: Option<CellRef>,
+}
+
 /// The drop attached to this exact MIR sample. Permission changes cannot
 /// distinguish a replacement from cleanup on an exit edge.
 #[derive(Clone, Debug, Serialize)]
@@ -1500,23 +1555,18 @@ pub(crate) struct DropEffect {
     pub occurrence: Occurrence,
 }
 
-/// Ended loan identities and the place's role in each end.
-#[derive(Clone, Debug, Default, Serialize)]
-pub(crate) struct LoanEnds {
-    pub held: BTreeSet<usize>,
-    pub lent: BTreeSet<usize>,
-    /// This holder stops carrying the loan; another holder keeps it live.
-    pub stopped: BTreeSet<usize>,
-    /// The end is on a SwitchInt successor, not unconditional at the fork.
-    pub conditional: BTreeSet<usize>,
-}
-
 /// A point on one place's leg where a dot belongs: its drawn state changes,
 /// or a fact effect acts on the place there.
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct ModelBoundary {
     /// Exact MIR sample, including its CFG edge; None for structural marks.
     pub sample: Option<usize>,
+    /// The loan-end occurrences sampled here (`BodyModel::ends`), in MIR
+    /// order. Every place at the sample shares them; its role in each (a
+    /// holder, the lender, neither) is the occurrence's.
+    pub ends: Vec<usize>,
+    /// Actual last-read occurrences whose value ends later (D12).
+    pub last_uses: Vec<usize>,
     pub row: usize,
     pub leg: String,
     pub changed: bool,
@@ -1529,8 +1579,6 @@ pub(crate) struct ModelBoundary {
     pub at: Option<rustc_middle::mir::Location>,
     pub effects: BTreeSet<EffectKind>,
     pub drops: Vec<DropEffect>,
-    /// Ended loans attached to this compiler sample, including ends with no arrow.
-    pub loan_ends: LoanEnds,
     /// An actual Init(reassign) fact for this column at this compiler sample.
     pub reassigned_value: bool,
     /// The leg structure the MIR sample sits on (arm entry, exit route, …),
@@ -1552,13 +1600,21 @@ pub(crate) struct ModelBoundary {
     /// The loans the facts at the boundary's occurrence issue or end on
     /// this place.
     pub loans: BTreeSet<usize>,
+    /// M0: every effect occurrence on this boundary, in MIR order. `effects`
+    /// is their summary; lifecycle prose reads these.
+    pub occurrences: Vec<EffectOccurrence>,
+    /// M0 (W1): the boundary's MIR store writes a place that strictly
+    /// contains this column's (`o.inner = other;` for `o.inner.r`), with no
+    /// dereference: the column gets its part of the new value.
+    pub parent_store: bool,
 }
 
 impl Default for ModelBoundary {
     fn default() -> Self {
-        Self { sample: None, row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
-            effects: BTreeSet::new(), drops: Vec::new(), loan_ends: LoanEnds::default(), reassigned_value: false,
-            structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new() }
+        Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
+            effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
+            structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
+            occurrences: Vec::new(), parent_store: false }
     }
 }
 
@@ -1604,6 +1660,12 @@ impl Route {
 pub(crate) enum CellRef {
     Point(SegmentPoint),
     Join(rustc_hir::HirId),
+}
+
+impl Serialize for CellRef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&format!("{self:?}"))
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -1668,6 +1730,28 @@ pub(crate) struct PlaceModel {
     /// The place's resolved layout contract (`PlacePlan`): which branches
     /// divide it and the legs that own each stretch of rows.
     pub plan: PlacePlan,
+    /// M0 item 4: for a reference column, per `(leg, row)` of `cell_after`,
+    /// the loans whose references it can contain there, from the value-flow
+    /// service's complete alternatives (`None`: not known). Loans borrowck
+    /// keeps restricting through a lifetime but that the slot no longer
+    /// holds (`o.inner = other;` replaced the reference) are not in it.
+    pub contents: BTreeMap<(String, usize), Option<BTreeSet<usize>>>,
+    /// M0 item 2: every effect occurrence on this place per `(leg, row)`,
+    /// in MIR order, including samples that are no dot of their own.
+    #[serde(skip)]
+    pub occurrences: BTreeMap<(String, usize), Vec<EffectOccurrence>>,
+}
+
+impl PlaceModel {
+    /// A boundary the end resolution adds after the place is built (a
+    /// holder's last read, or its read that made it an end's endpoint),
+    /// with the typed identities `place` gives every boundary: its arms
+    /// and its MIR order after the row's other boundaries on its leg.
+    fn push_late_boundary(&mut self, mut boundary: ModelBoundary) {
+        boundary.arms = leg_arm_list(&boundary.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect();
+        boundary.rank = self.boundaries.iter().filter(|b| b.row == boundary.row && b.leg == boundary.leg).count();
+        self.boundaries.push(boundary);
+    }
 }
 
 /// The model's layout contract for one place (D11: the model alone
@@ -2413,8 +2497,69 @@ pub(crate) struct Coverage {
     pub unplaced: Vec<Unplaced>,
 }
 
+/// M0's identity census of one body (exported to the contract report):
+/// how many effects carry each identity handle, and the value-flow results.
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct IdentityCensus {
+    /// Fact effects and storage ends, excluding unwind routes.
+    pub effects: usize,
+    /// With a typed place slot, a loan slot, or neither.
+    pub with_place: usize,
+    pub with_loan: usize,
+    pub untyped: usize,
+    /// Reached by a successor edge in their occurrence; by a checked-only
+    /// edge; on an unwind route (never drawn).
+    pub with_edge: usize,
+    pub checked_only: usize,
+    pub cleanup: usize,
+    /// Attached to a drawn boundary with its exact before/after cells, or not.
+    pub with_cells: usize,
+    pub without_cells: usize,
+    /// Boundaries with effects but no MIR occurrence (entry, exit, cleanup rows).
+    pub structural_boundaries: usize,
+    /// Arrow records, and those carrying an effect identity.
+    pub arrows: usize,
+    pub arrows_with_effect: usize,
+    /// Arrows from part of a call result: described exactly, or not.
+    pub call_parts: usize,
+    pub call_parts_described: usize,
+    /// Transfers that are one of a complete set of alternative sources.
+    pub alternatives: usize,
+    /// Reference cells by what the model knows they contain ("known", or why not).
+    pub contents: BTreeMap<String, usize>,
+    /// The same cells by the value-flow result's class.
+    pub provenance: BTreeMap<super::flow::Class, usize>,
+    /// Arrow records with an endpoint that is no displayed column, call or
+    /// caller (the model's, before any routing).
+    pub endpoints_unresolved: usize,
+}
+
+impl IdentityCensus {
+    pub(crate) fn add(&mut self, other: &Self) {
+        self.effects += other.effects;
+        self.with_place += other.with_place;
+        self.with_loan += other.with_loan;
+        self.untyped += other.untyped;
+        self.with_edge += other.with_edge;
+        self.checked_only += other.checked_only;
+        self.cleanup += other.cleanup;
+        self.with_cells += other.with_cells;
+        self.without_cells += other.without_cells;
+        self.structural_boundaries += other.structural_boundaries;
+        self.arrows += other.arrows;
+        self.arrows_with_effect += other.arrows_with_effect;
+        self.call_parts += other.call_parts;
+        self.call_parts_described += other.call_parts_described;
+        self.alternatives += other.alternatives;
+        for (why, n) in &other.contents { *self.contents.entry(why.clone()).or_default() += n; }
+        for (class, n) in &other.provenance { *self.provenance.entry(*class).or_default() += n; }
+        self.endpoints_unresolved += other.endpoints_unresolved;
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub(crate) struct ReleaseNote {
+    pub ends: Vec<usize>,
     pub body: String,
     pub at: Option<String>,
     pub edge: Option<String>,
@@ -2422,11 +2567,11 @@ pub(crate) struct ReleaseNote {
     pub leg: String,
     pub condition: String,
     pub holder_proven: bool,
-    pub samples: Vec<usize>,
 }
 
 #[derive(Debug, Serialize)]
 pub(crate) struct BodyModel {
+    pub ends: Vec<EndOccurrence>,
     pub function: String,
     pub call_kinds: BTreeMap<String, super::semantics::CallKind>,
     pub first_line: usize,
@@ -2476,6 +2621,8 @@ pub(crate) struct BodyModel {
     pub places_by_locals: BTreeMap<String, PlaceModel>,
     /// The `for` loops' heads (`for_loop_heads`).
     pub loop_heads: BTreeMap<String, (usize, usize)>,
+    /// M0: the identity census.
+    pub identity: IdentityCensus,
 }
 
 /// The key of a place of several locals in `BodyModel::places_by_locals`.
@@ -2490,6 +2637,129 @@ pub(crate) struct ParamPart {
     pub whole: bool,
     /// Copy-ness of the whole argument, not the field's type.
     pub copy: bool,
+}
+
+/// The MIR place of a typed projection (`TransientPlace`), from the local's
+/// type: fields, variants and dereferences.
+pub(crate) fn mir_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &TransientPlace) -> Option<Place<'tcx>> {
+    use super::call_relationships::Projection;
+    let steps: Option<Vec<_>> = place.projection.iter().map(|p| match p {
+        EndProjection::Deref => Some(Projection::Deref),
+        EndProjection::Field(i) => Some(Projection::Field(*i)),
+        EndProjection::Downcast(i) => Some(Projection::Variant(*i)),
+        _ => None,
+    }).collect();
+    super::call_relationships::project(tcx, body, Place::from(place.local), &steps?)
+}
+
+/// The MIR location a sample point reads state at: after a statement is
+/// before the next one; an edge is the successor's start.
+fn point_location(body: &Body<'_>, point: SegmentPoint) -> Option<rustc_middle::mir::Location> {
+    match point {
+        SegmentPoint::Before(l) => Some(l),
+        SegmentPoint::After(l) if l.statement_index < body[l.block].statements.len() => Some(l.successor_within_block()),
+        SegmentPoint::After(_) => None,
+        SegmentPoint::Edge { to, .. } => Some(to),
+    }
+}
+
+/// M0 item 4: the loans a reference place can contain at `at`: each
+/// complete alternative is a borrow made in this body (its loan, by the
+/// fact layer's issue location, or the reference it reborrows through),
+/// a parameter's incoming reference (its caller loans), or a local
+/// callee's exactly summarized result (what its reference arguments
+/// contain). Anything else is not known.
+fn reference_contents<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts,
+    flow: &ModelFlow<'_, 'tcx>, place: Place<'tcx>, at: rustc_middle::mir::Location,
+    seen: &mut BTreeSet<(rustc_middle::mir::Location, String)>) -> Result<BTreeSet<usize>, &'static str> {
+    use super::call_relationships::{Projection, ReturnSource};
+    use super::flow::Origin;
+    if !seen.insert((at, format!("{place:?}"))) { return Err("cycle"); }
+    // (The fact layer's loans by issue location; it can fold a reborrow
+    // into the loan it reborrows, which borrowck tracks separately.)
+    let issued = |at: &rustc_middle::mir::Location| -> BTreeSet<usize> {
+        facts.loans.iter().filter(|info| info.issue.as_ref() == Some(at)).map(|info| info.loan).collect()
+    };
+    let tracked = |at: &rustc_middle::mir::Location| -> BTreeSet<usize> {
+        bwf.borrow_set.location_map().get_index_of(at).into_iter().collect()
+    };
+    let caller = |local: Local| -> Result<BTreeSet<usize>, &'static str> {
+        let loans: BTreeSet<usize> = facts.loans.iter().filter(|info| info.source == "caller" && info.lender_local == Some(local))
+            .map(|info| info.loan).collect();
+        if loans.is_empty() { Err("parameter without a caller loan") } else { Ok(loans) }
+    };
+    let provenance = flow.at(at).value(place, at, super::flow::Stop::Contents);
+    if let Some(why) = provenance.unknown.first() {
+        return Err(match why {
+            super::flow::Unknown::NoDefinition => "no definition",
+            super::flow::Unknown::Clobbered(_) => "written through a borrow",
+            super::flow::Unknown::Partial(_) => "partly stored",
+            super::flow::Unknown::Opaque(_) => "opaque store",
+            super::flow::Unknown::Cycle => "cycle",
+            super::flow::Unknown::Projection(_) => "projection",
+            super::flow::Unknown::RawPointer(_) => "raw pointer",
+        });
+    }
+    if provenance.alternatives.is_empty() { return Err("no definition"); }
+    let mut loans = BTreeSet::new();
+    for traced in &provenance.alternatives {
+        match &traced.origin {
+            Origin::Borrow { at: borrowed, referent, .. } => {
+                // (Borrowck doesn't track a reborrow through a shared
+                // reference, `&*r`: the reference it reads through holds it.)
+                let chain = || std::iter::once(borrowed).chain(&traced.through);
+                let mut found = chain().map(issued).find(|l| !l.is_empty()).or_else(|| chain().map(tracked).find(|l| !l.is_empty()));
+                if found.is_none() {
+                    if let Origin::Constant { at: constant } = &**referent { found = Some(issued(constant)).filter(|l| !l.is_empty()); }
+                }
+                let found = match found {
+                    Some(found) => found,
+                    None => match &**referent {
+                        Origin::Place(p) if p.projection.first() == Some(&ProjectionElem::Deref) => match flow.flow.is_argument(p.local) {
+                            true => caller(p.local)?,
+                            false => reference_contents(tcx, body, bwf, facts, flow, Place::from(p.local), *borrowed, seen)?,
+                        },
+                        // (A reborrow of what a standard deref or index call
+                        // returns: it points into the receiver's referent, and
+                        // carries what the receiver reference contains.)
+                        Origin::CallResult { call, projection } if projection.first() == Some(&ProjectionElem::Deref)
+                            && !projection[1..].contains(&ProjectionElem::Deref) => {
+                            let TerminatorKind::Call { func, args, .. } = &body[call.block].terminator().kind else { return Err("borrow without a loan") };
+                            if !matches!(call_protocol(tcx, func), Some("deref" | "index")) || !std_impl(tcx, body, func) {
+                                return Err("borrow without a loan");
+                            }
+                            let receiver = args.first().and_then(|a| a.node.place()).ok_or("borrow without a loan")?;
+                            reference_contents(tcx, body, bwf, facts, flow, receiver, *call, seen)?
+                        }
+                        _ => return Err("borrow without a loan"),
+                    },
+                };
+                loans.extend(found);
+            }
+            Origin::Place(p) if flow.flow.is_argument(p.local) => loans.extend(caller(p.local)?),
+            Origin::CallResult { call, projection } if projection.is_empty() => {
+                let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else { return Err("call result") };
+                let sources = facts.call_relationships.call(*call).and_then(|c| c.return_sources.as_ref())
+                    .ok_or("call result without a summary")?;
+                for source in sources {
+                    match source {
+                        ReturnSource::Input { index, projection, .. } if matches!(projection.first(), None | Some(Projection::Deref)) => {
+                            let argument = args.get(*index).and_then(|a| a.node.place()).ok_or("call result")?;
+                            if !argument.ty(body, tcx).ty.is_ref() { return Err("call result"); }
+                            loans.extend(reference_contents(tcx, body, bwf, facts, flow, argument, *call, seen)?);
+                        }
+                        ReturnSource::Constant | ReturnSource::Absent => {}
+                        _ => return Err("call result without a summary"),
+                    }
+                }
+            }
+            Origin::CallResult { .. } => return Err("part of a call result"),
+            Origin::Constant { at } => loans.extend(issued(at)),
+            Origin::Place(_) => return Err("a displayed place's value"),
+            Origin::Temporary(_) | Origin::New { .. } => return Err("new value"),
+        }
+    }
+    Ok(loans)
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -2691,14 +2961,6 @@ pub(crate) fn arm_own_rows(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<(usize, us
     Some((line(first.lo()), line(last.hi()).max(line(first.lo()))))
 }
 
-/// A release holder's place: the place of its MIR local. (An end place
-/// whose local is no column of that name, a scrutinee temporary the facts
-/// label with the binding's name, has no place of its own: the name's is
-/// read.)
-fn holder_place<'a>(by_local: &'a BTreeMap<String, PlaceModel>, by_name: &'a BTreeMap<String, PlaceModel>, name: &str, local: Local) -> Option<&'a PlaceModel> {
-    by_local.get(&place_key(name, local)).or_else(|| by_name.get(name))
-}
-
 /// The key of a place in `BodyModel::places_by_local`: its column name and
 /// its MIR local.
 pub(crate) fn place_key(name: &str, local: Local) -> String {
@@ -2755,40 +3017,6 @@ fn has_non_static_region<'tcx>(ty: rustc_middle::ty::Ty<'tcx>) -> bool {
     ty.walk().any(|arg| matches!(arg.kind(), rustc_middle::ty::GenericArgKind::Lifetime(r) if !r.is_static()))
 }
 
-/// Finds the unique non-cleanup MIR definition (assignment or returning call)
-/// of a temporary local.
-enum SingleDef<'a, 'tcx> {
-    Assign(&'a Rvalue<'tcx>),
-    Call {
-        at: rustc_middle::mir::Location,
-        func: &'a rustc_middle::mir::Operand<'tcx>,
-        args: &'a [rustc_span::Spanned<rustc_middle::mir::Operand<'tcx>>],
-        destination: Place<'tcx>,
-        fn_span: rustc_span::Span,
-        target: rustc_middle::mir::BasicBlock,
-    },
-}
-
-fn single_temp_def<'a, 'tcx>(body: &'a Body<'tcx>, local: Local) -> Option<SingleDef<'a, 'tcx>> {
-    let mut found: Option<SingleDef<'a, 'tcx>> = None;
-    for (block, data) in body.basic_blocks.iter_enumerated() {
-        if data.is_cleanup { continue; }
-        for stmt in &data.statements {
-            let StatementKind::Assign(assign) = &stmt.kind else { continue };
-            if assign.0.local != local { continue; }
-            if !assign.0.projection.is_empty() || found.is_some() { return None; }
-            found = Some(SingleDef::Assign(&assign.1));
-        }
-        if let TerminatorKind::Call { func, args, destination, fn_span, target, .. } = &data.terminator().kind {
-            if destination.local != local { continue; }
-            if !destination.projection.is_empty() || found.is_some() { return None; }
-            let target = (*target)?;
-            found = Some(SingleDef::Call { at: body.terminator_loc(block), func, args, destination: *destination, fn_span: *fn_span, target });
-        }
-    }
-    found
-}
-
 /// A projected fact column may have no separate layout column (for
 /// example a field behind a reference). Supply its typed root as well;
 /// the renderer selects an existing endpoint without parsing a path name.
@@ -2800,9 +3028,224 @@ fn source_columns<'tcx>(tcx: TyCtxt<'tcx>, facts: &BodyFacts, place: Place<'tcx>
     columns
 }
 
-/// The referent of an argument, through single-definition reborrows and
-/// standard deref coercions. Preserve Box's typed pointee; a String's str
-/// view remains a borrow of its contents. Unknown/custom calls stop tracing.
+/// M0: what the model asks the value-flow service (`flow::Flow`), once per
+/// body: transfers stop at displayed bindings, parameters and statics.
+pub(crate) struct ModelFlow<'a, 'tcx> {
+    pub flow: super::flow::Flow<'a, 'tcx>,
+    /// The same over every real edge, a switch on a constant included: for
+    /// an arm the borrow checker considers but that never runs.
+    pub checked: super::flow::Flow<'a, 'tcx>,
+    pub displayed: BTreeSet<Local>,
+}
+
+impl<'a, 'tcx> ModelFlow<'a, 'tcx> {
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &BodyFacts) -> Self {
+        let real: BTreeSet<rustc_middle::mir::BasicBlock> = body.basic_blocks.indices().filter(|b| !body.basic_blocks[*b].is_cleanup).collect();
+        Self {
+            flow: super::flow::Flow::new(tcx, body),
+            checked: super::flow::Flow::over(tcx, body, Some(&real)),
+            displayed: facts.bindings.locals.keys().copied().collect(),
+        }
+    }
+
+    /// The view that reaches `at`: what runs, else what the borrow checker considers.
+    fn at(&self, at: rustc_middle::mir::Location) -> &super::flow::Flow<'a, 'tcx> {
+        if self.flow.runs(at.block) { &self.flow } else { &self.checked }
+    }
+
+    fn stop(&self) -> super::flow::Stop<'_> {
+        super::flow::Stop::At(&self.displayed)
+    }
+
+    /// The definite source of the value in `place` at `at`.
+    fn value(&self, place: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<super::flow::Traced<'tcx>> {
+        self.flow.value(place, at, self.stop()).definite().cloned()
+    }
+}
+
+/// Part of a call's returned value, by MIR occurrence and typed projection
+/// (M0 item 3): a subslice or payload is never the whole result.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) struct CallResultOrigin {
+    pub at: String,
+    pub row: usize,
+    pub projection: Vec<ResultProjection>,
+    /// A reference formed to the projected value, rather than a value read.
+    pub borrow: Option<&'static str>,
+    /// The part in words, with `{call}` for the call (`element 0 of the
+    /// slice {call} returns`), from the result's types. `None` when no
+    /// wording names it exactly.
+    pub part: Option<String>,
+}
+
+/// Typed MIR projections, with presentation names taken from type definitions.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(crate) enum ResultProjection {
+    Deref,
+    Field(String),
+    Variant(String),
+    Element { offset: Option<u64>, from_end: bool },
+    Subslice { from: u64, to: u64, from_end: bool },
+}
+
+/// The typed projection of a call's result, from the result's own type.
+fn result_projection<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_middle::mir::Location,
+    projection: &[rustc_middle::mir::PlaceElem<'tcx>]) -> Option<Vec<ResultProjection>> {
+    let TerminatorKind::Call { destination, .. } = &body[call.block].terminator().kind else { return None };
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(destination.ty(body, tcx).ty);
+    let mut out = Vec::new();
+    for elem in projection {
+        out.push(match *elem {
+            ProjectionElem::Deref => ResultProjection::Deref,
+            ProjectionElem::Field(i, _) => ResultProjection::Field(match ty.ty.kind() {
+                rustc_middle::ty::TyKind::Adt(def, _) => def.variant(ty.variant_index.unwrap_or(rustc_abi::FIRST_VARIANT)).fields[i].name.to_string(),
+                rustc_middle::ty::TyKind::Tuple(_) => i.index().to_string(),
+                _ => return None,
+            }),
+            ProjectionElem::Downcast(Some(name), _) => ResultProjection::Variant(name.to_string()),
+            ProjectionElem::ConstantIndex { offset, from_end, .. } => ResultProjection::Element { offset: Some(offset), from_end },
+            ProjectionElem::Index(_) => ResultProjection::Element { offset: None, from_end: false },
+            ProjectionElem::Subslice { from, to, from_end } => ResultProjection::Subslice { from, to, from_end },
+            _ => return None,
+        });
+        ty = ty.projection_ty(tcx, *elem);
+    }
+    Some(out)
+}
+
+/// A call result's part in words (`CallResultOrigin::part`): what the
+/// projection selects, from the result's own types. A leading dereference
+/// of a returned reference names what it points to (the slice, the string
+/// slice); no wording is made up for a projection it can't name.
+fn describe_call_part<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, call: rustc_middle::mir::Location,
+    projection: &[rustc_middle::mir::PlaceElem<'tcx>]) -> Option<String> {
+    use rustc_middle::ty::TyKind;
+    let TerminatorKind::Call { destination, .. } = &body[call.block].terminator().kind else { return None };
+    let result = destination.ty(body, tcx).ty;
+    let mut ty = rustc_middle::mir::PlaceTy::from_ty(result);
+    let mut rest = projection;
+    let mut phrase = match (result.kind(), projection.first()) {
+        (TyKind::Ref(_, pointee, _), Some(ProjectionElem::Deref)) => {
+            ty = ty.projection_ty(tcx, projection[0]);
+            rest = &projection[1..];
+            match pointee.kind() {
+                TyKind::Slice(_) => "the slice {call} returns".to_owned(),
+                TyKind::Str => "the string slice {call} returns".to_owned(),
+                TyKind::Array(..) => "the array {call} returns a reference to".to_owned(),
+                TyKind::Adt(def, _) => format!("the {} {{call}} returns a reference to", tcx.item_name(def.did())),
+                _ => "the value {call} returns a reference to".to_owned(),
+            }
+        }
+        (TyKind::RawPtr(..), Some(ProjectionElem::Deref)) => {
+            ty = ty.projection_ty(tcx, projection[0]);
+            rest = &projection[1..];
+            "the value the pointer {call} returns points to".to_owned()
+        }
+        _ => "the value {call} returns".to_owned(),
+    };
+    let mut i = 0;
+    while i < rest.len() {
+        let elem = rest[i];
+        phrase = match elem {
+            ProjectionElem::Downcast(Some(variant), index) => {
+                let fields = ty.ty.ty_adt_def()?.variant(index).fields.len();
+                let Some(&field_elem @ ProjectionElem::Field(field, _)) = rest.get(i + 1) else { return None };
+                ty = ty.projection_ty(tcx, elem).projection_ty(tcx, field_elem);
+                i += 2;
+                phrase = if fields == 1 { format!("the {variant} payload of {phrase}") }
+                    else { format!("field {} of the {variant} payload of {phrase}", field.index()) };
+                continue;
+            }
+            ProjectionElem::Field(field, _) => {
+                let name = match ty.ty.kind() {
+                    TyKind::Adt(def, _) if ty.variant_index.is_none() && def.is_struct() => def.non_enum_variant().fields[field].name.to_string(),
+                    TyKind::Tuple(_) => field.index().to_string(),
+                    _ => return None,
+                };
+                format!("field {name} of {phrase}")
+            }
+            ProjectionElem::ConstantIndex { offset, from_end: false, .. } => format!("element {offset} of {phrase}"),
+            ProjectionElem::ConstantIndex { offset: 1, from_end: true, .. } => format!("the last element of {phrase}"),
+            ProjectionElem::ConstantIndex { offset, from_end: true, .. } => format!("the element {offset} places from the end of {phrase}"),
+            ProjectionElem::Index(_) => format!("an element of {phrase}"),
+            ProjectionElem::Subslice { from, to: 0, from_end: true } => format!("the part of {phrase} from element {from} on"),
+            ProjectionElem::Subslice { from, to, from_end: true } => format!("the part of {phrase} from element {from}, without its last {to}"),
+            ProjectionElem::Subslice { from, to, from_end: false } => format!("elements {from} to {} of {phrase}", to.checked_sub(1)?),
+            // (A reference inside the result: what it points to.)
+            ProjectionElem::Deref if i + 1 == rest.len() => format!("the value {phrase} points to"),
+            _ => return None,
+        };
+        ty = ty.projection_ty(tcx, elem);
+        i += 1;
+    }
+    Some(phrase)
+}
+
+/// The call whose result a value comes from (M0: `Origin::CallResult`),
+/// and which part of it.
+struct TracedCall {
+    at: rustc_middle::mir::Location,
+    callee: String,
+    protocol: Option<&'static str>,
+    target: rustc_middle::mir::BasicBlock,
+    from_expansion: bool,
+    origin: CallResultOrigin,
+}
+
+/// The definite call result the value in `place` at `at` is (or a
+/// reference into, `borrow`), with its exact projection. With `borrowed`,
+/// `place` is the place a new reference of that kind points to.
+fn traced_call<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    place: Place<'tcx>, at: rustc_middle::mir::Location, borrowed: Option<&'static str>) -> Option<TracedCall> {
+    let traced = match borrowed {
+        Some(_) => flow.flow.place_of(place, at, flow.stop()).definite().cloned()?,
+        None => flow.value(place, at)?,
+    };
+    let (call, projection, borrow) = match &traced.origin {
+        super::flow::Origin::CallResult { call, projection } => (*call, projection.clone(), borrowed),
+        super::flow::Origin::Borrow { mutable, referent, .. } => match &**referent {
+            super::flow::Origin::CallResult { call, projection } => (*call, projection.clone(), Some(if *mutable { "mut" } else { "shared" })),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let TerminatorKind::Call { func, fn_span, target: Some(target), .. } = &body[call.block].terminator().kind else { return None };
+    Some(TracedCall {
+        at: call, callee: callee_name(tcx, func, *fn_span)?, protocol: occurrence_protocol(tcx, body, call),
+        target: *target, from_expansion: fn_span.from_expansion(),
+        origin: CallResultOrigin { at: format!("{call:?}"), row: facts.call_relationships.call(call)?.row,
+            projection: result_projection(tcx, body, call, &projection)?, borrow,
+            part: describe_call_part(tcx, body, call, &projection) },
+    })
+}
+
+/// The displayed place `place` denotes at `at`, through reborrows and the
+/// standard Box and String dereferences (a String's `str` view is a borrow
+/// of its contents). A custom `Deref` or an unknown source is no place.
+fn referent_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
+    place: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<Place<'tcx>> {
+    let resolved = flow.flow.place_of(place, at, flow.stop());
+    match &resolved.definite()?.origin {
+        super::flow::Origin::Place(p) => Some(*p),
+        super::flow::Origin::CallResult { call, projection } if projection.first() == Some(&ProjectionElem::Deref) => {
+            let TerminatorKind::Call { func, args, .. } = &body[call.block].terminator().kind else { return None };
+            let receiver = args.first()?.node.place()?;
+            // (The standard library's indexing returns a reference into the
+            // indexed value: the referent is inside the receiver's.)
+            if call_protocol(tcx, func) == Some("index") && std_impl(tcx, body, func) && !projection[1..].contains(&ProjectionElem::Deref) {
+                return referent_place(tcx, body, flow, tcx.mk_place_deref(receiver), *call);
+            }
+            if call_protocol(tcx, func) != Some("deref") || projection.len() != 1 { return None; }
+            let base = referent_place(tcx, body, flow, tcx.mk_place_deref(receiver), *call)?;
+            standard_deref_referent(tcx, body, base)
+        }
+        _ => None,
+    }
+}
+
+/// What a standard deref of `base` points to: a Box's typed pointee; a
+/// String's `str` view stays a borrow of its contents. A custom `Deref`
+/// is nothing known.
 fn standard_deref_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, base: Place<'tcx>) -> Option<Place<'tcx>> {
     let ty = base.ty(body, tcx).ty;
     if ty.is_box() { Some(tcx.mk_place_deref(base)) }
@@ -2810,39 +3253,22 @@ fn standard_deref_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, base: Pla
     else { None }
 }
 
-fn argument_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, argument: Place<'tcx>) -> Option<Place<'tcx>> {
-    fn resolve<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
-        p: Place<'tcx>, seen: &mut BTreeSet<Local>) -> Option<Place<'tcx>> {
-        if facts.bindings.locals.contains_key(&p.local) { return Some(p); }
-        if !seen.insert(p.local) { return None; }
-        match single_temp_def(body, p.local)? {
-            SingleDef::Assign(rv) => {
-                let (source, borrow) = projected_source(tcx, rv, &p.projection)?;
-                if borrow.is_some() { return None; }
-                resolve(tcx, body, facts, source, seen)
-            }
-            SingleDef::Call { func, args, .. } if p.projection.as_slice() == [ProjectionElem::Deref]
-                && call_protocol(tcx, func) == Some("deref") => {
-                let arg = args.first()?.node.place()?;
-                let base = resolve(tcx, body, facts, tcx.mk_place_deref(arg), seen)?;
-                standard_deref_referent(tcx, body, base)
-            }
-            _ => None,
-        }
-    }
+/// The referent of a reference argument passed at `at`.
+fn argument_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
+    argument: Place<'tcx>, at: rustc_middle::mir::Location) -> Option<Place<'tcx>> {
     if !argument.ty(body, tcx).ty.is_ref() { return None; }
-    resolve(tcx, body, facts, tcx.mk_place_deref(argument), &mut BTreeSet::new())
+    referent_place(tcx, body, flow, tcx.mk_place_deref(argument), at)
 }
 
 /// A uniquely identified argument referent for one loan. This is useful
 /// when an opaque callee has a single region origin, but the argument has
 /// undergone a deref coercion since that loan's original issuance.
-fn loan_argument_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+fn loan_argument_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
     at: rustc_middle::mir::Location, info: &LoanInfo) -> Option<Place<'tcx>> {
     let TerminatorKind::Call { args, .. } = &body[at.block].terminator().kind else { return None };
     let mut candidates = Vec::new();
     for arg in args {
-        if let Some(p) = arg.node.place().and_then(|p| argument_referent(tcx, body, facts, p))
+        if let Some(p) = arg.node.place().and_then(|p| argument_referent(tcx, body, flow, p, at))
             .filter(|p| Some(p.local) == info.lender_local) {
             if !candidates.contains(&p) { candidates.push(p); }
         }
@@ -2852,7 +3278,8 @@ fn loan_argument_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bo
 
 /// Identify a result slot's one actual input, not every input constrained by
 /// its region. Ambiguous or unknown local bodies do not prove a transfer.
-fn slot_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+#[expect(clippy::too_many_arguments, reason = "the call's MIR operands and the value-flow service")]
+fn slot_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>, at: rustc_middle::mir::Location,
     func: &rustc_middle::mir::Operand<'tcx>, args: &[rustc_span::Spanned<rustc_middle::mir::Operand<'tcx>>],
     result: &super::CallHolderResult, slot: &super::CallHolderSlot,
     summary: Option<&BTreeSet<super::call_relationships::ReturnSource>>) -> Option<Place<'tcx>> {
@@ -2867,18 +3294,19 @@ fn slot_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     }).collect();
     let path = path?;
     let result = super::call_relationships::project(tcx, body, Place::from(Local::from_usize(result.destination.local)), &path)?;
-    call_result_referent(tcx, body, facts, func, args, result, &path, summary)
+    call_result_referent(tcx, body, flow, at, func, args, result, &path, summary)
 }
 
 /// The same exact summary applies when a returned reference is forwarded
 /// into another call or holder rather than assigned directly to a slot.
-fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
+#[expect(clippy::too_many_arguments, reason = "the call's MIR operands and the value-flow service")]
+fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>, at: rustc_middle::mir::Location,
     func: &rustc_middle::mir::Operand<'tcx>, args: &[rustc_span::Spanned<rustc_middle::mir::Operand<'tcx>>],
     result: Place<'tcx>, path: &[super::call_relationships::Projection],
     summary: Option<&BTreeSet<super::call_relationships::ReturnSource>>) -> Option<Place<'tcx>> {
     use super::call_relationships::ReturnSource;
     if path.is_empty() && call_protocol(tcx, func) == Some("deref") {
-        let base = args.first()?.node.place().and_then(|p| argument_referent(tcx, body, facts, p))?;
+        let base = args.first()?.node.place().and_then(|p| argument_referent(tcx, body, flow, p, at))?;
         return standard_deref_referent(tcx, body, base);
     }
     let sources = if path.is_empty() { summary.cloned().or_else(|| super::call_relationships::result_slot_sources(tcx, func, &path)) }
@@ -2890,141 +3318,53 @@ fn call_result_referent<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Body
     let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
     let result_ty = tcx.erase_and_anonymize_regions(result.ty(body, tcx).ty);
     if source_ty == result_ty || *string_contents && source_ty.is_ref() {
-        argument_referent(tcx, body, facts, source)
+        argument_referent(tcx, body, flow, source, at)
     } else if *string_contents || result_ty.is_ref() && result_ty.builtin_deref(true) == Some(source_ty) {
         // The summary names the borrowed place itself, not a reference load.
         let reference = tcx.mk_place_deref(argument);
         let suffix = source.projection.strip_prefix(reference.projection.as_slice())?;
-        argument_referent(tcx, body, facts, argument).map(|p| p.project_deeper(suffix, tcx))
+        argument_referent(tcx, body, flow, argument, at).map(|p| p.project_deeper(suffix, tcx))
     } else { None }
 }
 
-/// Whether a call's return local flows **by value** (never through a fresh
-/// `&temp` / `&mut temp` borrow of an owned temporary) to a target store
-/// statement (`target_store`), a target consumer call (`target_call`), or
-/// `RETURN_PLACE` (`target_store.is_none() && target_call.is_none()`).
-///
-/// Reborrows of a reference-typed return value (`_2 = &(*_3)` where `_3: &str`)
-/// are allowed because `_3` is already a reference; fresh borrows of an owned
-/// temporary (`_1 = &_2` for `let r = &String::from("e")` or `label().is_empty()`)
-/// are NOT by-value transfers of the temporary's value.
-fn call_result_flows_by_value<'tcx>(
-    body: &Body<'tcx>,
-    runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
-    call_local: Local,
-    target_store: Option<rustc_middle::mir::Location>,
-    target_call: Option<rustc_middle::mir::Location>,
-) -> bool {
-    let mut locals = BTreeSet::from([call_local]);
-    for _ in 0..8 {
-        let before = locals.len();
-        for (bb, data) in body.basic_blocks.iter_enumerated() {
-            if data.is_cleanup || !runs.contains(&bb) { continue; }
-            for (i, stmt) in data.statements.iter().enumerate() {
-                let StatementKind::Assign(a) = &stmt.kind else { continue };
-                let at = rustc_middle::mir::Location { block: bb, statement_index: i };
-                let uses_by_value = match &a.1 {
-                    Rvalue::Use(op) | Rvalue::Cast(_, op, _) => op.place().is_some_and(|p| locals.contains(&p.local)),
-                    Rvalue::Aggregate(_, ops) => ops.iter().any(|op| op.place().is_some_and(|p| locals.contains(&p.local))),
-                    Rvalue::Ref(_, _, p) => p.projection.first() == Some(&ProjectionElem::Deref)
-                        && body.local_decls[p.local].ty.is_ref()
-                        && locals.contains(&p.local),
-                    _ => false,
-                };
-                if !uses_by_value { continue; }
-                if target_store == Some(at) { return true; }
-                if target_store.is_none() && target_call.is_none() && a.0.local == rustc_middle::mir::RETURN_PLACE {
-                    return true;
-                }
-                locals.insert(a.0.local);
-            }
-            if let Some(call_at) = target_call {
-                if body.terminator_loc(bb) == call_at {
-                    if let TerminatorKind::Call { args, .. } = &data.terminator().kind {
-                        if args.iter().any(|a| a.node.place().is_some_and(|p| locals.contains(&p.local))) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        if locals.len() == before { break; }
-    }
-    false
-}
-
-/// Follow a projected value through a MIR assignment. Shared by call-result
-/// and return-provenance tracing so neither walk can discard the suffix.
-fn projected_source<'tcx>(tcx: TyCtxt<'tcx>, rv: &Rvalue<'tcx>, suffix: &[rustc_middle::mir::PlaceElem<'tcx>])
-    -> Option<(Place<'tcx>, Option<&'static str>)>
-{
-    use rustc_middle::mir::{AggregateKind, BorrowKind, Operand};
-    match rv {
-        Rvalue::Use(op) => Some((op.place()?.project_deeper(suffix, tcx), None)),
-        Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) => {
-            if let Some(rest) = suffix.strip_prefix(&[ProjectionElem::Deref]) {
-                Some((p.project_deeper(rest, tcx), None))
-            } else if suffix.is_empty() {
-                Some((*p, Some(if matches!(kind, BorrowKind::Mut { .. }) { "mut" } else { "shared" })))
-            } else { None }
-        }
-        Rvalue::Aggregate(kind, ops) => {
-            let suffix = match (&**kind, suffix) {
-                (AggregateKind::Adt(_, actual, ..), [ProjectionElem::Downcast(_, variant), rest @ ..]) if actual == variant => rest,
-                (AggregateKind::Tuple | AggregateKind::Array(_), rest) => rest,
-                (AggregateKind::Adt(def, ..), rest) if tcx.adt_def(*def).is_struct() => rest,
-                _ => return None,
-            };
-            let (index, rest) = match suffix {
-                [ProjectionElem::Field(field, _), rest @ ..] => (field.index(), rest),
-                [ProjectionElem::ConstantIndex { offset, from_end, .. }, rest @ ..] =>
-                    (if *from_end { ops.len().checked_sub(*offset as usize)? } else { *offset as usize }, rest),
-                _ => return None,
-            };
-            let op = ops.iter().nth(index)?;
-            let (Operand::Move(p) | Operand::Copy(p)) = op else { return None };
-            Some((p.project_deeper(rest, tcx), None))
-        }
-        _ => None,
+/// Where the call at `call` hands its whole result (or a reborrow of the
+/// reference it returns, `&*r`) to the store or call at `to`, on the paths
+/// from it: as the operand itself (an empty path), or inside the new
+/// aggregate the operand is (`Box::new(P { name: f() })`); never a fresh
+/// borrow of an owned result (`&String::from("e")`) or a part of it.
+fn whole_result_reaches<'tcx>(body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>,
+    call: rustc_middle::mir::Location, to: rustc_middle::mir::Location) -> Option<super::flow::Containment<'tcx>> {
+    let data = &body[to.block];
+    let within = |p: Place<'tcx>| flow.flow.contains_result(p, to, call, flow.stop());
+    match data.statements.get(to.statement_index).map(|st| &st.kind) {
+        Some(StatementKind::Assign(a)) => match &a.1 {
+            Rvalue::Use(op) => op.place().and_then(within),
+            Rvalue::Cast(_, op, ty) => op.place().and_then(within).map(|inner| super::flow::Containment { cast: Some(*ty), ..inner }),
+            Rvalue::Aggregate(_, ops) => ops.iter().enumerate().find_map(|(i, op)| {
+                let mut inner = op.place().and_then(within)?;
+                inner.path.insert(0, i);
+                Some(inner)
+            }),
+            Rvalue::Ref(_, _, p) if p.projection.as_slice() == [ProjectionElem::Deref]
+                && body.local_decls[p.local].ty.is_ref() => within(Place::from(p.local)).filter(|inner| inner.path.is_empty()),
+            _ => None,
+        },
+        Some(_) => None,
+        None => match &data.terminator().kind {
+            TerminatorKind::Call { args, .. } => args.iter().find_map(|a| a.node.place().and_then(within)),
+            _ => None,
+        },
     }
 }
 
-struct TracedCall {
-    at: rustc_middle::mir::Location,
-    callee: String,
-    protocol: Option<&'static str>,
-    target: rustc_middle::mir::BasicBlock,
-    from_expansion: bool,
-    origin: CallResultOrigin,
-}
-
-/// Trace a temporary's exact value, retaining every typed projection and
-/// distinguishing a fresh reference from a copied or moved result.
-fn trace_temp_call<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, mut place: Place<'tcx>,
-) -> Option<TracedCall> {
-    let mut seen = BTreeSet::new();
-    let mut borrow = None;
-    loop {
-        if facts.bindings.locals.contains_key(&place.local) || place.local == rustc_middle::mir::RETURN_PLACE || !seen.insert(place.local) {
-            return None;
-        }
-        match single_temp_def(body, place.local)? {
-            SingleDef::Call { at, func, fn_span, target, .. } => {
-                return Some(TracedCall {
-                    at, callee: callee_name(tcx, func, fn_span)?, protocol: occurrence_protocol(tcx, body, at),
-                    target, from_expansion: fn_span.from_expansion(),
-                    origin: CallResultOrigin { at: format!("{at:?}"), row: facts.call_relationships.call(at)?.row,
-                        projection: result_projection(tcx, body, place)?, borrow },
-                });
-            }
-            SingleDef::Assign(rv) => {
-                let (source, reference) = projected_source(tcx, rv, &place.projection)?;
-                place = source;
-                borrow = borrow.or(reference);
-            }
-        }
-    }
+/// Whether the call's whole result is returned to the caller: some
+/// assignment to `_0` that runs stores it.
+fn whole_result_returned<'tcx>(body: &Body<'tcx>, flow: &ModelFlow<'_, 'tcx>, call: rustc_middle::mir::Location) -> bool {
+    body.basic_blocks.iter_enumerated().filter(|(block, data)| !data.is_cleanup && flow.flow.runs(*block)).any(|(block, data)| {
+        data.statements.iter().enumerate().any(|(statement_index, st)| matches!(&st.kind,
+            StatementKind::Assign(a) if a.0.local == rustc_middle::mir::RETURN_PLACE)
+            && whole_result_reaches(body, flow, call, rustc_middle::mir::Location { block, statement_index }).is_some())
+    })
 }
 
 /// One traced origin of a value assigned to `RETURN_PLACE` (`_0`) (T3).
@@ -3038,153 +3378,190 @@ struct ReturnOrigin<'tcx> {
     copy_value: Option<bool>,
 }
 
-/// T3: traces an assignment to `_0` (`RETURN_PLACE`) back through single-def
-/// reborrow temporaries, aggregates and exact callee summaries to the source column(s).
-fn trace_return_sources<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, rhs: &Rvalue<'tcx>,
+/// T3: the sources of an assignment to `_0` (`RETURN_PLACE`) at `at`, from
+/// the value-flow service: displayed places, borrows of them, and call
+/// results through an exact callee summary only. A lifetime that ties the
+/// result to an argument does not say the result points into it (M0 item 4).
+fn return_sources<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>, rhs: &Rvalue<'tcx>,
+    at: rustc_middle::mir::Location,
 ) -> Vec<ReturnOrigin<'tcx>> {
     use rustc_middle::mir::{BorrowKind, Operand};
-    let typing_env = body.typing_env(tcx);
-    let mut work: Vec<(Place<'tcx>, &'static str, Option<String>, BTreeSet<Local>, usize)> = Vec::new();
+    let mut out = Vec::new();
+    let mut calls = BTreeSet::new();
+    let mut start = |place: Place<'tcx>, how: &'static str, out: &mut Vec<ReturnOrigin<'tcx>>| {
+        returned_from(tcx, body, facts, flow, place, how, None, at, &mut calls, out);
+    };
     match rhs {
-        Rvalue::Use(Operand::Move(p)) => work.push((*p, "move", None, BTreeSet::new(), 0)),
-        Rvalue::Use(Operand::Copy(p)) => work.push((*p, "copy", None, BTreeSet::new(), 0)),
-        Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) => {
-            let how = if matches!(kind, BorrowKind::Mut { .. }) { "mut" } else { "shared" };
-            work.push((*p, how, None, BTreeSet::new(), 0));
-        }
-        Rvalue::Aggregate(_, ops) => {
-            for op in ops.iter() {
-                match op {
-                    Operand::Move(p) => work.push((*p, "move", None, BTreeSet::new(), 0)),
-                    Operand::Copy(p) => work.push((*p, "copy", None, BTreeSet::new(), 0)),
-                    _ => {}
-                }
+        Rvalue::Use(Operand::Move(p)) => start(*p, "move", &mut out),
+        Rvalue::Use(Operand::Copy(p)) => start(*p, "copy", &mut out),
+        Rvalue::Ref(_, kind, p) if !matches!(kind, BorrowKind::Fake(_)) =>
+            start(*p, if matches!(kind, BorrowKind::Mut { .. }) { "mut" } else { "shared" }, &mut out),
+        Rvalue::Aggregate(_, ops) => for op in ops.iter() {
+            match op {
+                Operand::Move(p) => start(*p, "move", &mut out),
+                Operand::Copy(p) => start(*p, "copy", &mut out),
+                _ => {}
             }
-        }
+        },
         _ => {}
     }
-    let mut out = Vec::new();
-    while let Some((place, how, via, mut seen, depth)) = work.pop() {
-        if depth > 8 || place.local == rustc_middle::mir::RETURN_PLACE { continue; }
-        if let Some(col) = column_of_place(tcx, facts, place) {
-            let ty = tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty);
-            let is_copy = matches!(how, "shared" | "mut") || tcx.type_is_copy_modulo_regions(typing_env, ty);
-            let resolved = resolved_place_label(tcx, body, facts, place);
-            out.push(ReturnOrigin {
-                from_col: col,
-                place: Some(place),
-                place_label: resolved.as_ref().map(|(l, _)| l.clone()),
-                projected: resolved.is_some_and(|(_, proj)| proj),
-                transfer: how,
-                via,
-                copy_value: Some(is_copy),
-            });
+    out
+}
+
+/// The returned value (`how` "move"/"copy") or the place a returned
+/// reference points to (`how` "shared"/"mut") at `place`, read at `at`:
+/// each displayed source, following call results only through exact callee
+/// summaries (`calls`: each call followed once).
+#[expect(clippy::too_many_arguments, reason = "one recursive walk; the inputs are the body's shared indexes")]
+fn returned_from<'tcx>(
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    place: Place<'tcx>, how: &'static str, via: Option<String>, at: rustc_middle::mir::Location,
+    calls: &mut BTreeSet<rustc_middle::mir::Location>, out: &mut Vec<ReturnOrigin<'tcx>>,
+) {
+    use super::call_relationships::{Projection, ReturnSource};
+    use super::flow::Origin;
+    let typing_env = body.typing_env(tcx);
+    let borrowed = matches!(how, "shared" | "mut");
+    let push = |out: &mut Vec<ReturnOrigin<'tcx>>, place: Place<'tcx>, how: &'static str, via: Option<String>| {
+        let Some(col) = column_of_place(tcx, facts, place) else { return };
+        let ty = tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty);
+        let resolved = resolved_place_label(tcx, body, facts, place);
+        out.push(ReturnOrigin {
+            from_col: col, place: Some(place), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
+            projected: resolved.is_some_and(|(_, proj)| proj), transfer: how, via,
+            copy_value: Some(matches!(how, "shared" | "mut") || tcx.type_is_copy_modulo_regions(typing_env, ty)),
+        });
+    };
+    let provenance = if borrowed { flow.flow.place_of(place, at, flow.stop()) } else { flow.flow.value(place, at, flow.stop()) };
+    for traced in &provenance.alternatives {
+        let (origin, how) = match &traced.origin {
+            Origin::Borrow { mutable, referent, .. } if !borrowed => (&**referent, if *mutable { "mut" } else { "shared" }),
+            origin => (origin, if !borrowed && traced.copied { "copy" } else { how }),
+        };
+        let Origin::CallResult { call, projection } = origin else {
+            if let Origin::Place(p) = origin { push(out, *p, how, via.clone()); }
+            continue;
+        };
+        // Through a call only when the body returns a non-'static borrow
+        // and the callee's exact summary names the place.
+        let TerminatorKind::Call { func, args, destination, fn_span, .. } = &body[call.block].terminator().kind else { continue };
+        if !facts.borrowed_result || fn_span.from_expansion() || !calls.insert(*call) { continue; }
+        let protocol = call_protocol(tcx, func);
+        if matches!(protocol, Some("for-loop" | "try" | "closure-call")) { continue; }
+        let out_ty = destination.ty(body, tcx).ty;
+        if !has_non_static_region(out_ty) { continue; }
+        let via = if protocol == Some("deref") { via.clone() } else { via.clone().or_else(|| callee_name(tcx, func, *fn_span)) };
+        let whole = projection.is_empty() || projection.as_slice() == [ProjectionElem::Deref] && matches!(how, "shared" | "mut");
+        let kind = if matches!(how, "shared" | "mut") { how }
+            else if out_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" };
+        // The typed standard Box/String dereference is exact.
+        if protocol == Some("deref") && whole {
+            if let Some(source) = args.first().and_then(|a| a.node.place()).and_then(|p| argument_referent(tcx, body, flow, p, *call)) {
+                let source = if source.ty(body, tcx).ty.is_box() { tcx.mk_place_deref(source) } else { source };
+                push(out, source, kind, via);
+            }
             continue;
         }
-        if !seen.insert(place.local) { continue; }
-        let Some(def) = single_temp_def(body, place.local) else { continue };
-        match def {
-            SingleDef::Assign(rv) => {
-                if let Some((source, borrow)) = projected_source(tcx, rv, &place.projection) {
-                    let how = borrow.unwrap_or(if how == "move" && matches!(rv, Rvalue::Use(Operand::Copy(_))) { "copy" } else { how });
-                    work.push((source, how, via, seen, depth + 1));
-                } else if let Rvalue::Aggregate(_, ops) = rv {
-                    if place.projection.is_empty() {
-                        for op in ops.iter() {
-                            let Some(p) = op.place() else { continue };
-                            work.push((p, if matches!(op, Operand::Copy(_)) { "copy" } else { "move" }, via.clone(), seen.clone(), depth + 1));
-                        }
-                    }
-                }
+        // The standard library's `Index`/`IndexMut` returns a reference into
+        // the indexed value itself (`&s[..]`, `&v[0]`), which the receiver
+        // points to. A user's implementation can return anything.
+        // (Only within the element: a further dereference reads a pointer
+        // the element holds, which points elsewhere.)
+        if protocol == Some("index") && projection.first() == Some(&ProjectionElem::Deref)
+            && !projection[1..].contains(&ProjectionElem::Deref) && matches!(how, "shared" | "mut")
+            && std_impl(tcx, body, func) {
+            if let Some(source) = args.first().and_then(|a| a.node.place()).and_then(|p| argument_referent(tcx, body, flow, p, *call)) {
+                push(out, source, kind, via);
             }
-            SingleDef::Call { at, func, args, destination, fn_span, .. } => {
-                // Only trace through a call back to a borrowed user column when
-                // the body returns a non-'static borrow AND this call's output
-                // carries a non-'static lifetime.
-                if !facts.borrowed_result || fn_span.from_expansion() { continue; }
-                let proto = call_protocol(tcx, func);
-                if matches!(proto, Some("for-loop" | "try" | "closure-call")) { continue; }
-                let out_ty = destination.ty(body, tcx).ty;
-                if !has_non_static_region(out_ty) { continue; }
-                let callee = callee_name(tcx, func, fn_span);
-                let next_via = if matches!(proto, Some("deref")) {
-                    via.clone()
-                } else {
-                    via.clone().or(callee)
-                };
-                // The typed standard Box/String deref operation is exact;
-                // argument_referent rejects custom implementations.
-                if proto == Some("deref") && (place.projection.is_empty()
-                    || place.projection.as_slice() == [ProjectionElem::Deref] && matches!(how, "shared" | "mut")) {
-                    if let Some(source) = argument_referent(tcx, body, facts, destination) {
-                        let how = if out_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" };
-                        work.push((source, how, next_via, seen, depth + 1));
-                        continue;
-                    }
-                }
-                // 1) Exact callee-summarized return_lender (e.g., `String::as_str`).
-                if let Some(end) = facts.call_relationships.call(at).and_then(|c| c.return_lender.as_ref()).filter(|_| place.projection.is_empty()
-                    || place.projection.as_slice() == [ProjectionElem::Deref] && matches!(how, "shared" | "mut")) {
-                    let local = Local::from_usize(end.local);
-                    if let Some(col) = facts.bindings.locals.get(&local) {
-                        let how = if matches!(how, "shared" | "mut") { how } else if out_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" };
-                        out.push(ReturnOrigin {
-                            from_col: col.clone(),
-                            place: None,
-                            place_label: Some(end.name.clone()),
-                            projected: !end.projection.is_empty(),
-                            transfer: how,
-                            via: next_via,
-                            copy_value: Some(true),
-                        });
-                        continue;
-                    }
-                }
-                // A lifetime restriction never proves an origin. Follow only
-                // an exact, unambiguous callee result-place summary.
-                use super::call_relationships::{Projection, ReturnSource};
-                // The relationship layer also supplies exact standard String
-                // view summaries. Their referent has a different type (str),
-                // but is still the argument's contents, including for a
-                // caller-owned String or a projected field behind &self.
-                if place.projection.is_empty()
-                    || place.projection.as_slice() == [ProjectionElem::Deref] && matches!(how, "shared" | "mut") {
-                    if let Some(sources) = facts.call_relationships.call(at).and_then(|c| c.return_sources.as_ref()) {
-                        if sources.len() == 1 {
-                            if let Some(ReturnSource::Input { index, projection, string_contents: true }) = sources.first() {
-                                if let Some(source) = args.get(*index).and_then(|a| a.node.place())
-                                    .and_then(|p| super::call_relationships::project(tcx, body, p, projection)) {
-                                    let source = if source.ty(body, tcx).ty.is_ref() { tcx.mk_place_deref(source) } else { source };
-                                    work.push((source, "shared", next_via, seen, depth + 1));
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                }
-                let path: Option<Vec<_>> = place.projection.iter().map(|p| match p {
-                    ProjectionElem::Deref => Some(Projection::Deref),
-                    ProjectionElem::Field(i, _) => Some(Projection::Field(i.index())),
-                    ProjectionElem::Downcast(_, i) => Some(Projection::Variant(i.index())),
-                    _ => None,
-                }).collect();
-                let Some(sources) = path.and_then(|path| super::call_relationships::result_slot_sources(tcx, func, &path)) else { continue };
-                if sources.len() != 1 { continue; }
-                let Some(ReturnSource::Input { index, projection, string_contents: false }) = sources.first() else { continue };
-                let Some(arg) = args.get(*index).and_then(|a| a.node.place()) else { continue };
-                let Some(source) = super::call_relationships::project(tcx, body, arg, projection) else { continue };
-                let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
-                let result_ty = tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty);
-                let next_how = if source_ty == result_ty { how }
-                    else if result_ty.builtin_deref(true) == Some(source_ty) {
-                        if result_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" }
-                    } else { continue };
-                work.push((source, next_how, next_via, seen, depth + 1));
+            continue;
+        }
+        // The exact callee-summarized return lender (`String::as_str`).
+        if let Some(end) = facts.call_relationships.call(*call).and_then(|c| c.return_lender.as_ref()).filter(|_| whole) {
+            let local = Local::from_usize(end.local);
+            if let Some(col) = facts.bindings.locals.get(&local) {
+                out.push(ReturnOrigin { from_col: col.clone(), place: None, place_label: Some(end.name.clone()),
+                    projected: !end.projection.is_empty(), transfer: kind, via, copy_value: Some(true) });
+                continue;
             }
         }
+        // A String view's summary names the argument's contents (str).
+        if whole {
+            if let Some(sources) = facts.call_relationships.call(*call).and_then(|c| c.return_sources.as_ref()) {
+                if let [ReturnSource::Input { index, projection, string_contents: true }] = sources.iter().collect::<Vec<_>>().as_slice() {
+                    if let Some(source) = args.get(*index).and_then(|a| a.node.place())
+                        .and_then(|p| super::call_relationships::project(tcx, body, p, projection)) {
+                        let source = if source.ty(body, tcx).ty.is_ref() { tcx.mk_place_deref(source) } else { source };
+                        returned_from(tcx, body, facts, flow, source, "shared", via, *call, calls, out);
+                        continue;
+                    }
+                }
+            }
+        }
+        // An exact, unambiguous result-place summary of a local callee.
+        let path: Option<Vec<_>> = projection.iter().map(|p| match p {
+            ProjectionElem::Deref => Some(Projection::Deref),
+            ProjectionElem::Field(i, _) => Some(Projection::Field(i.index())),
+            ProjectionElem::Downcast(_, i) => Some(Projection::Variant(i.index())),
+            _ => None,
+        }).collect();
+        let Some(sources) = path.and_then(|path| super::call_relationships::result_slot_sources(tcx, func, &path)) else { continue };
+        let [ReturnSource::Input { index, projection: input, string_contents: false }] = sources.iter().collect::<Vec<_>>().as_slice() else { continue };
+        let Some(source) = args.get(*index).and_then(|a| a.node.place())
+            .and_then(|p| super::call_relationships::project(tcx, body, p, input)) else { continue };
+        let source_ty = tcx.erase_and_anonymize_regions(source.ty(body, tcx).ty);
+        let result_ty = tcx.erase_and_anonymize_regions(destination.project_deeper(projection, tcx).ty(body, tcx).ty);
+        let next = if source_ty == result_ty { how }
+            else if result_ty.builtin_deref(true) == Some(source_ty) {
+                if result_ty.ref_mutability().is_some_and(|m| m.is_mut()) { "mut" } else { "shared" }
+            } else { continue };
+        returned_from(tcx, body, facts, flow, source, next, via, *call, calls, out);
     }
-    out
+}
+
+/// Whether a trait method call resolves to an implementation in the
+/// standard library (`std`, `core`, `alloc`) for its concrete types.
+fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_middle::mir::Operand<'tcx>) -> bool {
+    let Some((def, args)) = func.const_fn_def() else { return false };
+    let env = body.typing_env(tcx);
+    let Ok(Some(instance)) = rustc_middle::ty::Instance::try_resolve(tcx, env, def, tcx.erase_and_anonymize_regions(args)) else { return false };
+    let id = instance.def_id();
+    !id.is_local() && matches!(tcx.crate_name(id.krate).as_str(), "std" | "core" | "alloc")
+}
+
+/// The typed place or loan a fact acts on (M0 item 1's slot).
+fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev, body_name: &str) -> EffectSlot {
+    let loan = |loan: usize| {
+        let origin = if facts.loans.iter().any(|info| info.loan == loan && info.source == "caller") { "caller" } else { "borrowck" };
+        EffectSlot::Loan(LoanId { body: body_name.to_owned(), loan, origin })
+    };
+    let at = ev.occurrence.at;
+    let data = &body.basic_blocks[at.block];
+    let stored = || match data.statements.get(at.statement_index).map(|st| &st.kind) {
+        Some(StatementKind::Assign(a)) => Some(a.0),
+        Some(_) => None,
+        None => match &data.terminator().kind {
+            TerminatorKind::Call { destination, .. } => Some(*destination),
+            _ => None,
+        },
+    };
+    let dropped = || match &data.terminator().kind {
+        TerminatorKind::Drop { place, .. } if at.statement_index == data.statements.len() => Some(*place),
+        _ => None,
+    };
+    let place = match &ev.fact {
+        Fact::Borrow { loan: l, .. } | Fact::BorrowEnd { loan: l, .. } | Fact::HoldEnd { loan: l, .. } => return loan(*l),
+        Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, facts, ev).map(|(p, _)| p),
+        Fact::Init { .. } => stored(),
+        Fact::Drop { .. } => dropped(),
+        Fact::TempDrop { place, .. } => return EffectSlot::Place(place.clone()),
+        Fact::Repoint { .. } | Fact::ScopeEnd { .. } => None,
+    };
+    let _ = bwf;
+    match place.map(|p| TransientPlace::new(tcx, p)).or_else(|| ev.place_local.map(|local| TransientPlace { local, projection: Vec::new() })) {
+        Some(place) => EffectSlot::Place(place),
+        None => EffectSlot::Structural("fact"),
+    }
 }
 
 pub(crate) fn synthetic_name(place: &TransientPlace) -> String {
@@ -3229,13 +3606,15 @@ impl BodyModel {
         }
     }
 
-    /// A release's holder's place: the one of its MIR local at this
-    /// occurrence (`ArrowRecord::release_holders`), by the rule the model
-    /// chose the holder with (`holder_place`).
-    pub(crate) fn release_holder_place(&self, rec: &ArrowRecord) -> Option<&PlaceModel> {
-        let Arrow::Release { holder: Some(holder), .. } = &rec.arrow else { return None };
-        rec.release_holders.iter().find(|(name, _)| name == holder)
-            .and_then(|(name, local)| holder_place(&self.places_by_local, &self.places, name, Local::from_usize(*local)))
+    /// The MIR records behind a drawn arrow. A release is drawn once per
+    /// holder, lender and row (arrj1), so its records are every loan's
+    /// that ends there between the two; any other arrow's are its own.
+    pub(crate) fn records_of<'a>(&'a self, arrow: &'a Arrow) -> impl Iterator<Item = &'a ArrowRecord> + 'a {
+        self.arrow_records.iter().filter(move |r| match (&r.arrow, arrow) {
+            (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
+                h1 == h2 && l1 == l2 && r1 == r2,
+            (a, b) => a == b,
+        })
     }
 
     pub(crate) fn column_place(&self, name: &str, locals: Option<&BTreeSet<Local>>, synthetic: Option<&TransientPlace>)
@@ -3283,7 +3662,9 @@ impl BodyModel {
         // Fact effects, with the samples they occupy.
         // (Each effect's place name, kind, and MIR local when the fact names it.)
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
-        let transfers = transfers::collect(tcx, body, facts);
+        // M0: the one value-flow service every tracer below asks.
+        let flow = ModelFlow::new(tcx, body, facts);
+        let transfers = transfers::collect(tcx, body, facts, &flow);
         // Each drawn arm's executable edge into its conditional's join, with
         // the init state of every column on it (`Join::incoming`).
         let mut arm_ends: Vec<(SourceArm, usize)> = Vec::new();
@@ -3315,16 +3696,20 @@ impl BodyModel {
         let mut arrows = Vec::new();
         let mut arrow_records: Vec<ArrowRecord> = Vec::new();
         let mut release_samples = BTreeMap::new();
+        let mut end_occurrences = Vec::new();
+        let mut end_liveness = super::liveness::Liveness::new(tcx, body, bwf);
         let mut record_locs: Vec<Option<rustc_middle::mir::Location>> = Vec::new();
         // Blocks that run (arrj1's checked-only transfers): from the start,
         // without borrowck's imaginary edges (`FalseEdge`, `FalseUnwind`),
         // a switch on a constant only to its taken target, no cleanup.
         let runs = running_blocks(tcx, body);
+        let rpo_order: BTreeMap<rustc_middle::mir::BasicBlock, usize> = body.basic_blocks.reverse_postorder().iter()
+            .enumerate().map(|(i, b)| (*b, i)).collect();
+        let rpo_of = |block| rpo_order.get(&block).copied().unwrap_or(usize::MAX);
         let typing_env = body.typing_env(tcx);
         let ret_ty = tcx.erase_and_anonymize_regions(body.return_ty());
         let return_is_unit = ret_ty.is_unit();
         let return_is_copy = tcx.type_is_copy_modulo_regions(typing_env, ret_ty);
-
         let body_name = tcx.def_path_str(function.body);
         let mut call_kinds = BTreeMap::new();
         for data in body.basic_blocks.iter() {
@@ -3365,7 +3750,7 @@ impl BodyModel {
                 _ => None,
             };
             ArrowRecord {
-                arrow: arrow.clone(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
+                arrow: arrow.clone(), ends: Vec::new(), body: body_name.clone(), at: at.map(|l| format!("{l:?}")),
                 place: moved.map(|(p, _)| format!("{p:?}")), place_label: resolved.as_ref().map(|(l, _)| l.clone()),
                 // A call may have several operands. Its individual argument
                 // records below supply the operand; the first argument alone
@@ -3373,14 +3758,15 @@ impl BodyModel {
                 payload_label: moved.filter(|_| at.is_some_and(|at| at.statement_index < body[at.block].statements.len()))
                     .and_then(|(p, _)| payload_label(tcx, body, facts, p)),
                 result_store: None,
-                destination_label: at.and_then(|at| aggregate_destination(tcx, body, facts, at)),
+                destination_label: at.and_then(|at| aggregate_destination(tcx, body, facts, &flow, at)),
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
                 transfer: kind, edge, call: at.and_then(&callee_at), from_call: None, consumer: None, from_protocol: None,
                 call_result: None, provenance_known: true,
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at)), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false,
-                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(), hold_end: false, release_samples: Vec::new(), release_columns: Vec::new(), release_holders: Vec::new(), continuing_holders: Vec::new(), continuing_iterator: false,
+                release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
+                effect: None, wrapped_in: None, alternative: None,
             }
         };
         // For the attachment rules: every drawable fact effect, by the MIR
@@ -3422,6 +3808,9 @@ impl BodyModel {
                 let places = effect_places(tcx, body, bwf, facts, ev);
                 if ev.drop_route == DropRoute::Unwind {
                     coverage.not_drawn += 1;
+                    // (M0: an unwind route's effect keeps its identity; it is never drawn.)
+                    ctx.ids.push((EffectId { body: body_name.clone(), occurrence: ev.occurrence, slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind },
+                        EdgeKind::Cleanup, ev.order));
                     continue;
                 }
                 let loan = match ev.fact {
@@ -3430,6 +3819,10 @@ impl BodyModel {
                 };
                 let index = ctx.records.len();
                 ctx.records.push(EffectRec { kind, places: places.clone(), loan });
+                let id = ctx.ids.len();
+                let edge = if runs.contains(&ev.occurrence.at.block) { EdgeKind::Runtime } else { EdgeKind::CheckedOnly };
+                ctx.ids.push((EffectId { body: body_name.clone(), occurrence: ev.occurrence, slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind },
+                    edge, ev.order));
                 for at in [Some(ev.occurrence.at), ev.occurrence.successor, ev.occurrence.exit].into_iter().flatten() {
                     ctx.by_location.entry(at).or_default().push(index);
                 }
@@ -3529,28 +3922,6 @@ impl BodyModel {
                                 .map(|((_, column), _)| column.clone()));
                         }
                     }
-                    if let Fact::BorrowEnd { loan, holder, .. } | Fact::HoldEnd { loan, holder, .. } = &ev.fact {
-                        let info = facts.loans.iter().find(|info| info.loan == *loan);
-                        let borrowed_column = info.and_then(|info| borrowed_place(tcx, body, bwf, info))
-                            .and_then(|place| column_of_place(tcx, facts, place));
-                        let holder_column = column_of(facts, holder);
-                        for place in &places {
-                            let ends = ctx.loan_ends.entry(index).or_default().entry(place.clone()).or_default();
-                            if ev.occurrence.successor.is_some()
-                                && ev.occurrence.at == body.terminator_loc(ev.occurrence.at.block)
-                                && matches!(body[ev.occurrence.at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) {
-                                ends.conditional.insert(*loan);
-                            }
-                            if holder_column.as_ref() == Some(place) || ev.end_places.iter().any(|p| p.name == *place) {
-                                if matches!(ev.fact, Fact::HoldEnd { .. }) { ends.stopped.insert(*loan); }
-                                else { ends.held.insert(*loan); }
-                            }
-                            if matches!(ev.fact, Fact::BorrowEnd { .. }) && (borrowed_column.as_ref() == Some(place)
-                                || info.is_some_and(|info| info.columns.contains(place))) {
-                                ends.lent.insert(*loan);
-                            }
-                        }
-                    }
                     if let Fact::Drop { how, at_reassign, .. } = &ev.fact {
                         for place in &places {
                             ctx.drops.entry(index).or_default().push((place.clone(), ev.place_local,
@@ -3563,6 +3934,7 @@ impl BodyModel {
                     for place in &places {
                         let local = ev.place_local.filter(|_| path_column.as_ref() == Some(place));
                         by_sample.entry(index).or_default().push((place.clone(), kind, local));
+                        ctx.sample_ids.entry(index).or_default().push((place.clone(), local, id));
                     }
                     for (field, end) in &field_ends {
                         if *end == EffectKind::Drop {
@@ -3575,27 +3947,42 @@ impl BodyModel {
                             }
                         }
                         by_sample.entry(index).or_default().push((field.clone(), *end, ev.place_local));
+                        // (The field's end is its parent's effect: one identity.)
+                        ctx.sample_ids.entry(index).or_default().push((field.clone(), ev.place_local, id));
                         inherited_ends.insert((index, field.clone()));
                         if *end == EffectKind::Init { reinit_fields.insert((index, field.clone())); }
                     }
                 }
                 let row = samples[found[0]].row;
-                // Collect every candidate release holder (live-holder selection
-                // runs after place intervals are built so a dead first candidate
-                // doesn't hide a live stored holder like `vr`).
-                let mut candidates: Vec<(String, usize)> = ev.end_places.iter()
-                    .filter_map(|place| release_holder(facts, place).map(|local| (place.name.clone(), local.index())))
-                    .collect();
-                if let Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } = ev.fact {
-                    if let Some(place) = stored_receiver(body, facts, loan, ev.occurrence) {
-                        if !candidates.iter().any(|(n, _)| *n == place.name) { candidates.push((place.name.clone(), place.local)); }
+                let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
+                    found[0], row, &mut end_liveness, &runs, &sample_of).map(|end| {
+                        let index = end_occurrences.len();
+                        end_occurrences.push(EndOccurrence { columns: places.clone(), ..end });
+                        index
+                    });
+                // The same occurrence drawn at another sample (a loop's exit is
+                // sampled at its head and at its closing row): an end record of
+                // its own there, resolved on that mark. The arrow stays with
+                // the first.
+                if end.is_some() {
+                    for &other in &found[1..] {
+                        if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
+                            other, samples[other].row, &mut end_liveness, &runs, &sample_of) {
+                            end_occurrences.push(EndOccurrence { columns: places.clone(), ..more });
+                        }
                     }
 
                 }
-                let holder = || candidates.first().map(|(name, _)| name.clone());
+                let holder = || end.and_then(|i| match &end_occurrences[i].endpoint {
+                    EndEndpoint::Holder(place) => Some(place.name.clone()),
+                    EndEndpoint::LenderOnly => None,
+                });
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
                 if let Some(mut a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
+                    if end.is_some_and(|i| !matches!(end_occurrences[i].reason, EndReason::LoanEnds)) {
+                        if let Arrow::Release { lender, .. } = &mut a { *lender = None; }
+                    }
                     // T3: a Borrow statement whose MIR LHS is directly `_0`
                     // (`_0 = &(*_1)` in `fn downgrade(s: &mut i32) -> &i32 { s }`)
                     // returns that reborrow to the caller even when `Fact::Borrow`
@@ -3642,32 +4029,16 @@ impl BodyModel {
                     }
                     let edge = ev.occurrence.successor.map(|to| format!("{:?} -> {to:?}", ev.occurrence.at));
                     let mut rec = record(&a, Some(ev.occurrence.at), edge, forced_transfer);
-                    if matches!(a, Arrow::Release { .. }) {
-                        rec.hold_end = matches!(ev.fact, Fact::HoldEnd { .. });
-                        rec.release_samples = found.clone();
-                        rec.release_columns = places.clone();
-                        rec.release_holders = candidates.clone();
-                        rec.continuing_holders = ev.continuing_places.iter()
-                            .filter(|p| release_holder(facts, p).is_some()).map(|p| p.name.clone()).collect();
-                        rec.continuing_iterator = ev.continuing_iterator.is_some();
+                    if let Some(end) = end {
+                        rec.ends.push(end);
                         release_samples.insert(arrow_records.len(), found[0]);
                         let sample = &samples[found[0]];
                         rec.release_leg = Some(leg_label(&sample.leg));
                         rec.release_condition = Some(release_condition(tcx, body, ev.occurrence.at, &sample.leg));
-                        if let Arrow::Release { holder: Some(holder), .. } = &a {
-                            rec.release_holder_proven = ev.end_places.iter().any(|slot| &slot.name == holder
-                                && ev.holder_proofs.iter().any(|proof| proof.slot == *slot && !proof.retains));
-                        }
-                        if let Arrow::Release { lender: Some(Lender::Column(name)), loan, .. } = &a {
-                            let local = facts.loans.iter().find(|info| info.loan == *loan).and_then(|info| info.lender_local);
-                            let column = RowPlanColumn { name, local, locals: None, synthetic: None };
-                            if let Some(observed) = table.row_plan_cell(function, column, point) {
-                                if let Ok(cell) = observed.cell {
-                                    rec.release_remaining = cell.lent.iter().filter(|lent| lent.loan != *loan).map(|lent| lent.loan).collect();
-                                }
-                            }
-                        }
+                        rec.release_holder_proven = end_occurrences[end].holders.iter().any(|h| h.live && h.proven);
+                        rec.release_remaining = end_occurrences[end].remaining.clone().unwrap_or_default();
                     }
+                    rec.effect = Some(ctx.ids[id].0.clone());
                     if let Some((place, transfer)) = fact_transfer(tcx, body, facts, ev)
                         .filter(|_| matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. })) {
                         let resolved = resolved_place_label(tcx, body, facts, place);
@@ -3735,6 +4106,11 @@ impl BodyModel {
                 match sample_of.get(&SegmentPoint::Before(at)) {
                     Some(found) => {
                         coverage.placed += 1;
+                        let id = ctx.ids.len();
+                        let edge = if runs.contains(&block) { EdgeKind::Runtime } else { EdgeKind::CheckedOnly };
+                        ctx.ids.push((EffectId { body: body_name.clone(), occurrence: Occurrence { at, exit: None, successor: None },
+                            slot: EffectSlot::Place(TransientPlace { local, projection: Vec::new() }), role: EffectKind::StorageDead },
+                            edge, (rpo_of(block), statement_index, 0)));
                         // (The storage of the local's field columns ends
                         // with it: `copy.0` ends where `copy` does.)
                         let prefix = format!("{name}.");
@@ -3742,7 +4118,9 @@ impl BodyModel {
                             .map(|c| c.name.clone()).collect();
                         for &index in found {
                             by_sample.entry(index).or_default().push((name.clone(), EffectKind::StorageDead, Some(local)));
+                            ctx.sample_ids.entry(index).or_default().push((name.clone(), Some(local), id));
                             for field in &fields {
+                                ctx.sample_ids.entry(index).or_default().push((field.clone(), Some(local), id));
                                 by_sample.entry(index).or_default().push((field.clone(), EffectKind::StorageDead, Some(local)));
                                 inherited_ends.insert((index, field.clone()));
                             }
@@ -3832,57 +4210,67 @@ impl BodyModel {
                 }
                 // T1d: pattern/field payload extracted from a temporary that
                 // holds a call's result (`if let Some(s) = make().pop()`,
-                // `if let Some(x) = o2.as_ref()`, `(_, n) = (z, make_q().name)`).
+                // `if let Some(x) = o2.as_ref()`, `(_, n) = (z, make_q().name)`,
+                // `if let [x, rest @ ..] = v.as_slice()`), with its exact part,
+                // into a binding or (a part returned, `make().0`) to the caller.
                 if runs.contains(&block) {
-                    if let Some((p, borrow)) = projected_source(tcx, &assign.1, &[]) {
-                        if (!p.projection.is_empty() || lhs.local == rustc_middle::mir::RETURN_PLACE)
-                            && !facts.bindings.locals.contains_key(&p.local) {
-                            let dest_col = if lhs.local == rustc_middle::mir::RETURN_PLACE { Some("the caller".to_owned()) }
-                                else { column_of_place(tcx, facts, lhs) };
-                            if let Some(dest_col) = dest_col {
-                                if let Some(mut traced) = trace_temp_call(tcx, body, facts, p) {
-                                    traced.origin.borrow = borrow.or(traced.origin.borrow);
-                                    let TracedCall { at: call_at, callee, protocol: proto, target: target_bb, from_expansion: from_expn, origin } = traced;
-                                    if !(from_expn && !callee.ends_with('!')) {
-                                        // (The transported value's exact type: a formed
-                                        // reference, not the value it reads.)
-                                        let value_type = super::semantics::ValueType::of(tcx, typing_env, lhs.ty(body, tcx).ty);
-                                        let is_copy = value_type.copy;
-                                        let arrow = if lhs.local == rustc_middle::mir::RETURN_PLACE {
-                                            Arrow::Return { from: callee.clone(), row }
-                                        } else if is_copy {
-                                            Arrow::Copy { from: callee.clone(), to: dest_col.clone(), row }
-                                        } else {
-                                            Arrow::Move { from: callee.clone(), to: dest_col.clone(), row }
-                                        };
-                                        let edge = Some(format!("{call_at:?} -> {:?}", target_bb.start_location()));
-                                        let mut rec = record(&arrow, None, edge, Some(if is_copy { "copy" } else { "move" }));
-                                        rec.at = Some(format!("{at:?}"));
-                                        rec.call = Some(callee.clone());
-                                        rec.from_call = Some(callee);
-                                        rec.from_protocol = proto;
-                                        rec.protocol = proto;
-                                        rec.place = Some(format!("{p:?}"));
-                                        rec.projected = !origin.projection.is_empty();
-                                        rec.call_result = Some(origin);
-                                        rec.provenance_known = !lhs.ty(body, tcx).ty.is_ref() || facts.call_relationships.call(call_at).is_some_and(|c|
-                                            c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
-                                                sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
-                                        rec.copy_value = Some(is_copy);
-                                        rec.value_type = Some(value_type);
-                                        arrow_records.push(rec);
-                                        record_locs.push(Some(at));
-                                        arrows.push(arrow);
-                                    }
-                                }
-                            }
+                    let to_caller = lhs.local == rustc_middle::mir::RETURN_PLACE;
+                    let extracted = match &assign.1 {
+                        Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p))
+                            if !p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local) => Some((*p, None)),
+                        // A reference to part of what a returned reference points to.
+                        Rvalue::Ref(_, kind, p) if !matches!(kind, rustc_middle::mir::BorrowKind::Fake(_))
+                            && p.projection.first() == Some(&ProjectionElem::Deref) && p.projection.len() > 1
+                            && !facts.bindings.locals.contains_key(&p.local) =>
+                            Some((*p, Some(if matches!(kind, rustc_middle::mir::BorrowKind::Mut { .. }) { "mut" } else { "shared" }))),
+                        _ => None,
+                    };
+                    let traced = extracted.and_then(|(p, borrowed)| traced_call(tcx, body, facts, &flow, p, at, borrowed));
+                    let extracted = extracted.map(|(p, _)| p);
+                    let dest_col = if to_caller { (!return_is_unit).then(|| "the caller".to_owned()) } else { column_of_place(tcx, facts, lhs) };
+                    if let (Some(traced), Some(dest_col)) = (traced, dest_col) {
+                        let TracedCall { at: call_at, callee, protocol: proto, target: target_bb, from_expansion: from_expn, origin } = traced;
+                        if !(from_expn && !callee.ends_with('!')) {
+                            // (The transported value's exact type: a formed
+                            // reference, not the value it reads.)
+                            let value_type = super::semantics::ValueType::of(tcx, typing_env, lhs.ty(body, tcx).ty);
+                            let is_copy = origin.borrow.is_some() || value_type.copy;
+                            let arrow = if to_caller {
+                                Arrow::Return { from: callee.clone(), row }
+                            } else if is_copy {
+                                Arrow::Copy { from: callee.clone(), to: dest_col.clone(), row }
+                            } else {
+                                Arrow::Move { from: callee.clone(), to: dest_col.clone(), row }
+                            };
+                            let edge = Some(format!("{call_at:?} -> {:?}", target_bb.start_location()));
+                            let mut rec = record(&arrow, None, edge, Some(if is_copy { "copy" } else { "move" }));
+                            rec.at = Some(format!("{at:?}"));
+                            rec.call = Some(callee.clone());
+                            rec.from_call = Some(callee);
+                            rec.from_protocol = proto;
+                            rec.protocol = proto;
+                            rec.place = extracted.map(|p| format!("{p:?}"));
+                            rec.projected = true;
+                            rec.copy_value = Some(is_copy);
+                            rec.value_type = Some(value_type);
+                            // (A reference result says what it points to only
+                            // through an exact callee summary.)
+                            rec.provenance_known = !lhs.ty(body, tcx).ty.is_ref() || facts.call_relationships.call(call_at).is_some_and(|c|
+                                c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
+                                    sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                            // (The whole result, put in a temporary aggregate
+                            // and taken out again, keeps its whole-result wording.)
+                            rec.call_result = Some(origin).filter(|o| !o.projection.is_empty());
+                            arrow_records.push(rec);
+                            record_locs.push(Some(at));
+                            arrows.push(arrow);
                         }
                     }
                 }
                 // T3: returns to the caller (`_0 = ...`) through reborrow
                 // temporaries, aggregates, or exact callee summaries.
                 if runs.contains(&block) && lhs.local == rustc_middle::mir::RETURN_PLACE && !return_is_unit {
-                    for origin in trace_return_sources(tcx, body, facts, &assign.1) {
+                    for origin in return_sources(tcx, body, facts, &flow, &assign.1, at) {
                         let arrow = Arrow::Return { from: origin.from_col.clone(), row };
                         let already = arrows.iter().any(|existing| *existing == arrow);
                         if already {
@@ -3933,32 +4321,40 @@ impl BodyModel {
             let call_runs = runs.contains(&block);
             let protocol = occurrence_protocol(tcx, body, at);
             let macro_internal = fn_span.from_expansion() && !callee.ends_with('!');
-            for arg in args.iter() {
-                if call_runs && !macro_internal {
-                    if let Some(traced) = arg.node.place().and_then(|p| trace_temp_call(tcx, body, facts, p))
-                        .filter(|c| !c.origin.projection.is_empty() && !(c.from_expansion && !c.callee.ends_with('!'))) {
-                        let value_type = super::semantics::ValueType::of(tcx, typing_env, arg.node.ty(body, tcx));
-                        let is_copy = value_type.copy;
-                        let arrow = if is_copy { Arrow::Copy { from: traced.callee.clone(), to: to.clone(), row } }
-                            else { Arrow::Move { from: traced.callee.clone(), to: to.clone(), row } };
-                        let edge = Some(format!("{:?} -> {:?}", traced.at, traced.target.start_location()));
-                        let mut rec = record(&arrow, None, edge, Some(if is_copy { "copy" } else { "move" }));
-                        rec.at = Some(format!("{at:?}"));
-                        rec.call = Some(callee.clone());
-                        rec.from_call = Some(traced.callee);
-                        rec.from_protocol = traced.protocol;
-                        rec.protocol = protocol;
-                        rec.projected = true;
-                        rec.copy_value = Some(is_copy);
-                        rec.value_type = Some(value_type);
-                        rec.call_result = Some(traced.origin);
-                        arrow_records.push(rec);
-                        record_locs.push(Some(at));
-                        arrows.push(arrow);
-                        continue;
-                    }
+            let macro_made = is_macro_expansion(*fn_span) && !callee.ends_with('!');
+            // M0: the call's occurrence (its normal return edge) and slots.
+            let call_occurrence = Occurrence { at, exit: None, successor: target.map(|t| t.start_location()) };
+            let call_effect = |slot: EffectSlot, role: EffectKind| EffectId { body: body_name.clone(), occurrence: call_occurrence, slot, role };
+            for (operand, arg) in args.iter().enumerate() {
+              // Part of another call's result passed here (`consume(pair().count)`):
+              // the producer's exact typed projection, from the value-flow service.
+              if call_runs && !macro_internal {
+                if let Some(traced) = arg.node.place().and_then(|p| traced_call(tcx, body, facts, &flow, p, at, None))
+                    .filter(|c| !c.origin.projection.is_empty() && !(c.from_expansion && !c.callee.ends_with('!'))) {
+                    let value_type = super::semantics::ValueType::of(tcx, typing_env, arg.node.ty(body, tcx));
+                    let is_copy = value_type.copy;
+                    let arrow = if is_copy { Arrow::Copy { from: traced.callee.clone(), to: to.clone(), row } }
+                        else { Arrow::Move { from: traced.callee.clone(), to: to.clone(), row } };
+                    let edge = Some(format!("{:?} -> {:?}", traced.at, traced.target.start_location()));
+                    let mut rec = record(&arrow, None, edge, Some(if is_copy { "copy" } else { "move" }));
+                    rec.at = Some(format!("{at:?}"));
+                    rec.call = Some(callee.clone());
+                    rec.from_call = Some(traced.callee);
+                    rec.from_protocol = traced.protocol;
+                    rec.protocol = protocol;
+                    rec.consumer = Some(format!("{at:?}"));
+                    rec.effect = Some(call_effect(EffectSlot::Operand(operand), if is_copy { EffectKind::Copy } else { EffectKind::Move }));
+                    rec.projected = true;
+                    rec.copy_value = Some(is_copy);
+                    rec.value_type = Some(value_type);
+                    rec.call_result = Some(traced.origin);
+                    arrow_records.push(rec);
+                    record_locs.push(Some(at));
+                    arrows.push(arrow);
+                    continue;
                 }
-                let Some((name, how)) = operand_name(tcx, body, facts, &arg.node) else { continue };
+              }
+              for (name, how, alternative, origin) in operand_names(tcx, body, facts, &flow, &arg.node, at) {
                 // (The operand as MIR passes it: a temporary's defining
                 // borrow or move names the projected place, `*b`, `v[_]`.)
                 let passed = match &arg.node {
@@ -3970,7 +4366,8 @@ impl BodyModel {
                 // `from_call`, `from_protocol`, `edge` and producer `at`.
                 let from_producer_call = passed.is_some_and(|p| p.projection.is_empty()
                     && !facts.bindings.locals.contains_key(&p.local)
-                    && matches!(single_temp_def(body, p.local), Some(SingleDef::Call { .. })));
+                    && flow.value(p, at).is_some_and(|t| matches!(&t.origin,
+                        super::flow::Origin::CallResult { projection, .. } if projection.is_empty())));
                 if !from_producer_call {
                     let (arrow, kind) = match how {
                         "Move" => (Arrow::Move { from: name.clone(), to: to.clone(), row }, "Move"),
@@ -3978,15 +4375,14 @@ impl BodyModel {
                         "LendMut" => (Arrow::Borrow { lender: name.clone(), holder: to.clone(), kind: "mut", row }, "Lend"),
                         _ => (Arrow::Borrow { lender: name.clone(), holder: to.clone(), kind: "shared", row }, "Lend"),
                     };
-                    let defining = passed.filter(|p| p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local)).and_then(|p| {
-                        body.basic_blocks.iter_enumerated().find_map(|(block, data)| data.statements.iter().enumerate().find_map(|(i, st)| match &st.kind {
-                            StatementKind::Assign(a) if a.0.local == p.local && a.0.projection.is_empty() => Some(rustc_middle::mir::Location { block, statement_index: i }),
-                            _ => None,
-                        }))
-                    });
+                    // (The temporary's reaching store, from the value-flow service.)
+                    let defining = passed.filter(|p| p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local))
+                        .and_then(|p| flow.value(p, at)).and_then(|t| t.via.first().copied())
+                        .filter(|l| l.statement_index < body[l.block].statements.len());
                     let edge = target.map(|t| format!("{at:?} -> {:?}", t.start_location()));
-                    let loans: BTreeSet<_> = defining.filter(|_| passed.is_some_and(|p|
-                        matches!(single_temp_def(body, p.local), Some(SingleDef::Assign(Rvalue::Ref(..)))))).into_iter()
+                    // (Its loan: the borrow its reaching store makes.)
+                    let loans: BTreeSet<_> = defining.filter(|l| matches!(body[l.block].statements[l.statement_index].kind,
+                        StatementKind::Assign(ref a) if matches!(a.1, Rvalue::Ref(..)))).into_iter()
                         .flat_map(|at| ctx.by_location.get(&at).into_iter().flatten())
                         .map(|&i| &ctx.records[i]).filter(|r| r.kind == EffectKind::Borrow)
                         .filter_map(|r| r.loan).collect();
@@ -3996,6 +4392,9 @@ impl BodyModel {
                     rec.at = Some(format!("{at:?}"));
                     rec.call = Some(callee.clone());
                     rec.protocol = protocol;
+                    rec.consumer = Some(format!("{at:?}"));
+                    rec.effect = Some(call_effect(EffectSlot::Operand(operand), match kind { "Move" => EffectKind::Move, "Copy" => EffectKind::Copy, _ => EffectKind::Borrow }));
+                    rec.alternative = alternative.map(|l| format!("{l:?}"));
                     if defining.is_none() {
                         if let Some(p) = passed {
                             rec.place = Some(format!("{p:?}"));
@@ -4007,7 +4406,18 @@ impl BodyModel {
                             rec.copy_value = rec.value_type.map(|t| t.copy);
                         }
                     }
-                    if call_runs {
+                    // (The source place the value-flow service found, `(o as
+                    // Some).0` read through a guard's reference, names it.)
+                    if let Some(p) = origin.filter(|p| !p.projection.is_empty() && defining.is_none()) {
+                        rec.place = Some(format!("{p:?}"));
+                        let resolved = resolved_place_label(tcx, body, facts, p);
+                        rec.place_label = resolved.as_ref().map(|(l, _)| l.clone());
+                        rec.projected = resolved.is_some_and(|(_, proj)| proj);
+                        rec.from_columns = source_columns(tcx, facts, p);
+                    }
+                    // (D13: a call a macro makes internally, `format_args!`'s
+                    // `Argument::new_display`, is not one the student wrote.)
+                    if call_runs && !macro_made {
                         arrow_records.push(rec);
                         record_locs.push(Some(at));
                         arrows.push(arrow);
@@ -4017,6 +4427,7 @@ impl BodyModel {
                     let kind = match how { "Move" => "Move", "Copy" => "Copy", _ => "Lend" };
                     push_effect(&mut effects, ModelEffect { place: name, kind, row, hir: hir.clone(), ancestors: ancestors.clone() });
                 }
+              }
             }
             // T1: the value a returning call produces goes to its traced
             // destination(s): direct `let` init, reassignment (`s = f()`),
@@ -4033,7 +4444,7 @@ impl BodyModel {
                         for dest in traced {
                             match dest {
                                 super::value_flow::ResultDestination::Binding(local, path, store_at) => {
-                                    if destination.local != local && !call_result_flows_by_value(body, &runs, destination.local, Some(store_at), None) {
+                                    if destination.local != local && whole_result_reaches(body, &flow, at, store_at).is_none() {
                                         continue;
                                     }
                                     // (A binding that takes a field of a temporary aggregate on a
@@ -4044,10 +4455,15 @@ impl BodyModel {
                                             Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p))
                                                 if !p.projection.is_empty() && !facts.bindings.locals.contains_key(&p.local))));
                                     if from_aggregate_temp { continue; }
+                                    // (A store of a part of this call's result is the
+                                    // extraction's own arrow, T1d's above.)
                                     let extracted = body[store_at.block].statements.get(store_at.statement_index)
                                         .and_then(|st| if let StatementKind::Assign(a) = &st.kind { Some(a) } else { None })
-                                        .and_then(|a| projected_source(tcx, &a.1, &[]))
-                                        .and_then(|(p, _)| (!p.projection.is_empty()).then(|| trace_temp_call(tcx, body, facts, p)).flatten());
+                                        .and_then(|a| match &a.1 {
+                                            Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)) if !p.projection.is_empty() => Some(*p),
+                                            _ => None,
+                                        })
+                                        .and_then(|p| traced_call(tcx, body, facts, &flow, p, store_at, None));
                                     if extracted.is_some_and(|c| c.at == at) { continue; }
                                     let Some(dest_col) = column_of_return_path(facts, local, &path) else { continue };
                                     let result = Arrow::Move { from: callee.clone(), to: dest_col.clone(), row };
@@ -4059,10 +4475,11 @@ impl BodyModel {
                                     // their way to the binding; don't describe those
                                     // as receipt of the whole producer result.
                                     if !ret_ty.is_ref() { rec.result_store = Some(format!("{store_at:?}")); }
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                    rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                                     rec.from_protocol = protocol;
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
@@ -4074,12 +4491,10 @@ impl BodyModel {
                                     arrows.push(result);
                                     push_effect(&mut effects, ModelEffect { place: dest_col, kind: "Init", row, hir: hir.clone(), ancestors: ancestors.clone() });
                                 }
-                                super::value_flow::ResultDestination::Argument(consumer_at, argument_index, _) => {
+                                super::value_flow::ResultDestination::Argument(consumer_at, _, _) => {
                                     if !runs.contains(&consumer_at.block) { continue; }
-                                    if !call_result_flows_by_value(body, &runs, destination.local, None, Some(consumer_at)) {
-                                        continue;
-                                    }
-                                    let TerminatorKind::Call { func: cfunc, fn_span: cspan, args: consumer_args, .. } = &body[consumer_at.block].terminator().kind else { continue };
+                                    let Some(wrapped) = whole_result_reaches(body, &flow, at, consumer_at) else { continue };
+                                    let TerminatorKind::Call { func: cfunc, fn_span: cspan, .. } = &body[consumer_at.block].terminator().kind else { continue };
                                     let Some(consumer_callee) = callee_name(tcx, cfunc, *cspan) else { continue };
                                     if cspan.from_expansion() && !consumer_callee.ends_with('!') { continue; }
                                     let consumer_proto = occurrence_protocol(tcx, body, consumer_at);
@@ -4089,17 +4504,37 @@ impl BodyModel {
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(consumer_callee);
                                     rec.consumer = Some(format!("{consumer_at:?}"));
-                                    let transported = consumer_args.get(argument_index).and_then(|a| a.node.place())
-                                        .and_then(|p| trace_temp_call(tcx, body, facts, p)).filter(|c| c.at == at);
-                                    // The consumer's exact projected-argument record owns
-                                    // this transfer; do not also emit a whole-result arrow.
-                                    if transported.is_some_and(|c| !c.origin.projection.is_empty()) { continue; }
+                                    if !wrapped.path.is_empty() {
+                                        let TerminatorKind::Call { args: cargs, .. } = &body[consumer_at.block].terminator().kind else { continue };
+                                        // (The new value the operand is: a variant's
+                                        // or a struct's name, a tuple, an array.)
+                                        rec.wrapped_in = cargs.iter().filter_map(|a| a.node.place())
+                                            .find(|p| flow.flow.contains_result(*p, consumer_at, at, flow.stop()).is_some())
+                                            .and_then(|p| flow.value(p, consumer_at))
+                                            .and_then(|t| match t.origin { super::flow::Origin::New { at: built, .. } => Some(built), _ => None })
+                                            .and_then(|built| match body[built.block].statements.get(built.statement_index).map(|st| &st.kind) {
+                                                Some(StatementKind::Assign(a)) => match &a.1 {
+                                                    Rvalue::Aggregate(kind, _) => Some(match **kind {
+                                                        rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => {
+                                                            let adt = tcx.adt_def(def);
+                                                            if adt.is_enum() { adt.variant(variant).name.to_string() } else { tcx.item_name(def).to_string() }
+                                                        }
+                                                        rustc_middle::mir::AggregateKind::Tuple => "tuple".to_owned(),
+                                                        rustc_middle::mir::AggregateKind::Array(_) => "array".to_owned(),
+                                                        _ => "value".to_owned(),
+                                                    }),
+                                                    _ => None,
+                                                },
+                                                _ => None,
+                                            });
+                                    }
                                     rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
 
+                                    rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                                     rec.from_protocol = protocol;
                                     rec.protocol = consumer_proto;
                                     rec.place = Some(format!("{destination:?}"));
@@ -4112,7 +4547,7 @@ impl BodyModel {
                                 super::value_flow::ResultDestination::Return(path) => {
                                     if return_is_unit { continue; }
                                     if destination.local != rustc_middle::mir::RETURN_PLACE
-                                        && !call_result_flows_by_value(body, &runs, destination.local, None, None)
+                                        && !whole_result_returned(body, &flow, at)
                                     {
                                         continue;
                                     }
@@ -4120,21 +4555,25 @@ impl BodyModel {
                                     // projection/reborrow above. Do not describe that
                                     // same transfer again as the whole call result.
                                     if path.is_empty() && body.basic_blocks.iter_enumerated().any(|(bb, data)|
-                                        runs.contains(&bb) && data.statements.iter().any(|st| {
+                                        runs.contains(&bb) && data.statements.iter().enumerate().any(|(i, st)| {
                                             let StatementKind::Assign(a) = &st.kind else { return false };
-                                            a.0.local == rustc_middle::mir::RETURN_PLACE
-                                                && projected_source(tcx, &a.1, &[]).and_then(|(p, _)| trace_temp_call(tcx, body, facts, p))
-                                                    .is_some_and(|c| c.at == at)
+                                            let there = rustc_middle::mir::Location { block: bb, statement_index: i };
+                                            a.0.local == rustc_middle::mir::RETURN_PLACE && match &a.1 {
+                                                Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)) if !p.projection.is_empty() =>
+                                                    traced_call(tcx, body, facts, &flow, *p, there, None).is_some_and(|c| c.at == at),
+                                                _ => false,
+                                            }
                                         })) { continue; }
                                     let result = Arrow::Return { from: callee.clone(), row };
                                     let mut rec = record(&result, None, edge.clone(), Some("return"));
                                     rec.at = Some(format!("{at:?}"));
                                     rec.call = Some(callee.clone());
                                     rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                    rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                                     rec.from_protocol = protocol;
                                     rec.protocol = protocol;
                                     rec.place = Some(format!("{destination:?}"));
@@ -4159,10 +4598,11 @@ impl BodyModel {
                             rec.at = Some(format!("{at:?}"));
                             rec.call = Some(callee.clone());
                             rec.from_call = Some(callee.clone());
-                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None });
+                                    rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
                                             sources.len() == 1 && matches!(sources.first(), Some(super::call_relationships::ReturnSource::Input { .. }))));
+                                    rec.effect = Some(call_effect(EffectSlot::Result, EffectKind::Init));
                             rec.from_protocol = protocol;
                             rec.protocol = protocol;
                             rec.place = Some(format!("{destination:?}"));
@@ -4208,7 +4648,7 @@ impl BodyModel {
             let is_stored_through = |call_loc: rustc_middle::mir::Location, col: &str| -> bool {
                 facts.columns.iter().find(|c| c.name == col && c.kind == "var").is_some_and(|c| {
                     let TerminatorKind::Call { args, .. } = &body[call_loc.block].terminator().kind else { return false };
-                    args.iter().filter_map(|a| a.node.place()).filter_map(|p| argument_referent(tcx, body, facts, p))
+                    args.iter().filter_map(|a| a.node.place()).filter_map(|p| argument_referent(tcx, body, &flow, p, call_loc))
                         .any(|r| r.local == c.local && r.projection.as_slice() == [ProjectionElem::Deref])
                 })
             };
@@ -4224,7 +4664,7 @@ impl BodyModel {
                     let TerminatorKind::Call { args, .. } = &body[call_loc.block].terminator().kind else { return false };
                     args.iter().filter_map(|a| a.node.place())
                         .filter(|p| p.ty(body, tcx).ty.ref_mutability().is_some_and(|m| m.is_mut()))
-                        .filter_map(|p| argument_referent(tcx, body, facts, p))
+                        .filter_map(|p| argument_referent(tcx, body, &flow, p, call_loc))
                         .any(|p| p.local == c.local)
                 })
             };
@@ -4252,7 +4692,7 @@ impl BodyModel {
                     for slot in &result.slots {
                         if !facts.columns.iter().any(|c| c.name == slot.place.name) { continue; }
                         result_slots.insert((slot.place.name.clone(), call.row));
-                        let referent = slot_referent(tcx, body, facts, func, args, result, slot, call.return_sources.as_ref());
+                        let referent = slot_referent(tcx, body, &flow, call.location, func, args, result, slot, call.return_sources.as_ref());
                         let provenance_known = referent.is_some();
                         let candidates: Vec<_> = slot.loans.intersection(&result.argument_loans)
                             .filter(|id| !superseded.contains(id)).collect();
@@ -4273,7 +4713,7 @@ impl BodyModel {
                             if has_child { continue; }
                             let Some(info) = facts.loans.iter().find(|i| i.loan == loan_id && i.runs && matches!(i.source, "borrow" | "untracked")) else { continue };
                             let (Some(lender_col), original_place) = loan_lender(info) else { continue };
-                            let referent = referent.or_else(|| loan_argument_referent(tcx, body, facts, call.location, info));
+                            let referent = referent.or_else(|| loan_argument_referent(tcx, body, &flow, call.location, info));
                             if let Some(p) = referent {
                                 if Some(p.local) != info.lender_local { continue; }
                                 // Different fields of one local must not be cross-paired.
@@ -4374,48 +4814,20 @@ impl BodyModel {
                     let Some(issue) = info.issue else { return false };
                     let Some(StatementKind::Assign(asg)) = body.basic_blocks.get(issue.block)
                         .and_then(|d| d.statements.get(issue.statement_index)).map(|s| &s.kind) else { return false };
-                    let mut locals = BTreeSet::from([asg.0.local]);
-                    // Propagate up to 4 hops through temporary assignments / deref calls.
-                    for _ in 0..4 {
-                        let before_len = locals.len();
-                        for (bb, data) in body.basic_blocks.iter_enumerated() {
-                            if data.is_cleanup || !runs.contains(&bb) { continue; }
-                            for stmt in &data.statements {
-                                let StatementKind::Assign(a) = &stmt.kind else { continue };
-                                if facts.bindings.locals.contains_key(&a.0.local) { continue; }
-                                let uses_it = match &a.1 {
-                                    Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)) => locals.contains(&p.local),
-                                    Rvalue::Ref(_, _, p) => locals.contains(&p.local),
-                                    Rvalue::Aggregate(_, ops) => ops.iter().any(|o| o.place().is_some_and(|p| locals.contains(&p.local))),
-                                    _ => false,
-                                };
-                                if uses_it { locals.insert(a.0.local); }
-                            }
-                            let term_loc = body.terminator_loc(bb);
-                            if term_loc == call_loc {
-                                if let TerminatorKind::Call { args, .. } = &data.terminator().kind {
-                                    if args.iter().any(|a| a.node.place().is_some_and(|p| locals.contains(&p.local))) {
-                                        return true;
-                                    }
-                                }
-                            } else if let TerminatorKind::Call { func, args, destination, .. } = &data.terminator().kind {
-                                if matches!(call_protocol(tcx, func), Some("deref" | "index"))
-                                    && !facts.bindings.locals.contains_key(&destination.local)
-                                    && args.iter().any(|a| a.node.place().is_some_and(|p| locals.contains(&p.local)))
-                                {
-                                    locals.insert(destination.local);
-                                }
-                            }
-                        }
-                        if locals.len() == before_len { break; }
-                    }
-                    false
+                    // (The value-flow service follows the issued reference
+                    // through temporaries, reborrows and deref/index calls to
+                    // the call's operands; its own holder is followed too.)
+                    let mut stop = flow.displayed.clone();
+                    stop.remove(&asg.0.local);
+                    let TerminatorKind::Call { args, .. } = &body[call_loc.block].terminator().kind else { return false };
+                    args.iter().filter_map(|a| a.node.place())
+                        .any(|p| flow.flow.carries(p, call_loc, issue, super::flow::Stop::At(&stop)))
                 };
                 let via_call = row_calls.iter()
                     .find(|(c, _, p)| !matches!(p, Some("deref" | "index" | "for-loop" | "try" | "closure-call")) && call_takes_loan(c.location));
                 let via_name = via_call.map(|(_, name, _)| name.clone());
                 let lender_place = via_call.and_then(|(call, _, _)|
-                    loan_argument_referent(tcx, body, facts, call.location, info)).or(lender_place);
+                    loan_argument_referent(tcx, body, &flow, call.location, info)).or(lender_place);
                 for holder_name in &info.via_call {
                     let Some(holder_col) = column_of(facts, holder_name) else { continue };
                     if result_slots.contains(&(holder_col.clone(), info.line))
@@ -4444,7 +4856,7 @@ impl BodyModel {
                     rec.provenance_known = via_call.is_some_and(|(call, _, _)| call.return_lender.is_some()
                         || match &body[call.location.block].terminator().kind {
                             TerminatorKind::Call { func, args, destination, .. } =>
-                                call_result_referent(tcx, body, facts, func, args, *destination, &[], call.return_sources.as_ref())
+                                call_result_referent(tcx, body, &flow, call.location, func, args, *destination, &[], call.return_sources.as_ref())
                                     .is_some_and(|p| Some(p.local) == info.lender_local
                                         && lender_place.is_none_or(|q| p.projection.starts_with(q.projection.as_slice())
                                             || q.projection.starts_with(p.projection.as_slice()))),
@@ -4623,15 +5035,8 @@ impl BodyModel {
         // Leaving arms whose path ends the function: from the arm's last
         // edge, single successors (gotos, drops, storage ends) reach the
         // `return`.
-        let leads_to_return = |mut block: rustc_middle::mir::BasicBlock| {
-            for _ in 0..32 {
-                let term = body.basic_blocks[block].terminator();
-                if matches!(term.kind, TerminatorKind::Return) { return true; }
-                let mut next = term.successors().filter(|b| !body.basic_blocks[*b].is_cleanup);
-                match (next.next(), next.next()) { (Some(b), None) => block = b, _ => return false }
-            }
-            false
-        };
+        let leads_to_return = |block: rustc_middle::mir::BasicBlock| super::flow::single_successor_chain(body, block, false)
+            .last().is_some_and(|&b| matches!(body.basic_blocks[b].terminator().kind, TerminatorKind::Return));
         // A branch a macro expands to (`assert_eq!`'s `match` and `if`) is
         // no conditional in the code a student reads: its arms that go on
         // are the leg it left going on, as a loop's are. (Its arms that
@@ -4666,18 +5071,11 @@ impl BodyModel {
         // until the path meets another or returns).
         let exit_storage_ends: Vec<(SourceArm, Vec<Local>)> = leaving_arms.iter().copied()
             .filter(|arm| !returning_arms.contains(arm)).filter_map(|arm| {
-                let mut block = samples.iter().filter(|s| s.leg.contains(&arm))
+                let block = samples.iter().filter(|s| s.leg.contains(&arm))
                     .filter_map(|s| match s.output { SegmentPoint::Edge { to, .. } => Some(to.block), _ => None }).last()?;
-                let mut ended = Vec::new();
-                for _ in 0..32 {
-                    let data = &body.basic_blocks[block];
-                    ended.extend(data.statements.iter().filter_map(|st| match st.kind { StatementKind::StorageDead(l) => Some(l), _ => None }));
-                    let mut next = data.terminator().successors().filter(|b| !body.basic_blocks[*b].is_cleanup);
-                    match (next.next(), next.next()) {
-                        (Some(b), None) if body.basic_blocks.predecessors()[b].len() == 1 => block = b,
-                        _ => break,
-                    }
-                }
+                let ended: Vec<Local> = super::flow::single_successor_chain(body, block, true).into_iter()
+                    .flat_map(|b| body.basic_blocks[b].statements.iter().filter_map(|st| match st.kind { StatementKind::StorageDead(l) => Some(l), _ => None }))
+                    .collect();
                 (!ended.is_empty()).then_some((arm, ended))
             }).collect();
         // The exits written in the body (`break`, `continue`, `return`,
@@ -4778,7 +5176,7 @@ impl BodyModel {
             let reach = |from: rustc_middle::mir::BasicBlock| {
                 let (mut seen, mut queue) = (Vec::new(), vec![from]);
                 while let Some(b) = queue.pop() {
-                    if seen.contains(&b) || seen.len() > 64 || body.basic_blocks[b].is_cleanup { continue; }
+                    if seen.contains(&b) || body.basic_blocks[b].is_cleanup { continue; }
                     seen.push(b);
                     queue.extend(body.basic_blocks[b].terminator().successors());
                 }
@@ -4805,12 +5203,11 @@ impl BodyModel {
                 .filter_map(|s| point_locations(s.output).last().copied().filter(|l| l.block == b).map(|l| (l.statement_index, s.output)))
                 .max_by_key(|(i, _)| *i).map(|(_, p)| p);
             let incoming: Vec<SegmentPoint> = preds[join].iter().filter(|p| !body.basic_blocks[**p].is_cleanup).filter_map(|&p| {
-                let mut b = p;
-                for _ in 0..8 {
+                let (mut b, mut seen) = (p, BTreeSet::from([p]));
+                loop {
                     if let Some(point) = last_in(b) { return Some(point); }
-                    match preds[b].as_slice() { [only] => b = *only, _ => return None }
+                    match preds[b].as_slice() { [only] if seen.insert(*only) => b = *only, _ => return None }
                 }
-                None
             }).collect();
             // (The leg that runs the switch's block, or the join's.)
             // (The shortest: the leg that goes on past the expression.)
@@ -4999,6 +5396,48 @@ impl BodyModel {
                 extra.get(name).map_or(&[][..], Vec::as_slice), &terminals, table, function, &joins_at, &continuations, &rpo, &loop_branches, &resumes, &branch_rows, &targets, &arm_rows, &end_rows, &nesting, &returning_arms, &regions, &dominates, &after_join, &dead_points, &exit_storage_ends, &exit_paths, &inherited_ends, &join_edges, &arm_ends, &reinit_fields, &routes);
             places_by_locals.insert(locals_key(name, set), model);
         }
+        // M0: the identity census (`IdentityCensus`).
+        let mut identity = IdentityCensus::default();
+        // M0 item 4: what each reference column can contain at each cell.
+        let column_places: BTreeMap<(Local, &str), Place<'tcx>> = facts.columns.iter().filter_map(|c| {
+            let place = match c.kind {
+                "var" => Some(Place::from(c.local)),
+                _ => facts.projected_columns.get(&(c.local, c.name.clone()))
+                    .and_then(|places| (places.len() == 1).then(|| places.first()).flatten())
+                    .and_then(|p| mir_place(tcx, body, p)),
+            }?;
+            place.ty(body, tcx).ty.is_ref().then_some(((c.local, c.name.as_str()), place))
+        }).collect();
+        for model in places.values_mut().chain(places_by_local.values_mut()) {
+            let [local] = model.locals.iter().copied().collect::<Vec<_>>()[..] else { continue };
+            let Some(&column) = column_places.get(&(local, model.name.as_str())) else { continue };
+            for b in &mut model.boundaries {
+                let Some(at) = b.at else { continue };
+                if let Some(StatementKind::Assign(a)) = body[at.block].statements.get(at.statement_index).map(|st| &st.kind) {
+                    b.parent_store = a.0.local == column.local && a.0.projection.len() < column.projection.len()
+                        && !a.0.projection.contains(&ProjectionElem::Deref)
+                        && super::flow::encloses_place(&a.0, &column);
+                }
+            }
+            // (A trunk row with arms of its own: its cell after the row is the
+            // table's merged state, not one sample.)
+            let branching: BTreeSet<usize> = model.cell_after.keys().filter(|(leg, _)| !leg.is_empty()).map(|(_, row)| *row).collect();
+            let contents: BTreeMap<_, _> = model.cell_after.iter().filter(|((leg, row), _)| !leg.is_empty() || !branching.contains(row)).filter_map(|(key, cref)| {
+                let at = match *cref {
+                    CellRef::Point(point) => point_location(body, point)?,
+                    CellRef::Join(branch) => joins_at(branch)?,
+                };
+                let contents = reference_contents(tcx, body, bwf, facts, &flow, column, at, &mut BTreeSet::new());
+                if std::env::var_os("RV3_FLOW_DUMP").is_some() {
+                    eprintln!("FLOW {} {key:?} {cref:?} at {at:?} {column:?} -> {contents:?} {:?}", model.name,
+                        flow.at(at).value(column, at, super::flow::Stop::Contents));
+                }
+                *identity.contents.entry(contents.as_ref().err().copied().unwrap_or("known").to_owned()).or_default() += 1;
+                *identity.provenance.entry(flow.at(at).value(column, at, super::flow::Stop::Contents).class()).or_default() += 1;
+                Some((key.clone(), contents.ok()))
+            }).collect();
+            model.contents = contents;
+        }
         let mut synthetic: BTreeSet<TransientPlace> = facts.rows.iter().flat_map(|row| &row.facts)
             .filter_map(|ev| match &ev.fact { Fact::TempDrop { place, .. } => Some(place.clone()), _ => None }).collect();
         let mut temporaries: BTreeMap<usize, TempPlaceModel> = BTreeMap::new();
@@ -5169,66 +5608,130 @@ impl BodyModel {
                 && live.state.as_ref().is_some_and(|state| state.reference_live == Some(true)
                     || holder.is_none() && (state.shared || state.mutable));
             if !raw_different_arm && !different_arm && !continuing_trunk { continue; }
-            release_notes.push(ReleaseNote { body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
+            release_notes.push(ReleaseNote { ends: rec.ends.clone(), body: rec.body.clone(), at: rec.at.clone(), edge: rec.edge.clone(),
                 arrow: rec.arrow.clone(), leg: leg.clone(),
                 condition: rec.release_condition.clone().expect("release occurrence condition"),
-                holder_proven: rec.release_holder_proven, samples: rec.release_samples.clone() });
+                holder_proven: rec.release_holder_proven });
+            for &end in &rec.ends { end_occurrences[end].folded = true; }
             off_path.insert(index);
         }
         // Keep other occurrences of the same arrow, even when drawing folds
         // give the successful and alternative successors the same leg label.
-        let folded_arrows: BTreeSet<_> = off_path.iter().map(|&i| arrow_records[i].arrow.clone()).collect();
         let mut index = 0;
         arrow_records.retain(|_| { let keep = !off_path.contains(&index); index += 1; keep });
-        arrows.retain(|arrow| !folded_arrows.contains(arrow)
-            || arrow_records.iter().any(|rec| rec.arrow == *arrow));
-        // An arrow endpoint lies on its place's live interval: if the primary
-        // release holder isn't live at its row, check any other end_place
-        // candidate (e.g. a live stored reference `vr` when the earlier ref
-        // `r` is already dead); if none is live, it becomes the lender's
-        // anonymous reacquire (D12).
-        // (The holder is the place of its MIR local, not every binding that
-        // shares its name. An end place whose local is no column of that
-        // name, a scrutinee temporary the facts label with the binding's
-        // name, has no place of its own: the name's is read, as before.)
-        let is_holder_live = |h: &str, local: usize, row: usize| holder_place(&places_by_local, &places, h, Local::from_usize(local))
-            .is_some_and(|place: &PlaceModel| place.live_within.contains(&row) || place.legs.values().flatten()
-                .any(|iv| iv.from <= row && row <= iv.to && live_value(&iv.state)));
-        // (Not a binding a desugaring introduces, the `val` of a `?`'s
-        // `Continue(val)`, scoped in the `?`'s expansion: no name the
-        // student wrote, D13. A `for` loop's pattern is the student's.)
-        let written = |local: usize| {
-            let local = Local::from_usize(local);
-            let desugared = |span: rustc_span::Span| span.from_expansion() || span.desugaring_kind().is_some();
-            !desugared(body.local_decls[local].source_info.span)
-                && !body.var_debug_info.iter().any(|v| matches!(v.value, rustc_middle::mir::VarDebugInfoContents::Place(p) if p.local == local)
-                    && (desugared(v.source_info.span)
-                        || body.source_scopes[v.source_info.scope].span.desugaring_kind() == Some(rustc_span::DesugaringKind::QuestionMark)))
-        };
-        for rec in &mut arrow_records {
-            if let Arrow::Release { holder, row, .. } = &mut rec.arrow {
-                let cands: Vec<&(String, usize)> = rec.release_holders.iter().filter(|(_, l)| written(*l)).collect();
-                if !holder.as_deref().is_some_and(|h| cands.iter().any(|(n, l)| n == h && is_holder_live(n, *l, *row))) {
-                    *holder = cands.iter().find(|(n, l)| is_holder_live(n, *l, *row)).map(|(n, _)| n.clone());
+        // Coalesce presentation only when the occurrence and truth conditions
+        // agree. Keep every end proof; the representative loan is only an id
+        // for the geometry adapter.
+        let mut groups: BTreeMap<_, usize> = BTreeMap::new();
+        let mut coalesced: Vec<ArrowRecord> = Vec::new();
+        for rec in arrow_records {
+            if let Arrow::Release { holder, lender, row, .. } = &rec.arrow {
+                if let Some(end) = rec.ends.first().map(|&i| &end_occurrences[i]) {
+                    let values: Vec<_> = end.holders.iter().map(|h| (h.place.clone(), h.proofs.clone(), h.live, h.last_use, h.proven)).collect();
+                    let key = (holder.clone(), lender.clone(), *row, end.occurrence,
+                        end.reason.clone(), end.kind, end.remaining.clone(), end.borrowed.clone(), values,
+                        (end.region_holder.clone(), end.continuing.clone(), end.fieldless.clone(), end.call_return.clone()));
+                    if let Some(&index) = groups.get(&key) {
+                        coalesced[index].ends.extend(rec.ends);
+                        continue;
+                    }
+                    groups.insert(key, coalesced.len());
                 }
             }
+            coalesced.push(rec);
         }
+        let mut arrow_records = coalesced;
+        arrow_records.sort();
+        arrow_records.dedup();
         // One drawing per equal arrow, but keep every occurrence and loan
         // behind it. A shared display row is not a loan or holder identity.
-        arrows = arrow_records.iter().map(|r| r.arrow.clone()).collect();
+        let mut arrows: Vec<_> = arrow_records.iter().map(|rec| rec.arrow.clone()).collect();
         arrows.sort();
         arrows.dedup();
+        // (arrj1) One release per holder, lender and row on the drawing;
+        // the records keep every loan and end occurrence behind it.
         let mut seen_releases = BTreeSet::new();
         arrows.retain(|a| match a {
             Arrow::Release { holder: Some(h), lender, row, .. } =>
                 seen_releases.insert((h.clone(), lender.clone(), *row)),
             _ => true,
         });
-        arrow_records.sort();
-        arrow_records.dedup();
+        for end in &mut end_occurrences {
+            end.leg = leg_label(&canonical_sample_leg(&samples[end.sample], end.sample,
+                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+        }
+        // Preserve MIR order within each boundary, including distinct ends
+        // that happen to have identical display coordinates.
+        for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut()) {
+            for boundary in &mut place.boundaries {
+                boundary.ends = end_occurrences.iter().enumerate().filter(|(_, end)|
+                    boundary.sample == Some(end.sample)).map(|(i, _)| i).collect();
+                boundary.ends.sort_by_key(|&i| end_occurrences[i].order);
+            }
+        }
+        // A late loan end does not erase the holder's true last-use mark.
+        // Place that mark at the MIR read, on the read's own sample/leg;
+        // the lender-only occurrence remains on its later edge.
+        for (id, end) in end_occurrences.iter().enumerate() {
+            for holder in end.holders.iter().filter(|h| !h.live) {
+                let Some(at) = holder.last_at else { continue };
+                let Some(row) = holder.last_use else { continue };
+                let point = SegmentPoint::After(at);
+                let Some(found) = sample_of.get(&point).or_else(|| sample_of.get(&SegmentPoint::Before(at))) else { continue };
+                // The same read can be sampled along multiple outgoing
+                // routes. Only a route compatible with this end counts.
+                for &sample in found {
+                    if samples[sample].leg.iter().any(|arm| samples[end.sample].leg.iter()
+                        .any(|other| arm.branch == other.branch && arm.index != other.index)) { continue; }
+                    let leg = leg_label(&canonical_sample_leg(&samples[sample], sample,
+                        &continuations, &resumes, &exit_paths, &nesting, &after_join));
+                    for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut()).filter(|p|
+                        p.name == holder.place.name && p.locals.contains(&Local::from_usize(holder.place.local))) {
+                        if let Some(boundary) = place.boundaries.iter_mut().find(|b| b.at == Some(at) && b.leg == leg) {
+                            if !boundary.last_uses.contains(&id) { boundary.last_uses.push(id); }
+                        } else {
+                            let boundary = ModelBoundary { sample: Some(sample), last_uses: vec![id], row, leg: leg.clone(),
+                                attachment: Some(Attachment::LivenessEnd), at: Some(at), point: Some(samples[sample].output), ..Default::default() };
+                            place.push_late_boundary(boundary);
+                        }
+                    }
+                }
+            }
+        }
+        // The live endpoint's own dot states the end (G4: the release arrow
+        // starts there). A holder column with no boundary at the end's
+        // sample (a projected holder `copy.0`, or `c` read only through
+        // `c.x`: the effects are on other places) takes it at the read that
+        // made it the endpoint, on that read's own sample.
+        for (id, end) in end_occurrences.iter().enumerate() {
+            let EndEndpoint::Holder(endpoint) = &end.endpoint else { continue };
+            let Some(at) = end.holders.iter().find(|h| &h.place == endpoint).and_then(|h| h.last_at) else { continue };
+            let effect = if end.hold_end { EffectKind::HoldEnd } else { EffectKind::BorrowEnd };
+            let holder = |p: &PlaceModel| p.name == endpoint.name && p.locals.contains(&Local::from_usize(endpoint.local));
+            if places.values().chain(places_by_local.values()).chain(places_by_locals.values()).filter(|p| holder(p))
+                .any(|p| p.boundaries.iter().any(|b| b.ends.contains(&id))) { continue; }
+            let Some(found) = sample_of.get(&SegmentPoint::After(at)).or_else(|| sample_of.get(&SegmentPoint::Before(at))) else { continue };
+            let Some(&sample) = found.iter().find(|&&s| samples[s].row == end.row && !samples[s].leg.iter().any(|arm|
+                samples[end.sample].leg.iter().any(|other| arm.branch == other.branch && arm.index != other.index))) else { continue };
+            let leg = leg_label(&canonical_sample_leg(&samples[sample], sample,
+                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+            for place in places.values_mut().chain(places_by_local.values_mut()).chain(places_by_locals.values_mut()).filter(|p| holder(p)) {
+                if let Some(boundary) = place.boundaries.iter_mut().find(|b| b.at == Some(at) && b.row == end.row && b.leg == leg) {
+                    boundary.ends.push(id);
+                    boundary.effects.insert(effect);
+                } else {
+                    let boundary = ModelBoundary { sample: Some(sample), ends: vec![id], row: end.row, leg: leg.clone(),
+                        at: Some(at), effects: BTreeSet::from([effect]), point: Some(samples[sample].output), ..Default::default() };
+                    place.push_late_boundary(boundary);
+                }
+            }
+        }
         writes.sort();
         writes.dedup();
         if std::env::var_os("RV3_ARROW_DUMP").is_some() {
+            for end in &end_occurrences {
+                if let Ok(json) = serde_json::to_string(end) { eprintln!("END {json}"); }
+            }
             for rec in &arrow_records {
                 if let Ok(json) = serde_json::to_string(rec) { eprintln!("ARROW {json}"); }
             }
@@ -5258,13 +5761,43 @@ impl BodyModel {
                 push_effect(&mut effects, ModelEffect { place: name.clone(), kind, row: boundary.row, hir, ancestors });
             }
         }
+        identity.effects = ctx.ids.len();
+        for (id, edge, _) in &ctx.ids {
+            match id.slot {
+                EffectSlot::Place(_) => identity.with_place += 1,
+                EffectSlot::Loan(_) => identity.with_loan += 1,
+                _ => identity.untyped += 1,
+            }
+            if id.occurrence.successor.is_some() { identity.with_edge += 1; }
+            if *edge == EdgeKind::CheckedOnly { identity.checked_only += 1; }
+            if *edge == EdgeKind::Cleanup { identity.cleanup += 1; }
+        }
+        let attached: BTreeSet<&EffectId> = places.values().chain(places_by_local.values())
+            .flat_map(|p| p.occurrences.values().flatten()).filter(|o| o.before.is_some() && o.after.is_some()).map(|o| &o.id).collect();
+        identity.with_cells = ctx.ids.iter().filter(|(id, _, _)| attached.contains(id)).count();
+        identity.without_cells = identity.effects - identity.with_cells;
+        identity.structural_boundaries = places.values().flat_map(|p| &p.boundaries)
+            .filter(|b| !b.effects.is_empty() && b.occurrences.is_empty() && b.at.is_none()).count();
+        identity.arrows = arrow_records.len();
+        identity.arrows_with_effect = arrow_records.iter().filter(|r| r.effect.is_some()).count();
+        identity.call_parts = arrow_records.iter().filter(|r| r.call_result.is_some()).count();
+        identity.call_parts_described = arrow_records.iter().filter(|r| r.call_result.as_ref().is_some_and(|c| c.part.is_some())).count();
+        identity.alternatives = arrow_records.iter().filter(|r| r.alternative.is_some()).count();
+        let displayed = |name: &str| name.ends_with("()") || is_return(name) || name == "caller"
+            || facts.columns.iter().any(|c| c.name == name.trim_start_matches('*'));
+        identity.endpoints_unresolved = arrow_records.iter().filter(|r| match &r.arrow {
+            Arrow::Move { from, to, .. } | Arrow::Copy { from, to, .. } => !(displayed(from) || r.from_call.is_some() || r.call.is_some()) || !displayed(to),
+            Arrow::Borrow { lender, holder, .. } => !displayed(lender) || !displayed(holder),
+            Arrow::Return { from, .. } => !(displayed(from) || r.from_call.is_some()),
+            Arrow::Release { holder, .. } => holder.as_deref().is_some_and(|h| !displayed(h)),
+        }).count();
         let rows = facts.rows.iter().map(|row| row.line);
         Self {
             call_kinds, function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, payload_borrows, temporaries,
+            ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), params, writes, payload_borrows, temporaries, identity,
             transfers, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }
@@ -5306,6 +5839,7 @@ impl BodyModel {
         let mut reinit_legs: BTreeSet<String> = BTreeSet::new();
         let mut carried: BTreeMap<String, Vec<Carried>> = BTreeMap::new();
         let mut holder_sources: BTreeMap<usize, BTreeMap<String, BTreeSet<usize>>> = BTreeMap::new();
+        let mut row_occurrences: BTreeMap<(String, usize), Vec<EffectOccurrence>> = BTreeMap::new();
         // Loop exits: (leg the loop leaves, row, state, location).
         let mut loop_exits: Vec<(String, usize, Option<Permission>, Option<rustc_middle::mir::Location>)> = Vec::new();
         // The legs each branch leaves (a nested branch leaves its arm).
@@ -5519,6 +6053,15 @@ impl BodyModel {
             let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
                 .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
                 .map(|(_, kind, _)| *kind).collect();
+            let mut occurrences: Vec<(usize, EffectOccurrence)> = ctx.sample_ids.get(&index).into_iter().flatten()
+                .filter(|(place, local, _)| place == name && local.is_none_or(|l| locals.contains(&l)))
+                .map(|&(_, _, id)| (id, EffectOccurrence { id: ctx.ids[id].0.clone(), edge: ctx.ids[id].1, raw_leg: leg_label(&sample.leg),
+                    before: Some(CellRef::Point(sample.input)), after: Some(CellRef::Point(sample.output)) }))
+                .collect();
+            occurrences.sort_by_key(|(id, _)| (ctx.ids[*id].2, *id));
+            occurrences.dedup_by_key(|(id, _)| *id);
+            let occurrences: Vec<EffectOccurrence> = occurrences.into_iter().map(|(_, o)| o).collect();
+            row_occurrences.entry((label.clone(), row)).or_default().extend(occurrences.iter().cloned());
             // A changed sample with no fact attached to it on this place:
             // the attachment rules look for the fact that explains it.
             let attachment = match (&drawn_in, &drawn_out) {
@@ -5584,12 +6127,11 @@ impl BodyModel {
                 let drops = ctx.drops.get(&index).into_iter().flatten()
                     .filter(|(path, local, _)| path == name && local.is_some_and(|l| locals.contains(&l)))
                     .map(|(_, _, drop)| drop.clone()).collect();
-                let loan_ends = ctx.loan_ends.get(&index).and_then(|places| places.get(name)).cloned().unwrap_or_default();
                 let reassigned_value = ctx.reassignments.get(&index).is_some_and(|places| places.contains(name));
                 // (The loans the facts at this occurrence issue or end on the place.)
                 let loans: BTreeSet<usize> = point_locations(sample.output).iter().flat_map(|l| ctx.by_location.get(l).into_iter().flatten())
                     .map(|&i| &ctx.records[i]).filter(|r| r.places.iter().any(|p| p == name)).filter_map(|r| r.loan).collect();
-                boundaries.push(ModelBoundary { sample: Some(index), row, leg: label, drops, loan_ends, reassigned_value, changed: key_changed, selection, attachment, at, effects,
+                boundaries.push(ModelBoundary { sample: Some(index), row, leg: label, drops, reassigned_value, changed: key_changed, selection, attachment, at, effects, occurrences,
                     structure: structure(sample.boundary), point: Some(sample.output), loans, ..Default::default() });
             }
         }
@@ -5920,7 +6462,8 @@ impl BodyModel {
         let cover = cover_spans(&legs, &plan_branches, &unobserved_rows, &cell_after, &carried);
         let lanes = lane_plan(&lane_points, &join_marks, &mut plan_branches, &boundaries, &carried, &routes.loop_body);
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
-        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources, live_within, plan }
+        PlaceModel { name: name.to_owned(), local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources, live_within, plan,
+            contents: BTreeMap::new(), occurrences: row_occurrences }
     }
 }
 
@@ -5992,6 +6535,8 @@ struct Census {
     placed: usize,
     not_drawn: usize,
     items: Vec<(&'static str, String, usize, String)>,
+    /// M0's identity census, summed over the bodies.
+    identity: IdentityCensus,
 }
 
 /// Compare the models with the walk's dots in the rendered timeline and
@@ -6009,6 +6554,7 @@ pub(crate) fn census(models: &[BodyModel], timeline_svg: &str, synthetic_places:
     }
     let mut out = Census::default();
     for model in models {
+        out.identity.add(&model.identity);
         out.effects += model.coverage.effects;
         out.placed += model.coverage.placed;
         out.not_drawn += model.coverage.not_drawn;

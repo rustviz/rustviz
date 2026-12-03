@@ -29,6 +29,7 @@ pub(crate) mod semantics;
 mod borrow_spelling;
 mod control;
 pub(crate) mod draw_model;
+pub(crate) mod flow;
 pub use control::SourceArm;
 pub(crate) use control::{enclosing_arms, iterator_exhaustion, location_arms};
 pub(crate) mod call_relationships;

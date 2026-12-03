@@ -157,12 +157,15 @@ pub(crate) fn has_partial_move(cell: &Cell) -> bool {
 /// lifetime tie alone does not identify the returned place (it may be a
 /// projection or a different reference), so it cannot support a referent claim.
 /// An unresolved member makes the entire set unknown: never name a subset.
+/// `contents` (M0): the loans whose references the slot can actually
+/// contain here, from the model's value flow; others only restrict.
 pub(crate) fn reference_lenders(
     rap: &ResourceAccessPoint,
     table: &StateTable,
     function: FunctionStart,
     cell: &Cell,
     columns: &impl ColumnIndex,
+    contents: Option<&BTreeSet<usize>>,
 ) -> Option<BTreeSet<String>> {
     if !rap.is_ref() || cell.init != Init::Own
         || rap.ref_local().is_some_and(|local| cell.local != Some(local))
@@ -173,7 +176,12 @@ pub(crate) fn reference_lenders(
     let loans: Vec<_> = cell.holds.iter().map(|&id| table.loan(function, id)).collect::<Option<_>>()?;
     let ancestors: BTreeSet<_> = loans.iter().flat_map(|loan| &loan.made_through).collect();
     let mut labels = BTreeSet::new();
-    for loan in loans.iter().filter(|loan| !ancestors.contains(&loan.loan)) {
+    // (A held loan the slot can't contain: neither it, a loan it reborrows,
+    // nor one made through it is among the slot's contents.)
+    let contained = |loan: &&crate::facts::LoanInfo| contents.is_none_or(|c| c.contains(&loan.loan)
+        || loan.made_through.iter().any(|id| c.contains(id))
+        || loans.iter().any(|other| c.contains(&other.loan) && other.made_through.contains(&loan.loan)));
+    for loan in loans.iter().filter(|loan| !ancestors.contains(&loan.loan) && contained(loan)) {
         let direct = cell.local.is_some_and(|local| loan.direct_locals.contains(&local))
             || loan.direct_holders.iter().any(|holder| holder == rap.name());
         if !direct || loan.region_holder.as_ref() == Some(rap.name())

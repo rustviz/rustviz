@@ -7348,6 +7348,16 @@ pub fn arrow_repoint_release(from: &ResourceTy, to: &ResourceTy, kind: &str) -> 
     format!("{holder}'s {kind} borrow of {lender} ends. This borrow no longer restricts access to {lender}. Ending the borrow doesn't move the {value}")
 }
 
+/// A release arrow whose end the drawing model proves (single-source
+/// renderer): the holder holds this loan where it ends, so no "If … holds"
+/// hedge (G5's hedge is for loans it only may hold). `place` is the
+/// borrowed place as the lender's column shows it.
+pub(crate) fn proven_loan_end_title(holder: &str, kind: &str, place: &str, value: &str, on_path: bool) -> String {
+    let path = if on_path { "On this path, " } else { "" };
+    format!("{path}{}'s {kind} borrow of {place} ends. This borrow no longer restricts access to {place}. Ending the borrow doesn't move the {value}",
+        styled_name_html(holder))
+}
+
 /// An end arrow is anchored on the lender's column. Only an identified
 /// loan supplies its kind and borrowed place. A holder can carry different
 /// loans on different incoming paths.

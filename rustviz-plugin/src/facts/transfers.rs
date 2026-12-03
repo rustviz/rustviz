@@ -41,6 +41,10 @@ struct Labels<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'a Body<'tcx>,
     facts: &'a BodyFacts,
+    flow: &'a ModelFlow<'a, 'tcx>,
+    /// Where a temporary's source is named: the displayed bindings, without
+    /// the desugared continuation bindings (named through what they hold).
+    stop: BTreeSet<Local>,
 }
 
 impl<'tcx> Labels<'_, 'tcx> {
@@ -77,32 +81,23 @@ impl<'tcx> Labels<'_, 'tcx> {
                 return self.project(tcx.def_path_str(*def_id), ty, rest, at, &seen);
             }
         }
-        // Single-definition temporaries only, with a dominating definition.
-        // A different incoming value or a redefinition makes the origin unknown.
-        let def = single_temp_def(self.body, p.local)?;
-        let dominates = |def: Location| if def.block == at.block { def.statement_index < at.statement_index }
-            else { self.body.basic_blocks.dominators().dominates(def.block, at.block) };
-        match def {
-            SingleDef::Assign(rhs) => {
-                let defined = self.body.basic_blocks.iter_enumerated().find_map(|(bb, data)| data.statements.iter().enumerate()
-                    .find_map(|(i, st)| matches!(&st.kind, StatementKind::Assign(a) if a.0.as_local() == Some(p.local))
-                        .then_some(Location { block: bb, statement_index: i })))?;
-                if !dominates(defined) { return None; }
-                match (rhs, p.projection.as_slice()) {
-                    (Rvalue::Use(op), rest) => {
-                        if let Some(base) = op.place() { self.place(base.project_deeper(rest, tcx), defined, seen) }
-                        else if rest.is_empty() { self.operand(op, defined, &seen) } else { None }
-                    }
-                    (Rvalue::Ref(_, _, base), [ProjectionElem::Deref, rest @ ..]) =>
-                        self.place(base.project_deeper(rest, tcx), defined, seen),
+        // A temporary: its one definite source on every path here, from the
+        // value-flow service. Alternatives or an unknown source name nothing.
+        let traced = self.flow.flow.value(p, at, crate::facts::flow::Stop::At(&self.stop)).definite()?.clone();
+        match traced.origin {
+            crate::facts::flow::Origin::Place(source) if source.local != p.local => self.place(source, at, seen),
+            crate::facts::flow::Origin::Constant { at: defined } => match &self.body[defined.block].statements.get(defined.statement_index)?.kind {
+                StatementKind::Assign(a) => match &a.1 {
+                    Rvalue::Use(op @ Operand::Constant(_)) => self.operand(op, defined, &seen),
                     _ => None,
-                }
-            }
-            SingleDef::Call { at: call_at, func, args, destination, fn_span, target } => {
-                if !self.body.basic_blocks.dominators().dominates(target, at.block) { return None; }
+                },
+                _ => None,
+            },
+            crate::facts::flow::Origin::CallResult { call: call_at, projection } => {
+                let TerminatorKind::Call { func, args, destination, fn_span, .. } = &self.body[call_at.block].terminator().kind else { return None };
                 // Index::index returns a reference to the indexed expression.
                 if call_protocol(tcx, func) == Some("index") {
-                    let [ProjectionElem::Deref, rest @ ..] = p.projection.as_slice() else { return None };
+                    let [ProjectionElem::Deref, rest @ ..] = projection.as_slice() else { return None };
                     let base = self.place(tcx.mk_place_deref(args.first()?.node.place()?), call_at, seen.clone())?;
                     let index = self.operand(&args.get(1)?.node, call_at, &seen)?;
                     let elem_ty = destination.ty(self.body, tcx).ty.builtin_deref(true)?;
@@ -111,7 +106,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 // Try::branch's Continue payload is precisely the successful
                 // Result/Option payload. No inference through arbitrary calls.
                 if func.const_fn_def().is_some_and(|(id, _)| Some(id) == tcx.lang_items().branch_fn()) {
-                    let [ProjectionElem::Downcast(_, variant), ProjectionElem::Field(field, ty), rest @ ..] = p.projection.as_slice() else { return None };
+                    let [ProjectionElem::Downcast(_, variant), ProjectionElem::Field(field, ty), rest @ ..] = projection.as_slice() else { return None };
                     let adt = destination.ty(self.body, tcx).ty.ty_adt_def()?;
                     if Some(adt.variant(*variant).def_id) != tcx.lang_items().cf_continue_variant() || field.index() != 0 { return None; }
                     let arg = &args.first()?.node;
@@ -127,8 +122,9 @@ impl<'tcx> Labels<'_, 'tcx> {
                 // provenance from a source snippet's spelling of the call.
                 let (def, _) = func.const_fn_def()?;
                 let callee = tcx.item_name(def);
-                self.project(format!("the value returned by {callee}()"), destination.ty(self.body, tcx).ty, p.projection, at, &seen)
+                self.project(format!("the value returned by {callee}()"), destination.ty(self.body, tcx).ty, &projection, at, &seen)
             }
+            _ => None,
         }
     }
 
@@ -167,8 +163,9 @@ impl<'tcx> Labels<'_, 'tcx> {
     }
 }
 
-pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<Transfer> {
-    let labels = Labels { tcx, body, facts };
+pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, flow: &'a ModelFlow<'a, 'tcx>) -> Vec<Transfer> {
+    let stop = facts.bindings.locals.keys().copied().filter(|l| !facts.value_flow.continuation_bindings.contains(l)).collect();
+    let labels = Labels { tcx, body, facts, flow, stop };
     let mut out = Vec::new();
     // Use the same value-flow graph that assigns operands to calls. Unlike
     // operator/condition reads, copies into bindings and returns keep clauses.
