@@ -78,9 +78,11 @@ pub fn rv_elements(svg: &str) -> Vec<RvElement> {
         .collect()
 }
 
-/// The element kinds `data-rv-kind` may name.
+/// The element kinds `data-rv-kind` may name. (`note`: the single-source
+/// renderer's never-runs / checked-path / loop notes, contract §1 Notes,
+/// drawn as marks of their own.)
 pub const RV_KINDS: &[&str] = &[
-    "header", "dot", "call", "fn", "arrow", "line", "branch_line", "stop_bar", "bracket", "code_line",
+    "header", "dot", "call", "fn", "arrow", "line", "branch_line", "stop_bar", "bracket", "code_line", "note",
 ];
 
 /// What's wrong with a panel's `data-rv-*` attributes: a hover target

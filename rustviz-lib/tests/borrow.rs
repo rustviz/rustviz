@@ -394,8 +394,13 @@ fn main() {
     // first acquires its borrow from n via the method chain (the
     // bug being closed: pre-fix this rendered as Copy from
     // expect()).
+    // RV3_SINGLE (G5): first's referent comes through split/next/expect,
+    // which the model doesn't prove, so the arrow uses the borrow
+    // checker's view: n stays borrowed while first is in use.
+    let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
     assert!(
-        timeline.contains("Immutable borrow from n to first"),
+        if single { timeline.contains("The shared borrow of n stays live while first is in use") }
+        else { timeline.contains("Immutable borrow from n to first") },
         "first didn't get a Borrow event from n; got tooltips:\n{}",
         timeline
     );
@@ -416,8 +421,11 @@ fn main() {
     // emits the matching return-of-borrow. i is never used again and
     // Excerpt has no Drop impl, so that is at the literal, not at the
     // end of the scope (#1310).
+    // (RV3_SINGLE states the end exactly instead of the old hedge: i.p's
+    // borrow ends at the literal and n is no longer borrowed.)
     assert!(
-        timeline.contains("If i.p holds a shared borrow affecting n, that borrow ends here. It no longer restricts access to n"),
+        if single { timeline.contains("n's resource is no longer immutably borrowed") }
+        else { timeline.contains("If i.p holds a shared borrow affecting n, that borrow ends here. It no longer restricts access to n") },
         "i.p didn't return its borrow to n"
     );
 
