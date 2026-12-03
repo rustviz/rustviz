@@ -34,7 +34,7 @@ mod release_ends;
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
 use sites::{EffectIx, FlowRole, Phase, PlaceId, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason};
+pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind};
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
@@ -487,6 +487,11 @@ pub(crate) struct ArrowRecord {
     pub release_remaining: Vec<usize>,
     /// M0: the semantic effect the arrow draws (`EffectId`).
     pub effect: Option<EffectId>,
+    /// G3: a transfer on one outcome of a boolean test whose other outcome
+    /// gives the same destination another source (an or-pattern's
+    /// alternatives, `(true, x, y) | (false, y, x)`): the tested place as
+    /// written and the outcome (`bool_edge`).
+    pub condition: Option<(String, bool)>,
     /// M0: the new value the transferred one is put in before the consumer
     /// receives it (`P` in `Box::new(P { name: f() })`): a tuple, an array
     /// or the named type.
@@ -3282,6 +3287,28 @@ pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
     leg.iter().map(|arm| format!("{:?}.{}", arm.branch.local_id, arm.index)).collect::<Vec<_>>().join("/")
 }
 
+/// G3: the outcome of a boolean test (`switchInt` on a `bool` place with a
+/// written name) whose edge alone reaches `block`: the block's chain of
+/// sole predecessors starts at that edge. `None` where paths merge first.
+fn bool_edge<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, block: rustc_middle::mir::BasicBlock)
+    -> Option<(rustc_middle::mir::Location, String, bool)> {
+    let mut at = block;
+    let mut seen = BTreeSet::new();
+    while seen.insert(at) {
+        let preds: Vec<_> = super::rows::real_predecessors(body, at).into_iter().filter(|p| !body[*p].is_cleanup).collect();
+        let [pred] = preds[..] else { return None };
+        if let TerminatorKind::SwitchInt { discr, targets } = &body[pred].terminator().kind {
+            let place = discr.place().filter(|p| p.ty(body, tcx).ty.is_bool())?;
+            let (yes, no) = (targets.target_for_value(1), targets.target_for_value(0));
+            if yes == no || at != yes && at != no { return None; }
+            let (name, _) = resolved_place_label(tcx, body, facts, place)?;
+            return Some((body.terminator_loc(pred), name, at == yes));
+        }
+        at = pred;
+    }
+    None
+}
+
 /// Qualify an edge using compiler control identity, never source text.
 fn release_condition(tcx: TyCtxt<'_>, body: &Body<'_>, at: rustc_middle::mir::Location, leg: &[SourceArm]) -> ReleaseCondition {
     let hir = body.location_to_hir_id(at);
@@ -4588,7 +4615,7 @@ impl BodyModel {
                 protocol: at.and_then(|at| occurrence_protocol(tcx, body, at).or_else(|| desugared_statement(tcx, body, &flow, at))), via: None, loan, copy_value,
                 value_type: moved.map(|(p, _)| super::semantics::ValueType::of(tcx, typing_env, p.ty(body, tcx).ty)), staged_branch_result: false, staged_binding: None,
                 release_leg: None, release_condition: None, release_holder_proven: false, release_remaining: Vec::new(),
-                effect: None, wrapped_in: None, alternative: None,
+                effect: None, condition: None, wrapped_in: None, alternative: None,
                 operand_of: Vec::new(), destination_part: None, callable: None, callable_local: None,
             }
         };
@@ -4815,7 +4842,7 @@ impl BodyModel {
                 let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
                     found[0], row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow).map(|end| {
                         let index = end_occurrences.len();
-                        end_occurrences.push(EndOccurrence { columns: places.clone(), ..end });
+                        end_occurrences.push(EndOccurrence { columns: places.clone(), effect: Some(EffectIx(id as u32)), ..end });
                         index
                     });
                 // The same occurrence drawn at another sample (a loop's exit is
@@ -4826,7 +4853,7 @@ impl BodyModel {
                     for &other in &found[1..] {
                         if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
                             other, samples[other].row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow) {
-                            end_occurrences.push(EndOccurrence { columns: places.clone(), ..more });
+                            end_occurrences.push(EndOccurrence { columns: places.clone(), effect: Some(EffectIx(id as u32)), ..more });
                         }
                     }
 
@@ -6702,6 +6729,19 @@ impl BodyModel {
             coalesced.push(rec);
         }
         let mut arrow_records = coalesced;
+        // G3: a transfer only one outcome of a boolean test reaches, when a
+        // transfer into the same destination is on the other outcome.
+        let outcomes: Vec<_> = arrow_records.iter().map(|rec| match (&rec.arrow, &rec.effect) {
+            (Arrow::Move { to, .. } | Arrow::Copy { to, .. }, Some(id)) =>
+                bool_edge(tcx, body, facts, id.occurrence.at.block).map(|edge| (to.clone(), edge)),
+            _ => None,
+        }).collect();
+        for (rec, outcome) in arrow_records.iter_mut().zip(&outcomes) {
+            let Some((to, (switch, name, value))) = outcome else { continue };
+            if outcomes.iter().flatten().any(|(other, (s, _, v))| other == to && s == switch && v != value) {
+                rec.condition = Some((name.clone(), *value));
+            }
+        }
         arrow_records.sort();
         arrow_records.dedup();
         // One drawing per equal arrow, but keep every occurrence and loan
@@ -6718,8 +6758,14 @@ impl BodyModel {
             _ => true,
         });
         for end in &mut end_occurrences {
-            end.leg = leg_label(&canonical_sample_leg(&samples[end.sample], end.sample,
-                &continuations, &resumes, &exit_paths, &nesting, &after_join));
+            let leg = canonical_sample_leg(&samples[end.sample], end.sample,
+                &continuations, &resumes, &exit_paths, &nesting, &after_join);
+            end.leg = leg_label(&leg);
+            // (G3: an end not on a switch edge, in an arm that shares its
+            // row with a sibling, is on its innermost written arm's path.)
+            if end.path.is_none() && end.qualify_path {
+                end.path = leg.iter().rev().find_map(|&arm| release_ends::arm_path(tcx, arm));
+            }
         }
         // Preserve MIR order within each boundary, including distinct ends
         // that happen to have identical display coordinates.

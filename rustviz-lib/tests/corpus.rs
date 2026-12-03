@@ -29754,7 +29754,7 @@ fn issue_1972_method_iterator_exhaustion_keeps_the_release() {
     // dot names it as the holder whose borrow ended.
     check_review_tip(&svg, "xs@L24:dot:", if single { &[
         "the value xs points to is no longer borrowed through xs",
-        "its holder, the `for` loop's iterator, was last used at L22",
+        "it was last used at L22 by its holder, the `for` loop's iterator,",
     ] } else { &[
         "When the iterator runs out of items, its mutable borrow of what xs points to ends.",
         "This borrow no longer restricts access to what xs points to",
@@ -29768,7 +29768,7 @@ fn issue_1972_exhaustion_leaves_a_separate_shared_loan() {
     check_review_tip(&svg, "values@L71:dot:", if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { &[
         "This borrow ends, but another loan of values is still live.",
         "The borrow checker keeps values borrowed while saved is in use.",
-        "its holder, the `for` loop's iterator, was last used at L69",
+        "it was last used at L69 by its holder, the `for` loop's iterator,",
     ] } else { &[
         "When the iterator runs out of items, its shared borrow of values ends. This borrow no longer restricts access to values.",
         "saved's shared borrow still prevents writes to values.",
@@ -29794,7 +29794,7 @@ fn issue_1972_exhaustion_releases_the_initialized_field() {
     // compiles after iteration, while pushing on the backedge is E0502.
     check_review_tip(&svg, "pair.items@L98:dot:", &[
         "pair.items's resource is no longer immutably borrowed",
-        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "its holder, the `for` loop's iterator, was last used at L96" } else {
+        if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "it was last used at L96 by its holder, the `for` loop's iterator," } else {
         "When the iterator runs out of items, its shared borrow of pair.items ends. This borrow no longer restricts access to pair.items" },
     ], &["shared borrow of pair ends", "pair is no longer immutably borrowed"]);
 }
@@ -31687,7 +31687,7 @@ fn review_titles_stacked_move_1875() {
         // r's loan starts and ends on row 65 before the move: the shared
         // interval is the dot, in MIR order.
         let dot = tooltip_of_id(&svg, "arr@L65:dot:").unwrap();
-        let order = ["arr's resource is immutably borrowed by r", "The borrow ended here; its holder r isn't used again on this path.", "arr's resource is moved into drop"]
+        let order = ["arr's resource is immutably borrowed by r", "The borrow ended here; its holder r doesn't use it again on this path.", "arr's resource is moved into drop"]
             .map(|c| dot.find(c).unwrap_or_else(|| panic!("{c:?} in {dot}")));
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{dot}");
         assert!(!dot.contains("arr's value was moved out"), "{dot}");
@@ -33272,13 +33272,21 @@ fn is_approx_note(line: &str) -> bool {
 /// Whether a tooltip line only qualifies the dot's own borrow end (RV3):
 /// when it happens ("This borrow ends when push returns.": the MIR end is
 /// on that call's return edge) or whose it was (D12: "The borrow ended
-/// here; its holder r was last used at L12 on this path."). It isn't
+/// here; it was last used at L12 by its holder r on this path."). It isn't
 /// another event.
 fn is_end_qualifier(line: &str) -> bool {
-    // (Either may carry the end's path label, "On the Else path: ".)
-    let line = line.strip_prefix("On the ").and_then(|rest| rest.split_once(" path: ")).map_or(line, |(_, rest)| rest);
+    // (Each may carry the end's path qualifier, G3: "On the Else path: ",
+    // "On the path that leaves the loop: ", "If the pattern doesn't
+    // match: ", "On one path inside this macro invocation: ".)
+    let line = line.split_once(": ").filter(|(q, _)| q.starts_with("On ") || q.starts_with("If the pattern"))
+        .map_or(line, |(_, rest)| rest);
+    // (cx-rv3-ends1: REL.C3's reason clauses, one per template, `end_why_line`.)
     line.starts_with("This borrow ends when ") && line.ends_with(" returns.")
-        || line.starts_with("The borrow ended here; its holder ")
+        || line.starts_with("The borrow ended here; ")
+        || line.ends_with(" uses this borrow for the last time here.")
+        || line.ends_with(" isn't used while it holds this borrow, so the borrow ends right away.")
+        || line.starts_with("This borrow was last used at L")
+        || line.contains(" doesn't use this borrow again on this path")
 }
 
 /// Like `dots_with_tooltip`, for a dot that may share its event with
@@ -33338,9 +33346,7 @@ fn dots_with_lifecycle(svg: &str, text: &str) -> Vec<(f64, f64)> {
             } else { line.as_str() };
             lifecycle_clause_is(line, text) || clause.starts_with("This loan was held in ")
                 || clause.starts_with("This borrow of ") && clause.contains(" ended here")
-                || clause.starts_with("This borrow ends when ") && clause.ends_with(" returns.")
-                || clause.starts_with("The borrow ended here; ")
-                    && (clause.contains(" was last used at L") || clause.ends_with(" isn't used again on this path."))
+                || is_end_qualifier(line)
         }))
 }
 
@@ -49954,7 +49960,7 @@ fn p4_arm_identity_capture_ends_on_the_pattern_edge() {
     // and names c2. The else path's call is c2's last use: its arrow.)
     if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
         assert!(tooltip_of_id(&svg, "c2>s@L22:arrow:static_die").is_none());
-        check_review_tip(&svg, "s@L22:dot:static_reacquire", &["no longer immutably borrowed", "its holder c2 isn't used again on this path"], &[]);
+        check_review_tip(&svg, "s@L22:dot:static_reacquire", &["no longer immutably borrowed", "its holder c2 doesn't use it again on this path"], &[]);
     } else {
         // The default renderer retains its legacy release arrow; it does
         // not yet apply D12's requirement of a live holder endpoint.
@@ -49974,7 +49980,7 @@ fn p4_arm_identity_capture_ends_on_the_pattern_edge() {
 fn p4_arm_identity_continue_ends_the_iterator_item() {
     let svg = run_with_local_backend("let_temp_dropped_at_break").timeline_panel_string();
     // Continue ends this iteration's binding. The iterator can supply the next one.
-    check_review_tip(&svg, "x@L12:dot:", if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { &["x stops using its shared reference", "the borrow stays live in the loop's iterator"] } else { &["The iterator still keeps the collection borrowed."] }, &["no longer restricts access"]);
+    check_review_tip(&svg, "x@L12:dot:", if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { &["x stops using its shared reference", "The borrow stays live in the loop's iterator"] } else { &["The iterator still keeps the collection borrowed."] }, &["no longer restricts access"]);
     // D10: RV3_SINGLE keeps xs's stroke through the `continue` (an
     // unforked column of a leaving arm gets no stop bar).
     assert!(env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") || tooltip_of_id(&svg, "xs@L12:stop_bar").is_some());
@@ -56960,8 +56966,11 @@ fn single_typed_borrows_q_occ() {
     let tips: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("r@L4:dot:")))
         .filter_map(|n| n.attribute("data-rv-id")).flat_map(|id| single_mark_titles(&svg, "dot", id)).collect();
     assert!(!tips.is_empty());
+    // (cx-rv3-ends1: that successor is the `if`'s, `is_empty()` true: the
+    // end names it, G3.)
     for tip in tips {
-        assert!(tip.contains("On an outgoing branch, r's immutable borrow ends; this is the borrow of s"), "{tip}");
+        assert!(tip.contains("On the If path: r's immutable borrow ends; this is the borrow of s"), "{tip}");
+        assert!(!tip.contains("On an outgoing branch, r's immutable borrow ends"), "{tip}");
         assert!(!tip.contains("r's mutable borrow ends"), "{tip}");
     }
 }
@@ -57503,7 +57512,7 @@ fn single_release_occurrences_use_the_exact_edge() {
     }
     let svg = run_with_local_backend("borrow_end_nll").timeline_panel_string();
     let text = rv_elements(&svg, "z@L60:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("holder n was last used at L58"), "{text}");
+    assert!(text.contains("it was last used at L58 by its holder n"), "{text}");
     assert!(!rv_elements(&svg, "n>z@L60:").iter().any(|(id, ..)| id.contains(":arrow:")), "an arrow acts from a dead holder");
     // MIR reads r again only on the If successor. Its copy into q before
     // the fork is r's last read only on the Else successor.
@@ -57513,7 +57522,7 @@ fn single_release_occurrences_use_the_exact_edge() {
     assert!(!text.contains("last use of this reference in r on this path"), "{text}");
     let svg = run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string();
     let text = rv_elements(&svg, "a@L22:").iter().map(|(_, t, ..)| t.as_str()).collect::<Vec<_>>().join("\n");
-    assert!(text.contains("holder copy.0 was last used at L21"), "{text}");
+    assert!(text.contains("it was last used at L21 by its holder copy.0"), "{text}");
     assert!(!rv_elements(&svg, "copy.0>a@L22:").iter().any(|(id, ..)| id.contains(":arrow:")), "a sibling field cannot keep this holder alive");
     // Removing sibling-cell fallback must not let an older uninitialized
     // ancestor cell describe a later initialized scope end.
@@ -59402,10 +59411,26 @@ fn contract_audited_records_mf3() {
             failures.push(format!("false alarm {fixture} {var}@{row}: {matches:#?}"));
         }
     }
+    // (cx-rv3-ends1 repaired three of these drawings: their records still
+    // owe the fact, intU7's text, which omitted it, is still caught, and the
+    // drawing now states it.)
+    for (fixture, var, row, fact, args, historical) in [
+        ("rv3_issues/1804_or_pattern_sibling_bindings", "t.2", 3, "boolean_path", &["t.0", "false"][..], "Move from t.2 to x"),
+        ("edition2024/chain_multiline_split_1291", "r", 54, "end_path", &["If"][..], "On an outgoing branch, r's mutable borrow ends; this is the borrow of c"),
+        ("unused_arm_binding_move_1503", "v", 30, "unused_holder", &["x"][..], "v's resource is no longer immutably borrowed"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let js = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let owed = js.iter().any(|m| m.var == var && m.line == row && m.required.iter().any(|q| q.2 == fact && q.3 == args));
+        if !owed || common::contract::states(fact, &args, historical) {
+            failures.push(format!("missed omission {fixture} {var}@{row}: {fact}"));
+        }
+        if js.iter().any(|m| m.var == var && m.line == row && m.missing.iter().any(|q| q.2 == fact)) {
+            failures.push(format!("still omitted {fixture} {var}@{row}: {fact}"));
+        }
+    }
     for (fixture, var, row, fact) in [
-        ("rv3_issues/1804_or_pattern_sibling_bindings", "t.2", 3, "boolean_path"),
-        ("edition2024/chain_multiline_split_1291", "r", 54, "end_path"),
-        ("unused_arm_binding_move_1503", "v", 30, "unused_holder"),
         ("ref_column_styles_1860", "w", 35, "name"),
     ] {
         let rv = run_with_local_backend(fixture);
@@ -59456,4 +59481,87 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     for (id, tip, ..) in slants { assert!(!tip.contains("n holds"), "{id}: {tip}"); }
     // (Control: after the `let` finishes, the binding's own state is said.)
     check_review_tip(&svg, "n@L81:dot:", &["n is bound to a copyable value here, where its `let` finishes"], &[]);
+}
+
+/// cx-rv3-ends1: an end says why it is where it is (REL.C3, the model's
+/// `EndOccurrence::why`) and which path it is on (G3, `EndOccurrence::path`),
+/// with one template per reason and per path kind. Each claim was checked
+/// against rustc (the ends1 report's probes: E0499 while o2's lifetime still
+/// covers c's loan; E0502 inside the `while let` body but not after it;
+/// acceptance where the loan ended: right after c's unused store, in the
+/// let-else's `else`, after `assert_eq!`). Each pin fails on intU7, which
+/// said "On an outgoing branch" or gave no reason.
+#[test]
+fn single_ends1_end_reasons_and_paths() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, must, must_not) in [
+        // Reasons. A holder's last use, on the lender's dot.
+        ("book/x08_mut_ref_deref_compound_main", "n@L4:dot:", &["n's value is no longer mutably borrowed", "r uses this borrow for the last time here."][..], &[][..]),
+        // A holder given the reference and never used with it.
+        ("basic_if12", "y@L8:dot:", &["c isn't used while it holds this borrow, so the borrow ends right away."], &[]),
+        // D12: the holder's last use of this borrow, not of the place (which
+        // can get another value and be used again).
+        ("book/c8_04_vec_for_ref", "v@L5:dot:", &["The borrow ended here; it was last used at L3 by its holder, the `for` loop's iterator, on this path."],
+            &["iterator, was last used at"]),
+        // D2 where the loan goes on: present tense (rustc: c.push between
+        // h2's and o2's last uses is E0499).
+        ("borrow_end_nll", "h2@L44:dot:", &["h2 stops using its mutable reference; the borrow continues.",
+            "The borrow checker keeps this loan live until o2's last use, because o2's single lifetime also covers the reference o2 held before."],
+            &["The borrow checker kept it borrowed until"]),
+        // A caller's loan goes on (D14), on the `?`'s early return.
+        ("book/x15_question_in_main_style", "b@L4:dot:", &["On the early-return `?` at L4:C18 path: b doesn't use this borrow again on this path; the caller's value stays borrowed."],
+            &["If the `?` here returns early, on the"]),
+        // Paths. An arm, from the switch edge's committed arm.
+        ("book/c10_01_largest_generic", "largest@L4:dot:", &["On the If path: largest's immutable borrow ends; this is the borrow of an element of *list"],
+            &["On an outgoing branch, largest's"]),
+        // A loop's test: where it leaves the loop, where it runs the body.
+        ("deref_write_ends_borrow", "it@L9:dot:", &["On the path that leaves the loop: it's mutable borrow ends; this is the borrow of v",
+            "On the path that leaves the loop: This borrow was last used at L7 by it on this path."], &["On an outgoing branch"]),
+        ("ctor_cond_assign_holder_1470", "a@L67:dot:", &["On the path that runs the loop's body: a's resource is no longer immutably borrowed"], &["On an outgoing branch"]),
+        // A `let … else` that doesn't match, inside an `else` arm.
+        ("nested_let_else_1935", "o@L5:dot:static_reacquire", &["On the Else path, if the pattern doesn't match: o's resource is no longer immutably borrowed"],
+            &["On an outgoing branch"]),
+        // A macro's own `if` is no path the student wrote.
+        ("book/c15_01_box_deref", "x@L4:dot:", &["On one path inside this macro invocation: x's value is no longer immutably borrowed"],
+            &["On an outgoing branch, x's", "On the If path: x's", "On the Else path: x's"]),
+        // A `?`'s outcome is named (its desugared arms are struct patterns).
+        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value (on the successful `?` at L2:C13 path)"], &["(on this control-flow path)"]),
+        // One release arrow for ends on both arms of a one-line `if`.
+        ("rv3_facts_review_1833", "r>x@L20:arrow:", &["On the If and Else paths: r's mutable borrow of x ends."], &[]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, must, must_not);
+    }
+    // The contract finds every reason and path these marks owe stated
+    // (intU7 missed each: Book's whole G3 and REL.C3 share, and one mark of
+    // each other family).
+    for (fixture, marks) in [
+        ("book/c10_01_largest_generic", &[("item", 4), ("largest", 4), ("list", 4)][..]),
+        ("book/c4_07_first_word_loop", &[("s", 4)]), ("book/c4_09_first_word_str", &[("s", 4)]),
+        ("book/c13_03_fnmut_counter", &[("count", 5)]), ("book/c13_10_iter_next", &[("v1", 5)]),
+        ("book/c13_12_closure_borrow_then_use", &[("list", 5)]), ("book/c15_03_ref_deref", &[("x", 5)]),
+        ("book/c8_14_hashmap_entry", &[("map", 8)]), ("book/c9_04_question_option", &[("v", 3)]),
+        ("book/m_17_borrow_mut_then_read", &[("x", 4)]), ("book/x08_mut_ref_deref_compound_main", &[("n", 4)]),
+        ("basic_if12", &[("y", 8)]), ("borrow_end_nll", &[("hold", 21), ("h2", 44)]),
+        ("aggregate_hold_end_1941", &[("copy", 113)]), ("arm_ref_handoff_1333", &[("r", 8)]),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        for &(var, row) in marks {
+            let gaps: Vec<_> = judged.iter().filter(|m| m.var == var && m.line == row)
+                .flat_map(|m| m.missing.iter().filter(|q| q.0 == "G3" || q.0 == "REL.C3").map(move |q| (q.clone(), m.text.clone()))).collect();
+            assert!(gaps.is_empty(), "{fixture} {var}@L{row} misses {gaps:?}");
+        }
+    }
+}
+
+/// cx-rv3-ends1: an or-pattern arm's label (`"hi" | "ab"`) is one path, not
+/// two clauses of the mark (it failed on intU7's reader).
+#[test]
+fn contract_phrase_or_pattern_labels_ends1() {
+    use common::contract::states;
+    let label = vec!["\"hi\" | \"ab\"".to_owned()];
+    assert!(states("end_path", &label, "On the \"hi\" | \"ab\" path: s4's resource is no longer immutably borrowed"));
+    assert!(!states("end_path", &label, "On an outgoing branch, s4's resource is no longer immutably borrowed"));
+    assert!(!states("exact_path", &label, "On the \"hi\" path: x | \"ab\" is not a label"));
 }

@@ -991,12 +991,9 @@ pub(super) fn dot(
             && end.holders.iter().any(|h| (h.live || h.proven) && is_here(&h.place)))
         .flat_map(|(_, end)| {
             let mut allowed = Vec::new();
-            if end.qualify_path {
-                if let Some(label) = leg_arms(&end.leg).into_iter().rev()
-                    .find_map(|(branch, arm)| ctx.body.arm_labels.get(&branch)?.get(arm).cloned()) {
-                    allowed.push(format!("On the {label} path: "));
-                }
-            } else if end.conditional { allowed.push("On an outgoing branch, ".to_owned()); }
+            // (The renderer's own path qualifier for this end, G3.)
+            let qualifier = super::on_end_path(ctx.body, end, m.line, "");
+            if !qualifier.is_empty() { allowed.push(qualifier); }
             if let Some(info) = ctx.table.loan(ctx.body.function, end.loan) {
                 // A qualifier identifies the resolved borrowed place, not
                 // merely its root variable (v and the data behind v differ).
