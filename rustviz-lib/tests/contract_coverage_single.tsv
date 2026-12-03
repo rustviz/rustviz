@@ -6643,3 +6643,14 @@ write_through_mut_ref_to_ref_897	WRITE.R2	1	0
 xml_operand_tooltip_1049	CENSUS.DROP	3	0
 zero_height_bracket_1611	REF.R2	2	0
 zero_height_bracket_1611	REL.R2	2	0
+rv3_call_result_projections	ARROW.F1	0	1
+rv3_call_result_projections	ARROW.R2	1	0
+rv3_call_result_projections	CENSUS.DROP	1	0
+rv3_call_result_projections	OWN.C1	1	0
+rv3_call_result_projections	REF.R2	4	0
+rv3_call_result_projections	REL.H1	1	0
+rv3_call_result_projections	REL.R2	1	0
+rv3_return_provenance	ARROW.F1	0	4
+rv3_return_provenance	CENSUS.TRANSFER	1	0
+rv3_return_provenance	OWN.R1	1	0
+rv3_return_provenance	REF.R2	8	0

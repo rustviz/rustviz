@@ -8329,3 +8329,35 @@ mod still_borrowed_with_lend_tests {
         assert!(still_borrowed_with_lend(&still, &event_dot_static_lend(&n("w"), &n("x"), false, false)).is_none());
     }
 }
+
+/// Present an exact call-result place. Names and offsets come from typed MIR
+/// projections, never from the destination's name or an `inside` string.
+pub(crate) fn projected_call_result(
+    origin: &crate::facts::draw_model::CallResultOrigin, callee: &str, destination: &str, copied: bool,
+) -> String {
+    use crate::facts::draw_model::ResultProjection;
+    let mut value = format!("the value {}() returns", styled_name_html(callee));
+    for step in &origin.projection {
+        value = match step {
+            ResultProjection::Deref => format!("the value pointed to by {value}"),
+            ResultProjection::Variant(name) => {
+                format!("the {} payload of {value}", styled_name_html(name))
+            }
+            ResultProjection::Field(name) => format!("field {} of {value}", styled_name_html(name)),
+            ResultProjection::Element { offset: Some(offset), from_end: false } => format!("element {offset} of {value}"),
+            ResultProjection::Element { offset: Some(offset), from_end: true } => format!("element {offset} from the end of {value}"),
+            ResultProjection::Element { offset: None, .. } => format!("an element of {value}"),
+            ResultProjection::Subslice { from, to, from_end } => {
+                let end = if *from_end { if *to == 0 { String::new() } else { format!("len - {to}") } } else { to.to_string() };
+                format!("the subslice [{from}..{end}] of {value}")
+            }
+        };
+    }
+    let destination = styled_name_html(destination);
+    match origin.borrow {
+        Some("mut") => format!("{destination} receives a mutable reference to {value}; the data is not copied"),
+        Some(_) => format!("{destination} receives a shared reference to {value}; the data is not copied"),
+        None if copied => format!("Copy of {value} to {destination}"),
+        None => format!("Move of {value} to {destination}"),
+    }
+}

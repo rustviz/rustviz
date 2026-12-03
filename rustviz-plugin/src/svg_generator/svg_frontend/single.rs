@@ -618,9 +618,14 @@ fn model_arrow_events(
             for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} from_call {:?} via {:?} staged_branch_result {}",
                 body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.from_call, rec.via, rec.staged_branch_result); }
         }
-        // The calls MIR makes on each row (records at a `Call` terminator).
-        let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter()
-            .filter_map(|r| Some((arrow_row(&r.arrow), r.call.as_deref()?.rsplit("::").next()?.to_owned()))).collect();
+        // A projected result can be extracted on a later arm row. Keep
+        // the producer's MIR call row independently of that transfer row.
+        let row_calls: BTreeSet<(usize, String)> = body.model.arrow_records.iter().flat_map(|r| {
+            let at_transfer = r.call.as_deref().map(|c| (arrow_row(&r.arrow), c.rsplit("::").next().unwrap_or(c).to_owned()));
+            let at_producer = r.call_result.as_ref().zip(r.from_call.as_deref())
+                .map(|(o, c)| (o.row, c.rsplit("::").next().unwrap_or(c).to_owned()));
+            at_transfer.into_iter().chain(at_producer)
+        }).collect();
         // (RV3_CONTRACT: the arrows drawn, by row and fact endpoints.)
         let mut drawn: BTreeSet<(usize, String, String)> = BTreeSet::new();
         for arrow in &body.model.arrows {
@@ -637,7 +642,9 @@ fn model_arrow_events(
             // normal return edge, not `std::process::exit`.)
             let result_call = recs.iter().filter(|r| r.edge.is_some())
                 .find_map(|r| r.from_call.clone().or_else(|| r.call.clone()));
-            let rec = recs.iter().find(|r| r.from_call.is_some() || r.via.is_some() || r.call.is_some() || r.projected).or(recs.first()).copied();
+            let rec = recs.iter().find(|r| r.call_result.as_ref().is_some_and(|o| !o.projection.is_empty() || o.borrow.is_some()))
+                .or_else(|| recs.iter().find(|r| r.from_call.is_some() || r.via.is_some() || r.call.is_some() || r.projected))
+                .or(recs.first()).copied();
             let via = recs.iter().find_map(|r| r.via.clone());
             // The place the record names, when the column it's drawn on is
             // another (a pointee `*b` drawn on `b`'s column, a field `p.a`
@@ -673,11 +680,14 @@ fn model_arrow_events(
             let row = arrow_row(arrow);
             if [&from, &to].iter().any(|n| column(n).is_none() && protocol(body, row, n).is_some()) { continue; }
             if is_caller(&to) && column(&from).is_none() && body.model.return_is_unit { continue; }
+            let Some((r, y)) = y_of(row) else { continue };
             // (A projected place with a column of its own, `p.a`, is drawn
             // from that column; one with no column of its own, `(opt as
             // Some).0` or `o.0`, from the drawn column of its MIR place.)
             // (A pointee, `*b`, is never its reference's own column.)
-            let own_column = |l: &str| !l.starts_with('*') && !l.starts_with('(') && column(l).is_some();
+            let own_column = |l: &str| !l.starts_with('*') && !l.starts_with('(') && column(l).is_some()
+                && (rec.is_none_or(|r| r.via.is_none())
+                    || shown(l).is_some_and(|n| col_dots.contains_key(&(body.fn_line, n, y))));
             let mut t2_projected = false;
             let from = match rec.filter(|_| named.is_some()).and_then(|r| r.place_label.as_ref()) {
                 Some(l) if own_column(l) => l.clone(),
@@ -693,7 +703,6 @@ fn model_arrow_events(
             };
             let named = named.filter(|label| !matches!(arrow, Arrow::Release { .. }) && shown(&from).as_deref() != Some(label.as_str()));
             if callee(&from).ends_with('!') || callee(&to).ends_with('!') { continue; }
-            let Some((r, y)) = y_of(arrow_row(arrow)) else { continue };
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.fn_line, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { continue; }
@@ -995,6 +1004,28 @@ fn model_arrow_events(
                         _ => unreachable!(),
                     };
                     titles.insert(id, title);
+                } else if let Some(origin) = rec.and_then(|r| r.call_result.as_ref())
+                    .filter(|o| !o.projection.is_empty() || o.borrow.is_some()) {
+                    let (_, to_ty) = ResourceAccessPoint_extract(&ev);
+                    let to_name = if matches!(to_ty, ResourceTy::Caller) { "the caller".to_owned() } else { to_ty.name() };
+                    // One drawn arrow may stand for several MIR transfers.
+                    // Do not choose one projection as their definite source.
+                    let alternatives: BTreeSet<_> = recs.iter().filter_map(|r| r.call_result.as_ref().map(|o|
+                        crate::svg_generator::hover_messages::projected_call_result(
+                            o, r.from_call.as_deref().unwrap_or(&from_name), &to_name,
+                            r.copy_value.unwrap_or(copied || matches!(arrow, Arrow::Copy { .. })),
+                        ))).collect();
+                    let title = if alternatives.len() > 1 {
+                        format!("Depending on the transfer, one of the following applies: {}", alternatives.into_iter().collect::<Vec<_>>().join("; or: "))
+                    } else {
+                        crate::svg_generator::hover_messages::projected_call_result(
+                            origin, result_call.as_deref().unwrap_or(&from_name), &to_name, copied || matches!(arrow, Arrow::Copy { .. }),
+                        )
+                    };
+                    titles.insert(id, title);
+                } else if matches!(arrow, Arrow::Return { .. }) && from_fn && rec.is_some_and(|r| !r.provenance_known) {
+                    let kind = if rec.and_then(|r| r.copy_value) == Some(false) { "mutable reference" } else { "shared reference" };
+                    titles.insert(id, format!("The caller receives the {kind} {}() returns; the data it points to is not copied. The reference remains subject to the call's lifetime constraints; its referent is not established here", styled_name_html(&from_name)));
                 } else if return_reborrow {
                     let (from_ty, _) = ResourceAccessPoint_extract(&ev);
                     let kind = if rec.is_some_and(|r| r.transfer == "mut") { "a mutable reference" } else { "a reference" };
@@ -1013,7 +1044,14 @@ fn model_arrow_events(
                     };
                     let source = styled_name_html(&named.clone().unwrap_or_else(|| from_ty.name()));
                     let to_name = to_place.clone().unwrap_or_else(|| to_ty.name());
-                    titles.insert(id, format!("{what} from {source} to {} (via {})", styled_name_html(&to_name), styled_name_html(v)));
+                    let title = if rec.is_some_and(|r| !r.provenance_known) {
+                        let kind = if matches!(arrow, Arrow::Borrow { kind: "mut", .. }) { "mutable" } else { "shared" };
+                        format!("The {kind} borrow of {} stays live while {} is in use because of {}'s lifetime constraint; the result's referent, if any, is not established here",
+                            source, styled_name_html(&to_name), styled_name_html(v))
+                    } else {
+                        format!("{what} from {source} to {} (via {})", styled_name_html(&to_name), styled_name_html(v))
+                    };
+                    titles.insert(id, title);
                 } else if let Some(place) = named {
                     let what = match &ev {
                         ExternalEvent::Copy { .. } => "Copy",
@@ -1067,8 +1105,8 @@ fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
     // The model's tag (A's `ArrowRecord::protocol` / `from_protocol`, from the
     // call's lang item) decides where there is one: a call on this row to this callee.
     let mut tag = None;
-    for r in body.model.arrow_records.iter().filter(|r| arrow_row(&r.arrow) == line) {
-        if r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
+    for r in &body.model.arrow_records {
+        if arrow_row(&r.arrow) == line && r.call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
             tag = tag.or(match r.protocol {
                 Some("for-loop") => Some(Protocol::ForLoop),
                 Some("try") => Some(Protocol::Try),
@@ -1078,7 +1116,8 @@ fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
                 _ => None,
             });
         }
-        if r.from_call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
+        if (arrow_row(&r.arrow) == line || r.call_result.as_ref().is_some_and(|o| o.row == line))
+            && r.from_call.as_deref().is_some_and(|c| c.rsplit("::").next() == Some(last)) {
             tag = tag.or(match r.from_protocol {
                 Some("for-loop") => Some(Protocol::ForLoop),
                 Some("try") => Some(Protocol::Try),
@@ -2190,8 +2229,10 @@ impl<'a> Ctx<'a> {
                                 Protocol::Index => format!("the indexing{via}"),
                                 Protocol::Deref => unreachable!("filtered above"),
                             };
-                            lines.push(if mutable { format!("{n}'s {res} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
-                                else { format!("{n}'s {res} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
+                            let borrowed = if self.rap.is_ref() && through { format!("the value reached through {n}") }
+                                else { format!("{n}'s {res}") };
+                            lines.push(if mutable { format!("{borrowed} is {how} borrowed by {what}; {n} can't be used while the borrow is live") }
+                                else { format!("{borrowed} is {how} borrowed by {what}; {n} is read-only while the borrow is live") });
                             continue;
                         }
                         let by = self.macro_or_callee(b.row, AnnKind::Lend { mutable }).map(|(c, _)| c)

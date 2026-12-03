@@ -40078,7 +40078,11 @@ fn field_write_in_an_arm_ends_the_old_loan_after_the_join() {
 #[test]
 fn arrowhead_stops_before_a_call_icon_on_its_dot() {
     let tl = run_with_local_backend("edition2024/if_let_chain_first_part").timeline_panel_string();
-    let arrows = arrow_points(&tl, "Move from wrap to w");
+    let title = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        // MIR extracts the String from wrap's Some payload.
+        "Move of field 0 of the Some payload of the value wrap() returns to w"
+    } else { "Move from wrap to w" };
+    let arrows = arrow_points(&tl, title);
     assert_eq!(arrows.len(), 1, "{:?}", arrows);
     // The shaft is written source first and ends 12.75px short of the
     // head's tip; the arrow runs left, into `w`.
@@ -54661,7 +54665,9 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("box_deref_move_if_no_else_905").timeline_panel_string();
     assert!(tip(&svg, "String::from>Box::new@L10:arrow:move").is_some_and(|t| t.contains("String::from") && t.contains("Box::new")));
     let svg = run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string();
-    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move from pop to s"));
+    // MIR moves ((_temp as Some).0): s receives the String payload, not
+    // the Option<String> returned by pop.
+    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move of field 0 of the Some payload of the value pop() returns to s"));
     // T1 soundness: a borrowed temporary (`let r = &String::from("e")`) does NOT move to `r`.
     let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
     assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
@@ -54682,7 +54688,10 @@ fn missing_transfers_m2_t1_to_t4() {
     assert_eq!(unbox, "Move from *b to the caller");
     assert!(!unbox.contains("b's resource is moved"), "{unbox}");
     let svg = run_with_local_backend("return_call_reborrow").timeline_panel_string();
-    assert!(tip(&svg, "v>caller@L10:arrow:copy").is_some_and(|t| t.contains("mutable reference") && t.contains("returned to the caller")));
+    // MIR returns unwrap's &mut i32. Its signature does not by itself
+    // identify the referent; this call chain has no exact origin summary.
+    assert!(tip(&svg, "unwrap>caller@L10:arrow:move").is_some_and(|t| t.contains("mutable reference") && t.contains("value unwrap() returns") && !t.contains("Depending on the transfer")));
+    assert!(tip(&svg, "v>caller@L10:arrow:copy").is_none());
     assert!(tip(&svg, "rows>caller@L30:arrow:copy").is_none(), "inner lifetime return must not claim rows stays borrowed");
     assert!(tip(&svg, "names>caller@L36:arrow:copy").is_none(), "copied_out return must not claim names stays borrowed");
     // T4: loans carried by a call result (`as_str`, `downgrade`, `Index::index`),
@@ -54695,7 +54704,7 @@ fn missing_transfers_m2_t1_to_t4() {
     assert!(tip(&svg, "people>first@L8:arrow:static_borrow").is_some());
     let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
     let by = tip(&svg, "b>y@L20:arrow:static_borrow").expect("b.iter() borrow");
-    assert!(by.contains("(via iter)"), "{by}");
+    assert!(by.contains("iter's lifetime constraint"), "{by}");
     assert!(!by.contains("iter_mut"), "{by}");
 }
 
@@ -54754,13 +54763,18 @@ fn arrow_coercion_keeps_typed_pointee_fix2() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, id, expected) in [
         ("box_deref_call_lender_1505", "b>h@L27:arrow:static_borrow", "Immutable borrow from *b to h (via id)"),
-        ("box_deref_call_lender_1505", "b>f@L28:arrow:static_borrow", "Immutable borrow from *b to f (via first)"),
         ("rv3_arrow_operand_provenance", "boxed>view@L33:arrow:static_borrow", "Immutable borrow from *boxed to view (via identity)"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let tip = rv_elements(&svg, id).into_iter().find(|(i, ..)| i == id).map(|(_, t, ..)| t);
         assert_eq!(tip.as_deref(), Some(expected), "{fixture}: must name the String pointee, not the Box shell");
     }
+    // first's indexing call has no exact return summary. MIR nevertheless
+    // reborrows the String behind the Box for its lifetime constraint.
+    let svg = run_with_local_backend("box_deref_call_lender_1505").timeline_panel_string();
+    let marks = rv_elements(&svg, "b>f@L28:arrow:static_borrow");
+    assert!(marks.iter().any(|(_, text, ..)| text.contains("borrow of *b") && text.contains("first's lifetime constraint")), "{marks:?}");
+    assert!(!marks.iter().any(|(_, text, ..)| text.contains("Immutable borrow from *b to f")), "{marks:?}");
 }
 
 #[test]
@@ -55038,4 +55052,93 @@ fn contract_check_reads_write_and_copy_wording_intt1d() {
     assert!(claims("reassign_word", &args("r"), "r is assigned a new value").is_some());
     assert!(claims("copyable_word", &args("user2"), "user2 is bound to a copyable value").is_some());
     assert_eq!(claims("copyable_word", &args("user2"), "A value is copied for a component of user2"), None);
+}
+
+/// rustc MIR returns the address of GLOBAL from unrelated and Redirect::deref;
+/// running this fixture prints points_to_input=false, identity=true. A single
+/// input lifetime only restricts use; it does not prove the returned referent.
+#[test]
+fn single_return_provenance_requires_value_flow() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_return_provenance").timeline_panel_string();
+    // String::as_str's exact compiler summary is available even when the
+    // String belongs to the caller. Preserve its true teaching clause.
+    let control = run_with_local_backend("shared_ref_holding_mut_loan_1122").timeline_panel_string();
+    assert!(rv_elements(&control, "s>caller@L4:").iter().any(|(_, text, ..)|
+        text.contains("reference into *s") && text.contains("data it points to is not copied")));
+    let standard_deref = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
+    assert!(rv_elements(&standard_deref, "s>compact@L39:arrow:").iter().any(|(_, text, ..)|
+        text == "Immutable borrow from s to compact (via Deref::deref)"));
+    // These unit-returning callees push the reference into a mutable
+    // Vec argument (independent MIR); they are stores, not call results.
+    for (fixture, prefix, expected) in [
+        ("stored_borrow_derived_holder_1015", "k>vk@L112:arrow:", "Immutable borrow from k to vk (via keepv)"),
+        ("stored_borrow_sharers_974", "x>w@L42:arrow:", "Immutable borrow from x to w (via keep_ref)"),
+        ("known_bugs/1732_stored_loan_kinds", "r>dest@L24:arrow:", "Immutable borrow from *r to dest (via id)"),
+    ] {
+        let control = run_with_local_backend(fixture).timeline_panel_string();
+        assert!(rv_elements(&control, prefix).iter().any(|(_, text, ..)| text == expected));
+    }
+
+    let returns = rv_elements(&svg, "x>").into_iter().filter(|(id, ..)| id.contains("caller")).collect::<Vec<_>>();
+    assert!(!returns.iter().any(|(id, ..)| id.contains("@L4:") || id.contains("@L7:") || id.contains("@L13:")), "invented input provenance: {returns:?}");
+    assert!(returns.iter().any(|(id, text, ..)| id.contains("@L6:") && text.contains("reference") && text.contains("caller")), "identity-return control: {returns:?}");
+    let results = rv_elements(&svg, "outer>");
+    assert!(results.iter().any(|(_, text, ..)| text.contains("value outer() returns")), "{results:?}");
+    let constraint = rv_elements(&svg, "input>result@");
+    assert!(constraint.iter().any(|(_, text, ..)| text.contains("lifetime constraint") && text.contains("is not established here")), "{constraint:?}");
+    assert!(!constraint.iter().any(|(_, text, ..)| text.contains("borrow from input to result")), "{constraint:?}");
+}
+
+/// rustc MIR separately borrows (*temp)[0 of 1] and (*temp)[1:]; runtime
+/// prints full=3 tail=2 x=1 same=false. The other stores extract Pair fields,
+/// an Option payload, and distinct tuple fields, with their own Copy types.
+#[test]
+fn single_call_results_keep_typed_projections() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_call_result_projections").timeline_panel_string();
+    for (prefix, required, forbidden) in [
+        ("as_slice>rest@", "shared reference to the subslice [1..]", "rest receives the value as_slice() returns"),
+        ("as_slice>x@", "shared reference to element 0", "x receives the value as_slice() returns"),
+        ("pair>name@", "Move of field name of the value pair() returns", "Move from pair to name"),
+        ("pair>count@", "Copy of field count of the value pair() returns", "count receives the value pair() returns"),
+        ("pair>caller@", "Move of field name of the value pair() returns", "The caller receives the value pair() returns"),
+        ("pair>consume@", "Copy of field count of the value pair() returns", "The value pair() returns is passed to consume"),
+        ("optional>payload@", "Some payload", "Move from optional to payload"),
+        ("tuple>text@", "Move of field 0", "Move from tuple to text"),
+        ("tuple>number@", "Copy of field 1", "number receives the value tuple() returns"),
+    ] {
+        let marks = rv_elements(&svg, prefix);
+        assert!(marks.iter().any(|(_, text, ..)| text.contains(required)), "{prefix} missing {required:?}: {marks:?}");
+        assert!(!marks.iter().any(|(_, text, ..)| text.contains(forbidden)), "{prefix} false {forbidden:?}: {marks:?}");
+    }
+    let forwarded = run_with_local_backend("anonymous_call").timeline_panel_string();
+    assert_eq!(rv_elements(&forwarded, "world_slice>push_str@").iter()
+        .filter(|(id, ..)| id.contains(":arrow:")).count(), 1, "one transferred reference, one arrow");
+    // The payload is extracted on the arm's row, but get still receives
+    // &o on the call row. Its argument mark must survive that separation.
+    let arguments = run_with_local_backend("pattern_columns_lenders_1201_1222").timeline_panel_string();
+    assert!(rv_elements(&arguments, "o@L57:call:").iter().any(|(_, text, ..)| text.contains("passed to get by shared reference")));
+    // A field's column need not have a dot where the whole struct was
+    // borrowed. Anchor on p while retaining the exact field in the title.
+    let field = run_with_local_backend("inherent_method_receivers").timeline_panel_string();
+    assert!(rv_elements(&field, "p>nm@L37:arrow:").iter().any(|(_, text, ..)| text.contains("from p.name to nm")));
+
+}
+
+/// Book MIR extracts pop's Some payload. get and first_word constrain their
+/// results' lifetimes, but these opaque call summaries do not prove a referent.
+#[test]
+fn single_call_origin_book_pins() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, prefix, required, forbidden) in [
+        ("book/m_05_while_let_pop", "pop>top@", "Some payload", "top receives the value pop() returns"),
+        ("book/c8_03_vec_get_match", "v>third@", "lifetime constraint", "Immutable borrow from v to third"),
+        ("book/c4_09_first_word_str", "my_string>word@", "lifetime constraint", "Immutable borrow from my_string to word"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = rv_elements(&svg, prefix);
+        assert!(marks.iter().any(|(_, text, ..)| text.contains(required)), "{fixture} {prefix}: {marks:?}");
+        assert!(!marks.iter().any(|(_, text, ..)| text.contains(forbidden)), "{fixture} {prefix}: {marks:?}");
+    }
 }
