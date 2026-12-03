@@ -8377,8 +8377,9 @@ pub(crate) fn projected_call_result(
     for step in &origin.projection {
         value = match step {
             ResultProjection::Deref => format!("the value pointed to by {value}"),
-            ResultProjection::Variant(name) => {
-                format!("the {} payload of {value}", styled_name_html(name))
+            ResultProjection::Payload { variant, field } => {
+                let payload = format!("the {} payload of {value}", styled_name_html(variant));
+                match field { Some(field) => format!("field {} of {payload}", styled_name_html(field)), None => payload }
             }
             ResultProjection::Field(name) => format!("field {} of {value}", styled_name_html(name)),
             ResultProjection::Element { offset: Some(offset), from_end: false } => format!("element {offset} of {value}"),

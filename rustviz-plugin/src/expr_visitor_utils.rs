@@ -1773,9 +1773,15 @@ pub fn rc_call_of_expr(call: &Expr, tcx: &TyCtxt) -> Option<RcCall> {
     }
     _ => return None,
   };
+  rc_call_of_def(tcx, def_id, typeck.node_args(callee_id))
+}
+
+/// `rc_call_of_expr`'s rule for a resolved callee and its generic args (a
+/// MIR `Call` terminator's `func` has both).
+pub fn rc_call_of_def<'tcx>(tcx: &TyCtxt<'tcx>, def_id: rustc_hir::def_id::DefId, args: rustc_middle::ty::GenericArgsRef<'tcx>) -> Option<RcCall> {
   if tcx.lang_items().clone_fn() == Some(def_id) {
     // The trait method `Clone::clone`; its `Self` is the first generic arg.
-    let self_ty = typeck.node_args(callee_id).types().next()?;
+    let self_ty = args.types().next()?;
     return rc_kind_of_ty(tcx, self_ty).map(RcCall::Clone);
   }
   // An inherent method of `Rc` / `Arc`: the impl's self type says which.

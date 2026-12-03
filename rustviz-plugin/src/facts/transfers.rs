@@ -23,7 +23,7 @@ pub(crate) struct Transfer {
 
 /// A subvalue of an aggregate, not the aggregate itself. Reuse the value-flow
 /// layer's typed component path, including the enum variant and field name.
-fn component(root: &str, path: &[ReturnPart]) -> String {
+pub(crate) fn component(root: &str, path: &[ReturnPart]) -> String {
     let mut label = root.to_owned();
     for part in path {
         label = match part {

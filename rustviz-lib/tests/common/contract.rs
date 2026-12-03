@@ -140,6 +140,13 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
     match fact {
         "name" => name(arg(0)),
         "names_all" => args.iter().all(|a| name(a)),
+        "names_any" => args.iter().any(|a| name(a)),
+        // A destination's dot: it takes the moved value, the copy, the loan.
+        "received" => match arg(0) {
+            "copy" => any(&lc, &["cop"]),
+            "borrow" => any(&lc, &["borrow", "reference", "refers"]),
+            _ => any(&lc, &["move", "ownership", "receives", "is given", "acquires"]),
+        },
         "part" => {
             let p = arg(0);
             match p {
@@ -255,7 +262,9 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
         "reassign_word" => subject(&[" acquires ownership of a new", " gets a new", " is assigned a new", " is reassigned", " is given a new"])
             .or_else(|| first(&["replacement is stored", "previous resource is dropped", "previous value is dropped", "old value is dropped"])),
         // (`r` itself as the subject: not `*r` or a field `x.r`.)
+        // (Not "An element of grid is …": the subject is the part.)
         "reassign_self" => text.match_indices(arg(0)).filter(|(i, _)| !text[..*i].chars().next_back().is_some_and(|c| ident(c) || c == '*' || c == '.')
+                && !text[..*i].ends_with(" of ")
                 && !text[*i + arg(0).len()..].chars().next().is_some_and(|c| ident(c) || c == '.' || c == '['))
             .find_map(|(i, _)| {
                 let rest = &text[i + arg(0).len()..];
@@ -263,7 +272,11 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                     .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
             }),
         "prev_dropped" => first(&["previous resource is dropped", "old value is dropped", "old resource is dropped", "previous value is dropped"]),
-        "nothing_above" => first(&["no branch above moved", "nothing above moved", "only if no branch above"]),
+        // (D5's false claim is the drop flag as "nothing above moved it"
+        // alone. "If the loop assigned it or no branch above moved it"
+        // names the assignment that sets the flag again.)
+        "nothing_above" => first(&["no branch above moved", "nothing above moved", "only if no branch above"])
+            .filter(|_| !lc.contains("assigned it or no branch above moved it")),
         "not_moved_in_branches" => first(&["isn't moved in any of the branches", "not moved in any of the branches", "wasn't moved in any"]),
         // (not "Part of p's resource is moved", nor "*b's resource": the
         // part named)
@@ -284,7 +297,13 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             let word: String = rest.chars().take_while(|c| ident(*c) || *c == '.').collect();
             (start && !word.is_empty() && rest[word.len()..].starts_with(" holds")).then(|| format!("if {word} holds"))
         }),
-        "out_of_scope" => subject(&[" goes out of scope"]),
+        // (A present claim: not "… is dropped when s goes out of scope",
+        // which says what happens at the scope end, later.)
+        "out_of_scope" => (!arg(0).is_empty()).then(|| text.match_indices(arg(0)).find(|(i, _)|
+                !text[..*i].chars().next_back().is_some_and(ident)
+                && text[*i + arg(0).len()..].starts_with(" goes out of scope")
+                && !text[..*i].ends_with("when ") && !text[..*i].ends_with("until ")))
+            .flatten().map(|_| format!("{} goes out of scope", arg(0))),
         "never_assigned" => ["never assigned", "never been assigned", "was never given"].iter().find_map(|phrase| {
             lc.match_indices(phrase).find_map(|(i, _)| {
                 let clause = lc[..i].rsplit(['.', '|']).next().unwrap_or_default();
@@ -417,26 +436,50 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         let var = c["var"].as_str().unwrap_or("").to_owned();
         let lines: Vec<usize> = c["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_u64().map(|l| l as usize)).collect();
         let line = lines.first().copied().unwrap_or(0);
-        if rule == "CENSUS.TRANSFER" {
+        if rule == "CENSUS.TRANSFER" || rule == "CENSUS.RESULT" {
             let status = c["status"].as_str().unwrap_or("").to_owned();
             let (from, to) = (c["from"].as_str().unwrap_or(""), c["to"].as_str().unwrap_or(""));
-            let kind = "census:transfer".to_owned();
-            let ok = !status.ends_with(" not_drawn") && !status.ends_with(" no_model_arrow");
+            let kind = if rule == "CENSUS.RESULT" { "census:result" } else { "census:transfer" }.to_owned();
+            let fn_line = c["fn_line"].as_u64().unwrap_or(0);
             // (A borrow passed to a call is drawn as the call's icon on the
             // lender's column.)
             // (The census names a place by its variable; a field's arrow
             // starts on the field's column.)
             let root = |v: &str| v.split(['.', '[']).next().unwrap_or(v).to_owned();
-            let drawn_in_svg = !status.ends_with(" drawn") || marks.iter().any(|m| m.line == line && match m.elem.as_str() {
-                "arrow" => root(&m.var) == from || m.var.rsplit("::").next() == Some(from) || root(&m.to) == to || to == "<caller>" && m.to == "caller",
+            let drawn = status.ends_with(" drawn") && marks.iter().any(|m| m.line == line && match m.elem.as_str() {
+                "arrow" => root(&m.var) == from || m.var.rsplit("::").next() == from.rsplit("::").next() || root(&m.to) == to || to == "<caller>" && m.to == "caller",
                 "call" => root(&m.var) == from,
                 _ => false,
             });
+            // A folded transfer (D13, G4): one of its targets' dots on this
+            // row, with the arrows at it and the stroke it starts, states it.
+            let targets: Vec<(String, usize, Vec<(String, String, String, Vec<String>)>)> = c["targets"].as_array().into_iter().flatten()
+                .map(|t| (t["var"].as_str().unwrap_or("").to_owned(), t["line"].as_u64().map_or(line, |l| l as usize),
+                    t["facts"].as_array().into_iter().flatten().map(req_of).collect())).collect();
+            let in_body = |m: &&SvgMark| records.iter().any(|r| r["fn_line"].as_u64() == Some(fn_line) && r["var"].as_str() == Some(m.var.as_str())
+                && r["line"].as_u64() == Some(m.line as u64));
+            let mut stated_by = None;
+            for (target, at, facts) in &targets {
+                // (The target place's own dot; its variable's where the place has none.)
+                let exact = marks.iter().any(|m| m.elem == "dot" && m.line == *at && m.var == *target);
+                for m in marks.iter().filter(|m| m.elem == "dot" && m.line == *at && if exact { m.var == *target } else { root(&m.var) == root(target) }).filter(in_body) {
+                    let text = format!("{} || {}", m.text, neighbours(&m.var, m.line));
+                    if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
+                }
+            }
+            let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow");
+            let ok = drawn || exempt || stated_by.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
+            let mut info: Vec<String> = if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] }
+                else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
+            info.extend(stated_by);
+            if !ok && !targets.is_empty() {
+                info.push(format!("targets: {}", targets.iter().map(|(v, l, _)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
+            }
             out.push(Judged {
                 fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: None, kinds: vec![kind],
-                text: status.clone(), required: vec![req.clone()], missing: if ok && drawn_in_svg { Vec::new() } else { vec![req] },
-                forbidden: Vec::new(), info: if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] } else { Vec::new() },
+                text: status.clone(), required: vec![req.clone()], missing: if ok { Vec::new() } else { vec![req] },
+                forbidden: Vec::new(), info,
             });
             continue;
         }
@@ -588,4 +631,20 @@ fn loan_end_subject_is_the_whole_place() {
     assert!(claims("borrow_ends", &["h.r".to_owned()], field).is_some());
     assert!(claims("borrow_ends", &args, "r's shared borrow ends").is_some());
     assert!(claims("borrow_ends", &args, &format!("{field}; r's shared borrow ends")).is_some());
+}
+
+#[test]
+fn s1_forbidden_families_read_present_claims_only() {
+    let s = vec!["s".to_owned()];
+    // A scope end said to happen later is no claim that it happens here.
+    assert!(claims("out_of_scope", &s, "If the loop assigned it, its resource is dropped when s goes out of scope.").is_none());
+    assert!(claims("out_of_scope", &s, "s goes out of scope. Its resource is dropped.").is_some());
+    // D5: the drop flag as "nothing above moved it" alone is false where an
+    // assignment can set it again; naming that assignment is the true rule.
+    assert!(claims("nothing_above", &[], "It's dropped here only if no branch above moved it.").is_some());
+    assert!(claims("nothing_above", &[], "If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope.").is_none());
+    // A store into a part names the part as the subject.
+    let grid = vec!["grid".to_owned()];
+    assert!(claims("reassign_self", &grid, "An element of grid is assigned a new value; the rest of grid is unchanged").is_none());
+    assert!(claims("reassign_self", &grid, "grid is assigned a new value").is_some());
 }
