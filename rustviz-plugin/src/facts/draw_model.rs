@@ -783,12 +783,8 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
                 && occurrence_protocol(tcx, body, body.terminator_loc(bb)) == Some("closure-call"),
             _ => false,
         }) { return None; }
-    let what = match **kind {
-        rustc_middle::mir::AggregateKind::Tuple => "a tuple".to_owned(),
-        rustc_middle::mir::AggregateKind::Array(_) => "an array".to_owned(),
-        rustc_middle::mir::AggregateKind::Adt(def, variant, ..) => a_value(tcx.adt_def(def).variant(variant).name.as_str()),
-        _ => return None,
-    };
+    // (Named as the constructor is written, as the binding's init says it.)
+    let what = transfers::built_at(tcx, body, &transfers::written_constructors(tcx, body), store)?.noun();
     Some(if assign.0.local == rustc_middle::mir::RETURN_PLACE { format!("{what} returned to the caller") } else { what })
 }
 
@@ -3123,6 +3119,8 @@ pub(crate) struct BodyModel {
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
     pub transfers: Vec<transfers::Transfer>,
+    /// Bindings given a newly built aggregate, with its operands.
+    pub constructions: Vec<transfers::Construction>,
     /// D13's operator/condition-copy exemptions, decided at MIR occurrences.
     pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
@@ -3715,8 +3713,7 @@ fn desugared_statement<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &ModelF
 
 /// `a W value`, `an Option value`.
 fn a_value(name: &str) -> String {
-    let article = if name.starts_with(['A', 'E', 'I', 'O']) { "an" } else { "a" };
-    format!("{article} {name} value")
+    format!("{} {name} value", transfers::article(name))
 }
 
 /// T2: how a text names a value of an aggregate type (`a List value`, `a
@@ -4415,6 +4412,7 @@ impl BodyModel {
         // M0: the one value-flow service every tracer below asks.
         let flow = ModelFlow::new(tcx, body, facts);
         let mut transfers = transfers::collect(tcx, body, facts, &flow);
+        let constructions = transfers::constructions(tcx, body, facts, &flow);
         let transfer_exemptions = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
             if !matches!(ev.fact, Fact::Copy { .. }) { return None; }
             let at = ev.occurrence.at;
@@ -7001,7 +6999,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, identity,
-            transfers, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
+            transfers, constructions, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), places_by_locals, loop_heads,
         }
     }
 

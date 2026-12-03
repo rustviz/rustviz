@@ -52971,8 +52971,16 @@ fn constructor_articles_follow_pronunciation_1950() {
         (10, "ok", "an Ok", "a Ok"),
         (11, "err", "an Err", "a Err"),
     ] {
-        let must_contain = format!("{correct} value holding the value number() returns");
         let must_not_contain = format!("{incorrect} value");
+        // (Single mode states the construction on the binding's dot; its
+        // arrow states the copy into the payload.)
+        if single_mode() {
+            let ctor = correct.split_once(' ').map_or(correct, |(_, c)| c);
+            let must_contain = format!("{binding} is bound to a new {ctor} value holding the value number() returns");
+            check_review_tip(&fixture, &format!("{binding}@L{row}:dot:"), &[&must_contain], &[&must_not_contain]);
+            continue;
+        }
+        let must_contain = format!("{correct} value holding the value number() returns");
         for id in [format!("{binding}@L{row}:dot:copy"), format!("number>{binding}@L{row}:arrow:copy")] {
             check_review_tip(&fixture, &id, &[&must_contain], &[&must_not_contain]);
         }
@@ -52990,16 +52998,16 @@ fn direct_constructor_dot_uses_the_pronounced_article_1950() {
     let svg = run_with_local_backend("constructor_articles_1950").timeline_panel_string();
     // MIR builds Number::One from a constant.
     check_review_tip(&svg, "direct@L18:dot:acquire",
-        &["direct is initialized with a One value"], &["an One value"]);
+        &[mode_text("direct is initialized with a One value", "direct is bound to a new One value holding 2")], &["an One value"]);
 }
 
 #[test]
 fn scrutinee_constructor_dot_uses_the_pronounced_article_1950() {
     let svg = run_with_local_backend("constructor_articles_1950").timeline_panel_string();
     // One names Option::Some here. The successful pattern copies its field.
-    check_review_tip(&svg, "inside@L19:dot:copy",
-        &["inside is initialized with the value inside a One value"],
-        &["an One value", "One() returns"]);
+    check_review_tip(&svg, mode_text("inside@L19:dot:copy", "inside@L19:dot:"),
+        &[mode_text("inside is initialized with the value inside a One value", "inside is bound to the value inside a new One value: a copy of n")],
+        &["an One value", "One() returns", "Some value"]);
 }
 
 #[test]
@@ -54647,9 +54655,10 @@ fn issue_1954_inline_closure_returns_whole_value_to_at_binding() {
 #[test]
 fn issue_1954_inline_closure_copy_inside_constructor() {
     let svg = run_with_local_backend("rv3_1954_inline_calls").timeline_panel_string();
-    check_review_tip(&svg, "result@L38:dot:copy",
-        &["result is initialized with a Some value holding the value the inline closure returns"],
-        &["the inline closure()", "resource"]);
+    check_review_tip(&svg, mode_text("result@L38:dot:copy", "result@L38:dot:"),
+        &[mode_text("result is initialized with a Some value holding the value the inline closure returns",
+            "result is bound to a new Some value holding the value the inline closure call returns")],
+        &["the inline closure()", "resource", "result is given the value the closure call returns"]);
 }
 
 #[test]
@@ -60528,6 +60537,46 @@ fn single_intu8_holder_titles_keep_each_lender_borrowed_once() {
                     failures.push(format!("{fixture} {}@L{}: {s:?} twice: {}", m.var, m.line, m.text));
                 }
             }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// st2: a binding given a newly built aggregate (a struct literal, a
+/// variant or tuple-struct constructor, a tuple, an array) says what was
+/// built, by the constructor as written, and what each operand is: moved
+/// in, copied, a reference, a call's result (D17) or a constant. The
+/// NLL MIR builds each from its operands (`_3 = Point { x: move _4, .. }`
+/// with `_4 = copy _1`; `_7 = Option::<String>::Some(move _8)` with `_8 =
+/// move _6`), and rustc agrees: using s, t2 or v afterwards is E0382, using
+/// x, y or n is fine, and mutating k while h is live is E0502. The closure
+/// and staged items replace false text: `Some((|| 7)())` is a Some value,
+/// not the closure's result.
+#[test]
+fn single_st2_constructions_say_what_was_built_and_from_what() {
+    if !single_mode() { return; }
+    let mut failures = Vec::new();
+    for (fixture, id, want, wrong) in [
+        ("constructor_provenance_st2", "p@L14:dot:", "p is bound to a new Point value holding a copy of x and a copy of y", "x (moved in)"),
+        ("constructor_provenance_st2", "o@L16:dot:", "o acquires ownership of a new One value holding s (moved in)", "a copy of s"),
+        ("constructor_provenance_st2", "s@L16:dot:", "s's resource is moved to a One value", "a Some value"),
+        ("constructor_provenance_st2", "t@L19:dot:", "t acquires ownership of a new tuple holding a copy of n and t2 (moved in)", "a copy of t2"),
+        ("constructor_provenance_st2", "h@L21:dot:", "h is bound to a new Holder value holding a shared reference to k and a copy of n", "a copy of k"),
+        ("constructor_provenance_st2", "q@L22:dot:", "q acquires ownership of a new tuple holding the resource make() returns, 3 and the resource String::from returns", "from() returns"),
+        ("constructor_provenance_st2", "nest@L24:dot:", "nest acquires ownership of a new tuple holding v (moved in), a copy of x and 2 more values", "a copy of v"),
+        ("constructor_provenance_st2", "big@L25:dot:", "big is bound to a new tuple holding a copy of x, a copy of y and 3 more values", "big is a copy of"),
+        ("constructor_provenance_st2", "inside@L26:dot:", "inside is bound to the value inside a new One value: a copy of n", "n (moved in)"),
+        ("constructor_articles_1950", "onerous@L9:dot:", "onerous is bound to a new Onerous value holding the value number() returns", "a Onerous"),
+        ("constructor_articles_1950", "direct@L18:dot:", "direct is bound to a new One value holding 2", "an One value"),
+        ("rv3_1954_inline_calls", "result@L38:dot:", "result is bound to a new Some value holding the value the inline closure call returns",
+            "result is given the value the closure call returns"),
+        ("issue_1909_review_closure", "z@L13:dot:", "The block's value owns a resource: a new Some value holding the resource c() returns",
+            "The block's value is the resource the closure call returns"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips: Vec<String> = rv_elements(&svg, id).into_iter().map(|(_, tip, ..)| common::contract::clean(&tip)).collect();
+        if !tips.iter().any(|t| t.contains(want)) || tips.iter().any(|t| t.contains(wrong)) {
+            failures.push(format!("{fixture} {id}: want {want:?}, never {wrong:?}: {tips:#?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

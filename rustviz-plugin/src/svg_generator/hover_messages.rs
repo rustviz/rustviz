@@ -3031,20 +3031,7 @@ pub fn event_dot_copyable_assign_copy_inside(my_name: &String, from_name: &Strin
 // `Shape::Circle`).
 pub fn ctor_value_phrase(ctor: &str) -> String {
     let last = ctor.rsplit("::").next().unwrap_or(ctor);
-    // Use the first word of a compound identifier. "OneMore" begins with
-    // "one" (/w/), while "Onerous" begins with a vowel sound.
-    let word_end = last.char_indices().skip(1).find(|&(_, c)| c.is_uppercase() || !c.is_alphabetic())
-        .map_or(last.len(), |(i, _)| i);
-    let word = last[..word_end].to_ascii_lowercase();
-    let vowel_sound = match word.as_str() {
-        "one" | "once" | "ewe" | "europe" | "european" | "union" | "unique" | "unit" | "united"
-        | "uniform" | "unicorn" | "universal" | "universe" | "university" | "use" | "user"
-        | "useful" | "usual" | "utility" => false,
-        "heir" | "heirloom" | "honest" | "honor" | "honour" | "hour" => true,
-        _ => word.starts_with(['a', 'e', 'i', 'o', 'u']),
-    };
-    let article = if vowel_sound { "an" } else { "a" };
-    format!("{article} {last} value")
+    format!("{} {last} value", crate::facts::draw_model::transfers::article(last))
 }
 
 pub(crate) fn function_result_value(f: &Function) -> String {

@@ -2941,6 +2941,13 @@ impl<'a> Ctx<'a> {
             || ((before.is_some_and(has_value) || has_whole_move_out)
                 && self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Move))
                 && proj_moves.is_empty() && !moved_in);
+        // INIT.R2: a binding given a newly built aggregate says what was
+        // built and what it holds (`Construction`), not just "a resource".
+        // (A reassignment keeps its account of the old value.)
+        let construction = b.at.filter(|_| !(reassigned_val && before.is_some_and(has_value)))
+            .and_then(|at| self.body.model.constructions.iter().find(|c| c.at == at && c.column == *name && self.place.locals.contains(&c.local)));
+        let resource = self.value_type(name, local).is_some_and(|t| t.resource);
+        let constructed = construction.filter(|_| b.staged.is_none()).map(|c| construction_title(name, resource, c));
         let effects = b.effects.iter().filter(|e| !(**e == Fx::Move && moved_in && b.effects.contains(&Fx::Init)))
             .map(|e| if *e == Fx::Move && moved_in { &Fx::Init } else { e });
 
@@ -2955,7 +2962,12 @@ impl<'a> Ctx<'a> {
                     let staged = b.staged.expect("guarded");
                     events.push("staged_init");
                     // (A reference says what the staged value borrows.)
-                    let holds = staged_holds(self.table, self.body.function, self.rap, after_cell)
+                    // (A new aggregate whose every operand is named says
+                    // what it holds itself.)
+                    let built = construction.filter(|c| !c.parts.contains(&crate::facts::draw_model::transfers::Part::Unknown))
+                        .map(|c| if resource { format!("owns a resource: {}", construction_value(resource, c)) }
+                            else { format!("is {}", construction_value(resource, c)) });
+                    let holds = built.or_else(|| staged_holds(self.table, self.body.function, self.rap, after_cell))
                         .or_else(|| matches!(self.init_protocol(b.row), Some(Protocol::Call)).then(||
                             if self.binding_value(local).0 == Some("owns a resource") { "is the resource the closure call returns" }
                             else { "is the value the closure call returns" }.to_owned()));
@@ -2970,6 +2982,11 @@ impl<'a> Ctx<'a> {
                 // construct's.
                 Fx::Init if matches!(self.init_protocol(b.row), Some(Protocol::ForLoop | Protocol::Call)) => {
                     events.push("acquire");
+                    // (A value built around the call's result is not that result.)
+                    if let Some(line) = constructed.clone().filter(|_| self.init_protocol(b.row) == Some(Protocol::Call)) {
+                        lines.push(line);
+                        continue;
+                    }
                     lines.push(match self.init_protocol(b.row) {
                         Some(Protocol::ForLoop) => format!("Each pass of the `for` loop gives {n} the iterator's next item"),
                         _ => format!("{n} is given the value the closure call returns"),
@@ -3052,6 +3069,7 @@ impl<'a> Ctx<'a> {
                         if b.reassigned_value {
                             lines.push(format!("{n} is assigned a new value"));
                         }
+                        lines.extend(constructed.clone());
                         lines.push(titles::model_holder_title(self.rap, self.table, self.body.function, cell, self.cols));
                     }
                 }
@@ -3073,6 +3091,8 @@ impl<'a> Ctx<'a> {
                             Some(f) if destination_copy && whole_copy => hm::event_dot_copyable_assign_copy(name, &f),
                             _ => hm::event_dot_copyable_assign(name),
                         });
+                    } else if let Some(line) = constructed.clone() {
+                        lines.push(line);
                     } else if self.rap.is_plain_value() {
                         lines.push(hm::event_dot_acquire_value(name));
                     } else {
@@ -3103,7 +3123,7 @@ impl<'a> Ctx<'a> {
                 }
                 Fx::Init => {
                     events.push("acquire");
-                    lines.push(hm::event_dot_acquire(name));
+                    lines.push(constructed.clone().unwrap_or_else(|| hm::event_dot_acquire(name)));
                 }
                 // A receipt attached to a reference store changes its
                 // referent. It does not move the reference itself.
@@ -3264,7 +3284,9 @@ impl<'a> Ctx<'a> {
                             }
                             _ => None,
                         });
-                        if component_copy {
+                        if let Some(line) = constructed.clone().filter(|_| component_copy) {
+                            lines.push(line);
+                        } else if component_copy {
                             if destination_copy && !(reassigned_val && before.is_some_and(has_value)) {
                                 lines.push(hm::event_dot_acquire_copyable(name));
                             }
@@ -4146,6 +4168,70 @@ impl<'a> Ctx<'a> {
 
 /// A store into a part of `name` (`part` as the model writes it: `grid[_][_]`,
 /// `*p`, `b.f`): that part gets the new value, the rest is unchanged.
+/// INIT.R2: "p acquires ownership of a new Point value holding s (moved
+/// in) and a copy of n": what was built (its constructor as written) and
+/// from what, each operand moved, copied, returned by a call, a constant or
+/// a reference. More than three operands: the first two, then a count.
+fn construction_title(name: &str, resource: bool, c: &crate::facts::draw_model::transfers::Construction) -> String {
+    let n = styled_name_html(name);
+    let what = construction_value(resource, c);
+    if resource { format!("{n} acquires ownership of {what}") } else { format!("{n} is bound to {what}") }
+}
+
+/// What `construction_title` says the binding gets: "a new Point value
+/// holding …", or "the value inside a new One value: …".
+fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::Construction) -> String {
+    use crate::facts::draw_model::transfers::{Built, Part};
+    let new = match &c.built {
+        Built::Tuple => "a new tuple".to_owned(),
+        Built::Array => "a new array".to_owned(),
+        Built::Named(ctor) => format!("a new {} value", styled_name_html(ctor)),
+    };
+    // (A whole dereference reads as written, `*r`, not `(*r)`; `(*r).x`
+    // keeps its parentheses.)
+    let written = |label: &str| {
+        let mut out = label.to_owned();
+        let mut from = 0;
+        while let Some(start) = out[from..].find("(*").map(|i| from + i) {
+            from = start + 2;
+            let Some(len) = out[from..].find(')') else { break };
+            let inner = out[from..from + len].to_owned();
+            if inner.is_empty() || !inner.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
+                || out[from + len + 1..].starts_with(['.', '[']) { continue; }
+            out.replace_range(start..from + len + 1, &format!("*{inner}"));
+        }
+        styled_name_html(&out)
+    };
+    let named: Vec<String> = c.parts.iter().filter_map(|part| Some(match part {
+        Part::Moved(place) => format!("{} (moved in)", written(place)),
+        Part::Copied(place) => format!("a copy of {}", written(place)),
+        Part::Returned { callee, resource } => format!("the {} {} returns", if *resource { "resource" } else { "value" }, styled_name_html(callee)),
+        Part::Constant(text) => styled_name_html(text),
+        Part::Empty(built) => match built {
+            Built::Named(ctor) => format!("{} {} value", crate::facts::draw_model::transfers::article(ctor), styled_name_html(ctor)),
+            other => other.noun(),
+        },
+        Part::Other(label) => written(label),
+        Part::Unknown => return None,
+    })).collect();
+    let total = c.parts.len();
+    let mut items: Vec<String> = if total > 3 { named.into_iter().take(2).collect() } else { named };
+    // (Nothing nameable: say what was built, not a bare count.)
+    let more = if items.is_empty() { 0 } else { total - items.len() };
+    if more > 0 { items.push(format!("{more} more value{}", if more == 1 { "" } else { "s" })); }
+    let list = match items.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        [init @ .., last] => Some(format!("{} and {last}", init.join(", "))),
+    };
+    // (A pattern's binding gets one operand of the new value.)
+    match (c.inside, list) {
+        (true, list) => format!("the {} inside {new}{}", if resource { "resource" } else { "value" }, list.map(|l| format!(": {l}")).unwrap_or_default()),
+        (false, Some(list)) => format!("{new} holding {list}"),
+        (false, None) => new,
+    }
+}
+
 fn part_assigned_title(name: &str, part: &str) -> String {
     let n = styled_name_html(name);
     if part.starts_with('*') && !part[1..].contains(['[', '.', '(']) {
