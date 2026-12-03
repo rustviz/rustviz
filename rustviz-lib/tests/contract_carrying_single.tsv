@@ -431,6 +431,7 @@ ctor_payload_copy_866	121	172
 ctor_ref_assign_875	53	122
 ctor_returned_literal_1185	61	129
 ctor_scrutinee_807	75	174
+d2_projected_drop_outcomes	148	292
 dashed_arm_hover	74	121
 dead_else_1873	27	57
 dead_loan_call_write_1452	127	256
@@ -1321,6 +1322,7 @@ mutref_moved_on	62	164
 mutref_param_push_str	13	34
 mutref_self_method	24	46
 mv_back	18	36
+n2_note_lanes	106	177
 nested_arm_lender_end_1418	236	368
 nested_arm_local_borrowed_1522	318	511
 nested_arm_reads_lender_1520	169	320
@@ -2002,6 +2004,7 @@ shared_reborrow_end_in_arm_then_fn_1532	30	64
 shared_ref_holding_mut_loan_1122	224	552
 shared_ref_line_from_literal_1150	70	165
 short_last_leg_head_1540	140	254
+site_identity_pins	123	225
 skip_field_move_fresh_loop_1869	74	134
 skip_field_move_guards_1869	250	440
 skip_marker_let	6	14

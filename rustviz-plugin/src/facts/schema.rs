@@ -413,6 +413,19 @@ pub struct BodyFacts {
     /// Their rows' states are those of the checked path.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub dead_lines: BTreeSet<usize>,
+    /// Those lines as regions, each with why it never runs (`notes`).
+    #[serde(skip)]
+    pub(crate) dead_regions: Vec<super::notes::DeadRegion>,
+    /// The rows with code that runs (`notes`: a region another body's
+    /// rows share is named by its body).
+    #[serde(skip)]
+    pub(crate) run_lines: BTreeSet<usize>,
+    /// Each join only the borrow checker reaches, with why (`notes`).
+    #[serde(skip)]
+    pub(crate) checked_joins: Vec<(rustc_hir::HirId, super::notes::DeadCause)>,
+    /// Each `let … else` binding's store that runs (`notes`).
+    #[serde(skip)]
+    pub(crate) let_else_stores: Vec<super::notes::LetElseStore>,
     /// Source arms for which none of the MIR entry edges executes.
     #[serde(skip)]
     pub(crate) dead_arms: rustc_data_structures::fx::FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
@@ -1986,6 +1999,9 @@ pub struct Ev {
     /// An unwind drop is displayed at the call that can enter its cleanup.
     #[serde(skip_serializing_if = "DropRoute::is_normal")]
     pub drop_route: DropRoute,
+    /// Exact place of this drop, including a field elaborated from a parent drop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drop_place: Option<TransientPlace>,
     /// Actual instruction, including the exit or successor that distinguishes this occurrence.
     pub occurrence: Occurrence,
     /// MIR location used by the row model to display an early exit.
@@ -2061,7 +2077,7 @@ impl Ev {
     /// Display coordinates can coincide for two different MIR edges.
     pub(super) fn same_occurrence(&self, other: &Self) -> bool {
         self.fact == other.fact && self.occurrence == other.occurrence && self.drop_route == other.drop_route
-            && self.place_local == other.place_local
+            && self.place_local == other.place_local && self.drop_place == other.drop_place
     }
 }
 
@@ -2073,7 +2089,7 @@ mod tests {
     #[test]
     fn dedup_keeps_ends_with_distinct_mir_successors() {
         let first = Ev {
-            location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
+            location: Location::START, display_location: Location::START, place_local: None, drop_route: DropRoute::Normal, drop_place: None, occurrence: super::Occurrence { at: Location::START, exit: None, successor: Some(BasicBlock::from_usize(1).start_location()) },
             end_places: vec![], holder_proofs: vec![], exact_end_places: vec![], wording_end_places: vec![], operand_end_places: vec![], stopped_references: Default::default(), lender_writable: false, continuing_places: vec![], continuing_iterator: None, collection_released: false, collection_shared_holder: None, fieldless_operand: None, caller_slot: None, transfer_paths: vec![],
             col: 8, arm: None, order: (0, 0, 1),
             fact: Fact::HoldEnd { loan: 0, holder: "other.r".into(), to_line: 4, to_col: 1 },

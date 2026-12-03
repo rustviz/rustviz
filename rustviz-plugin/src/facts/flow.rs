@@ -572,6 +572,52 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         if out.is_empty() { Err(Unknown::NoDefinition) } else { Ok(out) }
     }
 
+    /// The definitions that supply `place` at a MIR point (task A's
+    /// `ValueId`): before a location, after a statement, or on a CFG edge
+    /// (a call's return edge writes its destination there). After a
+    /// terminator with several runtime successors the value depends on the
+    /// edge taken: unknown.
+    pub(crate) fn definitions_at(&self, place: Place<'tcx>, point: super::SegmentPoint) -> Result<Vec<(Location, DefKind)>, Unknown> {
+        use super::SegmentPoint as P;
+        let state = match point {
+            P::Before(at) => self.state_before(at)?,
+            P::After(at) if at.statement_index < self.body.basic_blocks[at.block].statements.len() =>
+                self.state_before(Location { block: at.block, statement_index: at.statement_index + 1 })?,
+            P::After(at) => match runtime_successors(self.tcx, self.body, at.block)[..] {
+                [next] => self.state_on_edge(at.block, next)?,
+                _ => return Err(Unknown::NoDefinition),
+            },
+            P::Edge { from, to } => self.state_on_edge(from.block, to.block)?,
+        };
+        let mut out: Vec<(Location, DefKind)> = state.into_iter().map(|(d, _)| &self.defs[d])
+            .filter(|def| def.place.local == place.local && !disjoint(&def.place, &place))
+            .map(|def| (def.at, def.kind)).collect();
+        out.sort();
+        out.dedup();
+        if out.is_empty() { Err(Unknown::NoDefinition) } else { Ok(out) }
+    }
+
+    fn state_before(&self, at: Location) -> Result<BTreeSet<Reach>, Unknown> {
+        let entry = self.entry.get(&at.block).ok_or(Unknown::NoDefinition)?;
+        Ok(self.through_statements(at.block, entry.clone(), at.statement_index))
+    }
+
+    /// The reaching state on the edge from `block`'s terminator to `next`
+    /// (the fixed point's own transfer for that edge).
+    fn state_on_edge(&self, block: BasicBlock, next: BasicBlock) -> Result<BTreeSet<Reach>, Unknown> {
+        let entry = self.entry.get(&block).ok_or(Unknown::NoDefinition)?;
+        let mut out = self.through_statements(block, entry.clone(), usize::MAX);
+        if let (Some(&def), TerminatorKind::Call { target: Some(t), .. }) =
+            (self.returns.get(&block), &self.body.basic_blocks[block].terminator().kind)
+        {
+            if *t == next { self.apply(&mut out, def); }
+        }
+        for &def in self.made.get(&self.body.terminator_loc(block)).into_iter().flatten() {
+            self.apply(&mut out, def);
+        }
+        Ok(out)
+    }
+
     /// A source local: its place is where a value comes from. Statics
     /// always are; displayed bindings are in a transfer query. (A
     /// parameter's incoming value is its `Argument` definition, which a

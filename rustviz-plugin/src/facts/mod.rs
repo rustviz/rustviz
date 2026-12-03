@@ -40,6 +40,7 @@ mod indexed;
 mod iterators;
 pub(crate) mod legs;
 mod liveness;
+pub(crate) mod notes;
 mod places;
 pub(crate) mod repoints;
 mod direct_holders;

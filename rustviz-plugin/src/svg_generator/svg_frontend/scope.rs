@@ -70,10 +70,6 @@ impl DropFacts {
         local.is_some_and(|l| self.generic.contains(&l))
     }
 
-    pub(super) fn exit_position(&self, ev: &Ev) -> Option<(usize, usize)> {
-        self.exit_position_of(ev.occurrence)
-    }
-
     pub(super) fn exit_position_of(&self, occurrence: crate::facts::Occurrence) -> Option<(usize, usize)> {
         self.exit_positions.get(&occurrence).copied()
     }
@@ -124,36 +120,6 @@ impl DropFacts {
         how.first().copied().filter(|_| how.len() == 1)
     }
 
-    pub(super) fn temporaries(&self) -> impl Iterator<Item = (usize, &Ev)> {
-        self.facts.iter().filter(|(_, ev)| matches!(ev.fact, Fact::TempDrop { .. })).map(|(r, ev)| (*r, ev))
-    }
-
-    pub(super) fn named(&self) -> impl Iterator<Item = (usize, Local, &str, &Ev)> {
-        self.facts.iter().filter_map(|(row, ev)| {
-            let Fact::Drop { path, how, early_exit, .. } = &ev.fact else { return None };
-            let local = ev.place_local?;
-            if *how == "nothing_to_drop" || !self.named_columns.contains(&(local, path.clone())) { return None; }
-            // Refined scope inputs can prove an enum payload absent even
-            // when a conservative drop fact still carries a drop flag.
-            if self.end(Some(local), path, Some(ev.display_location)).is_some_and(|end| !end.effect.runs()) { return None; }
-            Some((early_exit.unwrap_or(*row), local, path.as_str(), ev))
-        })
-    }
-}
-
-pub(super) fn named_text(name: &str, ev: &Ev, generic: bool) -> String {
-    use crate::svg_generator::hover_messages::styled_name_html;
-    let Fact::Drop { how, at_reassign, .. } = ev.fact else { unreachable!() };
-    let n = styled_name_html(name);
-    let value = if at_reassign { format!("the previous value of {n}") } else { n };
-    let mut text = match how {
-        "drops_rest" => format!("The initialized parts remaining in {value} are dropped here"),
-        "drops_if_init" => format!("Any initialized parts still held in {value} are dropped here"),
-        _ => format!("The value held in {value} is dropped here"),
-    };
-    if generic { text.push_str(" if its concrete type needs drop"); }
-    text.push('.');
-    text
 }
 
 pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
@@ -171,13 +137,10 @@ pub(super) fn scope_text(name: &str, end: &ScopeEnd, generic: bool) -> String {
     text
 }
 
-/// A scope input and a drop fact describe the same compiler occurrence.
-/// Sharing a source row is insufficient (two exits may be on that row).
-pub(super) fn same_occurrence(end: &ScopeEnd, ev: &Ev) -> bool {
-    matches_occurrence(end, ev.occurrence)
-}
-
-pub(super) fn matches_occurrence(end: &ScopeEnd, occurrence: crate::facts::Occurrence) -> bool {
+/// A scope input and an effect occurrence (an `EffectId`'s, task A)
+/// describe the same compiler occurrence. Sharing a source row is
+/// insufficient (two exits may be on that row).
+pub(super) fn same_occurrence_at(end: &ScopeEnd, occurrence: &crate::facts::Occurrence) -> bool {
     use crate::facts::schema::{ScopeInput, SegmentPoint};
     end.inputs.iter().any(|input| match input {
         ScopeInput::Normal { effect, .. } => occurrence.exit.is_none() && effect.at == occurrence.at,
@@ -187,22 +150,25 @@ pub(super) fn matches_occurrence(end: &ScopeEnd, occurrence: crate::facts::Occur
     })
 }
 
-/// The outcome belongs to this MIR drop, including its projected place.
-/// The expression is a label supplied by the fact layer, never parsed here.
-pub(super) fn temporary_text(ev: &Ev, generic: bool) -> Option<String> {
-    use crate::facts::schema::TempValue;
+/// Wording for one model drop; its type and route belong to the projected
+/// value, never to the column that carries the explanation.
+pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
     use crate::svg_generator::hover_messages::styled_name_html;
-    let Fact::TempDrop { what, place, remainder, extended, flag, .. } = &ev.fact else { return None };
-    let subject = format!("the temporary created by {}", styled_name_html(what));
-    let mut text = match remainder.value {
-        TempValue::Empty => return None,
-        TempValue::Whole if place.projection.is_empty() => format!("On this path, {subject} is dropped here"),
-        TempValue::Whole => format!("On this path, an initialized part of {subject} is dropped here"),
-        TempValue::Conditional => format!("On this path, {subject} is dropped here if it still holds a value{}", if *flag { " (a runtime drop flag decides)" } else { "" }),
-        TempValue::Remaining => format!("On this path, the initialized parts remaining in {subject} are dropped here"),
+    let n = styled_name_html(&drop.label);
+    let value = if drop.at_reassign { format!("the previous value of {n}") } else { n };
+    let mut text = match drop.how {
+        "nothing_to_drop" => return String::new(),
+        "drops_rest" => format!("The initialized parts remaining in {value} are dropped here"),
+        "drops_if_init" => format!("Any initialized parts still held in {value} are dropped here"),
+        _ if drop.temporary => format!("{value} is dropped here"),
+        _ => format!("The value held in {value} is dropped here"),
     };
-    if generic { text.push_str(", if the concrete type needs drop"); }
+    if drop.generic { text.push_str(" if its concrete type needs drop"); }
+    if drop.flag && drop.how == "drops_if_init" { text.push_str(" (a runtime drop flag decides)"); }
+    if drop.frees_box { text.push_str("; any Box allocation it still owns is freed"); }
     text.push('.');
-    if *extended { text.push_str(" A let binding extended this temporary's lifetime beyond its statement."); }
-    Some(text)
+    if drop.extended { text.push_str(" A let binding extended this temporary's lifetime beyond its statement."); }
+    if drop.route == DropRoute::Unwind {
+        format!("If this operation unwinds and cleanup completes, {text} Execution does not continue along the normal path.")
+    } else { text }
 }

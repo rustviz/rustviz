@@ -24,8 +24,9 @@ row = 4
 place = "b"
 how = "any"
 absent = true
+route = "normal"
 src = "issue"
-why = "the Box itself is not dropped by a write through it"
+why = "On normal completion the write drops the old payload, not the Box. If constructing the replacement unwinds, MIR cleanup drops the Box."
 
 [[event]]
 row = 7

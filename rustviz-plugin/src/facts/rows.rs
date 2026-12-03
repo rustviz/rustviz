@@ -183,7 +183,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
     /// For a binding a `let .. else { .. };` makes (`x2 = (o2 as Some).0`,
     /// `r = &mut (o as Some).0` for `ref mut r`), the span of its `else`
     /// block: the binding takes effect where that block ends.
-    fn let_else_end(&self, l: Location) -> Option<Span> {
+    pub(crate) fn let_else_end(&self, l: Location) -> Option<Span> {
         let data = &self.body.basic_blocks[l.block];
         let Some(StatementKind::Assign(asg)) = data.statements.get(l.statement_index).map(|s| &s.kind) else { return None };
         if !asg.0.projection.is_empty() || !self.body.local_decls[asg.0.local].is_user_variable() {

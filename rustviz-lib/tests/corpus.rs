@@ -36735,9 +36735,10 @@ fn facts_pin_review_1851() {
     let b = body("two_returns");
     assert_eq!(fact_row(b, src_row_in(&src, b, "let Some(x) = o else"))["state"]["x"], "own");
     // `?` in a `try` block in tail position leaves the block, not the fn:
-    // d is dropped at the fn's end, not on the `?` row.
+    // On the normal path d is dropped at the fn's end, not on the `?`
+    // row. Calls implementing `?` can still enter unwind cleanup.
     let b = body("try_tail");
-    assert!(!row_facts(b, src_row_in(&src, b, "o?;")).iter().any(|f| f["ev"] == "Drop" && f["path"] == "d"));
+    assert!(!row_facts(b, src_row_in(&src, b, "o?;")).iter().any(|f| f["ev"] == "Drop" && f["path"] == "d" && f["drop_route"] != "unwind"));
     // A capture borrow is on the closure's first row, even after the
     // closure's own reads of matched places spanned inside its body.
     let b = body("capture_match");
@@ -36825,7 +36826,7 @@ fn facts_pin_review_1833() {
     let b = body("break_arm");
     let line = "        if c { break; } else { n += t.len(); }";
     let row = src_row_in(&src, b, line);
-    let d = row_facts(b, row).into_iter().find(|f| ev(f, "Drop") && f["path"] == "t").expect("t dropped on the break path");
+    let d = row_facts(b, row).into_iter().find(|f| ev(f, "Drop") && f["path"] == "t" && f["drop_route"] != "unwind").expect("t dropped on the break path");
     assert_eq!(d["early_exit"], row);
     assert_eq!(d["col"], line.find("break").unwrap() as u64 + 1);
     assert!(!d["arm"].is_null());
@@ -36926,7 +36927,7 @@ fn facts_pin_review_1833() {
     // Two returns on one row both drop s, each in its arm; nothing at `}`.
     let b = body("two_returns");
     let line = src_row_in(&src, b, "if c { return 0; }");
-    let drops: Vec<serde_json::Value> = row_facts(b, line).into_iter().filter(|f| ev(f, "Drop") && f["path"] == "s").collect();
+    let drops: Vec<serde_json::Value> = row_facts(b, line).into_iter().filter(|f| ev(f, "Drop") && f["path"] == "s" && f["drop_route"] != "unwind").collect();
     assert_eq!(drops.len(), 2, "{drops:#?}");
     assert!(drops[0]["arm"] != drops[1]["arm"] && drops.iter().all(|d| d["how"] == "drops" && d["early_exit"] == line));
     assert!(!row_facts(b, b["last_line"].as_u64().unwrap()).iter().any(|f| ev(f, "Drop") && f["path"] == "s"));
@@ -43413,15 +43414,26 @@ fn a_boxed_closure_borrowing_through_a_reference_keeps_it_until_dropped() {
 fn loop_notes_sit_on_each_loops_first_dot() {
     let plain = "(RustViz draws one pass through this loop, which may run many times.)";
     let declares = "(RustViz draws one pass through this loop, which may run many times; the variables declared inside it are new on each pass.)";
+    // N2: under the single renderer a `loop` that breaks on its first pass
+    // (no back edge runs, #1467) also gets its note, which says it never
+    // runs a second pass (the teaching contract's "at most once"); on a row
+    // of a loop inside it, the note names it. The default draws none there.
+    let single = env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
+    let once = "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)";
+    let once_outer = "(RustViz draws one pass through the loop at L17, and it never runs a second: every path through its body leaves the loop.)";
+    let mut one_pass: Vec<(&str, &[&str])> = vec![(declares, &["for w in words.iter() {", "while let Some(top) = stack.pop() {"])];
+    let mut nested: Vec<(&str, &[&str])> = vec![
+        (plain, &["while total < 100 {", "total += 1;"]),
+        (declares, &["for row in grid.iter() {", "for cell in row.iter() {", "while let Some(s) = stack.pop() {"]),
+    ];
+    if single {
+        one_pass.push((once, &["let t = String::from(\"t\");"]));
+        nested.push((once_outer, &["while let Some(s) = stack.pop() {"]));
+    }
     let cases: &[(&str, &[(&str, &[&str])])] = &[
-        ("approx_loop_one_pass_853", &[
-            // (Not the `loop`: it breaks on its first pass, #1467.)
-            (declares, &["for w in words.iter() {", "while let Some(top) = stack.pop() {"]),
-        ]),
-        ("approx_loop_nested_853", &[
-            (plain, &["while total < 100 {", "total += 1;"]),
-            (declares, &["for row in grid.iter() {", "for cell in row.iter() {", "while let Some(s) = stack.pop() {"]),
-        ]),
+        // (Under the default, not the `loop`: it breaks on its first pass, #1467.)
+        ("approx_loop_one_pass_853", &one_pass),
+        ("approx_loop_nested_853", &nested),
     ];
     for (fixture, notes) in cases {
         let rv = run_with_local_backend(fixture);
@@ -46278,8 +46290,10 @@ fn vec_closure_unwind_drops_the_unevaluated_element_1779() {
     let rv = run_with_local_backend("rv3_issues/1779_vec_macro_loop_and_closure_elements");
     let facts = rv.facts().expect("expected MIR facts");
     let row = fact_row(fact_body(facts, "closure_call_element"), 8);
+    // Borrowck MIR places Fn::call at bb5[7]; earlier allocation and
+    // formatting calls on the same source row have separate unwind edges.
     let drops: Vec<_> = row["facts"].as_array().unwrap().iter()
-        .filter(|event| event["ev"] == "Drop").collect();
+        .filter(|event| event["ev"] == "Drop" && event["occurrence"]["exit"] == serde_json::json!([5, 7])).collect();
     assert_eq!(drops.len(), 1, "{drops:?}");
     assert_eq!(drops[0]["path"], "call_s");
     assert_eq!(drops[0]["how"], "drops");
@@ -46312,7 +46326,10 @@ fn vec_closure_cleanup_1779_abort_does_not_unwind() {
     // terminates without running either element's destructor.
     let rv = run_with_local_backend("vec_closure_cleanup_1779");
     let body = fact_body(rv.facts().unwrap(), "abort_element");
-    assert!(row_facts(body, 20).iter().all(|e| e["drop_route"] != "unwind"));
+    // The aborting Fn::call is bb5[7] in borrowck MIR. The earlier
+    // formatting/allocation calls can unwind before that call is reached.
+    assert!(row_facts(body, 20).iter().filter(|e| e["occurrence"]["exit"] == serde_json::json!([5, 7]))
+        .all(|e| e["drop_route"] != "unwind"));
     check_review_tip(&rv.timeline_panel_string(), "after_abort@L20:dot:move",
         &["the transfer never runs"], &["after_abort's resource is dropped", "unwinding reaches after_abort"]);
 }
@@ -56099,7 +56116,7 @@ fn single_capture_contract_owned_body_write() {
     assert_review_title(&title, &["value reached through the closure's captured r", "capture itself is not reassigned"], &["changes the closure's captured r", "captured reference to r"]);
 }
 
-/// One MIR drop, one statement. ast-exit's exit dots state a scope end,
+/// One normal MIR drop, one statement. ast-exit's exit dots state a scope end,
 /// ast-capture states a RefMut guard's drop on its RefCell's dot, and
 /// ast-scope's drop census must not state either again (intT1e: each dot
 /// below said it two or three times).
@@ -56115,7 +56132,11 @@ fn single_scope_exit_drop_is_stated_once_intt1e() {
     ] {
         let text = single_scope_row_text(fixture, row, Some(var));
         assert!(text.contains(required), "{fixture} {var}@L{row}: {text}");
-        assert_eq!(text.matches("dropped here").count(), 1, "{fixture} {var}@L{row}: {text}");
+        // A separate conditional unwind note describes a distinct MIR
+        // edge; it must not be counted as a duplicate normal scope drop.
+        let normal: String = text.lines().filter(|line| !line.starts_with("If this operation unwinds"))
+            .collect::<Vec<_>>().join("\n");
+        assert_eq!(normal.matches("dropped here").count(), 1, "{fixture} {var}@L{row}: {text}");
     }
 }
 
@@ -57086,9 +57107,13 @@ fn single_projection_whole_box_fields() {
     let svg = run_with_local_backend("box_payload_whole_move_898").timeline_panel_string();
     check_review_tip(&svg, "b1.0>s@L12:arrow:", &["Move from b1.0 to s"], &["travels with *b1", "whole value moves"]);
     // A whole Box payload move is still partial relative to the Box.
-    // Preserve its true allocation/remaining-parts cleanup clause.
+    // Preserve its true allocation/remaining-parts cleanup clause. D2's
+    // exact Drop occurrence has its own note when the move/acquire dot
+    // represents the surrounding calls rather than the destructor.
     let svg = run_with_local_backend("box_rebox_contents_1423").timeline_panel_string();
-    check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved", "initialized parts remaining"], &[]);
+    check_review_tip(&svg, "b@L6:dot:", &["Part of b's resource (*b) is moved"], &[]);
+    let row = single_scope_row_text("box_rebox_contents_1423", 6, Some("b"));
+    assert!(row.contains("initialized parts remaining in the previous value of b") && row.contains("are dropped here"), "{row}");
 }
 
 // MIR's Downcast(Some), Field(0) selects the single payload, not a
@@ -57943,4 +57968,434 @@ fn single_intu5_moved_reference_into_a_loop_is_a_reference() {
     let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == "iterator" && m.line == 42).collect();
     assert!(dots.iter().any(|m| m.text.contains("iterator's reference is moved into the `for` loop's iterator")), "{dots:?}");
     assert!(!dots.iter().any(|m| m.text.contains("iterator's resource")), "{dots:?}");
+}
+
+/// Task A (geometry redesign, `RV3_SINGLE=1`): the attributes of the mark
+/// whose `data-rv-id` is exactly `id`. (An arrow's id has a `>` in it, so
+/// the tag is read attribute by attribute, not to the next `>`.)
+fn rv_mark(svg: &str, id: &str) -> Option<BTreeMap<String, String>> {
+    let at = svg.find(&format!(" data-rv-id=\"{id}\""))?;
+    let start = svg[..at].rfind('<')?;
+    let mut rest = &svg[start + 1..];
+    rest = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    let mut out = BTreeMap::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.starts_with('>') || rest.starts_with("/>") || rest.is_empty() { return Some(out); }
+        let eq = rest.find("=\"")?;
+        let name = rest[..eq].to_owned();
+        let value_end = rest[eq + 2..].find('"')?;
+        out.insert(name, rest[eq + 2..eq + 2 + value_end].to_owned());
+        rest = &rest[eq + 2 + value_end + 1..];
+    }
+}
+
+/// A mark's space-separated identity tokens (`site`, `effect`, ...).
+fn rv_tokens(mark: &BTreeMap<String, String>, attr: &str) -> BTreeSet<String> {
+    mark.get(&format!("data-rv-{attr}")).map_or_else(BTreeSet::new, |v| v.split(' ').map(str::to_owned).collect())
+}
+
+/// Task A: every mark the single-source renderer paints names the exact
+/// MIR sites, effects and loans it stands for (`data-rv-site`,
+/// `data-rv-effect`, `data-rv-loan`, `data-rv-from-site`; see
+/// `rustviz-plugin/docs/element-ids.md`), so a checker binds a mark to
+/// one compiler identity instead of a `(lane, row)`. Each case below names
+/// its independent witness: the borrowck MIR (`rustc -Zdump-mir=renumber`
+/// at the pinned nightly; `bbN[i]` is a statement, `~bbM[0]` the successor
+/// a loan ends on, `^bbK[j]` the exit a shared cleanup runs for). The
+/// default renderer writes none of these attributes.
+#[test]
+fn single_marks_bind_their_mir_identities() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
+        let svg = run_with_local_backend("site_identity_pins").timeline_panel_string();
+        for attr in [" data-rv-site=", " data-rv-effect=", " data-rv-loan=", " data-rv-from-site=", " data-rv-origin="] {
+            assert!(!svg.contains(attr), "the default renderer writes no task A identity ({attr})");
+        }
+        return;
+    }
+    let mark = |fixture: &str, id: &str| -> BTreeMap<String, String> {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        rv_mark(&svg, id).unwrap_or_else(|| panic!("{fixture}: no mark {id}"))
+    };
+    let effects = |fixture: &str, id: &str| rv_tokens(&mark(fixture, id), "effect");
+    let has = |fixture: &str, id: &str, want: &[&str], not: &[&str]| {
+        let got = effects(fixture, id);
+        for w in want { assert!(got.contains(*w), "{fixture} {id}: effect {w} missing from {got:?}"); }
+        for n in not { assert!(!got.contains(*n), "{fixture} {id}: effect {n} belongs to another mark: {got:?}"); }
+    };
+
+    // K031 (`break_field_out_1280`, `in_match`): m.name's move is the
+    // match arm's `break m.name` (MIR `bb9[0]: _2 = move (_4.0)`), and the
+    // break exit's drop of m runs after it (`bb9[1]: drop(_4)`, exit
+    // bb9[0]). The arrow to r starts at one of that dot's own sites.
+    let k031 = "m.name@L48:dot:move+owner_go_out_of_scope";
+    has("break_field_out_1280", k031, &["Move@bb9[0]/_4.0", "Drop@bb9[1]^bb9[0]/_4"], &[]);
+    let arrow = mark("break_field_out_1280", "m.name>r@L48:arrow:move");
+    assert!(rv_tokens(&arrow, "effect").contains("Move@bb9[0]/_4.0"), "K031 arrow: {arrow:?}");
+    let from = rv_tokens(&arrow, "from-site");
+    assert!(!from.is_empty() && from.is_subset(&rv_tokens(&mark("break_field_out_1280", k031), "site")),
+        "K031: the arrow's source site {from:?} is not the move dot's");
+
+    // K385 (`try_in_branch`): one MIR drop of v (`bb20[1]: drop(_1)`) runs
+    // for both early exits. The `return` at L9 (exit bb14[3], after `s.len()`
+    // releases v's loans on `bb9[11] -> bb12`) and the `?` at L8 (exit
+    // bb10[4]) each bind their own occurrence of it.
+    has("try_in_branch", "v@L9:dot:static_reacquire+exit_path_drop",
+        &["BorrowEnd@bb9[11]~bb12[0]/loan0", "Drop@bb20[1]^bb14[3]/_1"], &["Drop@bb20[1]^bb10[4]/_1"]);
+    has("try_in_branch", "v@L8:dot:owner_go_out_of_scope+conditional_release",
+        &["Drop@bb20[1]^bb10[4]/_1"], &["Drop@bb20[1]^bb14[3]/_1"]);
+
+    // K276 (`match_guard_reads_binding`) and `guard`: a guard's attempt,
+    // success and failure are three effects of one loan on one row. The
+    // guard borrows the payload (K276 `bb8[1]`, guard `bb3[1]`); on
+    // success the borrow ends after the guard-binding read (`bb10[3]`,
+    // `bb5[3]`), on failure on the `switchInt` edge to the next arm
+    // (`bb9[2] -> bb11`, `bb4[2] -> bb6`).
+    for (fixture, row, loan, attempt, success, failure) in [
+        ("match_guard_reads_binding", 4, "loan2", "bb8[1]", "bb10[3]~bb10[4]", "bb9[2]~bb11[0]"),
+        ("site_identity_pins", 20, "loan0", "bb3[1]", "bb5[3]~bb5[4]", "bb4[2]~bb6[0]"),
+    ] {
+        let (attempt, success, failure) = (format!("Borrow@{attempt}/{loan}"), format!("BorrowEnd@{success}/{loan}"), format!("BorrowEnd@{failure}/{loan}"));
+        has(fixture, &format!("opt@L{row}:dot:static_lend"), &[&attempt], &[&success, &failure]);
+        let (success_mark, failure_mark) = if row == 4 { ("static_reacquire+move", "conditional_release") } else { ("move+conditional_release", "static_reacquire") };
+        has(fixture, &format!("opt@L{row}:dot:{success_mark}"), &[&success], &[&attempt, &failure]);
+        has(fixture, &format!("opt@L{row}:dot:{failure_mark}"), &[&failure], &[&attempt, &success]);
+    }
+
+    // K113 (`rv3_1907_shared_row_reservation` L24): three controls on one
+    // row (`switchInt` at bb23[0], bb24[5], bb27[2]). o2 is lent at
+    // `bb24[2]: _63 = &_39`; the loan ends on the second control's
+    // failure edge (`bb24[5] -> bb66`) and before the third
+    // (`bb26[6] -> bb27`). Its two release marks keep the two edges apart.
+    let k113 = "edition2024/rv3_1907_shared_row_reservation";
+    has(k113, "o2@L24:dot:static_lend+static_reacquire", &["Borrow@bb24[2]/loan10", "BorrowEnd@bb26[6]~bb27[0]/loan10"], &["BorrowEnd@bb24[5]~bb66[0]/loan10"]);
+    has(k113, "o2@L24:dot:static_reacquire", &["BorrowEnd@bb24[5]~bb66[0]/loan10"], &["BorrowEnd@bb26[6]~bb27[0]/loan10", "Borrow@bb24[2]/loan10"]);
+    assert!(!rv_tokens(&mark(k113, "o2@L24:dot:branch"), "site").is_empty(), "K113: the fork dot names its control site");
+
+    // A move, then a reinitialisation with the same permission (`reinit`):
+    // `bb0[1]` initialises s, `bb1[2]: _2 = move _1` moves it, `bb3[0]:
+    // _1 = move _3` gives it a new value. The two acquire dots are two
+    // sites with two effects, and the move arrow leaves the move's site.
+    let pins = "site_identity_pins";
+    let (first, again) = (mark(pins, "s@L28:dot:acquire"), mark(pins, "s@L30:dot:acquire"));
+    assert_eq!(rv_tokens(&first, "effect"), BTreeSet::from(["Init@bb0[1]/_1".to_owned()]));
+    assert_eq!(rv_tokens(&again, "effect"), BTreeSet::from(["Init@bb3[0]/_1".to_owned()]));
+    assert!(rv_tokens(&first, "site").is_disjoint(&rv_tokens(&again, "site")), "two values of s share a site: {first:?} {again:?}");
+    has(pins, "s@L29:dot:move", &["Move@bb1[2]/_1"], &["Init@bb3[0]/_1"]);
+    let moved = mark(pins, "s>t@L29:arrow:move");
+    assert!(rv_tokens(&moved, "from-site").is_subset(&rv_tokens(&mark(pins, "s@L29:dot:move"), "site"))
+        && !rv_tokens(&moved, "from-site").is_empty(), "the move arrow's source is the move's site: {moved:?}");
+
+    // One cleanup reached from two exits (`two_exits`): `bb13[0]:
+    // drop(_3)` runs after the `return` (exit bb2[0]) and after the `?`
+    // (exit bb8[4], `from_residual`). Each exit's dot binds its own.
+    has(pins, "s@L40:dot:exit_path_drop", &["Drop@bb13[0]^bb2[0]/_3"], &["Drop@bb13[0]^bb8[4]/_3"]);
+    has(pins, "s@L42:dot:exit_path_drop", &["Drop@bb13[0]^bb8[4]/_3"], &["Drop@bb13[0]^bb2[0]/_3"]);
+
+    // A reference wholly within one row (`one_row`): `bb0[3]: _4 = &_1`,
+    // ended by the call on `bb0[5] -> bb1`. One mark, one loan, both ends.
+    let lent = mark(pins, "s@L48:dot:static_lend+static_reacquire");
+    assert_eq!(rv_tokens(&lent, "loan"), BTreeSet::from(["0".to_owned()]));
+    has(pins, "s@L48:dot:static_lend+static_reacquire", &["Borrow@bb0[3]/loan0", "BorrowEnd@bb0[5]~bb1[0]/loan0"], &[]);
+}
+
+/// Geometry review K017/18/19/325/327. Independently compiled MIR shows
+/// shared formatting borrows of fields after the parent's mutable loan,
+/// and a shared reborrow assignment in repoint_copy_kind_1521. A release
+/// must be compared with its exact loan, not another loan of that column.
+#[test]
+fn single_checker_uses_exact_release_loans() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, target, event) in [
+        ("borrow_into_element", "h@L28:dot:", "static_reacquire"),
+        ("borrow_stored_by_call", "hold@L23:dot:", "static_reacquire"),
+        ("borrow_stored_through_local_ref", "hold@L19:dot:", "static_reacquire"),
+        ("ref_write_through_local_mut_ref_1361", "hold@L17:dot:", "static_reacquire"),
+        ("repoint_copy_kind_1521", "r>s@L20:arrow:", "static_die"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+        assert!(!findings.iter().any(|(inv, _)| *inv == "borrow-kind-mismatch"), "{name}: {findings:?}");
+        // Mutate just this proven shared release, retaining its compiler
+        // identities. The actual painted claim still has to agree.
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let mark = doc.descendants().find(|n| n.attribute("data-rv-id")
+            .is_some_and(|id| id.starts_with(target))).expect("reviewed release mark");
+        let range = mark.range();
+        let changed = svg[range.clone()].replace(event, &event.replace("static", "mutable"))
+            .replace("immutably", "mutably").replace("shared borrow", "mutable borrow");
+        assert_ne!(changed, svg[range.clone()], "{name}: mutation must change the release");
+        let mut wrong = svg.clone();
+        wrong.replace_range(range, &changed);
+        let findings = common::invariants::check(&common::invariants::parse(&wrong), &read_corpus(name));
+        assert!(findings.iter().any(|(inv, _)| *inv == "borrow-kind-mismatch"), "{name}: missed wrong-kind mutation");
+    }
+}
+
+/// D2's independent executable witness prints each old pointee before its
+/// replacement; MIR has Drop((*slot)), Drop((**slot)), and Drop(indexed place).
+#[test]
+fn single_d2_projected_destructors() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, label) in [
+        ("anonymous_deref", "the previous value of *s"),
+        ("box_payload_write_through_ref_941", "the previous value of **p"),
+        ("box_payload_write_through_ref_941", "the previous value of **rb"),
+        ("box_payload_write_through_ref_941", "the previous value of ***rrc"),
+        ("d2_projected_drop_outcomes", "the previous value of (*values)[_]"),
+    ] {
+        let rv = run_with_local_backend(fixture);
+        let text = timeline_tooltips(&rv.timeline_panel_string()).join(" | ");
+        assert!(text.contains(label) && text.contains("is dropped here"), "{fixture}: {text}");
+    }
+}
+
+/// The panic terminator's cleanup drops v, whereas its normal scope drop is
+/// a different occurrence. A normal-path sentence cannot satisfy cleanup.
+#[test]
+fn single_d2_unwind_census() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for fixture in ["book/c9_06_panic_branch", "d2_projected_drop_outcomes"] {
+        let rv = run_with_local_backend(fixture);
+        let facts = rv.facts().unwrap();
+        let census = facts["contract"]["census"].as_array().unwrap();
+        let unwinds: Vec<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP" && c["required"]["args"][1] == "unwind").collect();
+        assert!(!unwinds.is_empty(), "{fixture}: unwind destruction is not measured");
+        let svg = rv.timeline_panel_string();
+        let text = timeline_tooltips(&svg).join(" | ");
+        assert!(text.contains("If this operation unwinds and cleanup completes") && text.contains("Execution does not continue along the normal path"), "{text}");
+        assert!(!text.contains("If this operation unwinds, "), "cleanup can stop at an earlier destructor: {text}");
+        let judged = common::contract::check(fixture, &svg, &facts["contract"]);
+        assert!(!judged.iter().any(|j| j.missing.iter().any(|q| q.0 == "CENSUS.DROP" && q.3.get(1).is_some_and(|v| v == "unwind"))), "{fixture}: cleanup not stated");
+        let q = &unwinds[0]["required"];
+        let args: Vec<_> = q["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_owned()).collect();
+        assert!(!common::contract::states("drop_outcome", &args, "Its resource is dropped here at the end of its scope"));
+    }
+    // Independent runtime witness: Guard::First panics during cleanup,
+    // aborting before Guard::Last's destructor. A cleanup edge alone does
+    // not promise that every later destructor will be reached.
+    let svg = run_with_local_backend("vec_closure_cleanup_1779").timeline_panel_string();
+    let text = timeline_tooltips(&svg).join(" | ");
+    assert!(text.contains("If this operation unwinds and cleanup completes"));
+    assert!(!text.contains("If this operation unwinds, "));
+}
+
+/// A parent drop and its elaborated Some payload share an instruction but
+/// are different slots. Conditional extraction does not prove the payload
+/// absent on the path where the guard fails (Drop witness: optional twice).
+#[test]
+fn single_d2_payload_drop_identity() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("arm_join_boundaries_1966");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    let payload = census.iter().find(|c| c["rule"] == "CENSUS.DROP" && c["var"] == "the Some payload of input").expect("typed payload label");
+    assert!(!payload["effect"]["slot"]["Place"]["projection"].as_array().unwrap().is_empty());
+    assert_ne!(payload["disposition"], "proven_no_op");
+    assert!(!payload["targets"].as_array().unwrap().is_empty());
+    let svg = rv.timeline_panel_string();
+    let judged = common::contract::check("arm_join_boundaries_1966", &svg, &rv.facts().unwrap()["contract"]);
+    assert!(!judged.iter().any(|j| j.var == "the Some payload of input" && !j.missing.is_empty()));
+    // Borrowck drops the array at one instruction; elaboration guards
+    // each remaining element separately. Both display as values[_], so
+    // neither display spelling nor the parent instruction is its identity.
+    let rv = run_with_local_backend("d2_projected_drop_outcomes");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    let offsets: BTreeSet<_> = census.iter().filter(|c| c["rule"] == "CENSUS.DROP"
+        && c["effect"]["body"] == "array_parts" && c["required"]["args"][1] == "normal")
+        .filter_map(|c| c["effect"]["slot"]["Place"]["projection"][0]["constant_index"]["offset"].as_u64()).collect();
+    assert_eq!(offsets, BTreeSet::from([0, 1]));
+    // The selected normal scope mark can be on a different panel row.
+    // NLL drops the remaining String fields; their existing field-by-field
+    // sentences discharge the parent outcome without another drop sentence.
+    for fixture in ["p4_loop_review", "drop_paths_1904", "let_else_nested_part_899", "manually_drop_maybe_moved_1147"] {
+        let rv = run_with_local_backend(fixture);
+        let svg = rv.timeline_panel_string();
+        let judged = common::contract::check(fixture, &svg, &rv.facts().unwrap()["contract"]);
+        assert!(!judged.iter().any(|j| j.missing.iter().any(|q| q.0 == "CENSUS.DROP")), "{fixture}: a stated drop lost its fold target or outcome");
+    }
+}
+
+/// MIR leaves the Box allocation initialized after moving its payload. The
+/// payload's Drop witness prints once; Box cleanup still frees allocation.
+#[test]
+fn single_d2_box_allocation_after_payload_move() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("d2_projected_drop_outcomes");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    assert!(census.iter().any(|c| c["rule"] == "CENSUS.DROP" && c["var"] == "value" && c["required"]["args"][3] == "box"));
+    let text = timeline_tooltips(&rv.timeline_panel_string()).join(" | ");
+    assert!(text.contains("allocation") && text.contains("freed"));
+    // Moved-then-reinitialized: the replacement must still be destroyed.
+    let conditional = fact_body(rv.facts().unwrap(), "conditional");
+    assert!(conditional["rows"].as_array().unwrap().iter().flat_map(|r| r["facts"].as_array().unwrap())
+        .any(|f| f["ev"] == "Drop" && f["path"] == "value" && f["at_reassign"] == true && f["how"] == "drops_if_init"));
+    for (fixture, mark) in [
+        ("box_contents_maybe_moved_join_921", "b@L45:dot:"),
+        ("box_payload_whole_move_898", "b2@L19:dot:move"),
+        ("box_plain_contents_scope_end_929", "b@L15:dot:"),
+        ("issue_1909_review_drop", "b@L2:dot:"),
+        ("scope_drop_review", "b@L6:dot:"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let text = tooltip_of_id(&svg, mark).unwrap();
+        assert!(text.contains("allocation") && text.contains("freed"), "{fixture}: {text}");
+    }
+}
+
+/// Closure bodies with no displayed model must remain visible as census
+/// debt. Independently, dropping a String pointee does not drop its reference.
+#[test]
+fn single_d2_unmodeled_cleanup_is_explicit() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("book/c9_08_unwrap_or_else");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    assert!(census.iter().any(|c| c["disposition"] == "unresolved:no_body_model" && c["var"] == "e"));
+    assert!(common::contract::claims("drop_word", &["r".into()], "r is dropped here").is_some());
+    assert!(common::contract::claims("drop_word", &["r".into()], "The previous value of *r is dropped here").is_none());
+}
+
+// N2: notes on the lanes the compiler's reachability puts them on. Each
+// claim is checked against MIR (`-Zdump-mir`: `_5 = const true;
+// switchInt(move _5)` at L20, `const false` for the guard at L33, a
+// `falseEdge` whose imaginary target is the shadowed arm at L56) and a
+// Drop-printing runtime witness (the `else` and the guarded body never
+// print; the outer `loop` runs one pass; `let … else` binds `x` only when
+// `o` is `Some`, and the `else` drops `keep`).
+#[test]
+fn single_n2_notes_follow_compiler_reachability() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
+    let tip = |id: &str| tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("n2_note_lanes: no {id}"));
+    // let-else: the binding exists only on the matching path; the `else`
+    // block's move of keep is the diverging path's, not conditioned on a match.
+    assert!(tip("x@L11:dot:").contains("The following applies only if the pattern matches."), "{}", tip("x@L11:dot:"));
+    for id in ["keep@L9:dot:", "keep@L10:dot:", "o@L10:dot:"] {
+        assert!(!tip(id).contains("only if the pattern matches"), "{id}: {}", tip(id));
+    }
+    // A region that never runs: one note on each column beside it (the
+    // `else` lane, write's stroke), with its compiler cause.
+    for id in ["old@L20-25:branch_line:full_privilege_gray", "write@L20-25:line:"] {
+        assert!(tip(id).contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"), "{id}: {}", tip(id));
+    }
+    // A guard that always fails: its arm's body never runs; s keeps its value.
+    assert!(tip("s@L33-37:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-37:branch_line:"));
+    assert!(tip("s@L37:dot:").contains("s still holds its value at runtime"), "{}", tip("s@L37:dot:"));
+    assert!(tip("s@L38:dot:").contains("Its resource is dropped"), "{}", tip("s@L38:dot:"));
+    // Nested loops: the outer `loop` never goes round; its note, on a row of
+    // the `for` inside it, names it. The `for` can run many times.
+    let v = tip("v@L44:dot:");
+    assert!(v.contains("(RustViz draws one pass through the loop at L43, and it never runs a second"), "{v}");
+    assert!(!v.contains("through this loop, and it never runs a second"), "{v}");
+    assert!(tip("s@L44:dot:").contains("one pass through this loop, which may run many times"), "{}", tip("s@L44:dot:"));
+    // The shadowed arm: rustc's imaginary edge is its only way in.
+    assert!(tip("k@L56-61:line:").contains("The code from L58 to L60 never runs: the pattern at L56 always matches"), "{}", tip("k@L56-61:line:"));
+    // Nothing drawn beside the dead `else`: the note is in the margin.
+    assert!(tip("@L69:note").contains("The code from L68 to L69 never runs: the condition at L66 is always `true`"), "{}", tip("@L69:note"));
+}
+
+// N2 censuses: a `let … else` binding's note is owed on the row its store
+// is drawn on (past the `else` block), and a checked-only join inside a
+// region that never runs is credited by the region's note beside it.
+#[test]
+fn single_n2_note_censuses_follow_model_rows() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let rv = run_with_local_backend("n2_note_lanes");
+    let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
+    let let_else: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.CHECKED" && c["required"]["args"] == serde_json::json!(["let_else"])).collect();
+    assert!(let_else.iter().any(|c| c["var"] == "x" && c["lines"] == serde_json::json!([11])), "{let_else:?}");
+    let regions: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.UNREACHABLE").map(|c| c["lines"].clone()).collect();
+    assert!(regions.contains(&serde_json::json!([21, 22, 23, 24, 25])), "{regions:?}");
+    let joins: Vec<_> = census.iter().filter(|c| c["rule"] == "NOTE.CHECKED" && c["required"]["args"] == serde_json::json!(["checked_join"])).collect();
+    assert!(joins.iter().any(|c| c["lines"] == serde_json::json!([21, 22, 23, 24, 25])), "{joins:?}");
+}
+
+// N2 (Book): `let … else` binds only if the pattern matches (c6_08), and a
+// copy from a static says the static lives for the whole program and is
+// never dropped (x09: MIR `_2 = const {alloc2: &&str}` is the static's
+// address, `check_static_ptr`; statics are never dropped). A field read
+// names the static item, not the field (`ORIGIN.x` is part of `ORIGIN`).
+#[test]
+fn single_n2_book_let_else_and_static_notes() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c6_08_let_else").timeline_panel_string();
+    let x = tooltip_of_id(&svg, "x@L4:dot:").expect("x's binding dot");
+    assert!(x.contains("The following applies only if the pattern matches.") && x.contains("x acquires ownership"), "{x}");
+    let svg = run_with_local_backend("book/x09_static_item").timeline_panel_string();
+    let g = tooltip_of_id(&svg, "g@L4:dot:").expect("g's dot");
+    assert!(g.contains("GREETING is a static: it lives for the whole program and is never dropped"), "{g}");
+    assert!(g.contains("the data it points to is not copied"), "{g}");
+    let svg = run_with_local_backend("static_column").timeline_panel_string();
+    let ox = tooltip_of_id(&svg, "ox@L24:dot:").expect("ox's dot");
+    assert!(ox.contains("ORIGIN is a static: it lives for the whole program and is never dropped"), "{ox}");
+    assert!(!ox.contains("ORIGIN.x is a static"), "{ox}");
+}
+
+/// intU6: the marks the merged mechanisms paint (intU5's signature notes and
+/// transport notes, d2's drop records, n2's margin notes) carry task A's
+/// identity, bound by compiler identity. Witnesses, `rustc -Zdump-mir=renumber`
+/// at the pinned nightly:
+/// - borrow_wording_review_1909 `shadow`: the If path returns at bb1[3]
+///   (`_0 = &(*_5)`, L19), the Else path at bb2[0] (`_0 = copy _1`, L21).
+///   Each "isn't returned on this path" dot is bound to its parameter's own
+///   observation at that statement (the arena dump gives x's site
+///   `After(bb1[3])` on arm 0 and y's `After(bb2[0])` on arm 1).
+/// - d2_projected_drop_outcomes `replace`: bb0[2] is `drop((*_1))`, the old
+///   pointee's destructor; the note stating it carries exactly that effect.
+/// - assignment_review_p4 `refill_field`: bb7[4] is `drop(_2)` for
+///   `pair = next`, elaborated per field (`struct Pair { left, right }`:
+///   `_2.0` is `left`, `_2.1` is `right`). Each field column's dot carries
+///   its own field's destructor, never its sibling's.
+/// - n2_note_lanes `guard_fails`: bb3[3] is `_3 = copy _1`; its transport
+///   note carries that `Copy`. `nothing_beside`'s `if true` region has no
+///   fact effect, and its margin note says where it comes from.
+#[test]
+fn single_intu6_merged_marks_carry_their_identity() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mark = |svg: &str, id: &str| rv_mark(svg, id).unwrap_or_else(|| panic!("no mark {id}"));
+    let svg = run_with_local_backend("borrow_wording_review_1909").timeline_panel_string();
+    for id in ["x@L19:dot:tied_input", "y@L21:dot:tied_input"] {
+        let m = mark(&svg, id);
+        assert!(!rv_tokens(&m, "site").is_empty(), "{id}: bound to no site: {m:?}");
+        assert!(!rv_tokens(&m, "origin").contains("teaching:tied_param_note"), "{id}: {m:?}");
+    }
+    let svg = run_with_local_backend("d2_projected_drop_outcomes").timeline_panel_string();
+    let m = mark(&svg, "slot@L9:note");
+    assert_eq!(rv_tokens(&m, "effect"), BTreeSet::from(["Drop@bb0[2]/(*_1)".to_owned()]), "{m:?}");
+    let svg = run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string();
+    for (id, own, sibling) in [("pair.left@L57:dot:owner_drop_at_reassign+acquire", "Drop@bb7[4]/_2.0", "Drop@bb7[4]/_2.1"),
+        ("pair.right@L57:dot:owner_drop_at_reassign+acquire", "Drop@bb7[4]/_2.1", "Drop@bb7[4]/_2.0")] {
+        let effects = rv_tokens(&mark(&svg, id), "effect");
+        assert!(effects.contains(own) && !effects.contains(sibling), "{id}: {effects:?}");
+    }
+    let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
+    assert!(rv_tokens(&mark(&svg, "x@L33:note"), "effect").contains("Copy@bb3[3]/_1"));
+    assert!(rv_tokens(&mark(&svg, "@L69:note"), "origin").contains("unreachable_region"));
+}
+
+/// intU6: d2's one drop-reconciliation path keeps intU4's wording for a
+/// drop on a `?` exit, which names the `?` (several can share a row), for
+/// temporaries as for named places. In call_arg_before_try_1195 `take(s,
+/// bar()?)` moves s into a call operand before `bar()?` runs; if the `?`
+/// returns early, that operand is dropped (MIR: the operand's drop on the
+/// `?`'s residual edge). The `?` expression starts at L14:C13.
+#[test]
+fn single_intu6_temporary_drop_on_a_try_exit_names_the_question_mark() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("call_arg_before_try_1195").timeline_panel_string();
+    let note = tooltip_of_id(&svg, "@L14:note").expect("the operand's drop note");
+    assert!(note.contains("On the early-return path through the `?` expression at L14:C13, the temporary created by"), "{note}");
+    assert!(!note.contains("If the `?` here returns early"), "{note}");
+}
+
+/// intU6: d2's drop-outcome census reads route-qualified clauses, split at
+/// the pooled-text separators. A subject's label is not split: y2's
+/// `std::hint::black_box(move || value)` contains `||`.
+#[test]
+fn drop_outcome_census_keeps_a_closure_label_whole() {
+    let label = "the temporary created by std::hint::black_box(move || value)";
+    let args = |route: &str| ["drops", route, label, ""].map(str::to_owned);
+    let text = format!("On this path, {label} is dropped here. || x's resource is moved");
+    assert!(common::contract::states("drop_outcome", &args("normal"), &text));
+    // (A normal clause still cannot discharge an unwind requirement.)
+    assert!(!common::contract::states("drop_outcome", &args("unwind"), &text));
 }

@@ -28,6 +28,8 @@ pub const BRANCH_LINE: &str = "branch_line";
 pub const STOP_BAR: &str = "stop_bar";
 pub const BRACKET: &str = "bracket";
 pub const CODE_LINE: &str = "code_line";
+/// A margin note (◆) where no column carries the statement.
+pub const NOTE: &str = "note";
 
 /// The structured description of one hoverable SVG node.
 #[derive(Clone, Default)]
@@ -47,6 +49,49 @@ pub struct Rv {
     /// share its number when ids are made unique. Without it every node
     /// is an element of its own.
     at: Option<String>,
+    /// Task A (single renderer only): the model identities the element
+    /// stands for, as ready `data-rv-*` attributes (`IDENTITY_ATTRS`).
+    identity: String,
+}
+
+/// The identity attributes (`data-rv-{name}`) the single renderer writes
+/// on its marks: the sites (`{body}:{site}` tokens of the body's site
+/// arena), effects (`draw_model::sites::effect_token`) and loans
+/// (borrowck indices) a mark stands for, a stroke's or arrow's endpoint
+/// sites, the source of a clause with no site, and a stroke's planner
+/// rules. The default renderer writes none.
+pub const IDENTITY_ATTRS: [&str; 7] = ["site", "effect", "loan", "from-site", "to-site", "origin", "rule"];
+
+/// The identity attributes for `Rv::identity`, each written only when it
+/// has a value.
+pub fn identity_attrs(pairs: &[(&str, String)]) -> String {
+    let mut s = String::new();
+    for (name, value) in pairs {
+        if value.is_empty() { continue; }
+        debug_assert!(IDENTITY_ATTRS.contains(name), "{name} is no identity attribute");
+        s.push_str(&format!(" data-rv-{name}=\"{}\"", escape(value)));
+    }
+    s
+}
+
+/// Task A: one mark's identity from several marks' `identity_attrs` (a
+/// call icon standing for every call that passes the column there, a
+/// joint between two segments): each identity attribute's tokens, each
+/// once, in order. Other attributes in `parts` are ignored.
+pub fn merge_identity<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    let mut merged: Vec<(String, Vec<String>)> = Vec::new();
+    for part in parts {
+        for chunk in part.split(" data-rv-").skip(1) {
+            let Some((name, rest)) = chunk.split_once("=\"") else { continue };
+            if !IDENTITY_ATTRS.contains(&name) { continue; }
+            let value = rest.strip_suffix('"').unwrap_or(rest);
+            let i = merged.iter().position(|(n, _)| n == name).unwrap_or_else(|| { merged.push((name.to_owned(), Vec::new())); merged.len() - 1 });
+            for token in value.split(' ').filter(|t| !t.is_empty()) {
+                if !merged[i].1.iter().any(|t| t == token) { merged[i].1.push(token.to_owned()); }
+            }
+        }
+    }
+    merged.into_iter().map(|(name, tokens)| format!(" data-rv-{name}=\"{}\"", tokens.join(" "))).collect()
 }
 
 impl Rv {
@@ -109,6 +154,12 @@ impl Rv {
         self
     }
 
+    /// Identity attributes (`identity_attrs`), written last.
+    pub fn identity(mut self, attrs: &str) -> Self {
+        self.identity.push_str(attrs);
+        self
+    }
+
     /// The internal attributes, with a leading space, for `finalize`.
     pub fn attrs(&self) -> String {
         let mut s = format!(" data-rv-kind=\"{}\"", self.kind);
@@ -136,6 +187,7 @@ impl Rv {
         if let Some(k) = &self.at {
             s.push_str(&format!(" data-rv-at=\"{}\"", escape(k)));
         }
+        s.push_str(&self.identity);
         s
     }
 }
@@ -423,7 +475,7 @@ pub fn finalize(svg: &str, row_lines: &[Option<usize>]) -> String {
                 out.push_str(&format!(" data-rv-line-end=\"{}\"", e));
             }
         }
-        for name in ["part", "drop", "cell"] {
+        for name in ["part", "drop", "cell"].into_iter().chain(IDENTITY_ATTRS) {
             if let Some(v) = get(name) {
                 out.push_str(&format!(" data-rv-{}=\"{}\"", name, v));
             }

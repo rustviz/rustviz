@@ -47,8 +47,9 @@ why = "Drop-printing run with an argument: the write prints \"drop a\", then \"d
 row = 9
 place = "b"
 absent = true
+route = "normal"
 src = "issue"
-why = "The write through r reaches a on the continuing path. The MIR drop of b on that path is at scope exit."
+why = "The write through r reaches a on the continuing path. The MIR drop of b on that path is at scope exit; if construction or destruction unwinds, cleanup can drop b on this row."
 
 [[drop]]
 row = 7

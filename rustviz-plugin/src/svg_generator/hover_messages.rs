@@ -8237,6 +8237,51 @@ pub fn approx_note_loop(declares: bool, at_most_once: bool, constant_pruned_back
     }
 }
 
+// A `loop` (or an irrefutable `while let`) no back edge of which runs:
+// every pass leaves it, so the pass drawn is all of it.
+pub fn approx_note_loop_once() -> String {
+    "(RustViz draws one pass through this loop, and it never runs a second: every path through its body leaves the loop.)".to_owned()
+}
+
+/// Why a region never runs (`facts::notes::DeadCause`), with its panel row.
+pub enum DeadWhy { Pattern(Option<usize>), Constant(Option<usize>, bool), Unknown }
+
+// On the strokes beside code that never runs (answer 4, N2): rows `lo`
+// to `hi` (panel lines) are checked by the borrow checker but no path
+// that runs reaches them. `None`: the code just below the stroke (which
+// names no row past its own).
+// `within`: the function or closure the code is in, where another one's
+// code shares its rows.
+pub fn note_dead_region(rows: Option<(usize, usize)>, why: DeadWhy, within: Option<&str>) -> String {
+    let code = match rows {
+        Some((lo, hi)) if lo == hi => format!("the code on L{lo}"),
+        Some((lo, hi)) => format!("the code from L{lo} to L{hi}"),
+        None => "the code just below this".to_owned(),
+    };
+    let code = match within {
+        Some(body) => format!("In {body}, {code}"),
+        None => format!("T{}", &code[1..]),
+    };
+    let why = match why {
+        DeadWhy::Pattern(Some(row)) => format!(": the pattern at L{row} always matches"),
+        DeadWhy::Pattern(None) => ": the pattern before it always matches".to_owned(),
+        DeadWhy::Constant(Some(row), value) => format!(": the condition at L{row} is always `{value}`"),
+        DeadWhy::Constant(None, value) => format!(": the condition before it is always `{value}`"),
+        DeadWhy::Unknown => String::new(),
+    };
+    format!("{code} never runs{why}. The borrow checker still checks it as if it could run.")
+}
+
+// On the marks at a join only the borrow checker reaches, where no code
+// that never runs is drawn beside it (N2): the path into it never runs.
+pub fn note_checked_join(why: DeadWhy) -> String {
+    match why {
+        DeadWhy::Constant(Some(row), value) => format!("The path on which the condition at L{row} is `{}` never runs: the condition is always `{value}`. The borrow checker still checks that path as if it could run.", !value),
+        DeadWhy::Pattern(Some(row)) => format!("The path on which the pattern at L{row} fails never runs: it always matches. The borrow checker still checks that path as if it could run."),
+        _ => "The borrow checker also checks a path that reaches this point but never runs.".to_owned(),
+    }
+}
+
 // On the receiver's dot of `c.borrow()` / `c.borrow_mut()` (c a RefCell;
 // #685). The compile-time shared borrow is what's drawn; RefCell's own
 // run-time borrow lasts until the Ref / RefMut is dropped (whose drop

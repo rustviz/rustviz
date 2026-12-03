@@ -471,6 +471,12 @@ impl<'tcx> Order<'_, 'tcx> {
             });
             if let Some(first) = cleanup.next() {
                 if cleanup.all(|f| f.display_location == first.display_location && f.order == first.order) {
+                    // A shared cleanup block may also be reached by earlier
+                    // calls. Its global RPO point does not order this
+                    // terminal call's releases against its scope exit.
+                    if !first.display_location.dominates(first.occurrence.at, self.body.basic_blocks.dominators()) {
+                        return None;
+                    }
                     return Some(fact_point(first));
                 }
             }
@@ -836,6 +842,19 @@ impl<'tcx> Order<'_, 'tcx> {
                 && endpoints(a).0.extract_rap() == Some(ro)
                 && self.facts.vars.iter().any(|v| v.name == self.storage_of(ro.name()))
             {
+                return true;
+            }
+            // The same cleanup block can serve several calls. On this
+            // selected call edge the loan ends before its cleanup drops
+            // the owner, even though the call does not dominate the block.
+            if end(a) && normal_facts(row).any(|release| self.matches(a, release)
+                && matches!(release.fact, Fact::BorrowEnd { .. })
+                && row.facts.iter().any(|drop| drop.drop_route == DropRoute::Unwind
+                    && self.matches(b, drop)
+                    && drop.occurrence.exit == Some(release.occurrence.at)
+                    && drop.occurrence.successor == release.occurrence.successor
+                    && release.occurrence.successor.is_some_and(|to|
+                        to.dominates(drop.occurrence.at, self.body.basic_blocks.dominators())))) {
                 return true;
             }
         }
@@ -3285,6 +3304,7 @@ mod tests {
                 collection_shared_holder: None,
                 fieldless_operand: None,
                 drop_route: DropRoute::Unwind,
+                drop_place: None,
                 place_local: None,
                 occurrence: crate::facts::Occurrence::at(Location::START),
                 col: 1,
