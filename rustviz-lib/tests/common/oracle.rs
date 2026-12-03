@@ -66,6 +66,15 @@ use std::process::Command;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
+/// Listed claims the single-source renderer (`RV3_SINGLE=1`) no longer
+/// draws wrongly, while the default renderer still does: the oracle tests
+/// them under single and they pass (rustc agrees with the drawing there),
+/// so they are left out of the comparison in that mode (gate report).
+pub const ORACLE_GONE_UNDER_SINGLE: &[(&str, &str, u32, &str)] = &[
+    ("known_bugs/1732_stored_loan_kinds", "oracle-borrowed", 24, "d"),
+    ("known_bugs/1823_shared_ref_of_mut_kinds", "oracle-borrowed", 19, "a"),
+];
+
 /// Violations main has today: (snippet, check, line, column, issue), one
 /// per drawn claim (the line the probe follows, the column's place name).
 pub const KNOWN_ORACLE_FAILURES: &[(&str, &str, u32, &str, u32)] = &[
@@ -2103,7 +2112,10 @@ pub type Checked = (Vec<Violation>, Vec<(u32, String, &'static str)>);
 /// An entry is GONE only when its (line, column) claim was tested and
 /// passed; one whose claim wasn't tested this run is neither.
 pub fn report(results: &BTreeMap<String, Checked>) -> String {
-    report_against(results, KNOWN_ORACLE_FAILURES, ORACLE_EXEMPT, "KNOWN_ORACLE_FAILURES", "ORACLE_EXEMPT")
+    let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
+    let known: Vec<_> = KNOWN_ORACLE_FAILURES.iter().copied()
+        .filter(|(s, c, l, v, _)| !(single && ORACLE_GONE_UNDER_SINGLE.contains(&(*s, *c, *l, *v)))).collect();
+    report_against(results, &known, ORACLE_EXEMPT, "KNOWN_ORACLE_FAILURES", "ORACLE_EXEMPT")
 }
 
 /// `report` for the RustViz 3 fact layer's states (`check_states`),
