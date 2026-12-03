@@ -35074,7 +35074,10 @@ fn single_staged_branch_dots_follow_d1_1966() {
         ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+hold_end+acquire+mutable_die+mutable_reacquire",
             "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
             "m mutably borrows a resource"),
-        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+ref_go_out_of_scope+static_die+acquire",
+        // (S1: `h = H(&a)` drops the old H and stores a new one; the
+        // field's column is given its new reference, it doesn't go out of
+        // scope, so the dot has no ref_go_out_of_scope event.)
+        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+static_die+acquire",
             "h.0 immutably borrows", "after the branches join"),
         ("rv3_1916_drop_holder_short_circuit_release", "a@L7:dot:static_lend",
             "a's resource is immutably borrowed", "after the branches join"),
@@ -55975,4 +55978,84 @@ fn single_scope_end_move_reason_follows_the_mir_type_intt1f() {
     let i = single_scope_row_text("book/c6_03_plus_one", 4, Some("i"));
     assert!(i.contains("i goes out of scope"), "{i}");
     assert!(!i.contains("moved out") && !i.contains("Nothing is dropped"), "{i}");
+}
+
+/// S1: every lifecycle clause comes from the MIR effects that reach its row,
+/// in order (`s1_lifecycle_paths`). Checked against a Drop-printing copy and
+/// rustc (cx-rv3-s1 report: `drop_flag_loop.rs`, `s1_lifecycle_paths_drops.rs`,
+/// `pending_binding_e0381.rs`).
+#[test]
+fn single_s1_lifecycle_follows_reaching_effects() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = "s1_lifecycle_paths";
+    // A store and a cleanup on one row: `*b = (…)` overwrites the Copy
+    // field; its column goes on (b.1 is 3 after the store).
+    let b1 = single_scope_row_text(fx, 12, Some("b.1"));
+    assert!(b1.contains("b.1 is assigned a new value"), "{b1}");
+    assert!(!b1.contains("goes out of scope"), "{b1}");
+    // A store into one element is not a new value for the whole array.
+    let grid = single_scope_row_text(fx, 19, Some("grid"));
+    assert!(grid.contains("An element of grid is assigned a new value"), "{grid}");
+    assert!(!grid.replace("An element of grid", "").contains("grid is assigned a new value"), "{grid}");
+    // Moved then given a new value: the scope end drops what s holds then.
+    let s = single_scope_row_text(fx, 32, Some("s"));
+    assert!(s.contains("s goes out of scope. Its resource is dropped."), "{s}");
+    assert!(!s.contains("moved") && !s.contains("no branch above"), "{s}");
+    // The arm that panics before `let s` binds: s has no scope there (E0425
+    // inside its own initializer), and was assigned on the paths that bind it.
+    let arm = single_scope_row_text(fx, 40, Some("s"));
+    assert!(!arm.contains("never assigned") && !arm.contains("goes out of scope"), "{arm}");
+    // `?` returning early before x is bound.
+    let x = single_scope_row_text(fx, 47, Some("x"));
+    assert!(x.contains("x is bound to a copyable value"), "{x}");
+    assert!(!x.contains("goes out of scope"), "{x}");
+    // A `continue` drops the arm's locals and o as it leaves, on its row
+    // (the Some payload was moved to b: nothing of o is left to drop) ...
+    let at_continue = single_scope_row_text(fx, 58, None);
+    for name in ["b", "o"] {
+        assert!(at_continue.contains(&format!("If the loop goes on through the `continue` at L58, {name} goes out of scope here")), "{at_continue}");
+    }
+    // ... so the loop body's end is the other path's only (D5/D10 per exit).
+    let body_end = single_scope_row_text(fx, 63, Some("o"));
+    assert!(!body_end.contains("continue"), "{body_end}");
+    // Bound, moved and ended on one row (preserves ast-capture's fix).
+    let t = single_scope_row_text(fx, 69, Some("t"));
+    assert!(t.contains("No resource is dropped: its value was moved to drop() at L69"), "{t}");
+    assert!(!t.contains("never assigned"), "{t}");
+}
+
+/// S1 on existing figures: a leaving arm's leg ends where its `continue`
+/// leaves (#630's `exit_if_let_local_break`, the one drawing-oracle
+/// contradiction: rustc accepts `let _ = &o` after L28), arms that give a
+/// `let` its value aren't scope ends, a ManuallyDrop drops nothing.
+#[test]
+fn single_s1_exits_and_bindings_on_existing_figures() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("exit_if_let_local_break").timeline_panel_string();
+    // No stroke of o says it's partly moved over rows the `continue` path
+    // doesn't run (L26-30).
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let row = |n: &roxmltree::Node, a: &str| n.attribute(a).and_then(|r| r.parse::<usize>().ok());
+    let partly_after: Vec<_> = doc.descendants().filter(|n| n.attribute("data-rv-var") == Some("o")
+        && row(n, "data-rv-line").is_some_and(|l| (19..=30).contains(&l))
+        && row(n, "data-rv-line-end").is_some_and(|l| l > 26)
+        && n.attribute("data-tooltip-text").is_some_and(|t| t.contains("Part of o was moved out")))
+        .filter_map(|n| n.attribute("data-rv-id")).collect();
+    assert!(partly_after.is_empty(), "{partly_after:?}");
+    let o25 = single_scope_row_text("exit_if_let_local_break", 25, Some("o"));
+    assert!(o25.contains("If the loop goes on through the `continue` at L25, o goes out of scope here"), "{o25}");
+    for (fixture, rows) in [("if_as_let_rhs_multiline", &[9, 11][..]), ("if_else_next_line", &[6, 7]), ("let_if_else_arm_columns", &[7, 9])] {
+        for &row in rows {
+            let s = single_scope_row_text(fixture, row, Some("s"));
+            assert!(s.contains("s acquires ownership of a resource"), "{fixture} L{row}: {s}");
+            assert!(!s.contains("goes out of scope") && !s.contains("never assigned"), "{fixture} L{row}: {s}");
+        }
+    }
+    for (fixture, row) in [("book/m_11_unreachable_arm", 6), ("match_diverging_arm", 10)] {
+        let s = single_scope_row_text(fixture, row, Some("s"));
+        assert!(!s.contains("never assigned") && !s.contains("goes out of scope"), "{fixture} L{row}: {s}");
+    }
+    let mo = single_scope_row_text("manually_drop_maybe_moved_1147", 68, Some("mo"));
+    assert!(mo.contains("mo may have no value after the loop"), "{mo}");
+    assert!(!mo.contains("dropped"), "{mo}");
 }

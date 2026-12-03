@@ -254,7 +254,9 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
         "reassign_word" => subject(&[" acquires ownership of a new", " gets a new", " is assigned a new", " is reassigned", " is given a new"])
             .or_else(|| first(&["replacement is stored", "previous resource is dropped", "previous value is dropped", "old value is dropped"])),
         // (`r` itself as the subject: not `*r` or a field `x.r`.)
+        // (Not "An element of grid is …": the subject is the part.)
         "reassign_self" => text.match_indices(arg(0)).filter(|(i, _)| !text[..*i].chars().next_back().is_some_and(|c| ident(c) || c == '*' || c == '.')
+                && !text[..*i].ends_with(" of ")
                 && !text[*i + arg(0).len()..].chars().next().is_some_and(|c| ident(c) || c == '.' || c == '['))
             .find_map(|(i, _)| {
                 let rest = &text[i + arg(0).len()..];
@@ -262,7 +264,11 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
                     .find(|s| rest.starts_with(*s)).map(|s| format!("{}{}", arg(0), s))
             }),
         "prev_dropped" => first(&["previous resource is dropped", "old value is dropped", "old resource is dropped", "previous value is dropped"]),
-        "nothing_above" => first(&["no branch above moved", "nothing above moved", "only if no branch above"]),
+        // (D5's false claim is the drop flag as "nothing above moved it"
+        // alone. "If the loop assigned it or no branch above moved it"
+        // names the assignment that sets the flag again.)
+        "nothing_above" => first(&["no branch above moved", "nothing above moved", "only if no branch above"])
+            .filter(|_| !lc.contains("assigned it or no branch above moved it")),
         "not_moved_in_branches" => first(&["isn't moved in any of the branches", "not moved in any of the branches", "wasn't moved in any"]),
         // (not "Part of p's resource is moved", nor "*b's resource": the
         // part named)
@@ -283,7 +289,13 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             let word: String = rest.chars().take_while(|c| ident(*c) || *c == '.').collect();
             (start && !word.is_empty() && rest[word.len()..].starts_with(" holds")).then(|| format!("if {word} holds"))
         }),
-        "out_of_scope" => subject(&[" goes out of scope"]),
+        // (A present claim: not "… is dropped when s goes out of scope",
+        // which says what happens at the scope end, later.)
+        "out_of_scope" => (!arg(0).is_empty()).then(|| text.match_indices(arg(0)).find(|(i, _)|
+                !text[..*i].chars().next_back().is_some_and(ident)
+                && text[*i + arg(0).len()..].starts_with(" goes out of scope")
+                && !text[..*i].ends_with("when ") && !text[..*i].ends_with("until ")))
+            .flatten().map(|_| format!("{} goes out of scope", arg(0))),
         "never_assigned" => ["never assigned", "never been assigned", "was never given"].iter().find_map(|phrase| {
             lc.match_indices(phrase).find_map(|(i, _)| {
                 let clause = lc[..i].rsplit(['.', '|']).next().unwrap_or_default();
@@ -576,4 +588,20 @@ fn mixed_join_never_assigned_is_scoped_to_its_paths() {
         "Some paths the borrow checker considers never assigned it. Other paths moved x.").is_none());
     assert!(claims("never_assigned", &args,
         "Some paths moved x. x was never assigned a value.").is_some());
+}
+
+#[test]
+fn s1_forbidden_families_read_present_claims_only() {
+    let s = vec!["s".to_owned()];
+    // A scope end said to happen later is no claim that it happens here.
+    assert!(claims("out_of_scope", &s, "If the loop assigned it, its resource is dropped when s goes out of scope.").is_none());
+    assert!(claims("out_of_scope", &s, "s goes out of scope. Its resource is dropped.").is_some());
+    // D5: the drop flag as "nothing above moved it" alone is false where an
+    // assignment can set it again; naming that assignment is the true rule.
+    assert!(claims("nothing_above", &[], "It's dropped here only if no branch above moved it.").is_some());
+    assert!(claims("nothing_above", &[], "If the loop assigned it or no branch above moved it, its resource is dropped when s goes out of scope.").is_none());
+    // A store into a part names the part as the subject.
+    let grid = vec!["grid".to_owned()];
+    assert!(claims("reassign_self", &grid, "An element of grid is assigned a new value; the rest of grid is unchanged").is_none());
+    assert!(claims("reassign_self", &grid, "grid is assigned a new value").is_some());
 }

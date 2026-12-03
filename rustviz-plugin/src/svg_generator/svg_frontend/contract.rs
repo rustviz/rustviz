@@ -839,8 +839,14 @@ pub(super) fn dot(
     let kind = m.kinds[0];
     // (On a write through r an assignment does run, to the referent: only
     // a claim that r itself gets a new value is false there.)
+    // (Nor on a store into a part, `*b = …`, `grid[1][0] = 7`: a
+    // replacement is stored in that part; only a claim that the place
+    // itself gets a new value is false there.)
+    // (Through any number of derefs: `**b = …`.)
+    let part_init = facts.iter().any(|(f, _)| matches!(f, Fact::Init { path, .. }
+        if is_part_of(path, &name) || path.starts_with('*') && is_part_of(&format!("*{}", path.trim_start_matches('*')), &name)));
     if !any_init && !facts.iter().any(|(f, _)| matches!(f, Fact::Repoint { .. })) {
-        m.forbidden.push(req("REASSIGN.F1", kind, if ref_write { "reassign_self" } else { "reassign_word" }, &[&var]));
+        m.forbidden.push(req("REASSIGN.F1", kind, if ref_write || part_init { "reassign_self" } else { "reassign_word" }, &[&var]));
     }
     // D5: "only if no branch above moved it" is false where nothing moved
     // it before, or an assignment after a move can refill it (the drop
@@ -1036,15 +1042,24 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<(usize, String, Stri
 /// loop and `let … else` gets its note (answers 4 and 5).
 pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateTable, panel: &dyn Fn(usize) -> Option<usize>) {
     let panel_lines = |lines: Vec<usize>| -> Vec<usize> { lines.into_iter().filter_map(panel).collect() };
+    // (The rows the model draws each drop occurrence on: a `continue`'s
+    // way out drops on the jump's row, not on its scopes' closing braces.)
+    let mut drawn: BTreeMap<rustc_middle::mir::Location, BTreeSet<usize>> = BTreeMap::new();
+    for place in body.model.places_by_local.values() {
+        for b in &place.boundaries {
+            for drop in &b.drops { drawn.entry(drop.occurrence.at).or_default().insert(b.row); }
+        }
+    }
     let Some((drops, dead, loops, let_else, checked)) = with_index(body.function.body, |ix| {
         let checked: Vec<rustc_hir::HirId> = ix.joins.iter().filter(|(_, (only, _))| *only).map(|(hir, _)| *hir).collect();
         let mut drops = Vec::new();
         for (row, fs) in &ix.facts {
-            for (f, _, _) in fs {
+            for (f, at, _) in fs {
                 match f {
                     Fact::Drop { path, how, early_exit, also_on_exits, .. } if *how != "nothing_to_drop" => {
                         let mut lines = vec![early_exit.unwrap_or(*row), *row];
                         lines.extend(also_on_exits.iter().copied());
+                        lines.extend(drawn.get(at).into_iter().flatten().copied());
                         lines.sort_unstable();
                         lines.dedup();
                         drops.push((crate::expr_visitor_utils::display_text(path), lines, *how));

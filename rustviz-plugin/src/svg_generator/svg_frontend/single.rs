@@ -1639,7 +1639,9 @@ fn shown(name: &str) -> Option<String> {
 }
 
 /// Renders a `Note`-kind annotation's `ExternalEvent` via `hover_messages`.
-fn note_annotation_text(ev: &ExternalEvent) -> Option<String> {
+/// `typed`: the column's MIR-typed sentence arguments (a `ManuallyDrop`
+/// or another type without drop glue holds a value: nothing is dropped).
+fn note_annotation_text(ev: &ExternalEvent, typed: &ResourceAccessPoint) -> Option<String> {
     use crate::svg_generator::hover_messages as hm;
     Some(match ev {
         ExternalEvent::TiedParamNote { ro, lifetime, inputs, .. } => {
@@ -1663,10 +1665,12 @@ fn note_annotation_text(ev: &ExternalEvent) -> Option<String> {
             hm::event_dot_loop_exit_kept(ro.name(), *reassigned, ro.holds_value())
         }
         ExternalEvent::LoopMaybeInit { ro, nested: true, .. } => {
-            hm::event_dot_loop_maybe_init_nested(ro.name(), ro.holds_value(), ro.is_mut())
+            let value = if ro.name() == typed.name() { typed.holds_value() } else { ro.holds_value() };
+            hm::event_dot_loop_maybe_init_nested(ro.name(), value, ro.is_mut())
         }
         ExternalEvent::LoopMaybeInit { ro, before_loop, prior_assignment, .. } => {
-            hm::event_dot_loop_maybe_init(ro.name(), ro.holds_value(), ro.is_mut(), None, *before_loop, *prior_assignment)
+            let value = if ro.name() == typed.name() { typed.holds_value() } else { ro.holds_value() };
+            hm::event_dot_loop_maybe_init(ro.name(), value, ro.is_mut(), None, *before_loop, *prior_assignment)
         }
         _ => return None,
     })
@@ -1956,6 +1960,9 @@ impl<'a> Ctx<'a> {
         use crate::facts::table::{Init, Why};
         use crate::svg_generator::hover_messages as hm;
 
+        // (An exit on a path where the place's `let` never finished: there is
+        // no binding there to go out of scope, so nothing is said.)
+        if b.unbound { return (Vec::new(), Vec::new(), false); }
         let name = self.rap.name();
         let reference_store = self.body.writes.iter().any(|(w, _)|
             Some(w.site.at) == b.at && w.column == *name && self.place.locals.contains(&w.local));
@@ -2162,7 +2169,11 @@ impl<'a> Ctx<'a> {
                         }
                         _ => None,
                     });
-                    if reassigned_val && before.is_some_and(has_value) && (self.rap.is_copy_owner() || assigned_here || b.reassigned_value) {
+                    // (A store into a part of the place, `grid[1][0] = 7` or
+                    // `*p = 2`, gives that part a new value, not the place.)
+                    if let Some(part) = b.assigned_part.as_deref().filter(|_| !b.reassigned_value && before.is_some_and(has_value)) {
+                        lines.push(part_assigned_title(name, part));
+                    } else if reassigned_val && before.is_some_and(has_value) && (self.rap.is_copy_owner() || assigned_here || b.reassigned_value) {
                         lines.push(match from {
                             Some(f) if destination_copy && whole_copy => hm::event_dot_copyable_assign_copy(name, &f),
                             _ => hm::event_dot_copyable_assign(name),
@@ -2929,7 +2940,7 @@ impl<'a> Ctx<'a> {
         for ann in self.annotations(b.row, AnnKind::Note) {
             for ing in &ann.ingredients {
                 if let Ingredient::NoteEvent(ev) = ing {
-                    if let Some(text) = note_annotation_text(ev) {
+                    if let Some(text) = note_annotation_text(ev, self.rap) {
                         if !lines.contains(&text) {
                             lines.push(text);
                         }
@@ -3029,6 +3040,19 @@ impl<'a> Ctx<'a> {
             if !lines.contains(&text) { lines.push(text); }
         }
         (events, lines, draw_drop)
+    }
+}
+
+/// A store into a part of `name` (`part` as the model writes it: `grid[_][_]`,
+/// `*p`, `b.f`): that part gets the new value, the rest is unchanged.
+fn part_assigned_title(name: &str, part: &str) -> String {
+    let n = styled_name_html(name);
+    if part.starts_with('*') && !part[1..].contains(['[', '.', '(']) {
+        format!("The value {n} points to is assigned a new value; {n} itself still points to the same place")
+    } else if part.contains("[_]") {
+        format!("An element of {n} is assigned a new value; the rest of {n} is unchanged")
+    } else {
+        format!("{} is assigned a new value; the rest of {n} is unchanged", styled_name_html(part))
     }
 }
 

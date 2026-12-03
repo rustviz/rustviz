@@ -1945,6 +1945,7 @@ rv3_temporary_review	124	281
 rv3_value_origins	136	282
 rv3_wrapped_call_resources	25	48
 rv_element_ids	35	81
+s1_lifecycle_paths	128	230
 same_dot_reborrow_1888	78	172
 same_line_borrows_1529	139	344
 same_line_events_one_dot	57	136
