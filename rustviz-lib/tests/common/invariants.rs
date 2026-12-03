@@ -155,6 +155,7 @@ struct Dot {
     x: f64,
     y: f64,
     events: Vec<String>,
+    identity: LoanIdentity,
     drop: bool,
     tip: String,
 }
@@ -209,6 +210,52 @@ struct Arrow {
     line: u32,
     tip: String,
     columns: Option<(String, String)>,
+    identity: LoanIdentity,
+}
+
+/// Compiler loan identities are local to a body. Keep the effect role:
+/// a HoldEnd stops one holder, whereas BorrowEnd releases the root loan.
+#[derive(Debug, Clone, Default)]
+struct LoanIdentity {
+    body: Option<u32>,
+    issued: BTreeSet<String>,
+    ended: BTreeSet<String>,
+}
+
+impl LoanIdentity {
+    fn read(n: roxmltree::Node) -> Self {
+        let bodies: BTreeSet<u32> = ["data-rv-site", "data-rv-from-site", "data-rv-to-site"]
+            .into_iter().flat_map(|a| n.attribute(a).unwrap_or("").split_whitespace())
+            .filter_map(|s| s.split_once(':')?.0.parse().ok()).collect();
+        let mut result = Self { body: (bodies.len() == 1).then(|| *bodies.first().unwrap()), ..Self::default() };
+        for effect in n.attribute("data-rv-effect").unwrap_or("").split_whitespace() {
+            let Some((role, occurrence)) = effect.split_once('@') else { continue };
+            let Some((_, loan)) = occurrence.rsplit_once('/') else { continue };
+            if !loan.starts_with("loan") { continue; }
+            match role {
+                "Borrow" => { result.issued.insert(loan.to_owned()); }
+                "BorrowEnd" => { result.ended.insert(loan.to_owned()); }
+                _ => {}
+            }
+        }
+        result
+    }
+
+    /// This is evidence about the root lender's restriction, never about
+    /// the type of the currently stored holder reference. Only a unanimous
+    /// kind for every bound ending loan proves a merged lender clause's kind.
+    /// A missing issuance or mixed kinds supplies no such proof.
+    fn root_end_kind<'a>(&self, issued: &'a BTreeMap<(u32, String), BTreeSet<String>>) -> Option<&'a str> {
+        let body = self.body?;
+        if self.ended.is_empty() { return None; }
+        let mut kinds = BTreeSet::new();
+        for loan in &self.ended {
+            let evidence = issued.get(&(body, loan.clone()))?;
+            if evidence.len() != 1 { return None; }
+            kinds.insert(evidence.first()?.as_str());
+        }
+        (kinds.len() == 1).then(|| *kinds.first().unwrap())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +343,7 @@ pub fn parse(svg: &str) -> Fig {
                 let Some(c) = n.descendants().find(|c| c.has_tag_name("circle")) else { continue };
                 fig.dots.push(Dot {
                     id, var, hash,
+                    identity: LoanIdentity::read(n),
                     line: a("data-rv-line").parse().unwrap_or(0),
                     x: num(c, "cx"),
                     y: num(c, "cy"),
@@ -328,6 +376,7 @@ pub fn parse(svg: &str) -> Fig {
                     line: a("data-rv-line").parse().unwrap_or(0),
                     tip: plain(&a("data-tooltip-text")),
                     columns,
+                    identity: LoanIdentity::read(n),
                 });
             }
             "header" => {
@@ -457,6 +506,34 @@ fn describes_partial_move(segment: &Seg) -> bool {
         || segment.tip.contains(" is partially moved: ") && segment.tip.contains("nor any of its fields can be used")
         || segment.tip.contains("still owns part of its value")
         || (segment.tip.contains("The pattern moved ") && segment.tip.contains("payload out; nothing is left"))
+}
+
+/// A route caption describes the control edge, not the value on it. Only
+/// the complete caption on a diagonal has this role: appended claims and
+/// actual vertical ownership intervals still need the restriction.
+fn route_caption(segment: &Seg) -> bool {
+    !segment.main && !segment.lines.is_empty()
+        && segment.lines.iter().all(|&(x1, _, x2, _)| (x1 - x2).abs() > 0.01)
+        && segment.tip.strip_prefix("This segment leads into the ")
+            .and_then(|s| s.strip_suffix(" branch."))
+            .is_some_and(|label| !label.is_empty() && !label.contains(" / ") && !label.contains(". "))
+}
+
+/// Follow the painted route to its claim. Model metadata alone cannot
+/// establish a connection. Stop at a drawn initialization: the restriction
+/// belongs to the preceding value, not the newly assigned one.
+fn restricted_continuation(fig: &Fig, segment: &Seg, seen: &mut HashSet<String>) -> bool {
+    if !route_caption(segment) { return segment.tip.contains(WHOLE_RESTRICTED); }
+    if !seen.insert(segment.id.clone()) { return false; }
+    let n = segment.lines.len() as f64;
+    let (x, y) = segment.lines.iter().map(|&(x1, y1, x2, y2)| {
+        if y1 > y2 { (x1, y1) } else { (x2, y2) }
+    }).fold((0.0, 0.0), |(x, y), (a, b)| (x + a / n, y + b / n));
+    if fig.dots.iter().any(|d| d.hash == segment.hash && d.has_any(INIT)
+        && (d.x - x).hypot(d.y - y) < 0.5) { return true; }
+    let next: Vec<_> = fig.segs.iter().filter(|s| s.hash == segment.hash && s.live()
+        && !s.gray() && s.id != segment.id && meets(s, x, y).1).collect();
+    !next.is_empty() && next.into_iter().all(|s| restricted_continuation(fig, s, &mut seen.clone()))
 }
 
 /// A payload move can share the generic `move` tag with a whole move.
@@ -642,7 +719,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // A partially moved aggregate can still carry its remaining
             // fields. Its trunk must state the same whole-value restriction.
             let partial = d.tip.contains(WHOLE_RESTRICTED)
-                && outgoing().all(|s| s.tip.contains(WHOLE_RESTRICTED));
+                && outgoing().all(|s| restricted_continuation(fig, s, &mut HashSet::new()));
             if !partial {
                 out.push(("owner-after-maybe-moved-join", d.describe()));
             }
@@ -662,6 +739,34 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                     out.push(("field-outlives-moved-struct", format!("{} after {}", s.id, d.describe())));
                 }
             }
+        }
+    }
+
+    // Bind lender-side issuance claims by body and exact loan, including
+    // projected loans drawn on another column. Labels and display order do
+    // not identify a loan. A merged start with several kinds is ambiguous.
+    let mut issued: BTreeMap<(u32, String), BTreeSet<String>> = BTreeMap::new();
+    for d in &fig.dots {
+        let Some(body) = d.identity.body else { continue };
+        let kinds: BTreeSet<String> = d.events.iter().filter_map(|e| match e.as_str() {
+            "static_lend" => Some("static".to_owned()),
+            "mutable_lend" => Some("mutable".to_owned()),
+            _ => None,
+        }).collect();
+        if kinds.is_empty() { continue; }
+        for loan in &d.identity.issued {
+            issued.entry((body, loan.clone())).or_default().extend(kinds.iter().cloned());
+        }
+    }
+    for a in &fig.arrows {
+        let Some(body) = a.identity.body else { continue };
+        let kind = match a.event.as_str() {
+            "static_borrow" => "static",
+            "mutable_borrow" => "mutable",
+            _ => continue,
+        };
+        for loan in &a.identity.issued {
+            issued.entry((body, loan.clone())).or_default().insert(kind.to_owned());
         }
     }
 
@@ -714,8 +819,13 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
                     "static_lend" | "mutable_lend" => { lends.insert(kind); }
                     "static_die" | "mutable_die" if !borrows.is_empty() && !borrows.contains(kind) && !via_reborrow(d, e) =>
                         out.push(("borrow-kind-mismatch", d.describe())),
-                    "static_reacquire" | "mutable_reacquire" if !lends.is_empty() && !lends.contains(kind) =>
-                        out.push(("borrow-kind-mismatch", d.describe())),
+                    "static_reacquire" | "mutable_reacquire" => {
+                        let wrong = match d.identity.root_end_kind(&issued) {
+                            Some(expected) => kind != expected,
+                            None => !lends.is_empty() && !lends.contains(kind),
+                        };
+                        if wrong { out.push(("borrow-kind-mismatch", d.describe())); }
+                    }
                     _ => {}
                 }
             }
@@ -759,7 +869,12 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
         let shared = a.event == "static_die";
         // (The loans it holds since it was last re-pointed by a copy.)
         let kinds = loan_kinds_into(&arrows, &fig.header_vars, a.from_column(), a.to_column(), a.line, 0);
-        if !kinds.is_empty() && !kinds.contains(if shared { "static" } else { "mutable" }) {
+        let kind = if shared { "static" } else { "mutable" };
+        // A single BorrowEnd arrow releases this exact root loan. HoldEnd
+        // arrows describe a holder's current value and are not root evidence.
+        let expected = (a.identity.ended.len() == 1)
+            .then(|| a.identity.root_end_kind(&issued)).flatten();
+        if expected.map_or(!kinds.is_empty() && !kinds.contains(kind), |expected| expected != kind) {
             out.push(("borrow-kind-mismatch", format!("{}: {}", a.id, a.tip)));
         }
         if !shared && lent.is_empty() && holder != lender && fig.header_vars.contains(lender) {
@@ -1026,6 +1141,69 @@ mod unit {
         let r = [header("r", 2), line("r", 2, 95, 155, "full_privilege"),
                  dot("r", 2, 95, "mutable_borrow", false, "b"), dot("r", 2, 155, "static_die ref_go_out_of_scope", false, "e")].concat();
         assert_eq!(invs(&r), vec!["borrow-kind-mismatch"]);
+    }
+
+    /// MIR for borrow_stored_through_local_ref has &mut _3, followed by
+    /// &_3.0. These are distinct loans even when the parent column states
+    /// both releases. K327 similarly releases the newly assigned loan.
+    #[test]
+    fn exact_root_loans_do_not_inherit_column_history() {
+        let bind = |mark: String, body: u32, effect: &str| mark.replace("/>", &format!(
+            r#" data-rv-site="{body}:1" data-rv-effect="{effect}"/>"#));
+        let old = bind(dot("h", 1, 95, "mutable_lend", false, "mutable lend"), 10, "Borrow@bb0[0]/loan0");
+        let field = bind(dot("field", 2, 125, "static_lend", false, "shared lend"), 10, "Borrow@bb1[0]/loan1");
+        let end = bind(dot("h", 1, 155, "static_reacquire", false, "shared release"), 10,
+            "BorrowEnd@bb2[0]~bb3[0]/loan1");
+        let wrong = end.replace("static_reacquire", "mutable_reacquire");
+        let mismatch = |s: &str| invs(s).contains(&"borrow-kind-mismatch");
+        assert!(!mismatch(&format!("{old}{field}{end}")));
+        assert!(mismatch(&format!("{old}{field}{wrong}")));
+        // The same loan index in another body proves nothing here.
+        assert!(mismatch(&format!("{old}{}{end}", field.replace("10:1", "11:1"))));
+        // A holder stopping use is not a release of the lender restriction.
+        assert!(mismatch(&format!("{old}{field}{}", end.replace("BorrowEnd@", "HoldEnd@"))));
+        let root = bind(arrow("s", "old", "mutable_borrow", 1), 10, "Borrow@bb0[0]/loan0");
+        let new = bind(arrow("s", "new", "static_borrow", 2), 10, "Borrow@bb1[0]/loan1");
+        let release = bind(arrow("old", "s", "static_die", 3), 10, "BorrowEnd@bb2[0]~bb3[0]/loan1");
+        assert!(!mismatch(&format!("{root}{new}{release}")));
+        assert!(mismatch(&format!("{root}{new}{}", release.replace("static_die", "mutable_die"))));
+        // Metadata still cannot make the painted geometry connect.
+        let gap = line("h", 1, 175, 215, "full_privilege")
+            .replace("/>", r#" data-rv-from-site="10:1"/>"#);
+        assert!(check(&parse(&svg(&format!("{old}{field}{end}{gap}"), "")), "")
+            .iter().any(|(i, _)| *i == "line-starts-nowhere"));
+    }
+
+    /// K198: moving p.a on one path prohibits using p as a whole (E0382)
+    /// until p.a is assigned. A route caption makes no ownership claim;
+    /// the connected arm interval must still carry the restriction.
+    #[test]
+    fn a_partial_join_follows_route_captions_to_the_actual_claim() {
+        let title = "p may be partially moved: p.a may have been moved out, so p can't be used as a whole";
+        let start = [header("p", 1), line("p", 1, 95, 155, "full_privilege"),
+            dot("p", 1, 95, "acquire", false, "init"),
+            dot("p", 1, 155, "branch_join branch", false, title)].concat();
+        let route = r#"<line data-hash="1" x1="70" y1="155" x2="90" y2="175"
+            data-rv-id="route" data-rv-kind="branch_line" data-rv-part="line"
+            data-rv-var="p" data-rv-state="full_privilege"
+            data-tooltip-text="This segment leads into the if branch."/>"#;
+        let claim = |tip: &str| format!(r#"<line data-hash="1" x1="90" y1="175" x2="90" y2="215"
+            data-rv-id="claim" data-rv-kind="branch_line" data-rv-part="line"
+            data-rv-var="p" data-rv-state="full_privilege" data-tooltip-text="{tip}"/>"#);
+        assert!(!invs(&format!("{start}{route}{}", claim(title))).contains(&"owner-after-maybe-moved-join"));
+        assert!(invs(&format!("{start}{route}{}", claim("p is the owner of the resource")))
+            .contains(&"owner-after-maybe-moved-join"));
+        let lie = route.replace("if branch.", "if branch. p is the owner of the resource");
+        assert!(invs(&format!("{start}{lie}{}", claim(title))).contains(&"owner-after-maybe-moved-join"));
+        let assigned = dot("p", 1, 175, "acquire", false, "p gets a new value")
+            .replace("cx=\"70\"", "cx=\"90\"");
+        assert!(!invs(&format!("{start}{route}{assigned}{}", claim("p is the owner of the resource")))
+            .contains(&"owner-after-maybe-moved-join"));
+        // A model cell cannot excuse a disconnected painted interval.
+        let gap = claim(title).replace("y1=\"175\"", "y1=\"185\"")
+            .replace("data-rv-id=", "data-rv-cell=\"connected-in-model\" data-rv-id=");
+        let violations = check(&parse(&svg(&format!("{start}{route}{gap}"), "")), "");
+        assert!(violations.iter().any(|(i, _)| *i == "line-starts-nowhere"));
     }
 
     fn arrow(from: &str, to: &str, ev: &str, line: u32) -> String {

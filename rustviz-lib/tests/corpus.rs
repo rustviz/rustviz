@@ -57032,3 +57032,36 @@ fn single_marks_bind_their_mir_identities() {
     assert_eq!(rv_tokens(&lent, "loan"), BTreeSet::from(["0".to_owned()]));
     has(pins, "s@L48:dot:static_lend+static_reacquire", &["Borrow@bb0[3]/loan0", "BorrowEnd@bb0[5]~bb1[0]/loan0"], &[]);
 }
+
+/// Geometry review K017/18/19/325/327. Independently compiled MIR shows
+/// shared formatting borrows of fields after the parent's mutable loan,
+/// and a shared reborrow assignment in repoint_copy_kind_1521. A release
+/// must be compared with its exact loan, not another loan of that column.
+#[test]
+fn single_checker_uses_exact_release_loans() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, target, event) in [
+        ("borrow_into_element", "h@L28:dot:", "static_reacquire"),
+        ("borrow_stored_by_call", "hold@L23:dot:", "static_reacquire"),
+        ("borrow_stored_through_local_ref", "hold@L19:dot:", "static_reacquire"),
+        ("ref_write_through_local_mut_ref_1361", "hold@L17:dot:", "static_reacquire"),
+        ("repoint_copy_kind_1521", "r>s@L20:arrow:", "static_die"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+        assert!(!findings.iter().any(|(inv, _)| *inv == "borrow-kind-mismatch"), "{name}: {findings:?}");
+        // Mutate just this proven shared release, retaining its compiler
+        // identities. The actual painted claim still has to agree.
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let mark = doc.descendants().find(|n| n.attribute("data-rv-id")
+            .is_some_and(|id| id.starts_with(target))).expect("reviewed release mark");
+        let range = mark.range();
+        let changed = svg[range.clone()].replace(event, &event.replace("static", "mutable"))
+            .replace("immutably", "mutably").replace("shared borrow", "mutable borrow");
+        assert_ne!(changed, svg[range.clone()], "{name}: mutation must change the release");
+        let mut wrong = svg.clone();
+        wrong.replace_range(range, &changed);
+        let findings = common::invariants::check(&common::invariants::parse(&wrong), &read_corpus(name));
+        assert!(findings.iter().any(|(inv, _)| *inv == "borrow-kind-mismatch"), "{name}: missed wrong-kind mutation");
+    }
+}
