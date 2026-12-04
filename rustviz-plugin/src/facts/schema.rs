@@ -432,6 +432,15 @@ pub struct BodyFacts {
     /// Each join only the borrow checker reaches, with why (`notes`).
     #[serde(skip)]
     pub(crate) checked_joins: Vec<(rustc_hir::HirId, super::notes::DeadCause)>,
+    /// The MIR blocks the borrow checker checks that never run (not
+    /// cleanup): what happens there happens only on a checked path.
+    #[serde(skip)]
+    pub(crate) dead_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
+    /// The body's normal end never runs: the code of its last statement or
+    /// tail has MIR only on blocks that never run (an always-taken `return`
+    /// leaves first). Its scope ends there are the checked path's.
+    #[serde(skip)]
+    pub(crate) normal_end_dead: bool,
     /// Each `let … else` binding's store that runs (`notes`).
     #[serde(skip)]
     pub(crate) let_else_stores: Vec<super::notes::LetElseStore>,

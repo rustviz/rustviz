@@ -1539,6 +1539,22 @@ impl StateTable {
         self.bodies.get(&function.body)?.loans.get(&loan)
     }
 
+    /// D34: a loan that keeps nothing a student can conflict with borrowed:
+    /// a constant's record (`LoanInfo::is_constant`), or a shared reborrow
+    /// of data reached only through such references (`*text` of `let text
+    /// = "hi";`, `text.split_whitespace()`'s auto-ref). The reborrow is real
+    /// in MIR, but the data is immutable and `'static`. No holder or "keeps
+    /// … borrowed" clause names it; what the reference points to may still
+    /// be named.
+    pub(crate) fn static_data(&self, function: FunctionStart, loan: usize) -> bool {
+        fn go(t: &StateTable, f: FunctionStart, loan: usize, depth: usize) -> bool {
+            let Some(info) = t.loan(f, loan) else { return false };
+            info.is_constant() || depth < 8 && info.kind == "shared" && !info.made_through.is_empty()
+                && info.made_through.iter().all(|&l| go(t, f, l, depth + 1))
+        }
+        go(self, function, loan, 0)
+    }
+
     /// The incoming reference parameter's loan, keyed by its MIR local.
     /// Its signature boundary can precede the drawing model's first cell.
     pub(crate) fn incoming_reference_loan(&self, function: FunctionStart, local: rustc_middle::mir::Local) -> Option<&LoanInfo> {
@@ -2261,6 +2277,8 @@ mod tests {
             dead_regions: Vec::new(),
             run_lines: BTreeSet::new(),
             checked_joins: Vec::new(),
+            dead_blocks: BTreeSet::new(),
+            normal_end_dead: false,
             let_else_stores: Vec::new(),
             dead_arms: Default::default(),
             dead_guarded_bodies: Default::default(),

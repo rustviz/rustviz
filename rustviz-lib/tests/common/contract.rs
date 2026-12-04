@@ -168,6 +168,13 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "<static>" => any(&lc, &["literal", "constant", "static", "\""]),
         "<temporary>" => any(&lc, &["temporar"]),
         "<iterator>" => lc.contains("iterator"),
+        // (A closure passed to a call, the facts' `closure apply`, is "the
+        // closure passed to apply", as the lend that made the borrow says.)
+        _ if n.starts_with("closure ") => names(text, n) || n.strip_prefix("closure ").is_some_and(|call|
+            text.match_indices("closure passed to ").any(|(i, m)| {
+                let rest = &text[i + m.len()..];
+                rest.starts_with(call) && !rest[call.len()..].chars().next().is_some_and(ident)
+            })),
         _ => names(text, n) || n.contains("::") && names(text, n.rsplit("::").next().unwrap_or(n)),
     };
     match fact {
@@ -181,6 +188,11 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
                 "closure-call" => any(&lc, &["closure call", "called", "call to"]),
                 "index" => any(&lc, &["element", "indexed", "[", "index"]),
                 // (D19: a dereference the student wrote is named by its expression, `*guard`.)
+                // (`Deref::deref` takes `&self`: a moved operand never goes into
+                // it. A move the census files under "deref" is into the call
+                // around a sibling operand's deref coercion, `s1 + &s2`, and
+                // reads as that move, checked below. intJ.)
+                "deref" if arg(1) == "move" => true,
                 "deref" => any(&lc, &["referent", "points to", "contents", "deref", "*"]),
                 _ => false,
             } && match arg(1) {
@@ -1098,4 +1110,17 @@ fn cal1o_same_key_records_pair_by_svg_ordinal() {
     // The owner text itself on the partly moved record is still caught.
     let judged = check("f", svg, &serde_json::json!({"marks": [rec(true), rec(false)]}));
     assert!(judged.iter().any(|j| !j.forbidden.is_empty()));
+}
+
+/// intJ: the Book check's over-strict demands (mf6's list). A move the
+/// census files under the "deref" protocol (`s1 + &s2`: the deref coercion
+/// is `&s2`'s, `Deref::deref` takes `&self`) is read as the move it is; a
+/// borrow folded into a deref still owes deref words.
+#[test]
+fn intj_deref_fold_of_a_move_reads_as_the_move() {
+    let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert!(states("protocol_transport", &a(&["s1", "move", "deref"]), "s1's resource is moved into s1 + &s2"));
+    assert!(!states("protocol_transport", &a(&["s1", "move", "deref"]), "s1's resource is borrowed by s1 + &s2"));
+    assert!(!states("protocol_transport", &a(&["s2", "shared", "deref"]), "s2's resource is immutably borrowed by s1 + &s2"));
+    assert!(states("protocol_transport", &a(&["s2", "shared", "deref"]), "s2's resource is immutably borrowed; the reference passed on points to the data s2 dereferences to"));
 }

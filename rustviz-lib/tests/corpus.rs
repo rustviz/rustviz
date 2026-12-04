@@ -29873,10 +29873,10 @@ fn issue_1972_last_use_preserves_binding_and_permission_clauses() {
     if single {
         // D9: each reference's line ends at its last use, before the `if`,
         // so neither is forked and there is no join to explain; each still
-        // gets its scope end at the loop body's close.
+        // gets its scope end at the loop body's close (D31 (b): each pass).
         for (var, end) in [("a", 11), ("d", 21)] {
             assert!(rv_elements(&svg, &format!("{var}@L")).iter().all(|(id, ..)| !id.contains(":dot:branch_join")), "{var}");
-            assert!(tooltip_of_id(&svg, &format!("{var}@L{end}:dot:ref_go_out_of_scope")).is_some_and(|t| t == format!("{var} goes out of scope")), "{var}");
+            assert!(tooltip_of_id(&svg, &format!("{var}@L{end}:dot:ref_go_out_of_scope")).is_some_and(|t| t == format!("{var} goes out of scope at the end of each pass")), "{var}");
         }
     } else {
         for clause in ["a isn't moved in any of the branches above",
@@ -33994,7 +33994,11 @@ fn nested_for_names_the_iterator_on_the_header_and_body() {
     let titles: Vec<_> = start_tags(&svg, "polygon").into_iter().filter(|tag| {
         attr(tag, "data-rv-kind") == Some("branch_line") && attr(tag, "data-rv-var") == Some("v")
     }).collect();
-    for row in [10, 11] {
+    // (sk1, single renderer: on row 10 the element n, a reference into v,
+    // holds a loan of it too; after its last use (L11) only the iterator
+    // does.)
+    let n_holds = if single_mode() { ". v stays borrowed while n is in use" } else { "" };
+    for (row, more) in [(10, n_holds), (11, "")] {
         let covering: Vec<_> = titles.iter().copied().filter(|tag| {
             let number = |key| attr(tag, key).and_then(|n| n.parse::<usize>().ok());
             number("data-rv-line").is_some_and(|start| start <= row)
@@ -34003,7 +34007,7 @@ fn nested_for_names_the_iterator_on_the_header_and_body() {
         }).flat_map(timeline_tooltips).collect();
         assert_eq!(
             covering,
-            ["v's resource is being shared by one or more variables. The `for` loop's iterator holds a shared borrow"],
+            [format!("v's resource is being shared by one or more variables. The `for` loop's iterator holds a shared borrow{more}")],
             "v's shared segment after source row {row}",
         );
     }
@@ -35018,7 +35022,9 @@ fn scrutinee_move_is_on_the_parent_column() {
         let moved = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
             // The move now also names its MIR destination. Keep checking
             // the same move's placement before either branch.
-            dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, &moved_text) || l.starts_with(&format!("{moved_text} to "))))
+            // (mf6, D17: a receiver goes into its call as written, `v.into_iter()`.)
+            dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, &moved_text) || l.starts_with(&format!("{moved_text} to "))
+                || l.starts_with(&format!("{moved_text} into "))))
         } else { dots_with_tooltip(&timeline, &moved_text) };
         assert_eq!((parent.len(), moved.len()), (1, 1), "{}: dots {:?} {:?}", name, parent, moved);
         assert_eq!(parent[0].0, moved[0].0,
@@ -35807,9 +35813,11 @@ fn single_staged_branch_dots_follow_d1_1966() {
             "the original reference held in m can't be used to access that data while the borrow is live",
             "m can't be used while the borrow is live"),
         // MIR: the then arm borrows t, the else arm reborrows *m, and m is
-        // assigned the selected value after the join.
+        // assigned the selected value after the join. (mf6: each arm's dot
+        // states its own arm's loan, G3; "*m or t" said on the If path was
+        // false there.)
         ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+hold_end+acquire+mutable_die+mutable_reacquire",
-            "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
+            "This branch's value mutably borrows t; it is stored in m after the branches join (on the If path)",
             "m mutably borrows a resource"),
         // (S1: `h = H(&a)` drops the old H and stores a new one; the
         // field's column is given its new reference, it doesn't go out of
@@ -48219,7 +48227,9 @@ fn scope_end_after_computed_break_keeps_the_continuing_path() {
         assert!(lines.iter().any(|(id, t, ..)| id.ends_with("-6:line:full_privilege") && t.contains("is the owner")));
         assert!(!lines.iter().any(|(id, t, ..)| id.contains("-6:line:") && t.contains("may have been moved out")));
         check_review_tip(&svg, &format!("{name}@L5:dot:"), &["break", "is dropped here"], &["return", "caller"]);
-        let expected = format!("{name} goes out of scope. Its resource is dropped.");
+        // (Single mode, D31 (b): a loop-body local goes out of scope at the end of each pass;
+        // mf6: a path suffix follows the sentence without its period, D20.)
+        let expected = format!("{name} goes out of scope{}. Its resource is dropped", mode_text("", " at the end of each pass"));
         assert!(rv_elements(&svg, &format!("{name}@L6:dot:")).iter().any(|(_, t, ..)| t.contains(&expected)));
     }
 }
@@ -48955,7 +48965,9 @@ fn repeated_store_keeps_the_prior_shared_loan_1888() {
         // Lifetime constraints do not establish a direct stored reference
         // from t. Keep the shared kind on its lender and name the carrier.
         check_review_tip(&svg, "nested@L16-18:line:", &["borrowed data from q and t through nested"], &[]);
-        check_review_tip(&svg, "t@L13-19:line:partial_privilege", &["shared borrow"], &["mutably borrowed"]);
+        // (sk1: t's stroke is cut where nested takes over the loan, L17.)
+        check_review_tip(&svg, "t@L13-17:line:partial_privilege", &["shared borrow"], &["mutably borrowed"]);
+        check_review_tip(&svg, "t@L17-19:line:partial_privilege", &["being shared", "t stays borrowed while nested is in use"], &["mutably borrowed"]);
         assert!(drawn_clauses(&svg, "t", "16").iter().all(|(_, _, t)| !t.contains(" is mutably borrowed by nested")));
         check_review_tip(&svg, "h@L49-50:line:", &["borrowed data from s through h"], &[]);
         assert!(tooltip_of_id(&svg, "s>h@L50:arrow:").is_none());
@@ -57423,7 +57435,8 @@ fn contract_calibration_cal1o() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     #[derive(Debug)]
     enum Want { NoForbidden(&'static str), Forbidden(&'static str), NoMissing(&'static str, &'static [&'static str]),
-        Missing(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]) }
+        Missing(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]),
+        Required(&'static str, &'static [&'static str]) }
     use Want::*;
     let pins: &[(&str, &str, &str, &str, usize, Want)] = &[
         // Forbidden false alarms.
@@ -57455,9 +57468,16 @@ fn contract_calibration_cal1o() {
         ("C028", "rv3_issues/1804_runtime_moved_or_unassigned", "line", "x", 8, NoMissing("OWN.C3", &[])),
         ("C033", "arm_binding_value_1327", "dot", "r5", 42, NotRequired("REL.H1", &["<static>"])),
         ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, NotRequired("OWN.C4", &["<static>"])),
-        ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, Missing("OWN.C4", &["s1", "s2"])),
+        // (sk1: o's stroke is cut at the store `o.a = pick(&s1, &s2)` (L41):
+        // the piece from L40 holds only the constant "", and the piece from
+        // L41, which owes s1 and s2, now names them.)
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, NotRequired("OWN.C4", &["s1", "s2"])),
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 41, Required("OWN.C4", &["s1", "s2"])),
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 41, NoMissing("OWN.C4", &["s1", "s2"])),
         ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NotRequired("REL.R2", &["iter"])),
-        ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, Missing("REL.R2", &["it"])),
+        // (xc1: the plugin now names it, the holder through the iterator it
+        // points to: "it uses this borrow for the last time here".)
+        ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NoMissing("REL.R2", &["it"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, NotRequired("PART.R2", &["partial"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "true"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "false"])),
@@ -57501,6 +57521,7 @@ fn contract_calibration_cal1o() {
             NoMissing(rule, args) => !marks.iter().any(|m| has(&m.missing, rule, args)),
             Missing(rule, args) => marks.iter().any(|m| has(&m.missing, rule, args)),
             NotRequired(rule, args) => !marks.iter().any(|m| has(&m.required, rule, args)),
+            Required(rule, args) => marks.iter().any(|m| has(&m.required, rule, args)),
         };
         if !ok { failures.push(format!("{uid} {fixture} {var}@{line} {elem}: want {want:?}, got {marks:#?}")); }
     }
@@ -57542,7 +57563,10 @@ fn contract_fact_requirements_fx_rules() {
         // through r. The region's other loan, of *m, is never required.)
         ("field_reborrow_param_1538", "h.r", 13, "REF.R2", "<caller>", "m"),
         ("box_holds_mut_ref_1282", "r10", 83, "REF.R2", "s10", ""),
-        ("rv3_issues/1732_choose_id_two_lenders", "a", 12, "OWN.C1", "v", ""),
+        // (sk1: a's stroke is cut where its loan passes from r to v,
+        // `v.push(id(r))` at L13: each piece owes its own holder.)
+        ("rv3_issues/1732_choose_id_two_lenders", "a", 12, "OWN.C1", "r", "v"),
+        ("rv3_issues/1732_choose_id_two_lenders", "a", 13, "OWN.C1", "v", "r"),
         ("for_ref_copy_str", "tags", 17, "OWN.C1", "<iterator>", "into_iter"),
         ("loop_var_name_reuse", "v", 12, "OWN.C1", "<iterator>", "x"),
         ("if_exit_borrow_end", "v", 22, "OWN.C1", "<iterator>", "e"),
@@ -58832,7 +58856,9 @@ fn single_m0_value_identity() {
     // V2 supplies a typed slice-iterator summary. The MIR selects &a or
     // next(iter(&*v)); neither path can justify naming a as the sole lender.
     // The opaque-call alternative remains pinned in single_v2_typed_reference_contents.
-    assert!(rv_elements(&svg, "r2@").iter().any(|(_, text, ..)| text.contains("r2 can refer to a or data within v")));
+    // (xc1: the slice iterator's item is one of v's elements, of v's
+    // element type; which one isn't said.)
+    assert!(rv_elements(&svg, "r2@").iter().any(|(_, text, ..)| text.contains("r2 can refer to a or an element of v")));
     for (id, text, ..) in rv_elements(&svg, "r2@") {
         assert!(!text.contains("r2 is a shared reference to a"), "rv3_m0_value_identity {id}: {text}");
     }
@@ -59703,7 +59729,9 @@ fn single_v2_typed_reference_contents() {
         ("payload@L18:dot:", "payload is a shared reference to a", "reference to b"),
         ("copied@L27:dot:", "copied is a shared reference to a", "reference to b"),
         ("repointed@L29:dot:", "repointed is a shared reference to b", "reference to a"),
-        ("first@L33:dot:", "reference to data within values", "reference to values"),
+        // (xc1: `values.first()`'s payload is an element: the fixture's
+        // `ptr::eq(first, &values[0])`; `as_slice` is a view of them all.)
+        ("first@L33:dot:", "reference to an element of values", "reference to values"),
         ("view@L36:dot:", "reference to data within values", "reference to values"),
         ("captured@L39:dot:", "captured is a shared reference to b", "reference to closure"),
         ("here@L46:dot:", "here is a shared reference to x", "the caller"),
@@ -59733,9 +59761,10 @@ fn single_v2_iterator_and_option_contents() {
     let svg = run_with_local_backend("rv3_v2_iterator_contents").timeline_panel_string();
     for (prefix, required, forbidden) in [
         ("iter@L6:dot:", "iter is an iterator over data within values", "reference to iter"),
-        ("first@L7:dot:", "reference to data within values", "reference to iter"),
-        ("second@L8:dot:", "reference to data within values", "reference to iter"),
-        ("middle@L11:dot:", "reference to data within values", "reference to values"),
+        // (xc1: each is one of values's elements, the fixture's ptr::eq.)
+        ("first@L7:dot:", "reference to an element of values", "reference to iter"),
+        ("second@L8:dot:", "reference to an element of values", "reference to iter"),
+        ("middle@L11:dot:", "reference to an element of values", "reference to values"),
         ("taken@L15:dot:", "taken is a mutable reference to a", "reference to option"),
         ("slot@L20:dot:", "the Some payload of owned", "reference to a"),
     ] {
@@ -62795,4 +62824,362 @@ fn single_inti_loop_body_local_goes_out_of_scope_each_pass_d31() {
     check_review_tip(&svg, "p@L21:dot:loop_end",
         &["p still holds its resource where the loop goes back to its start"],
         &["each pass", "nothing is dropped"]);
+}
+
+/// cx-rv3-fx6, D31 (b): a local declared in a loop body (any loop kind,
+/// nested loops) goes out of scope at the end of every pass, and its
+/// scope-end dot says so; a local declared before the loop, and the
+/// `break` path's "goes out of scope here", don't.
+#[test]
+fn single_fx6_loop_body_local_scope_end_says_each_pass_d31b() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx6_pass_scope").timeline_panel_string();
+    for id in ["s@L8:dot:", "t@L19:dot:", "u@L17:dot:", "w@L23:dot:"] {
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass. Its resource is dropped."], &["goes out of scope. Its resource"]);
+    }
+    // Copy locals: the storage ends each pass too; nothing is dropped.
+    for id in ["n@L8:dot:", "i@L8:dot:", "q@L19:dot:", "_j@L17:dot:"] {
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass"], &["resource is dropped"]);
+    }
+    // Declared before the loops: one scope end, after them.
+    check_review_tip(&svg, "outer@L24:dot:", &["goes out of scope. Its resource is dropped."], &["each pass"]);
+    check_review_tip(&svg, "k@L24:dot:", &["goes out of scope"], &["each pass"]);
+    // The `break` path leaves the loop: no later pass.
+    check_review_tip(&svg, "w@L22:dot:", &["goes out of scope here"], &[]);
+    // `nested` (L27-): a local of an `if` arm (`a`) or of a block with code
+    // after it (`b`) does not end the pass; one declared after a `continue`
+    // guard (`d`) and the `for` binding (`x`) do, on every pass that gets there.
+    check_review_tip(&svg, "a@L32:dot:", &["a goes out of scope. Its resource is dropped."], &["each pass"]);
+    check_review_tip(&svg, "b@L36:dot:", &["b goes out of scope. Its resource is dropped."], &["each pass"]);
+    // (D33, intJ: a `continue` guard comes first, so only the passes that get
+    // past it create d.)
+    check_review_tip(&svg, "d@L41:dot:", &["d goes out of scope at the end of each pass that gets this far. Its resource is dropped."], &[]);
+    check_review_tip(&svg, "x@L41:dot:", &["x goes out of scope at the end of each pass"], &["resource is dropped"]);
+}
+
+/// cx-rv3-xc1 (RV3_SINGLE): where a reference a call returns points, from
+/// the callee's signature (`fn_sig`: the elision rules' and the written
+/// lifetimes, the declared outlives bounds), never its body. Each case was
+/// missing on intH (no lender, an anonymous "a reference" holder, or no
+/// holder at the end and no release arrow); rustc witnesses are in the
+/// report's probes:
+/// - T072: `match &v[..] { [x1, rest @ ..] => {} }`: `Index::index(&v, ..)`
+///   returns a view into v's elements, and x1 is one of them. Which one the
+///   signature doesn't fix, so never "element 0".
+/// - T003: `*refs.get_mut(0).unwrap() = &t1`: `get_mut(&mut self, ..) ->
+///   Option<&mut T>` points into what self points to, the Vec's elements,
+///   so the new reference is stored in refs (`drop(t1)` before the
+///   `println!` is E0505). The same for `*refs.last_mut().unwrap() = tr`.
+/// - `return_ref_param_whole` r@L12, `borrow_call_result_no_drop_1155`
+///   it@L18: r = id(&s), it = &mut v.iter(): the signature ties the result
+///   (r; the iterator it points to) to the argument's loan, so the holder's
+///   last use ends it (a push before that row is E0502, after it
+///   compiles). Release arrow drawn.
+/// - 1596 third@L38: third = id(copy) holds the local reborrow of *copy,
+///   which ends at third's last use; data stays mutably borrowed because
+///   copy still carries its loan to L40 (a push at L38 is E0499), so no
+///   release of data is stated there.
+#[test]
+fn single_xc1_view_element_t072() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("edition2024/progen_1906_1127_06_borrow_kind_mismatch").timeline_panel_string();
+    check_review_tip(&svg, "x1@L6:dot:", &["x1 is a shared reference to an element of v"], &["element 0 of v"]);
+}
+
+#[test]
+fn single_xc1_store_through_call_result_t003() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("ref_copy_into_holder_1384").timeline_panel_string();
+    check_review_tip(&svg, "t1@L19:dot:", &["t1's resource is immutably borrowed by refs", "The new reference is stored in an element of refs"],
+        &["borrowed by a reference", "refs[0]"]);
+    check_review_tip(&svg, "tr@L38:dot:", &["The resource tr points to is immutably borrowed by refs", "The new reference is stored in an element of refs"],
+        &["borrowed by a reference"]);
+    for arrow in ["t1>refs@L19:arrow:static_borrow", "tr>refs@L38:arrow:static_borrow"] {
+        assert!(svg.contains(&format!("data-rv-id=\"{arrow}\"")), "ref_copy_into_holder_1384: no {arrow}");
+    }
+}
+
+#[test]
+fn single_xc1_returned_reference_holder_ends() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("return_ref_param_whole").timeline_panel_string();
+    check_review_tip(&svg, "r@L12:dot:", &["r's immutable borrow ends; this is the borrow of s", "This is the last use of this reference in r"], &[]);
+    check_review_tip(&svg, "s@L12:dot:", &["s's resource is no longer immutably borrowed", "r uses this borrow for the last time here"], &[]);
+    assert!(svg.contains("data-rv-id=\"r>s@L12:arrow:static_die\""), "return_ref_param_whole: no release arrow from r to s");
+}
+
+#[test]
+fn single_xc1_reference_to_call_temporary_holder_ends_1155() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("borrow_call_result_no_drop_1155").timeline_panel_string();
+    // (it holds v's loan only through the iterator it points to, not as a
+    // shared reference of its own: it is a `&mut`.)
+    check_review_tip(&svg, "it@L18:dot:", &["The value it points to holds the immutable borrow of v; that borrow ends with it's last use here"],
+        &["it's immutable borrow ends"]);
+    check_review_tip(&svg, "v@L18:dot:", &["v's resource is no longer immutably borrowed", "it uses this borrow for the last time here"], &[]);
+    assert!(svg.contains("data-rv-id=\"it>v@L18:arrow:static_die\""), "borrow_call_result_no_drop_1155: no release arrow from it to v");
+}
+
+#[test]
+fn single_xc1_reborrow_through_call_ends_not_the_mutable_loan_1596() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("known_bugs/1596_downgraded_arm_loan").timeline_panel_string();
+    check_review_tip(&svg, "third@L38:dot:", &["third's immutable borrow ends; this is the borrow of the data behind copy"],
+        &["this is the borrow of data.", "data's resource is no longer"]);
+    check_review_tip(&svg, "copy@L38:dot:", &["third no longer borrows the resource copy points to", "third uses this borrow for the last time here"], &[]);
+    assert!(rv_elements(&svg, "data@L38:dot:").is_empty(), "1596: data stays mutably borrowed at L38 (copy carries its loan to L40)");
+    assert!(svg.contains("data-rv-id=\"third>copy@L38:arrow:static_die\"") && !svg.contains("third>data@"),
+        "1596: third releases the reborrow of *copy, never data");
+}
+
+/// sk1: a stroke's text states the loans live anywhere on the rows it
+/// stands for, not one sampled row's. The marks a pin reads: its strokes
+/// (`line`, `branch_line`, `bracket`) of `var` standing for row `line` (the
+/// id's `@La-b` holds `a <= line < b`), as plain text. (A bracket is a
+/// `<path>`, which `geob_marks` doesn't measure.)
+fn sk1_strokes(name: &str, var: &str, line: usize) -> Vec<String> {
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let plain = |t: &str| {
+        let t = t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        let mut out = String::new();
+        let mut tag = false;
+        for c in t.chars() {
+            match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} }
+        }
+        out
+    };
+    let covers = |id: &str| id.strip_prefix(var).and_then(|rest| rest.strip_prefix("@L")).and_then(|rest| rest.split_once(':'))
+        .and_then(|(rows, _)| rows.split_once('-')).and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+        .is_some_and(|(a, b)| a <= line && line < b);
+    doc.descendants().filter(|n| n.attribute("data-rv-var") == Some(var)
+            && matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line" | "bracket"))
+            && n.attribute("data-rv-id").is_some_and(covers))
+        .filter_map(|n| n.attribute("data-tooltip-text")).map(plain).collect()
+}
+
+/// sk1 (a): an owner's stroke names every holder of its loans and every
+/// place its own value keeps borrowed on all its rows, cut where who keeps
+/// them changes.
+#[test]
+fn stroke_names_every_holder_sk1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    // advanced_deref: `let z = &mut y;` (L5) carries x's loan; after `*z =
+    // &c;` (L6) y refers to c, and x stays borrowed until z's last use (L7):
+    // assigning x at L6 is E0506, after L7 it isn't (sk1 probes p1, p2).
+    let x6 = sk1_strokes("advanced_deref", "x", 6);
+    if x6.is_empty() || !x6.iter().all(|t| t.contains("x stays borrowed while z is in use")) { failed.push(format!("advanced_deref x at L6 names z: {x6:?}")); }
+    if x6.iter().any(|t| t.contains("y holds a shared borrow")) { failed.push(format!("advanced_deref x at L6, where y refers to c: {x6:?}")); }
+    // `keepv(&mut va, &a)` stores &a in va: moving a afterwards is E0505
+    // while va is in use (probe p3).
+    let va = sk1_strokes("stored_borrow_derived_holder_1015", "va", 34);
+    if va.is_empty() || !va.iter().all(|t| t.contains("The borrow checker keeps a borrowed while va is in use")) { failed.push(format!("va at L34: {va:?}")); }
+    // A holder whose `let` hasn't finished is the value being prepared for
+    // it (S2): `_ => &s,` in `let r = match o { … };`.
+    let s61 = sk1_strokes("branch_extended_temp_1397", "s", 61);
+    if !s61.iter().any(|t| t.starts_with("This segment leads from the _ branch")
+        && t.contains("s stays borrowed while the value being prepared for r is in use")) { failed.push(format!("branch_extended_temp_1397 s at L61: {s61:?}")); }
+    // `h.r = &t;` (L48) stores a new reference in h; the old loan of s
+    // lives on while h is in use (L49): `drop(s)` after L48 is E0505
+    // (probe p5). h's strokes are cut there.
+    let h48 = sk1_strokes("known_bugs/1588_field_repoint_in_arm", "h", 48);
+    if h48.is_empty() || h48.iter().any(|t| t.contains("The reference stored in h.r refers to s"))
+        || !h48.iter().any(|t| t.contains("keeps s borrowed while h is in use")) { failed.push(format!("1588 h at L48: {h48:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// sk1 (b): a reference's stroke and bracket name what it can refer to on
+/// all their rows, and nothing where a row's contents aren't known.
+#[test]
+fn stroke_names_every_lender_sk1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    // The bracket over ra's whole run (L73-79): `let ra = &a;`.
+    let ra = sk1_strokes("aggregate_hold_end_1941", "ra", 78);
+    let bracket: Vec<&String> = ra.iter().filter(|t| t.starts_with("ra holds an immutable reference.")).collect();
+    if bracket.is_empty() || !bracket.iter().all(|t| t.contains("ra is a shared reference to a")) { failed.push(format!("ra's bracket at L78: {ra:?}")); }
+    // `std::mem::swap(&mut *via, &mut right)` (L57) makes left refer to b
+    // (the fixture asserts it at L59; probe p4), and `*z = &c;` (L6) makes
+    // y refer to c: no stroke over those rows names the old referent.
+    let left = sk1_strokes("rv3_1957_shared_payload_swap", "left", 57);
+    if left.is_empty() || left.iter().any(|t| t.contains("left is a shared reference to a")) { failed.push(format!("left at L57: {left:?}")); }
+    let y6 = sk1_strokes("advanced_deref", "y", 6);
+    if y6.is_empty() || y6.iter().any(|t| t.contains("y is a shared reference to x")) { failed.push(format!("advanced_deref y at L6: {y6:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// sk1 (c): a reference's fork and join slants say its kind (REF.R1) and,
+/// reborrowed, what it allows (REF.C1), as its stroke does.
+#[test]
+fn reference_slants_say_kind_and_use_sk1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    // `else { d8 }` (L63-65) in `let r8 = if let Some(x8) = o8 { … }`.
+    let r8: Vec<String> = sk1_strokes("arm_binding_value_1327", "r8", 64).into_iter()
+        .filter(|t| t.starts_with("This segment leads from the else branch")).collect();
+    if r8.is_empty() || !r8.iter().all(|t| t.contains("shared reference")) { failed.push(format!("r8's join slant: {r8:?}")); }
+    // m (`&mut s`) is reborrowed shared by r (L14) when the match forks.
+    let m15: Vec<String> = sk1_strokes("reborrow_copy_in_match_arm_1527", "m", 15).into_iter()
+        .filter(|t| t.starts_with("This segment leads into the _ branch")).collect();
+    if m15.is_empty() || !m15.iter().all(|t| t.contains("can only use it the way a shared reference can")) { failed.push(format!("m's fork slant: {m15:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// mf6, ver10's must-fix items (each fails on intH, `f12a97c8`):
+/// 1. A scope end on a row an `if c { a } else { b }` shares with its arms
+///    (one line): the move is on one arm, and drop elaboration tests a flag
+///    at the drop (`drops_if_init`), so nothing says "No resource is
+///    dropped"; the move says which path (G3). `t` of `'b: { if true {
+///    break 'b s; } { t } }` is never moved at runtime: MIR drops it under a
+///    flag, so its end says so, not "moved out earlier".
+/// 2. `r = &mut *r;` / `r = r;`: r holds the reborrow itself, so it isn't
+///    "unusable while the borrow is live"; the loan the assignment ends is
+///    the borrow of `*r`, not r's borrow of its lender.
+/// 3. `m = if t.len() > 0 { &mut t } else { m };` on one line: each arm's
+///    dot states its own arm's loan; the If path's value borrows t.
+/// 5. Past `if true { return … }`, no path that runs reaches L6–L8: no
+///    stroke "goes around L7" there, and the normal end's scope ends are the
+///    checked path's.
+/// 6. A D15 jump names the dead rows it goes around, not the block's
+///    closing row where the `let` finishes.
+/// 7. Book: a closure call is `inc()` and returns as `inc`, never `call_mut`; `shoes.into_iter()`
+///    takes shoes; the None lane beside the `Some(s)` arm's row names its path.
+/// 8. `(String::from("ab"))` is a call of `String::from`.
+/// 9. A `let … else { return; }` exit's scope end is not repeated without
+///    its exit's condition.
+#[test]
+fn single_mf6_ver10_must_fix_items() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // 1.
+    let svg = run_with_local_backend("one_line_if_on_header_row_1342").timeline_panel_string();
+    for (id, path) in [("a@L7:dot:", "If"), ("b@L7:dot:", "Else"), ("a@L2:dot:", "If"), ("b@L2:dot:", "Else"), ("p.a@L9:dot:", "If"), ("p.b@L9:dot:", "Else")] {
+        check_review_tip(&svg, id, &["a runtime drop flag allows the drop only if a value remains initialized", &format!("(on the {path} path)")],
+            &["No resource is dropped: its value was moved out earlier"]);
+    }
+    check_review_tip(&svg, "s@L4:dot:", &["a runtime drop flag allows the drop only if a value remains initialized"], &["No resource is dropped"]);
+    let svg = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
+    check_review_tip(&svg, "t@L6:dot:", &["t's value is dropped here"], &["No resource is dropped"]);
+    // 2.
+    for (fixture, id, r) in [("reslice_in_place_1123", "r@L28:dot:", "r"), ("self_assign_mut_ref_1556", "r@L13:dot:", "r"),
+        ("self_assign_mut_ref_1556", "p.r@L24:dot:", "p.r")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("borrowed again through {r}, and {r} itself holds the new reference; {r} is used through it")],
+            &[&format!("borrowed by {r} through {r}; {r} can't be used while the borrow is live")]);
+    }
+    for (fixture, id) in [("reslice_in_place_1123", "slice@L7:dot:"), ("known_bugs/1123_self_reslice", "slice@L6:dot:")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &["The mutable borrow of *slice ends"], &["slice's mutable borrow ends"]);
+    }
+    // 3.
+    let svg = run_with_local_backend("assign_branch_keeps_ref_1430").timeline_panel_string();
+    check_review_tip(&svg, "m@L23:dot:", &["This branch's value mutably borrows t; it is stored in m after the branches join (on the If path)",
+        "This branch's value mutably borrows *m; it is stored in m after the branches join (on the Else path)"],
+        &["original reference held in m can't be used to access that data while the borrow is live (on the If path)", "mutably borrows *m or t"]);
+    // 5.
+    let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") {
+        assert!(!tip.contains("This path goes around L7"), "{id}: {tip}");
+    }
+    for id in ["c@L8:dot:", "q@L8:dot:"] {
+        check_review_tip(&svg, id, &["On the path only the borrow checker checks, which never runs:"], &[]);
+    }
+    // 6.
+    for (fixture, id, rows, wrong) in [("issue_1909_review_exits", "a@L10-13:", "L11,", "L11–L12"), ("issue_1909_review_closure", "b@L22-25:", "L23,", "L23–L24"),
+        ("edition2024/dead_else_review_1873", "c@L137-141:", "L138,", "L138–L140")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("This path goes around {rows} code that never runs")], &[wrong]);
+    }
+    // 7.
+    let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") { assert!(!tip.contains("call_mut"), "{id}: {tip}"); }
+    check_review_tip(&svg, "inc@L4:dot:", &["inc's value is mutably borrowed by the call inc()", "This borrow ends when inc returns"], &[]);
+    check_review_tip(&svg, "count@L5:dot:", &["This borrow ends when inc returns"], &[]);
+    let svg = run_with_local_backend("book/c13_07_into_iter_filter").timeline_panel_string();
+    check_review_tip(&svg, "shoes@L6:dot:", &["shoes's resource is moved into shoes.into_iter()"], &["moved to into_iter"]);
+    check_review_tip(&svg, "shoes>into_iter@L6:arrow:", &["Move from shoes to shoes.into_iter()"], &[]);
+    check_review_tip(&svg, "shoes@L7:dot:", &["its value was moved into shoes.into_iter() at L6"], &["moved out earlier", "moved to into_iter"]);
+    let svg = run_with_local_backend("book/x17_match_arm_fn_call_body").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "opt@L8-9:").iter().any(|(_, tip, ..)| tip.starts_with("On the None path: opt is the owner of the resource")),
+        "x17: the None lane on the Some(s) row names its path");
+    // 9. (`let … else { return; }` on one line: its exit's scope end is said
+    // once, under the exit's condition.)
+    for (fixture, id, x) in [("let_else_exit_drops_906", "opt@L15:dot:", "opt"), ("known_bugs/1594_let_else_one_line_binds_at_join", "o@L17:dot:", "o")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("goes out of scope here; no payload remains to drop. No value inside {x} remains to drop here")],
+            &[&format!("no payload remains to drop. {x} goes out of scope")]);
+    }
+    // 8.
+    let svg = run_with_local_backend("edition2024/rv3_1955_sibling_holders").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") { assert!(!tip.contains("Move from from to tp"), "{id}: {tip}"); }
+    check_review_tip(&svg, "String::from>tp@L2:arrow:", &["Move from String::from to tp"], &[]);
+}
+
+/// cx-rv3-intJ, D33: a loop-body local declared after a guard that ends the
+/// pass early (`continue`, `break`, `return`) is created only by the passes
+/// that get past the guard (its StorageLive doesn't dominate every back edge
+/// or every written exit out of the loop), so its scope-end dot says "each
+/// pass that gets this far". A local declared before the guard, and one after
+/// an inner loop's `break` (which ends no pass of the outer loop), keep "each
+/// pass". fx6 said "each pass" of all of them.
+#[test]
+fn single_intj_pass_local_after_a_guard_d33() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("intj_d33_pass_guard").timeline_panel_string();
+    for id in ["after@L10:dot:", "late@L17:dot:", "past@L29:dot:", "got@L49:dot:"] {
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass that gets this far. Its resource is dropped."], &[]);
+    }
+    for id in ["before@L10:dot:", "every@L40:dot:"] {
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass. Its resource is dropped."], &["that gets this far"]);
+    }
+    check_review_tip(&svg, "x@L10:dot:", &["x goes out of scope at the end of each pass"], &["that gets this far"]);
+    // (A `?` in a `while` condition ends no pass: every pass of the body
+    // creates b.)
+    let svg = run_with_local_backend("fx5_try_in_heads").timeline_panel_string();
+    check_review_tip(&svg, "b@L17:dot:", &["b goes out of scope at the end of each pass"], &["that gets this far"]);
+}
+
+/// cx-rv3-intJ, D34: a string literal's data is never "kept borrowed". Book
+/// c8_14: `text` holds a `&'static str`; `split_whitespace` reborrows `*text`
+/// (a real MIR reborrow, but of immutable `'static` data: no conflict can
+/// arise). No holder, "keeps … borrowed", "stays borrowed" or holder-end
+/// clause names it; what text refers to is still named, and the holders'
+/// last uses are still stated.
+#[test]
+fn single_intj_static_data_is_never_kept_borrowed_d34() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("book/c8_14_hashmap_entry").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    for t in &tips {
+        for wrong in ["keeps the data behind text borrowed", "keeps *text", "*text and map", "The data behind text stays borrowed", "borrow of the data behind text"] {
+            assert!(!t.contains(wrong), "c8_14: static data stated as borrowed ({wrong}): {t}");
+        }
+    }
+    check_review_tip(&svg, "count@L7:dot:", &["The borrow checker keeps map borrowed while count is in use"], &[]);
+    check_review_tip(&svg, "count@L8:dot:", &["count's mutable borrow ends; this is the borrow of map", "This is the last use of this reference in count"], &[]);
+    check_review_tip(&svg, "word@L7:dot:", &["This is the last use of this reference in word"], &[]);
+    check_review_tip(&svg, "text@L4:dot:", &["text is a shared reference to", "hello world wonderful world"], &[]);
+}
+
+/// cx-rv3-intJ, D36: `x = y;` of a shared reference reads as a copy, where
+/// borrowck MIR reborrows `*y` at the coercion site (`_8 = &(*_5); _3 =
+/// move _8`). The arrow and x's dot say "Copy from y to x; x refers to a,
+/// like y"; the loan facts stay. A reborrow the student writes (`&*y`) and a
+/// shared reference made from a `&mut` keep the reborrow wording.
+#[test]
+fn single_intj_shared_reference_assignment_is_a_copy_d36() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_issues/1742_copy_chain_over_four_c").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t == "Copy from y to x; x refers to a, like y"), "1742_c: the arrow of `x = y`: {tips:?}");
+    assert!(!tips.iter().any(|t| t.contains("Immutable borrow from *y to x") || t.contains("a shared reference to (*y)")), "1742_c: {tips:?}");
+    check_review_tip(&svg, "x@L5:dot:", &["Copy from y to x; x refers to a, like y"], &["Copy from a shared reference to (*y)"]);
+    // (The loan facts stay: a stays borrowed while k is in use.)
+    check_review_tip(&svg, "x@L5:dot:", &["a stays borrowed while y or k is in use"], &[]);
+    let svg = run_with_local_backend("intj_d36_reference_copy").timeline_panel_string();
+    let tips = timeline_tooltips(&svg);
+    assert!(tips.iter().any(|t| t == "Copy from y to x; x refers to a, like y"), "{tips:?}");
+    assert!(tips.iter().any(|t| t == "Immutable borrow from *y to z"), "`&*y` is a written reborrow: {tips:?}");
+    assert!(tips.iter().any(|t| t == "Immutable borrow from *m to r"), "a shared reborrow of a `&mut`: {tips:?}");
+    assert!(!tips.iter().any(|t| t.starts_with("Copy from y to z") || t.starts_with("Copy from m to r")), "{tips:?}");
 }

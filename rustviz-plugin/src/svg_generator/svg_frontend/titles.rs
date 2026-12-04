@@ -163,7 +163,8 @@ pub(crate) fn reference_target_labels(targets: &[crate::facts::draw_model::Refer
     targets.iter().map(|target| {
         let name = styled_name_html(&target.place.name);
         let name = if target.caller { format!("the caller's value (initially {name})") } else { name };
-        let name = if target.within { format!("data within {name}") } else { name };
+        let name = if target.element { format!("an element of {name}") }
+            else if target.within { format!("data within {name}") } else { name };
         target.reborrow.as_ref().map_or_else(|| name.clone(), |via|
             format!("{name} (reborrowed through {})", styled_name_html(&via.name)))
     }).collect()
