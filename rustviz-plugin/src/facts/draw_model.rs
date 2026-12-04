@@ -520,6 +520,16 @@ pub(crate) struct ArrowRecord {
 }
 
 impl ArrowRecord {
+    /// D17: the call occurrence (`bb3[4]`) whose result this record
+    /// carries, for naming it as written: the traced origin's, else the call
+    /// edge the transfer leaves on (a whole result taken out of a temporary
+    /// aggregate keeps no `call_result`), else the record's own location.
+    pub(crate) fn producer_at(&self) -> Option<&str> {
+        self.from_call.as_ref()?;
+        self.call_result.as_ref().map(|o| o.at.as_str())
+            .or_else(|| self.edge.as_deref().and_then(|e| e.split(" -> ").next()))
+            .or(self.at.as_deref())
+    }
     pub(crate) fn transfer_kind(&self) -> super::semantics::TransferKind {
         use super::semantics::TransferKind;
         let kind = TransferKind::from_fact(self.transfer);
@@ -1415,6 +1425,9 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
         return callee_name(tcx, func, *fn_span).filter(|name| name.ends_with('!'));
     }
     let snippet = sm.span_to_snippet(*fn_span).ok()?;
+    // (A parenthesized call's span can include its parentheses,
+    // `(String::from("ab"))`.)
+    let snippet = snippet.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
     let head = without_generic_args(snippet.split('(').next()?.trim());
     let plain = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
     if head.is_empty() || !head.chars().all(plain) { return None; }
@@ -1433,7 +1446,10 @@ pub(crate) fn written_callee_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: 
     }
     let receiver = sm.span_to_snippet(span.with_hi(fn_span.lo())).ok()?;
     let receiver = receiver.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".");
-    let receiver = receiver.strip_suffix('.')?.trim_end();
+    // (A path call the span reaches past, `(String::from("ab"))`, has no
+    // receiver: only a method call's text before `fn_span` ends with `.`.)
+    let Some(receiver) = receiver.trim_end().strip_suffix('.') else { return Some(head) };
+    let receiver = receiver.trim_end();
     (!receiver.is_empty()).then(|| format!("{}.{head}", without_generic_args(receiver)))
 }
 

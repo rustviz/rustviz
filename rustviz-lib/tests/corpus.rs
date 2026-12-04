@@ -41022,7 +41022,8 @@ fn arrowhead_stops_before_a_call_icon_on_its_dot() {
     // takes, the Some payload; the geometry is the same arrow's.)
     let title = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
         // MIR extracts the String from wrap's Some payload.
-        "Move of the Some payload of the value wrap() returns to w"
+        // (D17: the call's result is named by its callee as written.)
+        "Move of the Some payload of the value returned by wrap to w"
     } else { "Move from wrap to w" };
     let arrows = arrow_points(&tl, title);
     assert_eq!(arrows.len(), 1, "{:?}", arrows);
@@ -54176,7 +54177,7 @@ fn p4_closure_capture_transfer_and_fate() {
     assert!(!tips.iter().any(|t| t.contains("tick is passed to tick by mutable reference")));
     assert!(tips.iter().any(|t| t.contains("held, which f captured, may be dropped during the call or moved out as the call's result")));
     assert!(tips.iter().any(|t| t.contains("if f still holds the closure") && t.contains(mode_text("A consuming call takes the closure out of the binding", "A move takes the closure out of the binding")) && t.contains("runtime drop flag")));
-    assert!(tips.iter().any(|t| t.contains(mode_text("result acquires ownership of the resource take() returns", "result receives the value returned by the value previously taken from take()"))));
+    assert!(tips.iter().any(|t| t.contains(mode_text("result acquires ownership of the resource take() returns", "result receives the value returned by take"))));
     assert!(!tips.iter().any(|t| t == "Move of the result of take() to result"));
     assert!(!tips.iter().any(|t| t == "Move from take to result"));
     assert!(!tips.iter().any(|t| t == "Move from f to the caller"));
@@ -56843,7 +56844,8 @@ fn value_origins_nested_same_function_calls() {
         ("rv3_value_origins", "identity>identity@L30:arrow:move", "identity", "identity"),
     ] {
         let tip = origin_tip(fixture, id);
-        assert!(tip.contains(&format!("{producer}() returns")) && tip.contains(&format!("passed to {consumer}")), "{tip}");
+        // (D17: the producer is named as written, `add`, not `add()`.)
+        assert!(tip.contains(&format!("The value returned by {producer} is passed to {consumer}")), "{tip}");
         assert!(!tip.contains("Partial"), "the whole call result is passed: {tip}");
     }
 }
@@ -57169,7 +57171,7 @@ fn contract_verified_false_marks_fx_rules() {
     // reference; it must never call the result the moved mutable reference.
     let svg = run_with_local_backend("p4_iterator_storage").timeline_panel_string();
     let at63: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.line == 63 && m.text.contains("returned to the caller")).collect();
-    if !at63.iter().any(|m| m.text.contains("shared reference") && m.text.contains("leak()"))
+    if !at63.iter().any(|m| m.text.contains("shared reference") && m.text.contains("Box::leak"))
         || at63.iter().any(|m| m.text.contains("mutable reference")) {
         failures.push(format!("p4_iterator_storage L63: the caller receives a shared reference: {at63:?}"));
     }
@@ -57561,7 +57563,7 @@ fn single_copy_sources_name_elements_payloads_and_constants() {
         ("book/c6_06_if_let_copy", "max@L3:dot:", "Copy from the Some payload of config_max to max"),
         ("book/c6_06_if_let_copy", "config_max@L3:dot:", "Copy from the Some payload of config_max to max"),
         ("book/m_18_const", "x@L4:dot:", "x is initialized with the constant MAX_POINTS"),
-        ("book/c9_07_question_result_string", "n@L2:dot:", "the Ok payload of the value returned by parse() on the successful `?` path"),
+        ("book/c9_07_question_result_string", "n@L2:dot:", "the Ok payload of the value returned by s.parse on the successful `?` path"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         check_review_tip(&svg, id, &[source], &["is a copy of v", "the Continue payload", "copy of config_max"]);
@@ -57768,7 +57770,7 @@ fn single_typed_borrows_q_occ() {
     assert!(capture.contains("uniquely borrowed"), "{capture}");
     assert!(!capture.contains("borrows a resource"), "{capture}");
     let call = tips("Upper>x@L34:arrow:");
-    assert!(call.contains("Upper() returns"), "{call}");
+    assert!(call.contains("x receives the value returned by Upper"), "{call}");
     let arrow = tips("r>f@L25:");
     assert!(arrow.contains("unique"), "{arrow}");
     let join = tips("r@L26-");
@@ -57884,7 +57886,7 @@ fn single_return_provenance_requires_value_flow() {
     assert!(!returns.iter().any(|(id, ..)| id.contains("@L4:") || id.contains("@L7:") || id.contains("@L13:")), "invented input provenance: {returns:?}");
     assert!(returns.iter().any(|(id, text, ..)| id.contains("@L6:") && text.contains("reference") && text.contains("caller")), "identity-return control: {returns:?}");
     let results = rv_elements(&svg, "outer>");
-    assert!(results.iter().any(|(_, text, ..)| text.contains("value outer() returns")), "{results:?}");
+    assert!(results.iter().any(|(_, text, ..)| text.contains("value returned by outer")), "{results:?}");
     let constraint = rv_elements(&svg, "input>result@");
     assert!(constraint.iter().any(|(_, text, ..)| text.contains("lifetime constraint") && text.contains("is not established here")), "{constraint:?}");
     assert!(!constraint.iter().any(|(_, text, ..)| text.contains("borrow from input to result")), "{constraint:?}");
@@ -57898,15 +57900,16 @@ fn single_call_results_keep_typed_projections() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("rv3_call_result_projections").timeline_panel_string();
     for (prefix, required, forbidden) in [
-        ("as_slice>rest@", "shared reference to the part of the slice as_slice() returns from element 1 on", "rest receives the value as_slice() returns"),
-        ("as_slice>x@", "shared reference to element 0", "x receives the value as_slice() returns"),
-        ("pair>name@", "Move of field name of the value pair() returns", "Move from pair to name"),
-        ("pair>count@", "Copy of field count of the value pair() returns", "count receives the value pair() returns"),
-        ("pair>caller@", "Move of field name of the value pair() returns", "The caller receives the value pair() returns"),
-        ("pair>consume@", "Copy of field count of the value pair() returns", "The value pair() returns is passed to consume"),
+        // (D17: a call's result is named by its callee as written.)
+        ("as_slice>rest@", "shared reference to the part of the slice returned by v.as_slice from element 1 on", "rest receives the value returned by v.as_slice"),
+        ("as_slice>x@", "shared reference to element 0", "x receives the value returned by v.as_slice"),
+        ("pair>name@", "Move of field name of the value returned by pair", "Move from pair to name"),
+        ("pair>count@", "Copy of field count of the value returned by pair", "count receives the value returned by pair"),
+        ("pair>caller@", "Move of field name of the value returned by pair", "The caller receives the value returned by pair"),
+        ("pair>consume@", "Copy of field count of the value returned by pair", "The value returned by pair is passed to consume"),
         ("optional>payload@", "Some payload", "Move from optional to payload"),
         ("tuple>text@", "Move of field 0", "Move from tuple to text"),
-        ("tuple>number@", "Copy of field 1", "number receives the value tuple() returns"),
+        ("tuple>number@", "Copy of field 1", "number receives the value returned by tuple"),
     ] {
         let marks = rv_elements(&svg, prefix);
         assert!(marks.iter().any(|(_, text, ..)| text.contains(required)), "{prefix} missing {required:?}: {marks:?}");
@@ -58419,32 +58422,33 @@ fn contract_release_obligations_follow_end_occurrences_r1() {
 #[test]
 fn single_m0_value_identity() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // (D17: each call result is named by its callee as written.)
     for (fixture, id, must_contain, must_not_contain) in [
         ("rv3_m0_value_identity", "as_slice>rest@L19:arrow:copy",
-            "rest receives a shared reference to the part of the slice as_slice() returns from element 1 on",
-            "receives the value as_slice() returns"),
+            "rest receives a shared reference to the part of the slice returned by v.as_slice from element 1 on",
+            "receives the value returned by v.as_slice"),
         ("rv3_m0_value_identity", "as_slice>x@L19:arrow:copy",
-            "x receives a shared reference to element 0 of the slice as_slice() returns",
-            "receives the value as_slice() returns"),
+            "x receives a shared reference to element 0 of the slice returned by v.as_slice",
+            "receives the value returned by v.as_slice"),
         ("edition2024/progen_1906_2711_03_drop_without_value", "as_slice>rest@L4:arrow:copy",
-            "the part of the slice as_slice() returns from element 1 on",
-            "receives the value as_slice() returns"),
+            "the part of the slice returned by v.as_slice from element 1 on",
+            "receives the value returned by v.as_slice"),
         ("arm_one_line_borrow_return_710", "get>x@L4:arrow:copy",
-            "Copy of the Some payload of the value get() returns to x",
-            "x receives the value get() returns"),
+            "Copy of the Some payload of the value returned by v.get to x",
+            "x receives the value returned by v.get"),
         ("if_let_temp_exit_fork_1360", "pop>s@L12:arrow:move",
-            "Move of the Some payload of the value pop() returns to s",
+            "Move of the Some payload of the value returned by make().pop to s",
             "Move from pop to s"),
         ("book/x13_nested_same_fn_call", "add>add@L6:arrow:copy",
-            "The value add() returns is passed to add", "x receives"),
+            "The value returned by add is passed to add", "x receives"),
         ("book/x14_nested_string_fn", "shout>shout@L6:arrow:move",
-            "The value shout() returns is passed to shout", "Move from shout to s"),
+            "The value returned by shout is passed to shout", "Move from shout to s"),
         ("box_contents_move", "String::from>Box::new@L4:arrow:move",
-            "The value String::from() returns is moved into a P value, which is passed to Box::new || The value String::from() returns is moved into a P value passed to Box::new",
-            "The value String::from() returns is passed to Box::new"),
+            "The value returned by String::from is moved into a P value, which is passed to Box::new || The value returned by String::from is moved into a P value passed to Box::new",
+            "The value returned by String::from is passed to Box::new"),
         ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move",
-            "The value Box::new() returns is moved into a Cons value, which is passed to Box::new || The value Box::new() returns is moved into a List value passed to Box::new",
-            "The value Box::new() returns is passed to Box::new"),
+            "The value returned by Box::new is moved into a Cons value, which is passed to Box::new || The value returned by Box::new is moved into a List value passed to Box::new",
+            "The value returned by Box::new is passed to Box::new"),
         ("rv3_m0_value_identity", "a>take@L50:arrow:move",
             "On the path where it is the branch's value, a is moved into it, and that value is passed to take",
             "Move from a to take"),
@@ -58753,7 +58757,7 @@ fn single_projection_caller_gets_coerced_type() {
     // "lifetime constraints; its referent is not established" no longer
     // applies there.)
     check_review_tip(&svg, "the_caller@L63:note",
-        &["shared reference to (*the value returned by leak()) to &[i32] is returned to the caller", "data it points to is not copied"],
+        &["shared reference to (*the value returned by Box::leak) to &[i32] is returned to the caller", "data it points to is not copied"],
         &["mutable reference"]);
     check_review_tip(&svg, "Box::leak>caller@L66:arrow:",
         &["caller receives a mutable reference", "data it points to is not copied"], &["caller receives a shared reference"]);
@@ -58949,11 +58953,12 @@ fn single_t2_call_results_keep_their_target() {
     let svg = run_with_local_backend("t2_result_targets").timeline_panel_string();
     let text = |id: &str| tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("t2_result_targets: no {id}"));
     for (id, required, forbidden) in [
-        ("String::from>ip@L24:arrow:move", "returns is moved into the V6 payload of ip", "Move from String::from to ip"),
-        ("Box::new>list@L25:arrow:move", "returns is moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
-        ("Box::new>Box::new@L25:arrow:move", "returns is moved into a List value passed to Box::new", "returns is passed to Box::new"),
+        // (D17: "The value returned by String::from", the callee as written.)
+        ("String::from>ip@L24:arrow:move", "The value returned by String::from is moved into the V6 payload of ip", "Move from String::from to ip"),
+        ("Box::new>list@L25:arrow:move", "The value returned by Box::new is moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
+        ("Box::new>Box::new@L25:arrow:move", "The value returned by Box::new is moved into a List value passed to Box::new", "Box::new is passed to Box::new"),
         ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (nothing is copied), now owned by b", "Move from Rc::clone to b"),
-        ("f@L19:dot:", "The caller receives the value f() returns", "f's value is moved"),
+        ("f@L19:dot:", "The caller receives the value returned by f", "f's value is moved"),
         ("v@L28:dot:", "v receives the value returned by vec!", "moved"),
         ("s@L29:dot:", "s receives the value returned by format!", "moved"),
     ] {
@@ -58989,9 +58994,9 @@ fn single_t2_result_census_keeps_distinct_calls() {
 fn single_t2_book_folded_transfers_keep_their_fact() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, id, required, forbidden) in [
-        ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value f() returns", "f's value is moved"),
+        ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value returned by f", "f's value is moved"),
         ("book/c15_02_cons_list", "Box::new>list@L9:arrow:move", "moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
-        ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move", "moved into a List value passed to Box::new", "returns is passed to Box::new"),
+        ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move", "moved into a List value passed to Box::new", "Box::new is passed to Box::new"),
         ("book/x07_cons_qualified", "Box::new>list@", "of the Cons variant of list", "Move from Box::new to list"),
         ("book/c6_01_enum_data", "String::from>loopback@L8:arrow:move", "moved into the V6 payload of loopback", "Move from String::from to loopback"),
         ("book/c15_05_rc_strong_count", "Rc::clone>b@L5:arrow:move", "another Rc to the same value (nothing is copied)", "Move from Rc::clone to b"),
@@ -59442,7 +59447,7 @@ fn tr1_nested_staging_names_final_field() {
 }
 #[test]
 fn tr1_producer_through_slot_has_receipt() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["(*slot)", "the value returned by make()"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["(*slot)", "the value returned by make"]);
 }
 #[test]
 fn tr1_loop_tuple_component_has_source() {
@@ -59450,7 +59455,7 @@ fn tr1_loop_tuple_component_has_source() {
 }
 #[test]
 fn tr1_indirect_call_has_receipt() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["result receives the value returned by f()"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["result receives the value returned by f"]);
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let rv = run_with_local_backend("rv3_transfer_destinations_tr1");
     let facts = rv.facts().unwrap();
@@ -59464,7 +59469,7 @@ fn tr1_indirect_reference_has_caller_receipt() {
     // (intU5: fx-rules' wording for a reference result whose provenance is
     // unknown, "a shared reference derived from f()'s result", is the true
     // claim; the caller's reference need not be the whole result.)
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["caller receives", "shared reference", "f()", "referent is not established"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["caller receives", "shared reference", "the value returned by f;", "referent is not established"]);
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("rv3_return_provenance").timeline_panel_string();
     assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.var == "f" && m.elem == "dot"
@@ -59481,7 +59486,7 @@ fn tr1_static_reference_has_caller_receipt() {
 
 #[test]
 fn tr1_macro_input_and_return_keep_receipts() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["make()", "passed to format!"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the value returned by make", "passed to format!"]);
     tr1_transfer_clause("rv3_transfer_destinations_tr1", &["the value returned by format!", "returned to the caller"]);
 }
 
@@ -59498,12 +59503,12 @@ fn tr1_format_fields_keep_projected_inputs() {
 
 #[test]
 fn tr1_question_mark_keeps_payload_source() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["checked", "the Ok payload of the value returned by fallible()", "successful `?` path"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["checked", "the Ok payload of the value returned by fallible", "successful `?` path"]);
 }
 
 #[test]
 fn tr1_cast_does_not_preserve_whole_result_identity() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["converting the value returned by wide() to u8", "returned to the caller"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["converting the value returned by wide to u8", "returned to the caller"]);
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("rv3_transfer_destinations_tr1").timeline_panel_string();
     assert!(!common::contract::svg_marks(&svg).iter().any(|m| m.elem == "arrow" && m.var == "wide" && m.to == "caller"),
@@ -60340,9 +60345,10 @@ fn single_mf2_join_receipts_name_each_arms_component() {
 fn single_mf2_same_row_occurrences_are_distinct() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     for (fixture, var, line, wanted) in [
-        ("rv3_issues/1723_five_calls_one_line", "s", 3, &["At L3:C29: Move from the value returned by make() to s", "At L3:C41: Move from the value returned by make() to s",
-            "At L3:C53: Move from the value returned by make() to s", "At L3:C65: Move from the value returned by make() to s"][..]),
-        ("rv3_mf2_staging_occurrences", "s", 22, &["At L22:C30: Move from the value returned by make() to s", "At L22:C43: Move from the value returned by make() to s"][..]),
+        // (D17: `make` as written.)
+        ("rv3_issues/1723_five_calls_one_line", "s", 3, &["At L3:C29: Move from the value returned by make to s", "At L3:C41: Move from the value returned by make to s",
+            "At L3:C53: Move from the value returned by make to s", "At L3:C65: Move from the value returned by make to s"][..]),
+        ("rv3_mf2_staging_occurrences", "s", 22, &["At L22:C30: Move from the value returned by make to s", "At L22:C43: Move from the value returned by make to s"][..]),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
@@ -60387,10 +60393,10 @@ fn single_mf2_borrowed_temporaries_say_what_they_hold() {
     for (fixture, var, line, clause) in [
         ("let_ref_binding_borrows", "a", 15, "The referent, field 0 of a temporary value, holds the value moved out of u"),
         ("let_pattern_literal_temp_scopes", "y", 15, "The referent, field 1 of a temporary value, holds the value moved out of d"),
-        ("rv3_facts_constructs", "t", 25, "The referent, a temporary value, holds the value returned by from()"),
-        ("rv3_facts_review_1854", "s", 156, "the Ok payload of a temporary value, holds the Ok payload of the value returned by make_res()"),
+        ("rv3_facts_constructs", "t", 25, "The referent, a temporary value, holds the value returned by String::from"),
+        ("rv3_facts_review_1854", "s", 156, "the Ok payload of a temporary value, holds the Ok payload of the value returned by make_res"),
         ("rv3_mf2_staging_occurrences", "a", 35, "The referent, field 0 of a temporary value, holds the value moved out of u"),
-        ("rv3_mf2_staging_occurrences", "t", 36, "The referent, a temporary value, holds the value returned by from()"),
+        ("rv3_mf2_staging_occurrences", "t", 36, "The referent, a temporary value, holds the value returned by String::from"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let dots: Vec<_> = common::contract::svg_marks(&svg).into_iter().filter(|m| m.elem == "dot" && m.var == var && m.line == line).collect();
@@ -60797,6 +60803,12 @@ fn single_intu9_call_results_name_the_callee_as_written() {
         ("book/c13_06_iter_map_collect", "v2@L3:dot:", "v2 receives the value returned by v1.iter().map(|x| x + 1).collect", "collect()"),
         // A closure's call, stated on the closure's dot: `f()` returned.
         ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value returned by f", "f() returns"),
+        // A call's whole result taken out of a tuple: `let (pa, pb) = (a.as_ptr(), b.as_ptr());`.
+        ("rv3_mf2_staging_occurrences", "pa@L28:dot:", "Copy from the value returned by a.as_ptr to pa", "as_ptr() returns"),
+        // A parenthesized call: `let tp = (String::from("ab"));`.
+        ("edition2024/rv3_1955_01", "tp@L3:dot:", "tp receives the value returned by String::from", "from()"),
+        // A call in a pattern's scrutinee: `if let Some(n) = Some(id(r))`.
+        ("iflet_call_value_borrow_row_1548", "n@L16:dot:", "Copy from the value returned by id to n", "id() returns"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         check_review_tip(&svg, id, &[clause], &[old]);

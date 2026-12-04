@@ -1253,8 +1253,7 @@ fn model_arrow_events(
             let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false)) };
             let (from_name, to_name) = (if rec.is_some_and(|r| r.from_call.is_some()) { callee(&from) } else { from.clone() }, to.clone());
             // D17: a call's result, named by its callee as written.
-            let written = rec.filter(|r| r.from_call.is_some())
-                .and_then(|r| r.call_result.as_ref().map(|o| &o.at).or(r.at.as_ref()))
+            let written = rec.and_then(|r| r.producer_at())
                 .and_then(|at| body.model.written_calls.get(at)).cloned();
             let result_of = |noun: &str| match &written {
                 Some(w) => format!("{noun} returned by {}", styled_name_html(w)),
@@ -4347,7 +4346,7 @@ impl<'a> Ctx<'a> {
                     // result is the initializer's value, not yet the binding's,
                     // as the transport's own `staged` says.)
                     let receiver = if r.staged_binding.is_some() { format!("the value being prepared for {n}") } else { n.clone() };
-                    let call = r.at.as_ref().and_then(|at| self.body.model.written_calls.get(at)).unwrap_or(call);
+                    let call = r.producer_at().and_then(|at| self.body.model.written_calls.get(at)).unwrap_or(call);
                     lines.push(format!("{receiver} receives the value returned by {}", styled_name_html(call)));
                 }
             }
