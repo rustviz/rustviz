@@ -2015,6 +2015,25 @@ pub fn event_dot_copy_ref_to_caller(my_name: &String) -> String {
     )
 }
 
+/// fx9: a Copy value (or a `&T`, `pointee_copy` says whether what it points
+/// to is a value) copied into an aggregate the call's operand is built from
+/// (`push((r, &c))`): the aggregate has no column of its own, so the source's
+/// dot says where the copy goes. The aggregate may itself sit inside the value
+/// the call receives (`extend([(r, &mut b)])`), so only "part of" is claimed.
+pub fn event_dot_copy_into_aggregate(my_name: &String, reference: Option<bool>, aggregate: Option<&str>, callee: &str) -> String {
+    let (name, callee) = (styled_name_html(my_name), styled_name_html(&callee.to_owned()));
+    // (The aggregate as written when the model knows it; else only that the
+    // copy ends up in what the call receives.)
+    let into = match aggregate {
+        Some(a) => format!("copied into {a}, part of what is passed to {callee}"),
+        None => format!("copied; the copy is part of what is passed to {callee}"),
+    };
+    match reference {
+        Some(pointee_copy) => format!("{name}'s reference is {into} (not the {0} it points to)", held(pointee_copy)),
+        None => format!("{name}'s value is {into}"),
+    }
+}
+
 // A reference variable is itself moved (`let r2 = r;` with r: `&mut T`,
 // or returned) or copied (`&T` is Copy). Only the reference moves or is
 // copied; the resource it points to stays where it is, still owned by

@@ -109,7 +109,15 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     static_claims(ctx, mark, kind, held);
     if hs.len() > 1 && kind == "stroke:own" {
         mark.required.retain(|q| q.rule != "OWN.C1");
-        for h in hs { mark.required.push(req("OWN.C1", kind, "name", &[&h])); }
+        let by_construct: BTreeMap<String, &'static str> = (row..row + length.max(1)).filter_map(|r| ctx.place.cell_after.get(&(leg.to_owned(), r))
+            .and_then(|&site| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
+            .and_then(|o| o.cell.ok()).map(|c| construct_holders(ctx, c))).flatten().collect();
+        for h in hs {
+            mark.required.push(match by_construct.get(&h) {
+                Some(w) => req("OWN.C1", kind, "holder_name", &[&h, w]),
+                None => req("OWN.C1", kind, "name", &[&h]),
+            });
+        }
     }
     with_index(ctx.body.function.body, |ix| {
         // D1 includes field strokes. Require a compiler point inside this

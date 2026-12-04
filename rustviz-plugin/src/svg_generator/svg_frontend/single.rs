@@ -1720,13 +1720,80 @@ struct ModelArrows {
     paths: BTreeMap<usize, String>,
 }
 
+/// Task E: each painted dot's position under every site it stands for,
+/// by body and column: its x, its y, the y of its row, and how the dot
+/// stands for the site (`tier`): 0, one of its sites or a phase of the same
+/// instruction (`FlowRole::Within`); 1, an observation `Derived` from one
+/// (a loop exit's copy); 2, the place's site of a fact effect its clauses
+/// state (a loan end merged into a holder's dot). An endpoint is the dot
+/// of the lowest tier.
+type SiteDots = BTreeMap<(rustc_hir::def_id::DefIndex, String), BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>;
+
+/// The MIR instruction a site observes or acts at.
+fn site_location(model: &BodyModel, site: SiteId) -> Option<rustc_middle::mir::Location> {
+    match &model.sites.get(site).origin {
+        SiteOrigin::Effect { effect, .. } => Some(model.effect_ids[effect.0 as usize].0.occurrence.at),
+        SiteOrigin::Mir { point: SegmentPoint::Before(at) | SegmentPoint::After(at) | SegmentPoint::Edge { from: at, .. }, .. } => Some(*at),
+        _ => None,
+    }
+}
+
+/// Task E: the painted dot an arrow's end is drawn at, as `(x, y)`: the
+/// dot of the column standing for one of the end's exact sites, the first
+/// of `arrow_identity`'s tiers that is painted, at its lowest `SiteDots`
+/// tier; else a dot that
+/// stands for the same MIR instruction (a loan end on the edge out of the
+/// `c = &mut b` it follows). A site painted on dots of several rows is
+/// drawn at the one on the arrow's own row (`row_y`). Never a dot found by
+/// the column's name and row alone: an end with no painted site is
+/// `Err` with why, for the census (`RV3_ARROW_ENDPOINTS`).
+fn painted_end(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, tiers: &[Vec<SiteId>], row_y: i64)
+    -> Result<(i64, i64), &'static str> {
+    if tiers.is_empty() { return Err("no_sites"); }
+    let mut why = "unpainted";
+    for sites in tiers {
+        match painted_site(model, painted, sites, row_y) {
+            Ok(at) => return Ok(at),
+            Err("ambiguous") => why = "ambiguous",
+            Err(_) => {}
+        }
+    }
+    Err(why)
+}
+
+/// `painted_end` for one tier of an end's sites.
+fn painted_site(model: &BodyModel, painted: Option<&BTreeMap<SiteId, Vec<(i64, i64, i64, u8)>>>, sites: &[SiteId], row_y: i64)
+    -> Result<(i64, i64), &'static str> {
+    let Some(painted) = painted else { return Err("unpainted") };
+    let pick = |all: Vec<(i64, i64, i64, u8)>| -> Option<Result<(i64, i64), &'static str>> {
+        let tier = all.iter().map(|p| p.3).min()?;
+        let mut at: Vec<(i64, i64, i64)> = all.iter().filter(|p| p.3 == tier).map(|p| (p.0, p.1, p.2)).collect();
+        at.sort();
+        at.dedup();
+        let on_row: Vec<&(i64, i64, i64)> = at.iter().filter(|p| p.2 == row_y).collect();
+        Some(match (at.as_slice(), on_row.as_slice()) {
+            ([one], _) => Ok((one.0, one.1)),
+            (_, [one]) => Ok((one.0, one.1)),
+            _ => Err("ambiguous"),
+        })
+    };
+    let exact: Vec<(i64, i64, i64, u8)> = sites.iter().filter_map(|s| painted.get(s)).flatten().copied().collect();
+    if let Some(found) = pick(exact) { return found; }
+    let locations: BTreeSet<rustc_middle::mir::Location> = sites.iter().filter_map(|&s| site_location(model, s)).collect();
+    let same: Vec<(i64, i64, i64, u8)> = painted.iter().filter(|(s, _)| site_location(model, **s).is_some_and(|l| locations.contains(&l)))
+        .flat_map(|(_, at)| at.iter().copied()).collect();
+    pick(same).unwrap_or(Err("unpainted"))
+}
+
 /// Task A: an arrow's identity: the effects its records draw, their loans
 /// and loan ends, and the sites of its source and destination columns at
 /// the effects' occurrences (a column's own effect site, or another effect
 /// of the same MIR occurrence on that column: a move's destination is its
 /// `Init`).
+#[allow(clippy::too_many_arguments)]
 fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_model::ArrowRecord],
-    from: Option<&crate::facts::draw_model::PlaceModel>, to: Option<&crate::facts::draw_model::PlaceModel>) -> String {
+    from: Option<(&str, &crate::facts::draw_model::PlaceModel)>, to: Option<(&str, &crate::facts::draw_model::PlaceModel)>,
+    lends: bool, table: &StateTable, function: FunctionStart) -> (String, Vec<Vec<SiteId>>, Vec<Vec<SiteId>>) {
     let mut id = MarkIdentity::default();
     let mut occurrences = Vec::new();
     for rec in recs {
@@ -1738,25 +1805,71 @@ fn arrow_identity(model: &BodyModel, body: u32, recs: &[&crate::facts::draw_mode
         for &end in &rec.ends { if end < model.ends.len() { id.end(model, end); } }
     }
     if id.effects.is_empty() { id.origin("arrow_without_effect"); }
-    let sites_at = |place: Option<&crate::facts::draw_model::PlaceModel>| -> Vec<SiteId> {
-        let Some(place) = place else { return Vec::new() };
+    // (Task E: else an effect of the place at the arrow's MIR instruction:
+    // a call result's `Init` on the return edge is drawn at the
+    // destination's `Init` of that call, and a record with no effect of its
+    // own, a borrow stored by a call, at its location.)
+    let source_at: BTreeSet<String> = occurrences.iter().map(|o| format!("{:?}", o.at))
+        .chain(recs.iter().filter(|r| r.effect.is_none()).filter_map(|r| r.at.clone()))
+        .chain(recs.iter().flat_map(|r| r.source_stores.iter().cloned())).collect();
+    // (A call's result is received where its value is stored in the
+    // destination, `Some(f())`'s aggregate; a value moved through a
+    // temporary, `*m = s3`, at the store its value is traced through.)
+    // (And the transport's proven final store, `TransportProof::final_at`.)
+    let destination_at: BTreeSet<String> = source_at.iter().cloned()
+        .chain(recs.iter().flat_map(|r| r.destination_stores.iter().cloned()))
+        .chain(model.transfers.iter()
+            .filter(|t| t.proof.effects.iter().any(|e| recs.iter().any(|r| r.effect.as_ref() == Some(e))))
+            .filter_map(|t| t.proof.final_at.clone())).collect();
+    // (A borrow with no effect of its own, one a call stores in a holder:
+    // the lender's `Borrow` of its loan, and the holder's site where its
+    // value starts to hold that loan, as the borrow checker counts it.)
+    let loan = recs.iter().find_map(|r| r.loan).filter(|_| lends);
+    // (A call's operand staged by an earlier statement, `_5 = move s1`
+    // before `add(move _5, ..)`: the source acts at that statement.)
+    let staged: Vec<&crate::facts::draw_model::EffectId> = recs.iter().filter_map(|r| r.effect.as_ref()).filter_map(|e| match e.slot {
+        crate::facts::draw_model::EffectSlot::Operand(i) => Some((e.occurrence, i)),
+        _ => None,
+    }).flat_map(|operand| model.arrow_records.iter().filter(move |r| r.operand_of.contains(&operand)).filter_map(|r| r.effect.as_ref())).collect();
+    // (Each end's sites by how closely they are the arrow's: in order, the
+    // place's effect sites of the arrow's own effects, of other effects of
+    // the same occurrences, of effects at the instructions above, and the
+    // loan's.)
+    let sites_at = |place: Option<(&str, &crate::facts::draw_model::PlaceModel)>, locations: &BTreeSet<String>, source: bool| -> Vec<Vec<SiteId>> {
+        let Some((name, place)) = place else { return Vec::new() };
         let mut own: Vec<SiteId> = Vec::new();
         let mut same: Vec<SiteId> = Vec::new();
+        let mut at: Vec<SiteId> = Vec::new();
+        let mut lent: Vec<SiteId> = Vec::new();
         for site in model.sites.sites.iter().filter(|s| s.place == place.place_ix) {
             let SiteOrigin::Effect { effect, .. } = site.origin else { continue };
             let (eid, _) = &model.effect_ids[effect.0 as usize];
-            if recs.iter().any(|r| r.effect.as_ref() == Some(eid)) { own.push(site.id); }
+            if recs.iter().any(|r| r.effect.as_ref() == Some(eid)) || source && staged.contains(&eid) { own.push(site.id); }
             else if occurrences.contains(&eid.occurrence) { same.push(site.id); }
+            else if locations.contains(&format!("{:?}", eid.occurrence.at)) { at.push(site.id); }
+            else if source && eid.role == Fx::Borrow
+                && matches!(&eid.slot, crate::facts::draw_model::EffectSlot::Loan(l) if Some(l.loan) == loan) { lent.push(site.id); }
         }
-        if own.is_empty() { same } else { own }
+        let held = match loan {
+            Some(loan) if !source => {
+                let col = RowPlanColumn { name, local: place.locals.iter().copied().next().filter(|_| place.locals.len() == 1),
+                    locals: (!place.locals.is_empty()).then_some(&place.locals), synthetic: None };
+                let holds = |cref: Option<CellRef>| cref.and_then(|c| resolve_cell(table, function, col, c))
+                    .is_some_and(|o| o.cell.is_ok_and(|c| c.holds.contains(&loan)));
+                model.sites.sites.iter().filter(|s| s.place == place.place_ix && holds(s.after) && !holds(s.before)).map(|s| s.id).collect()
+            }
+            _ => Vec::new(),
+        };
+        [own, same, at, lent, held].into_iter().filter(|t| !t.is_empty()).collect()
     };
-    let (from_sites, to_sites) = (sites_at(from), sites_at(to));
+    let (from_sites, to_sites) = (sites_at(from, &source_at, true), sites_at(to, &destination_at, false));
+    let first = |tiers: &[Vec<SiteId>]| tiers.first().cloned().unwrap_or_default();
     let mut attrs = id.attrs(body);
     attrs.push_str(&rv_attrs::identity_attrs(&[
-        ("from-site", sites_token(body, &from_sites)),
-        ("to-site", sites_token(body, &to_sites)),
+        ("from-site", sites_token(body, &first(&from_sites))),
+        ("to-site", sites_token(body, &first(&to_sites))),
     ]));
-    attrs
+    (attrs, from_sites, to_sites)
 }
 
 /// S2: the destructuring pattern whose bindings a staged value is for
@@ -1885,8 +1998,8 @@ fn on_path(body: &SingleBody, leg: &str, text: String) -> String {
 fn model_arrow_events(
     bodies: &[SingleBody], vd: &VisualizationData, columns: &BTreeMap<(rustc_hir::def_id::DefIndex, String), (u64, f64)>,
     y_of: &dyn Fn(usize) -> Option<(usize, i64)>,
-    col_dots: &BTreeMap<(rustc_hir::def_id::DefIndex, String, i64), Vec<i64>>,
-    dot_ys: &BTreeMap<(rustc_hir::def_id::DefIndex, String, i64, i64), i64>,
+    col_dots: &BTreeMap<(rustc_hir::def_id::DefIndex, String, i64), Vec<(i64, i64)>>,
+    site_dots: &SiteDots,
 ) -> ModelArrows {
     fn functions(events: &[(usize, ExternalEvent)], out: &mut BTreeMap<String, ResourceAccessPoint>) {
         for (_, ev) in events {
@@ -1914,6 +2027,8 @@ fn model_arrow_events(
     let mut end_ys: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut identities: BTreeMap<usize, String> = BTreeMap::new();
     let mut call_titles: BTreeMap<usize, String> = BTreeMap::new();
+    // (Task E: the ends no painted dot stands for, for the census.)
+    let mut unbound: Vec<String> = Vec::new();
     let mut next_id = GIVEN_ARROW_IDS;
     for body in bodies {
         // (A call, `len()`, is never a column, even one its result is
@@ -1963,8 +2078,12 @@ fn model_arrow_events(
             let Some((r, y)) = y_of(b.row) else { continue };
             let id = next_id;
             next_id += 1;
-            if let Some(x) = shown(name).and_then(|n| col_dots.get(&(body.function.body.index, n, y))).and_then(|v| v.first()) {
-                ends.insert((id, *param.hash()), *x);
+            match painted_end(&body.model, shown(name).and_then(|n| site_dots.get(&(body.function.body.index, n))), std::slice::from_ref(&b.sites), y) {
+                Ok((x, dy)) => {
+                    ends.insert((id, *param.hash()), x);
+                    if dy != y { end_ys.insert((id, *param.hash()), dy); }
+                }
+                Err(why) => unbound.push(format!("{}\t(caller)>{name}@{}\tto\t{why}", body.model.function, b.row)),
             }
             if contract::enabled() { contract::param_arrow(body, &param.name(), rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(b.row)); }
             let mut identity = MarkIdentity::default();
@@ -1975,8 +2094,8 @@ fn model_arrow_events(
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
-            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} from_call {:?} via {:?} staged_branch_result {}",
-                body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.from_call, rec.via, rec.staged_branch_result); }
+            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} from_call {:?} via {:?} staged_branch_result {} dest {:?}",
+                body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.from_call, rec.via, rec.staged_branch_result, rec.destination_label); }
         }
         // A projected result can be extracted on a later arm row. Keep
         // the producer's MIR call row independently of that transfer row.
@@ -2205,8 +2324,9 @@ fn model_arrow_events(
 
             let is_partial = rec.and_then(|r| body.model.source_is_part(r, &from_name))
                 .unwrap_or(t2_projected || rec.is_some_and(|r| r.projected));
-            let identity = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
-                bound(&from_name).and_then(|(_, p)| p), bound(&to_name).and_then(|(_, p)| p));
+            let (identity, from_sites, to_sites) = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
+                bound(&from_name).and_then(|(r, p)| Some((r.name().as_str(), p?))), bound(&to_name).and_then(|(r, p)| Some((r.name().as_str(), p?))),
+                matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function);
             // (Distinct calls into one call on a row are drawn as `count`
             // arrows the drawing doesn't tell apart: each states every one
             // of their effects, and says it is one of them, rather than
@@ -2250,22 +2370,35 @@ fn model_arrow_events(
                         }
                     }
                 }
-                // (Task A marks this for task E: the endpoint is chosen by
-                // column name and row, then the nearest dots; the arrow's
-                // exact sites are already in its `data-rv-from-site` /
-                // `data-rv-to-site`.)
-                // Each column end at its dot on the row: the pair closest
-                // together between two columns, else the column's first.
-                let (fx, tx) = match (from_dots, to_dots) {
-                    (Some(a), Some(b)) => a.iter().flat_map(|&p| b.iter().map(move |&q| (p, q))).min_by_key(|(p, q)| (p - q).abs())
-                        .map_or((None, None), |(p, q)| (Some(p), Some(q))),
-                    (a, b) => (a.and_then(|v| v.first().copied()), b.and_then(|v| v.first().copied())),
-                };
-                if let (Some(rap), Some(x)) = (from.extract_rap(), fx) { ends.insert((id, *rap.hash()), x); }
-                if let (Some(rap), Some(x)) = (to.extract_rap(), tx) { ends.insert((id, *rap.hash()), x); }
-                for (name, rap, x) in [(&from_name, from.extract_rap(), fx), (&to_name, to.extract_rap(), tx)] {
-                    if let (Some(n), Some(rap), Some(x)) = (shown(name), rap, x) {
-                        if let Some(&dy) = dot_ys.get(&(body.function.body.index, n, y, x)) { end_ys.insert((id, *rap.hash()), dy); }
+                // Task E: each column end at the dot of its exact sites
+                // (`painted_end`).
+                for (side, name, rap, sites) in [("from", &from_name, from.extract_rap(), &from_sites), ("to", &to_name, to.extract_rap(), &to_sites)] {
+                    // (A call's end is its logo, not a column's dot.)
+                    let (Some(n), Some(rap)) = (shown(name).filter(|_| column(name).is_some()), rap.filter(|r| !r.is_fn())) else { continue };
+                    match painted_end(&body.model, site_dots.get(&(body.function.body.index, n.clone())), sites, y) {
+                        Ok((x, dy)) => {
+                            ends.insert((id, *rap.hash()), x);
+                            if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+                        }
+                        Err(why) => {
+                            // (No painted dot stands for a site of the end: the
+                            // facts give the end no site, the residual the census
+                            // lists. Its transfer is still drawn, at the column's
+                            // one dot on the arrow's row when it has one, which is
+                            // no choice between marks; never at one of several.)
+                            if let Some(&[(x, dy)]) = col_dots.get(&(body.function.body.index, n.clone(), y)).map(Vec::as_slice) {
+                                ends.insert((id, *rap.hash()), x);
+                                if dy != y { end_ys.insert((id, *rap.hash()), dy); }
+                            }
+                            // (What the end's records name, and what the column's dots on the row stand for.)
+                            let rec_ids: Vec<String> = recs.iter().map(|r| format!("{}|at={:?}|loan={:?}|place={:?}",
+                                r.effect.as_ref().map_or("-".to_owned(), effect_token), r.at, r.loan, r.place)).collect();
+                            let row_dots: BTreeSet<String> = site_dots.get(&(body.function.body.index, n.clone())).into_iter().flatten()
+                                .filter(|(_, at)| at.iter().any(|p| p.2 == y && p.3 == 0))
+                                .flat_map(|(s, _)| body.model.sites.get(*s).effects.iter().map(|e| effect_token(&body.model.effect_ids[e.0 as usize].0))).collect();
+                            let on_row = col_dots.get(&(body.function.body.index, n.clone(), y)).map_or(0, Vec::len);
+                            unbound.push(format!("{}\t{from_name}>{to_name}@{row}\t{side}\t{why}\t{}\trow_dots={}\tdots_on_row={on_row}", body.model.function, rec_ids.join(" "), row_dots.into_iter().collect::<Vec<_>>().join(" ")))
+                        }
                     }
                 }
                 let ev = match arrow {
@@ -2812,11 +2945,19 @@ fn model_arrow_events(
         if contract::enabled() {
             // (Source rows as the code panel numbers them, as marks are.)
             let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
-            contract::transfers(body, &vd.state_table, &drawn, &skipped, &panel);
+            // (fx9: a variable with a model place and no column, which is what
+            // `// rustviz: skip` leaves: its transfers have no mark to state them.)
+            let columns = BodyColumns::from_registration(vd);
+            let undrawn = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_')
+                && body.model.places.get(n).is_some_and(|p| !p.locals.iter().any(|l| body.try_payloads.contains_key(l))) && columns.column_in_body(body.function.body, n).is_none();
+            contract::transfers(body, &vd.state_table, &drawn, &skipped, &panel, &undrawn);
             contract::body_census(body, &vd.state_table, &panel);
         }
     }
     super::set_given_call_titles(call_titles);
+    if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
+        for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
+    }
     ModelArrows { events: out, ends, titles, loans, named_ends, end_ys, identities, paths }
 }
 
@@ -3807,7 +3948,10 @@ fn stroke_title(
     for branch in place.join_cells.iter().filter(|((l, r), _)| *r == row && lane_of(l, row) == leg).flat_map(|(_, branches)| branches) {
         if let Some(jc) = table.join_cell(body.function.body, *branch, rap) {
             if jc.runtime_init == Some(crate::facts::table::Init::Own) && !titles::has_partial_move(&jc.cell) {
-                title.push_str(&join_reason(rap.name(), jc));
+                // (A stroke whose checked state isn't own, the borrow
+                // checker's merge with a path that never runs: that path
+                // doesn't leave the place initialized.)
+                title.push_str(&join_reason(rap.name(), jc, state.init == "own"));
             }
         }
     }
@@ -3855,14 +3999,18 @@ fn stroke_title(
 }
 
 /// A move on an exiting path contributes no state to the continuation.
-fn join_reason(name: &str, jc: &crate::facts::table::JoinCell) -> String {
+/// `others_init`: the paths into the join without the assignment leave
+/// the place initialized in the drawn (checked) state.
+fn join_reason(name: &str, jc: &crate::facts::table::JoinCell, others_init: bool) -> String {
     let n = styled_name_html(name);
     let mut reason = if jc.change.replaces_moved {
         format!(". On paths that moved out of {n} and reach here, an assignment provides a replacement")
     } else if jc.change.writes_on_all_paths {
         format!(". An assignment initializes {n} on every path that reaches this point")
-    } else if jc.change.wrote {
+    } else if jc.change.wrote && others_init {
         format!(". On a path with an assignment, {n} holds the assigned value; the other incoming paths leave it initialized")
+    } else if jc.change.wrote {
+        format!(". On a path with an assignment, {n} holds the assigned value")
     } else { String::new() };
     if !jc.leaving_moves.is_empty() {
         // Several move sites can belong to one arm, so their count does
@@ -4714,7 +4862,7 @@ impl<'a> Ctx<'a> {
                     format!("On the paths checked by the borrow checker, {n} holds {what} at this join")
                 };
                 if jc.runtime_init == Some(Init::Own) {
-                    text.push_str(&join_reason(name, jc));
+                    text.push_str(&join_reason(name, jc, true));
                 }
                 if jc.shared_ref_unchanged.is_some() {
                     text.push_str(". It still holds the same shared reference; no branch assigned it a replacement");
@@ -5621,6 +5769,17 @@ impl<'a> Ctx<'a> {
                         || after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { .. })))
                         || !before.is_some_and(has_value);
                     let to_caller = self.arrows_at(b.row).any(|a| place_source(a) && matches!(a, Arrow::Return { from, .. } if from == name));
+                    // fx9: a copy into an aggregate (`push((r, &c))`): the
+                    // aggregate as written (`a tuple`) and the call it feeds.
+                    let aggregate_copy = self.arrows_at(b.row).find_map(|a| match a {
+                        Arrow::Copy { from, to, .. } if from == name && to.ends_with("()") && !to.ends_with("!()") => {
+                            let recs: Vec<_> = self.body.model.records_of(a).collect();
+                            (!recs.is_empty() && recs.iter().all(|r| r.call.is_none() && r.protocol.is_none() && r.from_protocol.is_none() && r.operand_of.is_empty())
+                                && recs.iter().all(|r| r.destination_label.as_ref().is_none_or(|l| !l.contains("returned to the caller"))))
+                                .then(|| (recs.iter().find_map(|r| r.destination_label.clone()), to.trim_end_matches("()").to_owned()))
+                        }
+                        _ => None,
+                    });
                     if source || deref_copy {
                         events.push("duplicate");
                         if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
@@ -5648,6 +5807,11 @@ impl<'a> Ctx<'a> {
                             lines.push(with_code_spans(&if self.rap.is_ref() {
                                 format!("{n}'s reference is copied into {into} (not the {} it points to)", if self.rap.points_to_copy() { "value" } else { "resource" })
                             } else { format!("{n}'s value is copied into {into}") }));
+                        } else if let Some((aggregate, callee)) = aggregate_copy.filter(|_| !to_caller) {
+                            // (fx9: the copy goes into an aggregate the call's
+                            // operand is built from; the aggregate has no
+                            // column, so the source's dot says so.)
+                            lines.push(hm::event_dot_copy_into_aggregate(name, self.rap.is_ref().then(|| self.rap.points_to_copy()), aggregate.as_deref(), &callee));
                         } else if self.rap.is_ref() {
                             lines.push(hm::event_dot_ref_copied(name, self.rap.points_to_copy()));
                         } else if to_caller {
@@ -7579,11 +7743,12 @@ fn render_with(
     let y_of = |line: usize| display.get(&line).map(|&row| (row, get_y_axis_pos(row)));
     let mut bottom = 0i64;
     let mut note_width = width;
-    // Every dot drawn, by (function line, column) and y: arrows end on
-    // dots (an arrow endpoint is a boundary of its place).
+    // Every dot drawn, by (function line, column) and its row's y, with its
+    // x and y: whether an arrow's column has a dot on its row at all.
+    // (Arrows end at the dots of their exact sites, `site_dots`.)
     let mut painted = PaintedMarks::default();
-    let mut col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, String, i64), Vec<i64>> = BTreeMap::new();
-    let mut dot_ys: BTreeMap<(rustc_hir::def_id::DefIndex, String, i64, i64), i64> = BTreeMap::new();
+    let mut col_dots: BTreeMap<(rustc_hir::def_id::DefIndex, String, i64), Vec<(i64, i64)>> = BTreeMap::new();
+    let mut site_dots: SiteDots = BTreeMap::new();
     let mut col_lanes: BTreeMap<u64, BTreeSet<i64>> = BTreeMap::new();
     let mut dot_points: Vec<(i64, i64)> = Vec::new();
     let mut pending_dots: Vec<SingleDot> = Vec::new();
@@ -8311,20 +8476,45 @@ fn render_with(
         // the input, effect and output phases joined to them by `Within`
         // edges, and the observations `Derived` from them.)
         let mut phases: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
+        let mut within: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
         for e in body.model.sites.edges.iter().filter(|e| matches!(e.role, FlowRole::Within | FlowRole::Derived)) {
             phases.entry(e.from).or_default().push(e.to);
             phases.entry(e.to).or_default().push(e.from);
+            if e.role == FlowRole::Within {
+                within.entry(e.from).or_default().push(e.to);
+                within.entry(e.to).or_default().push(e.from);
+            }
+        }
+        let closure = |seed: &[SiteId], edges: &BTreeMap<SiteId, Vec<SiteId>>| -> Vec<SiteId> {
+            let mut sites = seed.to_vec();
+            let mut i = 0;
+            while i < sites.len() {
+                for s in edges.get(&sites[i]).into_iter().flatten() { if !sites.contains(s) { sites.push(*s); } }
+                i += 1;
+            }
+            sites
+        };
+        // (Task E: the place's site of each fact effect a dot states, a
+        // loan end merged into the holder's dot among them: an arrow drawing
+        // that effect ends at that dot.)
+        let mut effect_sites: BTreeMap<String, Vec<SiteId>> = BTreeMap::new();
+        for site in body.model.sites.sites.iter().filter(|s| s.place == place.place_ix) {
+            if let SiteOrigin::Effect { effect, .. } = site.origin {
+                effect_sites.entry(effect_token(&body.model.effect_ids[effect.0 as usize].0)).or_default().push(site.id);
+            }
         }
         for ((lane, row), entry) in &at {
             let Some((_, row_y)) = y_of(*row) else { continue };
             let y = anchors.dot_port(lane, row_y, &entry.mark);
-            let mut sites: Vec<SiteId> = entry.identity.sites.clone();
-            let mut i = 0;
-            while i < sites.len() {
-                for s in phases.get(&sites[i]).into_iter().flatten() { if !sites.contains(s) { sites.push(*s); } }
-                i += 1;
-            }
+            let sites = closure(&entry.identity.sites, &phases);
             anchors.register(lane, *row, y, &sites);
+            let x = anchors.x_of(lane) as i64;
+            let column = site_dots.entry((body.function.body.index, rap.name().clone())).or_default();
+            let stated = entry.identity.effects.iter().filter_map(|t| effect_sites.get(t)).flatten();
+            for (s, tier) in closure(&entry.identity.sites, &within).iter().map(|s| (s, 0)).chain(sites.iter().map(|s| (s, 1))).chain(stated.map(|s| (s, 2))) {
+                let at = column.entry(*s).or_default();
+                if !at.iter().any(|p| (p.0, p.1) == (x, y) && p.3 <= tier) { at.push((x, y, row_y, tier)); }
+            }
         }
         for (key, branch) in plan.iter().filter(|(_, b)| b.forks) {
             let lane = branch.lane.clone().unwrap_or_default();
@@ -9108,8 +9298,7 @@ fn render_with(
             // the slant from the fork), on its join row at the bottom.
             let y = anchors.dots.get(&(leg.clone(), row)).copied().unwrap_or_else(|| anchors.dot_port(&leg, row_y, &mark));
             bottom = bottom.max(y + 5);
-            col_dots.entry((body.function.body.index, rap.name().clone(), row_y)).or_default().push(x);
-            if y != row_y { dot_ys.insert((body.function.body.index, rap.name().clone(), row_y, x), y); }
+            col_dots.entry((body.function.body.index, rap.name().clone(), row_y)).or_default().push((x, y));
             dot_points.push((x, y));
             painted.dots.push((hash, x, y));
             let exit_conditions = ctx.exit_conditions.borrow().iter().filter(|(at, _)| locations.contains(*at)).map(|(at, c)| (*at, c.clone())).collect();
@@ -9379,6 +9568,26 @@ fn render_with(
                 note_identity.entry((b, String::new())).or_default().origin("unreachable_region");
             }
         }
+        // geoX: a loop with code that never runs in it, none of whose rows
+        // has a dot of any column (with its checked-only rows, no fork or
+        // join is drawn there): its one-pass note in the margin on its head
+        // row (the dots' own placement, `body_notes`, has nothing to put it
+        // on).
+        // (Not one whose body may never run, `while false`: no pass of it
+        // happens to draw.)
+        for lp in body.loop_notes.iter().filter(|lp| lp.always_enters && body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end)) {
+            let line = |d: &SingleDot| rv_attrs::line_of(d.row, &vd.row_lines);
+            if pending_dots.iter().any(|d| d.body == body.function.body.index && line(d).is_some_and(|l| (lp.head..=lp.end).contains(&l))) { continue; }
+            let text = if lp.at_most_once && lp.always_enters {
+                crate::svg_generator::hover_messages::approx_note_loop_once()
+            } else {
+                crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once, lp.constant_pruned_backedge)
+            };
+            let text = text.trim().trim_start_matches('(').trim_end_matches(')').to_owned();
+            scope_notes.entry((lp.head, String::new())).or_default().push(text.clone());
+            margin_kinds.insert(text, "note:loop");
+            note_identity.entry((lp.head, String::new())).or_default().origin("loop_note");
+        }
         // A join only the borrow checker reaches, with nothing that never
         // runs drawn beside it: its note on each column's dot on its row,
         // else in the margin.
@@ -9616,7 +9825,7 @@ fn render_with(
     // repair: `render_arrows_string_external_events_version`), run on the
     // model's arrows as the walk's event kinds, against these dots and
     // strokes.
-    let arrows = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &dot_ys);
+    let arrows = model_arrow_events(bodies, vd, &columns, &|row| y_of(row), &col_dots, &site_dots);
     painted.positions = dot_points.iter().copied().collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
     let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width);

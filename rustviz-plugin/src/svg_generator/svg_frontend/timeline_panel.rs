@@ -6479,25 +6479,57 @@ impl ArrowLanes {
                 lines.entry((line_y, it.key.1)).or_default().push(i);
             }
         }
-        let dip_of = |it: &LaneItem| match it.kind { LaneKind::WholeRows { dip, .. } => dip, _ => 0 };
-        for group in lines.values().filter(|g| g.len() > 1) {
-            // Only where one arrow's span lies inside another's that runs
-            // above it (they cross); otherwise the line's order stands.
-            let inside = |a: &LaneItem, b: &LaneItem| a.lo >= b.lo && a.hi <= b.hi && a.hi - a.lo < b.hi - b.lo;
-            if !group.iter().any(|&a| group.iter().any(|&b| inside(&items[a], &items[b]) && dip_of(&items[a]) > dip_of(&items[b]))) {
-                continue;
+        // (Task E: and a given arrow drawn level on the line's row, the
+        // first of the line's, which would otherwise run over the head's
+        // dot of a narrower arrow dipping under it: `o` copied into `x` and
+        // `_y` on one row.)
+        for (i, it) in items.iter().enumerate() {
+            if matches!(it.kind, LaneKind::Movable { base, .. } if base == it.y) && given_arrow(it.key.0) {
+                if let Some(group) = lines.get_mut(&(it.y, it.key.1)) { group.push(i); }
             }
-            let mut dips: Vec<i64> = group.iter().map(|&i| dip_of(&items[i])).collect();
-            dips.sort();
-            let mut by_width = group.clone();
-            by_width.sort_by(|&a, &b| (items[a].hi - items[a].lo).total_cmp(&(items[b].hi - items[b].lo))
-                .then(dip_of(&items[a]).cmp(&dip_of(&items[b]))));
-            for (&i, &dip) in by_width.iter().zip(&dips) {
-                if let LaneKind::WholeRows { line_y, dip: old } = items[i].kind {
-                    if dip != old {
-                        self.dip.insert(items[i].key, dip);
-                        items[i].y = line_y + dip;
-                        items[i].kind = LaneKind::WholeRows { line_y, dip };
+        }
+        let dip_of = |it: &LaneItem| match it.kind { LaneKind::WholeRows { dip, .. } => dip, _ => 0 };
+        // (Task E: given arrows that all point one way, among those that dip,
+        // are crossed at a head, which then lies on the other's shaft, where
+        // a deeper arrow's head comes up through a shallower one's track:
+        // they take their tracks by where their heads are, the first reached
+        // shallowest, after the nesting below, so any crossing is of two
+        // shafts.)
+        let head = |it: &LaneItem| it.ends.map(|(_, to, from)| (to, from < to));
+        for pass in [false, true] {
+            for group in lines.values().filter(|g| g.len() > 1) {
+                let one_way = group.iter().all(|&i| given_arrow(items[i].key.0) && head(&items[i]).is_some())
+                    && group.iter().map(|&i| head(&items[i]).map(|h| h.1)).collect::<BTreeSet<_>>().len() == 1;
+                if pass && !one_way { continue; }
+                let group: Vec<usize> = group.iter().copied().filter(|&i| !pass || dip_of(&items[i]) > 0).collect();
+                // Only where one arrow's span lies inside another's that runs
+                // above it (they cross); otherwise the line's order stands.
+                let inside = |a: &LaneItem, b: &LaneItem| a.lo >= b.lo && a.hi <= b.hi && a.hi - a.lo < b.hi - b.lo;
+                let head_crossed = |a: &LaneItem, b: &LaneItem| head(a).is_some_and(|(x, _)| x > b.lo + 0.5 && x < b.hi - 0.5);
+                let crossed = |a: usize, b: usize| if pass { head_crossed(&items[a], &items[b]) } else { inside(&items[a], &items[b]) };
+                if !group.iter().any(|&a| group.iter().any(|&b| crossed(a, b) && dip_of(&items[a]) > dip_of(&items[b]))) {
+                    continue;
+                }
+                let mut dips: Vec<i64> = group.iter().map(|&i| dip_of(&items[i])).collect();
+                dips.sort();
+                let mut by_width = group.clone();
+                let reached = |it: &LaneItem| head(it).map_or(0.0, |(x, right)| if right { x } else { -x });
+                by_width.sort_by(|&a, &b| if pass { reached(&items[a]).total_cmp(&reached(&items[b])) } else { std::cmp::Ordering::Equal }
+                    .then((items[a].hi - items[a].lo).total_cmp(&(items[b].hi - items[b].lo)))
+                    .then(dip_of(&items[a]).cmp(&dip_of(&items[b]))));
+                for (&i, &dip) in by_width.iter().zip(&dips) {
+                    match items[i].kind {
+                        LaneKind::WholeRows { line_y, dip: old } if dip != old => {
+                            self.dip.insert(items[i].key, dip);
+                            items[i].y = line_y + dip;
+                            items[i].kind = if dip == 0 { LaneKind::Movable { base: line_y, die: false } } else { LaneKind::WholeRows { line_y, dip } };
+                        }
+                        LaneKind::Movable { base, .. } if dip != 0 => {
+                            self.dip.insert(items[i].key, dip);
+                            items[i].y = base + dip;
+                            items[i].kind = LaneKind::WholeRows { line_y: base, dip };
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -6569,7 +6601,10 @@ impl ArrowLanes {
         };
         let mut left = Vec::new();
         for it in movable {
-            if lies_on(&it, it.y, &placed) {
+            // (Task E: a given arrow whose own row's track grazes a dot it
+            // can't hop, one a few px off the row such as a fork's port,
+            // takes another track as one lying on an arrow does.)
+            if lies_on(&it, it.y, &placed) || given_arrow(it.key.0) && grazes_dot(&it, it.y, dots) {
                 left.push(it);
             } else {
                 placed.push(it);
@@ -6666,6 +6701,25 @@ impl ArrowLanes {
     }
 }
 
+/// Whether `it` drawn on the track at `y` passes a dot it can't hop: one
+/// whose centre is off the track by less than a shaft's clearance
+/// (`DOT_SHAFT_CLEARANCE`) but not on it, between its ends, or one beside
+/// its head (`DOT_CLEARANCE` from the head's 6 px half-width) that isn't
+/// the dot the head points at.
+fn grazes_dot(it: &LaneItem, y: i64, dots: &DotPositions) -> bool {
+    let Some((dot_y, to, from)) = it.ends else { return false };
+    let own = |dx: f64, dy: i64| dy == dot_y && ((dx - to).abs() < 0.5 || (dx - from).abs() < 0.5);
+    let toward = if from > to { 1.0 } else { -1.0 };
+    let (head_lo, head_hi) = { let (a, b) = (to + toward * 5.25, to + toward * 18.0); (a.min(b), a.max(b)) };
+    dots.iter().any(|&(dx, dy)| {
+        let (dx, off) = (dx as f64, (dy - y).abs() as f64);
+        if own(dx, dy) { return false; }
+        let shaft = dy != y && off < DOT_SHAFT_CLEARANCE && dx > it.lo && dx < it.hi;
+        let head = y == dot_y && off < 6.0 + DOT_CLEARANCE && dx + DOT_CLEARANCE > head_lo && dx - DOT_CLEARANCE < head_hi;
+        shaft || head
+    })
+}
+
 /// A track of `it`'s row other than its own (half a row apart, or below
 /// the rows inserted under it) where it lies on no placed arrow or logo,
 /// passes no dot, its legs down (or up) to the track don't run along
@@ -6675,7 +6729,8 @@ fn free_lane(it: &LaneItem, placed: &[LaneItem], dots: &DotPositions) -> Option<
     let LaneKind::Movable { base, .. } = it.kind else { return None };
     let lies_on = |y: i64| placed.iter().any(|o| o.y == y && stretches_overlap((it.lo, it.hi), (o.lo, o.hi)));
     let passes_dot = |y: i64| y != base
-        && dots.iter().any(|&(dx, dy)| dy == y && (dx as f64) > it.lo && (dx as f64) < it.hi);
+        && dots.iter().any(|&(dx, dy)| dy == y && (dx as f64) > it.lo && (dx as f64) < it.hi)
+        || given_arrow(it.key.0) && grazes_dot(it, y, dots);
     // A leg: its dot's x, the way it goes along the row (towards the
     // arrow's other end), up or down, and whether it ends in the head.
     // (Two tails leaving one dot fork; a head beside another leg doesn't
@@ -7670,8 +7725,22 @@ fn arrow_left_out(vd: &VisualizationData, ev: &ExternalEvent) -> bool {
 fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64 {
     let line_map = fetch_line_map(vd, ev.get_id());
     // (Not counting the arrows left out, `arrow_left_out`.)
+    // (Task E: a given arrow is stacked below only the line's arrows before
+    // it that take a track of the line, between two columns, or that pass
+    // on through a dot of it, one's head where the other's tail is: drawn
+    // level, the two would read as one arrow through the dot. Not a call's
+    // logo, a result to or from a call, or an L to the caller elsewhere on
+    // the row.)
+    let column = |t: &ResourceTy| t.extract_rap().filter(|r| !r.is_fn()).map(|r| *r.hash());
+    let (own_from, own_to) = ResourceAccessPoint_extract(ev);
+    let (own_from, own_to) = (column(own_from), column(own_to));
+    let tracked = |x: &ExternalEvent| !given_arrow(ev.get_id()) || {
+        let (from, to) = ResourceAccessPoint_extract(x);
+        let (from, to) = (column(from), column(to));
+        from.is_some() && to.is_some() || to.is_some() && to == own_from || from.is_some() && from == own_to
+    };
     let order = line_map.get(&row)
-        .and_then(|evs| evs.iter().filter(|x| !arrow_left_out(vd, x)).position(|x| x == ev))
+        .and_then(|evs| evs.iter().filter(|x| !arrow_left_out(vd, x) && (*x == ev || tracked(x))).position(|x| x == ev))
         .unwrap_or(0) as i64;
     match ev {
         ExternalEvent::StaticDie { from, to, .. } | ExternalEvent::MutableDie { from, to, .. }
@@ -8519,6 +8588,11 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         // arm's leg, and ended under the fork dot (#1309).
         let side = match arm_parent_x(rap.hash(), visualization_data, resource_owners_layout, *id) {
             Some(parent_x) if (timeline.x_val) < parent_x => -1.0,
+            // (Task E: a given arrow's L goes to the side where it meets no
+            // painted mark: on the right, from an arm left of its column's
+            // trunk (`break j` in a `match` arm), it ran through the trunk's
+            // dot and up along its line.)
+            _ if given_arrow(*id) && caller_l_blocked(cx, cy, 1.0, dots) && !caller_l_blocked(cx, cy, -1.0, dots) => -1.0,
             _ => 1.0,
         };
         let source_x = cx + side * 5.25;
@@ -8632,6 +8706,26 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         } else {
             output.get_mut(&-1).unwrap().0.arrows.push_str(&rendered);
         }
+}
+
+/// Whether the L to the caller from the dot at (`cx`, `cy`), drawn to
+/// `side`, meets a painted mark: a dot within a head's half-width of its
+/// level stretch, or a column's vertical stretch or slanted leg crossed by
+/// or running along its stretch or its vertical leg.
+fn caller_l_blocked(cx: f64, cy: f64, side: f64, dots: &DotLayer) -> bool {
+    let bend_x = cx + side * 28.0;
+    let (lo, hi) = ((cx + side * 5.25).min(bend_x + side * 6.0), (cx + side * 5.25).max(bend_x + side * 6.0));
+    let (top, bottom) = (cy - 5.0 - 12.75, cy);
+    let dot = dots.positions.iter().any(|&(x, y)| (x as f64 != cx || y as f64 != cy)
+        && (y as f64 - cy).abs() < 11.0 && x as f64 + 5.0 > lo && (x as f64) - 5.0 < hi);
+    let near = |x: f64| x > lo - 2.5 && x < hi + 2.5;
+    let stroke = dots.cols.iter().chain(&dots.legs).any(|&((x1, y1), (x2, y2))| {
+        let (ylo, yhi) = (y1.min(y2), y1.max(y2));
+        // (Crossing the level stretch, or alongside the vertical leg.)
+        (ylo < cy && yhi > cy - 0.5 && near(x1 + (x2 - x1) * if (y2 - y1).abs() > 0.0 { (cy - y1) / (y2 - y1) } else { 0.0 }))
+            || ((x1 - bend_x).abs() < 6.0 && (x2 - bend_x).abs() < 6.0 && ylo < bottom && yhi > top)
+    });
+    dot || stroke
 }
 
 /// Whether an arrow event is not drawn as an arrow at all (to the caller,
@@ -8830,6 +8924,13 @@ fn plan_variable_arrow(line_number: &usize, external_event: &ExternalEvent, from
                 return true;
             }
             data.coordinates.push((x1 as f64, y1 as f64));
+            // (Task E: a given arrow between dots a port's offset apart, an
+            // arm's dot just under its fork, runs level from its tail and
+            // turns to its head's dot at the end, rather than slanting the
+            // whole way along the fork's legs and past its dot.)
+            if given_arrow(external_event.get_id()) && y1 != y2 && (y1 - y2).abs() < LANE_STEP && (x2 - x1).abs() > 60 {
+                data.coordinates.push(((x1 + (x2 - x1).signum() * 20) as f64, y2 as f64));
+            }
             data.coordinates.push((x2 as f64, y2 as f64));
         }
     false
@@ -9453,15 +9554,19 @@ fn untangle(
     registry: &Handlebars
 ) {
     let start = dots.lanes.settings();
+    // (Task E: the given arrows are searched against the painted marks'
+    // full clearance, a head's and a shaft's gap beside every dot, the one
+    // the drawing is checked against; the default's search keeps its own.)
+    let clearance = if ARROW_EVENTS.with(|e| e.get()).is_some() { MarkClearance::DotGap } else { MarkClearance::Shaft };
     let mut results = Vec::new();
     for hops in [false, true] {
         dots.lanes.set(start.clone());
         dots.lanes.probe_hops = hops;
-        untangle_search(visualization_data, resource_owners_layout, dots, registry, MarkClearance::Shaft);
+        untangle_search(visualization_data, resource_owners_layout, dots, registry, clearance);
         dots.lanes.probe_hops = true;
         let drawn = probe_arrows(visualization_data, resource_owners_layout, dots, registry);
         // (On a tie, the one with fewer heads along a column, #1488.)
-        let c = untangle_cost(&drawn, dots, MarkClearance::Shaft);
+        let c = untangle_cost(&drawn, dots, clearance);
         let geometry = visible_arrow_defects(&drawn, dots) + on_legs(&drawn, &dots.legs).len();
         results.push(((geometry, c.0, c.1, on_cols(&drawn, &dots.cols).len()), dots.lanes.settings()));
     }
@@ -9718,6 +9823,11 @@ fn untangle_search(
         }
     }
     let repair = if clearance == MarkClearance::Shaft { RouteRepair::Legs } else { RouteRepair::Dots };
+    // (The given arrows' search keeps the full clearance: their heads
+    // along legs are repaired as well as their gaps beside dots.)
+    let drawn = if repair == RouteRepair::Dots && ARROW_EVENTS.with(|e| e.get()).is_some() {
+        repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, RouteRepair::Legs)
+    } else { drawn };
     repair_arrow_routes(visualization_data, resource_owners_layout, dots, registry, drawn, repair);
 }
 

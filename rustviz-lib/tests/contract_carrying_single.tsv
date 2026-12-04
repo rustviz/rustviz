@@ -17,6 +17,9 @@
 # intJ (cx-rv3-intJ: intI + fx6, xc1, sk1, mf6 + D33/D34/D36): regenerated, carrying marks 193,803 (sk1's cut strokes, xc1's new arrows).
 # tr3 (cx-rv3-tr3: sk1 + part transfers drawn on their column, field stores into their container, `?` payload notes, Deref clauses, D34, sk1 follow-ups 1 and 3). Regenerated: (mark kinds) missing 1,436 -> 1,399, forbidden 21 -> 21 (Book 14 / 0 -> 14 / 0); no fixture's count rose.
 # intK (cx-rv3-intK: intG2 geometry + intJ text + fx8 + tr3; D37 follow-ups). Regenerated.
+# fx9 (cx-rv3-fx9): regenerated; a few fixtures' carrying counts rise by 1-4 (the aggregate-copy and `the match` clauses add requirements).
+# intL (cx-rv3-intL: intK + geoX + geoE + fx9): regenerated, carrying marks 194,354 -> 194,220 (-0.07%: geoX's forks and
+# joins where only one arm runs are gone).
 adapter_loops_on_mut_1066	173	420
 advanced_deref	46	107
 advanced_deref2	26	64
@@ -40,7 +43,7 @@ approx_loop_nested_853	65	118
 approx_loop_one_pass_853	81	156
 approx_method_chain_687	56	152
 approx_raw_pointer_194	41	86
-approx_runtime_borrow_685	60	148
+approx_runtime_borrow_685	60	147
 arm_binding_value_1327	261	771
 arm_call_borrow_end_no_blank_row	28	54
 arm_call_no_blank_row	30	56
@@ -97,13 +100,13 @@ basic_for3	20	44
 basic_if	12	12
 basic_if10	19	24
 basic_if11	41	65
-basic_if12	104	173
+basic_if12	75	148
 basic_if2	15	25
-basic_if3	14	25
+basic_if3	11	22
 basic_if4	14	20
 basic_if5	25	30
-basic_if6	24	39
-basic_if7	47	97
+basic_if6	16	31
+basic_if7	39	85
 basic_if8	25	42
 basic_if9	49	84
 basic_match	46	55
@@ -261,11 +264,11 @@ borrow_end_in_if_arm	31	62
 borrow_end_in_match_arm	37	66
 borrow_end_in_nested_if	51	82
 borrow_end_join_else	53	95
-borrow_end_join_one_branch	47	97
+borrow_end_join_one_branch	39	85
 borrow_end_nll	223	650
 borrow_end_nll_call_deref	229	603
 borrow_end_nll_loop	153	369
-borrow_end_other_path	47	97
+borrow_end_other_path	39	85
 borrow_end_same_display_successors_1869	15	32
 borrow_end_two_lenders	52	119
 borrow_end_two_loans_mut	49	88
@@ -360,7 +363,7 @@ chain_wording_other_fn_1002	79	126
 chain_writes_1082	103	260
 chained_field_assign	11	12
 chained_field_assign_move	26	48
-checked_only_join_1929	184	282
+checked_only_join_1929	181	279
 checked_only_macro_residual_1929	8	14
 closure_arg_move_captures	89	193
 closure_arg_ref_captures	74	169
@@ -387,8 +390,8 @@ closure_move_multi	17	40
 closure_move_single	11	26
 closure_moved_in_branch_1158	56	109
 closure_moved_or_copied	64	174
-closure_mutex_795	23	62
-closure_never_call_1562	102	218
+closure_mutex_795	23	59
+closure_never_call_1562	104	223
 closure_owning_still_resource	21	48
 closure_return_move	38	81
 closure_rwlock_795	23	59
@@ -497,7 +500,7 @@ downgrade_through_call_1510	161	456
 downgraded_ref_into_holder_1570	154	407
 downgraded_ref_unused_end_1571	109	252
 drop_and_call_one_dot	3	17
-drop_exit_sites_1904	316	557
+drop_exit_sites_1904	313	554
 drop_flag_payload_1904	92	153
 drop_hidden_exit_1904	9	16
 drop_paths_1904	154	254
@@ -644,7 +647,7 @@ edition2024/progen_1968_6607_guarded_match_reborrow_release	173	335
 edition2024/progen_1968_6607_nested_caller_return	66	154
 edition2024/progen_1968_6607_projected_copy_release	62	131
 edition2024/progen_1968_6607_repointed_copy_hold_end	91	196
-edition2024/progen_1968_6607_stored_borrow_before_closure_move	45	90
+edition2024/progen_1968_6607_stored_borrow_before_closure_move	41	87
 edition2024/progen_6607_field_release_with_return	113	218
 edition2024/rv3_1907_shared_row_reservation	271	500
 edition2024/rv3_1935_11	43	92
@@ -657,7 +660,7 @@ edition2024/rv3_1955_06	72	147
 edition2024/rv3_1955_07	73	167
 edition2024/rv3_1955_08	130	234
 edition2024/rv3_1955_09	82	182
-edition2024/rv3_1955_12	25	52
+edition2024/rv3_1955_12	24	51
 edition2024/rv3_1955_13	166	292
 edition2024/rv3_1955_closure_join	34	64
 edition2024/rv3_1955_nested_let_else	55	138
@@ -666,16 +669,16 @@ edition2024/rv3_1969_00000	34	74
 edition2024/rv3_1969_00001	493	872
 edition2024/rv3_1969_00002	68	169
 edition2024/rv3_1969_00008	180	390
-edition2024/rv3_1969_00009	63	105
+edition2024/rv3_1969_00009	61	105
 edition2024/rv3_1969_00011	117	251
 edition2024/rv3_1969_00016	209	514
 edition2024/rv3_1969_00030	107	275
-edition2024/rv3_1969_00067	118	206
+edition2024/rv3_1969_00067	115	200
 edition2024/rv3_1969_00101	127	216
 edition2024/rv3_1969_00108	216	447
 edition2024/rv3_1969_00113	171	308
 edition2024/rv3_1969_00272	274	562
-edition2024/rv3_1969_00277	105	186
+edition2024/rv3_1969_00277	101	182
 edition2024/rv3_1969_00283	380	622
 edition2024/scrutinee_temp_split_chain_1386	44	70
 edition2024/scrutinee_temp_taken_chain_1367	30	57
@@ -978,7 +981,7 @@ if_let_no_else_move	31	59
 if_let_scrutinee_move	30	63
 if_let_scrutinee_move_else_move	33	66
 if_let_struct_fields_unused	20	32
-if_let_temp_exit_fork_1360	292	429
+if_let_temp_exit_fork_1360	290	427
 if_let_with_macro	13	26
 if_no_else	18	30
 if_no_else_nested_move	39	54
@@ -1000,29 +1003,29 @@ inherent_method_receivers	97	223
 inherent_method_rectangle	24	48
 inherent_method_unit_struct	13	30
 inline_exit_1004	58	110
-inline_exit_nested_1013	165	296
+inline_exit_nested_1013	167	298
 inline_exit_nested_body	22	43
 inner_block_before_all_exit_1139	113	225
 interior_mut_calls	44	116
-interior_mut_lend	48	130
+interior_mut_lend	48	129
 interior_mut_opaque	44	124
 interior_mut_user_borrow_mut	35	82
 intj_d33_pass_guard	104	188
 intj_d36_reference_copy	59	177
 issue_1909_aggregate_move	21	42
 issue_1909_block_binding	22	65
-issue_1909_closure_break	24	51
+issue_1909_closure_break	25	53
 issue_1909_forwarded_origin	89	242
 issue_1909_named_lender	35	69
 issue_1909_range_init	39	73
 issue_1909_reborrow_return	9	23
 issue_1909_replace_referent	18	41
-issue_1909_review_binding	18	53
-issue_1909_review_closure	75	126
+issue_1909_review_binding	24	59
+issue_1909_review_closure	70	123
 issue_1909_review_drop	50	98
-issue_1909_review_exits	104	169
+issue_1909_review_exits	95	162
 issue_1909_sibling_move	105	209
-issue_1909_skipped_tail	37	53
+issue_1909_skipped_tail	35	51
 issue_1909_true_assignment	32	51
 iter_holder_copied_1399	88	288
 iter_mut_deref	16	38
@@ -1194,7 +1197,7 @@ loop_break_borrow_scope_end	23	54
 loop_break_call_arg	119	304
 loop_break_call_arg_unbranched	40	112
 loop_break_destructure_init_1396	116	249
-loop_break_join_1296	122	228
+loop_break_join_1296	120	221
 loop_break_reassign_drop	88	187
 loop_break_ref_lender	154	393
 loop_break_several_fallthrough	54	88
@@ -1251,7 +1254,7 @@ match_binding_end_in_nested_arm_1513	340	598
 match_call_borrow_arms	81	199
 match_copy_ref_out_of_option	32	78
 match_copy_ref_out_of_tuple	39	113
-match_diverging_arm	56	99
+match_diverging_arm	58	101
 match_five_arms	40	66
 match_guard_assign_then_move_603	29	55
 match_guard_assigns_247	37	72
@@ -1352,7 +1355,7 @@ mutref_moved_on	66	207
 mutref_param_push_str	14	41
 mutref_self_method	26	58
 mv_back	18	42
-n2_note_lanes	123	210
+n2_note_lanes	124	211
 nested_arm_lender_end_1418	270	460
 nested_arm_local_borrowed_1522	368	608
 nested_arm_reads_lender_1520	191	393
@@ -1617,7 +1620,7 @@ return_elem_reborrow	136	352
 return_element_copy	49	103
 return_explicit_last	53	121
 return_if_in_branch	48	89
-return_if_value	73	148
+return_if_value	70	143
 return_in_arm_drops	45	78
 return_in_loop_1020	211	439
 return_in_match_arm	42	90
@@ -1654,11 +1657,11 @@ rv3_1935_27	63	115
 rv3_1935_33	42	138
 rv3_1935_37	25	56
 rv3_1935_38	63	122
-rv3_1935_45	46	72
+rv3_1935_45	37	63
 rv3_1935_46	81	141
 rv3_1935_53	128	253
 rv3_1935_field_alternatives	102	206
-rv3_1935_return_before_join	105	150
+rv3_1935_return_before_join	86	134
 rv3_1954_inline_calls	141	272
 rv3_1957_shared_payload_swap	613	1473
 rv3_1969_review	200	466
@@ -1865,7 +1868,7 @@ rv3_issues/1741_cond_last_use_then_repoint_all_paths	90	178
 rv3_issues/1742_copy_chain_over_four	71	229
 rv3_issues/1742_copy_chain_over_four_b	42	130
 rv3_issues/1742_copy_chain_over_four_c	39	132
-rv3_issues/1743_return_if_rebox	46	85
+rv3_issues/1743_return_if_rebox	34	72
 rv3_issues/1744_vec_macro_nested_vec	12	31
 rv3_issues/1745_drop_of_temp_vec	5	12
 rv3_issues/1747_holder_overwritten_if	69	142
@@ -2114,7 +2117,7 @@ struct_update_return	64	121
 struct_update_syntax	42	87
 struct_update_unbound	44	84
 struct_variant_enum_907	34	61
-sync_lock_resource	42	91
+sync_lock_resource	42	87
 t2_result_targets	85	185
 take_and_return	22	50
 take_array_ref_arg	23	58
@@ -2188,7 +2191,7 @@ union_maybe_uninit_drops_1146	139	206
 union_whole_assign	21	36
 unit_struct_box	6	6
 unreachable_after_loop_1935	10	23
-unreachable_closure_1935	17	32
+unreachable_closure_1935	16	31
 unreachable_loop_1935	7	14
 unreachable_return_after_break_1935	48	100
 unsafe_raw_ptr	9	11

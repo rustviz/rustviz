@@ -46,15 +46,14 @@ pub(crate) struct LetElseStore {
 /// checked blocks that never run, split where a row that runs lies between
 /// its rows.
 pub(crate) fn dead_regions<'tcx>(
-    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, checked: &BTreeSet<BasicBlock>, executes: &dyn Fn(BasicBlock) -> bool,
+    tcx: TyCtxt<'tcx>, body: &Body<'tcx>, checked: &BTreeSet<BasicBlock>, dead: &BTreeSet<BasicBlock>,
     rows: &BTreeMap<Location, usize>, dead_lines: &BTreeSet<usize>, run_lines: &BTreeSet<usize>,
     line_of: &dyn Fn(rustc_span::Span) -> usize,
 ) -> Vec<DeadRegion> {
-    let dead: BTreeSet<BasicBlock> = checked.iter().copied().filter(|&b| !executes(b) && !body.basic_blocks[b].is_cleanup).collect();
     let preds = body.basic_blocks.predecessors();
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for &start in &dead {
+    for &start in dead {
         if !seen.insert(start) { continue; }
         let (mut component, mut work) = (BTreeSet::from([start]), vec![start]);
         while let Some(b) = work.pop() {

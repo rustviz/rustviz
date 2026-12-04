@@ -58621,9 +58621,15 @@ fn geometry_cover_plan_geop34() {
     // Two `if`s one after the other: the second leaves the trunk, not the
     // first one's arm (`if true`'s only arm, which MIR's legs keep naming
     // past its join: the drawn lane is the trunk's from the join on).
+    // (geoX, M3: each `if true`'s `else` never runs, so neither divides a:
+    // its reads at L5 and L9 are on the trunk, with no fork.)
     let svg = run_with_local_backend("basic_if6").timeline_panel_string();
-    let (trunk, fork) = (center(&svg, "a@L2:dot:acquire"), center(&svg, "a@L7:dot:branch"));
-    assert!(trunk.zip(fork).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "the second if forks from the trunk: {trunk:?} {fork:?}");
+    let trunk = center(&svg, "a@L2:dot:acquire");
+    for id in ["a@L5:dot:static_lend+static_reacquire", "a@L9:dot:static_lend+static_reacquire"] {
+        let at = center(&svg, id);
+        assert!(trunk.zip(at).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "{id} on the trunk: {trunk:?} {at:?}");
+    }
+    assert!(center(&svg, "a@L7:dot:branch").is_none(), "basic_if6: no fork at the second `if true`");
     // `if true { take_ownership(x); } else { x.push('c'); }`: on the if
     // arm x is moved at L6 (rustc: `let _ = &x;` after the call is E0382,
     // probes/basic_if3_after_move.rs). The arm's lane says nothing held
@@ -60434,16 +60440,22 @@ fn single_n2_notes_follow_compiler_reachability() {
     for id in ["keep@L9:dot:", "keep@L10:dot:", "o@L10:dot:"] {
         assert!(!tip(id).contains("only if the pattern matches"), "{id}: {}", tip(id));
     }
-    // A region that never runs: one note on each column beside it (the
-    // `else` lane, write's stroke), with its compiler cause.
-    assert!(tip("old@L20-25:branch_line:full_privilege_gray").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
-        "{}", tip("old@L20-25:branch_line:full_privilege_gray"));
+    // A region that never runs: one note on each column beside it, with its
+    // compiler cause. (geoX, M3: `if true` has one arm that runs, so it
+    // divides nothing: old's runtime path jumps the dead `else` like write's,
+    // and the note is on its stroke past the region, not on a gray `else`
+    // lane the program never takes.)
+    assert!(tip("old@L25-26:line:").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
+        "{}", tip("old@L25-26:line:"));
+    assert!(tip("old@L21-25:line:").contains("This path goes around L22\u{2013}L24, code that never runs"), "{}", tip("old@L21-25:line:"));
     // (D15: write's runtime path jumps beside the rows that never run.)
     assert!(tip("write@L21-25:line:").contains("write holds a copyable value. This path goes around L22\u{2013}L24, code that never runs (the borrow checker still checks it)"),
         "{}", tip("write@L21-25:line:"));
     // A guard that always fails: its arm's body never runs; s keeps its value.
-    // (B2: the arm's run ends at the join's site, L36.)
-    assert!(tip("s@L33-36:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-36:branch_line:"));
+    // (B2: the arm's run ends at the join's site. geoX: its inactive
+    // stretch beside the dead body ends at L35, where the arm's own rows
+    // start.)
+    assert!(tip("s@L33-35:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-35:branch_line:"));
     assert!(tip("s@L37:dot:").contains("s still holds its value at runtime"), "{}", tip("s@L37:dot:"));
     assert!(tip("s@L38:dot:").contains("Its resource is dropped"), "{}", tip("s@L38:dot:"));
     // Nested loops: the outer `loop` never goes round; its note, on a row of
@@ -62170,12 +62182,15 @@ fn runs_follow_value_flow_edges_b2() {
     // breaks, so `String::from("x")` (L6) never runs; s2 gets c()'s value
     // at L5 and the path goes on past the block (L8, `[s2]` moves it).
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
-    // (intG: under S2, s2 exists only from where its `let` finishes, L7, so
-    // no s2 line crosses the dead L6 and there is nothing to jump; the
-    // break's value is the block's staged value at L5.)
-    check(b2_jumps(&svg, "s2").is_empty() && geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("s2@L7:") && m.event.contains("acquire"))
-        && !geob_marks(&svg).iter().any(|m| m.var == "s2" && m.is_stroke() && m.ys.0 < m.ys.1 && m.id.starts_with("s2@L5")),
-        format!("issue_1909_closure_break: s2 starts where its let finishes {:?}", b2_jumps(&svg, "s2")));
+    // (geoX, T3: the break's value is the block's staged value at L5 (S2:
+    // s2 is bound where its `let` finishes, L7); it lands in the block's
+    // result when `c()` returns, and that value is what s2 receives at L7.
+    // The path that runs goes beside the dead L6 carrying it, a D15 jump
+    // from the staged dot to the `let`'s dot; s2 acquires it there.)
+    check(b2_jumps(&svg, "s2").iter().any(|(a, b, tip)| (*a, *b) == (5, 7) && tip.contains("The block's value owns a resource")
+            && tip.contains("goes around L6, code that never runs"))
+        && geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("s2@L7:") && m.event.contains("acquire")),
+        format!("issue_1909_closure_break: s2's staged value jumps to where its let finishes {:?}", b2_jumps(&svg, "s2")));
     let dangling = geob_dangling_ends(&geob_marks(&svg), "s2", 4..=9);
     check(dangling.is_empty(), format!("issue_1909_closure_break: s2: {dangling:?}"));
     // A `break`'s edge to where its path goes on: `let r = loop { if c {
@@ -63808,4 +63823,298 @@ fn single_intk_d37_follow_ups() {
     let if_lane: Vec<_> = rv_elements_by_id(&svg, "y@L7-9:branch_line:full_privilege").into_iter()
         .filter(|(id, ..)| !id.contains("_gray")).collect();
     assert!(!if_lane.is_empty() && if_lane.iter().all(|(_, tip, ..)| tip.contains("Part of y was moved out")), "{if_lane:?}");
+}
+
+/// geoX (T3, M3 + M4): one dead-region set per body, and arms that end
+/// the run fork.
+/// - A branch only one of whose arms runs (a constant condition's other
+///   edge, a pattern that can't fail, never taken) divides nothing at
+///   runtime: `if true { break 'b s; }` moves s on s's own line (L3), with
+///   no fork to a one-row lane the line never reaches.
+/// - A D15 jump goes around the rows that never run and says only those
+///   (G1, ver10 must-fix 6): `let z = 'blk: { if true { break 'blk a; } b };`
+///   jumps L11, not L12, where z's `let` finishes.
+/// - Staged and break values jump too: `break 'blk c()`'s value lands in
+///   the block's result and s2 receives it at L7 (`issue_1909_closure_break`,
+///   in `runs_follow_value_flow_edges_b2`).
+/// - Nothing runtime is drawn past an always-taken `return` (G2, ver10
+///   must-fix 5): `if true { return … }` leaves L6-L8 to the checked path;
+///   no jump strokes there, and the normal end's scope ends say they are
+///   the checked path's (MIR: the tail `q` is only on blocks that never
+///   run). Likewise past `return if b { s } else { t };`.
+/// - A loop whose every path leaves before its latch: its closing brace is
+///   only the `break`s' way out, so a holder dropped at the `break`s gets no
+///   stray "A borrow ends here" there (`p4_loop_review` guard@L117), and a
+///   value assigned before the `break` is drawn to the loop's exit join
+///   (`issue_1909_review_drop` s@L27).
+/// - D16 extended: an arm whose path ends the run forks. `h()` moves h and
+///   never returns: its lane ends at the move (L51), and h goes on on the
+///   `else` path; `_ => panic!("no")` is its own arm below `0 =>
+///   consume(t)` (its body is a macro call), so the match's join is below
+///   both (L16), not at L14 above the panic arm's row.
+#[test]
+fn single_geox_dead_regions_and_ending_arms() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    let ids = |svg: &str, prefix: &str| -> Vec<(String, String)> {
+        rv_elements_by_id(svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
+    };
+    // issue_1909_review_exits: s moves to the caller on its own line at L3
+    // (no fork dot there); the a, b jumps go around L11 only.
+    let svg = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(!marks.iter().any(|m| m.var == "s" && m.id.starts_with("s@L3:dot:") && m.event.split(' ').any(|e| e == "branch")),
+        "issue_1909_review_exits: no fork of s at L3".into());
+    check(geob_connected_dot(&marks, "s@L3:dot:", "move", "").is_some(), "issue_1909_review_exits: s's line reaches its move at L3".into());
+    for var in ["a", "b"] {
+        let jumps = b2_jumps(&svg, var);
+        check(jumps.iter().any(|(a, _, tip)| *a == 10 && tip.contains("goes around L11, code"))
+            && !jumps.iter().any(|(.., tip)| tip.contains("L11\u{2013}L12")), format!("issue_1909_review_exits: {var} jumps L11 only: {jumps:?}"));
+    }
+    // rv3_issues/1743_return_if_rebox: nothing runtime past the `return`.
+    let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
+    for var in ["c", "q", "b", "_old"] {
+        check(b2_jumps(&svg, var).is_empty(), format!("1743: {var} jumps on rows that never run: {:?}", b2_jumps(&svg, var)));
+        let below: Vec<(String, String)> = ids(&svg, &format!("{var}@L")).into_iter()
+            .filter(|(id, _)| id.contains(":line:") || id.contains(":branch_line:"))
+            .filter(|(id, _)| id.split("@L").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r >= 6))
+            .collect();
+        check(below.is_empty(), format!("1743: {var} stroked past the return: {below:?}"));
+    }
+    for var in ["c", "q"] {
+        let at8: Vec<(String, String)> = ids(&svg, &format!("{var}@L8:dot:"));
+        check(!at8.is_empty() && at8.iter().all(|(_, t)| t.starts_with("On the path only the borrow checker checks, which never runs")),
+            format!("1743: {var}'s normal scope end at L8 is the checked path's: {at8:?}"));
+    }
+    // return_if_value: `return if b { s } else { t };` leaves at L6.
+    let svg = run_with_local_backend("return_if_value").timeline_panel_string();
+    for var in ["s", "t"] {
+        check(!ids(&svg, &format!("{var}@L6-7:")).iter().any(|(id, _)| id.contains("line:")), format!("return_if_value: {var} stroked past the return"));
+    }
+    // n2_note_lanes `checked_join`: old jumps the dead `else` (L22-L24) on
+    // its own line; no fork into a gray lane.
+    let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
+    check(b2_jumps(&svg, "old").iter().any(|(.., tip)| tip.contains("goes around L22\u{2013}L24")), format!("n2_note_lanes: old {:?}", b2_jumps(&svg, "old")));
+    check(ids(&svg, "old@L20:dot:").is_empty(), "n2_note_lanes: no fork of old at L20".into());
+    // p4_loop_review: guard is dropped at the `break`s (L113, L116).
+    let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
+    for var in ["guard", "guard.0"] {
+        let at117 = ids(&svg, &format!("{var}@L117:dot:"));
+        check(!at117.iter().any(|(_, t)| t.contains("A borrow ends here")), format!("p4_loop_review: {var}@L117: {at117:?}"));
+    }
+    // issue_1909_review_drop `first_iteration`: s's line runs from the
+    // `break` (L27) to the loop's exit join (L28).
+    let svg = run_with_local_backend("issue_1909_review_drop").timeline_panel_string();
+    let dangling = geob_dangling_ends(&geob_marks(&svg), "s", 24..=29);
+    check(dangling.is_empty(), format!("issue_1909_review_drop: s: {dangling:?}"));
+    // closure_never_call_1562 `moved`: h's arm lane ends at its move.
+    let svg = run_with_local_backend("closure_never_call_1562").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(marks.iter().any(|m| m.id.starts_with("h@L50:dot:") && m.event.split(' ').any(|e| e == "branch")), "closure_never_call_1562: h forks at L50".into());
+    check(ids(&svg, "h@L52:dot:").iter().any(|(_, t)| t.contains("A branch that moved h left before this join")),
+        format!("closure_never_call_1562: h's join {:?}", ids(&svg, "h@L52:dot:")));
+    check(!ids(&svg, "h@L51-").iter().any(|(id, _)| id.contains("line:")), "closure_never_call_1562: no h stroke past its move".into());
+    // match_diverging_arm: t's join is below the panic arm.
+    let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
+    check(ids(&svg, "t@L16:dot:").iter().any(|(_, t)| t.contains("t's value was moved out on every path that reaches this point")),
+        format!("match_diverging_arm: t's join at L16 {:?}", ids(&svg, "t@L16:dot:")));
+    check(!ids(&svg, "t@L14:dot:").iter().any(|(id, _)| id.contains("branch_join")), "match_diverging_arm: no join above the panic arm".into());
+    let dangling = geob_dangling_ends(&geob_marks(&svg), "t", 12..=18);
+    check(dangling.is_empty(), format!("match_diverging_arm: t: {dangling:?}"));
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// cx-rv3-geoE (task E): the dots an arrow's drawn ends touch, by
+/// `data-rv-id`: its shaft's first point (the tail) on a dot of its own
+/// column (`data-rv-var`), and its head's tip on a dot of the column it
+/// points at (`data-rv-to`), `None` where no dot of that column is there.
+/// An arrow to the caller has no head dot.
+fn arrow_end_dots(svg: &str, arrow: &str) -> Vec<(Option<String>, Option<String>)> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let num = |s: &str| s.split(|c: char| c == ' ' || c == ',').filter(|t| !t.is_empty())
+        .filter_map(|t| t.parse::<f64>().ok()).collect::<Vec<_>>();
+    let dots: Vec<(String, String, f64, f64)> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot"))
+        .filter_map(|n| Some((n.attribute("data-rv-id")?.to_owned(), n.attribute("data-rv-var")?.to_owned(),
+            n.attribute("cx")?.parse().ok()?, n.attribute("cy")?.parse().ok()?))).collect();
+    let near = |var: &str, (x, y): (f64, f64), within: f64| dots.iter().filter(|d| d.1 == var)
+        .map(|d| (((d.2 - x).powi(2) + (d.3 - y).powi(2)).sqrt(), &d.0))
+        .filter(|(dist, _)| *dist <= within).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.clone());
+    doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")
+        && n.attribute("data-rv-id").is_some_and(|id| id == arrow || id.strip_prefix(arrow).is_some_and(|r| r.starts_with('#'))))
+        .map(|g| {
+            let shaft = g.children().find(|c| c.attribute("class") == Some("arrow-shaft")).expect("arrow shaft");
+            let points = shaft.attribute("points").map(num)
+                .unwrap_or_else(|| num(&shaft.attribute("d").unwrap_or_default().replace(['M', 'L', 'A'], " ")));
+            let tail = (points[0], points[1]);
+            let head = g.children().find(|c| c.tag_name().name() == "polygon").and_then(|p| p.attribute("points")).map(num).unwrap_or_default();
+            // (The tip: the head's vertex farthest from the other two.)
+            let corners: Vec<(f64, f64)> = head.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect();
+            let tip = (0..corners.len()).max_by(|&a, &b| {
+                let spread = |i: usize| corners.iter().map(|c| (c.0 - corners[i].0).powi(2) + (c.1 - corners[i].1).powi(2)).sum::<f64>();
+                spread(a).total_cmp(&spread(b))
+            }).map(|i| corners[i]);
+            (near(g.attribute("data-rv-var").unwrap_or_default(), tail, 7.0),
+                // (A head stops short of a dot with a call's icon.)
+                tip.and_then(|t| near(g.attribute("data-rv-to").unwrap_or_default(), t, 9.0)))
+        }).collect()
+}
+
+/// cx-rv3-geoE: the arrow findings (`common::invariants`) of a fixture's
+/// single-mode timeline that name `arrow`.
+fn arrow_findings(name: &str, svg: &str, arrow: &str) -> Vec<(&'static str, String)> {
+    common::invariants::check(&common::invariants::parse(svg), &read_corpus(name)).into_iter()
+        .filter(|(inv, what)| (inv.starts_with("arrow") || inv.starts_with("heads") || inv.starts_with("shaft")) && what.contains(arrow))
+        .collect()
+}
+
+/// cx-rv3-geoE (task E): an arrow's ends are the dots of its exact sites,
+/// not the nearest dots of its columns on its row. Each move below happens
+/// on the path that runs it, so its tail is that path's dot: `break 'b s`
+/// in `if true { .. }` moves s on the `if` arm (the arm's move dot, not
+/// the branch dot at the fork, which moves nothing); `break j` in a
+/// `match` arm moves j on that arm (not at the trunk's scope-end dot,
+/// where j is dropped on the other paths); `if let Some(e2) = o` moves the
+/// payload into e2 on the `Some` arm (not at the fork). x21's loan of v
+/// (L15) ends on the path whose dot states that end. The caller's L from
+/// an arm left of its trunk goes left, clear of the trunk's dot and line.
+/// Each fails on intG2's plugin (fork, branch or scope-end dots, and the
+/// L run through the trunk).
+#[test]
+fn single_geoe_arrows_end_at_their_exact_sites() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, arrow, tip, tail, head) in [
+        // (intL: with geoX, the one-line `if true { break 'b s; }` doesn't
+        // fork, so its join is drawn on the same dot as the move.)
+        ("issue_1909_review_exits", "s>caller@L3:arrow:move", "s's resource is moved to the caller", "s@L3:dot:move+branch_join", None),
+        ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:move", None),
+        ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
+        ("geometry_1907/rv3_1907_1127_55_outside_figure", "x21>v@L15:arrow:static_die", "that borrow ends here",
+            "x21@L15:dot:static_lend+static_die", Some("v@L15:dot:static_reacquire+static_lend")),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, arrow, &[tip], &[]);
+        assert_eq!(arrow_end_dots(&svg, arrow), vec![(Some(tail.to_owned()), head.map(str::to_owned))], "{name} {arrow}");
+        assert_eq!(arrow_findings(name, &svg, arrow), vec![], "{name} {arrow}");
+    }
+}
+
+/// cx-rv3-geoE (task E): arrows sharing a row keep clear of each other's
+/// heads and of the dots they pass. Two arrows from `o`'s dot into `x`
+/// and `_y` (#1316) nest, the one into the nearer dot inside; four copies
+/// into `big`'s fields from x, y, n and p.x (a staircase of spans) take
+/// tracks by where their heads are, so no head comes up through another's
+/// shaft; the moves into `_all`'s parts and the end of r's reborrow of
+/// `*s` keep a dot's clearance and don't come in along a column. Each
+/// transfer is still drawn, between the dots of its effect, with its
+/// clause. Each fails on intG2's plugin (heads on shafts, a shaft grazing
+/// `_all.3`'s and `_all.4`'s dots, r's head along s's line).
+#[test]
+fn single_geoe_row_arrows_keep_clear_of_heads_and_dots() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, arrow, tip, tail, head) in [
+        ("arrow_heads_1316", "o>x@L24:arrow:copy", "Copy from field 0 of the Some payload of o to x", "o@L24:dot:", "x@L24:dot:"),
+        ("arrow_heads_1316", "o>_y@L24:arrow:copy", "Copy from field 1 of the Some payload of o to _y", "o@L24:dot:", "_y@L24:dot:"),
+        ("arrow_heads_1316", "o>x@L28:arrow:move", "Move from field 0 of the Some payload of o to x", "o@L28:dot:", "x@L28:dot:"),
+        ("arrow_heads_1316", "o>_y@L28:arrow:move", "Move from field 1 of the Some payload of o to _y", "o@L28:dot:", "_y@L28:dot:"),
+        ("constructor_provenance_st2", "x>big.0@L25:arrow:copy", "Copy from x to big.0", "x@L25:dot:", "big.0@L25:dot:"),
+        ("constructor_provenance_st2", "y>big.1@L25:arrow:copy", "Copy from y to big.1", "y@L25:dot:", "big.1@L25:dot:"),
+        ("constructor_provenance_st2", "n>big.2@L25:arrow:copy", "Copy from n to big.2", "n@L25:dot:", "big.2@L25:dot:"),
+        ("constructor_provenance_st2", "p.x>big.3@L25:arrow:copy", "Copy from p.x to big.3", "p.x@L25:dot:", "big.3@L25:dot:"),
+        ("t2_result_targets", "s>_all.4@L32:arrow:move", "Move from s to _all.4", "s@L32:dot:", "_all.4@L32:dot:"),
+        ("t2_result_targets", "r>_all.5@L32:arrow:copy", "Copy from r to _all.5", "r@L32:dot:", "_all.5@L32:dot:"),
+        ("rv3_facts_untracked_loans", "r>s@L15:arrow:static_die", "r's shared borrow of the data behind s ends", "r@L15:dot:", "s@L15:dot:"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, arrow, &[tip], &[]);
+        let ends = arrow_end_dots(&svg, arrow);
+        assert!(ends.len() == 1 && ends[0].0.as_deref().is_some_and(|t| t.starts_with(tail))
+            && ends[0].1.as_deref().is_some_and(|h| h.starts_with(head)), "{name} {arrow}: {ends:?}");
+        assert_eq!(arrow_findings(name, &svg, arrow), vec![], "{name} {arrow}");
+    }
+}
+
+/// fx9 (1): the scrutinee's loan is held by the match (D23) wherever an arm's
+/// binding doesn't yet hold it; OWN.C1 accepts "the match" or the binding, and
+/// still flags a stroke that names neither (mutation control).
+#[test]
+fn own_c1_credits_the_match_as_holder_fx9() {
+    use common::contract::{check, states};
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(states("holder_name", &args(&["x", "the match"]), "v stays borrowed while the match uses it"));
+    assert!(states("holder_name", &args(&["x", "the match"]), "v stays borrowed while x is in use"));
+    assert!(!states("holder_name", &args(&["x", "the match"]), "v stays borrowed while z uses it"));
+    let fixture = "arm_local_ref_caller_end_1502";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let contract = &rv.facts().unwrap()["contract"];
+    let owns = |svg: &str| check(fixture, svg, contract).into_iter().filter(|m| m.elem == "line" && m.var == "v" && m.line == 18)
+        .flat_map(|m| m.required.iter().filter(|r| r.0 == "OWN.C1").cloned().map(|r| (r, m.missing.iter().any(|x| x.0 == "OWN.C1"))).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let ok = owns(&svg);
+    assert!(ok.iter().any(|(r, _)| r.2 == "holder_name" && r.3.iter().any(|a| a == "the match")), "{ok:?}");
+    assert!(ok.iter().all(|(_, missing)| !missing), "the match is a holder: {ok:?}");
+    // A stroke that names a wrong holder (`z`) instead of the match is flagged.
+    let wrong = svg.replace("stays borrowed while the match uses it", "stays borrowed while z uses it");
+    assert_ne!(wrong, svg);
+    assert!(owns(&wrong).iter().any(|(_, missing)| *missing), "a wrong holder must stay flagged");
+}
+
+/// fx9 (2, 3): the census exempts transfers out of a variable the fixture
+/// leaves undrawn (`// rustviz: skip`); a copy into an aggregate or a value
+/// built for a call is stated on the source's dot, as Rust does it (`r` is
+/// `Copy`: the tuple gets a copy and `r` stays usable).
+#[test]
+fn census_skips_undrawn_and_aggregate_copies_are_stated_fx9() {
+    use common::contract::check;
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    for (fixture, var, line) in [("skip_marker_let", "q", 9), ("skipped_var_uncoloured_1313", "u", 20), ("skipped_var_uncoloured_1313", "v", 20)] {
+        let rv = run_with_local_backend(fixture);
+        let bad: Vec<_> = check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]).into_iter()
+            .filter(|m| m.var == var && m.line == line && m.missing.iter().any(|r| r.0 == "CENSUS.TRANSFER")).collect();
+        if !bad.is_empty() { failed.push(format!("{fixture} {var}@L{line}: {bad:?}")); }
+    }
+    // (A `?` payload's binding is not a skipped variable: its transfer is still owed.)
+    let rv = run_with_local_backend("rv3_issues/1760_try_in_push_str_arg");
+    if !check("rv3_issues/1760_try_in_push_str_arg", &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]).iter()
+        .any(|m| m.var == "val" && m.missing.iter().any(|r| r.0 == "CENSUS.TRANSFER")) {
+        failed.push("1760 val: the `?` payload's borrow must still be owed (known gap)".to_owned());
+    }
+    for (fixture, var, line, has, not) in [
+        ("rv3_issues/1732_extend_mixed_tuple", "r", 6, "r's reference is copied into a tuple, part of what is passed to extend", "r's resource is copied"),
+        ("aggregate_operand_loans_1657", "carried", 123, "the copy is part of what is passed to push", "carried's resource"),
+        ("copy_sources_and_returns", "bound", 37, "bound's value is copied; the copy is part of what is passed to payload", "moved"),
+    ] {
+        let texts = tr3_texts(&tr3_marks(fixture), "dot", var, line);
+        if !texts.iter().any(|t| t.contains(has)) || texts.iter().any(|t| t.contains(not)) { failed.push(format!("{fixture} {var}@L{line}: want {has:?}, not {not:?}: {texts:?}")); }
+        let rv = run_with_local_backend(fixture);
+        let bad: Vec<_> = check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]).into_iter()
+            .filter(|m| m.var == var && m.line == line && m.missing.iter().any(|r| r.0 == "CENSUS.TRANSFER" || r.0 == "COPY.R3")).collect();
+        if !bad.is_empty() { failed.push(format!("{fixture} {var}@L{line} still missing: {bad:?}")); }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// cx-rv3-intL: a stroke from a join the borrow checker merges with a path
+/// that never runs (geoX's join-row merge) doesn't say that path leaves
+/// the place initialized. In `rv3_1969_00277`, p is moved at L10; at the
+/// L22 join only the `else` arm's path runs (its L21 assignment), and the
+/// `if` arm's path, which can arrive with p still moved, reaches the join
+/// only past an always-taken `return` (L19). geoX + intK drew "the other
+/// incoming paths leave it initialized" there, on the same stroke that says
+/// p can't be used. A join's own state is the control: in basic_if12, the
+/// path past `if true { … }` that skips the assignments leaves c holding
+/// a reference.
+#[test]
+fn single_intl_checked_merge_states_no_initialized_other_path() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("edition2024/rv3_1969_00277").timeline_panel_string();
+    for place in ["p", "p.a", "p.b"] {
+        check_review_tip(&svg, &format!("{place}@L22-23:line:"),
+            &["still holds its value at runtime", "can't be used here", "On a path with an assignment"],
+            &["the other incoming paths leave it initialized"]);
+    }
+    let svg = run_with_local_backend("basic_if12").timeline_panel_string();
+    check_review_tip(&svg, "c@L17-19:line:", &["On a path with an assignment, c holds the assigned value; the other incoming paths leave it initialized"], &[]);
 }

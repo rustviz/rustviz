@@ -575,6 +575,11 @@ struct BodyTable {
     hidden_fields: BTreeSet<String>,
     /// Rows whose code never runs (`BodyFacts::dead_lines`).
     dead_lines: BTreeSet<usize>,
+    /// Rows with code that runs (`BodyFacts::run_lines`).
+    run_lines: BTreeSet<usize>,
+    /// Each branch's arms no MIR entry edge of which runs
+    /// (`BodyFacts::dead_arms`).
+    dead_arms: FxIndexMap<rustc_hir::HirId, BTreeSet<usize>>,
 }
 
 #[derive(Debug)]
@@ -1739,6 +1744,16 @@ impl StateTable {
         self.bodies.get(&function.body).is_some_and(|b| b.dead_lines.contains(&row))
     }
 
+    /// Whether some code of a row runs (`BodyFacts::run_lines`).
+    pub(crate) fn run_line(&self, function: FunctionStart, row: usize) -> bool {
+        self.bodies.get(&function.body).is_some_and(|b| b.run_lines.contains(&row))
+    }
+
+    /// The arms of `branch` that never run (`BodyFacts::dead_arms`).
+    pub(crate) fn dead_arms(&self, function: FunctionStart, branch: rustc_hir::HirId) -> Option<&BTreeSet<usize>> {
+        self.bodies.get(&function.body).and_then(|b| b.dead_arms.get(&branch))
+    }
+
     pub fn segment_never_runs(&self, function: FunctionStart, row: usize) -> bool {
         let Some(body) = self.bodies.get(&function.body) else { return false };
         body.dead_lines.contains(&row) && body.rows.get(&row)
@@ -2114,7 +2129,8 @@ fn body_table(b: &BodyFacts) -> BodyTable {
         last_line: b.last_line, function_body_start: b.function_body_start, rows,
         columns, parents, moved_places,
         array_lengths, column_types, boxes, uniform_option_refs: b.uniform_option_refs.clone(), loans,
-        hidden_fields, dead_lines: b.dead_lines.clone() }
+        hidden_fields, dead_lines: b.dead_lines.clone(), run_lines: b.run_lines.clone(),
+        dead_arms: b.dead_arms.clone() }
 }
 
 fn body_joins(b: &BodyFacts) -> BodyJoins {
