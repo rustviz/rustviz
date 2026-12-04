@@ -2889,8 +2889,20 @@ pub(crate) fn lane_plan(
         }
     }
     // Inside a dividing branch, on the lane it leaves: the arms' rows.
-    let owned_by_arms = |lane: &str, row: usize| lanes_of.iter()
-        .any(|(key, l)| l == lane && branches[key].fork.zip(branches[key].join).is_some_and(|(f, j)| f <= row && row < j));
+    // (A branch with no join at all, not even MIR's, one of whose arms
+    // goes on with no edge into one: a `?` whose Continue arm is drawn on
+    // its own lane. That arm's lane holds the rows from the fork on,
+    // `arm_drawn_at`, so the lane the branch leaves doesn't run beside it
+    // in the state from before the fork.)
+    let owned_by_arms = |lane: &str, row: usize| lanes_of.iter().any(|(key, l)| l == lane && {
+        let b = &branches[key];
+        match (b.fork, b.join) {
+            (Some(f), Some(j)) => f <= row && row < j,
+            (Some(f), None) => f <= row && b.compiler_join.is_none()
+                && b.arms.iter().any(|a| !a.leaves_branch() && a.observed && a.exit.is_none()),
+            _ => false,
+        }
+    });
     // On an arm's lane, the rows a sibling arm's code is written on and
     // its own isn't: the arm doesn't run them, whatever its observations
     // span (its inactive stretch is drawn there).

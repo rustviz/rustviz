@@ -62206,3 +62206,53 @@ fn single_terminal_clauses_bind_their_exit() {
     assert!(!timeline_tooltips(&svg("holder_ref_ends_first")).iter().any(|t| t.contains("it's value is no longer immutably borrowed")), "K164");
     assert!(!timeline_tooltips(&svg("known_bugs/1823_shared_ref_of_mut_hedge")).iter().any(|t| t.contains("x19's mutable borrow ends")), "K217");
 }
+
+/// Geometry D: a stroke starts at its own port in the fork row's band, and
+/// the arms of a joinless `?` own the rows after it.
+#[test]
+fn band_ports_and_joinless_arms_geod() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    // `let s = if n > 0 { String::from("a") } else { … };` (L6): s doesn't
+    // exist before its `let` finishes (S2), and the if arm's value is made
+    // by `String::from("a")` at the arm's staged dot. The arm's stroke
+    // starts at that dot: no slant comes into it from the fork stating the
+    // arm's value before the call made it (intG: line-starts-nowhere at the
+    // fork, where s has no mark).
+    let svg = run_with_local_backend("if_else_next_line").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(!marks.iter().any(|m| m.var == "s" && m.is_stroke() && m.tip.contains("leads into the if branch")),
+        "if_else_next_line: no slant from the fork into s's if arm before its value exists".to_owned());
+    let dangling = geob_dangling_ends(&marks, "s", 5..=9);
+    check(dangling.is_empty(), format!("if_else_next_line: s: {dangling:?}"));
+    // Book c6_07: `if let Some(n) = name` moves the payload into n at the
+    // arm's top (MIR: `_n = move ((_name as Some).0)` in the arm's first
+    // block). The slant from the fork into the arm comes before that move:
+    // name still owns its whole value there (input before effect); the
+    // arm's stroke after the binding says part of it was moved out.
+    let svg = run_with_local_backend("book/c6_07_if_let_else_string").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    let slant: Vec<&GeobMark> = marks.iter().filter(|m| m.var == "name" && m.is_stroke() && m.tip.contains("leads into the if let branch")).collect();
+    check(!slant.is_empty() && slant.iter().all(|m| m.tip.contains("name is the owner of the resource") && !m.tip.contains("moved out")),
+        format!("c6_07: the slant into the if let arm states name before the binding's move: {:?}", slant.iter().map(|m| &m.tip).collect::<Vec<_>>()));
+    check(marks.iter().any(|m| m.var == "name" && m.is_stroke() && m.id.starts_with("name@L3-5:") && m.tip.starts_with("Part of name was moved out")),
+        "c6_07: the arm's stroke after the binding says part of name was moved out".to_owned());
+    // A `?` inside a `try` block (L10) forks inner: its early exit drops
+    // inner, its Continue arm moves it into `drop` at L11 (MIR: `_inner`
+    // is moved into `std::mem::drop` in the Continue block). Nothing goes
+    // on beside that arm on the lane the `?` leaves: no stroke saying inner
+    // owns its resource over L11 (a use there is E0382).
+    let svg = run_with_local_backend("try_block_drops_1656").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    for (var, moved) in [("inner", 11.0), ("deepest", 25.0), ("middle", 28.0)] {
+        let after: Vec<&str> = marks.iter().filter(|m| m.var == var && m.is_stroke() && m.tip.contains("is the owner")
+            && m.id.split("@L").nth(1).and_then(|r| r.split([':', '-']).nth(1)).and_then(|e| e.parse::<f64>().ok()).is_some_and(|end| end > moved))
+            .map(|m| m.id.as_str()).collect();
+        check(after.is_empty(), format!("try_block_drops_1656: {var} drawn as owner past its move at L{moved}: {after:?}"));
+    }
+    let svg = run_with_local_backend("rv3_issues/1726_try_block_scope_end").timeline_panel_string();
+    check(!geob_marks(&svg).iter().any(|m| m.var == "d" && m.is_stroke() && m.id.starts_with("d@L5-7:") && m.tip.contains("is the owner")),
+        "1726: d isn't drawn as owner across its move at L6".to_owned());
+    assert!(failures.is_empty(), "{} geometry-D checks failed:\n{}", failures.len(), failures.join("\n"));
+}

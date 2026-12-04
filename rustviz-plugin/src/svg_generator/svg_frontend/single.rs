@@ -24,7 +24,7 @@ use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable
 use crate::facts::SegmentPoint;
 use super::titles::{self, ColumnIndex, SideFacts};
 use crate::facts::semantics::{BorrowTarget, LoanKind, TransferKind};
-use crate::facts::draw_model::sites::{effect_token, sites_token, EffectIx, SiteId, SiteOrigin};
+use crate::facts::draw_model::sites::{effect_token, sites_token, EffectIx, FlowRole, SiteId, SiteOrigin};
 
 /// The teaching-contract coverage check's model side (`RV3_CONTRACT=1`).
 #[path = "contract.rs"]
@@ -639,46 +639,64 @@ fn lane_tree(plan: &BTreeMap<String, PlaceBranch>, lane: &str) -> Vec<layout::Br
     }).collect()
 }
 
-/// Where one place's lanes are drawn (the anchor registry): each lane's
-/// x, each dividing branch's fork and join, and each arm's column ends.
-/// Dots, strokes, slants, stop bars and arrow ends all read their
-/// coordinates from here.
-/// (Task A marks this for task D: its fixed slants and clamps, keyed by
-/// lane and branch rather than by `SiteId`, are what D's band layout
-/// replaces.)
-struct LaneAnchors {
+/// Where one place's marks are drawn: the band layout and its registry.
+///
+/// Each source row owns a band of the column. The ports a place has in a
+/// band (the forks and joins of its dividing branches, each arm's column
+/// ends, its dots) are placed together from the branch tree, top-down:
+/// a branch's fork port comes after (below) the fork port of the arm it
+/// is nested in and its join port before (above) that arm's join port, so
+/// on a shared row an inner join sits a slant above the outer one and an
+/// inner fork a slant below; an arm's column runs from a slant below its
+/// fork port to a slant above its join port. Nothing is clamped after it
+/// is placed: each port's y is fixed once, from those constraints.
+///
+/// The registry then holds every painted mark: each dot under every
+/// `SiteId` it combines (and its `(lane, row)` mark), each control
+/// site at its port. Strokes, entry slants, inactive stretches, stop
+/// bars, brackets and the arrows' endpoint tables all read coordinates
+/// from here (`port`, `site`).
+struct SiteLayout {
     x: BTreeMap<String, f64>,
-    /// Per dividing branch: the y of its fork and of its join, on the lane
-    /// it leaves. Nested joins on one source row get distinct anchors: a
-    /// branch's join (and fork) is kept within the column of the arm it is
-    /// nested in, so an inner join sits a slant above the outer one.
+    /// Per dividing branch: its fork and join ports, on the lane it leaves.
     fork: BTreeMap<String, i64>,
     join: BTreeMap<String, i64>,
-    /// Per arm lane: where its column starts and ends, at the ends of its
-    /// slants from the fork and to the join.
+    /// Per arm lane: its column's ends (the ends of its slants from the
+    /// fork and to the join).
     top: BTreeMap<String, i64>,
     bottom: BTreeMap<String, i64>,
     /// The arm lanes whose path leaves their branch: their column isn't
     /// bounded by the join.
     open: BTreeSet<String>,
+    /// The registry: each painted dot's y by its `(lane, row)` mark, and
+    /// each site a painted mark stands for, with its lane and y.
+    dots: BTreeMap<(String, usize), i64>,
+    sites: BTreeMap<SiteId, (String, i64)>,
 }
 
-impl LaneAnchors {
+impl SiteLayout {
     fn new(plan: &BTreeMap<String, PlaceBranch>, x0: f64, y: &dyn Fn(usize) -> Option<i64>) -> Self {
-        let mut out = Self { x: BTreeMap::new(), fork: BTreeMap::new(), join: BTreeMap::new(), top: BTreeMap::new(), bottom: BTreeMap::new(), open: BTreeSet::new() };
+        let mut out = Self { x: BTreeMap::new(), fork: BTreeMap::new(), join: BTreeMap::new(), top: BTreeMap::new(),
+            bottom: BTreeMap::new(), open: BTreeSet::new(), dots: BTreeMap::new(), sites: BTreeMap::new() };
         out.x.insert(String::new(), x0);
         let tree = lane_tree(plan, "");
-        out.walk(plan, "", &tree, (i64::MIN, i64::MAX), y);
+        out.place(plan, "", &tree, (None, None), y);
         out
     }
 
-    fn walk(&mut self, plan: &BTreeMap<String, PlaceBranch>, lane: &str, tree: &[layout::BranchTree],
-        (top, bottom): (i64, i64), y: &dyn Fn(usize) -> Option<i64>) {
+    /// Places the ports of the branches leaving `lane`, inside the column
+    /// `(after, before)` of the arm `lane` is (none for the trunk): a fork
+    /// port no earlier than `after`, a join port no later than `before`, and
+    /// a join never before its own fork.
+    fn place(&mut self, plan: &BTreeMap<String, PlaceBranch>, lane: &str, tree: &[layout::BranchTree],
+        (after, before): (Option<i64>, Option<i64>), y: &dyn Fn(usize) -> Option<i64>) {
+        let not_before = |v: i64, bound: Option<i64>| bound.map_or(v, |b| v.max(b));
+        let not_after = |v: i64, bound: Option<i64>| bound.map_or(v, |b| v.min(b));
         for ((key, branch), node) in dividing(plan, lane).into_iter().zip(tree) {
             let parent_x = self.x[lane];
-            let fork = branch.fork.and_then(y).map(|f| f.clamp(top, bottom));
+            let fork = branch.fork.and_then(y).map(|f| not_after(not_before(f, after), before));
             // (A branch whose arms all leave has no join.)
-            let join = fork.zip(branch.join.and_then(y)).map(|(fork, j)| j.clamp(fork, bottom.max(fork)));
+            let join = fork.zip(branch.join.and_then(y)).map(|(fork, j)| not_after(j, before).max(fork));
             if let Some(fork) = fork { self.fork.insert(key.clone(), fork); }
             if let Some(join) = join { self.join.insert(key.clone(), join); }
             let xs = layout::arm_xs(node, parent_x as i64);
@@ -686,18 +704,18 @@ impl LaneAnchors {
                 let label = arm_lane(lane, key, arm.index);
                 self.x.insert(label.clone(), x as f64);
                 let (column_top, column_bottom) = match (fork, join) {
-                    (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (fork + SLANT, join - SLANT),
-                    (Some(fork), Some(join)) => ((fork + join) / 2, (fork + join) / 2),
-                    (Some(fork), None) => (fork + SLANT, bottom),
-                    _ => (top, bottom),
+                    (Some(fork), Some(join)) if fork + SLANT <= join - SLANT => (Some(fork + SLANT), Some(join - SLANT)),
+                    (Some(fork), Some(join)) => (Some((fork + join) / 2), Some((fork + join) / 2)),
+                    (Some(fork), None) => (Some(fork + SLANT), before),
+                    _ => (after, before),
                 };
-                self.top.insert(label.clone(), column_top);
-                self.bottom.insert(label.clone(), column_bottom);
+                if let Some(t) = column_top { self.top.insert(label.clone(), t); }
+                if let Some(b) = column_bottom { self.bottom.insert(label.clone(), b); }
                 // (An arm whose path leaves the branch never reaches the
                 // join: its column goes on past the join's row.)
                 let leaves = arm.leaves_branch() || join.is_none();
                 if leaves { self.open.insert(label.clone()); }
-                self.walk(plan, &label, &sub.nested, (column_top, if leaves { bottom } else { column_bottom }), y);
+                self.place(plan, &label, &sub.nested, (column_top, if leaves { before } else { column_bottom }), y);
             }
         }
     }
@@ -706,18 +724,40 @@ impl LaneAnchors {
         self.x.get(lane).copied().unwrap_or_else(|| self.x[""])
     }
 
-    /// A mark's y on `lane` at a row drawn at `row_y`: on an arm's lane,
-    /// within its column (a mark on the fork row at the top, on the join
-    /// row at the bottom).
+    /// The band port of a mark on `lane` at a row drawn at `row_y`: on an
+    /// arm's lane, inside its column (a mark on the fork row at the top
+    /// port, on the join row at the bottom one).
     fn on_lane(&self, lane: &str, row_y: i64) -> i64 {
         match (self.top.get(lane), self.bottom.get(lane)) {
             (Some(&top), _) if self.open.contains(lane) => row_y.max(top),
-            (Some(&top), Some(&bottom)) => row_y.clamp(top, bottom.max(top)),
+            (Some(&top), None) => row_y.max(top),
+            (Some(&top), Some(&bottom)) if row_y < top => top.min(bottom.max(top)),
+            (Some(&top), Some(&bottom)) if row_y > bottom.max(top) => bottom.max(top),
             _ => row_y,
         }
     }
-}
 
+    /// A dot's port: a fork or join dot at its branch's port, any other at
+    /// its lane's band port.
+    fn dot_port(&self, lane: &str, row_y: i64, mark: &Option<(bool, String)>) -> i64 {
+        match mark {
+            Some((true, key)) => self.join.get(key).copied().unwrap_or(row_y),
+            Some((false, key)) => self.fork.get(key).copied().unwrap_or(row_y),
+            None => self.on_lane(lane, row_y),
+        }
+    }
+
+    /// Registers a painted dot: its mark and every site it combines.
+    fn register(&mut self, lane: &str, row: usize, y: i64, sites: &[SiteId]) {
+        self.dots.insert((lane.to_owned(), row), y);
+        for s in sites { self.sites.entry(*s).or_insert((lane.to_owned(), y)); }
+    }
+
+    /// A registered site's y, where it is painted on `lane`.
+    fn site(&self, site: Option<SiteId>, lane: &str) -> Option<i64> {
+        self.sites.get(&site?).filter(|(l, _)| l == lane).map(|(_, y)| *y)
+    }
+}
 /// The marks merged into one dot of a column (`render_with`): their
 /// event kinds and sentences, whether it is drawn as a drop, and the
 /// fork or join anchor it sits at (`(is a join, branch key)`).
@@ -759,9 +799,11 @@ struct DotEntry {
     /// Each line's `LineKey` (`None`: no effect of its own).
     keys: Vec<Option<LineKey>>,
     drop: bool,
-    /// The anchor the dot is drawn at: the first fork or join merged
-    /// into it (`marks` keeps them all). (Task A marks this, and the
-    /// `(lane, row)` key of the dot map, for task D: one anchor per row.)
+    /// The port the dot is drawn at (`SiteLayout::dot_port`): the first
+    /// fork or join merged into it (`marks` keeps them all). (Geometry D
+    /// registers the dot under every site it combines, but the dot map is
+    /// still keyed by `(lane, row)`: one port per lane and row, a
+    /// follow-up.)
     mark: Option<(bool, String)>,
     /// The MIR locations of the boundaries merged into it: the effects
     /// it states, whichever row their spans have.
@@ -5851,7 +5893,7 @@ fn arrow_row(arrow: &Arrow) -> usize {
 
 /// Each column's room left and right of its line, in branch-weight
 /// units (`layout::extent` of its place's lane tree), for
-/// `compute_column_layout`: the tree `LaneAnchors` places the lanes with,
+/// `compute_column_layout`: the tree `SiteLayout` places the lanes with,
 /// so the reserved width and the drawn lanes can't drift.
 pub(super) fn column_extents(vd: &VisualizationData) -> BTreeMap<u64, (i64, i64)> {
     BODIES.with(|cell| {
@@ -5978,7 +6020,7 @@ fn render_with(
         let lane_at = |leg: &str, row: usize| lane_of(plan, leg, row, true);
         // Every lane's x and every fork, join and column end, from one
         // branch tree (the one `column_extents` reserved the width with).
-        let anchors = LaneAnchors::new(plan, x0, &|row| y_of(row).map(|(_, y)| y));
+        let mut anchors = SiteLayout::new(plan, x0, &|row| y_of(row).map(|(_, y)| y));
         col_lanes.entry(hash).or_default().extend(anchors.x.values().map(|x| *x as i64));
         // Dots: every boundary the selection rule draws, and the
         // structural ones, merged per (lane, row). A fork or join dot sits
@@ -6518,21 +6560,51 @@ fn render_with(
             entry.add_line(line, None);
             if entry.mark.is_none() { entry.mark = Some((true, (*key).clone())); }
         }
-        // A mark's y: a fork or join dot at its branch's anchor, any other
-        // on its lane's column. A stroke leaving a join of a branch that
-        // leaves its lane starts at that join, and one reaching such a
-        // branch's fork ends at the fork.
-        let dot_y = |lane: &str, row_y: i64, mark: &Option<(bool, String)>| match mark {
-            Some((true, key)) => anchors.join.get(key).copied().unwrap_or(row_y),
-            Some((false, key)) => anchors.fork.get(key).copied().unwrap_or(row_y),
-            None => anchors.on_lane(lane, row_y),
-        };
-        let stroke_end_y = |lane: &str, row: usize, row_y: i64, start: bool| -> i64 {
+        // The registry (`SiteLayout`), filled before anything is painted:
+        // every dot at its band port, under its mark and every site it
+        // combines (a fork or join dot at its branch's port, any other on
+        // its lane's column), and each dividing branch's control sites at
+        // their ports.
+        // (A dot stands for the whole instruction it states: its sites and
+        // the input, effect and output phases joined to them by `Within`
+        // edges, and the observations `Derived` from them.)
+        let mut phases: BTreeMap<SiteId, Vec<SiteId>> = BTreeMap::new();
+        for e in body.model.sites.edges.iter().filter(|e| matches!(e.role, FlowRole::Within | FlowRole::Derived)) {
+            phases.entry(e.from).or_default().push(e.to);
+            phases.entry(e.to).or_default().push(e.from);
+        }
+        for ((lane, row), entry) in &at {
+            let Some((_, row_y)) = y_of(*row) else { continue };
+            let y = anchors.dot_port(lane, row_y, &entry.mark);
+            let mut sites: Vec<SiteId> = entry.identity.sites.clone();
+            let mut i = 0;
+            while i < sites.len() {
+                for s in phases.get(&sites[i]).into_iter().flatten() { if !sites.contains(s) { sites.push(*s); } }
+                i += 1;
+            }
+            anchors.register(lane, *row, y, &sites);
+        }
+        for (key, branch) in plan.iter().filter(|(_, b)| b.forks) {
+            let lane = branch.lane.clone().unwrap_or_default();
+            let route = crate::facts::draw_model::sites::Route { raw: Vec::new(), drawn: String::new() };
+            for (role, port) in [("fork", anchors.fork.get(key).copied()), ("join", anchors.join.get(key).copied())] {
+                let (Some(port), Some(site)) = (port, body.model.sites.find(place.place_ix, SiteOrigin::Control { branch: Some(key.clone()), role, point: None }, &route)) else { continue };
+                anchors.sites.entry(site).or_insert((lane.clone(), port));
+            }
+        }
+        let anchors = anchors;
+        // A stroke's end: a stroke leaving a join of a branch that leaves
+        // its lane starts at that join's port, and one reaching such a
+        // branch's fork ends at the fork's; any other ends at the mark on
+        // its row, else at its run's own end site where that is painted on
+        // the lane in the row's band, else at the lane's band port.
+        let stroke_end_y = |lane: &str, row: usize, row_y: i64, start: bool, site: Option<SiteId>| -> i64 {
             let branch = dividing(plan, lane).into_iter().find(|(_, b)| if start { b.join == Some(row) } else { b.fork == Some(row) });
-            match (branch, at.get(&(lane.to_owned(), row))) {
-                (Some((key, _)), _) => (if start { anchors.join.get(key) } else { anchors.fork.get(key) }).copied().unwrap_or(row_y),
-                (None, Some(entry)) => dot_y(lane, row_y, &entry.mark),
-                (None, None) => anchors.on_lane(lane, row_y),
+            match branch {
+                Some((key, _)) => (if start { anchors.join.get(key) } else { anchors.fork.get(key) }).copied().unwrap_or(row_y),
+                None => anchors.dots.get(&(lane.to_owned(), row)).copied()
+                    .or_else(|| anchors.site(site, lane).filter(|y| (y - row_y).abs() < LINE_SPACE / 2))
+                    .unwrap_or_else(|| anchors.on_lane(lane, row_y)),
             }
         };
         let lane_of_cell = |leg: &str, row: usize| lane_at(leg, row);
@@ -6542,6 +6614,8 @@ fn render_with(
         // as the slanted ends, and the forks and joins of the branches
         // that leave it); a run before the first mark or after the last
         // is left undrawn.
+        // (The arm lanes a stroke slants into from its fork.)
+        let mut fork_slanted: BTreeSet<String> = BTreeSet::new();
         let mut trunk_runs: Vec<(usize, i64, usize, i64, State, Option<BTreeSet<String>>, crate::facts::draw_model::SpanSites)> = Vec::new();
         // The trunk's strokes with their rows, painted once the notes they
         // carry are known (N2).
@@ -6610,10 +6684,11 @@ fn render_with(
                     let key = arm.map(|(a, _)| a.branch.clone()).unwrap_or_default();
                     let from_fork = arm.is_some() && fork == Some(from);
                     let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
-                    let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, from, row_y1, true) };
-                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, to, row_y2, false) };
+                    let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
+                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
                     if y2 <= y1 + 2 * SLANT { continue; }
                     let (x_in, x_out) = (if from_fork { parent_x } else { x }, if to_join { parent_x } else { x });
+                    if from_fork { fork_slanted.insert(lane.clone()); }
                     bottom = bottom.max(y2);
                     let state = &span.state;
                     let shown_state = state_of(rap, state);
@@ -6669,12 +6744,22 @@ fn render_with(
                     let (Some((r1, row_y1)), Some((r2, row_y2))) = (y_of(p), y_of(q)) else { continue };
                     // An arm's ends at its fork and join are slanted back to
                     // the lane it leaves.
-                    let from_fork = arm.is_some() && fork == Some(p);
+                    // (Not where the run starts at its own port on the fork
+                    // row: an effect on the arm's lane at the split, a pattern
+                    // binding or a staged arm value. The stroke starts at that
+                    // mark; the slant into it is the arm's entry edge, drawn
+                    // in the state the arm is entered with, `entry_slants`.)
+                    // (The run arrives at an observation of the arm's own
+                    // route, `Arrival::Boundary`, on the arm's port in the
+                    // fork row's band: not at the fork, `Arrival::Fork`.)
+                    let own_port = p == span.from && span.arrival == Arrival::Boundary && anchors.dots.contains_key(&(lane.clone(), p));
+                    let from_fork = arm.is_some() && fork == Some(p) && !own_port;
+                    if from_fork { fork_slanted.insert(lane.clone()); }
                     // (An arm whose path leaves the branch never reaches the join.)
                     let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(q);
                     let key = arm.map(|(a, _)| a.branch.clone()).unwrap_or_default();
-                    let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, p, row_y1, true) };
-                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, q, row_y2, false) };
+                    let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, p, row_y1, true, span.sites.from.filter(|_| p == span.from)) };
+                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, q, row_y2, false, span.sites.to.filter(|_| q == span.to)) };
                     if y2 <= y1 { continue; }
                     bottom = bottom.max(y2);
                     let shown_state = state_of(rap, state);
@@ -6775,16 +6860,23 @@ fn render_with(
             let Some(lane_plan) = place.plan.lanes.get(lane) else { continue };
             let Some(arm) = &lane_plan.arm else { continue };
             let Some(branch) = plan.get(&arm.branch) else { continue };
-            if branch.fork != Some(*row) || drawn_spans.get(lane).is_some_and(|spans| spans.iter().any(|&(p, _)| p == *row)) { continue; }
-            let Some(entry) = branch.fork_cell.clone().filter(has_value) else { continue };
+            if branch.fork != Some(*row) || fork_slanted.contains(lane) { continue; }
+            // (What the slant carries: the route into this exact arm before
+            // its first effect, else the branch's fork cell. A condition can
+            // change the place after the fork's incoming snapshot, notably a
+            // let-chain: on the switch edge that change has happened (y2).
+            // The slant's state and its title come from this one cell.)
+            let arm_entry = branch.arms.iter().find(|a| a.index == arm.index).and_then(|a| a.entry.as_ref());
+            // (Drawn where the place enters the branch with a value. Where
+            // the condition moved it before this arm's switch edge, the
+            // slant's title says so and its stroke keeps the fork cell's
+            // style, as before: a follow-up is a moved-state slant style.)
+            let Some(fork_cell) = branch.fork_cell.clone().filter(has_value) else { continue };
+            let entry = arm_entry.cloned().filter(has_value).unwrap_or(fork_cell);
             let (Some((r1, _)), Some(&y1), Some(&y2)) = (y_of(*row), anchors.fork.get(&arm.branch), anchors.top.get(lane)) else { continue };
             let parent = lane_plan.parent.clone().unwrap_or_default();
             let (px, x) = (anchors.x_of(&parent), anchors.x_of(lane));
             let shown_state = state_of(rap, &entry);
-            // A condition can move the value after the fork's incoming
-            // snapshot (notably a let-chain). The route into this exact arm,
-            // before its first effect, supplies the slant's teaching state.
-            let arm_entry = branch.arms.iter().find(|a| a.index == arm.index).and_then(|a| a.entry.as_ref());
             let label = body.arm_labels.get(&arm.branch).and_then(|l| l.get(arm.index).cloned());
             // (S2: a branch inside a staged `let` initializer: the binding
             // doesn't exist yet, so the slant says what the arm's value is,
@@ -6807,7 +6899,8 @@ fn render_with(
                         Some(state) => format!("{path} {}", fallback_permission_title(rap, state)),
                         None => path,
                     };
-                    reference_lenders_at(body, &vd.state_table, place, rap, &parent, *row, &body_cols)
+                    reference_lenders_at(body, &vd.state_table, place, rap, lane, *row, &body_cols)
+                        .or_else(|| reference_lenders_at(body, &vd.state_table, place, rap, &parent, *row, &body_cols))
                         .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
                 },
             ) };
@@ -7148,7 +7241,7 @@ fn render_with(
             // A fork or join dot at its branch's anchor; an arm's other dot
             // on its fork row at the top of the arm's column (the end of
             // the slant from the fork), on its join row at the bottom.
-            let y = dot_y(&leg, row_y, &mark);
+            let y = anchors.dots.get(&(leg.clone(), row)).copied().unwrap_or_else(|| anchors.dot_port(&leg, row_y, &mark));
             bottom = bottom.max(y + 5);
             col_dots.entry((body.function.body.index, rap.name().clone(), row_y)).or_default().push(x);
             if y != row_y { dot_ys.insert((body.function.body.index, rap.name().clone(), row_y, x), y); }
@@ -7483,7 +7576,8 @@ fn render_with(
     // Task C: scope ends of one column that land on one spot (each exit of
     // a row with two `?`s, drawn on lanes that share an x) are one painted
     // mark: each states every exit's clause, each with its own route. (Any
-    // other marks sharing a spot are distinct phases, task D's to place.)
+    // other marks sharing a spot are distinct phases the band layout doesn't
+    // separate yet, a geometry D follow-up.)
     let spot = |d: &SingleDot| (d.body, d.locals.clone(), d.hash, d.row, d.x, d.y);
     let terminal = |d: &SingleDot| d.events.iter().all(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "exit_path_scope_end" | "exit_path_drop"));
     let mut groups: BTreeMap<_, Vec<usize>> = BTreeMap::new();
