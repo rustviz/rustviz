@@ -4283,6 +4283,62 @@ pub fn state_lent_parts(name: &str, places: &[String], holder: Option<&str>, kin
     }
 }
 
+/// sk1: whether two places are one, or one is a part of the other (`h.r`
+/// and `h`, `v[_]` and `v`).
+pub(crate) fn same_or_part(a: &str, b: &str) -> bool {
+    let part = |x: &str, y: &str| x.strip_prefix(y).is_some_and(|rest| rest.starts_with(['.', '[']));
+    a == b || part(a, b) || part(b, a)
+}
+
+/// sk1: whether `text` names `place` in code font, or a part or a whole of
+/// it: a stroke that says "w stays borrowed while other.r is in use" has
+/// named the holder `other`.
+pub(crate) fn names_place(text: &str, place: &str) -> bool {
+    let place = escape_tooltip_name(place);
+    text.split(SPAN_BEGIN).skip(1).filter_map(|t| t.split(SPAN_END).next()).any(|n| same_or_part(n, &place))
+}
+
+/// sk1: a stroke's list of names, kept short: "a, b and c"; past three,
+/// "a, b and 2 others".
+pub(crate) fn short_list(names: &[String]) -> String {
+    if names.len() > 3 {
+        return format!("{}, {} and {} others", names[0], names[1], names.len() - 2);
+    }
+    place_list(&names.iter().cloned().map(Some).collect::<Vec<_>>(), "and")
+}
+
+/// sk1: what keeps `name` borrowed anywhere on a stroke that its other
+/// clauses don't say, in D2's borrow-checker wording: "s stays borrowed
+/// while r and t are in use", "… until `v.push` returns" for a call that
+/// holds the loan, "… while `assert_eq!` uses it" for a macro (D21: a
+/// macro doesn't return; `also`: after a clause naming another holder;
+/// `some_paths`: the cells lend on some paths only).
+pub fn state_stays_borrowed_while(name: &str, holders: &[String], calls: &[String], also: bool, some_paths: bool) -> String {
+    let me = styled_name_html(name);
+    let also = if also { "also " } else { "" };
+    let mut how = Vec::new();
+    if !holders.is_empty() {
+        how.push(format!("while {} {} in use", short_list(holders), if holders.len() == 1 { "is" } else { "are" }));
+    }
+    let (macros, calls): (Vec<String>, Vec<String>) = calls.iter().cloned().partition(|c| c.ends_with(&format!("!{SPAN_END}")));
+    if !calls.is_empty() {
+        how.push(format!("until {} {}", short_list(&calls), if calls.len() == 1 { "returns" } else { "return" }));
+    }
+    if !macros.is_empty() {
+        how.push(format!("while {} {} it", short_list(&macros), if macros.len() == 1 { "uses" } else { "use" }));
+    }
+    let text = format!("{me} {also}stays borrowed {}", how.join(" and "));
+    if some_paths { format!("On some paths, {text}") } else { text }
+}
+
+/// sk1: the places a value keeps borrowed anywhere on a stroke that its
+/// other clauses don't name, as the borrow checker counts them (G5: what
+/// the value holds is not claimed).
+pub fn state_value_keeps_borrowed(name: &str, lenders: &[String], also: bool) -> String {
+    format!("The borrow checker {}keeps {} borrowed while {} is in use", if also { "also " } else { "" },
+        short_list(lenders), styled_name_html(name))
+}
+
 /// RustViz 3: added to a borrowed column's title where the loan is held
 /// by `holder` as the borrow checker counts it, but the facts can't say the
 /// holder points to it (`result` of `longest(a, b)` may point into either).

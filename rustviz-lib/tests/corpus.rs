@@ -33994,7 +33994,11 @@ fn nested_for_names_the_iterator_on_the_header_and_body() {
     let titles: Vec<_> = start_tags(&svg, "polygon").into_iter().filter(|tag| {
         attr(tag, "data-rv-kind") == Some("branch_line") && attr(tag, "data-rv-var") == Some("v")
     }).collect();
-    for row in [10, 11] {
+    // (sk1, single renderer: on row 10 the element n, a reference into v,
+    // holds a loan of it too; after its last use (L11) only the iterator
+    // does.)
+    let n_holds = if single_mode() { ". v stays borrowed while n is in use" } else { "" };
+    for (row, more) in [(10, n_holds), (11, "")] {
         let covering: Vec<_> = titles.iter().copied().filter(|tag| {
             let number = |key| attr(tag, key).and_then(|n| n.parse::<usize>().ok());
             number("data-rv-line").is_some_and(|start| start <= row)
@@ -34003,7 +34007,7 @@ fn nested_for_names_the_iterator_on_the_header_and_body() {
         }).flat_map(timeline_tooltips).collect();
         assert_eq!(
             covering,
-            ["v's resource is being shared by one or more variables. The `for` loop's iterator holds a shared borrow"],
+            [format!("v's resource is being shared by one or more variables. The `for` loop's iterator holds a shared borrow{more}")],
             "v's shared segment after source row {row}",
         );
     }
@@ -48955,7 +48959,9 @@ fn repeated_store_keeps_the_prior_shared_loan_1888() {
         // Lifetime constraints do not establish a direct stored reference
         // from t. Keep the shared kind on its lender and name the carrier.
         check_review_tip(&svg, "nested@L16-18:line:", &["borrowed data from q and t through nested"], &[]);
-        check_review_tip(&svg, "t@L13-19:line:partial_privilege", &["shared borrow"], &["mutably borrowed"]);
+        // (sk1: t's stroke is cut where nested takes over the loan, L17.)
+        check_review_tip(&svg, "t@L13-17:line:partial_privilege", &["shared borrow"], &["mutably borrowed"]);
+        check_review_tip(&svg, "t@L17-19:line:partial_privilege", &["being shared", "t stays borrowed while nested is in use"], &["mutably borrowed"]);
         assert!(drawn_clauses(&svg, "t", "16").iter().all(|(_, _, t)| !t.contains(" is mutably borrowed by nested")));
         check_review_tip(&svg, "h@L49-50:line:", &["borrowed data from s through h"], &[]);
         assert!(tooltip_of_id(&svg, "s>h@L50:arrow:").is_none());
@@ -57423,7 +57429,8 @@ fn contract_calibration_cal1o() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     #[derive(Debug)]
     enum Want { NoForbidden(&'static str), Forbidden(&'static str), NoMissing(&'static str, &'static [&'static str]),
-        Missing(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]) }
+        Missing(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]),
+        Required(&'static str, &'static [&'static str]) }
     use Want::*;
     let pins: &[(&str, &str, &str, &str, usize, Want)] = &[
         // Forbidden false alarms.
@@ -57455,7 +57462,12 @@ fn contract_calibration_cal1o() {
         ("C028", "rv3_issues/1804_runtime_moved_or_unassigned", "line", "x", 8, NoMissing("OWN.C3", &[])),
         ("C033", "arm_binding_value_1327", "dot", "r5", 42, NotRequired("REL.H1", &["<static>"])),
         ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, NotRequired("OWN.C4", &["<static>"])),
-        ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, Missing("OWN.C4", &["s1", "s2"])),
+        // (sk1: o's stroke is cut at the store `o.a = pick(&s1, &s2)` (L41):
+        // the piece from L40 holds only the constant "", and the piece from
+        // L41, which owes s1 and s2, now names them.)
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, NotRequired("OWN.C4", &["s1", "s2"])),
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 41, Required("OWN.C4", &["s1", "s2"])),
+        ("C007", "field_two_lenders_siblings_1354", "line", "o", 41, NoMissing("OWN.C4", &["s1", "s2"])),
         ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NotRequired("REL.R2", &["iter"])),
         ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, Missing("REL.R2", &["it"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, NotRequired("PART.R2", &["partial"])),
@@ -57501,6 +57513,7 @@ fn contract_calibration_cal1o() {
             NoMissing(rule, args) => !marks.iter().any(|m| has(&m.missing, rule, args)),
             Missing(rule, args) => marks.iter().any(|m| has(&m.missing, rule, args)),
             NotRequired(rule, args) => !marks.iter().any(|m| has(&m.required, rule, args)),
+            Required(rule, args) => marks.iter().any(|m| has(&m.required, rule, args)),
         };
         if !ok { failures.push(format!("{uid} {fixture} {var}@{line} {elem}: want {want:?}, got {marks:#?}")); }
     }
@@ -57542,7 +57555,10 @@ fn contract_fact_requirements_fx_rules() {
         // through r. The region's other loan, of *m, is never required.)
         ("field_reborrow_param_1538", "h.r", 13, "REF.R2", "<caller>", "m"),
         ("box_holds_mut_ref_1282", "r10", 83, "REF.R2", "s10", ""),
-        ("rv3_issues/1732_choose_id_two_lenders", "a", 12, "OWN.C1", "v", ""),
+        // (sk1: a's stroke is cut where its loan passes from r to v,
+        // `v.push(id(r))` at L13: each piece owes its own holder.)
+        ("rv3_issues/1732_choose_id_two_lenders", "a", 12, "OWN.C1", "r", "v"),
+        ("rv3_issues/1732_choose_id_two_lenders", "a", 13, "OWN.C1", "v", "r"),
         ("for_ref_copy_str", "tags", 17, "OWN.C1", "<iterator>", "into_iter"),
         ("loop_var_name_reuse", "v", 12, "OWN.C1", "<iterator>", "x"),
         ("if_exit_borrow_end", "v", 22, "OWN.C1", "<iterator>", "e"),
@@ -62688,4 +62704,98 @@ fn loop_end_dot_ends_a_column_d30() {
         let false_holds: Vec<&String> = marks.iter().filter(|m| m.tip.contains(&format!("{var} still holds"))).map(|m| &m.tip).collect();
         assert!(false_holds.is_empty(), "{fixture}: {var} holds nothing at L{line}: {false_holds:?}");
     }
+}
+
+/// sk1: a stroke's text states the loans live anywhere on the rows it
+/// stands for, not one sampled row's. The marks a pin reads: its strokes
+/// (`line`, `branch_line`, `bracket`) of `var` standing for row `line` (the
+/// id's `@La-b` holds `a <= line < b`), as plain text. (A bracket is a
+/// `<path>`, which `geob_marks` doesn't measure.)
+fn sk1_strokes(name: &str, var: &str, line: usize) -> Vec<String> {
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let plain = |t: &str| {
+        let t = t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        let mut out = String::new();
+        let mut tag = false;
+        for c in t.chars() {
+            match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} }
+        }
+        out
+    };
+    let covers = |id: &str| id.strip_prefix(var).and_then(|rest| rest.strip_prefix("@L")).and_then(|rest| rest.split_once(':'))
+        .and_then(|(rows, _)| rows.split_once('-')).and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
+        .is_some_and(|(a, b)| a <= line && line < b);
+    doc.descendants().filter(|n| n.attribute("data-rv-var") == Some(var)
+            && matches!(n.attribute("data-rv-kind"), Some("line" | "branch_line" | "bracket"))
+            && n.attribute("data-rv-id").is_some_and(covers))
+        .filter_map(|n| n.attribute("data-tooltip-text")).map(plain).collect()
+}
+
+/// sk1 (a): an owner's stroke names every holder of its loans and every
+/// place its own value keeps borrowed on all its rows, cut where who keeps
+/// them changes.
+#[test]
+fn stroke_names_every_holder_sk1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    // advanced_deref: `let z = &mut y;` (L5) carries x's loan; after `*z =
+    // &c;` (L6) y refers to c, and x stays borrowed until z's last use (L7):
+    // assigning x at L6 is E0506, after L7 it isn't (sk1 probes p1, p2).
+    let x6 = sk1_strokes("advanced_deref", "x", 6);
+    if x6.is_empty() || !x6.iter().all(|t| t.contains("x stays borrowed while z is in use")) { failed.push(format!("advanced_deref x at L6 names z: {x6:?}")); }
+    if x6.iter().any(|t| t.contains("y holds a shared borrow")) { failed.push(format!("advanced_deref x at L6, where y refers to c: {x6:?}")); }
+    // `keepv(&mut va, &a)` stores &a in va: moving a afterwards is E0505
+    // while va is in use (probe p3).
+    let va = sk1_strokes("stored_borrow_derived_holder_1015", "va", 34);
+    if va.is_empty() || !va.iter().all(|t| t.contains("The borrow checker keeps a borrowed while va is in use")) { failed.push(format!("va at L34: {va:?}")); }
+    // A holder whose `let` hasn't finished is the value being prepared for
+    // it (S2): `_ => &s,` in `let r = match o { … };`.
+    let s61 = sk1_strokes("branch_extended_temp_1397", "s", 61);
+    if !s61.iter().any(|t| t.starts_with("This segment leads from the _ branch")
+        && t.contains("s stays borrowed while the value being prepared for r is in use")) { failed.push(format!("branch_extended_temp_1397 s at L61: {s61:?}")); }
+    // `h.r = &t;` (L48) stores a new reference in h; the old loan of s
+    // lives on while h is in use (L49): `drop(s)` after L48 is E0505
+    // (probe p5). h's strokes are cut there.
+    let h48 = sk1_strokes("known_bugs/1588_field_repoint_in_arm", "h", 48);
+    if h48.is_empty() || h48.iter().any(|t| t.contains("The reference stored in h.r refers to s"))
+        || !h48.iter().any(|t| t.contains("keeps s borrowed while h is in use")) { failed.push(format!("1588 h at L48: {h48:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// sk1 (b): a reference's stroke and bracket name what it can refer to on
+/// all their rows, and nothing where a row's contents aren't known.
+#[test]
+fn stroke_names_every_lender_sk1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    // The bracket over ra's whole run (L73-79): `let ra = &a;`.
+    let ra = sk1_strokes("aggregate_hold_end_1941", "ra", 78);
+    let bracket: Vec<&String> = ra.iter().filter(|t| t.starts_with("ra holds an immutable reference.")).collect();
+    if bracket.is_empty() || !bracket.iter().all(|t| t.contains("ra is a shared reference to a")) { failed.push(format!("ra's bracket at L78: {ra:?}")); }
+    // `std::mem::swap(&mut *via, &mut right)` (L57) makes left refer to b
+    // (the fixture asserts it at L59; probe p4), and `*z = &c;` (L6) makes
+    // y refer to c: no stroke over those rows names the old referent.
+    let left = sk1_strokes("rv3_1957_shared_payload_swap", "left", 57);
+    if left.is_empty() || left.iter().any(|t| t.contains("left is a shared reference to a")) { failed.push(format!("left at L57: {left:?}")); }
+    let y6 = sk1_strokes("advanced_deref", "y", 6);
+    if y6.is_empty() || y6.iter().any(|t| t.contains("y is a shared reference to x")) { failed.push(format!("advanced_deref y at L6: {y6:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// sk1 (c): a reference's fork and join slants say its kind (REF.R1) and,
+/// reborrowed, what it allows (REF.C1), as its stroke does.
+#[test]
+fn reference_slants_say_kind_and_use_sk1() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    // `else { d8 }` (L63-65) in `let r8 = if let Some(x8) = o8 { … }`.
+    let r8: Vec<String> = sk1_strokes("arm_binding_value_1327", "r8", 64).into_iter()
+        .filter(|t| t.starts_with("This segment leads from the else branch")).collect();
+    if r8.is_empty() || !r8.iter().all(|t| t.contains("shared reference")) { failed.push(format!("r8's join slant: {r8:?}")); }
+    // m (`&mut s`) is reborrowed shared by r (L14) when the match forks.
+    let m15: Vec<String> = sk1_strokes("reborrow_copy_in_match_arm_1527", "m", 15).into_iter()
+        .filter(|t| t.starts_with("This segment leads into the _ branch")).collect();
+    if m15.is_empty() || !m15.iter().all(|t| t.contains("can only use it the way a shared reference can")) { failed.push(format!("m's fork slant: {m15:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
 }

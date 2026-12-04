@@ -2847,6 +2847,252 @@ fn reference_lenders_at(
     Some(BTreeSet::from([format!("the caller's value (initially {})", styled_name_html(&loan.lender))]))
 }
 
+/// sk1: what a reference stroke over `rows` (the rows it stands for on
+/// `leg`) can refer to: every referent the model's value flow gives any of
+/// them (several: "can refer to a or b"); nothing where one row's contents
+/// aren't known (G5: say less). With no contents, a parameter's
+/// signature row (`reference_lenders_at`).
+fn reference_lenders_over(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    leg: &str,
+    rows: std::ops::Range<usize>,
+    columns: &BodyColumns<'_>,
+) -> Option<BTreeSet<String>> {
+    if !rap.is_ref() { return None; }
+    let mut all = BTreeSet::new();
+    for row in rows.clone() {
+        match reference_contents_at(place, leg, row) {
+            Some(Some(targets)) => all.extend(titles::reference_target_labels(targets)),
+            Some(None) => return None,
+            None => {}
+        }
+    }
+    if all.is_empty() { reference_lenders_at(body, table, place, rap, leg, rows.start, columns) } else { Some(all) }
+}
+
+/// A place's column in the state table (a compiler temporary's: its
+/// synthetic cells), as `Ctx::column_key` keys it.
+fn place_column<'p>(body: &'p SingleBody, place: &'p crate::facts::draw_model::PlaceModel, rap: &'p ResourceAccessPoint) -> RowPlanColumn<'p> {
+    RowPlanColumn {
+        name: rap.name(),
+        local: place.locals.iter().copied().next().filter(|_| place.locals.len() == 1),
+        locals: (!place.locals.is_empty()).then_some(&place.locals),
+        synthetic: body.model.sites.places.get(place.place_ix.0 as usize).and_then(|p| p.synthetic.as_ref()),
+    }
+}
+
+/// sk1: the rows of `lane` where the loans a stroke states change: who
+/// keeps an owner's loans (the holders `loan_keeper` names) or which loans
+/// its value keeps borrowed, in the cells after consecutive rows, or what
+/// a reference holds (its known contents). A stroke is cut there, so what
+/// it states is true of every row it stands for (`x` lent to `y`, then
+/// kept by `z = &mut y`, with no dot of `x`'s; `h.r = &t` storing into a
+/// field of `h`).
+fn loan_seams(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint, lane: &str) -> Vec<usize> {
+    let mut seams = Vec::new();
+    if rap.is_ref() {
+        let mut last: Option<BTreeSet<String>> = None;
+        for (row, contents) in place.contents.range((lane.to_owned(), 0)..=(lane.to_owned(), usize::MAX)).map(|((_, r), c)| (*r, c)) {
+            let Some(targets) = contents else { last = None; continue };
+            let now = titles::reference_target_labels(targets);
+            if last.as_ref().is_some_and(|l| *l != now) { seams.push(row); }
+            last = Some(now);
+        }
+        return seams;
+    }
+    let column = place_column(body, place, rap);
+    let mut last: Option<(BTreeSet<String>, BTreeSet<usize>)> = None;
+    for ((_, row), cref) in place.cell_after.range((lane.to_owned(), 0)..=(lane.to_owned(), usize::MAX)) {
+        let Some(cell) = resolve_cell(table, body.function, column, *cref).and_then(|o| o.cell.ok()) else { continue };
+        let keepers: BTreeSet<String> = cell.lent.iter().filter_map(|lent| match loan_keeper(body, table, columns, lent, *row, lane, *row)? {
+            Keeper::Place(h) | Keeper::Staged(h) | Keeper::Call(h) => Some(h),
+            Keeper::Iterator => Some(String::new()),
+        }).collect();
+        let held: BTreeSet<usize> = cell.holds.iter().copied()
+            .filter(|&l| table.loan(body.function, l).is_some_and(|i| !i.is_constant())).collect();
+        let now = (keepers, held);
+        if last.as_ref().is_some_and(|l| *l != now) { seams.push(*row); }
+        last = Some(now);
+    }
+    seams
+}
+
+/// Whether a reference's stroke text says which kind of reference it is,
+/// in this renderer's words ("holds an immutable reference", "is a mutable
+/// reference to s").
+fn states_reference_kind(title: &str, mutable: bool) -> bool {
+    if mutable { title.contains(" mutable reference") || title.contains("mutable borrow from") }
+    else { ["immutable reference", "shared reference", "immutable borrow from"].iter().any(|k| title.contains(k)) }
+}
+
+/// sk1: who keeps a loan of a place on a row: D2's region holder where the
+/// loan has one, else the place or call its cell names (`Lent.holder`); the
+/// hidden iterator of a `for` loop; the value being prepared for a binding
+/// whose `let` hasn't finished on that row (S2); nothing for a compiler
+/// temporary, or for a binding the stroke's path (`lane`) hasn't bound by
+/// its last row (`until`): an arm's pattern binding before the fork, on
+/// the trunk.
+enum Keeper { Place(String), Staged(String), Call(String), Iterator }
+
+fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>, lent: &crate::facts::schema::Lent, row: usize,
+    lane: &str, until: usize) -> Option<Keeper> {
+    let info = table.loan(body.function, lent.loan);
+    let holder = lent.holder.strip_prefix("closure ").unwrap_or(&lent.holder);
+    if lent.iterator.is_some() && columns.column_in_body(body.function.body, holder).is_none() {
+        return Some(Keeper::Iterator);
+    }
+    let holder = info.and_then(|i| i.region_holder.as_deref()).unwrap_or(holder);
+    if let Some(callee) = holder.strip_suffix("()") {
+        return (!callee.is_empty() && !callee.starts_with('<')).then(|| Keeper::Call(callee.to_owned()));
+    }
+    let name = body.model.payload_holders.get(holder).cloned().or_else(|| shown(holder))?;
+    // (Bound by the stroke's last row: given its value (`Init`, a
+    // parameter's entry, a `let`'s completion) on the stroke's path or on
+    // an arm inside it, or its own latest cell there, on the lane or a lane
+    // it forks from, holds a value on some path. A pattern's binding in a
+    // sibling arm, or in an arm the trunk forks into later, isn't.)
+    let place = body.model.places.get(holder);
+    let mut lanes = vec![String::new()];
+    for (i, _) in lane.match_indices('/') { lanes.push(lane[..i].to_owned()); }
+    if !lane.is_empty() { lanes.push(lane.to_owned()); }
+    let on_path = |leg: &str| lanes.iter().any(|l| l == leg) || lane.is_empty() || leg.starts_with(&format!("{lane}/"));
+    let binds = |b: &crate::facts::draw_model::ModelBoundary| b.effects.contains(&crate::facts::draw_model::EffectKind::Init)
+        || b.binds.is_some() || b.structure == "fn_entry";
+    let holds_value = |p: &crate::facts::draw_model::PlaceModel| {
+        let column = RowPlanColumn {
+            name: &p.name, local: p.locals.iter().copied().next().filter(|_| p.locals.len() == 1),
+            locals: (!p.locals.is_empty()).then_some(&p.locals), synthetic: None,
+        };
+        lanes.iter().any(|l| p.cell_after.range((l.clone(), 0)..=(l.clone(), until)).next_back()
+            .and_then(|(_, cref)| resolve_cell(table, body.function, column, *cref)).and_then(|o| o.cell.ok())
+            .is_some_and(|c| matches!(c.init, crate::facts::table::Init::Own | crate::facts::table::Init::Partly | crate::facts::table::Init::Maybe)))
+    };
+    // (A `let` still being finished holds it in the value it's preparing.)
+    if place.is_some_and(|p| p.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= row && row < sb.row))) {
+        return Some(Keeper::Staged(name));
+    }
+    if place.is_some_and(|p| p.boundaries.iter().any(binds)
+        && !p.boundaries.iter().any(|b| binds(b) && b.row <= until && on_path(&b.leg)) && !holds_value(p)) {
+        return None;
+    }
+    Some(Keeper::Place(name))
+}
+
+/// sk1: the clauses an owner's stroke over `rows` (the rows it stands for,
+/// the cells after each on `lane`) owes the loans live anywhere on it that
+/// `title` doesn't state: every holder of a loan of it (OWN.C1) and every
+/// place its own value keeps borrowed (OWN.C4), each named once.
+#[allow(clippy::too_many_arguments)]
+fn stroke_loan_lines(
+    body: &SingleBody,
+    table: &StateTable,
+    columns: &BodyColumns<'_>,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    lane: &str,
+    rows: std::ops::Range<usize>,
+    state: &Permission,
+    title: &str,
+) -> Vec<String> {
+    use crate::svg_generator::hover_messages as hm;
+    if rap.is_ref() { return Vec::new(); }
+    let column = place_column(body, place, rap);
+    let cell_at = |r: usize| {
+        let cref = place.cell_after.get(&(lane.to_owned(), r))?;
+        Some((r, resolve_cell(table, body.function, column, *cref)?.cell.ok()?))
+    };
+    // (Only cells in the stroke's own state: a stroke titled from its
+    // parent's lane, an arm's entry on the path where a `let … else`'s
+    // pattern doesn't match, must not take the other path's holders.)
+    let in_state = |(_, c): &(usize, &crate::facts::table::Cell)| permission_of(Ok(*c)) == *state;
+    let end = rows.end;
+    let mut cells: Vec<(usize, &crate::facts::table::Cell)> = rows.filter_map(cell_at).filter(in_state).collect();
+    // (A stroke whose rows have no cell on its lane, an arm's rows drawn on
+    // the trunk, stands for the next cell in its state: its end row's.)
+    if cells.is_empty() {
+        cells.extend(cell_at(end).filter(in_state));
+    }
+    let me = rap.name();
+    let mut lines = Vec::new();
+    // (Each holder once, by its place: a field `h.r` and its struct `h`
+    // are one holder, as the title's own naming of either is.)
+    let (mut holders, mut calls, mut seen, mut named, mut some_paths) = (Vec::new(), Vec::new(), Vec::<String>::new(), false, false);
+    for (row, cell) in &cells {
+        some_paths |= cell.may_lend && !cell.lent.is_empty();
+        for lent in &cell.lent {
+            let (list, place, shown) = match loan_keeper(body, table, columns, lent, *row, lane, end) {
+                Some(Keeper::Place(h)) => { let s = styled_name_html(&h); (&mut holders, h, s) }
+                Some(Keeper::Staged(h)) => { let s = format!("the value being prepared for {}", styled_name_html(&h)); (&mut holders, h, s) }
+                Some(Keeper::Call(c)) => { let s = styled_name_html(&c); (&mut calls, c, s) }
+                Some(Keeper::Iterator) if title.contains("iterator") => { named = true; continue }
+                Some(Keeper::Iterator) => (&mut holders, String::new(), "the `for` loop's iterator".to_owned()),
+                None => continue,
+            };
+            if hm::same_or_part(&place, me) { continue }
+            if !place.is_empty() && hm::names_place(title, &place) { named = true; continue }
+            if seen.iter().any(|p| hm::same_or_part(p, &place)) || list.contains(&shown) { continue }
+            seen.push(place);
+            list.push(shown);
+        }
+    }
+    if !holders.is_empty() || !calls.is_empty() {
+        lines.push(hm::state_stays_borrowed_while(rap.name(), &holders, &calls, named, some_paths));
+    }
+    let (mut lenders, mut named) = (Vec::new(), false);
+    for (_, cell) in &cells {
+        let infos: Vec<_> = cell.holds.iter().filter_map(|&l| table.loan(body.function, l)).collect();
+        // (A reborrow's chain is said through its own lender, as
+        // `staged_holds` says it.)
+        let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
+        for info in infos.into_iter().filter(|i| !through.contains(&i.loan) && !i.is_constant()) {
+            let shown = match info.source {
+                "caller" => Some("the caller's value".to_owned()),
+                // (A reborrow's lender `*r`, all of what r points to: that,
+                // not r.)
+                "borrow" | "untracked" if info.lender.strip_prefix('*').is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_alphanumeric() || c == '_')) =>
+                    Some(format!("the data behind {}", styled_name_html(info.lender.trim_start_matches('*')))),
+                _ => titles::display_loan_sources(table, body.function, rap.name(), &BTreeSet::from([info.loan]), columns)
+                    .into_iter().next().flatten()
+                    .or_else(|| (info.source == "temporary").then(|| "a temporary".to_owned())),
+            };
+            let Some(shown) = shown else { continue };
+            let lender = info.lender.trim_start_matches('*');
+            let place_lender = matches!(info.source, "borrow" | "untracked");
+            if place_lender && hm::same_or_part(lender, me) { continue }
+            if title.contains(&shown) || place_lender && hm::names_place(title, lender) { named = true }
+            else if !lenders.contains(&shown) { lenders.push(shown) }
+        }
+    }
+    if !lenders.is_empty() {
+        lines.push(hm::state_value_keeps_borrowed(rap.name(), &lenders, named));
+    }
+    lines
+}
+
+/// sk1: `title` with `stroke_loan_lines`' clauses, as separate sentences (D20).
+#[allow(clippy::too_many_arguments)]
+fn with_stroke_loans(
+    body: &SingleBody,
+    table: &StateTable,
+    columns: &BodyColumns<'_>,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    lane: &str,
+    rows: std::ops::Range<usize>,
+    state: &Permission,
+    title: String,
+) -> String {
+    let lines = stroke_loan_lines(body, table, columns, place, rap, lane, rows, state, &title);
+    if lines.is_empty() { return title; }
+    let mut title = title.trim_end_matches('.').to_owned();
+    for line in lines { title.push_str(". "); title.push_str(&line); }
+    title
+}
+
 /// The model's value-flow contents of a reference place's cell at `(leg,
 /// row)` (a carried row: its cell's): `None` with no observation there,
 /// `Some(None)` when the model doesn't know what it contains.
@@ -2937,8 +3183,11 @@ fn stroke_title(
     source: Option<&str>,
     entering: bool,
     gives_value: bool,
+    through: usize,
 ) -> String {
     let table = &vd.state_table;
+    // (sk1: the rows the stroke stands for, `row..through`, or `row` alone.)
+    let rows = row..through.max(row + 1);
     // S2: an arm's lane (and its connector to the join) before the `let`
     // finishes carries the arm's value, which the binding gets at the join
     // (D1's staging); so does the checked path's line over a row inside the
@@ -2952,7 +3201,7 @@ fn stroke_title(
             let copy = table.place_value_type(body.function, rap.name(), &place.locals).is_some_and(|t| t.copy);
             // (What the arm's reference refers to, as the binding's would say.)
             let kind = if rap.is_mutref() { "mutable" } else { "shared" };
-            let what = match reference_lenders_at(body, table, place, rap, leg, row, columns) {
+            let what = match reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns) {
                 Some(lenders) if lenders.len() == 1 => Some(format!("is a {kind} reference to {}", lenders.first().expect("one"))),
                 Some(lenders) => Some(format!("is a {kind} reference to {}", lenders.into_iter().collect::<Vec<_>>().join(" or "))),
                 None => staged_holds(table, body.function, rap,
@@ -3029,10 +3278,27 @@ fn stroke_title(
             title.push_str(&contents);
         }
     }
-    let title = match reference_lenders_at(body, table, place, rap, leg, row, columns) {
+    // (A stroke none of whose rows has contents on its lane, an arm's
+    // first rows, holds what the observation its state is read from holds:
+    // `stroke_cell`'s latest one on its source leg.)
+    let observed = || {
+        let source = source?;
+        if rows.clone().any(|r| reference_contents_at(place, leg, r).is_some()) { return None; }
+        let col = place_column(body, place, rap);
+        let (key, _) = place.cell_after.iter().filter(|((l, r), _)| l == source && *r <= row).max_by_key(|((_, r), _)| *r)
+            .filter(|(_, cref)| resolve_cell(table, body.function, col, **cref).is_some_and(|o| permission_of(o.cell) == *state))?;
+        let labels = titles::reference_target_labels(place.contents.get(key)?.as_ref()?);
+        (!labels.is_empty()).then_some(labels)
+    };
+    let title = match reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns).or_else(observed) {
         Some(lenders) => format!("{title}. {}", titles::reference_lender_title(rap, &lenders)),
+        // (A reference's stroke says which kind it is, REF.R1, where its
+        // other clauses don't: "y is mutably borrowed by z" doesn't.)
+        None if rap.is_ref() && !states_reference_kind(&title, rap.is_mutref()) =>
+            format!("{}. {}", title.trim_end_matches('.'), binding_value(rap, false).1),
         None => title,
     };
+    let title = with_stroke_loans(body, table, columns, place, rap, leg, rows, state, title);
     if table.segment_never_runs(body.function, row) {
         titles::unreachable_title(true, &title)
     } else {
@@ -6933,7 +7199,8 @@ fn render_with(
         // is left undrawn.
         // (The arm lanes a stroke slants into from its fork.)
         let mut fork_slanted: BTreeSet<String> = BTreeSet::new();
-        let mut trunk_runs: Vec<(usize, i64, usize, i64, State, Option<BTreeSet<String>>, crate::facts::draw_model::SpanSites)> = Vec::new();
+        // (With the source rows each stroke stands for.)
+        let mut trunk_runs: Vec<(usize, i64, usize, i64, State, std::ops::Range<usize>, crate::facts::draw_model::SpanSites)> = Vec::new();
         // The trunk's strokes with their rows, painted once the notes they
         // carry are known (N2).
         let mut trunk_lines: Vec<(State, VerticalLineData, (usize, usize))> = Vec::new();
@@ -6981,7 +7248,9 @@ fn render_with(
                 .chain(plan.values().filter_map(|b| b.join.filter(|&j| lane_at(&b.parent, j) == *lane)))
                 // (and where the place's live state on the lane changes, D11)
                 .chain(place.live.iter().filter(|(r, live)| lane_at(&live.leg, **r) == *lane
-                    && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r)).collect();
+                    && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r))
+                // (and where the loans it states change, sk1)
+                .chain(loan_seams(body, &vd.state_table, &body_cols, place, rap, lane)).collect();
             for span in &lane_plan.spans {
                 let (from, to) = (span.from.max(first), span.to.min(last));
                 if from >= to { continue; }
@@ -7010,7 +7279,7 @@ fn render_with(
                     let state = &span.state;
                     let shown_state = state_of(rap, state);
                     // (D20: the state and the note are separate sentences.)
-                    let base = stroke_title(body, vd, &body_cols, place, rap, lane, from, state, &shown_state, &lane_of_cell, Some(&span.leg), false, false);
+                    let base = stroke_title(body, vd, &body_cols, place, rap, lane, from, state, &shown_state, &lane_of_cell, Some(&span.leg), false, false, from + 1);
                     let title = format!("{}. {}", base.trim_end_matches('.'),
                         crate::svg_generator::hover_messages::jump_stroke_note(from + 1, to - 1));
                     let kind = if lane.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
@@ -7094,18 +7363,20 @@ fn render_with(
                     // between them (and through each row's middle).
                     let mut parts: Vec<(f64, i64, f64, i64, String, Permission)> = Vec::new();
                     let mut top = y1;
-                    let seg_title = || stroke_title(body, vd, &body_cols, place, rap, lane, p, state, &shown_state, &lane_of_cell, Some(&span.leg), entering, gives_value);
+                    let seg_title = || stroke_title(body, vd, &body_cols, place, rap, lane, p, state, &shown_state, &lane_of_cell, Some(&span.leg), entering, gives_value, q);
                     if from_fork {
                         // (S2: inside a staged `let` initializer the binding
                         // doesn't exist yet: the slant states the arm's value
                         // as the stroke does, never that the binding owns it.)
                         let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= p && p < sb.row));
+                        // (A reference's slant says what its stroke says: its
+                        // kind, what it allows and what it can refer to; an
+                        // owner's, who keeps it borrowed on the stroke, sk1.)
                         let title = label.as_deref().map_or_else(&seg_title, |label| {
                             let path = crate::svg_generator::hover_messages::state_arm_split(label);
-                            if staged { return format!("{path} {}", seg_title()); }
-                            let path = if rap.is_ref() { path } else { format!("{path} {}", fallback_permission_title(rap, state)) };
-                            reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols)
-                                .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
+                            if staged || rap.is_ref() { return format!("{path} {}", seg_title()); }
+                            with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
+                                format!("{path} {}", fallback_permission_title(rap, state)))
                         });
                         top = anchors.top.get(lane).copied().unwrap_or(y1 + SLANT).clamp(y1, y2);
                         parts.push((parent_x, y1, x, top, title, state.clone()));
@@ -7122,18 +7393,20 @@ fn render_with(
                     if to_join && left.as_ref().is_none_or(has_value) && !ends_at(&at, lane, q) {
                         let out = left.filter(has_value).unwrap_or_else(|| state.clone());
                         let out_title = || if out == *state { seg_title() } else {
-                            stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, None, false, false)
+                            stroke_title(body, vd, &body_cols, place, rap, lane, q, &out, &state_of(rap, &out), &lane_of_cell, None, false, false, q)
                         };
                         let title = match label.as_deref() {
                             // (with the state the dot left, where it changed)
                             Some(label) if out != *state => format!("{} {}", crate::svg_generator::hover_messages::state_arm_join(label), out_title()),
                             Some(label) => {
                                 let path = crate::svg_generator::hover_messages::state_arm_join(label);
-                                // (S2: not the binding's value or reference yet, before its `let` finishes.)
+                                // (S2: not the binding's value or reference yet, before its `let` finishes:
+                                // the arm's value, as its stroke says it.)
                                 let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
-                                let path = if rap.is_ref() || staged { path } else { format!("{path} {}", fallback_permission_title(rap, &out)) };
-                                reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols).filter(|_| !staged)
-                                    .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
+                                if staged || rap.is_ref() { format!("{path} {}", seg_title()) } else {
+                                    with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, &out,
+                                        format!("{path} {}", fallback_permission_title(rap, &out)))
+                                }
                             },
                             None => out_title(),
                         };
@@ -7162,8 +7435,7 @@ fn render_with(
                     }
                     drawn_spans.entry(lane.clone()).or_default().push((p, q));
                     if lane.is_empty() && rap.is_ref() {
-                        let lenders = reference_lenders_at(body, &vd.state_table, place, rap, lane, p, &body_cols);
-                        trunk_runs.push((r1, y1, r2, y2, shown_state.clone(), lenders, span.sites.clone()));
+                        trunk_runs.push((r1, y1, r2, y2, shown_state.clone(), p..q, span.sites.clone()));
                     }
                 }
             }
@@ -7199,7 +7471,7 @@ fn render_with(
             // doesn't exist yet, so the slant says what the arm's value is,
             // never that the binding owns it.)
             let staged = place.boundaries.iter().any(|o| o.staged.is_some_and(|sb| o.row <= *row && *row < sb.row))
-                .then(|| stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false));
+                .then(|| stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row));
             let title = if let Some(staged) = staged {
                 match label.as_deref() {
                     Some(label) => format!("{} {staged}", crate::svg_generator::hover_messages::state_arm_split(label)),
@@ -7207,18 +7479,29 @@ fn render_with(
                 }
             } else { label.as_deref().map_or_else(
                 || arm_entry.filter(|state| !rap.is_ref() && matches!(state.init, "moved" | "unassigned")).map_or_else(
-                    || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, None, false, false),
+                    || stroke_title(body, vd, &body_cols, place, rap, &parent, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row),
                     |state| fallback_permission_title(rap, state),
                 ),
                 |label| {
                     let path = crate::svg_generator::hover_messages::state_arm_split(label);
-                    let path = match arm_entry.filter(|_| !rap.is_ref()) {
+                    // (sk1: a reference's slant says what its stroke says, with
+                    // what the fork's reference refers to where the arm has no
+                    // contents of its own yet.)
+                    if rap.is_ref() {
+                        let own = stroke_title(body, vd, &body_cols, place, rap, lane, *row, &entry, &shown_state, &lane_of_cell, None, false, false, *row);
+                        let at_fork = reference_lenders_over(body, &vd.state_table, place, rap, lane, *row..*row + 1, &body_cols).is_none()
+                            .then(|| reference_lenders_over(body, &vd.state_table, place, rap, &parent, *row..*row + 1, &body_cols)).flatten();
+                        return match at_fork {
+                            Some(ls) => format!("{path} {}. {}", own.trim_end_matches('.'), titles::reference_lender_title(rap, &ls)),
+                            None => format!("{path} {own}"),
+                        };
+                    }
+                    let path = match arm_entry {
                         Some(state) => format!("{path} {}", fallback_permission_title(rap, state)),
                         None => path,
                     };
-                    reference_lenders_at(body, &vd.state_table, place, rap, lane, *row, &body_cols)
-                        .or_else(|| reference_lenders_at(body, &vd.state_table, place, rap, &parent, *row, &body_cols))
-                        .map_or_else(|| path.clone(), |ls| format!("{path} {}", titles::reference_lender_title(rap, &ls)))
+                    // (The cell after the fork row alone, as the slant's own.)
+                    with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, *row..*row, &entry, path)
                 },
             ) };
             strokes.push(((px, y1 as f64), (x, y2 as f64)));
@@ -7368,7 +7651,7 @@ fn render_with(
                     }
                     let title = if label.is_empty() {
                         let entry_state = state_of(rap, &state);
-                        stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false)
+                        stroke_title(body, vd, &body_cols, place, rap, &parent, fork, &state, &entry_state, &lane_of_cell, None, false, false, fork)
                     }
                         else if others { crate::svg_generator::hover_messages::state_inactive_arm(&label) }
                         else { crate::svg_generator::hover_messages::state_inactive_arm_unlit(&label) };
@@ -7461,11 +7744,15 @@ fn render_with(
             panel.timelines.push_str(&svg);
         }
         // A reference's bracket spans each run of its live trunk strokes.
-        type Run = (usize, i64, usize, i64, State, Option<BTreeSet<String>>, crate::facts::draw_model::SpanSites);
+        type Run = (usize, i64, usize, i64, State, std::ops::Range<usize>, crate::facts::draw_model::SpanSites);
         let mut run: Option<Run> = None;
         let mut flush = |run: Option<Run>, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>| {
-            let Some((r1, y1, r2, y2, state, lenders, sites)) = run else { return };
+            let Some((r1, y1, r2, y2, state, rows, sites)) = run else { return };
             if y2 - y1 < LINE_SPACE as i64 { return; }
+            // A bracket describes its entire run, including repoints: what
+            // the reference can refer to on any of its strokes' rows
+            // (unknown on any row: unknown for the span).
+            let lenders = reference_lenders_over(body, &vd.state_table, place, rap, "", rows, &body_cols);
             if recording {
                 let lines = (rv_attrs::line_of(r1, &vd.panel_lines).unwrap_or(r1), rv_attrs::line_of(r2, &vd.panel_lines).unwrap_or(r2));
                 let rows = (source_line(r1), source_line(r2));
@@ -7474,7 +7761,7 @@ fn render_with(
             append_reference_bracket(output, registry, &mut painted.brackets, vd, &[], rap, data, (r1, r2), (y1, y2), &state,
                 lenders.as_ref().map(|ls| titles::reference_lender_title(rap, ls)).as_deref(), &span_identity(body_ix, &sites));
         };
-        for (r1, y1, r2, y2, state, lenders, sites) in std::mem::take(&mut trunk_runs) {
+        for (r1, y1, r2, y2, state, rows, sites) in std::mem::take(&mut trunk_runs) {
             match &mut run {
                 Some((_, _, end_r, end_y, st, sources, all_sites)) if *end_y == y1 && std::mem::discriminant(st) == std::mem::discriminant(&state) => {
                     *end_r = r2; *end_y = y2;
@@ -7485,15 +7772,9 @@ fn render_with(
                     all_sites.to = sites.to;
                     all_sites.through.retain(|s| Some(*s) != all_sites.to);
                     for r in &sites.rules { if !all_sites.rules.contains(r) { all_sites.rules.push(r); } }
-                    // A bracket describes its entire run, including repoints.
-                    // Unknown on any interval means unknown for the span.
-                    if let (Some(all), Some(more)) = (sources.as_mut(), lenders) {
-                        all.extend(more);
-                    } else {
-                        *sources = None;
-                    }
+                    sources.end = rows.end;
                 }
-                _ => { flush(run.take(), output); run = Some((r1, y1, r2, y2, state, lenders, sites)); }
+                _ => { flush(run.take(), output); run = Some((r1, y1, r2, y2, state, rows, sites)); }
             }
         }
         flush(run.take(), output);
