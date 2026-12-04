@@ -63179,3 +63179,110 @@ fn single_intg2_merged_join_and_empty_drop_dont_say_resource_d37() {
     check_review_tip(&svg, "o@L63:dot:branch_join+owner_go_out_of_scope",
         &["o holds a value", "No resource is dropped"], &["holds a resource"]);
 }
+
+/// cx-rv3-geoE (task E): the dots an arrow's drawn ends touch, by
+/// `data-rv-id`: its shaft's first point (the tail) on a dot of its own
+/// column (`data-rv-var`), and its head's tip on a dot of the column it
+/// points at (`data-rv-to`), `None` where no dot of that column is there.
+/// An arrow to the caller has no head dot.
+fn arrow_end_dots(svg: &str, arrow: &str) -> Vec<(Option<String>, Option<String>)> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let num = |s: &str| s.split(|c: char| c == ' ' || c == ',').filter(|t| !t.is_empty())
+        .filter_map(|t| t.parse::<f64>().ok()).collect::<Vec<_>>();
+    let dots: Vec<(String, String, f64, f64)> = doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot"))
+        .filter_map(|n| Some((n.attribute("data-rv-id")?.to_owned(), n.attribute("data-rv-var")?.to_owned(),
+            n.attribute("cx")?.parse().ok()?, n.attribute("cy")?.parse().ok()?))).collect();
+    let near = |var: &str, (x, y): (f64, f64), within: f64| dots.iter().filter(|d| d.1 == var)
+        .map(|d| (((d.2 - x).powi(2) + (d.3 - y).powi(2)).sqrt(), &d.0))
+        .filter(|(dist, _)| *dist <= within).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.clone());
+    doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")
+        && n.attribute("data-rv-id").is_some_and(|id| id == arrow || id.strip_prefix(arrow).is_some_and(|r| r.starts_with('#'))))
+        .map(|g| {
+            let shaft = g.children().find(|c| c.attribute("class") == Some("arrow-shaft")).expect("arrow shaft");
+            let points = shaft.attribute("points").map(num)
+                .unwrap_or_else(|| num(&shaft.attribute("d").unwrap_or_default().replace(['M', 'L', 'A'], " ")));
+            let tail = (points[0], points[1]);
+            let head = g.children().find(|c| c.tag_name().name() == "polygon").and_then(|p| p.attribute("points")).map(num).unwrap_or_default();
+            // (The tip: the head's vertex farthest from the other two.)
+            let corners: Vec<(f64, f64)> = head.chunks(2).filter(|c| c.len() == 2).map(|c| (c[0], c[1])).collect();
+            let tip = (0..corners.len()).max_by(|&a, &b| {
+                let spread = |i: usize| corners.iter().map(|c| (c.0 - corners[i].0).powi(2) + (c.1 - corners[i].1).powi(2)).sum::<f64>();
+                spread(a).total_cmp(&spread(b))
+            }).map(|i| corners[i]);
+            (near(g.attribute("data-rv-var").unwrap_or_default(), tail, 7.0),
+                // (A head stops short of a dot with a call's icon.)
+                tip.and_then(|t| near(g.attribute("data-rv-to").unwrap_or_default(), t, 9.0)))
+        }).collect()
+}
+
+/// cx-rv3-geoE: the arrow findings (`common::invariants`) of a fixture's
+/// single-mode timeline that name `arrow`.
+fn arrow_findings(name: &str, svg: &str, arrow: &str) -> Vec<(&'static str, String)> {
+    common::invariants::check(&common::invariants::parse(svg), &read_corpus(name)).into_iter()
+        .filter(|(inv, what)| (inv.starts_with("arrow") || inv.starts_with("heads") || inv.starts_with("shaft")) && what.contains(arrow))
+        .collect()
+}
+
+/// cx-rv3-geoE (task E): an arrow's ends are the dots of its exact sites,
+/// not the nearest dots of its columns on its row. Each move below happens
+/// on the path that runs it, so its tail is that path's dot: `break 'b s`
+/// in `if true { .. }` moves s on the `if` arm (the arm's move dot, not
+/// the branch dot at the fork, which moves nothing); `break j` in a
+/// `match` arm moves j on that arm (not at the trunk's scope-end dot,
+/// where j is dropped on the other paths); `if let Some(e2) = o` moves the
+/// payload into e2 on the `Some` arm (not at the fork). x21's loan of v
+/// (L15) ends on the path whose dot states that end. The caller's L from
+/// an arm left of its trunk goes left, clear of the trunk's dot and line.
+/// Each fails on intG2's plugin (fork, branch or scope-end dots, and the
+/// L run through the trunk).
+#[test]
+fn single_geoe_arrows_end_at_their_exact_sites() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, arrow, tip, tail, head) in [
+        ("issue_1909_review_exits", "s>caller@L3:arrow:move", "s's resource is moved to the caller", "s@L3:dot:move", None),
+        ("loop_break_join_1296", "j>caller@L28:arrow:move", "j's resource is moved to the caller", "j@L28:dot:move", None),
+        ("iter_mut_holder_1399", "o>e2@L69:arrow:move", "Move from the Some payload of o to e2", "o@L69:dot:move+hold_end", Some("e2@L69:dot:acquire")),
+        ("geometry_1907/rv3_1907_1127_55_outside_figure", "x21>v@L15:arrow:static_die", "that borrow ends here",
+            "x21@L15:dot:static_lend+static_die", Some("v@L15:dot:static_reacquire+static_lend")),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, arrow, &[tip], &[]);
+        assert_eq!(arrow_end_dots(&svg, arrow), vec![(Some(tail.to_owned()), head.map(str::to_owned))], "{name} {arrow}");
+        assert_eq!(arrow_findings(name, &svg, arrow), vec![], "{name} {arrow}");
+    }
+}
+
+/// cx-rv3-geoE (task E): arrows sharing a row keep clear of each other's
+/// heads and of the dots they pass. Two arrows from `o`'s dot into `x`
+/// and `_y` (#1316) nest, the one into the nearer dot inside; four copies
+/// into `big`'s fields from x, y, n and p.x (a staircase of spans) take
+/// tracks by where their heads are, so no head comes up through another's
+/// shaft; the moves into `_all`'s parts and the end of r's reborrow of
+/// `*s` keep a dot's clearance and don't come in along a column. Each
+/// transfer is still drawn, between the dots of its effect, with its
+/// clause. Each fails on intG2's plugin (heads on shafts, a shaft grazing
+/// `_all.3`'s and `_all.4`'s dots, r's head along s's line).
+#[test]
+fn single_geoe_row_arrows_keep_clear_of_heads_and_dots() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, arrow, tip, tail, head) in [
+        ("arrow_heads_1316", "o>x@L24:arrow:copy", "Copy from field 0 of the Some payload of o to x", "o@L24:dot:", "x@L24:dot:"),
+        ("arrow_heads_1316", "o>_y@L24:arrow:copy", "Copy from field 1 of the Some payload of o to _y", "o@L24:dot:", "_y@L24:dot:"),
+        ("arrow_heads_1316", "o>x@L28:arrow:move", "Move from field 0 of the Some payload of o to x", "o@L28:dot:", "x@L28:dot:"),
+        ("arrow_heads_1316", "o>_y@L28:arrow:move", "Move from field 1 of the Some payload of o to _y", "o@L28:dot:", "_y@L28:dot:"),
+        ("constructor_provenance_st2", "x>big.0@L25:arrow:copy", "Copy from x to big.0", "x@L25:dot:", "big.0@L25:dot:"),
+        ("constructor_provenance_st2", "y>big.1@L25:arrow:copy", "Copy from y to big.1", "y@L25:dot:", "big.1@L25:dot:"),
+        ("constructor_provenance_st2", "n>big.2@L25:arrow:copy", "Copy from n to big.2", "n@L25:dot:", "big.2@L25:dot:"),
+        ("constructor_provenance_st2", "p.x>big.3@L25:arrow:copy", "Copy from p.x to big.3", "p.x@L25:dot:", "big.3@L25:dot:"),
+        ("t2_result_targets", "s>_all.4@L32:arrow:move", "Move from s to _all.4", "s@L32:dot:", "_all.4@L32:dot:"),
+        ("t2_result_targets", "r>_all.5@L32:arrow:copy", "Copy from r to _all.5", "r@L32:dot:", "_all.5@L32:dot:"),
+        ("rv3_facts_untracked_loans", "r>s@L15:arrow:static_die", "r's shared borrow of the data behind s ends", "r@L15:dot:", "s@L15:dot:"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, arrow, &[tip], &[]);
+        let ends = arrow_end_dots(&svg, arrow);
+        assert!(ends.len() == 1 && ends[0].0.as_deref().is_some_and(|t| t.starts_with(tail))
+            && ends[0].1.as_deref().is_some_and(|h| h.starts_with(head)), "{name} {arrow}: {ends:?}");
+        assert_eq!(arrow_findings(name, &svg, arrow), vec![], "{name} {arrow}");
+    }
+}

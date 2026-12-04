@@ -441,6 +441,18 @@ pub(crate) struct ArrowRecord {
     /// The assignment which installs a call result in its destination.
     /// In a multiline literal this differs from the producer's location.
     pub result_store: Option<String>,
+    /// Task E: the MIR stores that install the transferred value in a
+    /// binding or through a reference: a call's result
+    /// (`ResultDestination::Binding`'s store, whatever the result's type),
+    /// and every store whose value `Flow::value` traces through this
+    /// occurrence (`*m = s3`'s `(*_2) = move _7` after `_7 = move s3`).
+    /// The arrow's head is the destination's effect at one.
+    pub destination_stores: Vec<String>,
+    /// Task E: the MIR stores the transferred value was carried by before
+    /// this occurrence reads it, from the read outward (`Flow::value`'s
+    /// `via`, to the displayed bindings): `_5 = move s1` before
+    /// `add(move _5, ..)`. The arrow's tail is the source's effect at one.
+    pub source_stores: Vec<String>,
     /// A destination with no column, such as an aggregate literal.
     pub destination_label: Option<String>,
     /// Whether the transferred place is a projection of its local (a field,
@@ -5516,7 +5528,7 @@ impl BodyModel {
                 // cannot identify a fact's payload.
                 payload_label: moved.filter(|_| at.is_some_and(|at| at.statement_index < body[at.block].statements.len()))
                     .and_then(|(p, _)| payload_label(tcx, body, facts, p)),
-                result_store: None,
+                result_store: None, destination_stores: Vec::new(), source_stores: Vec::new(),
                 destination_label: at.and_then(|at| aggregate_destination(tcx, body, facts, &flow, at)),
                 projected: resolved.is_some_and(|(_, proj)| proj),
                 from_columns: moved.map_or_else(Vec::new, |(p, _)| source_columns(tcx, facts, p)),
@@ -6339,6 +6351,7 @@ impl BodyModel {
                                     // their way to the binding; don't describe those
                                     // as receipt of the whole producer result.
                                     if !ret_ty.is_ref() { rec.result_store = Some(format!("{store_at:?}")); }
+                                    rec.destination_stores = vec![format!("{store_at:?}")];
                                     rec.call_result = Some(CallResultOrigin { at: format!("{at:?}"), row, place: TransientPlace::new(tcx, *destination), projection: Vec::new(), borrow: None, part: None });
                                     rec.provenance_known = !ret_ty.is_ref() || facts.call_relationships.call(at).is_some_and(|c|
                                         c.return_lender.is_some() || c.return_sources.as_ref().is_some_and(|sources|
@@ -8080,6 +8093,72 @@ impl BodyModel {
         }
         if std::env::var_os("RV3_SITE_DUMP").is_some() {
             eprintln!("RV3_SITE_DUMP {}:{} {}", function.body.index.as_u32(), tcx.def_path_str(function.body), serde_json::to_string(&arena).unwrap_or_default());
+        }
+        // Task E: each record's source stores (`ArrowRecord::source_stores`):
+        // the value its operand reads (a call's own operand for an operand
+        // effect, else every one), traced to the displayed bindings.
+        let locations: BTreeMap<String, rustc_middle::mir::Location> = body.basic_blocks.iter_enumerated()
+            .flat_map(|(block, data)| (0..=data.statements.len()).map(move |i| rustc_middle::mir::Location { block, statement_index: i }))
+            .map(|l| (format!("{l:?}"), l)).collect();
+        // (Each store into a binding or through a reference, with the
+        // stores its value was carried by.)
+        let mut stores: Vec<(String, BTreeSet<String>)> = Vec::new();
+        for (block, data) in body.basic_blocks.iter_enumerated().filter(|(b, _)| runs.contains(b)) {
+            for (i, stmt) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(assign) = &stmt.kind else { continue };
+                if assign.0.projection.is_empty() && !flow.displayed.contains(&assign.0.local) { continue; }
+                let at = rustc_middle::mir::Location { block, statement_index: i };
+                let read = match &assign.1 {
+                    Rvalue::Use(rustc_middle::mir::Operand::Move(p) | rustc_middle::mir::Operand::Copy(p)) | Rvalue::CopyForDeref(p) => Some(*p),
+                    _ => None,
+                };
+                let mut via: BTreeSet<String> = read.into_iter().flat_map(|p| flow.flow.value(p, at, super::flow::Stop::At(&flow.displayed)).alternatives)
+                    .flat_map(|alt| alt.via).map(|v| format!("{v:?}")).collect();
+                via.insert(format!("{at:?}"));
+                stores.push((format!("{at:?}"), via));
+            }
+        }
+        for rec in &mut arrow_records {
+            if let Some(at) = rec.at.clone() {
+                for (store, via) in &stores {
+                    if via.contains(&at) && !rec.destination_stores.contains(store) { rec.destination_stores.push(store.clone()); }
+                }
+            }
+            let Some(&at) = rec.at.as_ref().and_then(|a| locations.get(a)) else { continue };
+            let data = &body.basic_blocks[at.block];
+            let read: Vec<Place<'_>> = match data.statements.get(at.statement_index) {
+                Some(_) => transfer_at(body, at).map(|(p, _)| p).into_iter().collect(),
+                None => match &data.terminator().kind {
+                    TerminatorKind::Call { args, .. } => {
+                        let only = rec.effect.as_ref().and_then(|e| match e.slot { EffectSlot::Operand(i) => Some(i), _ => None });
+                        args.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)).filter_map(|(_, a)| a.node.place()).collect()
+                    }
+                    _ => Vec::new(),
+                },
+            };
+            // (A reborrow, `&mut (*_2)`, reads the reference it goes
+            // through: that reference's stores and the borrows it was
+            // made through, and, for a reference a call returns, the
+            // stores of the call's arguments it can come from.)
+            let mut stores: Vec<rustc_middle::mir::Location> = Vec::new();
+            let push = |l: rustc_middle::mir::Location, stores: &mut Vec<rustc_middle::mir::Location>| if !stores.contains(&l) { stores.push(l); };
+            for place in read {
+                let base = place.projection.iter().position(|e| matches!(e, rustc_middle::mir::ProjectionElem::Deref))
+                    .map(|k| Place { local: place.local, projection: tcx.mk_place_elems(&place.projection[..k]) });
+                for read in std::iter::once(place).chain(base) {
+                    for alt in flow.flow.value(read, at, super::flow::Stop::At(&flow.displayed)).alternatives {
+                        for &v in alt.via.iter().chain(&alt.through) { push(v, &mut stores); }
+                        let Some(call) = alt.origin.call() else { continue };
+                        let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else { continue };
+                        for arg in args.iter().filter_map(|a| a.node.place()) {
+                            for alt in flow.flow.value(arg, call, super::flow::Stop::At(&flow.displayed)).alternatives {
+                                for &v in alt.via.iter().chain(&alt.through) { push(v, &mut stores); }
+                            }
+                        }
+                    }
+                }
+            }
+            rec.source_stores = stores.into_iter().map(|l| format!("{l:?}")).collect();
         }
         let effect_ids: Vec<(EffectId, EdgeKind)> = ctx.ids.iter().map(|(id, edge, _)| (id.clone(), *edge)).collect();
         let rows = facts.rows.iter().map(|row| row.line);
