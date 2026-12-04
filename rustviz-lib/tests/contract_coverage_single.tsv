@@ -25,6 +25,11 @@
 # borrow merged from every failing test, as rustc does (E0502 on `t.push` at the else's first line, night2/codexfix-cx-
 # rv3-geoM.md); the check reads the row's cell of one incoming edge. Needs a decision. Missing rises: OWN.C1/REF.R2 on
 # the `break` jump strokes of joined_call_histories_1884 (holder not named), OWN.C3 +1, CENSUS.TRANSFER +1.
+# fx7 (cx-rv3-fx7, on geoM): the check judges a stroke leaving an entry join on the join's merged state (the union of every
+# edge entering it), not on one incoming edge's cell. Forbidden 25 -> 21: G6.F1 -4 (chain_assigns_ref_603, _mut_ref_603,
+# chain_assigns_call_ref_1068, rv3_1916_drop_holder_short_circuit_release: geoM's decision 1; rustc agrees with the strokes,
+# E0502 at the else's first line). Missing 5,391 -> 5,392: +1 is the new control fixture entry_join_unborrowed_fx7
+# (OWN.C3 on its own maybe-moved stroke), no existing fixture changed. Drawings are byte-identical to geoM.
 adapter_loops_on_mut_1066	LEND.R2	2	0
 advanced_deref	OWN.C1	1	0
 advanced_deref3	OWN.C1	3	0
@@ -439,11 +444,8 @@ edition2024/box_contents_moved_by_chain_940	OWN.C2	6	0
 edition2024/box_partial_move_chain_892	COPY.R1	1	0
 edition2024/box_partial_move_chain_892	COPY.R3	1	0
 edition2024/chain_assign_then_move_603	OWN.C3	1	0
-edition2024/chain_assigns_call_ref_1068	G6.F1	0	1
 edition2024/chain_assigns_call_ref_1068	OWN.C1	4	0
-edition2024/chain_assigns_mut_ref_603	G6.F1	0	1
 edition2024/chain_assigns_mut_ref_603	OWN.C1	1	0
-edition2024/chain_assigns_ref_603	G6.F1	0	1
 edition2024/chain_assigns_ref_603	OWN.C1	1	0
 edition2024/chain_assigns_ref_after_603	OWN.C1	2	0
 edition2024/chain_assigns_ref_from_literal_1068	CENSUS.TRANSFER	1	0
@@ -471,6 +473,7 @@ edition2024/dead_else_review_1873	REL.H1	1	0
 edition2024/else_if_ended_borrow_join_1326	OWN.C1	3	0
 edition2024/else_if_ended_borrow_join_1326	REF.R2	10	0
 edition2024/else_if_let_chain_two_bindings	OWN.C1	2	0
+edition2024/entry_join_unborrowed_fx7	OWN.C3	1	0
 edition2024/fieldless_sibling_returns_1884	OWN.C1	1	0
 edition2024/fork_edge_places_1884	OWN.C1	1	0
 edition2024/fork_edge_places_1884	OWN.C4	2	0
@@ -1698,7 +1701,6 @@ rv3_1916_drop_holder_merge	OWN.C4	2	0
 rv3_1916_drop_holder_short_circuit	OWN.C1	5	0
 rv3_1916_drop_holder_short_circuit	OWN.C4	2	0
 rv3_1916_drop_holder_short_circuit	REL.H1	1	0
-rv3_1916_drop_holder_short_circuit_release	G6.F1	0	1
 rv3_1916_drop_holder_short_circuit_release	OWN.C1	5	0
 rv3_1916_drop_holder_short_circuit_release	OWN.C4	2	0
 rv3_1916_drop_holder_short_circuit_release	REF.R1	1	0

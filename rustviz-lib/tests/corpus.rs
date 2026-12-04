@@ -57507,6 +57507,77 @@ fn contract_calibration_cal1o() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// fx7: a stroke leaving an entry join (a let-chain `else` entered by several
+/// failing tests) starts in the join's merged state: borrowed if any entering
+/// edge's cell is. G6.F1 judged it on one edge's cell, so the four strokes
+/// below (geoM's decision 1) read as "states a borrow that isn't there". rustc
+/// agrees with the strokes: `t.push` at the else's first line is E0502. The
+/// control is a join whose every entering edge is unborrowed (one test moves
+/// `t`, the other leaves it whole): a stroke there that claims a borrow is
+/// still forbidden.
+#[test]
+fn contract_entry_join_strokes_judged_on_merged_state_fx7() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let judge = |fixture: &str, svg: &str| {
+        let rv = run_with_local_backend(fixture);
+        let contract = rv.facts().unwrap()["contract"].clone();
+        let svg = if svg.is_empty() { rv.timeline_panel_string() } else { svg.to_owned() };
+        common::contract::check(fixture, &svg, &contract)
+    };
+    let mut failures = Vec::new();
+    // The four strokes leaving a join whose entering edges differ in borrowed state.
+    for (fixture, var, line) in [
+        ("edition2024/chain_assigns_ref_603", "t", 8),
+        ("edition2024/chain_assigns_mut_ref_603", "t", 8),
+        ("edition2024/chain_assigns_call_ref_1068", "t", 12),
+        ("rv3_1916_drop_holder_short_circuit_release", "b", 10),
+    ] {
+        let judged = judge(fixture, "");
+        let marks: Vec<_> = judged.iter().filter(|m| m.elem == "branch_line" && m.var == var && m.line == line).collect();
+        if marks.is_empty() { failures.push(format!("{fixture} {var}@{line}: no stroke")); }
+        for m in marks.iter().filter(|m| m.forbidden.iter().any(|q| q.0 == "G6.F1")) {
+            failures.push(format!("{fixture} {var}@{line}: flagged though an entering edge holds the loan: {m:#?}"));
+        }
+    }
+    // Mutation control: every entering edge leaves `t` unborrowed, so the
+    // plugin forbids a borrowed state on the stroke; a stroke that says one is flagged.
+    let fixture = "edition2024/entry_join_unborrowed_fx7";
+    let rv = run_with_local_backend(fixture);
+    let records: Vec<_> = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap().iter()
+        .filter(|m| m["elem"] == "branch_line" && m["var"] == "t" && m["line"] == 7).collect();
+    if !records.iter().any(|m| m["forbidden"].as_array().unwrap().iter().any(|q| q["rule"] == "G6.F1")) {
+        failures.push(format!("{fixture}: the stroke leaving an unborrowed join must forbid a borrowed state"));
+    }
+    let svg = rv.timeline_panel_string();
+    let (mut lying, mut found, mut rest) = (String::new(), false, svg.as_str());
+    while let Some(i) = rest.find("data-tooltip-text=\"") {
+        let start = i + "data-tooltip-text=\"".len();
+        let value_end = start + rest[start..].find('"').unwrap();
+        let tag_end = value_end + rest[value_end..].find('>').unwrap();
+        let tag = &rest[value_end..tag_end];
+        if tag.contains("data-rv-kind=\"branch_line\"") && tag.contains("data-rv-var=\"t\"") && tag.contains("data-rv-line=\"7\"") {
+            lying.push_str(&rest[..start]);
+            lying.push_str("t's resource is mutably borrowed by r; t can't be used until the borrow ends");
+            lying.push_str(&rest[value_end..tag_end]);
+            found = true;
+        } else {
+            lying.push_str(&rest[..tag_end]);
+        }
+        rest = &rest[tag_end..];
+    }
+    lying.push_str(rest);
+    if !found { failures.push(format!("{fixture}: stroke not found in the SVG")); }
+    let judged = judge(fixture, &lying);
+    if !judged.iter().any(|m| m.elem == "branch_line" && m.var == "t" && m.line == 7 && m.forbidden.iter().any(|q| q.0 == "G6.F1")) {
+        failures.push(format!("{fixture}: a borrowed claim on an unborrowed join's stroke was not flagged"));
+    }
+    // ... and the unmutated drawing is clean.
+    if judge(fixture, "").iter().any(|m| m.forbidden.iter().any(|q| q.0 == "G6.F1")) {
+        failures.push(format!("{fixture}: the drawn text is flagged"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// rustc closure captures include Copy operands as well as moves. The three
 /// Book figures capture s by value, count by mutable reference and list by
 /// shared reference respectively. No tooltip wording supplies these facts.

@@ -515,6 +515,7 @@ edition2024/dead_else_987	142	258
 edition2024/dead_else_review_1873	528	979
 edition2024/else_if_ended_borrow_join_1326	349	679
 edition2024/else_if_let_chain_two_bindings	61	117
+edition2024/entry_join_unborrowed_fx7	45	82
 edition2024/fieldless_sibling_returns_1884	64	127
 edition2024/fork_edge_places_1884	368	836
 edition2024/if_let_chain	40	83

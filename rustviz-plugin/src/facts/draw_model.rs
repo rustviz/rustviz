@@ -2264,6 +2264,10 @@ pub(crate) struct ModelBoundary {
     /// geoM: that join is an arm's entry, reached by several edges (a
     /// let-chain's `else`, entered from each test that fails).
     pub entry: bool,
+    /// fx7 (the contract check's evidence, nothing drawn): the cells of the
+    /// edges that enter that join, whose union is what its merged state states.
+    #[serde(skip)]
+    pub entering: Vec<SegmentPoint>,
     /// geoM: that join is a loop's exit row, where its exits meet.
     pub looped_exit: Option<LoopSpan>,
     /// geoM: that entry join is the borrow checker's path from an earlier
@@ -2288,7 +2292,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, looped_exit: None, imaginary: false, merge_cause: None, call: None, never_returns: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -9080,8 +9084,10 @@ impl BodyModel {
                     // (The arm's entry edges, `ArmEntry` samples, on every
                     // path into it: from each test that fails, a guard's
                     // failure included; the join is on the arm's own leg.)
-                    let entering: Vec<Permission> = samples.iter().filter(|s| matches!(s.boundary, LegBoundary::ArmEntry(a)
-                            if branch_key(a.branch) == *key && a.index == arm.index))
+                    let entry_samples: Vec<_> = samples.iter().filter(|s| matches!(s.boundary, LegBoundary::ArmEntry(a)
+                            if branch_key(a.branch) == *key && a.index == arm.index)).collect();
+                    let entry_points: Vec<SegmentPoint> = entry_samples.iter().map(|s| s.output).collect();
+                    let entering: Vec<Permission> = entry_samples.into_iter()
                         .filter_map(|s| table.row_plan_cell(function, column, s.output).map(|c| Drawn::of(c.cell).permission())).collect();
                     let own_leg = arm.legs.iter().filter(|l| leg_arm_list(l).last() == Some(&(key.clone(), arm.index)) && lane_points.contains_key(*l))
                         .min_by_key(|l| leg_arm_list(l).len()).cloned();
@@ -9127,7 +9133,7 @@ impl BodyModel {
                         let (moved, unassigned) = (entering.iter().any(|p| p.init == "moved"), entering.iter().any(|p| p.init == "unassigned"));
                         let merge_cause = (moved != unassigned).then_some(if moved { "moved" } else { "unassigned" });
                         boundaries.push(ModelBoundary { row: first, leg: leg.clone(), structure: "join", changed: true, merge: true, entry: true, imaginary,
-                            merge_cause, sites: vec![site], ..Default::default() });
+                            entering: if imaginary { Vec::new() } else { entry_points.clone() }, merge_cause, sites: vec![site], ..Default::default() });
                     }
                 }
             }

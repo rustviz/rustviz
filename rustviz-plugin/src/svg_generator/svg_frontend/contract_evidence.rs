@@ -65,10 +65,21 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
     let restricted = with_index(ctx.body.function.body, |ix| (row..row + length.max(1))
         .any(|r| ix.evidence.borrowed_rows.get(&r).is_some_and(|places| places.iter().any(|p| ix.evidence.overlaps_column(ctx, p)))))
         .unwrap_or(false);
-    if kind == "stroke:own" && length > 0 && !restricted &&
-        ctx.place.cell_after.get(&(leg.to_owned(), row)).and_then(|&site|
+    // (fx7: a stroke leaving an entry join starts in the join's merged state,
+    // the union of every edge that enters it: borrowed if any of them is. Its
+    // first row's cell is one incoming edge's alone, E0502 at a let-chain
+    // `else`'s first line when only another test's edge holds the loan.)
+    let entering = ctx.place.boundaries.iter().find(|b| b.entry && b.row == row && b.leg == leg)
+        .map(|b| b.entering.as_slice()).filter(|points| !points.is_empty());
+    let unborrowed = |c: &Cell| c.lent.is_empty() && !c.may_lend;
+    let first_unborrowed = match entering {
+        Some(points) => points.iter().all(|&pt| ctx.table.row_plan_cell(ctx.body.function, ctx.column_key(), pt)
+            .and_then(|o| o.cell.ok()).is_some_and(unborrowed)),
+        None => ctx.place.cell_after.get(&(leg.to_owned(), row)).and_then(|&site|
             super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
-            .and_then(|o| o.cell.ok()).is_some_and(|c| c.lent.is_empty() && !c.may_lend) {
+            .and_then(|o| o.cell.ok()).is_some_and(unborrowed),
+    };
+    if kind == "stroke:own" && length > 0 && !restricted && first_unborrowed {
         mark.forbidden.push(req("G6.F1", kind, "borrowed_state", &[&var]));
     }
     // Every cell under the stroke contributes its holder requirement; the
