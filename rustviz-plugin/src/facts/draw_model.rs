@@ -6106,11 +6106,70 @@ impl BodyModel {
                     if matches!(a, Arrow::Return { .. }) && matches!(rec.transfer, "shared" | "mut") {
                         rec.copy_value = Some(true);
                     }
+                    // (bk1 W4: a loan a `match`'s or `if let`'s scrutinee takes,
+                    // `match &opt`: each arm binding that reborrows through it
+                    // gets the borrow where it is bound, on its own arm.)
+                    let scrutinee_lender = match (&ev.fact, &a) {
+                        (Fact::Borrow { holder, .. }, Arrow::Borrow { lender, .. })
+                            if matches!(holder.as_str(), "<match>" | "<if let>" | "<while let>") => Some(lender.clone()),
+                        _ => None,
+                    };
+                    let loan_kind = match &a { Arrow::Borrow { kind, .. } => *kind, _ => "shared" };
                     arrow_records.push(rec);
                     record_locs.push(Some(ev.occurrence.at));
                     arrows.push(a);
+                    if let (Some(lender), Fact::Borrow { loan, .. }) = (scrutinee_lender, &ev.fact) {
+                        // (The scrutinee's reference, the issue's own place, and
+                        // each binding store that reborrows through it.)
+                        let scrutinee = body[ev.occurrence.at.block].statements.get(ev.occurrence.at.statement_index).and_then(|st| match &st.kind {
+                            StatementKind::Assign(asg) if matches!(asg.1, Rvalue::Ref(..)) => asg.0.as_local(),
+                            _ => None,
+                        });
+                        let stores: Vec<(rustc_middle::mir::Location, Local)> = scrutinee.into_iter().flat_map(|tmp| body.basic_blocks.iter_enumerated()
+                            .filter(|(bb, data)| !data.is_cleanup && runs.contains(bb))
+                            .flat_map(move |(block, data)| data.statements.iter().enumerate().filter_map(move |(statement_index, st)| match &st.kind {
+                                StatementKind::Assign(asg) if matches!(&asg.1, Rvalue::Ref(_, _, p)
+                                    if p.local == tmp && p.projection.first() == Some(&ProjectionElem::Deref)) =>
+                                    asg.0.as_local().map(|l| (rustc_middle::mir::Location { block, statement_index }, l)),
+                                _ => None,
+                            }))).collect();
+                        for (at, local) in stores {
+                            let Some(name) = facts.bindings.locals.get(&local) else { continue };
+                            let Some(&sample) = sample_of.get(&SegmentPoint::After(at)).and_then(|f| f.first()) else { continue };
+                            let arrow = Arrow::Borrow { lender: lender.clone(), holder: name.clone(), kind: loan_kind, row: samples[sample].row };
+                            if arrows.contains(&arrow) { continue; }
+                            let mut rec = record(&arrow, Some(at), None, Some(if loan_kind == "mut" { "mut" } else { "shared" }));
+                            rec.loan = Some(*loan);
+                            rec.effect = Some(ctx.ids[id].0.clone());
+                            arrow_records.push(rec);
+                            record_locs.push(Some(at));
+                            arrows.push(arrow);
+                        }
+                    }
                 }
             }
+        }
+        // (bk1 lost arrows: a `for` loop over a collection it takes by value,
+        // `for s in v`, gives its binding each element of `v` (the iterator
+        // storage proves it, `transfers::collect`). The calls that carry it,
+        // `into_iter` and `next`, are the desugaring's (D13), so no fact
+        // arrow is drawn; the transfer the student wrote is drawn from the
+        // collection's column, as a `for` over `&v` draws its borrow.)
+        for t in transfers.iter().filter(|t| matches!(t.how, "move" | "copy") && !t.staged && !t.reference) {
+            let Some(head) = t.source.strip_prefix("each element of ") else { continue };
+            if column_of(facts, head).as_deref() != Some(head) || !runs.contains(&t.at.block) { continue; }
+            let Some(&sample) = sample_of.get(&SegmentPoint::After(t.at)).and_then(|f| f.first()) else { continue };
+            let row = samples[sample].row;
+            let arrow = if t.how == "copy" { Arrow::Copy { from: head.to_owned(), to: t.column.clone(), row } }
+                else { Arrow::Move { from: head.to_owned(), to: t.column.clone(), row } };
+            if arrows.iter().any(|a| matches!(a, Arrow::Move { to, row: r, .. } | Arrow::Copy { to, row: r, .. } if *to == t.column && *r == row)) { continue; }
+            let mut rec = record(&arrow, Some(t.at), None, Some(t.how));
+            rec.projected = true;
+            rec.payload_label = Some(t.source.clone());
+            rec.from_columns = vec![head.to_owned()];
+            arrow_records.push(rec);
+            record_locs.push(Some(t.at));
+            arrows.push(arrow);
         }
         // A transferred projected operand acts on its actual source column
         // even when its exact subplace has no column. This explanatory effect
@@ -8372,6 +8431,59 @@ impl BodyModel {
         identity.call_parts = arrow_records.iter().filter(|r| r.call_result.is_some()).count();
         identity.call_parts_described = arrow_records.iter().filter(|r| r.call_result.as_ref().is_some_and(|c| c.part.is_some())).count();
         identity.alternatives = arrow_records.iter().filter(|r| r.alternative.is_some()).count();
+        // (bk1 lost arrows: a copy or move whose source is a desugaring's
+        // intermediate, the implicit `index` of `let first = v[0]` or the
+        // `?`'s `val` of `let n = s.parse()?`, is drawn from what the
+        // model's transfer for that store names as its source: the indexed
+        // column (`v[0]` of `v`), or the call that produced the value (the
+        // `Ok` payload of what `s.parse` returns). D13 folds the
+        // desugaring's calls, not the transfer the student wrote.)
+        for i in 0..arrow_records.len() {
+            let (from, to, row, copy) = match &arrow_records[i].arrow {
+                Arrow::Copy { from, to, row } => (from.clone(), to.clone(), *row, true),
+                Arrow::Move { from, to, row } => (from.clone(), to.clone(), *row, false),
+                _ => continue,
+            };
+            if column_of(facts, &from).is_some() || column_of(facts, &to).as_deref() != Some(to.as_str()) { continue; }
+            let index = arrow_records[i].from_protocol == Some("index") || from == "[]";
+            if !index && (arrow_records[i].from_call.is_some() || arrow_records[i].call.is_some()) { continue; }
+            let Some(at) = arrow_records[i].at.clone() else { continue };
+            let Some(t) = transfers.iter().find(|t| format!("{:?}", t.at) == at && t.column == to && t.how == if copy { "copy" } else { "move" }) else { continue };
+            let (new_from, from_call, edge) = if index {
+                // (The indexed column: the transfer's source place, `v[0]`.)
+                let Some(head) = t.source.split(['[', '.']).next().filter(|h| column_of(facts, h).as_deref() == Some(*h)) else { continue };
+                if !t.source[head.len()..].starts_with('[') { continue; }
+                (head.to_owned(), None, None)
+            } else {
+                // (The call that produced the value, as the transfer's
+                // producer names its MIR location.)
+                let Some(producer) = t.producer.as_deref() else { continue };
+                let Some((block, data)) = body.basic_blocks.iter_enumerated()
+                    .find(|(b, _)| format!("{:?}", body.terminator_loc(*b)) == producer) else { continue };
+                let TerminatorKind::Call { func, fn_span, target: Some(target), .. } = &data.terminator().kind else { continue };
+                if !written_calls.contains_key(producer) { continue; }
+                let Some(callee) = callee_name(tcx, func, *fn_span) else { continue };
+                (callee.clone(), Some(callee), Some(format!("{:?} -> {:?}", body.terminator_loc(block), target.start_location())))
+            };
+            let arrow = if copy { Arrow::Copy { from: new_from, to: to.clone(), row } } else { Arrow::Move { from: new_from, to: to.clone(), row } };
+            if arrows.contains(&arrow) { continue; }
+            if let Some(k) = arrows.iter().position(|a| *a == arrow_records[i].arrow) {
+                if arrow_records.iter().filter(|r| r.arrow == arrow_records[i].arrow).count() == 1 { arrows[k] = arrow.clone(); }
+                else { arrows.push(arrow.clone()); }
+            }
+            let rec = &mut arrow_records[i];
+            rec.arrow = arrow;
+            rec.projected = true;
+            rec.payload_label = Some(t.source.clone());
+            rec.from_protocol = None;
+            rec.protocol = None;
+            rec.call = from_call.clone();
+            rec.from_call = from_call;
+            // (No call's result is transferred from an indexed column: the
+            // element is read in place, `*index(&v, 0)`.)
+            if index { rec.call_result = None; }
+            rec.edge = edge;
+        }
         let displayed = |name: &str| name.ends_with("()") || is_return(name) || name == "caller"
             || facts.columns.iter().any(|c| c.name == name.trim_start_matches('*'));
         identity.endpoints_unresolved = arrow_records.iter().filter(|r| match &r.arrow {

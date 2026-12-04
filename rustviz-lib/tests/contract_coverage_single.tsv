@@ -68,6 +68,10 @@
 # intL (cx-rv3-intL: intK + geoX (T3) + geoE (T4, arrows only) + fx9). Regenerated: this file's totals 1,596 / 12 -> 1,527 / 12
 # (Book 5 / 0 unchanged); mark kinds 1,333 / 12 -> 1,274 / 12. One fixture-rule rises above intK: geoX's accepted
 # closure_never_call_1562 OWN.C5 1 (above). The falls are fx9's (OWN.C1, CENSUS.TRANSFER, COPY.R3) and geoX's removed forks.
+# bk1 (D18): PART.R2 0 -> 1 in for_head_moved_1129_1164 (h.hr@L34) and operator_result_struct_fields (self.label@L10): the parent's "partially moved" fact was carried by its stroke, which W6 removes (every field moved: nothing usable, nothing to drop); a field column's own move dot doesn't name the parent. Accepted; follow-up: say it on the field's move dot.
+# intM (cx-rv3-intM: intL + bk1 (Book pass W1-W6, themed diamonds, restored arrows) + the tests-only chain mg1 -> rt1 -> rt2).
+# Regenerated: this file's totals 1,527 / 12 -> 1,518 / 12 (Book 5 / 0 unchanged); mark kinds 1,274 / 12 -> 1,265 / 12 (Book 2 / 0).
+# No fixture-rule rises above intL except bk1's two accepted PART.R2 rows (above). The falls are bk1's (OWN.C2 on W6's removed lines, REL.C2).
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
 aggregate_hold_end_1941	INIT.R2	1	0
@@ -216,7 +220,6 @@ deferred_init_maybe_held_1036	OWN.C3	9	0
 deferred_init_two_ifs	OWN.C3	1	0
 destructure_assign_parts_1412	COPY.R1	2	0
 destructure_assign_parts_1412	COPY.R3	2	0
-destructure_assign_parts_1412	OWN.C2	1	0
 destructure_cond_struct_1471	COPY.R1	1	0
 destructure_cond_struct_1471	COPY.R3	1	0
 diverging_field_holder_1884	LEND.R1	1	0
@@ -281,7 +284,6 @@ edition2024/progen_1906_1127_01_copied_parameter	REF.R2	1	0
 edition2024/progen_1906_1127_01_copied_parameter	REL.R2	2	0
 edition2024/progen_1906_1127_01_event_on_dead_column	OWN.C1	1	0
 edition2024/progen_1906_1127_06_borrow_kind_mismatch	REL.R2	1	0
-edition2024/progen_1906_1127_08_oracle_usable	OWN.C2	2	0
 edition2024/progen_1906_1127_14_event_on_dead_column	REL.R2	1	0
 edition2024/progen_1906_1127_43_drop_without_value	REASSIGN.R2	1	0
 edition2024/progen_1906_1127_45_event_on_dead_column	REL.R2	1	0
@@ -366,7 +368,6 @@ extended_temporary	REL.H1	1	0
 field_borrow_through_ref_1073	OWN.C1	1	0
 field_borrow_through_ref_1073	REL.R2	1	0
 field_moves_with_struct_1283	MOVE.R3	3	0
-fields_maybe_all_moved_1583	OWN.C2	1	0
 fields_maybe_all_moved_1583	OWN.C3	1	0
 fmt_macro_args_824	CENSUS.RESULT	2	0
 fnonce_call_conditional	OWN.C5	1	0
@@ -386,6 +387,7 @@ for_element_move_forms	REL.R2	1	0
 for_head_moved_1129_1164	CENSUS.RESULT	1	0
 for_head_moved_1129_1164	G6.F1	0	1
 for_head_moved_1129_1164	LEND.R2	2	0
+for_head_moved_1129_1164	PART.R2	1	0
 for_iter_method_borrow_1347	OWN.C1	1	0
 for_iterator_break_outer	CENSUS.RESULT	2	0
 for_iterator_continue_outer	CENSUS.RESULT	1	0
@@ -468,7 +470,7 @@ known_bugs/1587_loop_two_conditionals	OWN.C3	3	0
 known_bugs/1587_maybe_held_reassign_after_loop	OWN.C3	9	0
 known_bugs/1595_struct_arm_parts_moved	CENSUS.DROP	1	0
 known_bugs/1595_struct_arm_parts_moved	G3	1	0
-known_bugs/1595_struct_arm_parts_moved	OWN.C2	5	0
+known_bugs/1595_struct_arm_parts_moved	OWN.C2	4	0
 known_bugs/1595_struct_arm_parts_moved	OWN.C3	2	0
 known_bugs/1596_downgraded_arm_loan	REL.C2	1	0
 known_bugs/1623_fn_once_param_call	CENSUS.RESULT	1	0
@@ -558,11 +560,9 @@ loop_break_destructure_init_1396	COPY.R3	1	0
 loop_break_ref_lender	INIT.R2	3	0
 loop_break_ref_lender	MOVE.R3	1	0
 loop_break_value_cond_receivers	CENSUS.TRANSFER	1	0
-loop_drop_flags_1026	OWN.C2	1	0
 loop_exit_kept_1000	OWN.C3	5	0
 loop_given_round_1001	OWN.C3	1	0
 loop_runs_on_1057	NOTE.LOOP	1	0
-loop_struct_line_1031	OWN.C2	1	0
 loop_var_name_reuse	CENSUS.TRANSFER	1	0
 macro_write_assert_eq	CENSUS.RESULT	1	0
 manually_drop_maybe_moved_1147	DROP.R2	2	0
@@ -627,6 +627,7 @@ one_line_else_if_rows_1426	LEND.R2	5	0
 one_line_join_below_1392	OWN.C4	7	0
 oneline_if_repoint_1188	REL.H1	1	0
 operator_result_destination_1351	COPY.R3	1	0
+operator_result_struct_fields	PART.R2	1	0
 or_pattern_arms	COPY.R2	1	0
 or_pattern_arms	LEND.R1	1	0
 or_pattern_join_review	CENSUS.TRANSFER	2	0
@@ -645,7 +646,6 @@ p4_box_join	OWN.C2	1	0
 p4_box_types	CENSUS.RESULT	1	0
 p4_declarations	CENSUS.DROP	3	0
 p4_direct_holders	LEND.R1	1	0
-p4_direct_holders	REL.C2	1	0
 p4_indexed_holders	INIT.R2	1	0
 p4_iterator_review	CENSUS.RESULT	3	0
 p4_iterator_review	HOLD.R2	1	0
@@ -772,7 +772,6 @@ rv3_issues/1587_loop_then_two_ifs	OWN.C3	3	0
 rv3_issues/1589_copied_ref_repoint_read_other_arm	REL.R2	1	0
 rv3_issues/1590_box_rebox_in_arm	OWN.C2	1	0
 rv3_issues/1592_match_arm_binding_repoint	REL.R2	1	0
-rv3_issues/1595_struct_moved_in_arm	OWN.C2	1	0
 rv3_issues/1601_box_contents_leg	LEND.R2	2	0
 rv3_issues/1601_box_contents_leg	OWN.C2	1	0
 rv3_issues/1640_for_collect_copied_head_borrow	REL.H1	1	0
@@ -780,7 +779,6 @@ rv3_issues/1650_lender_in_outer_arm	OWN.C3	2	0
 rv3_issues/1650_lender_in_outer_arm	REL.R2	2	0
 rv3_issues/1660_try_after_returning_assign	OWN.C3	3	0
 rv3_issues/1662_arms_mixed_kinds_one_lender	OWN.C1	1	0
-rv3_issues/1674_destructure_assign_in_arm	OWN.C2	1	0
 rv3_issues/1674_field_moved_in_loop_if	OWN.C2	1	0
 rv3_issues/1675_repoint_in_arm	REF.R2	1	0
 rv3_issues/1679_iter_mut_store	CENSUS.TRANSFER	1	0
@@ -897,7 +895,6 @@ struct_literal_moves_1173	MOVE.R3	1	0
 struct_nested_whole_move	MOVE.R3	1	0
 struct_parts_follow_moves_1154_1168	MOVE.R3	6	0
 struct_ref_field_moved_1127	MOVE.R3	1	0
-struct_refilled_partial_drop_1577	OWN.C2	1	0
 t2_result_targets	CENSUS.TRANSFER	1	0
 temp_ref_ends_one_row_1364	HOLD.R2	3	0
 temporary_drop_early_exit	LANE.R1	1	0

@@ -1631,6 +1631,24 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     _ => None,
                 };
                 let Some(field) = field else { continue };
+                // (bk1 W4: a reborrow through the temporary that runs on one
+                // path only, an arm's binding of `match &opt { Some(s) => … }`,
+                // isn't who holds the loan as it is taken: the binding exists
+                // only in its arm. The match (or `if let`) holds it, through
+                // its scrutinee, until an arm binds.)
+                // (A `let … else` binds on its own row, on the one path that
+                // goes on: followed as before; so is a binding on the
+                // scrutinee's own row, `if let Some(x) = &o && …` on one line,
+                // where x exists on that row on the path that matches.)
+                let construct = || self.body.basic_blocks.iter().flat_map(|data| &data.statements)
+                    .find(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(tmp)))
+                    .and_then(|st| self.scrutinee_holder(st.source_info.span));
+                if single && matches!(rv, Rvalue::Ref(..)) && !self.reaches_without_branch(loc, here) && self.row_of(here) != self.row_of(loc) {
+                    if let Some(construct) = construct() {
+                        if best.is_none() { best = Some((construct.into(), false, None)); }
+                        continue;
+                    }
+                }
                 if best.is_some() {
                     continue;
                 }
@@ -3069,7 +3087,22 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         if let Some(t) = table {
             let next = loc.successor_within_block();
             let p = if next.statement_index <= body.basic_blocks[loc.block].statements.len() { t.start_index(next) } else { t.mid_index(*loc) };
+            // (bk1 W4: a variable whose storage isn't live after the issue
+            // doesn't exist there, so it can't hold the loan as it is taken:
+            // `match &opt { Some(s) => … }` binds `s` in its arm, after the
+            // match's own temporary borrowed `opt`. It joins the holders
+            // where its own store gives it the reference.)
+            // (The single renderer's facts only: the default output is 2.x's.)
+            let single = crate::svg_generator::svg_frontend::timeline_panel::single::enabled();
+            storage.seek_after_primary_effect(*loc);
+            let unbound: BTreeSet<String> = origins_of.keys().filter(|_| single)
+                .filter(|l| !storage.get().contains(**l) && cx.names.locals.contains_key(*l))
+                .map(|l| cx.names.locals[l].clone()).collect();
+            let bound: BTreeSet<String> = origins_of.keys()
+                .filter(|l| storage.get().contains(**l) && cx.names.locals.contains_key(*l))
+                .map(|l| cx.names.locals[l].clone()).collect();
             for h in holders_at(p, bi) {
+                if unbound.contains(&h) && !bound.contains(&h) { continue; }
                 if !holders.contains(&h) {
                     holders.push(h);
                 }
@@ -3339,6 +3372,33 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         }
         out
     };
+    // (bk1 W5: an untracked loan whose region rustc's borrow checker must
+    // make outlive the body, because the loan flows (by its location-free
+    // constraints, as NLL counts them) into the return value or a universal
+    // region, is in scope at every point after it is taken: `largest =
+    // &list[0]` of a `largest` that is returned stays borrowed even where
+    // `largest` is overwritten on one path (E0506 in the `&mut` variant).
+    // The location-sensitive run above would end it there, as Polonius
+    // would; rustc doesn't.)
+    // (The single renderer's facts only: the default output is 2.x's.)
+    let outlives_body: BTreeSet<BorrowIndex> = pfacts.filter(|_| crate::svg_generator::svg_frontend::timeline_panel::single::enabled()).map(|f| {
+        let mut succ: BTreeMap<Origin, BTreeSet<Origin>> = BTreeMap::new();
+        for (a, b, _) in &f.subset_base { succ.entry(*a).or_default().insert(*b); }
+        let targets: BTreeSet<Origin> = f.universal_region.iter().copied()
+            .chain(regions_of(body.local_decls[RETURN_PLACE].ty)).collect();
+        // (A constant's loan, `static`, restricts nothing: its holder's last
+        // use is still stated where the location-sensitive run ends it.)
+        untracked.iter().enumerate().filter(|(_, u)| u.param.is_none() && u.source == "untracked").filter(|(_, u)| {
+            let mut seen = BTreeSet::new();
+            let mut work: Vec<Origin> = u.issue.iter().map(|(o, _)| *o).collect();
+            while let Some(o) = work.pop() {
+                if targets.contains(&o) { return true; }
+                if !seen.insert(o) { continue; }
+                work.extend(succ.get(&o).into_iter().flatten().copied());
+            }
+            false
+        }).map(|(i, _)| BorrowIndex::from_usize(base + i)).collect()
+    }).unwrap_or_default();
     let mut terminal_ends = BTreeSet::new();
     // The CFG edges each loan ends on (for `HoldEnd`s below).
     let mut usable_after_release = BTreeSet::new();
@@ -3412,7 +3472,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let restricted: BTreeSet<_> = loans.iter().filter(|l| there.contains(&BorrowIndex::from_usize(l.loan)))
                 .flat_map(|l| l.through.iter().chain(&l.columns)).cloned().collect();
             for b in &here {
-                if there.contains(b) {
+                if there.contains(b) || outlives_body.contains(b) && !diverges {
                     continue;
                 }
                 let Some(li) = loans.iter_mut().find(|l| l.loan == b.index()) else { continue };

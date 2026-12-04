@@ -542,7 +542,14 @@ pub(super) fn resolve<'tcx>(
             let source_path = TransientPlace::new(tcx, source);
             let from_holder = ev.end_places.iter().any(|p| p.local == source.local.index()
                 && source_path.projection.starts_with(&p.projection));
-            if a.0.local == RETURN_PLACE && from_holder { return Some(EndReason::Returned); }
+            // (bk1 W3: only a result that can hold a reference passes the
+            // loan on: `self.n` of `fn get(&self) -> i32` is a copy of the
+            // integer, and the caller's borrow ends when `get` returns.)
+            let carries = |ty: rustc_middle::ty::Ty<'tcx>| ty.walk().any(|g| matches!(g.kind(), rustc_middle::ty::GenericArgKind::Lifetime(_)));
+            if a.0.local == RETURN_PLACE && from_holder {
+                if carries(body.local_decls[RETURN_PLACE].ty) || matches!(&a.1, Rvalue::Ref(..)) { return Some(EndReason::Returned); }
+                return None;
+            }
             if !ev.end_places.iter().any(|p| p.matches(tcx, source)) { return None; }
             let (name, _) = resolved_place_label(tcx, body, facts, a.0)?;
             Some(EndReason::ForwardedTo(vec![EndPlace::new(tcx, a.0, name)]))

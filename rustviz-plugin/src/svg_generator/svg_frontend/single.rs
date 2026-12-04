@@ -2942,6 +2942,9 @@ fn model_arrow_events(
                 out.push((r, ev));
             }
         }
+        if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
+            for (arrow, why) in &skipped { eprintln!("RV3_ARROW_SKIP fn {} {:?} {why}", body.fn_line, arrow); }
+        }
         if contract::enabled() {
             // (Source rows as the code panel numbers them, as marks are.)
             let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
@@ -6384,6 +6387,11 @@ impl<'a> Ctx<'a> {
                             if l.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with('.')));
                         let lender_side = matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name)
                             || end.lent_columns.contains(name) || field_through;
+                        // (bk1 W2: an end on this sample of a loan this column
+                        // neither holds, lends nor is attached to, another
+                        // parameter's caller loan, is that loan's: its holder's
+                        // last use isn't a use of this column's borrow.)
+                        if holder.is_none() && !lender_side && !end.columns.contains(name) { continue; }
                         let kind = end.kind;
                         let mutable = kind.exclusive();
                         let info = self.table.loan(self.body.function, end.loan);
@@ -6948,7 +6956,23 @@ impl<'a> Ctx<'a> {
             .any(|end| runs_exit_end(self.body, self.place, b, end)
                 || b.structure == "fn_exit" && b.point.is_none() && leaves_scope(self.body, self.place, end)
                     && b.route.as_ref().and_then(|r| r.written).is_some_and(|at| end.site.and_then(|site| self.body.exit_positions.get(&site)) == Some(&at)));
-        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path
+        // (bk1 W1: a path that leaves the function through a call that never
+        // returns, `assert_eq!`'s `assert_failed`, folded onto a lane where
+        // the place's own scope ends later: that later end, MIR's
+        // `StorageDead`, is the place's scope end. The leaving path's
+        // cleanup, if any, is the call's own unwind record.)
+        // (Only where the row is shared with a path that goes on: the
+        // diverging path forks off on this very row, inside the macro. A
+        // `panic!` in an arm the student wrote, on a row of its own, is
+        // where that path's line ends, and its scope end is said there.)
+        let lane_of_b = crate::facts::draw_model::lane_of(&self.place.plan.branches, &b.leg, b.row, true);
+        let diverging_exit = b.structure == "fn_exit" && b.at.is_none()
+            && segment_location(b.point).is_some_and(|at| self.body.diverging.contains_key(&at))
+            && leg_arms(&b.leg).iter().any(|(branch, _)| self.body.model.branch_rows.get(branch).is_some_and(|(fork, _)| *fork == Some(b.row)))
+            && self.place.boundaries.iter().any(|o| o.row > b.row
+                && o.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
+                && crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true) == lane_of_b);
+        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 || b.effects.contains(&Fx::Drop) && !drop_reassigns);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
@@ -7504,6 +7528,23 @@ impl<'a> Ctx<'a> {
             let pass = if self.place.locals.iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
             if let Some(line) = lines.iter_mut().find(|l| l.strip_prefix(head.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))) {
                 *line = format!("{n} goes out of scope at the end of {pass}{}", &line[head.len()..]);
+            }
+        }
+        // (bk1 W6: the move that takes the last field out of a struct or
+        // tuple says what its line no longer shows: it is partially moved,
+        // and nothing in it is usable or left to drop.)
+        // (The cell is the stroke's that would start here: the one W6
+        // drops in `place_marks`.)
+        if matches!(self.rap, ResourceAccessPoint::Struct(s) if !s.is_box) && events.contains(&"move") {
+            let lane_of_cell = |leg: &str, row: usize| crate::facts::draw_model::lane_of(&self.place.plan.branches, leg, row, true);
+            let all_moved = self.place.plan.lanes.values().flat_map(|l| &l.spans)
+                .filter(|sp| !sp.jump && sp.from == b.row && sp.state.init == "partly")
+                .find_map(|sp| stroke_cell(self.body, self.table, self.place, self.rap, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
+                    .filter(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
+                        && titles::trunk_ends_at_fields(self.table, self.body.function, name, &|n| obs.related(n))));
+            if let Some(cell) = all_moved.and_then(|obs| obs.cell.ok()) {
+                let moved = cell.parts.as_ref().map(|p| p.moved.clone()).unwrap_or_default();
+                if !moved.is_empty() { lines.push(hm::state_fields_all_moved(name, &moved)); }
             }
         }
         let keys = (0..lines.len()).map(|i| checkpoints.iter().rev().find(|(start, _)| *start <= i).and_then(|(_, key)| *key)).collect();
@@ -8608,6 +8649,18 @@ fn render_with(
             // lane's last mark before (D30.2: no stub past the last use).
             // Any other end at no mark is reported (`RV3_UNDRAWN_END`).
             let mut spans: Vec<crate::facts::draw_model::LaneSpan> = lane_plan.spans.clone();
+            // (bk1 W6: a struct or tuple every field of which was moved out
+            // holds nothing usable and nothing to drop (`let (a, b) = pair;`,
+            // E0382 on any use of `pair`; MIR never drops it): its line ends
+            // at the move, as 2.x's `trunk_ends_at_fields` ends it (D15/D29:
+            // a line ends where its value ends). Its scope end is still a
+            // dot.)
+            if matches!(rap, ResourceAccessPoint::Struct(s) if !s.is_box) {
+                spans.retain(|sp| sp.jump || sp.state.init != "partly"
+                    || !stroke_cell(body, &vd.state_table, place, rap, &sp.leg, sp.from, &sp.state, &lane_of_cell, Some(&sp.leg), false, false)
+                        .is_some_and(|obs| obs.cell.ok().is_some_and(|c| c.init == crate::facts::table::Init::Partly)
+                            && titles::trunk_ends_at_fields(&vd.state_table, body.function, rap.name(), &|n| obs.related(n))));
+            }
             {
                 let dead_at = |row: usize| place.observations.iter().any(|(l, ps)| lane_at(l, row) == *lane
                     && ps.iter().find(|o| o.row >= row).is_some_and(|o| o.row == row && o.state.as_ref().is_some_and(|s| s.reference_live == Some(false))));
@@ -9702,7 +9755,9 @@ fn render_with(
                 let title = texts.join("&lt;br&gt;");
                 let x = width + 12 + index as i32 * 18;
                 let rv = Rv::new(rv_attrs::NOTE).var(name).row(display_row).identity(&if enabled() { identity.attrs(body.function.body.index.as_u32()) } else { String::new() }).attrs();
-                let svg = format!("<text x=\"{x}\" y=\"{}\" class=\"tooltip-trigger\"{rv} data-tooltip-text=\"{title}\">◆</text>", y + 4);
+                // (bk1: the theme's text colour, as the caption's, so the
+                // diamond shows on every theme; an unstyled <text> is black.)
+                let svg = format!("<text x=\"{x}\" y=\"{}\" class=\"tooltip-trigger\" style=\"fill:var(--rv-caption)\"{rv} data-tooltip-text=\"{title}\">◆</text>", y + 4);
                 ensure_owner_entry(output, -1).0.dots.push_str(&svg);
                 note_width = note_width.max(x + 12);
                 bottom = bottom.max(y + 5);
