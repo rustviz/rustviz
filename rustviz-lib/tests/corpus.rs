@@ -46237,7 +46237,7 @@ fn diverging_first_arm_stops_on_its_own_row_1876() {
             assert_contract_connectivity(fixture, Some(column));
         }
         let svg = run_with_local_backend("nested_sibling_exit_1876").timeline_panel_string();
-        check_review_tip(&svg, "(temporary)@L11:dot:", &["temporary value is dropped here (on the Else path)"], &[]);
+        check_review_tip(&svg, "(temporary)@L11:dot:", &["the temporary created by make(c), is dropped here (on the Else path)"], &["goes out of scope when the match ends"]);
         for (fixture, row) in [("one_line_diverging_arm_1295", 11), ("nested_sibling_exit_1876", 6)] {
             let svg = run_with_local_backend(fixture).timeline_panel_string();
             check_review_tip(&svg, &format!("n@L{row}:dot:"), &["If the function returns", "copied to the caller", "goes out of scope here"], &[]);
@@ -52896,7 +52896,8 @@ fn p4_temporary_alternatives_share_one_move_with_two_remainders() {
             && m["after"] == expected));
     }
     check_review_tip(&rv.timeline_panel_string(), "(temporary)@L85:dot:move",
-        &["Depending on which alternative matched", "nothing left to drop", "still owns part"],
+        if single_mode() { &["Part of (temporary)'s value is moved out into x", "what is left in (temporary) to drop depends on the path"] }
+        else { &["Depending on which alternative matched", "nothing left to drop", "still owns part"] },
         &["(temporary) keeps the rest"]);
     let arrays = run_with_local_backend("temporary_let_else_update_matched_field");
     let temps = fact_body(arrays.facts().unwrap(), "main")["temps"].as_array().unwrap();
@@ -52909,7 +52910,8 @@ fn p4_temporary_guarded_drop_and_promoted_operands() {
     // ElaborateDrops checks the payload's boolean flag after the guard.
     let split = run_with_local_backend("scrutinee_temp_split_1386");
     check_review_tip(&split.timeline_panel_string(), mode_text("(temporary)@L41:dot:branch_join+temporary_drop", "(temporary)@L41:dot:temporary_drop+branch_join"),
-        &["whatever that arm's pattern didn't move out of it", "runtime drop flag"], &[]);
+        if single_mode() { &["with what is left of its value (the parts not moved out)", "runtime drop flag"] }
+        else { &["whatever that arm's pattern didn't move out of it", "runtime drop flag"] }, &[]);
     // Only Ok reaches this break, and its only String was moved to s.
     let loop_body = fact_body(split.facts().unwrap(), "while_let");
     assert!(!row_facts(loop_body, 132).iter().any(|f| f["ev"] == "TempDrop"));
@@ -53005,9 +53007,16 @@ fn scrutinee_constructor_dot_uses_the_pronounced_article_1950() {
 #[test]
 fn temp_review_guarded_drop_keeps_scope_and_payload_distinct() {
     let rv = run_with_local_backend("scrutinee_temp_split_1386");
-    check_review_tip(&rv.timeline_panel_string(), mode_text("(temporary)@L41:dot:branch_join+temporary_drop", "(temporary)@L41:dot:temporary_drop+branch_join"),
+    // Single mode: the drop dot names the temporary's creator and says what the
+    // arm left in it (the parts its pattern didn't move out) and the drop flag.
+    let id = mode_text("(temporary)@L41:dot:branch_join+temporary_drop", "(temporary)@L41:dot:temporary_drop+branch_join");
+    let wanted: &[&str] = if single_mode() {
+        &["the temporary created by make_opt(), is dropped here", "with what is left of its value (the parts not moved out)", "runtime drop flag"]
+    } else {
         &["goes out of scope when the match ends", "after the arm that ran",
-          "whatever that arm's pattern didn't move out of it", "if anything still needs dropping", "runtime drop flag"],
+          "whatever that arm's pattern didn't move out of it", "if anything still needs dropping", "runtime drop flag"]
+    };
+    check_review_tip(&rv.timeline_panel_string(), id, wanted,
         &["This temporary Option<String> is dropped when the match ends"]);
 }
 
@@ -53041,7 +53050,7 @@ fn temp_review_promoted_call_argument_has_no_local_drop() {
         assert!(!titles.iter().any(|s| s.contains(false_text)), "{false_text}");
     }
     assert!(rv_elements(&rv.timeline_panel_string(), "(temporary)@L25:").iter()
-        .any(|(_, t, ..)| t.contains(mode_text("goes out of scope", "temporary value is dropped here"))), "the runtime Err still ends");
+        .any(|(_, t, ..)| t.contains(mode_text("goes out of scope", "the temporary created by Err(message), is dropped here"))), "the runtime Err still ends");
 }
 
 #[test]
@@ -53089,7 +53098,7 @@ fn temp_review_cleanup_follows_each_propagating_edge() {
     let svg = rv.timeline_panel_string();
     check_review_tip(&svg, "(temporary)@L61:dot:owner_go_out_of_scope", &[
         "this call never returns",
-        "kept alive past the end of its statement",
+        mode_text("kept alive past the end of its statement", "kept this temporary alive past the end of its statement"),
         "If the call unwinds, the temporary is dropped during cleanup",
     ], &[]);
     assert!(rv_elements(&svg, "(temporary)@L62:dot:owner_go_out_of_scope").is_empty(),
@@ -55620,7 +55629,7 @@ fn issue_1966_temporaries_start_at_their_creation() {
     for (fixture, acquisition, clause, drop_mark, drop_clause) in [
         ("book/c8_15_vec_for_by_value", "(temporary)@L3:dot:acquire",
             "The iterator lives through the loop and is dropped when the loop exits",
-            "(temporary)@L5:dot:temporary_drop", "is dropped when the `for` loop ends"),
+            "(temporary)@L5:dot:temporary_drop", mode_text("is dropped when the `for` loop ends", "is dropped here, when the `for` loop ends")),
         ("book/c10_03_trait_impl", "(temporary)@L18:dot:acquire+temporary_drop",
             "holds the value that summarize returns",
             "(temporary)@L18:dot:acquire+temporary_drop", "is dropped at the end of this statement"),
@@ -60531,4 +60540,21 @@ fn single_intu8_holder_titles_keep_each_lender_borrowed_once() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+// st1: a `for` loop's iterator needs drop, so it is a place with a stroke
+// from its creation (the `into_iter` call's result) to its drop at the
+// loop's end. Fails on intU8, where only the drop dot existed.
+#[test]
+fn st1_for_iterator_temporary_has_a_stroke_between_creation_and_drop() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c8_15_vec_for_by_value").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L3:dot:acquire", &["A temporary holds the iterator that into_iter returns"], &["holds a value"]);
+    check_review_tip(&svg, "(temporary)@L5:dot:temporary_drop",
+        &["the `for` loop's iterator", "is dropped here, when the `for` loop ends"], &["goes out of scope"]);
+    let strokes: Vec<_> = rv_elements(&svg, "(temporary)@L").into_iter().filter(|(id, ..)| id.contains(":line:")).collect();
+    assert!(!strokes.is_empty(), "the iterator has no stroke");
+    // The Vec's String elements are owned by the iterator: the stroke says it
+    // owns a resource (IntoIter<String> needs drop), not a bare "value".
+    assert!(strokes.iter().any(|(_, tip, ..)| tip.contains("is the owner of the resource")), "{strokes:?}");
 }

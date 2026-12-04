@@ -279,7 +279,13 @@ pub(super) fn collect<'tcx>(
     for (bb, block) in body.basic_blocks.iter_enumerated() {
         if let TerminatorKind::Call { destination, func, fn_span, .. } = &block.terminator().kind {
             if let Some(local) = destination.as_local() {
-                call_results.entry(local).or_default().push(cx.call_name(*fn_span, func, body.terminator_loc(bb)));
+                // (A `for` loop's `into_iter` call has the iterator expression's span:
+                // its HIR node is a call inside that expression, not the call itself.)
+                let name = match func.const_fn_def() {
+                    Some((def, _)) if tcx.lang_items().into_iter_fn() == Some(def) => "into_iter".to_owned(),
+                    _ => cx.call_name(*fn_span, func, body.terminator_loc(bb)),
+                };
+                call_results.entry(local).or_default().push(name);
             }
         }
     }

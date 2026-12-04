@@ -506,10 +506,11 @@ fn elems_moved(d: &Dot) -> bool {
     d.tip.trim_start_matches("• ").starts_with(&format!("{}[", d.var))
 }
 
-/// A pattern's move of part of a scrutinee temporary's value, which keeps
-/// the rest (#1386): its line goes on to its drop.
+/// A move of part of a temporary's value, which keeps the rest (#1386: a
+/// pattern's move out of a scrutinee temporary; "x.0 is moved out of x into
+/// a; x keeps the rest"): its line goes on to its drop.
 fn temp_keeps_rest(d: &Dot) -> bool {
-    d.tip.contains("'s value into ") && d.tip.contains(" keeps the rest")
+    d.tip.contains(" keeps the rest") && (d.tip.contains("'s value into ") || d.tip.contains(" is moved out of "))
 }
 
 const WHOLE_RESTRICTED: &str = "can't be used as a whole";
