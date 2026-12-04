@@ -92,6 +92,17 @@ fn ident(c: char) -> bool {
 
 /// `name` occurs in `text` as a whole name (not inside another).
 pub fn names(text: &str, name: &str) -> bool {
+    // (fx5: a place written as words ("a shared reference to x") that starts
+    // a sentence is capitalized, not in code font.)
+    if name.contains(' ') && name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+        let mut chars = name.chars();
+        let capitalized = chars.next().map(|c| c.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default();
+        if names_exact(text, &capitalized) { return true; }
+    }
+    names_exact(text, name)
+}
+
+fn names_exact(text: &str, name: &str) -> bool {
     // (One of several holders, the facts' `a|b`, is said "a or b": each named.)
     if name.contains('|') && !name.contains(' ') && !name.contains("||") { return name.split('|').all(|part| names(text, part)); }
     // (`clean` collapses a text's whitespace runs; read a name, the

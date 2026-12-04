@@ -59780,7 +59780,7 @@ fn tr1_transfer_clause(fixture: &str, required: &[&str]) {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend(fixture).timeline_panel_string();
     let marks = common::contract::svg_marks(&svg);
-    assert!(marks.iter().any(|m| required.iter().all(|s| m.text.contains(s))),
+    assert!(marks.iter().any(|m| required.iter().all(|s| has_note(&m.text, s))),
         "{fixture}: no carrying mark states {required:?}");
 }
 
@@ -62451,7 +62451,8 @@ fn fx2_tips(name: &str) -> Vec<String> {
     rv_elements(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect()
 }
 
-fn fx2_says(tips: &[String], text: &str) { assert!(tips.iter().any(|t| t.contains(text)), "no tooltip says {text:?}"); }
+// (fx5: a sentence that starts with words, not a code name, is capitalized; has_note takes either.)
+fn fx2_says(tips: &[String], text: &str) { assert!(tips.iter().any(|t| has_note(t, text)), "no tooltip says {text:?}"); }
 
 fn fx2_never_says(tips: &[String], text: &str) {
     if let Some(t) = tips.iter().find(|t| t.contains(text)) { panic!("a tooltip says {text:?}: {t}"); }
@@ -62688,4 +62689,110 @@ fn loop_end_dot_ends_a_column_d30() {
         let false_holds: Vec<&String> = marks.iter().filter(|m| m.tip.contains(&format!("{var} still holds"))).map(|m| &m.tip).collect();
         assert!(false_holds.is_empty(), "{fixture}: {var} holds nothing at L{line}: {false_holds:?}");
     }
+}
+
+/// A tooltip with its code-font spans marked `«…»` (the plain text is the
+/// same with the marks removed).
+fn code_marked(tip: &str) -> String {
+    let mut out = String::new();
+    let mut rest = tip;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let end = rest[start..].find('>').map_or(rest.len(), |e| start + e + 1);
+        let tag = &rest[start..end];
+        out.push_str(if tag.starts_with("</span") { "»" } else if tag.starts_with("<span") { "«" } else { "" });
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn code_marked_tips(fixture: &str) -> Vec<(String, String)> {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    doc.descendants().filter_map(|n| Some((n.attribute("data-rv-id")?.to_owned(), code_marked(n.attribute("data-tooltip-text")?)))).collect()
+}
+
+/// cx-rv3-fx5: only code is in code font. A place written as words ("the
+/// temporary created by the for loop over v", "a shared reference to x",
+/// "field a of p", "the Some payload of o") has just its names in code font.
+#[test]
+fn single_fx5_prose_is_never_in_code_font() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut seen = false;
+    for fixture in ["fx5_loop_phrases", "arrow_tracks_1300", "aggregate_hold_end_1941", "approx_closure_body_133", "arm_value_after_early_exit_1501",
+        "book/c9_05_early_err_return", "book/c15_02_cons_list", "box_deref_write_1345", "aggregate_operand_loans_1657"] {
+        for (id, tip) in code_marked_tips(fixture) {
+            let mut rest = tip.as_str();
+            while let Some(open) = rest.find('«') {
+                let close = rest[open..].find('»').map_or(rest.len(), |c| open + c);
+                let span = &rest[open + '«'.len_utf8()..close];
+                seen = true;
+                for lead in ["the ", "a ", "an ", "field ", "element ", "each "] {
+                    assert!(!span.starts_with(lead), "{fixture}: {id}: prose in code font: «{span}» in {tip}");
+                }
+                for word in [" of ", " by ", " to ", " from ", " over ", " payload "] {
+                    assert!(!span.contains(word), "{fixture}: {id}: prose in code font: «{span}» in {tip}");
+                }
+                rest = &rest[close.min(rest.len() - 1)..];
+                rest = &rest[rest.chars().next().map_or(0, char::len_utf8)..];
+            }
+        }
+    }
+    assert!(seen);
+    let tips = code_marked_tips("fx5_loop_phrases");
+    let has = |text: &str| tips.iter().any(|(_, t)| t.contains(text));
+    assert!(has("the temporary created by the «for» loop over «v» is dropped"), "{tips:?}");
+    assert!(has("The value previously taken from «v» is passed to the «for» loop"), "{tips:?}");
+    assert!(has("the «Some» payload of «o»"), "{tips:?}");
+    assert!(!tips.iter().any(|(_, t)| t.contains("«the temporary created by") || t.contains("«the value previously")), "{tips:?}");
+}
+
+/// cx-rv3-fx5, D28: a `?` in an `if` condition, `match` scrutinee or `while`
+/// condition qualifies only its head and the bindings it feeds, never the
+/// body's statements (fx4 qualified the whole compound statement).
+#[test]
+fn single_fx5_question_mark_in_a_head_does_not_qualify_the_body() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    const OK: &str = "on the successful `?` at ";
+    let svg = run_with_local_backend("fx5_try_in_heads").timeline_panel_string();
+    for (id, must, must_not) in [
+        // The binding the head's `?` feeds.
+        ("m@L4:dot:", &["(on the successful `?` at L4:C27 path)"][..], &["L6:C17"][..]),
+        ("n@L9:dot:", &["(on the successful `?` at L9:C11 path)"], &[]),
+        // A `?` inside the body is qualified by its own `?` only.
+        ("a@L6:dot:", &["(on the successful `?` at L6:C17 path)"], &["L4:C27"]),
+        // The body's later statements run only if the head's `?` succeeded,
+        // but are not that `?`'s statement.
+        ("m@L5:dot:", &["m is read-only while the borrow is live"], &[OK]),
+        ("a@L7:dot:", &["a is read-only while the borrow is live"], &[OK]),
+        ("t@L7:dot:", &["println! borrows t for formatting"], &[OK]),
+        ("t@L10:dot:", &["println! borrows t for formatting"], &[OK]),
+        ("t@L13:dot:", &["println! borrows t for formatting"], &[OK]),
+        ("t@L16:dot:", &["println! borrows t for formatting"], &[OK]),
+        ("b@L16:dot:", &["b is read-only while the borrow is live"], &[OK]),
+    ] {
+        check_review_tip(&svg, id, must, must_not);
+    }
+}
+
+/// cx-rv3-intI, D31: a binding declared inside a loop body goes out of scope
+/// at the end of every pass, so its loop-end dot says so and what is dropped
+/// (nothing, for a Copy `i32`). Main drew "x still holds its value where the
+/// loop goes back to its start", which hides that x's storage ends each
+/// pass. A place declared before the loop (`p`, assigned again in the body)
+/// goes round with the loop and keeps the "still holds" sentence.
+#[test]
+fn single_inti_loop_body_local_goes_out_of_scope_each_pass_d31() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // `for x in v` (L33-42): x is the loop's own binding.
+    let svg = run_with_local_backend("copy_local_exit_scope_1348").timeline_panel_string();
+    check_review_tip(&svg, "x@L42:dot:loop_end",
+        &["x goes out of scope at the end of each pass; nothing is dropped"],
+        &["still holds", "goes back to its start", "is dropped here"]);
+    // `let mut p` is declared before the `loop` (L16).
+    let svg = run_with_local_backend("chain_wording_other_fn_1002").timeline_panel_string();
+    check_review_tip(&svg, "p@L21:dot:loop_end",
+        &["p still holds its resource where the loop goes back to its start"],
+        &["each pass", "nothing is dropped"]);
 }

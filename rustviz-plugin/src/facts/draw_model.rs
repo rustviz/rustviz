@@ -1134,6 +1134,8 @@ pub(crate) struct Routes {
     pub diverging: Vec<(usize, String, rustc_middle::mir::Location, bool)>,
     pub terminal_targets: Vec<Option<rustc_span::Span>>,
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
+    /// The locals that are the program's own bindings (not temporaries).
+    pub bindings: BTreeSet<Local>,
     /// Per leaving arm (leg label) whose written exits are all `break`s or
     /// `continue`s, the spans of the loops and blocks they leave.
     pub break_targets: BTreeMap<String, Vec<rustc_span::Span>>,
@@ -2246,6 +2248,11 @@ pub(crate) struct ModelBoundary {
     /// A loop's closing brace (`loop_end`): the loop the place's line goes
     /// round, or runs on in.
     pub looped: Option<LoopSpan>,
+    /// D31: at a `loop_end`, the place's storage is inside the loop body
+    /// (a binding declared in it), so it goes out of scope at the end of
+    /// every pass, not once after the loop.
+    #[serde(skip)]
+    pub pass_scope: bool,
     /// A call that never returns (`never_returns`), as written.
     pub call: Option<String>,
     /// That call's MIR location, and whether it starts a panic.
@@ -2262,7 +2269,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, call: None, never_returns: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -6854,6 +6861,7 @@ impl BodyModel {
             matches!(exit.kind, ExitKind::Break | ExitKind::Continue).then_some(())?;
             exit.target.map(|t| tcx.hir_span(t).source_callsite())
         }).collect();
+        routes.bindings = facts.bindings.locals.keys().copied().collect();
         routes.decl_spans = body.local_decls.iter_enumerated().map(|(l, d)| (l, d.source_info.span.source_callsite())).collect();
         // The loops and blocks an arm whose written exits are all `break`s
         // or `continue`s leaves: a path the model counts as returning (the
@@ -8986,7 +8994,13 @@ impl BodyModel {
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
                 if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
-                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), sites: vec![site], ..Default::default() });
+                // (D31: a binding declared inside the loop's body, a `for`
+                // pattern or a `let` in the block: its storage ends with
+                // each pass. A temporary, or a place declared before the
+                // loop, goes round with the loop.)
+                let pass_scope = locals.iter().any(|l| routes.bindings.contains(l)
+                    && routes.decl_spans.get(l).is_some_and(|d| lp.span.contains(*d)));
+                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, sites: vec![site], ..Default::default() });
             }
         }
         if std::env::var_os("RV3_SEAM_CENSUS").is_some() {

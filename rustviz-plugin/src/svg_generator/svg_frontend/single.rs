@@ -442,7 +442,7 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     use rustc_middle::mir::TerminatorKind;
     let labels = path_labels(tcx, facts);
     // (The `?`'s Continue block, its switch's block, and its label.)
-    let mut continues: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock, String, rustc_span::Span)> = Vec::new();
+    let mut continues: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock, String, Vec<rustc_span::Span>)> = Vec::new();
     for switch in &facts.switches {
         let Some(branch) = switch.branch else { continue };
         let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
@@ -463,18 +463,32 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
             .map(|(_, d)| d.val) else { continue };
         let Some((_, block)) = targets.iter().find(|(value, _)| *value == continue_idx) else { continue };
         // The statement the `?` is written in (or, for a block's tail
-        // expression, that expression).
-        let mut statement = expr.span;
+        // expression, that expression). A `?` in the head of a compound
+        // statement (an `if` or `while` condition, a `match` scrutinee, a
+        // `for` iterator) has only that head, and the arm patterns that
+        // bind from it, never the body's statements (fx5).
+        let mut statement = vec![expr.span];
         let mut child = expr.span;
+        let mut child_id = expr.hir_id;
         for (_, node) in tcx.hir_parent_iter(expr.hir_id) {
             match node {
-                Node::Stmt(stmt) => { statement = stmt.span; break; }
-                Node::LetStmt(local) => { statement = local.span; break; }
+                Node::Stmt(stmt) => { statement = vec![stmt.span]; break; }
+                Node::LetStmt(local) => { statement = vec![local.span]; break; }
                 Node::Expr(parent) => {
+                    match parent.kind {
+                        ExprKind::Closure(_) => { statement = vec![parent.span]; break; }
+                        ExprKind::If(cond, ..) if cond.hir_id == child_id => { statement = vec![cond.span]; break; }
+                        // (Another `?`'s operand is part of that `?`'s statement, not a head.)
+                        ExprKind::Match(scrutinee, arms, source) if scrutinee.hir_id == child_id && !matches!(source, MatchSource::TryDesugar(_)) => {
+                            statement = std::iter::once(scrutinee.span).chain(arms.iter().map(|arm| arm.pat.span)).collect();
+                            break;
+                        }
+                        _ => {}
+                    }
                     child = parent.span;
-                    if matches!(parent.kind, ExprKind::Closure(_)) { statement = child; break; }
+                    child_id = parent.hir_id;
                 }
-                _ => { statement = child; break; }
+                _ => { statement = vec![child]; break; }
             }
         }
         if !continues.iter().any(|(b, _, l, _)| *b == block && l == label) { continues.push((block, switch_block, label.clone(), statement)); }
@@ -492,7 +506,7 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         for index in 0..=body[bb].statements.len() {
             let at = rustc_middle::mir::Location { block: bb, statement_index: index };
             let span = body.source_info(at).span.source_callsite();
-            let labels: Vec<String> = continues.iter().filter(|(c, _, _, statement)| dom.dominates(*c, bb) && statement.contains(span))
+            let labels: Vec<String> = continues.iter().filter(|(c, _, _, statement)| dom.dominates(*c, bb) && statement.iter().any(|s| s.contains(span)))
                 .map(|(_, _, l, _)| l.clone()).collect();
             if !labels.is_empty() { out.insert(at, labels); }
         }
@@ -4049,7 +4063,15 @@ impl<'a> Ctx<'a> {
                 if lp.ends {
                     events.push("loop_end");
                     let what = if self.rap.is_ref() { "reference" } else { res };
-                    lines.push(format!("{n} still holds its {what} where the loop goes back to its start"));
+                    if b.pass_scope {
+                        // D31: a binding of the loop body goes out of scope
+                        // every pass; say what that drops.
+                        let dropped = if self.rap.is_ref() || self.rap.drops_nothing() { "nothing is dropped".to_owned() }
+                            else { format!("its {what} is dropped here") };
+                        lines.push(format!("{n} goes out of scope at the end of each pass; {dropped}"));
+                    } else {
+                        lines.push(format!("{n} still holds its {what} where the loop goes back to its start"));
+                    }
                 } else {
                     use crate::svg_generator::data::LoopExits;
                     events.push(if self.rap.is_ref() { "ref_go_out_of_scope" } else { "owner_go_out_of_scope" });
@@ -6516,7 +6538,9 @@ fn render_with(
                     if !labels.is_empty() {
                         let parts: Vec<String> = labels.iter().enumerate()
                             .map(|(i, l)| if i == 0 { (*l).clone() } else { l.trim_start_matches("successful ").to_owned() }).collect();
-                        let phrase = format!("the {} path", styled_name_html(&and_list(&parts)));
+                        // (fx5: all words, with the `?` in backticks as elsewhere in
+                        // the tooltips; no code font around the sentence's words.)
+                        let phrase = format!("the {} path", and_list(&parts));
                         lines = lines.into_iter().map(|line| if line.contains("successful `?`") { line } else { format!("{} (on {phrase})", line.trim_end_matches('.')) }).collect();
                     }
                 }

@@ -1370,7 +1370,9 @@ pub(super) fn dot(
     if !k.needs_drop || k.reference { m.forbidden.push(req("DROP.F1", kind, "drop_word", &[&var])); }
     // (A call that never returns: as a panic unwinds out of it, every
     // place of the frame goes out of scope there.)
-    let ends_here = members.iter().any(|b| b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)))
+    // (D31: a loop body's own binding goes out of scope at the end of each
+    // pass, which its loop-end dot states.)
+    let ends_here = members.iter().any(|b| b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)) || b.pass_scope)
         || structures.contains("fn_exit") || structures.contains("cleanup") || structures.contains("never_returns")
         || members.iter().any(|b| b.at.is_some_and(|at| ctx.body.diverging.contains_key(&at)));
     if !ends_here { m.forbidden.push(req("DROP.F2", kind, "out_of_scope", &[&var])); }
