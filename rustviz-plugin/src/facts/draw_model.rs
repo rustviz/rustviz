@@ -349,6 +349,24 @@ pub(crate) fn live_value(p: &Permission) -> bool {
     p.has_value() && p.reference_live != Some(false)
 }
 
+/// geoR (M2): whether a boundary draws a mark of its own, the one notion of
+/// "drawn" the lane plan, the terminal producers and the renderer share.
+/// - A storage boundary with nothing to state (a `Lifetime` cell start or
+///   end with no effect, attachment, call, binding or staging, on a row or
+///   a cleanup) is silent.
+/// - The fork or join of a branch that doesn't divide the place, where the
+///   place doesn't change, draws no dot.
+/// - Otherwise a selected dot, or a structural mark, is drawn.
+pub(crate) fn painted(b: &ModelBoundary, branches: &BTreeMap<String, PlaceBranch>) -> bool {
+    let silent = b.selection == Selection::Lifetime && b.effects.is_empty() && b.attachment.is_none()
+        && b.call.is_none() && b.binds.is_none() && b.staged.is_none() && matches!(b.structure, "row" | "cleanup");
+    if silent { return false; }
+    if matches!(b.structure, "fork" | "join") {
+        return b.changed || b.branch.as_ref().is_some_and(|k| branches.get(k).is_some_and(|pb| pb.forks));
+    }
+    b.selection.is_dot() || matches!(b.structure, "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup" | "loop_end" | "loop_exit" | "never_returns" | "break_jump")
+}
+
 /// The state where several edges meet with no join cell of their own (a
 /// break target): a value present on some incoming paths only is "maybe";
 /// a loan or a missing part on any path counts.
@@ -2272,6 +2290,12 @@ pub(crate) struct ModelBoundary {
     /// geoM: why a merge join's place may have no value (`moved`,
     /// `unassigned`), from its incoming edges' cells, when they agree.
     pub merge_cause: Option<&'static str>,
+    /// geoR (M2): a place's own end in the cleanup on the join row of a
+    /// branch that divides it, on an arm that goes on into the join, for a
+    /// place it holds from before its fork: it runs after the arms meet, so
+    /// its mark is drawn after the join, on the lane the branch leaves
+    /// (`mark_lane`), never above the join in its band: that lane.
+    pub after_join: Option<String>,
     /// A call that never returns (`never_returns`), as written.
     pub call: Option<String>,
     /// That call's MIR location, and whether it starts a panic.
@@ -2288,7 +2312,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, looped_exit: None, imaginary: false, merge_cause: None, call: None, never_returns: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -2894,6 +2918,13 @@ pub(crate) fn lane_of(branches: &BTreeMap<String, PlaceBranch>, leg: &str, row: 
     lane
 }
 
+/// geoR: the lane a boundary's mark is drawn on: its leg's at its row
+/// (`lane_of`), or past the join for an end after the join
+/// (`ModelBoundary::after_join`).
+pub(crate) fn mark_lane(branches: &BTreeMap<String, PlaceBranch>, b: &ModelBoundary) -> String {
+    b.after_join.clone().unwrap_or_else(|| lane_of(branches, &b.leg, b.row, true))
+}
+
 /// An arm's lane label: the lane its branch leaves, then the arm.
 pub(crate) fn arm_lane(lane: &str, key: &str, index: usize) -> String {
     if lane.is_empty() { format!("{key}.{index}") } else { format!("{lane}/{key}.{index}") }
@@ -2969,6 +3000,38 @@ pub(crate) fn lane_plan(
                 b.arms.iter().map(|a| (a.index, a.rows, a.exit_row(), a.leaves_branch(), a.breaks_to)).collect::<Vec<_>>());
         }
     }
+    // geoR (M2, D30.2): a reference's line ends at its last use on the path
+    // where it is used. Where a leg's reference goes from live to dead on a
+    // row with no drawn mark of the leg's (a parameter never used, dead
+    // from its first point; an end the renderer says nothing of, D12, is
+    // trimmed there, `single.rs`), the path never uses it from
+    // its last drawn site on: it is dead there on this path, so no stroke
+    // runs past the last use. (rustc's liveness is a may-property: live at
+    // the fork because the other arm uses it.)
+    // (Not across a branch nested in the leg, whose arms carry the live
+    // reference in between: the change is on those arms, drawn there.)
+    let nested_between = |leg: &str, a: usize, b: usize| { let mine = leg_arm_list(leg);
+        per_leg.iter().any(|(l, ps)| { let theirs = leg_arm_list(l);
+            theirs.len() > mine.len() && mine.iter().all(|x| theirs.contains(x))
+                && ps.iter().any(|o| o.row >= a && o.row <= b && o.state.as_ref().is_some_and(|s| s.reference_live == Some(true))) }) };
+    let mut per_leg_owned = per_leg.clone();
+    for (leg, points) in per_leg_owned.iter_mut() {
+        let drawn_at = |row: usize| boundaries.iter().any(|b| b.leg == *leg && b.row == row && painted(b, branches));
+        for i in 1..points.len() {
+            let (Some(was), Some(now)) = (points[i - 1].state.clone(), points[i].state.clone()) else { continue };
+            let unlived = |p: &Permission| Permission { reference_live: None, ..p.clone() };
+            if was.reference_live != Some(true) || now.reference_live != Some(false) || unlived(&was) != unlived(&now) { continue; }
+            let row = points[i].row;
+            if drawn_at(row) || nested_between(leg, points[i - 1].row, row) { continue; }
+            let mut j = i;
+            while j > 0 && points[j - 1].state.as_ref() == Some(&was) && !(points[j - 1].row < row && drawn_at(points[j - 1].row))
+                && !(j < i && nested_between(leg, points[j - 1].row, points[j].row)) {
+                if let Some(s) = points[j - 1].state.as_mut() { s.reference_live = Some(false); }
+                j -= 1;
+            }
+        }
+    }
+    let per_leg = &per_leg_owned;
     let mut out: BTreeMap<String, PlaceLane> = BTreeMap::new();
     out.insert(String::new(), PlaceLane { parent: None, arm: None, spans: Vec::new() });
     for (key, parent) in &lanes_of {
@@ -3172,6 +3235,7 @@ pub(crate) fn lane_plan(
         // the nearest leg it leaves past the loop or block it breaks out
         // of, the target where its path goes on.
         if let Some(end) = arm_of(leg).filter(PlaceArm::leaves_branch).and_then(|arm| arm.breaks_to) {
+            let mut join_row = end;
             // (On the target's row, its join site if it has one: the merged
             // state lands after the row's other points, `loop_exits`.)
             if let Some((anc, next)) = ancestors.iter().find_map(|anc| at_target(per_leg.get(anc)?, end, last.row, merge_sites).map(|o| (anc, o))) {
@@ -3192,6 +3256,25 @@ pub(crate) fn lane_plan(
                     // states: beside the code it skips, to the loop's exit row.)
                     break_jumps.push((lane, last.row, lp.end, state.clone(), leg.clone(),
                         RowSites { from: Some(last.site), to: Some(next.site), rule: "loop_exit" }));
+                } else if let Some((state, join_site)) = last.state.as_ref().filter(|s| at_break && live_value(s)).and_then(|s| {
+                    // geoR (D35 a): a cross-lane break port. A `break` from an
+                    // arm nested in a loop test's arm (a `while` body's `if`)
+                    // whose lane isn't the one the test's join is on: its
+                    // jump goes beside the code it skips, from the `break` on
+                    // its own lane, and slants into that join's port.
+                    let arms = leg_arm_list(leg);
+                    // (The test is the loop's head, its join the loop's
+                    // closing brace, and the `break` leaves that loop.)
+                    arms[..arms.len().saturating_sub(1)].iter().rev().find_map(|(k, _)| {
+                        let b = branches.get(k).filter(|b| b.forks)?;
+                        let j = b.join.filter(|&j| j <= end && loops.iter().any(|lp| Some(lp.head) == b.fork && lp.end == j))?;
+                        let ps = per_leg.get(&b.parent)?;
+                        let jo = ps.iter().find(|o| o.row == j && join_sites.get(k).is_some_and(|js| js.contains(&o.site))).or_else(|| ps.iter().find(|o| o.row == j))?;
+                        (lane != lane_of(branches, &b.parent, j, true)).then(|| (s.clone(), j, jo.site))
+                    })
+                }).map(|(s, j, site)| ((s, site), j)).map(|(x, j)| { join_row = j; x }) {
+                    break_jumps.push((lane, last.row, join_row, state, leg.clone(),
+                        RowSites { from: Some(last.site), to: Some(join_site), rule: "break_port" }));
                 } else if let Some(state) = last.state.as_ref().filter(|s| next.state.as_ref() == Some(*s)) {
                     runs.push(Run { leg, kind: RunKind::Break, from: last.row, to: next.row, state: state.clone(),
                         sites: RowSites { from: Some(last.site), to: Some(next.site), rule: "break" } });
@@ -3274,8 +3357,10 @@ pub(crate) fn lane_plan(
         let Some(last) = points.last() else { continue };
         let Some(state) = last.state.as_ref().filter(|s| live_value(s)) else { continue };
         if stops.contains(&last.row) || left_by(leg, last.row) || dead_sites.contains(&last.site) || dead_rows.contains(&last.row) { continue; }
-        // (A leg whose path goes on into an arm, observed there, ends nothing.)
-        if per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row >= last.row)) { continue; }
+        // (A leg whose path goes on into an arm, observed there past the
+        // row, ends nothing. geoR: an arm whose last point is on the row,
+        // the join's, has rejoined the leg there.)
+        if per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row > last.row)) { continue; }
         if runs.iter().any(|r| r.leg == *leg && r.from >= last.row && r.to > last.row) { continue; }
         // (A path that goes on as a leg it rejoins, observed there from
         // this row on, is that leg's from here: its runs draw it.)
@@ -3381,9 +3466,12 @@ pub(crate) fn lane_plan(
     // new value for it on the lane in between, is dead there only on a
     // path that ends (a `return` the lane outlives): liveness doesn't come
     // back on one path. On the lane, the path that goes on, it is live.
+    // (geoR: a new value on an arm's lane nested in it counts: every path
+    // the lane's later live rows are on may have taken it, D30.2.)
+    let nested_in = |lane: &str, l: &str| l == lane || lane.is_empty() || l.starts_with(&format!("{lane}/"));
     for (lane, by_row) in rows.iter_mut() {
         let new_values: Vec<usize> = boundaries.iter().filter(|b| b.effects.iter().any(|e| matches!(e, EffectKind::Init | EffectKind::Repoint))
-            && lane_of(branches, &b.leg, b.row, true) == *lane).map(|b| b.row).collect();
+            && nested_in(lane, &lane_of(branches, &b.leg, b.row, true))).map(|b| b.row).collect();
         let live_rows_later: Vec<usize> = by_row.iter().filter(|(_, (s, _, _))| s.reference_live == Some(true)).map(|(r, _)| *r).collect();
         for (row, (state, _, _)) in by_row.iter_mut() {
             if state.reference_live == Some(false) && state.has_value()
@@ -9137,18 +9225,36 @@ impl BodyModel {
         let never_rows: BTreeSet<usize> = lane_points.values().flatten().map(|o| o.row).min().zip(lane_points.values().flatten().map(|o| o.row).max())
             .map(|(lo, hi)| (lo..=hi).filter(|&row| table.dead_line(function, row)).collect()).unwrap_or_default();
         let lanes = lane_plan(&lane_points, &join_sites, &exit_sites, &dead_sites, &never_rows, &mut plan_branches, &boundaries, &carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect(), &merge_sites);
+        // geoR (M2): a place's own end in the cleanup on the join row of a
+        // branch that divides it, on an arm that goes on into the join, when
+        // the place has a value on the leg the branch leaves at its fork: the
+        // cleanup runs after the arms meet (the place outlives the arms), so
+        // the join precedes it in the band (its mark is the join's).
+        // (Also one on the leg the branch leaves, on that row: stated after
+        // the join's clause in the join's dot.)
+        let held_at_fork = |pb: &PlaceBranch| pb.fork.is_some_and(|f| lane_points.get(&pb.parent)
+            .is_some_and(|ps| ps.iter().any(|o| o.row <= f && o.state.as_ref().is_some_and(Permission::has_value))));
+        for b in boundaries.iter_mut().filter(|b| b.structure == "cleanup" && painted(b, &plan_branches)
+            && b.effects.iter().all(|e| matches!(e, EffectKind::Drop | EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::TempDrop))) {
+            // (The outermost such branch's: the lane it leaves.)
+            b.after_join = leg_arm_list(&b.leg).iter().find(|(key, index)| plan_branches.get(key).is_some_and(|pb| pb.forks && pb.join == Some(b.row)
+                && pb.arms.iter().any(|a| a.index == *index && !a.leaves_branch()) && held_at_fork(pb)))
+                .and_then(|(key, _)| plan_branches.get(key)?.lane.clone())
+                .or_else(|| plan_branches.values().any(|pb| pb.forks && pb.join == Some(b.row) && pb.parent == b.leg && held_at_fork(pb))
+                    .then(|| lane_of(&plan_branches, &b.leg, b.row, true)));
+        }
         // geoM (M1): a `break`'s jump to a break target that is a join of its
         // own: a mark where the path leaves (the `break`, stating what it
         // carries on), and the join's mark where it arrives (the merged
         // state), unless one is there already.
         for (lane, l) in lanes.iter().filter(|_| tracked) {
-            for sp in l.spans.iter().filter(|sp| sp.jump && (sp.sites.rules == ["break"] || sp.sites.rules == ["loop_exit"])) {
+            for sp in l.spans.iter().filter(|sp| sp.jump && (sp.sites.rules == ["break"] || sp.sites.rules == ["loop_exit"] || sp.sites.rules == ["break_port"])) {
                 let on_lane = |b: &ModelBoundary, row: usize| b.row == row && (b.selection.is_dot() || !b.effects.is_empty() || b.changed
                     || matches!(b.structure, "break_jump" | "join")) && lane_of(&plan_branches, &b.leg, b.row, true) == *lane;
                 let route = arena.route(leg_arm_list(&sp.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &sp.leg);
                 if !boundaries.iter().any(|b| on_lane(b, sp.from) && b.structure == "break_jump") {
                     let site = arena.derived(place_ix, "break_jump", sp.sites.from, route, sp.from);
-                    let looped = routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from).copied().filter(|_| sp.sites.rules == ["loop_exit"]);
+                    let looped = routes.loops.iter().find(|lp| lp.end == sp.to && lp.head <= sp.from).copied().filter(|_| sp.sites.rules == ["loop_exit"] || sp.sites.rules == ["break_port"]);
                     boundaries.push(ModelBoundary { row: sp.from, leg: sp.leg.clone(), structure: "break_jump", changed: true,
                         jumps_to: Some(sp.to), looped, sites: vec![site], ..Default::default() });
                 }
@@ -9181,10 +9287,9 @@ impl BodyModel {
                 let lane = lane_of(&plan_branches, target_leg, o.row, true);
                 let Some(l) = lanes.get(&lane) else { continue };
                 if !l.spans.iter().any(|sp| sp.from == o.row && !sp.jump || sp.jump && sp.to == o.row && sp.sites.to == Some(o.site)) { continue; }
-                // (A storage boundary with nothing to state draws no dot.)
-                let quiet = |b: &ModelBoundary| b.selection == Selection::Lifetime && b.effects.is_empty() && b.attachment.is_none()
-                    && b.binds.is_none() && b.staged.is_none() && matches!(b.structure, "row" | "cleanup");
-                if boundaries.iter().any(|b| b.row == o.row && (b.structure == "join" || b.selection.is_dot() && !quiet(b)) && lane_of(&plan_branches, &b.leg, b.row, true) == lane) { continue; }
+                // (A storage boundary with nothing to state draws no dot:
+                // geoR's `painted`.)
+                if boundaries.iter().any(|b| b.row == o.row && (b.structure == "join" || b.selection.is_dot() && painted(b, &plan_branches)) && lane_of(&plan_branches, &b.leg, b.row, true) == lane) { continue; }
                 let point = arena.point(o.site);
                 let cref = point.map(CellRef::Point).or_else(|| cell_after.get(&(target_leg.clone(), o.row)).copied());
                 let route = arena.route(leg_arm_list(target_leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), target_leg);
@@ -9261,8 +9366,6 @@ impl BodyModel {
         // A call that never returns, on the row a lane's line ends on with
         // no mark of its own: the place's path ends there (the code after
         // the call never runs).
-        let silent = |b: &ModelBoundary| b.selection == Selection::Lifetime && b.effects.is_empty() && b.attachment.is_none()
-            && b.call.is_none() && b.binds.is_none() && b.staged.is_none() && matches!(b.structure, "row" | "cleanup");
         for (row, call, at, panics) in &routes.diverging {
             for (lane, l) in &lanes {
                 // (Only a line whose route reaches the call: its last run
@@ -9272,7 +9375,8 @@ impl BodyModel {
                 if l.spans.iter().any(|n| n.from == *row) { continue; }
                 // (A storage boundary with nothing to state, a cell that
                 // starts or ends with no effect on the row, draws no dot.)
-                let marked = boundaries.iter().any(|b| b.row == *row && !silent(b) && (b.selection.is_dot() || !b.effects.is_empty() || b.changed || b.call.is_some())
+                // (geoR: `painted`, the one notion of a drawn mark.)
+                let marked = boundaries.iter().any(|b| b.row == *row && painted(b, &plan_branches) && (b.selection.is_dot() || !b.effects.is_empty() || b.changed || b.call.is_some())
                     && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
                 if marked { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
@@ -9295,12 +9399,10 @@ impl BodyModel {
                 let pass_arm = l.arm.as_ref().zip(arm_branch).and_then(|(a, b)| b.arms.iter().find(|x| x.index == a.index)).is_some_and(|x| x.latch_row == Some(lp.end));
                 if !pass_arm && arm_branch.is_some_and(|b| b.join.is_some_and(|j| j <= lp.end) || b.fork.is_some_and(|f| f >= lp.head)) { continue; }
                 let on_lane = |b: &ModelBoundary| lane_of(&plan_branches, &b.leg, b.row, true) == *lane;
-                // (A storage boundary with nothing to state draws no dot.)
-                // (Nor the fork or join of a branch that doesn't divide the
-                // place: no dot is drawn for it.)
-                let undrawn = |b: &ModelBoundary| matches!(b.structure, "fork" | "join") && !b.changed
-                    && b.branch.as_ref().is_none_or(|k| !plan_branches.get(k).is_some_and(|pb| pb.forks));
-                let marked = boundaries.iter().any(|b| b.row == lp.end && !silent(b) && !undrawn(b) && (b.selection.is_dot() || !b.effects.is_empty() || b.looped.is_some()) && on_lane(b));
+                // (A storage boundary with nothing to state draws no dot, nor
+                // the fork or join of a branch that doesn't divide the place:
+                // geoR's `painted`.)
+                let marked = boundaries.iter().any(|b| b.row == lp.end && painted(b, &plan_branches) && (b.selection.is_dot() || !b.effects.is_empty() || b.looped.is_some()) && on_lane(b));
                 // (Nor where the line ends before, at the place's scope end
                 // on the lane: the rest of the run isn't drawn.)
                 // (A drop on an exit's path, on an arm that leaves, ends

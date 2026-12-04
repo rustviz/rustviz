@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::annotations::{Annotation, EffectKind as AnnKind, Ingredient};
-use crate::facts::draw_model::{arm_lane, lane_of, Arrival, Arrow, BodyModel, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, PlaceBranch, Selection};
+use crate::facts::draw_model::{arm_lane, lane_of, mark_lane, Arrival, Arrow, BodyModel, CellRef, EffectKind as Fx, Interval, Lender, ModelBoundary, Permission, PlaceBranch, Selection};
 use crate::facts::table::{FunctionStart, ObservedCell, RowPlanColumn, StateTable};
 use crate::facts::SegmentPoint;
 use super::titles::{self, ColumnIndex, SideFacts};
@@ -5866,7 +5866,12 @@ impl<'a> Ctx<'a> {
                 // value that needs a drop has a drop fact of its own: this
                 // one has nothing left in it to drop.)
                 None => match self.place.locals.iter().find_map(|l| self.body.temp_sources.get(l)).filter(|_| b.structure == "cleanup") {
-                    Some(what) => lines.push(format!("The temporary created by {} goes out of scope here; nothing is left in it to drop", with_code_spans(&format!("`{what}`")))),
+                    // (geoR: a true scope end, tagged as one.)
+                    Some(what) => {
+                        events.retain(|e| *e != "unexplained");
+                        events.push("owner_go_out_of_scope");
+                        lines.push(format!("The temporary created by {} goes out of scope here; nothing is left in it to drop", with_code_spans(&format!("`{what}`"))));
+                    }
                     None => lines.push(format!("{n}'s access changes here")),
                 },
             }
@@ -6417,7 +6422,9 @@ fn render_with(
                 eprintln!("RV3_ORIGIN\t{}\t{}\t{}\t{}\t{t}\tskipped:{why}\t{}", body.model.function, rap.name(), b.row, b.leg, sites_token(body_ix, &b.sites));
             }
         };
-        for b in &place.boundaries {
+        // (geoR: an end after a join, `after_join`, is stated after the
+        // join's clause in the join's dot: the join comes first in its band.)
+        for b in place.boundaries.iter().filter(|b| b.after_join.is_none()).chain(place.boundaries.iter().filter(|b| b.after_join.is_some())) {
             // (RV3_SITE_CENSUS: an effect kind the boundary states with no
             // occurrence of it, before the dot map reads the boundary.)
             if census {
@@ -6435,6 +6442,10 @@ fn render_with(
                 skipped(b, "selection");
                 continue;
             }
+            // (geoR: `painted`, the model's notion of a drawn mark: a storage
+            // boundary with nothing to state draws no dot. Forks and joins
+            // are placed below.)
+            if !matches!(b.structure, "fork" | "join") && !crate::facts::draw_model::painted(b, plan) { skipped(b, "silent"); continue; }
             // A join no arm reaches, that leaves the place no value: every
             // arm's lane ended inside the branch (moved in each arm), and no
             // arm's edge into the join holds a value (nor is an arm with no
@@ -6442,6 +6453,15 @@ fn render_with(
             if b.structure == "join" && !b.changed && b.branch.as_ref().and_then(|key| Some((key, plan.get(key)?))).is_some_and(|(key, pb)|
                 !pb.join_cell.as_ref().is_some_and(Permission::has_value) && pb.join.is_some_and(|j| pb.arms.iter().all(|a| {
                     let lane = arm_lane(pb.lane.as_deref().unwrap_or(""), key, a.index);
+                    // (geoR: where the place has no value at the join and was
+                    // never moved there, no cell or an unassigned one, an arm
+                    // that leaves the branch, a `return`, a `break`, brings
+                    // nothing to it, nor one whose own path ends the place
+                    // inside the branch, at a drop or scope end on its leg.)
+                    let nothing_there = pb.join_cell.as_ref().is_none_or(|c| c.init == "unassigned");
+                    let ends_in_arm = place.boundaries.iter().any(|o| o.leg == lane && pb.fork.is_some_and(|f| o.row >= f) && o.row <= j
+                        && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::TempDrop | Fx::StorageDead | Fx::ScopeEnd)));
+                    nothing_there && (a.leaves_branch() || a.exit.as_ref().is_none_or(|e| !e.has_value()) && ends_in_arm) ||
                     // (An arm with no cell at its exit: the place's storage
                     // ended inside it, so it brings nothing either.)
                     // (An arm whose exit cell has no value brings none, though
@@ -6490,7 +6510,7 @@ fn render_with(
             // (an arm the place isn't divided at): the place's state before
             // it is the table's cell right before the boundary's statement,
             // when that holds no value. Not at a reassignment.)
-            let lane = lane_at(&b.leg, b.row);
+            let lane = mark_lane(plan, b);
             let arrives = place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.from < b.row && sp.to >= b.row));
             let reassigns = place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Init));
             let exact_before = (!arrives && !reassigns && b.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::ScopeEnd | Fx::StorageDead)))
@@ -6512,7 +6532,7 @@ fn render_with(
             // `return i;` inside a `for`, whose path ends there by its route.)
             let written_exit = place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit"
                 && o.route.as_ref().is_some_and(|r| r.kind.is_some()));
-            let lane = lane_at(&b.leg, b.row);
+            let lane = mark_lane(plan, b);
             let leaves_undivided = (lane != b.leg || written_exit) && !continues
                 && place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit")
                 && (place.legs.iter().any(|(l, ivs)| *l != b.leg && lane_at(l, b.row) == lane
@@ -7108,7 +7128,52 @@ fn render_with(
                 // (and where the place's live state on the lane changes, D11)
                 .chain(place.live.iter().filter(|(r, live)| lane_at(&live.leg, **r) == *lane
                     && place.live.get(&(**r - 1)).is_some_and(|prev| prev.state != live.state)).map(|(r, _)| *r)).collect();
-            for span in &lane_plan.spans {
+            // geoR (M2): the run-end contract, on what is painted. A stroke
+            // ends at a mark of its lane (a dot, a fork or join port), or
+            // goes on (another span from its row). A reference's stroke
+            // that ends at no mark where the reference is dead on the lane
+            // (its loan end said nowhere, D12) ends at its last use, the
+            // lane's last mark before (D30.2: no stub past the last use).
+            // Any other end at no mark is reported (`RV3_UNDRAWN_END`).
+            let mut spans: Vec<crate::facts::draw_model::LaneSpan> = lane_plan.spans.clone();
+            {
+                let dead_at = |row: usize| place.observations.iter().any(|(l, ps)| lane_at(l, row) == *lane
+                    && ps.iter().find(|o| o.row >= row).is_some_and(|o| o.row == row && o.state.as_ref().is_some_and(|s| s.reference_live == Some(false))));
+                let mut i = 0;
+                while i < spans.len() {
+                    let sp = spans[i].clone();
+                    let goes_on = spans.iter().any(|n| n.from == sp.to) || marks.contains(&sp.to);
+                    if !goes_on && !sp.jump && rap.is_ref() && sp.state.reference_live == Some(true) && dead_at(sp.to) {
+                        // (Back along the stroke: the spans that run into it.)
+                        let mut start = sp.from;
+                        while let Some(p) = spans.iter().find(|p| !p.jump && p.to == start && p.state == sp.state && !marks.contains(&start)) { start = p.from; }
+                        let cut = marks.range(start..sp.to).next_back().copied().unwrap_or(start);
+                        if std::env::var_os("RV3_UNDRAWN_END").is_some() {
+                            eprintln!("RV3_UNDRAWN_END\t{}\t{}\t{lane}\t{}\ttrimmed_to_last_use:{cut}", body.model.function, rap.name(), sp.to);
+                        }
+                        for p in spans.iter_mut().filter(|p| !p.jump && p.state == sp.state && p.from >= start && p.to <= sp.to) { p.to = p.to.min(cut); p.from = p.from.min(p.to); }
+                        spans.retain(|p| p.from < p.to);
+                        i = 0;
+                        continue;
+                    }
+                    i += 1;
+                }
+                if std::env::var_os("RV3_UNDRAWN_END").is_some() {
+                    // (An arm lane's stroke also meets its inactive stretch
+                    // where a sibling arm's rows begin or end.)
+                    let ports: BTreeSet<usize> = arm.map(|(_, b)| b.arms.iter().filter_map(|a| a.rows).flat_map(|(lo, hi)| [lo, hi]).collect()).unwrap_or_default();
+                    let marks: BTreeSet<usize> = marks.union(&ports).copied().collect();
+                    for sp in spans.iter().filter(|sp| !sp.jump && sp.from >= first && sp.to <= last) {
+                        if !marks.contains(&sp.to) && !spans.iter().any(|n| n.from == sp.to) {
+                            eprintln!("RV3_UNDRAWN_END\t{}\t{}\t{lane}\t{}\tend\t{}", body.model.function, rap.name(), sp.to, sp.sites.rules.join(","));
+                        }
+                        if !marks.contains(&sp.from) && !spans.iter().any(|n| n.to == sp.from) {
+                            eprintln!("RV3_UNDRAWN_END\t{}\t{}\t{lane}\t{}\tstart\t{}", body.model.function, rap.name(), sp.from, sp.sites.rules.join(","));
+                        }
+                    }
+                }
+            }
+            for span in &spans {
                 let (from, to) = (span.from.max(first), span.to.min(last));
                 if from >= to { continue; }
                 // (Task A: every stroke of the run names the sites it is drawn from.)
@@ -7127,10 +7192,16 @@ fn render_with(
                     let key = arm.map(|(a, _)| a.branch.clone()).unwrap_or_default();
                     let from_fork = arm.is_some() && fork == Some(from);
                     let to_join = arm.is_some_and(|(a, b)| b.arms.iter().any(|pa| pa.index == a.index && !pa.leaves_branch())) && join == Some(to);
+                    // (geoR, D35 a: a `break` from an arm nested in a loop
+                    // test's arm slants into that test's join port, on the
+                    // lane the test leaves.)
+                    let port = (span.sites.rules == ["break_port"]).then(|| plan.iter()
+                        .find(|(k, b)| b.forks && b.join == Some(to) && leg_arms(lane).iter().any(|(bk, _)| bk == *k))).flatten()
+                        .and_then(|(k, b)| Some((anchors.join.get(k).copied()?, anchors.x_of(b.lane.as_deref().unwrap_or("")))));
                     let y1 = if from_fork { anchors.fork.get(&key).copied().unwrap_or(row_y1) } else { stroke_end_y(lane, from, row_y1, true, span.sites.from.filter(|_| from == span.from)) };
-                    let y2 = if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
+                    let y2 = if let Some((py, _)) = port { py } else if to_join { anchors.join.get(&key).copied().unwrap_or(row_y2) } else { stroke_end_y(lane, to, row_y2, false, span.sites.to.filter(|_| to == span.to)) };
                     if y2 <= y1 + 2 * SLANT { continue; }
-                    let (x_in, x_out) = (if from_fork { parent_x } else { x }, if to_join { parent_x } else { x });
+                    let (x_in, x_out) = (if from_fork { parent_x } else { x }, if let Some((_, px)) = port { px } else if to_join { parent_x } else { x });
                     if from_fork { fork_slanted.insert(lane.clone()); }
                     bottom = bottom.max(y2);
                     let state = &span.state;
@@ -7138,16 +7209,16 @@ fn render_with(
                     // (D20: the state and the note are separate sentences.)
                     let base = stroke_title(body, vd, &body_cols, place, rap, lane, from, state, &shown_state, &lane_of_cell, Some(&span.leg), false, false);
                     // (geoM: a `break`'s path, beside the code it skips.)
-                    let note = if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] {
+                    let note = if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] || span.sites.rules == ["break_port"] {
                         if body.exits.get(&from).is_some_and(|e| e.iter().any(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock))) {
                             format!("This path leaves through the `break` at L{from} and goes on where the {} ends, without running the code in between.",
-                                if span.sites.rules == ["loop_exit"] { "loop" } else { "block" })
+                                if span.sites.rules != ["break"] { "loop" } else { "block" })
                         } else { "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned() }
                     } else { crate::svg_generator::hover_messages::jump_stroke_note(from + 1, to - 1) };
                     let title = format!("{}. {}", base.trim_end_matches('.'), note);
                     // (geoM: a `break`'s path is one path of a conditional,
                     // drawn beside the lane: a branch line, on the trunk too.)
-                    let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
+                    let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] && span.sites.rules != ["break_port"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     let jx = x + JUMP_DX;
                     for (x1, y1, x2, y2) in [(x_in, y1, jx, y1 + SLANT), (jx, y1 + SLANT, jx, y2 - SLANT), (jx, y2 - SLANT, x_out, y2)] {
                         if recording {
@@ -7482,7 +7553,32 @@ fn render_with(
                     // past its edge's effects, at its top.)
                     None => vec![(p, q, arm.entry.clone().filter(has_value).or_else(|| entry.clone()))],
                 }).filter(|(p, q, _)| p < q).collect();
-                for (p, q, state) in stretches {
+                // geoR (M2): inactive padding starts and ends only at a
+                // registered port: the branch's fork or join, or the arm's
+                // own stroke or dot on that row. Nothing is padded past a
+                // dot that ends the place on the arm's path (its drop, its
+                // scope end): the place has no value there.
+                let ended_at = (fork..=join).find(|&r| ends_at(&at, &lane, r));
+                // (Or another such stretch of the arm's that it meets: kept
+                // until every one left reaches ports at both ends.)
+                let mut kept: Vec<(usize, usize, Option<Permission>)> = stretches.into_iter()
+                    .filter(|(p, _, state)| state.is_some() && ended_at.is_none_or(|e| *p < e)).collect();
+                loop {
+                    let port = |r: usize, start: bool, kept: &[(usize, usize, Option<Permission>)]| at.contains_key(&(lane.clone(), r))
+                        || drawn.iter().any(|&(a, b)| if start { b == r } else { a == r })
+                        || kept.iter().any(|&(a, b, _)| if start { b == r } else { a == r });
+                    let before = kept.len();
+                    let snapshot = kept.clone();
+                    kept.retain(|(p, q, _)| {
+                        let ok = (*p == fork || port(*p, true, &snapshot)) && (*q == join || port(*q, false, &snapshot));
+                        if !ok && std::env::var_os("RV3_UNDRAWN_END").is_some() {
+                            eprintln!("RV3_UNDRAWN_END\t{}\t{}\t{lane}\t{p}..{q}\tinactive_stretch", body.model.function, rap.name());
+                        }
+                        ok
+                    });
+                    if kept.len() == before { break; }
+                }
+                for (p, q, state) in kept {
                     let Some(state) = state else { continue };
                     let gray = match state_of(rap, &state) {
                         State::PartialPrivilege { .. } => State::PartialPrivilege { s: LineState::Gray },

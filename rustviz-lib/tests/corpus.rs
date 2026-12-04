@@ -62861,3 +62861,70 @@ fn single_geom_merges_and_loop_exits_are_joins() {
     check(dangling.is_empty(), format!("match_guard_assigns_ref_603: s: {dangling:?}"));
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// geoR (T2, M2): the run-end contract. A line starts and ends only at a
+/// painted mark of its lane: a reference's line ends at its last use (no stub
+/// past it, an unused parameter included, D30.2); a place's own end after a
+/// join is stated after the join's clause, in its dot (the join first in its
+/// band); a contentless join after the place's drop is not drawn; inactive
+/// padding starts and ends at a fork/join port or the arm's own stroke; a
+/// `break` from an arm nested in a loop test's arm slants into that test's
+/// join (D35 a).
+#[test]
+fn single_geor_run_end_contract() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    let tips_at = |marks: &[GeobMark], var: &str, line: u32| -> Vec<String> {
+        let prefix = format!("{var}@L{line}:dot");
+        marks.iter().filter(|m| m.var == var && m.id.starts_with(&prefix)).map(|m| m.tip.clone()).collect()
+    };
+    // `fn nested_let_else(r: &String, …)`: r is never used, so its line ends
+    // at its parameter dot (L15): no stub down to the `match` (L16).
+    let marks = geob_marks(&run_with_local_backend("known_bugs/1581_nested_shared_ends").timeline_panel_string());
+    let dangling = geob_dangling_ends(&marks, "r", 15..=25);
+    check(dangling.is_empty(), format!("1581_nested_shared_ends: r: {dangling:?}"));
+    // `if flag { pair.0 = rb; }` (L99-101): rb's last use is L100 on the `if`
+    // path; the implicit `else` doesn't use it, so its line ends at L100's
+    // dot, not one row on at the `else`'s unpainted entry.
+    let marks = geob_marks(&run_with_local_backend("aggregate_hold_end_1941").timeline_panel_string());
+    let dangling = geob_dangling_ends(&marks, "rb", 97..=106);
+    check(dangling.is_empty(), format!("aggregate_hold_end_1941: rb: {dangling:?}"));
+    // `if c { if d { a.first_mut() } else { b.first_mut() } } else { None }`:
+    // b is dead on the `if d` arm after its entry (L3); no inactive stretch
+    // starts in mid-column beside the `else` (L5-7).
+    let marks = geob_marks(&run_with_local_backend("rv3_issues/1693_returned_first_mut").timeline_panel_string());
+    let dangling = geob_dangling_ends(&marks, "b", 1..=11);
+    check(dangling.is_empty(), format!("1693_returned_first_mut: b: {dangling:?}"));
+    // n (declared in the `for` body, L16) goes out of scope at the body's
+    // end (L22), after the inner `while`'s arms meet there: one dot, the
+    // join's clause first.
+    let marks = geob_marks(&run_with_local_backend("loop_drop_flags_1026").timeline_panel_string());
+    let at22 = tips_at(&marks, "n", 22);
+    check(at22.len() == 1 && at22[0].find("The conditional above ends here").zip(at22[0].find("n goes out of scope")).is_some_and(|(j, e)| j < e),
+        format!("loop_drop_flags_1026: n at L22: {at22:?}"));
+    // `if let Packet::One((text, number)) = one() { … }` (L9-11): the
+    // scrutinee temporary is dropped where the statement ends (L11), after
+    // the arms meet: no contentless join drawn after its drop.
+    let marks = geob_marks(&run_with_local_backend("rv3_projection_identity").timeline_panel_string());
+    for (var, line) in [("(temporary)", 11), ("(temporary_2)", 14), ("(temporary_3)", 17)] {
+        let prefix = format!("{var}@L{line}:dot");
+        let tips: Vec<String> = marks.iter().filter(|m| m.id.starts_with(&prefix)).map(|m| m.tip.clone()).collect();
+        check(!tips.is_empty() && tips.iter().all(|t| t.find("The conditional above ends here").is_none_or(|j|
+                t.find("dropped here").or_else(|| t.find("goes out of scope here")).is_some_and(|e| j < e))),
+            format!("rv3_projection_identity: {var} at L{line}: {tips:?}"));
+    }
+    // `fn nested(n: usize)`: n's line runs from its parameter dot to its
+    // scope end (L20), not stopping at the `else` arm's last row (L19).
+    let marks = geob_marks(&run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string());
+    let dangling = geob_dangling_ends(&marks, "n", 11..=20);
+    check(dangling.is_empty(), format!("if_let_temp_exit_fork_1360: n: {dangling:?}"));
+    // D35 (a): the `break` at L12 is on the `if`'s own lane; its path goes
+    // beside the code it skips and slants into the `while` test's join (L15).
+    let svg = run_with_local_backend("geor_break_port").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(tips_at(&marks, "t", 12).iter().any(|t| t.contains("still holds its resource") && t.contains("goes on where the loop ends")),
+        format!("geor_break_port: t at L12: {:?}", tips_at(&marks, "t", 12)));
+    check(svg.contains("data-rv-rule=\"break_port\""), "geor_break_port: no break port jump".into());
+    assert!(failures.is_empty(), "{failures:#?}");
+}
