@@ -462,6 +462,14 @@ const END: &[&str] = &[
 /// still holds its value there, so this is not an `END`, but nothing more is
 /// drawn for that pass: a column may end on it.
 const PASS_END: &[&str] = &["loop_end"];
+/// A column's last mark after which, by the plugin's reading of MIR (T5),
+/// nothing of its place is left to state: no scope end of it runs after
+/// the mark (`runs_no_further`: its last use before a call that never
+/// returns or a loop nothing leaves), or the mark is an exit's scope end
+/// and no normal path reaches the scope end (`exits_only`: every scope end
+/// that runs is an exit's, stated on the column). Not an `END` (the place
+/// may still hold its value there), but a column may end on it.
+const ENDS_STATED: &[&str] = &["runs_no_further", "exits_only"];
 /// Uses of a column's value.
 const USE: &[&str] = &["static_lend", "mutable_lend", "duplicate", "move", "or_alt_lend"];
 /// Ends of a borrow (the column's own, or a loan of it).
@@ -874,7 +882,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // no binding takes the value (#1367).
             let taken_temp = ds.len() == 1 && last.has("acquire")
                 && last.tip.contains("what the temporary holds is dropped with it");
-            if !last.has_any(END) && !last.has_any(PASS_END)
+            if !last.has_any(END) && !last.has_any(PASS_END) && !last.has_any(ENDS_STATED)
                 && !last.has_any(&["tuple_temp_drop", "temporary_drop", "dead_else_note"]) && !taken_temp {
                 out.push(("column-ends-without-scope-end", last.describe()));
             }
@@ -1405,6 +1413,28 @@ mod unit {
         let after = [header("x", 1), line("x", 1, 95, 215, "full_privilege"), dot("x", 1, 95, "acquire", false, "a"),
                      dot("x", 1, 155, "loop_end", false, tip),
                      dot("x", 1, 215, "static_lend static_reacquire", false, "r")].concat();
+        assert_eq!(invs(&after), vec!["column-ends-without-scope-end"]);
+    }
+
+    #[test]
+    fn a_column_may_end_where_no_scope_end_of_it_runs_after_t5() {
+        // T5: the plugin tags a column's last mark when, by MIR, no scope
+        // end of its place runs after it (its last use before a call that
+        // never returns), or when it is an exit's scope end and no normal
+        // path reaches the scope end. The column may end there.
+        let diverges = [header("n", 1), line("n", 1, 95, 155, "full_privilege"), dot("n", 1, 95, "acquire", false, "a"),
+                        dot("n", 1, 155, "static_lend static_reacquire runs_no_further", false, "panic! borrows n")].concat();
+        assert_eq!(invs(&diverges), Vec::<&str>::new());
+        let exit = [header("p", 1), line("p", 1, 95, 155, "full_privilege"), dot("p", 1, 95, "acquire", false, "a"),
+                    dot("p", 1, 155, "exit_path_move exit_path_scope_end exits_only", false, "If the loop ends through the break")].concat();
+        assert_eq!(invs(&exit), Vec::<&str>::new());
+        // Mutation controls: the same columns without the tag (a normal
+        // path reaches a scope end nothing states) still end nowhere.
+        assert_eq!(invs(&diverges.replace(" runs_no_further", "")), vec!["column-ends-without-scope-end"]);
+        assert_eq!(invs(&exit.replace(" exits_only", "")), vec!["column-ends-without-scope-end"]);
+        // A tagged mark that isn't the column's last doesn't excuse a later
+        // dot the column really ends on.
+        let after = [diverges.replace("y2=\"155\"", "y2=\"215\""), dot("n", 1, 215, "static_lend static_reacquire", false, "r")].concat();
         assert_eq!(invs(&after), vec!["column-ends-without-scope-end"]);
     }
 }

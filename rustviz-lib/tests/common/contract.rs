@@ -66,7 +66,11 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
             to: n.attribute("data-rv-to").unwrap_or("").to_owned(),
             line: n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0),
             line_end: n.attribute("data-rv-line-end").and_then(|l| l.parse().ok()),
-            detail: n.attribute("data-rv-event").or(n.attribute("data-rv-state")).unwrap_or("").to_owned(),
+            // (Less the checker-only end tags, T5's `runs_no_further` and
+            // `exits_only`: they state nothing, and the plugin's records
+            // are taken before the column's last mark is known.)
+            detail: n.attribute("data-rv-event").or(n.attribute("data-rv-state")).unwrap_or("").split(' ')
+                .filter(|e| !matches!(*e, "runs_no_further" | "exits_only")).collect::<Vec<_>>().join(" "),
             hash: n.attribute("data-hash").unwrap_or("").to_owned(),
             leg: n.attribute("data-rv-leg").map(str::to_owned),
             incoming: n.attribute("data-rv-incoming") == Some("true"),

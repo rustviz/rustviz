@@ -57507,6 +57507,77 @@ fn contract_calibration_cal1o() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// fx7: a stroke leaving an entry join (a let-chain `else` entered by several
+/// failing tests) starts in the join's merged state: borrowed if any entering
+/// edge's cell is. G6.F1 judged it on one edge's cell, so the four strokes
+/// below (geoM's decision 1) read as "states a borrow that isn't there". rustc
+/// agrees with the strokes: `t.push` at the else's first line is E0502. The
+/// control is a join whose every entering edge is unborrowed (one test moves
+/// `t`, the other leaves it whole): a stroke there that claims a borrow is
+/// still forbidden.
+#[test]
+fn contract_entry_join_strokes_judged_on_merged_state_fx7() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let judge = |fixture: &str, svg: &str| {
+        let rv = run_with_local_backend(fixture);
+        let contract = rv.facts().unwrap()["contract"].clone();
+        let svg = if svg.is_empty() { rv.timeline_panel_string() } else { svg.to_owned() };
+        common::contract::check(fixture, &svg, &contract)
+    };
+    let mut failures = Vec::new();
+    // The four strokes leaving a join whose entering edges differ in borrowed state.
+    for (fixture, var, line) in [
+        ("edition2024/chain_assigns_ref_603", "t", 8),
+        ("edition2024/chain_assigns_mut_ref_603", "t", 8),
+        ("edition2024/chain_assigns_call_ref_1068", "t", 12),
+        ("rv3_1916_drop_holder_short_circuit_release", "b", 10),
+    ] {
+        let judged = judge(fixture, "");
+        let marks: Vec<_> = judged.iter().filter(|m| m.elem == "branch_line" && m.var == var && m.line == line).collect();
+        if marks.is_empty() { failures.push(format!("{fixture} {var}@{line}: no stroke")); }
+        for m in marks.iter().filter(|m| m.forbidden.iter().any(|q| q.0 == "G6.F1")) {
+            failures.push(format!("{fixture} {var}@{line}: flagged though an entering edge holds the loan: {m:#?}"));
+        }
+    }
+    // Mutation control: every entering edge leaves `t` unborrowed, so the
+    // plugin forbids a borrowed state on the stroke; a stroke that says one is flagged.
+    let fixture = "edition2024/entry_join_unborrowed_fx7";
+    let rv = run_with_local_backend(fixture);
+    let records: Vec<_> = rv.facts().unwrap()["contract"]["marks"].as_array().unwrap().iter()
+        .filter(|m| m["elem"] == "branch_line" && m["var"] == "t" && m["line"] == 7).collect();
+    if !records.iter().any(|m| m["forbidden"].as_array().unwrap().iter().any(|q| q["rule"] == "G6.F1")) {
+        failures.push(format!("{fixture}: the stroke leaving an unborrowed join must forbid a borrowed state"));
+    }
+    let svg = rv.timeline_panel_string();
+    let (mut lying, mut found, mut rest) = (String::new(), false, svg.as_str());
+    while let Some(i) = rest.find("data-tooltip-text=\"") {
+        let start = i + "data-tooltip-text=\"".len();
+        let value_end = start + rest[start..].find('"').unwrap();
+        let tag_end = value_end + rest[value_end..].find('>').unwrap();
+        let tag = &rest[value_end..tag_end];
+        if tag.contains("data-rv-kind=\"branch_line\"") && tag.contains("data-rv-var=\"t\"") && tag.contains("data-rv-line=\"7\"") {
+            lying.push_str(&rest[..start]);
+            lying.push_str("t's resource is mutably borrowed by r; t can't be used until the borrow ends");
+            lying.push_str(&rest[value_end..tag_end]);
+            found = true;
+        } else {
+            lying.push_str(&rest[..tag_end]);
+        }
+        rest = &rest[tag_end..];
+    }
+    lying.push_str(rest);
+    if !found { failures.push(format!("{fixture}: stroke not found in the SVG")); }
+    let judged = judge(fixture, &lying);
+    if !judged.iter().any(|m| m.elem == "branch_line" && m.var == "t" && m.line == 7 && m.forbidden.iter().any(|q| q.0 == "G6.F1")) {
+        failures.push(format!("{fixture}: a borrowed claim on an unborrowed join's stroke was not flagged"));
+    }
+    // ... and the unmutated drawing is clean.
+    if judge(fixture, "").iter().any(|m| m.forbidden.iter().any(|q| q.0 == "G6.F1")) {
+        failures.push(format!("{fixture}: the drawn text is flagged"));
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// rustc closure captures include Copy operands as well as moves. The three
 /// Book figures capture s by value, count by mutable reference and list by
 /// shared reference respectively. No tooltip wording supplies these facts.
@@ -62927,4 +62998,184 @@ fn single_geor_run_end_contract() {
         format!("geor_break_port: t at L12: {:?}", tips_at(&marks, "t", 12)));
     check(svg.contains("data-rv-rule=\"break_port\""), "geor_break_port: no break port jump".into());
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The invariant keys of one kind a fixture's timeline has (single mode).
+fn geof1_keys(name: &str, svg: &str, invariant: &str) -> Vec<String> {
+    use common::invariants::{check, parse};
+    check(&parse(svg), &read_corpus(name)).into_iter().filter(|(inv, _)| *inv == invariant).map(|(_, what)| what).collect()
+}
+
+/// cx-rv3-geoF1 (#1898): a call that stores two loans of different kinds
+/// in one holder (`refs.push((&pair.0[0].0, &mut pair.0[0].1))`) draws both
+/// borrows into the holder, and each loan's release is its own arrow, of its
+/// own kind, back to the column the borrow came from. Main drew only the
+/// shared borrow (the store's arrows were deduplicated by their ends, not
+/// their kind), gave both loans back on one "shared borrow ... ends" arrow to
+/// `pair`, and the holder's dot released a mutable loan it never took: a
+/// borrow-kind-mismatch. rustc: `&pair.0[0].0` is a shared loan, `&mut
+/// pair.0[0].1` a mutable one; both live while `refs` is (E0502 for a read of
+/// `pair.0[0].1` before L9).
+#[test]
+fn single_geof1_two_loans_into_one_holder_keep_their_kinds_1898() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "mixed_stored_loans_exit_1884";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "pair.0>refs@L7:arrow:mutable_borrow", &["Mutable borrow from pair.0 to refs (via push)"], &[]);
+    check_review_tip(&svg, "pair.0>refs@L7:arrow:static_borrow", &["Immutable borrow from pair.0 to refs (via push)"], &[]);
+    let holder: Vec<String> = rv_elements(&svg, "refs@L7:dot:").into_iter().map(|(id, ..)| id).collect();
+    assert!(holder.iter().any(|id| id.contains("static_borrow") && id.contains("mutable_borrow")), "{holder:?}");
+    check_review_tip(&svg, "refs>pair.0@L9:arrow:mutable_die", &["refs's mutable borrow of the `.1` of an element of pair.0 ends"], &["shared"]);
+    check_review_tip(&svg, "refs>pair.0@L9:arrow:static_die", &["refs's shared borrow of the `.0` of an element of pair.0 ends"], &["mutable"]);
+    assert!(rv_elements(&svg, "refs>pair@L9").is_empty(), "the release goes to pair.0, where the borrows come from");
+    assert_eq!(geof1_keys(name, &svg, "borrow-kind-mismatch"), Vec::<String>::new());
+    // `v.push(&mut a.0[0].0)` with `v: Vec<&i32>`: the mutable loan (the
+    // shared reference is made from it) is given back to a.0, not to a.
+    let name = "known_bugs/projected_receiver_loans_1898";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "v>a.0@L6:arrow:mutable_die", &["v's mutable borrow of the `.0` of an element of a.0 ends"], &[]);
+    assert!(rv_elements(&svg, "v>a@L6").is_empty() && rv_elements(&svg, "refs>b@L12").is_empty(), "releases go to a.0 and b.0");
+    assert_eq!(geof1_keys(name, &svg, "borrow-kind-mismatch"), Vec::<String>::new());
+    assert_eq!(geof1_keys(name, &svg, "return-without-lend"), Vec::<String>::new());
+    // `let mut r17: &String = &mut a17; r17 = &b17;` (one row): r17's dot
+    // takes both borrows, each at its own boundary.
+    let name = "known_bugs/1823_shared_ref_of_mut_siblings";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let r17: Vec<String> = rv_elements(&svg, "r17@L151:dot:").into_iter().map(|(id, ..)| id).collect();
+    assert!(r17.iter().any(|id| id.contains("static_borrow") && id.contains("mutable_borrow")), "{r17:?}");
+    assert_eq!(geof1_keys(name, &svg, "borrow-kind-mismatch"), Vec::<String>::new());
+}
+
+/// cx-rv3-geoF1 (1706): `println!("{:?}", holder.r)` borrows the field
+/// `holder.r`, part of `holder`. `holder`'s dot at L8 gives that loan back
+/// ("holder's value is no longer immutably borrowed") because the column has
+/// a mark there for its other loans; main stated no lend of it, so the
+/// release was of a loan the column never made (borrow-kind-mismatch after
+/// the mutable lend to `keep`). The lend is now stated there too. Neither a
+/// reference column (whose part is behind it) nor a place reached through a
+/// reference field (`*p.r` is not part of `p`) gets the clause.
+#[test]
+fn single_geof1_a_part_lend_is_stated_where_its_release_is_1706() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let name = "rv3_issues/1706_reborrow_stored_in_holder";
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    check_review_tip(&svg, "holder@L8:dot:static_lend",
+        &["Part of holder (holder.r) is immutably borrowed by println!", "holder's value is no longer immutably borrowed"], &[]);
+    assert_eq!(geof1_keys(name, &svg, "borrow-kind-mismatch"), Vec::<String>::new());
+    let svg = run_with_local_backend("self_assign_mut_ref_1556").timeline_panel_string();
+    check_review_tip(&svg, "p@L24:dot:", &["p's value is no longer mutably borrowed"], &["Part of p"]);
+    let svg = run_with_local_backend("adapter_loops_on_mut_1066").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&svg, "self@") {
+        assert!(!tip.contains("Part of self"), "{id}: {tip}");
+    }
+}
+
+/// cx-rv3-geoF1: a mark whose reason was given ("p.payload is part of p,
+/// which is moved on this line", a temporary that "goes out of scope here;
+/// nothing is left in it to drop") is tagged as what it states, a move or a
+/// scope end, not `unexplained`; main left those columns ending on an
+/// `unexplained` dot (column-ends-without-scope-end).
+#[test]
+fn single_geof1_explained_ends_are_tagged_as_ends() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, id, text) in [
+        ("move_evaluation_review", "p.payload@L9:dot:move", "p.payload is part of p, which is moved on this line, so p.payload is moved with it"),
+        ("plain_struct_fields_move_1284", "(temporary)@L17:dot:owner_go_out_of_scope", "goes out of scope here; nothing is left in it to drop"),
+        ("tuple_scrutinee_ref_1363", "(temporary)@L28:dot:owner_go_out_of_scope", "goes out of scope here; nothing is left in it to drop"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        check_review_tip(&svg, id, &[text], &[]);
+        assert!(!svg.contains(":dot:unexplained\""), "{name}: an unexplained end is left");
+        assert_eq!(geof1_keys(name, &svg, "column-ends-without-scope-end"), Vec::<String>::new(), "{name}");
+    }
+}
+
+/// cx-rv3-geoF1 (T5 checker): a column may end on a mark after which no scope
+/// end of its place runs (`runs_no_further`: its last use before a call that
+/// never returns or a loop nothing leaves), or on an exit's scope end when no
+/// normal path reaches the scope end (`exits_only`). The plugin reads both
+/// from MIR: the scope ends that run (`StorageDead`s, `Drop`s, a parameter's
+/// `Return`) and where runtime paths go. `common/invariants.rs`'s unit pin has
+/// the mutation controls; here, the producer's: a column whose normal scope
+/// end is reached (1686's `i`, a loop pass's end at L7) or whose last mark
+/// is a stray borrow end (1637) is not tagged.
+#[test]
+fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (name, id, tag) in [
+        // `std::process::exit(code)` never returns: code's scope never ends.
+        ("never_fn_call_1553", "code@L28:dot:", "runs_no_further"),
+        // `let n = g.len(); loop {}`: g and n never go out of scope.
+        ("loop_runs_on_1057", "n@L27:dot:", "runs_no_further"),
+        ("loop_runs_on_1057", "g@L27:dot:", "runs_no_further"),
+        // `panic!` at L32: guard is dropped only by the unwind (a note).
+        ("diverging_field_holder_1884", "guard@L31:dot:", "runs_no_further"),
+        // `if let Some(p) = it.next() { break p; }`: the body always breaks.
+        ("wt1_destructuring_lets", "p.0@L53:dot:", "exits_only"),
+        // `return if b { s } else { t };` is the function's only way out.
+        ("return_if_value", "s@L6:dot:", "exits_only"),
+        // An irrefutable `if let t = s { return t.len(); }` in a loop body.
+        ("inline_exit_nested_1013", "s@L64:dot:", "exits_only"),
+        ("or_pattern_while_let_different_places", "x@L5:dot:", "exits_only"),
+        ("rv3_issues/1784_try_before_loop_assign", "i@L10:dot:", "exits_only"),
+    ] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        let ids: Vec<String> = rv_elements(&svg, id).into_iter().map(|(id, ..)| id).collect();
+        assert!(ids.iter().any(|i| i.contains(tag)), "{name}: {id} {tag}: {ids:?}");
+        assert_eq!(geof1_keys(name, &svg, "column-ends-without-scope-end"), Vec::<String>::new(), "{name}");
+    }
+    for (name, prefix) in [("known_bugs/1686_box_shared_across_read", "i@"), ("known_bugs/1637_drop_holder_return", "guard@")] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        for (id, ..) in rv_elements(&svg, prefix) {
+            assert!(!id.contains("runs_no_further") && !id.contains("exits_only"), "{name}: {id}");
+        }
+        assert!(!geof1_keys(name, &svg, "column-ends-without-scope-end").is_empty(), "{name}: still keyed");
+    }
+}
+
+/// cx-rv3-intG2 (D37.2): a `while` test's own join, on the loop's closing
+/// row where the loop's exits meet (the test's false edge and every
+/// `break`), states the state they merge into, never the bare "The
+/// conditional above ends here". rustc agrees: after `geor_break_port`'s
+/// loop, `t` is initialized on both exits, and `s` is maybe-moved (the
+/// `break` path moved it into `t`, E0382 on a use of `s` after the loop).
+/// Each check fails on geoR's plugin (the bare sentence).
+#[test]
+fn single_intg2_while_join_states_where_the_loops_exits_meet_d37() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let bare = "The conditional above ends here";
+    let svg = run_with_local_backend("geor_break_port").timeline_panel_string();
+    check_review_tip(&svg, "t@L15:dot:branch_join",
+        &["On every path that reaches this point, t holds its resource", "This is where the loop's exits meet: the path through the `break` at L12"],
+        &[bare]);
+    check_review_tip(&svg, "s@L15:dot:branch_join", &["s may have been moved out, so it can't be used here"], &[bare, "holds its resource"]);
+    // (Copy locals: both exits keep their values.)
+    let svg = run_with_local_backend("exit_loop_body_temporary").timeline_panel_string();
+    for id in ["i@L16:dot:branch_join", "n@L16:dot:branch_join"] {
+        check_review_tip(&svg, id, &["holds its value", "the loop's exits meet: the path through the `break` at L12"], &[bare]);
+    }
+    // (`while let`: the `break` path moved the payload out by the pattern;
+    // the failing test's path moved nothing.)
+    let svg = run_with_local_backend("p4_loop_continuation").timeline_panel_string();
+    check_review_tip(&svg, "item@L19:dot:branch_join",
+        &["Part of item may have been moved out on a path that reaches this point", "the loop's exits meet"], &[bare]);
+}
+
+/// cx-rv3-intG2 (D37.3): a join merged with the scope end after it, where
+/// that scope end drops nothing (only the `else` path reaches it, and `o`
+/// is `None` there), says what `o` holds without the type-level "a
+/// resource" beside "No resource is dropped". Fails on geoR's plugin
+/// ("o holds a resource"). Control: `f`'s join at L13 has no scope end in
+/// its dot and keeps its wording.
+#[test]
+fn single_intg2_merged_join_and_empty_drop_dont_say_resource_d37() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("exit_if_let_local_break").timeline_panel_string();
+    check_review_tip(&svg, "o@L30:dot:branch_join+owner_go_out_of_scope",
+        &["On every path that reaches this point, o holds a value", "No resource is dropped: no initialized payload remains on this path"],
+        &["holds a resource", "holds its resource"]);
+    check_review_tip(&svg, "o@L13:dot:branch_join", &["On every path that reaches this point, o holds a resource"], &[]);
+    let svg = run_with_local_backend("s1_lifecycle_paths").timeline_panel_string();
+    check_review_tip(&svg, "o@L63:dot:branch_join+owner_go_out_of_scope",
+        &["o holds a value", "No resource is dropped"], &["holds a resource"]);
 }
