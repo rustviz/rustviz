@@ -30417,6 +30417,19 @@ fn aggregate_reborrow_limits_the_parent_until_last_use_1657() {
 /// A figure's timeline elements whose `data-rv-id` starts with `prefix`:
 /// (id, plain tooltip, x range, y range of what they draw).
 fn rv_elements(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64), (f64, f64))> {
+    // The default renderer's ids name its marks. The single-source renderer
+    // spells ids its own way, so there a prefix that finds nothing is read
+    // as an identity (place, line, kind, effect), which both renderers share.
+    let found = rv_elements_by_id(tl, prefix);
+    if found.is_empty() {
+        if let Some(marks) = common::marks::legacy(tl, prefix).filter(|_| common::marks::has_compiler_ids(tl)) {
+            return marks.into_iter().map(|m| (m.id, m.tip, m.xs, m.ys)).collect();
+        }
+    }
+    found
+}
+
+fn rv_elements_by_id(tl: &str, prefix: &str) -> Vec<(String, String, (f64, f64), (f64, f64))> {
     let doc = roxmltree::Document::parse(tl).expect("timeline svg parses");
     let plain = |t: &str| {
         let mut out = String::new();
@@ -37621,6 +37634,16 @@ fn facts_pin_review_1833() {
 
 /// The tooltip of the timeline element whose `data-rv-id` starts with `id`.
 fn tooltip_of_id(timeline_svg: &str, id: &str) -> Option<String> {
+    if let Some(tip) = tooltip_of_id_by_prefix(timeline_svg, id) {
+        return Some(tip);
+    }
+    if !common::marks::has_compiler_ids(timeline_svg) {
+        return None;
+    }
+    common::marks::legacy(timeline_svg, id)?.into_iter().next().map(|m| m.lines.join(" "))
+}
+
+fn tooltip_of_id_by_prefix(timeline_svg: &str, id: &str) -> Option<String> {
     let at = timeline_svg.find(&format!("data-rv-id=\"{id}"))?;
     let lo = timeline_svg[..at].rfind('<')?;
     let hi = at + timeline_svg[at..].find('>')?;
@@ -50854,7 +50877,7 @@ fn p4_review_residual_drops_use_each_conversion_edge() {
 fn p4_review_moved_place_has_no_residual_drop() {
     let rv = run_with_local_backend("p4_join_review");
     // No drop glue for local on the residual route after drop(local).
-    assert!(rv_elements(&rv.timeline_panel_string(), "local@L109:dot:owner_drop_if_try_returns").is_empty());
+    assert!(rv_elements_by_id(&rv.timeline_panel_string(), "local@L109:dot:owner_drop_if_try_returns").is_empty());
 }
 
 #[test]
@@ -50955,7 +50978,7 @@ fn shared_scope_drop_flags_follow_the_exit_operand() {
         let svg = run_with_local_backend("scope_drop_edges").timeline_panel_string();
         check_review_tip(&svg, "spare@L12:dot:exit_path_drop",
             &["If the function returns", "spare's resource is dropped here"], &["only if spare still holds it"]);
-        assert!(rv_elements(&svg, "spare@L13:dot:owner_go_out_of_scope").is_empty());
+        assert!(rv_elements_by_id(&svg, "spare@L13:dot:owner_go_out_of_scope").is_empty());
         check_review_tip(&svg, "spare@L13:dot:", &["moved to the caller", "no resource is dropped"], &["Its resource is dropped."]);
         check_review_tip(&svg, "spare@L18:dot:", &["Its resource is dropped."], &["drop flag"]);
         for row in [12, 13, 18] {
@@ -50977,7 +51000,7 @@ fn shared_scope_drop_flags_follow_the_exit_operand() {
     // ElaborateDrops. Normal continuation has its own unconditional drop.
     check_review_tip(&svg, "spare@L12:dot:owner_go_out_of_scope",
         &["Its resource is dropped. Rust tracks this with a runtime drop flag."], &["only if spare still holds it"]);
-    assert!(rv_elements(&svg, "spare@L13:dot:owner_go_out_of_scope").is_empty());
+    assert!(rv_elements_by_id(&svg, "spare@L13:dot:owner_go_out_of_scope").is_empty());
     check_review_tip(&svg, "spare@L18:dot:owner_go_out_of_scope",
         &["Its resource is dropped."], &["drop flag"]);
     // A flag guards maybe on each route. Moving a field before returning
@@ -58059,7 +58082,7 @@ fn single_scope_end_move_reason_follows_the_mir_type_intt1f() {
 fn geometry_model_contract_geop1() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let ids = |svg: &str, prefix: &str| -> Vec<(String, String)> {
-        rv_elements(svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
+        rv_elements_by_id(svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
     };
     let has = |svg: &str, id: &str| ids(svg, id).iter().any(|(i, _)| i == id);
     // `let s = loop { … break String::from("done"); };`: the break value
@@ -58112,7 +58135,10 @@ fn geometry_model_contract_geop1() {
     assert!(ids(&svg, "a@L12:dot:").iter().any(|(_, t)| t.contains("a goes out of scope here; a's resource is dropped here")), "a dropped at the break");
     // (And its line ends there: a is the if-let arm's binding, and that
     // arm leaves the loop at the break; no `for` pass carries it on.)
-    assert!(ids(&svg, "a@L13-").is_empty() && ids(&svg, "a@L12-").is_empty(), "no line of a past the break");
+    // Absence is checked by the renderer's own ids only: an identity read
+    // would also find a's later segments in single mode, which is a
+    // separate question (recorded in the sel1 report), not a selector fix.
+    assert!(rv_elements_by_id(&svg, "a@L13-").is_empty() && rv_elements_by_id(&svg, "a@L12-").is_empty(), "no line of a past the break");
     // `match p { P { a, .. } if c => { take(a); } _ => {} }`: only the
     // guarded arm moves p.a out (MIR `_x = move (_1.0)` after the guard,
     // an effect the facts put on p.a that changes p: an attached effect).

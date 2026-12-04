@@ -370,3 +370,106 @@ pub fn check_tip(svg: &str, sel: &Sel, must_contain: &[&str], must_not_contain: 
         assert!(!must_not_contain.iter().any(|t| m.tip.contains(t)), "{sel} ({}): {}", m.id, m.tip);
     }
 }
+
+/// The legacy id prefix a corpus test names (`s@L12:dot:move`,
+/// `r@L7-:line:`, `f>a@L5:arrow:move`, `pair.1@L4-7:line:`), read as an
+/// identity selection: the place, the source line(s), the kind, and (after
+/// the kind) the effect the mark states. The prefix is only parsed, never
+/// matched against ids, so it selects the same marks under both renderers.
+///
+/// Read as follows. A trailing `-` or `-N` after the line is a stroke that
+/// starts at that line (ending at N when given); a stroke of one renderer
+/// that is split where the other's is not is found by the stretch it
+/// covers. A bare `LN` names every mark of the place that starts on line N.
+/// After a `dot`, `+`-joined event names become the roles they belong to
+/// (`Role::events`); an event with no role of its own (a renderer-private
+/// name) adds no constraint. After a stroke, a `#n` suffix is dropped and the
+/// rest is the `data-rv-state`.
+///
+/// `None` when the prefix is not of this form (the caller then falls back to
+/// the id prefix).
+pub fn legacy(svg: &str, prefix: &str) -> Option<Vec<Mark>> {
+    let (head, rest) = prefix.split_once("@L")?;
+    let (var, to) = match head.split_once('>') {
+        Some((v, t)) if !t.is_empty() => (v, Some(t)),
+        _ => (head, None),
+    };
+    if var.is_empty() {
+        return None;
+    }
+    let mut it = rest.splitn(3, ':');
+    let lines = it.next()?;
+    let kind = it.next();
+    let tail = it.next().unwrap_or("");
+    fn digits(s: &str) -> Option<(usize, &str)> {
+        let n = s.chars().take_while(char::is_ascii_digit).count();
+        if n == 0 { None } else { Some((s[..n].parse().ok()?, &s[n..])) }
+    }
+    let (from, after) = digits(lines)?;
+    let (to_line, dashed) = match after.strip_prefix('-') {
+        Some(r) => (digits(r).map(|(n, _)| n), true),
+        None if after.is_empty() => (None, false),
+        None => return None,
+    };
+    let kind = match kind {
+        None | Some("") => None,
+        Some("dot") => Some(Kind::Dot),
+        Some("line") | Some("branch_line") => Some(Kind::Stroke),
+        Some("bracket") => Some(Kind::Bracket),
+        Some("arrow") => Some(Kind::Arrow),
+        Some("call") => Some(Kind::Call),
+        Some("fn") => Some(Kind::Fn),
+        Some("note") => Some(Kind::Note),
+        Some("stop_bar") => Some(Kind::StopBar),
+        Some(_) => return None,
+    };
+    let all = marks(svg);
+    let roles: Vec<Role> = if kind == Some(Kind::Dot) || kind == Some(Kind::Arrow) {
+        let all_roles = [Role::Init, Role::Move, Role::Copy, Role::Borrow, Role::BorrowEnd, Role::HoldEnd, Role::Drop,
+            Role::ScopeEnd, Role::TempDrop, Role::Fork, Role::Join];
+        tail.split('+').filter(|e| !e.is_empty())
+            .filter_map(|e| all_roles.iter().copied().find(|r| r.events().first() == Some(&e)).or_else(|| all_roles.iter().copied().find(|r| r.events().contains(&e))))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let state = if matches!(kind, Some(Kind::Stroke) | Some(Kind::Bracket)) {
+        let s = tail.split('#').next().unwrap_or("");
+        if s.is_empty() { None } else { Some(s.to_owned()) }
+    } else {
+        None
+    };
+    let want = |m: &Mark, starts: bool| -> bool {
+        if m.var != var || to.is_some_and(|t| m.to.as_deref() != Some(t)) {
+            return false;
+        }
+        if let Some(k) = kind {
+            if !k.admits(&m.kind) {
+                return false;
+            }
+        }
+        if state.as_ref().is_some_and(|s| m.state.as_deref() != Some(s.as_str())) {
+            return false;
+        }
+        let spans = matches!(m.kind.as_str(), "line" | "branch_line" | "bracket");
+        let lines_ok = if !spans {
+            m.line == from
+        } else if starts {
+            m.line == from && to_line.is_none_or(|t| m.line_end == t)
+        } else {
+            m.line <= from && m.line_end >= to_line.unwrap_or(from + usize::from(dashed))
+        };
+        lines_ok && roles.iter().all(|&r| m.states(r))
+    };
+    let exact: Vec<Mark> = all.iter().filter(|m| want(m, true)).cloned().collect();
+    if !exact.is_empty() || !dashed || kind.is_none() {
+        return Some(exact);
+    }
+    Some(all.into_iter().filter(|m| want(m, false)).collect())
+}
+
+/// Whether the figure is the single-source renderer's (it writes
+/// `data-rv-site` / `data-rv-effect` compiler identities).
+pub fn has_compiler_ids(svg: &str) -> bool {
+    svg.contains("data-rv-site=\"") || svg.contains("data-rv-effect=\"")
+}
