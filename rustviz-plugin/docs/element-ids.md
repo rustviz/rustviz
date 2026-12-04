@@ -159,6 +159,8 @@ On dots (`Event`):
 | `tied_param_note` / `dead_else_note` / `dead_loan_note` / `resliced_in_place` / `pass_rest_drop` | notes: nothing about ownership changes (`pass_rest_drop`: what a `for` pattern leaves of each element is dropped at the end of each pass) |
 | `init_ref_param` | a function parameter gets its value from the caller |
 | `closure_call` | an `FnOnce` closure is moved into its call |
+| `runs_no_further` | (single renderer) the column's last mark, after which no scope end of its place runs: its last use before a call that never returns or a loop nothing leaves |
+| `exits_only` | (single renderer) the column's last mark, an exit's scope end, where no normal path reaches the scope end: every scope end of the place that runs is an exit's |
 
 On arrows, call icons and function logos (`ExternalEvent`):
 

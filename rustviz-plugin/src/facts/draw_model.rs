@@ -649,6 +649,14 @@ pub(crate) fn transfer_at<'tcx>(body: &Body<'tcx>, at: rustc_middle::mir::Locati
 /// borrowck's imaginary edges, taking only the matching target of a switch
 /// whose operand its block sets to a constant (`if true`), no cleanup.
 pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
+    running_successors(tcx, body).into_keys().collect()
+}
+
+/// The blocks that run (`running_blocks`), each with the blocks that run
+/// after it: its runtime successors, no cleanup.
+pub(crate) fn running_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
+    -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
+{
     use rustc_middle::mir::{Operand, START_BLOCK};
     let constant_of = |data: &rustc_middle::mir::BasicBlockData<'tcx>, op: &Operand<'tcx>| -> Option<u128> {
         let c = match op {
@@ -661,19 +669,21 @@ pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTre
         };
         c.const_.try_eval_bits(tcx, body.typing_env(tcx))
     };
-    let (mut seen, mut queue) = (BTreeSet::new(), vec![START_BLOCK]);
+    let (mut seen, mut queue) = (BTreeMap::new(), vec![START_BLOCK]);
     while let Some(b) = queue.pop() {
         let data = &body.basic_blocks[b];
-        if data.is_cleanup || !seen.insert(b) { continue; }
-        match &data.terminator().kind {
-            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => queue.push(*real_target),
+        if data.is_cleanup || seen.contains_key(&b) { continue; }
+        let next: Vec<_> = match &data.terminator().kind {
+            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => vec![*real_target],
             TerminatorKind::SwitchInt { discr, targets } => match constant_of(data, discr) {
-                Some(value) => queue.push(targets.target_for_value(value)),
-                None => queue.extend(targets.all_targets().iter().copied()),
+                Some(value) => vec![targets.target_for_value(value)],
+                None => targets.all_targets().to_vec(),
             },
-            TerminatorKind::Unreachable => {}
-            other => queue.extend(other.successors()),
-        }
+            TerminatorKind::Unreachable => Vec::new(),
+            other => other.successors().filter(|s| !body.basic_blocks[*s].is_cleanup).collect(),
+        };
+        queue.extend(next.iter().copied());
+        seen.insert(b, next);
     }
     seen
 }
@@ -778,6 +788,12 @@ pub(crate) enum Arrow {
     Release { holder: Option<String>, lender: Option<Lender>, loan: usize, row: usize },
     /// A value handed to the caller (`_0`).
     Return { from: String, row: usize },
+}
+
+/// The kind of the loan a release arrow ends, from its end occurrence.
+fn release_kind(records: &[ArrowRecord], ends: &[EndOccurrence], arrow: &Arrow) -> Option<super::semantics::LoanKind> {
+    if !matches!(arrow, Arrow::Release { .. }) { return None; }
+    records.iter().find(|r| r.arrow == *arrow).and_then(|r| r.ends.first()).map(|&i| ends[i].kind)
 }
 
 /// The arrow rule: which arrow a fact effect draws, with its holder and
@@ -891,11 +907,16 @@ pub(crate) fn release_lender<'tcx>(
     if let Some(slot) = borrowed.map(|place| TransientPlace::new(tcx, place)) {
         let mut projected: Vec<(usize, Lender)> = facts.projected_columns.iter().filter(|((root, _), _)| *root == local)
             .flat_map(|((_, column), places)| places.iter().filter_map(|place| {
+                // (Or a part of the column's own value, a field or element
+                // of it, `a.0[0].0` in the column `a.0`, as `column_of_place`
+                // draws the lend. Not data reached through a reference (that
+                // is named by the reference, below), nor a variant's payload,
+                // which an or-pattern's alternatives each borrow.)
+                use super::schema::EndProjection;
                 let suffix = slot.projection.strip_prefix(place.projection.as_slice())?;
-                match suffix {
-                    [] => Some((place.projection.len(), Lender::Column(column.clone()))),
-                    _ => None,
-                }
+                (suffix.is_empty() || !slot.projection.contains(&EndProjection::Deref)
+                    && suffix.iter().all(|e| !matches!(e, EndProjection::Downcast(_))))
+                    .then(|| (place.projection.len(), Lender::Column(column.clone())))
             })).collect();
         projected.sort_by_key(|(len, _)| std::cmp::Reverse(*len));
         if let Some((_, to)) = projected.first().filter(|(len, _)| projected.get(1).is_none_or(|(next, _)| next != len)) {
@@ -4974,9 +4995,10 @@ impl BodyModel {
     /// holder, lender and row (arrj1), so its records are every loan's
     /// that ends there between the two; any other arrow's are its own.
     pub(crate) fn records_of<'a>(&'a self, arrow: &'a Arrow) -> impl Iterator<Item = &'a ArrowRecord> + 'a {
+        let kind = release_kind(&self.arrow_records, &self.ends, arrow);
         self.arrow_records.iter().filter(move |r| match (&r.arrow, arrow) {
             (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
-                h1 == h2 && l1 == l2 && r1 == r2,
+                h1 == h2 && l1 == l2 && r1 == r2 && release_kind(&self.arrow_records, &self.ends, &r.arrow) == kind,
             (a, b) => a == b,
         })
     }
@@ -6386,8 +6408,8 @@ impl BodyModel {
                             let lender_place = referent.or(original_place);
                             if lender_col == slot.place.name || opaque_item(loan_id, &slot.place.name) { continue; }
                             let arrow = Arrow::Borrow { lender: lender_col.clone(), holder: slot.place.name.clone(), kind: info.kind, row: call.row };
-                            if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, .. }
-                                if lender == &lender_col && holder == &slot.place.name && *row == call.row)) { continue; }
+                            if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, kind }
+                                if lender == &lender_col && holder == &slot.place.name && *row == call.row && *kind == info.kind)) { continue; }
                             let mut rec = record(&arrow, None, edge.clone(), Some(if info.kind == "mut" { "mut" } else { "shared" }));
                             rec.at = Some(format!("{:?}", call.location));
                             rec.call = callee.clone();
@@ -6416,8 +6438,8 @@ impl BodyModel {
                             if lender_col == recv.place.name { continue; }
                             let holder_name = stored_through(call.location, &recv.place.name);
                             let arrow = Arrow::Borrow { lender: lender_col.clone(), holder: holder_name.clone(), kind: info.kind, row: call.row };
-                            if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, .. }
-                                if lender == &lender_col && holder.trim_start_matches('*') == recv.place.name && *row == call.row)) { continue; }
+                            if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, kind }
+                                if lender == &lender_col && holder.trim_start_matches('*') == recv.place.name && *row == call.row && *kind == info.kind)) { continue; }
                             let mut rec = record(&arrow, None, edge.clone(), Some(if info.kind == "mut" { "mut" } else { "shared" }));
                             rec.at = Some(format!("{:?}", call.location));
                             rec.call = callee.clone();
@@ -6510,8 +6532,8 @@ impl BodyModel {
                         && other.line == info.line && other.via_call.contains(holder_name)
                         && other.made_through.contains(&info.loan));
                     if superseded { continue; }
-                    if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, .. }
-                        if lender == &lender_col && holder.trim_start_matches('*') == holder_col && *row == info.line)) { continue; }
+                    if arrows.iter().any(|a| matches!(a, Arrow::Borrow { lender, holder, row, kind }
+                        if lender == &lender_col && holder.trim_start_matches('*') == holder_col && *row == info.line && *kind == info.kind)) { continue; }
                     let holder = via_call.map_or_else(|| holder_col.clone(), |(call, _, _)| stored_through(call.location, &holder_col));
                     let arrow = Arrow::Borrow { lender: lender_col.clone(), holder, kind: info.kind, row: info.line };
                     let mut rec = record(&arrow, None, None, Some(if info.kind == "mut" { "mut" } else { "shared" }));
@@ -7638,12 +7660,14 @@ impl BodyModel {
         let mut arrows: Vec<_> = arrow_records.iter().map(|rec| rec.arrow.clone()).collect();
         arrows.sort();
         arrows.dedup();
-        // (arrj1) One release per holder, lender and row on the drawing;
-        // the records keep every loan and end occurrence behind it.
+        // (arrj1) One release per holder, lender, row and loan kind on the
+        // drawing (a mutable and a shared loan ending together are two:
+        // `refs.push((&p.0, &mut p.1))`); the records keep every loan and
+        // end occurrence behind it.
         let mut seen_releases = BTreeSet::new();
         arrows.retain(|a| match a {
             Arrow::Release { holder: Some(h), lender, row, .. } =>
-                seen_releases.insert((h.clone(), lender.clone(), *row)),
+                seen_releases.insert((h.clone(), lender.clone(), *row, release_kind(&arrow_records, &end_occurrences, a))),
             _ => true,
         });
         for end in &mut end_occurrences {

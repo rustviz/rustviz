@@ -113,6 +113,21 @@ pub(crate) struct SingleBody {
     /// location: as written, and whether the callee starts a panic
     /// (`draw_model::starts_panic`). Their cleanup is the only way on.
     pub diverging: BTreeMap<rustc_middle::mir::Location, (String, bool)>,
+    /// Where each local's scope can end at runtime (running blocks, no
+    /// cleanup): its `StorageDead`s and `Drop`s, and for a parameter each
+    /// `Return`. A call that never returns, or a loop nothing leaves, runs
+    /// none of those after it.
+    pub scope_end_sites: BTreeMap<rustc_middle::mir::Local, BTreeSet<rustc_middle::mir::Location>>,
+    /// Each local's `StorageLive`s in the blocks that run: where a new
+    /// lifetime of it starts.
+    pub storage_starts: BTreeMap<rustc_middle::mir::Local, BTreeSet<rustc_middle::mir::Location>>,
+    /// Whether a `Return` runs: the body can return to its caller.
+    pub returns: bool,
+    /// The parameters' locals: their scope ends at every `Return`, which
+    /// all of the body's paths share.
+    pub params: BTreeSet<rustc_middle::mir::Local>,
+    /// The blocks that run, with their runtime successors (`running_successors`).
+    pub running: BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>,
     /// The callees of the calls the desugaring makes (D13), by name.
     pub protocol_calls: BTreeSet<String>,
     /// COPY.R2: each shared reference copied out of a fixed array slot, by
@@ -122,6 +137,35 @@ pub(crate) struct SingleBody {
     /// Each temporary the program's expressions create, by MIR local: the
     /// expression as written, for a mark with no fact of its own.
     pub temp_sources: BTreeMap<rustc_middle::mir::Local, String>,
+}
+
+impl SingleBody {
+    /// The `sites` a runtime path from `from` (after it) reaches before any
+    /// of `stops`.
+    fn sites_after(&self, from: rustc_middle::mir::Location, sites: &BTreeSet<rustc_middle::mir::Location>,
+        stops: &BTreeSet<rustc_middle::mir::Location>) -> BTreeSet<rustc_middle::mir::Location>
+    {
+        use rustc_middle::mir::Location;
+        let mut found = BTreeSet::new();
+        // (The first site or stop in `block` at or after `start`.)
+        let scan = |block, start: usize, found: &mut BTreeSet<Location>| -> bool {
+            let site = sites.range(Location { block, statement_index: start }..).next().filter(|s| s.block == block);
+            let stop = stops.range(Location { block, statement_index: start }..).next().filter(|s| s.block == block);
+            match (site, stop) {
+                (Some(site), Some(stop)) if stop < site => false,
+                (Some(site), _) => { found.insert(*site); false }
+                (None, Some(_)) => false,
+                (None, None) => true,
+            }
+        };
+        if !scan(from.block, from.statement_index + 1, &mut found) { return found; }
+        let (mut seen, mut queue) = (BTreeSet::new(), self.running.get(&from.block).cloned().unwrap_or_default());
+        while let Some(b) = queue.pop() {
+            if !seen.insert(b) { continue; }
+            if scan(b, 0, &mut found) { queue.extend(self.running.get(&b).into_iter().flatten().copied()); }
+        }
+        found
+    }
 }
 
 /// COPY.R2 (G1, G5): a shared reference copied out of a fixed slot of an
@@ -561,6 +605,7 @@ pub(crate) fn single_body<'tcx>(
     let function = FunctionStart { body: def_id.to_def_id(), line: fn_line };
     let model = BodyModel::build(tcx, body, bwf, facts, table, function, shared);
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b))).collect();
+    let running = crate::facts::draw_model::running_successors(tcx, body);
     let mut out = SingleBody {
         drops: scope::DropFacts::new(tcx, body, facts),
         fn_line,
@@ -616,6 +661,38 @@ pub(crate) fn single_body<'tcx>(
                     _ => None,
                 }).collect()
         },
+        scope_end_sites: {
+            use rustc_middle::mir::{Location, StatementKind, TerminatorKind};
+            let mut sites: BTreeMap<rustc_middle::mir::Local, BTreeSet<Location>> = BTreeMap::new();
+            for &bb in running.keys() {
+                let data = &body.basic_blocks[bb];
+                for (statement_index, st) in data.statements.iter().enumerate() {
+                    if let StatementKind::StorageDead(local) = st.kind {
+                        sites.entry(local).or_default().insert(Location { block: bb, statement_index });
+                    }
+                }
+                match &data.terminator().kind {
+                    TerminatorKind::Drop { place, .. } => { sites.entry(place.local).or_default().insert(body.terminator_loc(bb)); }
+                    TerminatorKind::Return => for local in body.args_iter() { sites.entry(local).or_default().insert(body.terminator_loc(bb)); },
+                    _ => {}
+                }
+            }
+            sites
+        },
+        storage_starts: {
+            let mut starts: BTreeMap<rustc_middle::mir::Local, BTreeSet<rustc_middle::mir::Location>> = BTreeMap::new();
+            for &bb in running.keys() {
+                for (statement_index, st) in body.basic_blocks[bb].statements.iter().enumerate() {
+                    if let rustc_middle::mir::StatementKind::StorageLive(local) = st.kind {
+                        starts.entry(local).or_default().insert(rustc_middle::mir::Location { block: bb, statement_index });
+                    }
+                }
+            }
+            starts
+        },
+        returns: running.keys().any(|&bb| matches!(body.basic_blocks[bb].terminator().kind, rustc_middle::mir::TerminatorKind::Return)),
+        params: body.args_iter().collect(),
+        running,
         array_copies: array_copies(tcx, body, facts),
         temp_sources: facts.temps.iter().map(|t| (t.local, crate::facts::draw_model::temporary_source_words(&t.what))).collect(),
         run_rows: facts.run_lines.clone(),
@@ -3129,6 +3206,13 @@ fn note_annotation_text(ev: &ExternalEvent, typed: &ResourceAccessPoint) -> Opti
     })
 }
 
+/// The dot events after which a column holds nothing more to state (the
+/// invariant checker's `END`, `PASS_END` and temporary drops).
+const COLUMN_ENDS: &[&str] = &[
+    "move", "owner_go_out_of_scope", "ref_go_out_of_scope", "manually_drop_by_hand", "loop_exit_move", "or_alt_move",
+    "closure_call", "loop_iterator_drop", "owner_drop_unless_returned", "loop_end", "tuple_temp_drop", "temporary_drop", "dead_else_note",
+];
+
 /// Pending dot collected across all columns so `titles::apply_approx_notes`
 /// attaches loop one-pass notes and other `ApproxNote`s before SVG emission.
 struct SingleDot {
@@ -4748,13 +4832,22 @@ impl<'a> Ctx<'a> {
                     // receive, `*s` returned as `s`'s holder when s isn't
                     // assigned on the row, isn't a loan it holds.)
                     let receives = assigned_here || self.place.boundaries.iter().any(|o| o.row == b.row && o.effects.contains(&Fx::Init));
-                    let hold = self.arrows_at(b.row).find_map(|a| match a {
-                        Arrow::Borrow { holder, lender, kind, .. } if holder == name
-                            && (receives || shown(lender).as_deref() != Some(name.as_str())) =>
-                            Some((*kind, staged_value(a).map(|_| staged.clone()).or_else(|| b.staged.map(|_| Vec::new())),
-                                arrow_borrow_facts(self.body, self.table, a, None, lender).1, arrow_key(a))),
-                        _ => None,
-                    });
+                    // (Two loans into the place on one row, `r = &mut a; r = &b;`
+                    // or `v.push((&p.0, &mut p.1))`: each boundary holds the
+                    // borrow of its own loans.)
+                    let own_loan = |a: &Arrow| self.body.model.arrow_records.iter()
+                        .any(|r| r.arrow == *a && r.loan.is_some_and(|l| b.loans.contains(&l)));
+                    let held_here: Vec<&Arrow> = self.arrows_at(b.row).filter(|a| matches!(a, Arrow::Borrow { holder, lender, .. }
+                        if holder == name && (receives || shown(lender).as_deref() != Some(name.as_str())))).collect();
+                    let own: Vec<&Arrow> = held_here.iter().copied().filter(|a| own_loan(a)).collect();
+                    let (mut holds, mut kinds) = (Vec::new(), Vec::new());
+                    for a in if own.is_empty() { held_here } else { own } {
+                        let Arrow::Borrow { lender, kind, .. } = a else { continue };
+                        if kinds.contains(kind) { continue; }
+                        kinds.push(*kind);
+                        holds.push((*kind, staged_value(a).map(|_| staged.clone()).or_else(|| b.staged.map(|_| Vec::new())),
+                            arrow_borrow_facts(self.body, self.table, a, None, lender).1, arrow_key(a)));
+                    }
                     for (holder, kind, target, value_type, lend_key, lend_loans) in lends.iter().cloned() {
                         if lend_key.is_some() { checkpoints.push((lines.len(), lend_key)); }
                         let mutable = kind.exclusive();
@@ -4950,33 +5043,35 @@ impl<'a> Ctx<'a> {
                             }
                         }
                     }
-                    if let Some((kind, staged, borrowed_type, hold_key)) = hold {
-                        if hold_key.is_some() { checkpoints.push((lines.len(), hold_key)); }
-                        let kind = LoanKind::from_fact(kind);
-                        let mutable = kind.exclusive();
-                        events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
-                        let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
-                        if !self.rap.is_ref() && !self.rap.is_closure() && staged.is_none() { continue; }
-                        lines.push(if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b.row, sb)) {
-                            line
-                        } else if let Some(lenders) = staged {
-                            hm::event_dot_branch_value_borrows(name, &lenders, mutable)
-                        } else if self.rap.is_closure() {
-                            let lenders: BTreeSet<_> = self.arrows_at(b.row).filter_map(|a| match a {
-                                Arrow::Borrow { holder, lender, kind: k, .. } if holder == name && LoanKind::from_fact(k) == kind => shown(lender),
-                                _ => None,
-                            }).collect();
-                            let how = match kind { LoanKind::Mutable => "mutable", LoanKind::Unique => "unique immutable", _ => "shared" };
-                            let from = lenders.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(", ");
-                            if from.is_empty() { format!("Closure {n} captures a {how} reference") }
-                            else { format!("Closure {n} captures a {how} reference to {from}") }
-                        } else {
-                            match borrowed_type.map(|t| !t.resource).or(pointee_value) {
-                                Some(value) if mutable => hm::event_dot_mut_borrow(name, value),
-                                Some(value) => hm::event_dot_static_borrow(name, value),
-                                None => format!("{n} holds a {} reference", if mutable { "mutable" } else { "shared" }),
-                            }
-                        });
+                    if !holds.is_empty() {
+                        for (kind, staged, borrowed_type, hold_key) in holds {
+                            if hold_key.is_some() { checkpoints.push((lines.len(), hold_key)); }
+                            let kind = LoanKind::from_fact(kind);
+                            let mutable = kind.exclusive();
+                            events.push(if mutable { "mutable_borrow" } else { "static_borrow" });
+                            let pointee_value = self.value_type(name, local).and_then(|t| t.referent_resource).map(|r| !r);
+                            if !self.rap.is_ref() && !self.rap.is_closure() && staged.is_none() { continue; }
+                            lines.push(if let Some(line) = b.staged.and_then(|sb| self.staged_ref_line(b.row, sb)) {
+                                line
+                            } else if let Some(lenders) = staged {
+                                hm::event_dot_branch_value_borrows(name, &lenders, mutable)
+                            } else if self.rap.is_closure() {
+                                let lenders: BTreeSet<_> = self.arrows_at(b.row).filter_map(|a| match a {
+                                    Arrow::Borrow { holder, lender, kind: k, .. } if holder == name && LoanKind::from_fact(k) == kind => shown(lender),
+                                    _ => None,
+                                }).collect();
+                                let how = match kind { LoanKind::Mutable => "mutable", LoanKind::Unique => "unique immutable", _ => "shared" };
+                                let from = lenders.iter().map(|l| styled_name_html(l)).collect::<Vec<_>>().join(", ");
+                                if from.is_empty() { format!("Closure {n} captures a {how} reference") }
+                                else { format!("Closure {n} captures a {how} reference to {from}") }
+                            } else {
+                                match borrowed_type.map(|t| !t.resource).or(pointee_value) {
+                                    Some(value) if mutable => hm::event_dot_mut_borrow(name, value),
+                                    Some(value) => hm::event_dot_static_borrow(name, value),
+                                    None => format!("{n} holds a {} reference", if mutable { "mutable" } else { "shared" }),
+                                }
+                            });
+                        }
                     } else if !reference_receipt && lends.is_empty() && before.is_some_and(has_value)
                         // A loan propagated into a stored value is not a
                         // borrow of this destination. Only the loan's actual
@@ -5480,6 +5575,40 @@ impl<'a> Ctx<'a> {
                 Fx::TempDrop => { events.push("temporary_drop"); lines.push("The temporary value is dropped here".to_owned()); }
             }
         }
+        // A loan of a part of this place that has a column of its own
+        // (`println!`'s `&holder.r` for `holder`) is lent on the part's
+        // column. Where this place's own mark gives the loan back (it has a
+        // boundary at the loan's end for another reason), the lend is stated
+        // here as well, so the release isn't of a loan this column never made.
+        // (A reference column's part is behind it, and is said so where
+        // its loans end; a part reached through a reference field, `*p.r`,
+        // isn't part of the place. Nor on a row several arms share, where
+        // the boundary's path, with no effect of its own, can't be named.)
+        let shared_row = !b.arms.is_empty() && self.place.boundaries.iter().any(|other| other.row == b.row
+            && b.arms.iter().any(|a| other.arms.iter().any(|o| a.branch == o.branch && a.index != o.index)));
+        if b.effects.is_empty() && b.at.is_some() && !self.rap.is_ref() && !shared_row {
+            use crate::facts::draw_model::EndReason;
+            for (_, info) in self.table.loans(self.body.function)
+                .filter(|(_, info)| info.issue == b.at && info.part_of.contains(name) && info.through.is_none()) {
+                let released_here = self.place.boundaries.iter().any(|o| o.effects.iter().any(|e| matches!(e, Fx::BorrowEnd | Fx::HoldEnd))
+                    && o.ends.iter().any(|&i| self.body.model.ends.get(i).is_some_and(|end| end.loan == info.loan
+                        && end.reason == EndReason::LoanEnds && end.lent_columns.contains(name))));
+                if !released_here { continue; }
+                let mutable = LoanKind::from_fact(info.kind).exclusive();
+                events.push(if mutable { "mutable_lend" } else { "static_lend" });
+                // (The call as named, when it has a plain name.)
+                let by = info.in_macro.as_deref().or(info.to_call.as_deref()).map(|c| c.trim_end_matches("()"))
+                    .filter(|c| c.chars().all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | ':' | '!')))
+                    .map(|c| format!(" by {}", styled_name_html(c))).unwrap_or_default();
+                // (The part as the student names it: `holder.r`, the Some
+                // payload of `v`; never a MIR downcast.)
+                let part = info.projected.as_ref().or(info.payload.as_ref()).map(hm::projected_place_html)
+                    .or_else(|| (!info.lender.contains(" as ") && !info.lender.contains("[_]")).then(|| styled_name_html(&info.lender)))
+                    .map_or(String::new(), |part| format!(" ({part})"));
+                let line = format!("Part of {n}{part} is {} borrowed{by}", if mutable { "mutably" } else { "immutably" });
+                if !lines.contains(&line) { lines.push(line); }
+            }
+        }
         // (What the boundary says after its effects, a scope end or an exit,
         // follows them.)
         checkpoints.push((lines.len(), own_key.map(|(x, y, _)| (x, y, 2))));
@@ -5748,24 +5877,36 @@ impl<'a> Ctx<'a> {
             }
         }
         if b.selection == Selection::Unexplained && b.effects.is_empty() {
-            events.push("unexplained");
             // (A part's access changes with the place that contains it: say
             // which, and what happens to it on this line. The unexplained
             // clause alone gives no reason; it stays for a mark with nothing
-            // else to say.)
+            // else to say. A reason given tags the mark as what it states:
+            // the part's move or scope end, the temporary's scope end.)
             let parent = name.rfind('.').map(|i| &name[..i])
                 .and_then(|parent| self.body.model.places.get(parent).map(|place| (parent, place)))
                 .and_then(|(parent, place)| place.boundaries.iter().find(|pb| pb.row == b.row && pb.leg == b.leg
                     && (pb.effects.contains(&Fx::Move) || pb.effects.contains(&Fx::Drop))).map(|pb| (parent, pb.effects.contains(&Fx::Move))));
             match parent {
-                Some((parent, true)) => lines.push(format!("{n} is part of {}, which is moved on this line, so {n} is moved with it", styled_name_html(parent))),
-                Some((parent, false)) => lines.push(format!("{n} is part of {}, which is dropped on this line, so {n} is dropped with it", styled_name_html(parent))),
+                Some((parent, true)) => {
+                    events.push("move");
+                    lines.push(format!("{n} is part of {}, which is moved on this line, so {n} is moved with it", styled_name_html(parent)));
+                }
+                Some((parent, false)) => {
+                    events.push("owner_go_out_of_scope");
+                    lines.push(format!("{n} is part of {}, which is dropped on this line, so {n} is dropped with it", styled_name_html(parent)));
+                }
                 // (A temporary's storage ends with its scope, and a
                 // value that needs a drop has a drop fact of its own: this
                 // one has nothing left in it to drop.)
                 None => match self.place.locals.iter().find_map(|l| self.body.temp_sources.get(l)).filter(|_| b.structure == "cleanup") {
-                    Some(what) => lines.push(format!("The temporary created by {} goes out of scope here; nothing is left in it to drop", with_code_spans(&format!("`{what}`")))),
-                    None => lines.push(format!("{n}'s access changes here")),
+                    Some(what) => {
+                        events.push("owner_go_out_of_scope");
+                        lines.push(format!("The temporary created by {} goes out of scope here; nothing is left in it to drop", with_code_spans(&format!("`{what}`"))));
+                    }
+                    None => {
+                        events.push("unexplained");
+                        lines.push(format!("{n}'s access changes here"));
+                    }
                 },
             }
         }
@@ -7955,6 +8096,52 @@ fn render_with(
     }
     for body in bodies {
         body_notes(body, &mut pending_dots, &source_to_panel, &vd.row_lines);
+    }
+    // A column whose last mark neither moves it nor ends its scope still
+    // has its end stated when, by MIR, no scope end of its place runs after
+    // that mark (`runs_no_further`: its last use before a call that never
+    // returns or a loop nothing leaves), or when the mark is an exit's scope
+    // end and every scope end of the place that runs is an exit's, stated on
+    // its marks (`exits_only`: no normal path reaches the scope end). The
+    // tags tell the invariant checker so; they add no text.
+    {
+        let effect_at = |token: &str| token.split_once('@').map(|(_, rest)| rest.split(['~', '^', '/']).next().unwrap_or(rest).to_owned());
+        let mut columns: BTreeMap<(rustc_hir::def_id::DefIndex, u64), Vec<usize>> = BTreeMap::new();
+        for (i, d) in pending_dots.iter().enumerate() { columns.entry((d.body, d.hash)).or_default().push(i); }
+        for ((index, _), dots) in columns {
+            let Some(body) = bodies.iter().find(|b| b.function.body.index == index) else { continue };
+            let Some(last_y) = dots.iter().map(|&i| pending_dots[i].y).max() else { continue };
+            let last: Vec<usize> = dots.iter().copied().filter(|&i| pending_dots[i].y == last_y).collect();
+            if last.iter().any(|&i| pending_dots[i].events.iter().any(|e| COLUMN_ENDS.contains(e))) { continue; }
+            let locals = pending_dots[last[0]].locals.clone();
+            if locals.is_empty() { continue; }
+            let sites: BTreeSet<rustc_middle::mir::Location> = locals.iter().flat_map(|l| body.scope_end_sites.get(l).into_iter().flatten().copied()).collect();
+            let none = BTreeSet::new();
+            // (A place with no scope end that runs at all: only in a body
+            // that never returns; elsewhere its MIR may simply mark none.)
+            let tag = if sites.is_empty() && !body.returns || !sites.is_empty() && last.iter().all(|&i| !pending_dots[i].at.is_empty()
+                && pending_dots[i].at.iter().all(|&at| body.sites_after(at, &sites, &none).is_empty())) {
+                Some("runs_no_further")
+            } else if last.iter().all(|&i| pending_dots[i].events.iter().any(|e| e.starts_with("exit_path_")))
+                && !dots.iter().any(|&i| pending_dots[i].events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope")))
+                && locals.is_disjoint(&body.params) {
+                // (A scope end the marks state, and the rest of that exit's
+                // scope end after it: its storage ending, up to the place's
+                // next lifetime.)
+                let stated: BTreeSet<String> = dots.iter().flat_map(|&i| {
+                    let d = &pending_dots[i];
+                    d.at.iter().map(|at| format!("{at:?}")).chain(d.identity.effects.iter().filter_map(|t| effect_at(t))).collect::<Vec<_>>()
+                }).collect();
+                let starts: BTreeSet<_> = locals.iter().flat_map(|l| body.storage_starts.get(l).into_iter().flatten().copied()).collect();
+                let stated_sites: Vec<_> = sites.iter().copied().filter(|at| stated.contains(&format!("{at:?}"))).collect();
+                let mut covered: BTreeSet<_> = stated_sites.iter().copied().collect();
+                for &at in &stated_sites { covered.extend(body.sites_after(at, &sites, &starts)); }
+                (sites == covered).then_some("exits_only")
+            } else { None };
+            if let Some(tag) = tag {
+                for i in last { pending_dots[i].events.push(tag); }
+            }
+        }
     }
     for dot in pending_dots {
         let title = if dot.never_initialized {
