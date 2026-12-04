@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::svg_generator::svg_frontend::templates::*;
 use crate::svg_generator::svg_frontend::themes::theme_css;
 use log::info;
-use crate::svg_generator::hover_messages::escape_tooltip_attrs;
+use crate::svg_generator::hover_messages::finish_tooltips;
 
 #[derive(Serialize)]
 struct SvgData {
@@ -2539,8 +2539,8 @@ pub fn render_svg(
     // Prose in tooltips may quote `&&` / `<` (#1049): make every
     // attribute value valid XML before the SVG leaves the plugin.
     (
-        escape_tooltip_attrs(&final_code_svg_content),
-        escape_tooltip_attrs(&final_timeline_svg_content),
+        finish_tooltips(&final_code_svg_content),
+        finish_tooltips(&final_timeline_svg_content),
         svg_data.height,
     )
 }

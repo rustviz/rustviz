@@ -47,6 +47,55 @@ pub fn escape_tooltip_attrs(svg: &str) -> String {
     out
 }
 
+/// The tooltips of a finished SVG, ready to write: `escape_tooltip_attrs`,
+/// and (RV3_SINGLE, fx5) each note that starts with plain words capitalized.
+pub fn finish_tooltips(svg: &str) -> String {
+    if !crate::svg_generator::svg_frontend::timeline_panel::single::enabled() { return escape_tooltip_attrs(svg); }
+    const KEY: &str = "data-tooltip-text=\"";
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find(KEY) {
+        let (head, tail) = rest.split_at(i + KEY.len());
+        out.push_str(head);
+        let end = tail.find('"').unwrap_or(tail.len());
+        out.push_str(&capitalize_note_starts(&tail[..end]));
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    escape_tooltip_attrs(&out)
+}
+
+/// fx5: the first letter of the tooltip and of each of its `<br>` lines
+/// (after a bullet) upper-cased when plain text starts it ("a shared
+/// reference to x is passed to f" is a sentence). A line that starts with a
+/// code name (a `&lt;span` first) is left alone.
+fn capitalize_note_starts(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut line_start = true;
+    let mut rest = value;
+    while !rest.is_empty() {
+        if line_start {
+            let (bullet, after) = match rest.strip_prefix("\u{2022} ") { Some(a) => ("\u{2022} ", a), None => ("", rest) };
+            out.push_str(bullet);
+            let mut chars = after.chars();
+            match chars.next() {
+                Some(c) if c.is_ascii_lowercase() => { out.push(c.to_ascii_uppercase()); rest = chars.as_str(); }
+                _ => rest = after,
+            }
+            line_start = false;
+            continue;
+        }
+        for br in ["<br>", "&lt;br&gt;"] {
+            if let Some(a) = rest.strip_prefix(br) { out.push_str(br); rest = a; line_start = true; }
+        }
+        if line_start { continue; }
+        let c = rest.chars().next().unwrap();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
 /// True if `b` (the bytes after an `&`) is `name;`, `#digits;` or
 /// `#xhex;`.
 fn starts_entity(b: &[u8]) -> bool {
@@ -7414,7 +7463,141 @@ static SPAN_END : &'static str = "&lt;/span&gt;";
 /// A name in code font for a tooltip, escaped (see
 /// `escape_tooltip_name`).
 pub fn styled_name_html(name: &str) -> String {
+    // (fx5: single mode keeps the words of a place phrase out of code font.)
+    if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
+        if let Some(html) = phrase_html(name) { return html; }
+    }
+    code_html(name)
+}
+
+fn code_html(name: &str) -> String {
     SPAN_BEGIN.to_string() + &escape_tooltip_name(name) + SPAN_END
+}
+
+/// fx5: a place written as a phrase ("a shared reference to x", "the Some
+/// payload of o", "field a of p.q", "the value returned by f") with only its
+/// code (the names, variants and fields) in code font and the words around
+/// them plain. `None` for a name that is code as a whole (`x`, `p.q`, `*r`).
+fn phrase_html(name: &str) -> Option<String> {
+    // The phrases that are words from end to end.
+    const WORDS: [&str; 12] = ["a shared reference", "a mutable reference", "the inline closure call", "an implicit dereference", "the match", "a comparison", "the caller", "a temporary value", "a tuple", "an array", "a reference",
+        "the return value for the caller"];
+    if WORDS.contains(&name) { return Some(name.to_owned()); }
+    // " on the successful `?` path" after a place.
+    if let Some(head) = name.strip_suffix(" on the successful `?` path") {
+        let head = phrase_or_code(head);
+        return Some(format!("{head} on the successful `?` path"));
+    }
+    // Words, then a place: "a shared reference to REST".
+    const LEADS: [&str; 16] = ["a shared reference to ", "a mutable reference to ", "the value previously taken from ",
+        "the value returned by ", "the value created by ", "the temporary created by ", "an initialized part of ",
+        "each element of ", "a capture of ", "an element of ", "the value pointed to by ", "the call ",
+        "the argument passed to ", "the closure passed to ", "the value moved out of ", "the index "];
+    for lead in LEADS {
+        if let Some(rest) = name.strip_prefix(lead) {
+            if rest.is_empty() { return None; }
+            // (A `for` loop's iterator: "the for loop over v".)
+            return Some(format!("{lead}{}", phrase_or_code(rest)));
+        }
+    }
+    if name == "the if let" { return Some(format!("the {}", code_html("if let"))); }
+    // "the expression `a + b`", like "the result of".
+    if let Some(expr) = name.strip_prefix("the expression `").and_then(|r| r.strip_suffix('`')) {
+        return Some(format!("the expression `{}`", code_html(expr)));
+    }
+    // "nums to &[i32]": a coercion's source and target type.
+    if let Some((from, ty)) = name.split_once(" to &").filter(|(from, _)| !from.contains(' ') || from.starts_with("(*")) {
+        return Some(format!("{} to {}", phrase_or_code(from), code_html(&format!("&{ty}"))));
+    }
+    // "the result of `a + b`": the backticks stay (the plain text), the expression is code.
+    if let Some(expr) = name.strip_prefix("the result of `").and_then(|r| r.strip_suffix('`')) {
+        return Some(format!("the result of `{}`", code_html(expr)));
+    }
+    // "the value obtained by converting REST to Box<dyn Display>".
+    if let Some((from, ty)) = name.strip_prefix("the value obtained by converting ").and_then(|r| r.rsplit_once(" to ")) {
+        return Some(format!("the value obtained by converting {} to {}", phrase_or_code(from), code_html(ty)));
+    }
+    // "the flagged field of the Occupied variant in *self".
+    if let Some((field, rest)) = name.strip_prefix("the ").and_then(|r| r.split_once(" field of ")) {
+        if !field.contains(' ') && rest.starts_with("the ") {
+            return Some(format!("the {} field of {}", code_html(field), phrase_or_code(rest)));
+        }
+    }
+    if let Some(rest) = name.strip_prefix("the for loop over ") {
+        return Some(format!("the {} loop over {}", code_html("for"), phrase_or_code(rest)));
+    }
+    // A branch path's label, "If / Else", "If let": each part is code.
+    if name.split(" / ").next().is_some_and(|first| matches!(first, "If" | "Else" | "If let")) && name.contains(" / ") {
+        return Some(name.split(" / ").map(code_html).collect::<Vec<_>>().join(" / "));
+    }
+    // "the Some payload of REST", "the Cons variant of REST".
+    if let Some(after) = name.strip_prefix("the ") {
+        for (marker, nouns) in [(" payload of ", "payload"), (" variant of ", "variant"), (" variant in ", "variant")] {
+            if let Some((variant, rest)) = after.split_once(marker) {
+                if !variant.is_empty() && !variant.contains(' ') && variant.starts_with(char::is_uppercase) {
+                    return Some(format!("the {} {nouns} {} {}", code_html(variant), marker.trim().rsplit(' ').next().unwrap_or("of"), phrase_or_code(rest)));
+                }
+            }
+        }
+    }
+    // "field F of REST", "element N of REST".
+    for (noun, marker) in [("field ", " of "), ("element ", " of ")] {
+        if let Some((part, rest)) = name.strip_prefix(noun).and_then(|a| a.split_once(marker)) {
+            if !part.is_empty() && !part.contains(' ') && !rest.is_empty() {
+                let part = if part.chars().all(|c| c.is_ascii_digit()) { part.to_owned() } else { code_html(part) };
+                return Some(format!("{noun}{part} of {}", phrase_or_code(rest)));
+            }
+        }
+    }
+    if let Some(callee) = name.strip_prefix("a tuple passed to ") {
+        return Some(format!("a tuple passed to {}", code_html(callee)));
+    }
+    // "a Some value", "a Pair value passed to REST".
+    if let Some(after) = name.strip_prefix("a ").or_else(|| name.strip_prefix("an ")) {
+        let article = &name[..name.len() - after.len()];
+        let (variant, rest) = after.split_once(" value")?;
+        if !variant.is_empty() && !variant.contains(' ') && variant.starts_with(char::is_uppercase) {
+            return Some(match rest.strip_prefix(" passed to ") {
+                Some(callee) => format!("{article}{} value passed to {}", code_html(variant), code_html(callee)),
+                None if rest.is_empty() => format!("{article}{} value", code_html(variant)),
+                None => return None,
+            });
+        }
+    }
+    // "(*REST)": a dereference of a phrase.
+    if let Some(inner) = name.strip_prefix("(*").and_then(|r| r.strip_suffix(')')) {
+        let inner = phrase_html(inner)?;
+        return Some(format!("{}{inner}{}", code_html("(*"), code_html(")")));
+    }
+    embedded_phrase(name)
+}
+
+/// A phrase inside an expression: `slots[the value previously taken from i]`,
+/// `(*the Some payload of op).0`.
+fn embedded_phrase(name: &str) -> Option<String> {
+    const TAKEN: &str = "the value previously taken from ";
+    if let Some(at) = name.find(TAKEN) {
+        let after = &name[at + TAKEN.len()..];
+        let end = after.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).unwrap_or(after.len());
+        if end == 0 { return None; }
+        let before = if at == 0 { String::new() } else { code_html(&name[..at]) };
+        let rest = &after[end..];
+        let rest = if rest.is_empty() { String::new() } else { phrase_or_code(rest) };
+        return Some(format!("{before}{TAKEN}{}{rest}", code_html(&after[..end])));
+    }
+    if let Some(at) = name.find("(*the ") {
+        let inner = &name[at + 2..];
+        let close = inner.find(')')?;
+        let phrase = phrase_html(&inner[..close])?;
+        let before = code_html(&name[..at + 2]);
+        let rest = &inner[close..];
+        return Some(format!("{before}{phrase}{}", code_html(rest)));
+    }
+    None
+}
+
+fn phrase_or_code(name: &str) -> String {
+    phrase_html(name).unwrap_or_else(|| code_html(name))
 }
 
 /// Whether `r` is a function (a call's result comes from it).
