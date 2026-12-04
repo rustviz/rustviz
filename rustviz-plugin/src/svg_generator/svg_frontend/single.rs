@@ -3870,6 +3870,73 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// geoM (M1): a break target's join, from its merged cell: the state
+    /// after it, and which `break`s arrive with what (the routes differ).
+    fn merge_title(&self, cell: Option<&crate::facts::table::Cell>, b: &ModelBoundary, before: Option<&Permission>) -> String {
+        use crate::facts::table::Init;
+        use crate::svg_generator::hover_messages as hm;
+        let name = self.rap.name();
+        let n = styled_name_html(name);
+        let res = if self.rap.is_ref() { "reference" } else { noun(self.rap) };
+        // (Without a cell at the target itself, the merged state the model
+        // reads from the incoming edges, `merge_permissions`.)
+        // (The join's own observation, by its site; else the stroke that
+        // goes on from it, on the lane a jump into it arrives on.)
+        let merged = self.place.observations.values().flatten().find(|o| b.sites.contains(&o.site)).and_then(|o| o.state.clone())
+            .or_else(|| self.place.observations.get(&b.leg).and_then(|ps| ps.iter().filter(|o| o.row == b.row && o.state.is_some()).last())
+                .and_then(|o| o.state.clone()).filter(|_| !b.sites.iter().any(|s| self.place.observations.values().flatten().any(|o| o.site == *s)) && b.looped_exit.is_none()))
+            .or_else(|| self.place.plan.lanes.values().filter(|l| l.spans.iter().any(|sp| sp.jump && sp.to == b.row))
+                .flat_map(|l| &l.spans).filter(|sp| !sp.jump && sp.from <= b.row && b.row < sp.to).min_by_key(|sp| b.row - sp.from).map(|sp| sp.state.clone()));
+        // (The cell at the target, where it agrees with the merged state.)
+        let cell = cell.filter(|c| merged.as_ref().is_none_or(|m| crate::facts::draw_model::Drawn::of(Ok(c)).permission().init == m.init));
+        let mut text = match (cell, merged) {
+            (Some(cell), _) => match cell.init {
+                Init::Maybe => hm::state_maybe_init(name, cell),
+                Init::Own if !titles::has_partial_move(cell) => format!("On every path that reaches this point, {n} holds its {res}"),
+                Init::Moved => format!("{n}'s value was moved out on every path that reaches this point"),
+                Init::Unassigned => format!("The borrow checker considers {n} unassigned here; it cannot be used here"),
+                _ => titles::partly_moved_cell_title(self.rap, self.table, self.body.function, b.row, cell, &|_| None)
+                    .unwrap_or_else(|| format!("Part of {n} may have been moved out on a path that reaches this point, so {n} can't be used as a whole")),
+            },
+            (None, Some(m)) => match (m.init, m.partial) {
+                // (Without the target's cell the cause, a move or a skipped
+                // assignment, isn't known: the hedged sentence.)
+                ("maybe", _) => { let _ = before; hm::state_maybe(name, b.merge_cause) }
+                ("own", false) if b.imaginary && (m.shared || m.mutable) => format!(
+                    "As the borrow checker sees it, {n} may still be {} borrowed here: it also checks a way into this arm through an earlier arm's guard",
+                    if m.mutable { "mutably" } else { "immutably" }),
+                ("own", false) if b.entry && (m.shared || m.mutable) => format!(
+                    "On at least one of the paths into this branch, {n} is still {} borrowed, so the borrow checker treats {n} as borrowed here",
+                    if m.mutable { "mutably" } else { "immutably" }),
+                ("own", false) => format!("On every path that reaches this point, {n} holds its {res}"),
+                ("moved", _) => format!("{n}'s value was moved out on every path that reaches this point"),
+                _ => format!("Part of {n} may have been moved out on a path that reaches this point, so {n} can't be used as a whole"),
+            },
+            // (Nothing goes on from it: no state to state, and no reason.)
+            (None, None) => return hm::event_dot_branch_merge_conditional_ends(),
+        };
+        if b.entry && !b.imaginary {
+            text = format!("{}. This branch is entered from more than one place, and the paths leave {n} in different states", text.trim_end_matches('.'));
+        }
+        let breaks: Vec<String> = self.place.boundaries.iter().filter(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row))
+            .map(|o| format!("L{}", o.row)).collect::<BTreeSet<_>>().into_iter().collect();
+        if breaks.is_empty() && b.looped_exit.is_some() && b.branch.is_some() {
+            text = format!("{}. This is where the paths that leave the loop meet", text.trim_end_matches('.'));
+        }
+        if !breaks.is_empty() {
+            let at = if breaks.len() == 1 { format!("the `break` at {}", breaks[0]) } else { format!("the `break`s at {}", breaks.join(", ")) };
+            let head = b.looped_exit.is_some_and(|lp| breaks.contains(&format!("L{}", lp.head)));
+            text = if head && breaks.len() == 1 {
+                format!("{}. The path that leaves the loop at its head reaches this point without running the loop's body", text.trim_end_matches('.'))
+            } else if b.looped_exit.is_some() {
+                format!("{}. This is where the loop's exits meet: the path through {at} reaches this point without running the code in between", text.trim_end_matches('.'))
+            } else {
+                format!("{}. The path through {at} reaches this point without running the code in between", text.trim_end_matches('.'))
+            };
+        }
+        text
+    }
+
     /// The dot's event names (`data-rv-event`), sentences, and whether the drop triangle is drawn.
     #[allow(clippy::too_many_arguments)]
     fn dot(
@@ -3972,6 +4039,12 @@ impl<'a> Ctx<'a> {
                     hm::staged_binding_value(name, staged_pattern(self.body, sb), self.binding_value(local).0, sb.init)
                 } else if b.changed && b.branch.is_none() && b.looped.is_some() {
                     if before.is_some_and(|p| !p.has_value()) { hm::event_dot_loop_head_maybe_given(name) } else { hm::event_dot_loop_head_maybe_moved(name) }
+                } else if b.merge || b.branch.is_none() && self.place.boundaries.iter().any(|o| o.structure == "break_jump" && o.jumps_to == Some(b.row)) {
+                    // geoM (M1): a break target where the routes meet in
+                    // different states: the merged cell, and the `break`s
+                    // whose paths arrive here beside the code they skip.
+                    let cell = b.point.and_then(|p| self.table.row_plan_cell(self.body.function, self.column_key(), p)).and_then(|o| o.cell.ok());
+                    self.merge_title(cell, b, before)
                 } else { self.join_title(branch, b.row, before) };
                 lines.push(text);
                 // (A loan that ended on an incoming path and is lent again
@@ -4045,6 +4118,32 @@ impl<'a> Ctx<'a> {
             }
             // Where a loop's exits meet and the place holds its value on
             // every one of them (`draw_model`'s loop exit).
+            // geoM (M1): a `break` whose path goes on beside the code it
+            // skips, to the join where the block or loop ends.
+            "break_jump" => if let Some(to) = b.jumps_to {
+                events.push("break_jump");
+                let cond = match self.body.exits.get(&b.row).map(Vec::as_slice) {
+                    Some([exit @ (Exit::BreakBlock | Exit::BreakLoop)]) => exit.condition(b.row),
+                    _ => format!("On the path through the `break` at L{}", b.row),
+                };
+                // (A loop's head: the path where its condition is false.)
+                let head = b.looped.is_some_and(|lp| lp.head == b.row);
+                let what = if self.rap.is_ref() { "reference" } else { res };
+                let holds = match before.map(|p| (p.init, p.partial)) {
+                    Some(("maybe", _)) => format!("{n} may hold its {what}"),
+                    Some((_, true)) | Some(("partly", _)) => format!("{n} still holds what is left of its {what}"),
+                    _ => format!("{n} still holds its {what}"),
+                };
+                // (The renderer qualifies a dot on a leaving path with its
+                // exit's condition, D10; elsewhere the sentence names it.)
+                let prefixed = leaves_undivided && matches!(self.body.exits.get(&b.row).map(Vec::as_slice), Some([_]));
+                // (G6: no later row is named; the jump's stroke shows where.)
+                let _ = to;
+                let target = if b.looped.is_some() || matches!(self.body.exits.get(&b.row).map(Vec::as_slice), Some([Exit::BreakLoop])) { "where the loop ends" } else { "where the block ends" };
+                lines.push(if head { format!("On the path that leaves the loop at its head, {holds}: that path skips the loop's body and goes on where the loop ends") }
+                    else if prefixed { format!("{holds}: that path skips the code below and goes on {target}") }
+                    else { format!("{cond}, {holds}: that path skips the code below and goes on {target}") });
+            }
             "loop_exit" => if let Some(lp) = b.looped {
                 events.push("loop_exit_kept");
                 // (A recorded note for this exit, which knows whether every
@@ -5689,7 +5788,10 @@ impl<'a> Ctx<'a> {
         // Render any `Note` annotations recorded for this place on `b.row`
         // (`TiedParamNote`, `ReslicedInPlace`, `DeadElseNote`, `DeadLoanNote`,
         // `ChainFail*`, `LoopMaybeInit`, `LoopExitKept`).
-        for ann in self.annotations(b.row, AnnKind::Note) {
+        // (geoM: a `break`'s jump mark and a merge join state their own
+        // path and merged state; the row's notes stay on the row's other marks.)
+        let own_account = b.structure == "break_jump" || b.merge;
+        for ann in self.annotations(b.row, AnnKind::Note).into_iter().filter(|_| !own_account) {
             for ing in &ann.ingredients {
                 if let Ingredient::NoteEvent(ev) = ing {
                     if let Some(text) = note_annotation_text(ev, self.rap) {
@@ -6329,7 +6431,7 @@ fn render_with(
                     }
                 }
             }
-            if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup" | "loop_end" | "loop_exit" | "never_returns") {
+            if !b.selection.is_dot() && !matches!(b.structure, "fork" | "join" | "fn_entry" | "fn_entry_field" | "fn_exit" | "cleanup" | "loop_end" | "loop_exit" | "never_returns" | "break_jump") {
                 skipped(b, "selection");
                 continue;
             }
@@ -7035,9 +7137,17 @@ fn render_with(
                     let shown_state = state_of(rap, state);
                     // (D20: the state and the note are separate sentences.)
                     let base = stroke_title(body, vd, &body_cols, place, rap, lane, from, state, &shown_state, &lane_of_cell, Some(&span.leg), false, false);
-                    let title = format!("{}. {}", base.trim_end_matches('.'),
-                        crate::svg_generator::hover_messages::jump_stroke_note(from + 1, to - 1));
-                    let kind = if lane.is_empty() { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
+                    // (geoM: a `break`'s path, beside the code it skips.)
+                    let note = if span.sites.rules == ["break"] || span.sites.rules == ["loop_exit"] {
+                        if body.exits.get(&from).is_some_and(|e| e.iter().any(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock))) {
+                            format!("This path leaves through the `break` at L{from} and goes on where the {} ends, without running the code in between.",
+                                if span.sites.rules == ["loop_exit"] { "loop" } else { "block" })
+                        } else { "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned() }
+                    } else { crate::svg_generator::hover_messages::jump_stroke_note(from + 1, to - 1) };
+                    let title = format!("{}. {}", base.trim_end_matches('.'), note);
+                    // (geoM: a `break`'s path is one path of a conditional,
+                    // drawn beside the lane: a branch line, on the trunk too.)
+                    let kind = if lane.is_empty() && span.sites.rules != ["break"] && span.sites.rules != ["loop_exit"] { rv_attrs::LINE } else { rv_attrs::BRANCH_LINE };
                     let jx = x + JUMP_DX;
                     for (x1, y1, x2, y2) in [(x_in, y1, jx, y1 + SLANT), (jx, y1 + SLANT, jx, y2 - SLANT), (jx, y2 - SLANT, x_out, y2)] {
                         if recording {

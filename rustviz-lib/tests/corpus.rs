@@ -61361,7 +61361,12 @@ fn single_mf4_receiver_kinds_box_contents_captures_and_nested_references() {
 fn single_mf4_a_route_keeps_its_own_loans_to_the_loop_end() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
-    assert!(rv_elements(&svg, "a@L14-15:line:revoked_privilege").is_empty(), "a isn't lent on the third route's row");
+    // (geoM, migrated: the first route, `break ra` at L12, is drawn beside
+    // rows 13-14 as its jump to the loop's exit join at L15, lent to ra
+    // there, which is true on that route; no stroke *on* the third route's
+    // row says a is lent: the id is exact, not the identity fallback.)
+    assert!(rv_elements_by_id(&svg, "a@L14-15:line:revoked_privilege").is_empty(), "a isn't lent on the third route's row");
+    assert!(!rv_elements_by_id(&svg, "a@L13-15:line:").iter().any(|(id, ..)| id.contains("revoked")), "a isn't lent on the third route's row");
     check_review_tip(&svg, "a@L13-15:line:full_privilege", &["a is the owner of the resource"], &["mutably borrowed by ra"]);
     check_review_tip(&svg, "a@L15:dot:mutable_reacquire", &["This borrow ends when take returns."], &[]);
 }
@@ -62795,4 +62800,64 @@ fn single_inti_loop_body_local_goes_out_of_scope_each_pass_d31() {
     check_review_tip(&svg, "p@L21:dot:loop_end",
         &["p still holds its resource where the loop goes back to its start"],
         &["each pass", "nothing is dropped"]);
+}
+
+/// geoM (T1, M1): CFG merges the place's paths meet at become joins with
+/// marks. Each check fails on intI: the line stopped or started in mid-air
+/// at the merge, and no mark stated the merged state.
+#[test]
+fn single_geom_merges_and_loop_exits_are_joins() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    let tips_at = |marks: &[GeobMark], var: &str, line: u32| -> Vec<String> {
+        let prefix = format!("{var}@L{line}:dot");
+        marks.iter().filter(|m| m.var == var && m.id.starts_with(&prefix)).map(|m| m.tip.clone()).collect()
+    };
+    // `'blk: { if c { break 'blk 1; } drop(s); 2 }`: the `break` (L14) skips
+    // the move (L16). Its path is drawn beside the skipped code to the block's
+    // end (L18), where the routes meet: s may have been moved (E0382 after).
+    let marks = geob_marks(&run_with_local_backend("block_break_skips_move_1286").timeline_panel_string());
+    check(tips_at(&marks, "s", 14).iter().any(|t| t.contains("still holds its resource") && t.contains("goes on where the block ends")),
+        format!("block_break_skips_move_1286: s at L14: {:?}", tips_at(&marks, "s", 14)));
+    check(tips_at(&marks, "s", 18).iter().any(|t| t.contains("may have been moved out") && t.contains("`break` at L14")),
+        format!("block_break_skips_move_1286: s at L18: {:?}", tips_at(&marks, "s", 18)));
+    check(!tips_at(&marks, "s", 18).iter().any(|t| t.contains("The conditional above ends here")), "block_break_skips_move_1286: s at L18 contentless".into());
+    let dangling = geob_dangling_ends(&marks, "s", 11..=20);
+    check(dangling.is_empty(), format!("block_break_skips_move_1286: s: {dangling:?}"));
+    // `loop { if n >= k { break; } s = …; drop(s); … }`: the loop's exit row
+    // (L26) is a join of the `break`'s path (s maybe moved, from the loop
+    // head's merge) with nothing else; the stroke after it starts at its mark.
+    let marks = geob_marks(&run_with_local_backend("loop_back_edge_move_992").timeline_panel_string());
+    check(tips_at(&marks, "s", 26).iter().any(|t| t.contains("may have been moved out") && t.contains("loop's exits meet")),
+        format!("loop_back_edge_move_992: s at L26: {:?}", tips_at(&marks, "s", 26)));
+    let dangling = geob_dangling_ends(&marks, "s", 17..=27);
+    check(dangling.is_empty(), format!("loop_back_edge_move_992: s: {dangling:?}"));
+    // `while go { b = Some(…); break; }` (L28-31): the body's `break` carries
+    // the new b to the loop's exit join (L31), where the path that never ran
+    // the body (b partly moved by the let-chain above) meets it.
+    let marks = geob_marks(&run_with_local_backend("edition2024/loop_always_breaks_1467").timeline_panel_string());
+    check(tips_at(&marks, "b", 31).iter().any(|t| t.contains("can't be used as a whole") && t.contains("leave the loop meet")),
+        format!("loop_always_breaks_1467: b at L31: {:?}", tips_at(&marks, "b", 31)));
+    let dangling = geob_dangling_ends(&marks, "b", 24..=32);
+    check(dangling.is_empty(), format!("loop_always_breaks_1467: b: {dangling:?}"));
+    // `if let Some(_n) = y && { r = &mut s; … } { … } else { r.push('?') }`:
+    // the `else` is entered from each failing test; on the first, r still
+    // borrows t. An entry join at the `else` (L8) says so, and t's else lane
+    // starts there (no dot on a dead lane at L9).
+    let marks = geob_marks(&run_with_local_backend("edition2024/chain_assigns_mut_ref_603").timeline_panel_string());
+    check(tips_at(&marks, "t", 8).iter().any(|t| t.contains("still mutably borrowed") && t.contains("entered from more than one place")),
+        format!("chain_assigns_mut_ref_603: t at L8: {:?}", tips_at(&marks, "t", 8)));
+    let dangling = geob_dangling_ends(&marks, "t", 3..=12);
+    check(dangling.is_empty(), format!("chain_assigns_mut_ref_603: t: {dangling:?}"));
+    // `Some(_) if { r = &s; … } => …, Some(_) => …, None => { println!(r) }`:
+    // the borrow checker checks the `None` arm as reachable from the failed
+    // guard too (its imaginary edge), so s is borrowed there (L14): the arm's
+    // entry (L13) says so, as the borrow checker's view.
+    let marks = geob_marks(&run_with_local_backend("match_guard_assigns_ref_603").timeline_panel_string());
+    check(tips_at(&marks, "s", 13).iter().any(|t| t.contains("As the borrow checker sees it") && t.contains("immutably borrowed")),
+        format!("match_guard_assigns_ref_603: s at L13: {:?}", tips_at(&marks, "s", 13)));
+    let dangling = geob_dangling_ends(&marks, "s", 2..=17);
+    check(dangling.is_empty(), format!("match_guard_assigns_ref_603: s: {dangling:?}"));
+    assert!(failures.is_empty(), "{failures:#?}");
 }
