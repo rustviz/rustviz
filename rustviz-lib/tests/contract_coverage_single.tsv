@@ -20,6 +20,11 @@
 # 326 fall (REL.C3 300). A rise is bookkeeping unless a clause turns false; none did.
 # intH (cx-rv3-intH: geoT (geoD + geoT geometry) + intT text; D30.1 loop-end column ends). Regenerated: missing 5,410 -> 5,388, forbidden 21 -> 21
 # (Book 37 / 0). One rise, accepted (D29): let_else_borrow_ends_in_else_1573 REF.R2 12 -> 13 (geoD's slant in the lent state); 14 falls from geoD/geoT's re-cut strokes.
+# xc1 (cx-rv3-xc1, on intH: where a reference a call returns points, from the callee's signature). Regenerated: missing 5,388 -> 5,389,
+# forbidden 21 -> 21 (Book 37 / 0). Falls: REL.R2 in borrow_call_result_no_drop_1155, ref_to_call_temp_1209, p4_replay_review (the holder
+# through a call's result is now named), REF.R1 in progen_1906_2711_01_late_copy. Rises: REF.R2 +6 in 5 fixtures (progen_1906_2711_01, _38,
+# rv3_1907_2711_36, 1694_nested_overlapping_loans, loan_returned_in_one_arm_1417): the model now knows the referent (an element of v), so the
+# contract asks for it on strokes where the renderer names no lender (the reference is dead on one of the paths there). No clause turned false.
 adapter_loops_on_mut_1066	LEND.R2	2	0
 advanced_deref	OWN.C1	1	0
 advanced_deref3	OWN.C1	3	0
@@ -148,7 +153,6 @@ book/c9_08_unwrap_or_else	CENSUS.DROP	2	0
 book/m_07_tuple_var_destructure_move	PART.R3	1	0
 borrow_call_result_no_drop_1155	HOLD.R2	5	0
 borrow_call_result_no_drop_1155	OWN.C4	2	0
-borrow_call_result_no_drop_1155	REL.R2	1	0
 borrow_elem_vec_of_refs_894	CENSUS.TRANSFER	1	0
 borrow_end_join_else	REL.R2	1	0
 borrow_end_join_one_branch	JOIN.R1	1	0
@@ -557,7 +561,8 @@ edition2024/progen_1906_1127_remaining_04	REL.C2	3	0
 edition2024/progen_1906_1127_remaining_04	REL.R2	1	0
 edition2024/progen_1906_2711_01_late_copy	OWN.C1	2	0
 edition2024/progen_1906_2711_01_late_copy	OWN.C3	1	0
-edition2024/progen_1906_2711_01_late_copy	REF.R1	2	0
+edition2024/progen_1906_2711_01_late_copy	REF.R1	1	0
+edition2024/progen_1906_2711_01_late_copy	REF.R2	1	0
 edition2024/progen_1906_2711_01_late_copy	REL.R2	1	0
 edition2024/progen_1906_2711_09_borrow_kind_mismatch	OWN.C1	1	0
 edition2024/progen_1906_2711_12_oracle_usable	OWN.C3	1	0
@@ -568,6 +573,7 @@ edition2024/progen_1906_2711_37_caller_return	REF.R2	4	0
 edition2024/progen_1906_2711_37_event_on_dead_column	REF.C1	1	0
 edition2024/progen_1906_2711_37_event_on_dead_column	REF.R2	4	0
 edition2024/progen_1906_2711_38_event_on_dead_column	OWN.C1	4	0
+edition2024/progen_1906_2711_38_event_on_dead_column	REF.R2	1	0
 edition2024/progen_1906_2711_42_oracle_borrowed	OWN.C1	1	0
 edition2024/progen_1906_2711_43_oracle_borrowed	OWN.R1	1	0
 edition2024/progen_1906_2711_45_oracle_usable	REF.R2	3	0
@@ -905,6 +911,7 @@ geometry_1907/rv3_1907_2711_34_arrow_along_leg	REF.R2	2	0
 geometry_1907/rv3_1907_2711_35_arrow_along_leg	REF.R2	3	0
 geometry_1907/rv3_1907_2711_35_arrow_along_leg	REL.R2	3	0
 geometry_1907/rv3_1907_2711_36_arrow_along_leg	OWN.C1	4	0
+geometry_1907/rv3_1907_2711_36_arrow_along_leg	REF.R2	1	0
 get_mut_param_967	REF.C1	1	0
 get_mut_param_967	REL.R2	1	0
 get_mut_write_861	OWN.C1	1	0
@@ -1130,6 +1137,7 @@ known_bugs/1689_kept_field_loans	REL.R2	1	0
 known_bugs/1694_nested_overlapping_loans	OWN.C1	17	0
 known_bugs/1694_nested_overlapping_loans	OWN.C3	2	0
 known_bugs/1694_nested_overlapping_loans	REF.R1	2	0
+known_bugs/1694_nested_overlapping_loans	REF.R2	1	0
 known_bugs/1694_nested_overlapping_loans	REL.R2	5	0
 known_bugs/1699_try_projected_place	CENSUS.TRANSFER	3	0
 known_bugs/1699_try_projected_place	OWN.C2	1	0
@@ -1244,6 +1252,7 @@ loan_returned_in_one_arm_1417	OWN.C3	1	0
 loan_returned_in_one_arm_1417	OWN.C4	3	0
 loan_returned_in_one_arm_1417	OWN.C5	9	0
 loan_returned_in_one_arm_1417	REF.R1	1	0
+loan_returned_in_one_arm_1417	REF.R2	2	0
 long_ref_field_label	CENSUS.TRANSFER	1	0
 loop_back_edge_move_992	CENSUS.TRANSFER	2	0
 loop_break_after_move	REF.R1	1	0
@@ -1501,7 +1510,7 @@ p4_replay_review	CENSUS.TRANSFER	3	0
 p4_replay_review	LEND.R2	2	0
 p4_replay_review	OWN.C1	3	0
 p4_replay_review	REL.H1	1	0
-p4_replay_review	REL.R2	3	0
+p4_replay_review	REL.R2	1	0
 p4_scope_and_private_field	CENSUS.TRANSFER	1	0
 p4_scope_and_private_field	COPY.R3	1	0
 p4_write_loan	OWN.C1	1	0
@@ -1617,7 +1626,6 @@ ref_swap_keeps_borrow	REL.H1	1	0
 ref_to_call_temp_1209	HOLD.R2	1	0
 ref_to_call_temp_1209	OWN.C1	1	0
 ref_to_call_temp_1209	REL.F2	0	1
-ref_to_call_temp_1209	REL.R2	1	0
 ref_write_through_local_mut_ref_1361	OWN.C1	7	0
 ref_write_through_local_mut_ref_1361	OWN.C4	12	0
 ref_write_through_local_mut_ref_1361	REF.C1	1	0

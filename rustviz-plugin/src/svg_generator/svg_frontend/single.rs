@@ -4891,6 +4891,16 @@ impl<'a> Ctx<'a> {
                             let callee = callee.rsplit("::").next().unwrap_or(callee);
                             lines.push(format!("{} stores the new reference in {}", styled_name_html(callee), styled_name_html(receiver)));
                         }
+                        // (Or a store through another reference that points
+                        // into the holder's data, `*refs.get_mut(0).unwrap() = &t1`.)
+                        let stored_at: BTreeSet<String> = self.body.model.arrow_records.iter()
+                            .filter(|r| matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
+                                if *row == b.row && shown(lender).as_deref() == Some(name.as_str()) && *h == holder && LoanKind::from_fact(k) == kind))
+                            .filter_map(|r| r.loan.and_then(|loan| self.body.model.stored_through.get(&loan)))
+                            .flat_map(|target| titles::reference_target_labels(std::slice::from_ref(target))).collect();
+                        if let [place] = stored_at.iter().collect::<Vec<_>>().as_slice() {
+                            lines.push(format!("The new reference is stored in {place}"));
+                        }
                         for ann in lend_anns {
                             let callee = ann.ingredients.iter().find_map(|i| match i {
                                 Ingredient::Macro(m) => Some(m.clone()),
@@ -5064,6 +5074,8 @@ impl<'a> Ctx<'a> {
                             // its own type in its own cell at this end.
                             let (stored, downgraded) = self.held_reference(holder, kind);
                             events.push(match end.reason {
+                                // (A referent's loan isn't given back by this reference.)
+                                EndReason::LoanEnds if holder.through_referent => "hold_end",
                                 EndReason::LoanEnds => holder_end_event(kind),
                                 EndReason::Returned => "reference_return",
                                 _ => "hold_end",
@@ -5092,6 +5104,17 @@ impl<'a> Ctx<'a> {
                                             _ => None,
                                         });
                                     end_lines.push(match kind {
+                                        // (It holds the loan only through its referent, which
+                                        // holds the borrow: `it = &mut v.iter()`.)
+                                        LoanKind::Mutable | LoanKind::Shared if holder.through_referent => {
+                                            let lender = match &end.lender {
+                                                Some(Lender::Column(l)) => format!(" of {}", styled_name_html(l)),
+                                                Some(Lender::Deref(l)) => format!(" of the data behind {}", styled_name_html(l)),
+                                                _ => String::new(),
+                                            };
+                                            format!("The value {n} points to holds the {} borrow{lender}; that borrow ends with {n}'s last use here",
+                                                if mutable { "mutable" } else { "immutable" })
+                                        }
                                         LoanKind::Unique => format!("{n}'s unique borrow ends here"),
                                         LoanKind::Mutable if downgraded => match lender {
                                             Some(lender) => format!("{n}'s shared reference is no longer used, so the mutable borrow of {lender} it relies on ends"),

@@ -57457,7 +57457,9 @@ fn contract_calibration_cal1o() {
         ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, NotRequired("OWN.C4", &["<static>"])),
         ("C007", "field_two_lenders_siblings_1354", "line", "o", 40, Missing("OWN.C4", &["s1", "s2"])),
         ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NotRequired("REL.R2", &["iter"])),
-        ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, Missing("REL.R2", &["it"])),
+        // (xc1: the plugin now names it, the holder through the iterator it
+        // points to: "it uses this borrow for the last time here".)
+        ("C026", "borrow_call_result_no_drop_1155", "dot", "v", 18, NoMissing("REL.R2", &["it"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, NotRequired("PART.R2", &["partial"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "true"])),
         ("C036", "early_return_field_1141", "dot", "e", 43, Missing("DROP.C1", &["d", "false"])),
@@ -58832,7 +58834,9 @@ fn single_m0_value_identity() {
     // V2 supplies a typed slice-iterator summary. The MIR selects &a or
     // next(iter(&*v)); neither path can justify naming a as the sole lender.
     // The opaque-call alternative remains pinned in single_v2_typed_reference_contents.
-    assert!(rv_elements(&svg, "r2@").iter().any(|(_, text, ..)| text.contains("r2 can refer to a or data within v")));
+    // (xc1: the slice iterator's item is one of v's elements, of v's
+    // element type; which one isn't said.)
+    assert!(rv_elements(&svg, "r2@").iter().any(|(_, text, ..)| text.contains("r2 can refer to a or an element of v")));
     for (id, text, ..) in rv_elements(&svg, "r2@") {
         assert!(!text.contains("r2 is a shared reference to a"), "rv3_m0_value_identity {id}: {text}");
     }
@@ -59703,7 +59707,9 @@ fn single_v2_typed_reference_contents() {
         ("payload@L18:dot:", "payload is a shared reference to a", "reference to b"),
         ("copied@L27:dot:", "copied is a shared reference to a", "reference to b"),
         ("repointed@L29:dot:", "repointed is a shared reference to b", "reference to a"),
-        ("first@L33:dot:", "reference to data within values", "reference to values"),
+        // (xc1: `values.first()`'s payload is an element: the fixture's
+        // `ptr::eq(first, &values[0])`; `as_slice` is a view of them all.)
+        ("first@L33:dot:", "reference to an element of values", "reference to values"),
         ("view@L36:dot:", "reference to data within values", "reference to values"),
         ("captured@L39:dot:", "captured is a shared reference to b", "reference to closure"),
         ("here@L46:dot:", "here is a shared reference to x", "the caller"),
@@ -59733,9 +59739,10 @@ fn single_v2_iterator_and_option_contents() {
     let svg = run_with_local_backend("rv3_v2_iterator_contents").timeline_panel_string();
     for (prefix, required, forbidden) in [
         ("iter@L6:dot:", "iter is an iterator over data within values", "reference to iter"),
-        ("first@L7:dot:", "reference to data within values", "reference to iter"),
-        ("second@L8:dot:", "reference to data within values", "reference to iter"),
-        ("middle@L11:dot:", "reference to data within values", "reference to values"),
+        // (xc1: each is one of values's elements, the fixture's ptr::eq.)
+        ("first@L7:dot:", "reference to an element of values", "reference to iter"),
+        ("second@L8:dot:", "reference to an element of values", "reference to iter"),
+        ("middle@L11:dot:", "reference to an element of values", "reference to values"),
         ("taken@L15:dot:", "taken is a mutable reference to a", "reference to option"),
         ("slot@L20:dot:", "the Some payload of owned", "reference to a"),
     ] {
@@ -62688,4 +62695,79 @@ fn loop_end_dot_ends_a_column_d30() {
         let false_holds: Vec<&String> = marks.iter().filter(|m| m.tip.contains(&format!("{var} still holds"))).map(|m| &m.tip).collect();
         assert!(false_holds.is_empty(), "{fixture}: {var} holds nothing at L{line}: {false_holds:?}");
     }
+}
+
+/// cx-rv3-xc1 (RV3_SINGLE): where a reference a call returns points, from
+/// the callee's signature (`fn_sig`: the elision rules' and the written
+/// lifetimes, the declared outlives bounds), never its body. Each case was
+/// missing on intH (no lender, an anonymous "a reference" holder, or no
+/// holder at the end and no release arrow); rustc witnesses are in the
+/// report's probes:
+/// - T072: `match &v[..] { [x1, rest @ ..] => {} }`: `Index::index(&v, ..)`
+///   returns a view into v's elements, and x1 is one of them. Which one the
+///   signature doesn't fix, so never "element 0".
+/// - T003: `*refs.get_mut(0).unwrap() = &t1`: `get_mut(&mut self, ..) ->
+///   Option<&mut T>` points into what self points to, the Vec's elements,
+///   so the new reference is stored in refs (`drop(t1)` before the
+///   `println!` is E0505). The same for `*refs.last_mut().unwrap() = tr`.
+/// - `return_ref_param_whole` r@L12, `borrow_call_result_no_drop_1155`
+///   it@L18: r = id(&s), it = &mut v.iter(): the signature ties the result
+///   (r; the iterator it points to) to the argument's loan, so the holder's
+///   last use ends it (a push before that row is E0502, after it
+///   compiles). Release arrow drawn.
+/// - 1596 third@L38: third = id(copy) holds the local reborrow of *copy,
+///   which ends at third's last use; data stays mutably borrowed because
+///   copy still carries its loan to L40 (a push at L38 is E0499), so no
+///   release of data is stated there.
+#[test]
+fn single_xc1_view_element_t072() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("edition2024/progen_1906_1127_06_borrow_kind_mismatch").timeline_panel_string();
+    check_review_tip(&svg, "x1@L6:dot:", &["x1 is a shared reference to an element of v"], &["element 0 of v"]);
+}
+
+#[test]
+fn single_xc1_store_through_call_result_t003() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("ref_copy_into_holder_1384").timeline_panel_string();
+    check_review_tip(&svg, "t1@L19:dot:", &["t1's resource is immutably borrowed by refs", "The new reference is stored in an element of refs"],
+        &["borrowed by a reference", "refs[0]"]);
+    check_review_tip(&svg, "tr@L38:dot:", &["The resource tr points to is immutably borrowed by refs", "The new reference is stored in an element of refs"],
+        &["borrowed by a reference"]);
+    for arrow in ["t1>refs@L19:arrow:static_borrow", "tr>refs@L38:arrow:static_borrow"] {
+        assert!(svg.contains(&format!("data-rv-id=\"{arrow}\"")), "ref_copy_into_holder_1384: no {arrow}");
+    }
+}
+
+#[test]
+fn single_xc1_returned_reference_holder_ends() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("return_ref_param_whole").timeline_panel_string();
+    check_review_tip(&svg, "r@L12:dot:", &["r's immutable borrow ends; this is the borrow of s", "This is the last use of this reference in r"], &[]);
+    check_review_tip(&svg, "s@L12:dot:", &["s's resource is no longer immutably borrowed", "r uses this borrow for the last time here"], &[]);
+    assert!(svg.contains("data-rv-id=\"r>s@L12:arrow:static_die\""), "return_ref_param_whole: no release arrow from r to s");
+}
+
+#[test]
+fn single_xc1_reference_to_call_temporary_holder_ends_1155() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("borrow_call_result_no_drop_1155").timeline_panel_string();
+    // (it holds v's loan only through the iterator it points to, not as a
+    // shared reference of its own: it is a `&mut`.)
+    check_review_tip(&svg, "it@L18:dot:", &["The value it points to holds the immutable borrow of v; that borrow ends with it's last use here"],
+        &["it's immutable borrow ends"]);
+    check_review_tip(&svg, "v@L18:dot:", &["v's resource is no longer immutably borrowed", "it uses this borrow for the last time here"], &[]);
+    assert!(svg.contains("data-rv-id=\"it>v@L18:arrow:static_die\""), "borrow_call_result_no_drop_1155: no release arrow from it to v");
+}
+
+#[test]
+fn single_xc1_reborrow_through_call_ends_not_the_mutable_loan_1596() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("known_bugs/1596_downgraded_arm_loan").timeline_panel_string();
+    check_review_tip(&svg, "third@L38:dot:", &["third's immutable borrow ends; this is the borrow of the data behind copy"],
+        &["this is the borrow of data.", "data's resource is no longer"]);
+    check_review_tip(&svg, "copy@L38:dot:", &["third no longer borrows the resource copy points to", "third uses this borrow for the last time here"], &[]);
+    assert!(rv_elements(&svg, "data@L38:dot:").is_empty(), "1596: data stays mutably borrowed at L38 (copy carries its loan to L40)");
+    assert!(svg.contains("data-rv-id=\"third>copy@L38:arrow:static_die\"") && !svg.contains("third>data@"),
+        "1596: third releases the reborrow of *copy, never data");
 }

@@ -3628,6 +3628,10 @@ pub(crate) struct BodyModel {
     /// signature ties the argument to `*self` and its normal return stores
     /// it), with the receiver's name.
     pub stored_in_receiver: BTreeMap<usize, (String, String)>,
+    /// Loans whose reference is stored through another reference, and
+    /// where that one points (`*refs.get_mut(0).unwrap() = &t1`: an
+    /// element of refs).
+    pub stored_through: BTreeMap<usize, ReferenceTarget>,
     /// The places of columns that draw several locals (`locals_key`), where
     /// those aren't every binding of the name (`places` has that union).
     pub places_by_locals: BTreeMap<String, PlaceModel>,
@@ -3751,6 +3755,11 @@ fn edge_value_location(body: &Body<'_>, from: rustc_middle::mir::Location, to: r
 pub(crate) struct ReferenceTarget {
     pub place: EndPlace,
     pub within: bool,
+    /// `within`, where the reference's pointee is the element type of the
+    /// place's collection (a `Vec<T>`, a slice or an array of `T`, `T` the
+    /// pointee): a `T` in that data is one of its elements, though which
+    /// one isn't known.
+    pub element: bool,
     pub caller: bool,
     pub reborrow: Option<EndPlace>,
     /// A constant's data (`"b"`, a promoted `&Ok(2)`): `place` is the local
@@ -3815,14 +3824,59 @@ fn reference_place_label<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
     Some(label)
 }
 
+/// `pointee`: the type the reference points to, when known.
 fn reference_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
-    target: &super::flow::Referent<'tcx>) -> Option<ReferenceTarget> {
+    target: &super::flow::Referent<'tcx>, pointee: Option<rustc_middle::ty::Ty<'tcx>>) -> Option<ReferenceTarget> {
+    // (Not where an element can own another value of its type: that one
+    // is within v too, but no element of it.)
+    let element = target.within && pointee.zip(element_type(tcx, target.place.ty(body, tcx).ty))
+        .is_some_and(|(pointee, element)| tcx.erase_and_anonymize_regions(pointee) == tcx.erase_and_anonymize_regions(element)
+            && !super::call_stores::nests_itself(tcx, element));
     Some(ReferenceTarget { place: EndPlace::new(tcx, target.place, reference_place_label(tcx, body, facts, target.place)?),
         reborrow: target.reborrow.filter(|p| facts.bindings.locals.contains_key(&p.local))
             .and_then(|p| Some(EndPlace::new(tcx, p, reference_place_label(tcx, body, facts, p)?))),
-        within: target.within, caller: flow.flow.is_argument(target.place.local)
+        within: target.within, element, caller: flow.flow.is_argument(target.place.local)
             && target.place.iter_projections().any(|(base, step)| step == ProjectionElem::Deref && base.ty(body, tcx).ty.is_ref()),
         constant: false })
+}
+
+/// The element type of a collection whose data is its elements: `Vec<T>`,
+/// `[T]`, `[T; N]`.
+fn element_type<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> Option<rustc_middle::ty::Ty<'tcx>> {
+    match *ty.kind() {
+        rustc_middle::ty::TyKind::Slice(element) | rustc_middle::ty::TyKind::Array(element, _) => Some(element),
+        rustc_middle::ty::TyKind::Adt(adt, args) if tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) => Some(args.type_at(0)),
+        _ => None,
+    }
+}
+
+/// A reference stored through another one (`*refs.get_mut(0).unwrap() =
+/// &t1`): where the value flow says that other reference points (complete,
+/// one place, not the lender's), and that place's column, for the one store
+/// `*p = q` (`p` a MIR temporary) whose stored value derives from the
+/// reference the borrow at `issue` made. That column's data then holds it.
+fn stored_through_reference<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    issue: rustc_middle::mir::Location, lender: Option<Local>) -> Option<(String, ReferenceTarget)> {
+    use rustc_middle::mir::Operand;
+    let mut stores = body.basic_blocks.iter_enumerated().filter(|(bb, _)| flow.flow.runs(*bb))
+        .flat_map(|(block, data)| data.statements.iter().enumerate().filter_map(move |(statement_index, st)| {
+            let StatementKind::Assign(a) = &st.kind else { return None };
+            let Rvalue::Use(Operand::Move(source) | Operand::Copy(source)) = &a.1 else { return None };
+            (a.0.projection.as_slice() == [ProjectionElem::Deref] && !facts.bindings.locals.contains_key(&a.0.local))
+                .then_some((rustc_middle::mir::Location { block, statement_index }, a.0.local, *source))
+        }))
+        .filter(|&(at, _, source)| source.ty(body, tcx).ty.is_ref()
+            && flow.flow.carries(source, at, issue, super::flow::Stop::Contents));
+    let (at, pointer, _) = stores.next()?;
+    if stores.next().is_some() { return None; }
+    let pointer = Place::from(pointer);
+    let targets = flow.at(at).reference_targets(pointer, at, &facts.call_relationships);
+    if !targets.unknown.is_empty() { return None; }
+    let [target] = &targets.targets[..] else { return None };
+    if Some(target.place.local) == lender { return None; }
+    let column = column_of_place(tcx, facts, target.place)?;
+    let pointee = pointer.ty(body, tcx).ty.builtin_deref(true);
+    Some((column, reference_target(tcx, body, facts, flow, target, pointee)?))
 }
 
 /// The referent of a reference that is a constant (Flow's `constants`): the
@@ -3835,7 +3889,7 @@ fn constant_target<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle:
     let text = tcx.sess.source_map().span_to_snippet(c.span).ok()?;
     let name = text.trim_start_matches('&').trim();
     if name.is_empty() || is_macro_expansion(c.span) { return None; }
-    Some(ReferenceTarget { place: EndPlace::new(tcx, Place::from(a.0.local), name.to_owned()), within: false, caller: false, reborrow: None, constant: true })
+    Some(ReferenceTarget { place: EndPlace::new(tcx, Place::from(a.0.local), name.to_owned()), within: false, element: false, caller: false, reborrow: None, constant: true })
 }
 
 pub(crate) fn leg_label(leg: &[SourceArm]) -> String {
@@ -5023,6 +5077,9 @@ impl BodyModel {
         let mut by_sample: BTreeMap<usize, Vec<(String, EffectKind, Option<Local>)>> = BTreeMap::new();
         // M0: the one value-flow service every tracer below asks.
         let flow = ModelFlow::new(tcx, body, facts);
+        // (Loans whose reference is stored through another reference, and
+        // where: `stored_through_reference`.)
+        let mut stored_through: BTreeMap<usize, ReferenceTarget> = BTreeMap::new();
         let mut transfers = transfers::collect(tcx, body, facts, &flow);
         let constructions = transfers::constructions(tcx, body, facts, &flow);
         let transfer_exemptions = facts.rows.iter().flat_map(|r| &r.facts).filter_map(|ev| {
@@ -5544,6 +5601,18 @@ impl BodyModel {
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
                 if let Some(mut a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
+                    // (A borrow whose reference is stored through another
+                    // reference into a column's data, `*refs.get_mut(0).unwrap()
+                    // = &t1`: that column holds it.)
+                    if let (Fact::Borrow { loan, .. }, Arrow::Borrow { holder, .. }) = (&ev.fact, &mut a) {
+                        if holder == "<temp>" {
+                            if let Some((column, target)) = facts.loans.iter().find(|l| l.loan == *loan)
+                                .and_then(|l| stored_through_reference(tcx, body, facts, &flow, l.issue?, l.lender_local)) {
+                                *holder = column;
+                                stored_through.insert(*loan, target);
+                            }
+                        }
+                    }
                     // (A loan lent again where this path joins one that still
                     // carries it: its end is stated on the lender's and holder's
                     // marks, with the join, not by a release arrow to the lender.)
@@ -7259,7 +7328,7 @@ impl BodyModel {
                     let targets = flow.at(at).reference_targets(column, at, &facts.call_relationships);
                     if targets.iterator && targets.unknown.is_empty() && !targets.targets.is_empty() {
                         let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
-                            reference_target(tcx, body, facts, &flow, target)).collect();
+                            reference_target(tcx, body, facts, &flow, target, None)).collect();
                         if let Some(targets) = targets { model.iterator_contents.insert(key.clone(), targets); }
                     }
                     let mut stored = Vec::new();
@@ -7267,8 +7336,9 @@ impl BodyModel {
                         if !targets.unknown.is_empty() || targets.targets.is_empty() { continue; }
                         let Some(label) = reference_place_label(tcx, body, facts, component) else { continue };
                         let optional = targets.absent;
+                        let pointee = component.ty(body, tcx).ty.builtin_deref(true);
                         let targets: Option<Vec<_>> = targets.targets.iter().map(|target|
-                            reference_target(tcx, body, facts, &flow, target)).collect();
+                            reference_target(tcx, body, facts, &flow, target, pointee)).collect();
                         if let Some(targets) = targets {
                             stored.push(StoredReference { component: EndPlace::new(tcx, component, label), targets, optional });
                         }
@@ -7317,7 +7387,7 @@ impl BodyModel {
                 }
                 let mut why = targets.unknown.first().copied();
                 for target in &targets.targets {
-                    let Some(target) = reference_target(tcx, body, facts, &flow, target) else {
+                    let Some(target) = reference_target(tcx, body, facts, &flow, target, column.ty(body, tcx).ty.builtin_deref(true)) else {
                         why = Some("unnamed referent"); continue;
                     };
                     contents.push(target);
@@ -7873,6 +7943,7 @@ impl BodyModel {
                 })
                 .flat_map(|(callee, receiver)| receiver.loans.iter().filter(|operand| operand.signature_tied && receiver.stored_arguments.contains(&operand.argument))
                     .map(move |operand| (operand.loan, (receiver.place.name.clone(), callee.clone())))).collect(),
+            stored_through,
             places_by_locals, loop_heads,
             let_patterns: let_bindings.patterns, same_names: same_name_bindings(tcx, body, facts),
             block_order: rpo,

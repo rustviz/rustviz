@@ -29,6 +29,10 @@ pub(crate) struct EndHolder {
     pub reassigned_here: bool,
     pub before: CellRef,
     pub after: CellRef,
+    /// The holder keeps the loan only through its referent (`it = &mut
+    /// v.iter()`: the iterator it points to holds v's loan), not as the
+    /// reference the loan made or one derived from it.
+    pub through_referent: bool,
 }
 
 /// REL.C3: why an end happens where it does, resolved once from the facts
@@ -393,8 +397,15 @@ pub(super) fn resolve<'tcx>(
     // loan's reference in it (`LoanInfo::holder_stores`: `k` for `let k =
     // [a, b, c]`, which holds b's reborrow in an element no end place
     // names), or a value that isn't a reference carries it from a call's
-    // result (`v1_iter = v1.iter()`). A reference holding it only through
-    // what it points to (`*z = &c`) is not its holder.
+    // result (`v1_iter = v1.iter()`), or a reference whose every value here
+    // is a call's result that the callee's signature ties to the loan's
+    // reference (`r = id(&s)`), or a borrow of a temporary holding one
+    // (`it = &mut v.iter()`: it holds the loan through its referent). A
+    // reference to a place that holds it (`*z = &c`) is not its holder.
+    // (The holder through a call's result is named only where no other
+    // holder acts here: the call's result may be held by another place that
+    // outlives it, a `for` loop's iterator over `bytes.iter()`.)
+    let mut through_result = None;
     if let Fact::BorrowEnd { holder, .. } | Fact::HoldEnd { holder, .. } = &ev.fact {
         if let Some(column) = column_of(facts, holder) {
             let locals: Vec<Local> = facts.bindings.locals.iter().filter(|(_, name)| **name == column).map(|(l, _)| *l).collect();
@@ -403,8 +414,11 @@ pub(super) fn resolve<'tcx>(
                     && !store.place.projection.contains(&crate::facts::EndProjection::Deref));
                 let ty = body.local_decls[local].ty;
                 let carried = !ty.is_ref() && !ty.is_raw_ptr() && info.holders.contains(&column);
-                if (stored || carried) && !candidates.iter().any(|c| c.local == local.index()) {
-                    candidates.push(EndPlace { local: local.index(), projection: Vec::new(), name: column });
+                let through_call = ty.is_ref() && info.holders.contains(&column) && info.issue.is_some_and(|issue|
+                    flow.flow.always_carries(Place::from(local), at, issue, crate::facts::flow::Stop::Contents));
+                if !candidates.iter().any(|c| c.local == local.index()) {
+                    let place = EndPlace { local: local.index(), projection: Vec::new(), name: column };
+                    if stored || carried { candidates.push(place); } else if through_call { through_result = Some(place); }
                 }
             }
         }
@@ -423,7 +437,7 @@ pub(super) fn resolve<'tcx>(
         .filter_map(|point| sample_of.get(point)).flatten().any(|&s| samples[s].row == row
             && !samples[s].leg.iter().any(|arm| samples[sample].leg.iter()
                 .any(|other| arm.branch == other.branch && arm.index != other.index)));
-    let holders: Vec<_> = candidates.into_iter().map(|place| {
+    let mut holder = |place: EndPlace| {
         let local = Local::from_usize(place.local);
         let col = RowPlanColumn { name: &place.name, local: Some(local), locals: None, synthetic: None };
         let installed = stored_receiver(body, facts, loan, ev.occurrence) == Some(&place)
@@ -485,8 +499,18 @@ pub(super) fn resolve<'tcx>(
         let last_at = last.filter(|_| !read_after);
         let last_use = last_at.map(|at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
         EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here,
-            before: CellRef::Point(before), after: CellRef::Point(after) }
-    }).collect();
+            before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false }
+    };
+    let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
+    // (Nor where D2's region holder explains the end: one variable's single
+    // lifetime keeps the loan, whoever holds its reference.)
+    if info.region_holder.is_none() && !holders.iter().any(|h| h.live || h.proven || h.last_use.is_some()) {
+        holders.extend(through_result.map(|place| {
+            let through_referent = info.issue.is_some_and(|issue| flow.flow.carries_through_referent(
+                Place::from(Local::from_usize(place.local)), at, issue, crate::facts::flow::Stop::Contents));
+            EndHolder { through_referent, ..holder(place) }
+        }));
+    }
     // (Not a binding a desugaring introduces, the `val` of a `?`'s
     // `Continue(val)`, scoped in the `?`'s expansion: no name the student
     // wrote, D13. A `for` loop's pattern is the student's.)

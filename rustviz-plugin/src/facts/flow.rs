@@ -264,6 +264,16 @@ impl<'tcx> Provenance<'tcx> {
     }
 }
 
+/// Which calls `carries` follows from an argument to the result.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Calls {
+    /// Deref and index protocol calls, whose result is derived from the
+    /// receiver: the calls a loan is handed through, not consumed by.
+    Protocols,
+    /// Any call whose signature ties the result to an argument.
+    Signatures,
+}
+
 /// Which locals a value query stops at: their places are the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop<'s> {
@@ -950,8 +960,13 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
                 let suffix = &projection[deref + 1..];
                 if !suffix.is_empty() {
                     for target in &mut out.targets {
-                        // A view's precise element is unknown. It cannot be
-                        // used to read a reference field from that element.
+                        // A view's precise element is unknown: an element
+                        // of it (`[x1, ..]` of `&v[..]`) is still data within
+                        // the view's collection, but it cannot be used to
+                        // read a reference field from that element.
+                        let elements = suffix.iter().all(|p| matches!(p,
+                            ProjectionElem::ConstantIndex { .. } | ProjectionElem::Index(_) | ProjectionElem::Subslice { .. }));
+                        if target.within && elements { continue; }
                         if target.within || suffix.contains(&ProjectionElem::Deref) {
                             return ReferenceTargets::unknown("projection through a view");
                         }
@@ -1096,7 +1111,28 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
         let sources = calls.call(call).and_then(|c| if steps.is_empty() { c.return_sources.clone() }
             else { c.return_payloads.iter().find(|p| p.projection == steps).map(|p| p.sources.clone()) })
             .or_else(|| super::call_relationships::result_slot_sources(tcx, func, &steps));
-        let Some(sources) = sources else { return ReferenceTargets::unknown("call result without a summary"); };
+        let Some(sources) = sources else {
+            // No summary of a body: a standard library callee's signature
+            // says what the result can point into (`get_mut(&mut self, ..)
+            // -> Option<&mut T>`: what self points to), never which part of
+            // it. (This crate's trait impls may return other data.)
+            let Some(tie) = super::call_stores::result_ties(tcx, body, func, args, *destination, &steps)
+                .filter(|tie| tie.library && !tie.referents.is_empty()) else {
+                return ReferenceTargets::unknown("call result without a summary");
+            };
+            let mut out = ReferenceTargets::default();
+            for index in tie.referents {
+                let Some(arg) = args.get(index).and_then(|a| a.node.place()) else {
+                    out.unknown.insert("constant argument");
+                    continue;
+                };
+                let mut targets = self.reference_targets_inner(arg, call, calls, active);
+                for target in &mut targets.targets { target.within = true; }
+                targets.iterator = false;
+                out.add(targets);
+            }
+            return out;
+        };
         let mut out = ReferenceTargets::default();
         for source in sources {
             let (source, view) = match source {
@@ -1183,29 +1219,69 @@ impl<'a, 'tcx> Flow<'a, 'tcx> {
     /// at `issue` made: the reference itself, a copy of it, or a reborrow
     /// through it, on some path.
     pub(crate) fn carries(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
+        self.carries_inner(place, at, issue, stop, Calls::Protocols, &mut BTreeSet::new())
+    }
+
+    /// Whether every value `place` can hold at `at` carries the loan issued
+    /// at `issue`, following any call whose signature ties its result to
+    /// an argument that carries it (`r = id(&s)`): the place holds that
+    /// loan on each path, as the borrow checker counts it.
+    pub(crate) fn always_carries(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
         let provenance = self.value(place, at, stop);
-        provenance.alternatives.iter().any(|t| t.through.contains(&issue) || match &t.origin {
-            Origin::Borrow { at, referent, .. } => *at == issue || self.result_carries(referent, issue, stop)
-                || matches!(&**referent, Origin::Temporary(p) if self.carries(*p, *at, issue, stop)),
-            Origin::CallResult { call, .. } => self.call_carries(*call, issue, stop),
+        provenance.complete().is_some_and(|values| values.iter()
+            .all(|t| self.traced_carries(t, issue, stop, Calls::Signatures, &mut BTreeSet::new())))
+    }
+
+    /// `always_carries`, where each value is a borrow of a temporary that
+    /// carries the loan: the reference holds it only through what it points
+    /// to (`it = &mut v.iter()`).
+    pub(crate) fn carries_through_referent(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>) -> bool {
+        let provenance = self.value(place, at, stop);
+        provenance.complete().is_some_and(|values| values.iter().all(|t| !t.through.contains(&issue)
+            && matches!(&t.origin, Origin::Borrow { at, referent, .. } if *at != issue
+                && matches!(&**referent, Origin::Temporary(p)
+                    if self.carries_inner(*p, *at, issue, stop, Calls::Signatures, &mut BTreeSet::new())))))
+    }
+
+    fn carries_inner(&self, place: Place<'tcx>, at: Location, issue: Location, stop: Stop<'_>, calls: Calls,
+        seen: &mut BTreeSet<(Location, PlaceKey)>) -> bool {
+        if !seen.insert((at, place_key(place))) { return false; }
+        let provenance = self.value(place, at, stop);
+        provenance.alternatives.iter().any(|t| self.traced_carries(t, issue, stop, calls, seen))
+    }
+
+    fn traced_carries(&self, t: &Traced<'tcx>, issue: Location, stop: Stop<'_>, calls: Calls,
+        seen: &mut BTreeSet<(Location, PlaceKey)>) -> bool {
+        t.through.contains(&issue) || match &t.origin {
+            Origin::Borrow { at, referent, .. } => *at == issue
+                || referent.call().is_some_and(|call| self.call_carries(call, issue, stop, calls, seen))
+                || matches!(&**referent, Origin::Temporary(p) if self.carries_inner(*p, *at, issue, stop, calls, seen)),
+            Origin::CallResult { call, .. } => self.call_carries(*call, issue, stop, calls, seen),
             // A new aggregate (a tuple, a struct, a closure's captures) carries
             // what its operands carry.
             Origin::New { at: built, what: "aggregate" } =>
-                self.operands(*built).into_iter().any(|(_, op)| self.carries(op, *built, issue, stop)),
+                self.operands(*built).into_iter().any(|(_, op)| self.carries_inner(op, *built, issue, stop, calls, seen)),
             _ => false,
-        })
-    }
-
-    fn result_carries(&self, origin: &Origin<'tcx>, issue: Location, stop: Stop<'_>) -> bool {
-        origin.call().is_some_and(|call| self.call_carries(call, issue, stop))
+        }
     }
 
     /// A deref or index protocol call returns a reference derived from its
-    /// receiver: its result carries what the receiver carries.
-    fn call_carries(&self, call: Location, issue: Location, stop: Stop<'_>) -> bool {
-        let TerminatorKind::Call { func, args, .. } = &self.body.basic_blocks[call.block].terminator().kind else { return false };
-        if !matches!(super::draw_model::call_protocol(self.tcx, func), Some("deref" | "index")) { return false; }
-        args.first().and_then(|a| a.node.place()).is_some_and(|p| self.carries(p, call, issue, stop))
+    /// receiver: its result carries what the receiver carries. With
+    /// `Calls::Signatures`, so does any call whose signature ties its
+    /// result to an argument (`id(&s)`'s parameter, `v.iter()`'s `&self`),
+    /// as the borrow checker keeps that argument's loans for the result.
+    fn call_carries(&self, call: Location, issue: Location, stop: Stop<'_>, calls: Calls,
+        seen: &mut BTreeSet<(Location, PlaceKey)>) -> bool {
+        let TerminatorKind::Call { func, args, destination, .. } = &self.body.basic_blocks[call.block].terminator().kind else { return false };
+        let inputs = match calls {
+            Calls::Protocols if matches!(super::draw_model::call_protocol(self.tcx, func), Some("deref" | "index")) => BTreeSet::from([0]),
+            Calls::Protocols => return false,
+            Calls::Signatures => match super::call_stores::result_ties(self.tcx, self.body, func, args, *destination, &[]) {
+                Some(tie) => tie.inputs,
+                None => return false,
+            },
+        };
+        inputs.iter().filter_map(|&i| args.get(i)?.node.place()).any(|p| self.carries_inner(p, call, issue, stop, calls, seen))
     }
 
     /// Where something may write the place a clobbering borrow takes
