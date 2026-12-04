@@ -1294,6 +1294,13 @@ pub(super) fn dot(
     }
     if structures.contains("fork") && m.kinds.is_empty() { m.kinds.push("dot:fork"); }
     if m.kinds.is_empty() { m.kinds.push("dot:other"); }
+    // D27: a temporary has no binding and no scope the student can see.
+    // Its drop dot says the temporary is dropped here, and why (the end of
+    // its statement, or of its extended lifetime), never "goes out of
+    // scope": no scope-end sentence is owed for a temporary place.
+    if ctx.place.locals.first().is_some_and(|l| ctx.body.model.temporaries.get(&l.index()).is_some_and(|t| t.name == ctx.place.name)) {
+        m.required.retain(|q| !(q.rule == "DROP.R1" && q.fact == "scope_end"));
+    }
     // Forbidden claims every dot is checked for.
     let kind = m.kinds[0];
     // (On a write through r an assignment does run, to the referent: only

@@ -48,6 +48,11 @@ pub(crate) struct SingleBody {
     pub arm_labels: BTreeMap<String, Vec<String>>,
     /// Occurrence qualifiers, including compiler-identified `?` outcomes.
     pub path_labels: BTreeMap<String, Vec<String>>,
+    /// D26: for each MIR block, the `?` operators whose Continue (success)
+    /// edge dominates it, as "successful `?` at L:C" labels (rustc's
+    /// dominator tree; the Continue block has the switch as its only
+    /// predecessor, so dominating the block is dominating the edge).
+    pub try_success: BTreeMap<rustc_middle::mir::BasicBlock, Vec<String>>,
     /// The `match` arms whose pattern is a unit variant (`None`), by branch
     /// key and arm: that path's value has no payload to move.
     pub fieldless_arms: BTreeSet<(String, usize)>,
@@ -421,6 +426,51 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
     labels
 }
 
+/// D26: the blocks each `?`'s success edge dominates (`SingleBody::try_success`).
+fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts)
+    -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<String>> {
+    use rustc_hir::{ExprKind, LangItem, MatchSource, Node, PatKind};
+    use rustc_middle::mir::TerminatorKind;
+    let labels = path_labels(tcx, facts);
+    // (The `?`'s Continue block, its switch's block, and its label.)
+    let mut continues: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock, String)> = Vec::new();
+    for switch in &facts.switches {
+        let Some(branch) = switch.branch else { continue };
+        let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
+        let ExprKind::Match(scrutinee, arms, MatchSource::TryDesugar(_)) = expr.kind else { continue };
+        let typeck = tcx.typeck(expr.hir_id.owner);
+        let Some(adt) = typeck.expr_ty(scrutinee).ty_adt_def() else { continue };
+        // The label of the arm whose pattern is `Continue`.
+        let Some(label) = arms.iter().enumerate().find_map(|(i, arm)| {
+            let (PatKind::TupleStruct(ref path, _, _) | PatKind::Struct(ref path, _, _)) = arm.pat.kind else { return None };
+            let variant = adt.variant_of_res(typeck.qpath_res(path, arm.pat.hir_id));
+            tcx.is_lang_item(variant.def_id, LangItem::ControlFlowContinue).then_some(i)
+        }).and_then(|i| labels.get(&format!("{:?}", branch.local_id))?.get(i)) else { continue };
+        // The MIR's own edge: the `ControlFlow` discriminant switch sends
+        // `Continue` (variant 0) to its target.
+        let switch_block = switch.edge.switch.block;
+        let TerminatorKind::SwitchInt { targets, .. } = &body[switch_block].terminator().kind else { continue };
+        let Some(continue_idx) = adt.discriminants(tcx).find(|(v, _)| tcx.is_lang_item(adt.variant(*v).def_id, LangItem::ControlFlowContinue))
+            .map(|(_, d)| d.val) else { continue };
+        let Some((_, block)) = targets.iter().find(|(value, _)| *value == continue_idx) else { continue };
+        if !continues.iter().any(|(b, _, l)| *b == block && l == label) { continues.push((block, switch_block, label.clone())); }
+    }
+    let mut out = BTreeMap::new();
+    if continues.is_empty() { return out; }
+    let dom = body.basic_blocks.dominators();
+    // Dominating the Continue block is dominating the edge into it when the
+    // block is reached only from its switch (or from itself, a loop). (A
+    // `falseEdge`'s imaginary target is a borrowck-only edge: the Break
+    // arm's guard-shaped edge back to the Continue block never runs.)
+    continues.retain(|(c, sw, _)| body.basic_blocks.predecessors()[*c].iter().all(|p| p == sw || dom.dominates(*c, *p)
+        || matches!(body[*p].terminator().kind, TerminatorKind::FalseEdge { imaginary_target, .. } if imaginary_target == *c)));
+    for bb in body.basic_blocks.indices() {
+        let labels: Vec<String> = continues.iter().filter(|(c, _, _)| dom.dominates(*c, bb)).map(|(_, _, l)| l.clone()).collect();
+        if !labels.is_empty() { out.insert(bb, labels); }
+    }
+    out
+}
+
 /// The `match` arms whose pattern is a unit variant or unit struct, by the
 /// pattern's resolved constructor (`SingleBody::fieldless_arms`).
 pub(crate) fn fieldless_arms(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFacts) -> BTreeSet<(String, usize)> {
@@ -478,6 +528,7 @@ pub(crate) fn single_body<'tcx>(
         branch_hirs,
         arm_labels: arm_labels(tcx, facts),
         path_labels: path_labels(tcx, facts),
+        try_success: try_success(tcx, body, facts),
         fieldless_arms: fieldless_arms(tcx, facts),
         loop_heads: model.loop_heads.clone(),
         exits: exit_rows(tcx, def_id),
@@ -722,6 +773,23 @@ impl LaneAnchors {
 /// event kinds and sentences, whether it is drawn as a drop, and the
 /// fork or join anchor it sits at (`(is a join, branch key)`).
 /// G5: "a", "a and b", "a, b and c".
+/// D27: a temporary's lines without "goes out of scope". Where a line
+/// already says the temporary is dropped ("the temporary created by …"), a
+/// bare scope-end line is redundant and goes; otherwise the scope-end words
+/// become the temporary's own ("ends here").
+pub(super) fn temporary_scope_lines(lines: Vec<String>, n: &str) -> Vec<String> {
+    let said = lines.iter().any(|l| l.contains("the temporary created by") && l.contains("dropped"));
+    let bare = [format!("{n} goes out of scope"), format!("{n} goes out of scope.")];
+    lines.into_iter().filter(|l| !(said && bare.contains(l)))
+        .map(|l| temporary_scope_words(&l, n)).collect()
+}
+
+/// D27: "N goes out of scope[ here]" as "N, a temporary value, ends here".
+pub(super) fn temporary_scope_words(text: &str, n: &str) -> String {
+    text.replace(&format!("{n} goes out of scope here"), &format!("{n}, a temporary value, ends here"))
+        .replace(&format!("{n} goes out of scope"), &format!("{n}, a temporary value, ends here"))
+}
+
 fn and_list(items: &[String]) -> String {
     match items.split_last() {
         None => String::new(),
@@ -6184,6 +6252,43 @@ fn render_with(
                 crate::facts::draw_model::EffectKind::ScopeEnd | crate::facts::draw_model::EffectKind::StorageDead)) {
                 lines = lines.into_iter().map(|line| format!("{line} (on {})", path_phrase(body, &b.leg))).collect();
             }
+            // D26: an effect that runs only after a `?` succeeded says so:
+            // its MIR location is dominated by that `?`'s Continue edge.
+            // Effects before the `?` (the call's own borrow) are not.
+            if !shared_path {
+                use crate::facts::draw_model::EffectKind as K;
+                let acting: Vec<_> = b.occurrences.iter().filter(|o| !matches!(o.id.role, K::ScopeEnd | K::StorageDead)).collect();
+                // (Only a dot of effects that give a place a value or a
+                // loan, and no loan end or last use: those clauses name a
+                // use that came before, which this path qualifier would
+                // misplace.)
+                let labels: Option<Vec<&String>> = (!acting.is_empty() && b.ends.is_empty() && b.last_uses.is_empty() && acting.iter().all(|o|
+                    matches!(o.id.role, K::Init | K::Move | K::Copy | K::Borrow | K::Repoint | K::ValueTransfer)
+                    && o.edge == crate::facts::draw_model::EdgeKind::Runtime && o.id.occurrence.exit.is_none()))
+                    .then(|| acting.iter().map(|o| {
+                        let at = o.id.occurrence.successor.unwrap_or(o.id.occurrence.at);
+                        body.try_success.get(&at.block)
+                    }).collect::<Option<Vec<_>>>()).flatten()
+                    .map(|sets| sets.into_iter().flatten().collect());
+                if let Some(mut labels) = labels {
+                    // (Only the `?`s that dominate every effect of the dot.)
+                    labels.retain(|l| acting.iter().all(|o| {
+                        let at = o.id.occurrence.successor.unwrap_or(o.id.occurrence.at);
+                        body.try_success.get(&at.block).is_some_and(|ls| ls.contains(*l))
+                    }));
+                    // (In source order: "successful `?` at L4:C18", then each
+                    // later one as "`?` at L5:C18".)
+                    let position = |l: &str| l.rsplit_once(" at L").and_then(|(_, p)| p.split_once(":C"))
+                        .and_then(|(r, c)| Some((r.parse::<usize>().ok()?, c.parse::<usize>().ok()?))).unwrap_or_default();
+                    labels.sort_by_key(|l| position(l)); labels.dedup();
+                    if !labels.is_empty() {
+                        let parts: Vec<String> = labels.iter().enumerate()
+                            .map(|(i, l)| if i == 0 { (*l).clone() } else { l.trim_start_matches("successful ").to_owned() }).collect();
+                        let phrase = format!("the {} path", styled_name_html(&and_list(&parts)));
+                        lines = lines.into_iter().map(|line| if line.contains("successful `?`") { line } else { format!("{} (on {phrase})", line.trim_end_matches('.')) }).collect();
+                    }
+                }
+            }
             let (lane, mark) = if matches!(b.structure, "fork" | "join") {
                 // The lane its own branch leaves (the boundary names the
                 // branch: two can fork or join on one row).
@@ -7517,7 +7622,12 @@ fn render_with(
             let name = styled_name_html(&dot.var);
             format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
         } else {
-            let base = merged_dot_title(&exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys)).into_iter().map(|l| (None, l)).collect::<Vec<_>>());
+            let mut lines = exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys));
+            // D27: a temporary has no scope the student can see.
+            if dot.var == "(temporary)" || (dot.var.starts_with("(temporary ") && dot.var.ends_with(')')) {
+                lines = temporary_scope_lines(lines, &styled_name_html(&dot.var));
+            }
+            let base = merged_dot_title(&lines.into_iter().map(|l| (None, l)).collect::<Vec<_>>());
             titles::with_approx_notes(base, &dot.notes)
         };
         // (A checked-only effect is never told as what happens.)

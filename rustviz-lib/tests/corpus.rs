@@ -60943,12 +60943,11 @@ fn single_ends1_end_reasons_and_paths() {
         ("book/c15_01_box_deref", "x@L4:dot:", &["On one path inside this macro invocation: x's value is no longer immutably borrowed"],
             &["On an outgoing branch, x's", "On the If path: x's", "On the Else path: x's"]),
         // A `?`'s outcome is named (its desugared arms are struct patterns).
-        // (intG: B2 draws the `?`'s Continue path as the leg going on, so the
-        // binding's dot has no arm of its own to name: the qualifier is
-        // gone; the early-return path's own clauses still name theirs. The
-        // effects before the `?`'s switch can't be told apart from those
-        // after it on that leg, so no qualifier is guessed.)
-        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value"], &["(on this control-flow path)", "(on the early-return"]),
+        // (D26, fx4: the qualifier comes from MIR dominance: an effect whose
+        // location the `?`'s Continue edge dominates says so. The effects
+        // before the `?`, the call's own borrow, never do: see
+        // `single_fx4_question_mark_success_qualifier`.)
+        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value (on the successful `?` at L2:C13 path)"], &["(on this control-flow path)", "(on the early-return"]),
         // One release arrow for ends on both arms of a one-line `if`.
         ("rv3_facts_review_1833", "r>x@L20:arrow:", &["On the If and Else paths: r's mutable borrow of x ends."], &[]),
     ] {
@@ -62205,4 +62204,59 @@ fn single_terminal_clauses_bind_their_exit() {
         .all(|l| !l.contains("acquires ownership of a new resource")), "K339");
     assert!(!timeline_tooltips(&svg("holder_ref_ends_first")).iter().any(|t| t.contains("it's value is no longer immutably borrowed")), "K164");
     assert!(!timeline_tooltips(&svg("known_bugs/1823_shared_ref_of_mut_hedge")).iter().any(|t| t.contains("x19's mutable borrow ends")), "K217");
+}
+
+/// cx-rv3-fx4, D26: "(on the successful `?` at L:C path)" is on exactly the
+/// effects whose MIR location the `?`'s Continue edge dominates (rustc's
+/// dominator tree). B2 draws that path as the main line, so no arm names it
+/// any more; an effect before the `?` (the call that makes the Result, an
+/// argument moved before the `?` runs) must never get it.
+#[test]
+fn single_fx4_question_mark_success_qualifier() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    const OK: &str = "(on the successful `?` at ";
+    for (fixture, id, must, must_not) in [
+        // The four Book figures: the binding's dot, after the `?`.
+        ("book/c9_04_question_option", "x@L2:dot:acquire", &["x is bound to a copyable value (on the successful `?` at L2:C13 path)"][..], &["(on this control-flow path)"][..]),
+        ("book/c9_07_question_result_string", "n@L2:dot:acquire", &["n is bound to a copyable value (on the successful `?` at L2:C13 path)"], &[]),
+        ("book/x10_existing_question_mark", "n@L2:dot:acquire", &["n is bound to a copyable value (on the successful `?` at L2:C18 path)"], &[]),
+        ("book/x15_question_in_main_style", "x@L4:dot:acquire", &["x is bound to a copyable value (on the successful `?` at L4:C18 path)"], &[]),
+        // Two `?` in a row: y is bound only if both succeeded, so both are named.
+        ("book/x15_question_in_main_style", "y@L5:dot:acquire", &["on the successful `?` at L4:C18 and `?` at L5:C18 path)"], &[]),
+        // Before the `?`: the call's own borrow of s is not on the success path.
+        ("book/c9_07_question_result_string", "s@L2:dot:static_lend", &["The value s points to is immutably borrowed by parse"], &[OK]),
+        // Before the `?`: `take(s, bar()?)` moves s before `bar()?` runs.
+        ("call_arg_before_try_1195", "s@L14:dot:move", &["s's resource is moved to take"], &[OK]),
+        // After the first `?` but before the second: `q.put(w, bar()?)` moves w
+        // only if the L14 `?` succeeded, not the L17 one (its own argument).
+        ("call_arg_before_try_1195", "w@L17:dot:move", &["w's resource is moved to put (on the successful `?` at L14:C13 path)"], &["`?` at L17:C14 path)"]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, must, must_not);
+    }
+}
+
+/// cx-rv3-fx4, D27: a temporary has no binding and no scope the student can
+/// see. Its drop says "the temporary created by `…` is dropped", and why
+/// (the end of its statement, or its extended lifetime), never "goes out of
+/// scope".
+#[test]
+fn single_fx4_temporary_drops_never_go_out_of_scope() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for (fixture, id, must) in [
+        ("rv3_review_copy_try", "(temporary)@L", &["the temporary created by extract(CopyPending(true)).unwrap(), is dropped at the end of this statement"][..]),
+        ("let_temp_dropped_at_return_only", "(temporary)@L8:dot:", &["the temporary created by String::from(", "), is dropped here", "A let binding extended its lifetime beyond its statement"]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips = rv_elements(&svg, id);
+        assert!(tips.iter().any(|(_, tip, ..)| must.iter().all(|t| tip.contains(t))), "{fixture}: {id} must say {must:?}, got {tips:?}");
+    }
+    // No temporary's tooltip says it goes out of scope.
+    for fixture in ["rv3_review_copy_try", "let_temp_dropped_at_return_only", "for_iterator_drop", "known_bugs/1699_try_projected_place",
+                    "breakless_loop_return_1041", "rv3_1954_inline_calls", "p4_member_call_arms"] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for (id, tip, ..) in rv_elements(&svg, "(temporary") {
+            assert!(!tip.contains("goes out of scope"), "{fixture}: {id}: {tip}");
+        }
+    }
 }
