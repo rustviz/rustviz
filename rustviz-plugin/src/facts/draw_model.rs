@@ -1633,7 +1633,7 @@ pub(crate) fn result_label(written: &str) -> String {
 /// A written path or expression without its generic arguments
 /// (`Vec::<i32>::new` is `Vec::new`, `iter.collect::<Vec<_>>` is
 /// `iter.collect`).
-fn without_generic_args(text: &str) -> String {
+pub(crate) fn without_generic_args(text: &str) -> String {
     let mut out = String::new();
     let mut depth = 0usize;
     let mut rest = text;
@@ -1708,7 +1708,8 @@ pub(crate) fn operator_symbol(method: &str) -> Option<&'static str> {
 pub(crate) fn written_callee(call: &str) -> Option<String> {
     let call = call.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
     let head = call.split('(').next()?.trim();
-    let head = head.split("::<").next()?;
+    let head = without_generic_args(head);
+    let head = head.as_str();
     let name = match head.rfind('.') { Some(dot) => &head[dot + 1..], None => head };
     (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')).then(|| name.to_owned())
 }
@@ -9329,6 +9330,10 @@ mod tests {
         assert_eq!(written_callee("zip(b.iter())").as_deref(), Some("zip"));
         assert_eq!(written_callee("v.push(x)").as_deref(), Some("push"));
         assert_eq!(written_callee("(String::from(\"ab\"))").as_deref(), Some("String::from"));
+        // fx8: a turbofish in the path's middle is left out, not the head cut off.
+        assert_eq!(written_callee("Vec::<u8>::new()").as_deref(), Some("Vec::new"));
+        assert_eq!(written_callee("(Vec::<u8>::new())").as_deref(), Some("Vec::new"));
+        assert_eq!(written_callee("collect::<Vec<_>>()").as_deref(), Some("collect"));
     }
 
     #[test]

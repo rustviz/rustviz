@@ -1488,7 +1488,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     rustc_hir::ExprKind::Call(callee, _) => {
                         if let Ok(t) = sm.span_to_snippet(callee.span) {
                             let t = t.trim();
-                            return t.split("::<").next().unwrap_or(t).to_string();
+                            return super::draw_model::without_generic_args(t);
                         }
                     }
                     _ => {}
@@ -1498,7 +1498,8 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         let t = self.tcx.sess.source_map().span_to_snippet(fn_span).unwrap_or_default();
         let head = t.split('(').next().unwrap_or("").trim();
         let head = head.rsplit('.').next().unwrap_or(head).trim();
-        let head = head.split("::<").next().unwrap_or(head);
+        let head = super::draw_model::without_generic_args(head);
+        let head = head.as_str();
         // An operator (`v[..]`, `a + b`) or desugaring calls a trait
         // method the source doesn't name: the method's own name.
         let written = t.contains('(') && !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':');

@@ -57729,7 +57729,7 @@ fn single_reference_handoffs_are_not_loan_ends() {
         // isn't a reference, in place of ast-retref's "this reference".)
         let dots = rv_elements(&svg, &format!("{holder}@L{row}:dot:"));
         assert!(dots.iter().any(|(_, tip, ..)| tip.contains(&format!("{holder} stops using ")) || tip.contains("last use of the caller's")
-            || tip.contains(&format!("{holder} passes its reference to the caller; the borrow continues"))), "{fixture}: {dots:?}");
+            || tip.contains(&format!("{holder} passes its reference to the caller; the borrow")) && tip.contains("continues in the returned value")), "{fixture}: {dots:?}");
         for (_, tip, ..) in dots {
             assert!(!tip.contains(&format!("{holder}'s immutable borrow ends"))
                 && !tip.contains(&format!("{holder}'s mutable borrow ends")), "{fixture}: {tip}");
@@ -62782,4 +62782,41 @@ fn single_mf6_ver10_must_fix_items() {
     let svg = run_with_local_backend("edition2024/rv3_1955_sibling_holders").timeline_panel_string();
     for (id, tip, ..) in rv_elements_by_id(&svg, "") { assert!(!tip.contains("Move from from to tp"), "{id}: {tip}"); }
     check_review_tip(&svg, "String::from>tp@L2:arrow:", &["Move from String::from to tp"], &[]);
+}
+
+/// fx8: mf6's small follow-ups. Each assertion's `must_not_contain` is the
+/// false or redundant text mf6 drew.
+#[test]
+fn single_fx8_mf6_follow_ups() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // 1. One "passes its reference to the caller" line, the specific one.
+    let svg = run_with_local_backend("book/c10_01_largest_generic").timeline_panel_string();
+    check_review_tip(&svg, "largest@L8:dot:", &["passes its reference to the caller; the borrow of an element of *list continues in the returned value"],
+        &["the borrow continues in the returned value"]);
+    for (_, tip, ..) in rv_elements(&svg, "largest@L8:dot:") {
+        assert_eq!(tip.matches("passes its reference to the caller").count(), 1, "{tip}");
+    }
+    // 2. A turbofish callee is named, with or without parentheses.
+    let svg = run_with_local_backend("edition2024/fx8_turbofish_callee").timeline_panel_string();
+    check_review_tip(&svg, "a@L4:dot:", &["the value returned by Vec::new"], &["returned by new"]);
+    check_review_tip(&svg, "b@L5:dot:", &["the value returned by Vec::new"], &["returned by new"]);
+    check_review_tip(&svg, "Vec::new>a@L4:arrow:", &["Move from Vec::new to a"], &["Move from new to a"]);
+    check_review_tip(&svg, "Vec::new>b@L5:arrow:", &["Move from Vec::new to b"], &["Move from new to b"]);
+    // 3. A cleanup MIR places on the closing brace names the exit it belongs to.
+    let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
+    for id in ["_old@L8:note", "b@L8:note", "q@L8:note"] {
+        let tips = rv_elements_by_id(&svg, id);
+        assert!(!tips.is_empty(), "{id}");
+        for (_, tip, ..) in tips {
+            assert!(tip.starts_with("On the path through the `return` at L5, "), "{id}: {tip}");
+        }
+    }
+    // 4. The payload move runs whether or not the chain's `c` is true: no If label.
+    let svg = run_with_local_backend("known_bugs/1711_struct_inner_move_chain").timeline_panel_string();
+    check_review_tip(&svg, "q.a@L7:dot:move", &["Move from the Some payload of q.a[0] to s"], &["On the If path: Move from the Some payload"]);
+    // 5. The else arm of the chain is entered after the payload moved, and
+    // also from the first test failing: neither definite form is stated.
+    let svg = run_with_local_backend("edition2024/if_let_chain_box_write").timeline_panel_string();
+    check_review_tip(&svg, "y@L11:dot:", &["on the Else path, y may already have been partly moved out at L7"],
+        &["nothing was moved out of y", "on the Else path, the Some payload of y was moved"]);
 }

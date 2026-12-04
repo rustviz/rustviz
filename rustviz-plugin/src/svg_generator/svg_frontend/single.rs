@@ -55,6 +55,11 @@ pub(crate) struct SingleBody {
     /// dominator tree; the Continue block has the switch as its only
     /// predecessor, so dominating the block is dominating the edge).
     pub try_success: BTreeMap<rustc_middle::mir::Location, Vec<String>>,
+    /// fx8: for each drawn arm, the MIR blocks that run before any of its
+    /// branch's arms is entered and from which a path enters this one
+    /// (a let-chain's else arm is entered from every failing test, also
+    /// after the earlier tests' bindings moved a payload).
+    pub before_arm: BTreeMap<(String, usize), BTreeSet<rustc_middle::mir::BasicBlock>>,
     /// The `match` arms whose pattern is a unit variant (`None`), by branch
     /// key and arm: that path's value has no payload to move.
     pub fieldless_arms: BTreeSet<(String, usize)>,
@@ -272,6 +277,19 @@ fn arrow_borrow_facts(
 pub(crate) enum Exit { BreakLoop, BreakBlock, Continue, Return, Try }
 
 impl Exit {
+    /// A cleanup the exit runs, stated on another row (the closing brace
+    /// where MIR places the shared cleanup): the path by its exit (fx8).
+    /// `None` for `?`, which has its own positions.
+    fn path_words(self, row: usize) -> Option<String> {
+        let word = match self {
+            Exit::BreakLoop | Exit::BreakBlock => "break",
+            Exit::Continue => "continue",
+            Exit::Return => "return",
+            Exit::Try => return None,
+        };
+        Some(format!("On the path through the `{word}` at L{row}"))
+    }
+
     /// The path condition of a D10 dot ("If the loop ends through the
     /// `break` at L12").
     fn condition(self, row: usize) -> String {
@@ -435,6 +453,40 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
     labels
 }
 
+/// `SingleBody::before_arm`.
+fn before_arm(body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts)
+    -> BTreeMap<(String, usize), BTreeSet<rustc_middle::mir::BasicBlock>> {
+    use rustc_middle::mir::{BasicBlock, START_BLOCK};
+    let mut entries: BTreeMap<String, BTreeMap<usize, BTreeSet<BasicBlock>>> = BTreeMap::new();
+    for switch in &facts.switches {
+        let (Some(branch), Some(arm)) = (switch.branch, switch.arm) else { continue };
+        entries.entry(format!("{:?}", branch.local_id)).or_default().entry(arm).or_default().insert(switch.edge.successor);
+    }
+    let mut out = BTreeMap::new();
+    for (key, arms) in entries {
+        let all: BTreeSet<BasicBlock> = arms.values().flatten().copied().collect();
+        // (The blocks before any arm: reached without entering one.)
+        let mut pre = BTreeSet::new();
+        let mut work = vec![START_BLOCK];
+        while let Some(block) = work.pop() {
+            if all.contains(&block) || !pre.insert(block) { continue; }
+            work.extend(body.basic_blocks[block].terminator().successors());
+        }
+        for (arm, entry) in &arms {
+            let mut reaches: BTreeSet<BasicBlock> = pre.iter().copied()
+                .filter(|&b| body.basic_blocks[b].terminator().successors().any(|n| entry.contains(&n))).collect();
+            loop {
+                let more: Vec<_> = pre.iter().copied().filter(|b| !reaches.contains(b)
+                    && body.basic_blocks[*b].terminator().successors().any(|n| reaches.contains(&n))).collect();
+                if more.is_empty() { break; }
+                reaches.extend(more);
+            }
+            out.insert((key.clone(), *arm), reaches);
+        }
+    }
+    out
+}
+
 /// D26/D28: the MIR locations each `?`'s success edge dominates and that
 /// are written in the `?`'s own statement (`SingleBody::try_success`): the
 /// binding or place that receives the `?`'s value, and the other effects
@@ -565,6 +617,7 @@ pub(crate) fn single_body<'tcx>(
             .map(|branch| format!("{:?}", branch.local_id)).collect(),
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
+        before_arm: before_arm(body, facts),
         fieldless_arms: fieldless_arms(tcx, facts),
         loop_heads: model.loop_heads.clone(),
         exits: exit_rows(tcx, def_id),
@@ -1575,7 +1628,12 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     else if !leg.is_empty() {
         // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
         // student wrote: its arm is no label.)
-        let labels: Vec<_> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch)).filter_map(|(branch, arm)|
+        let labels: Vec<_> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch))
+            // (fx8: not the label of an arm whose entry the transfer's effect
+            // comes before, on a path that goes on into the arm: it runs
+            // whichever way the later tests go.)
+            .filter(|(branch, arm)| !body.before_arm.get(&(branch.clone(), *arm)).is_some_and(|blocks| blocks.contains(&transfer.at.block)))
+            .filter_map(|(branch, arm)|
             body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
         if !labels.is_empty() { text = format!("On the {} path: {text}", styled_name_html(&labels.join(" / "))); }
     }
@@ -3816,7 +3874,19 @@ impl<'a> Ctx<'a> {
                     moves.push(format!("{} was moved to {to} at L{}", styled_name_html(&part), mb.row));
                 }
             }
-            if !moves.is_empty() {
+            // (fx8: a move of this place inside the branch, before any arm is
+            // chosen, that a path into this arm runs after: a let-chain's
+            // binding moves a payload when the first test passes, and the
+            // else arm is entered when a later test fails.)
+            let moved_before: Option<usize> = (moves.is_empty()).then(|| {
+                let (fork, join) = self.body.branches.get(&key).copied().unwrap_or((None, None));
+                let region = self.body.before_arm.get(&(key.clone(), arm.index))?;
+                self.place.boundaries.iter().filter(|b| b.effects.contains(&Fx::Move) && Some(b.row) >= fork && Some(b.row) <= join.or(Some(usize::MAX)))
+                    .find(|b| b.at.is_some_and(|at| region.contains(&at.block))).map(|b| b.row)
+            }).flatten();
+            if let Some(row) = moved_before.filter(|_| !self.body.fieldless_arms.contains(&(key.clone(), arm.index))) {
+                causes.push(format!("on the {label} path, {n} may already have been partly moved out at L{row}: some routes into this path run after that move"));
+            } else if !moves.is_empty() {
                 moved_on += 1;
                 causes.push(format!("on the {label} path, {}", moves.join(" and ")));
             } else if self.body.fieldless_arms.contains(&(key.clone(), arm.index)) {
@@ -5223,15 +5293,32 @@ impl<'a> Ctx<'a> {
                                 }
                                 // (REL.C2: whose borrow goes on, where the facts prove
                                 // this holder holds it: `largest`'s, of an element of `*list`.)
-                                EndReason::Returned => end_lines.push(match info.filter(|_| holder.proven).and_then(|info|
-                                    info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &end.lender {
-                                        Some(Lender::Column(l)) => Some(styled_name_html(l)),
-                                        Some(Lender::Deref(l)) => Some(format!("the data behind {}", styled_name_html(l))),
-                                        _ => None,
-                                    })) {
-                                    Some(lender) => format!("{n} passes its reference to the caller; the borrow of {lender} continues in the returned value."),
-                                    None => format!("{n} passes its reference to the caller; the borrow continues in the returned value."),
-                                }),
+                                EndReason::Returned => {
+                                    // (fx8: the lender a Returned end names, where the
+                                    // facts prove this holder holds it.)
+                                    let returned_lender = |end: &crate::facts::draw_model::EndOccurrence, proven: bool| {
+                                        self.table.loan(self.body.function, end.loan).filter(|_| proven).and_then(|info|
+                                            info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &end.lender {
+                                                Some(Lender::Column(l)) => Some(styled_name_html(l)),
+                                                Some(Lender::Deref(l)) => Some(format!("the data behind {}", styled_name_html(l))),
+                                                _ => None,
+                                            }))
+                                    };
+                                    match returned_lender(end, holder.proven) {
+                                        Some(lender) => end_lines.push(format!("{n} passes its reference to the caller; the borrow of {lender} continues in the returned value.")),
+                                        // (A sibling end of the same mark that names its
+                                        // lender already says it; a second, generic copy
+                                        // of the same sentence adds nothing.)
+                                        None if b.ends.iter().any(|&other| other != index && {
+                                            let other = &self.body.model.ends[other];
+                                            other.reason == EndReason::Returned
+                                                && other.holders.iter().find(|h| h.place.name == *name
+                                                    && self.place.locals.contains(&rustc_middle::mir::Local::from_usize(h.place.local)))
+                                                    .is_some_and(|h| h.live && returned_lender(other, h.proven).is_some())
+                                        }) => {}
+                                        None => end_lines.push(format!("{n} passes its reference to the caller; the borrow continues in the returned value.")),
+                                    }
+                                }
                                 EndReason::ForwardedTo(destinations) => {
                                     let to = destinations.iter().map(|p| styled_name_html(&p.name)).collect::<Vec<_>>().join(" and ");
                                     end_lines.push(format!("{n} stops using {what} after passing it to {to}; the borrow continues."));
@@ -7865,7 +7952,14 @@ fn render_with(
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
             let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
                 Some([exit]) => format!("{}, {}", exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row)), lower_first(&text)),
-                _ => format!("On this path, {}", lower_first(&text)),
+                // (fx8: the cleanup of an exit written on another row.)
+                _ => match end.site.and_then(|site| body.exit_positions.get(&site)).and_then(|(row, _)| match body.exits.get(row).map(Vec::as_slice) {
+                    Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
+                    _ => None,
+                }) {
+                    Some(path) => format!("{path}, {}", lower_first(&text)),
+                    None => format!("On this path, {}", lower_first(&text)),
+                },
             };
             let identity = scope_end_identity(&body.model, *local, end);
             let line_key = end.effect_locations.iter().map(|&at| { let (x, y) = body.model.exec_key(at); (x, y, 2) }).min();
@@ -7978,7 +8072,25 @@ fn render_with(
                         None => format!("On an early-return path through `?`, {}", lower_first(&text)),
                     },
                     Some([exit]) => format!("{}, {}", exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row)), lower_first(&text)),
-                    _ => format!("On this path, {}", lower_first(&text)),
+                    // (fx8: the cleanup of an exit written on another row: the
+                    // one exit whose scope end this drop's MIR location is.)
+                    _ => {
+                        let at = drop.id.occurrence.at;
+                        // (Only where every scope end that runs this drop is an exit's:
+                        // a normal end sharing the cleanup makes the path no one exit's.)
+                        let ends: Vec<_> = body.scope_ends.for_place(drop.place.local, drop.column.as_deref().unwrap_or_default()).iter()
+                            .filter(|end| end.effect_locations.contains(&at)).collect();
+                        let rows: BTreeSet<usize> = ends.iter().filter_map(|end| end.site)
+                            .filter_map(|site| body.exit_positions.get(&site).map(|(row, _)| *row)).collect();
+                        match rows.iter().collect::<Vec<_>>().as_slice().iter().filter(|_| ends.iter().all(|end| end.site.is_some())).copied().collect::<Vec<_>>().as_slice() {
+                            [row] => match body.exits.get(row).map(Vec::as_slice) {
+                                Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
+                                _ => None,
+                            },
+                            _ => None,
+                        }.map_or_else(|| format!("On this path, {}", lower_first(&text)),
+                            |path| format!("{path}, {}", lower_first(&text)))
+                    }
                 };
             }
             // A never-returning call's cleanup is the path's only way on: its
