@@ -4583,6 +4583,18 @@ pub fn state_box_contents_moved(my_name: &String, maybe: bool) -> String {
     )
 }
 
+// mf7: `state_box_contents_moved` for a Box every field of whose payload
+// was moved out, part by part (`drop(b.0); drop(b.1);`): which parts.
+pub fn state_box_parts_moved(my_name: &String, parts: &[String]) -> String {
+    let fmt: Vec<String> = parts.iter().map(|m| styled_name_html(m)).collect();
+    let list = match fmt.as_slice() {
+        [init @ .., last] if !init.is_empty() => format!("{} and {}", init.join(", "), last),
+        _ => fmt.concat(),
+    };
+    let me = styled_name_html(my_name);
+    format!("{me}'s contents were moved out ({list}), so {me} can't be used as a whole; the Box itself wasn't moved: its heap allocation, if it has one, is freed when {me} is dropped")
+}
+
 // RustViz 3: the line of a Box every field of whose payload was moved out,
 // some of them on some paths only (`surely` / `maybe`): it can't be used as
 // a whole (E0382), and it still owns its heap allocation.
@@ -5700,11 +5712,17 @@ fn drop_time(name: &str, reassigned: Option<bool>) -> String {
 }
 
 /// Paths at this join can leave the place initialized after a move and store.
+/// `every_path`: every branch moved it, and only some gave it a new value
+/// (`if c { s = s; } else { drop(s); }`): no branch "didn't move it".
 pub fn event_dot_branch_merge_replaced_or_moved(
-    my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, note: &str,
+    my_name: &String, value: bool, mutable: bool, reassigned: Option<bool>, by_cond: Option<&str>, every_path: bool, note: &str,
 ) -> String {
     let name = styled_name_html(my_name);
-    let mut text = branch_merge_moved(&name, by_cond);
+    let mut text = if every_path && by_cond.is_none() {
+        format!("{name} was moved in every branch above, and only some of them gave it a new value, so it can't be used after the branches")
+    } else {
+        branch_merge_moved(&name, by_cond)
+    };
     text.push_str(if mutable { " until it's assigned again." } else { "." });
     if !value {
         let (holds, rest) = split_drop_note(note);

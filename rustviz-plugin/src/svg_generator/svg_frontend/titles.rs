@@ -293,6 +293,11 @@ pub(crate) fn owner_segment_of<'a>(
                 )
             } else if cell.always_assigned && cell.cause == Some("unassigned") {
                 hover_messages::state_imaginary_unassigned(name)
+            } else if cell.borrowck_maybe && cell.cause != Some("unassigned") {
+                // (OWN.C3, mf7: every path that runs moved it; only borrow
+                // checking counts one that didn't.)
+                let me = hover_messages::styled_name_html(name);
+                format!("{me} was moved out on every path that runs here, but the borrow checker also counts a path that leaves it holding a value, so {me} can't be used here")
             } else {
                 hover_messages::state_maybe(name, cell.cause)
             };
@@ -1656,7 +1661,10 @@ pub(crate) fn partly_moved_cell_title<'a>(
             .collect();
         if is_box {
             return Some(if maybe.is_empty() {
-                hover_messages::state_box_contents_moved(rap.name(), false)
+                // (The single renderer names the parts, OWN.C2; the default
+                // keeps its words until it is deleted, D38.)
+                if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() { hover_messages::state_box_parts_moved(rap.name(), &surely) }
+                else { hover_messages::state_box_contents_moved(rap.name(), false) }
             } else {
                 hover_messages::state_box_fields_maybe_gone(rap.name(), &surely, &maybe)
             });

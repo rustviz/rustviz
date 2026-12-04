@@ -35797,9 +35797,18 @@ fn returns_do_not_use_same_named_columns_from_another_body_1966() {
     let name = "known_bugs/1604_field_two_lender_repoint";
     let svg = run_with_local_backend(name).timeline_panel_string();
     let findings = common::invariants::check(&common::invariants::parse(&svg), &read_corpus(name));
+    // (mf7, D12: at L73 h.r holds only u's reference, `h.r = &mut u` at L72
+    // dominating the read. s and t stay borrowed to it through h's one
+    // lifetime (p7_6607's witness: E0505 before the read, accepted after),
+    // but h.r gives neither back: their ends are stated on s and t.)
+    for mark in ["h.r>s@L73:arrow:mutable_die", "h.r>t@L73:arrow:mutable_die"] {
+        assert!(rv_elements(&svg, mark).is_empty(), "{mark}");
+    }
+    for lender in ["s", "t"] {
+        check_review_tip(&svg, &format!("{lender}@L73:dot:"), &[&format!("{lender}'s resource is no longer mutably borrowed")], &[]);
+    }
     for mark in [
         "h.r>s@L64:arrow:mutable_die", "h.r>t@L64:arrow:mutable_die",
-        "h.r>s@L73:arrow:mutable_die", "h.r>t@L73:arrow:mutable_die",
     ] {
         assert_eq!(rv_elements(&svg, mark).len(), 1, "{mark}");
         assert!(!findings.iter().any(|(check, detail)| {
@@ -47637,6 +47646,10 @@ fn vec_elements_are_evaluated_before_reassignment() {
     assert!(svg.contains("item@L6:dot:acquire"));
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("previous resource") && t.contains("is dropped")));
+    // (mf7, REASSIGN.R2: the old value went into the vec! at L5.)
+    if single_mode() {
+        check_review_tip(&svg, "item@L6:dot:acquire", &["Its previous value was moved out earlier, so nothing is dropped"], &[]);
+    }
     assert!(tips.iter().any(|t| t == "Copy from count to counts"));
 }
 
@@ -48408,8 +48421,11 @@ fn join_review_conditional_writes_test_the_value_at_the_write() {
 #[test]
 fn join_review_let_chain_accounts_for_optional_reassignment() {
     let svg = run_with_local_backend("edition2024/join_write_review").timeline_panel_string();
-    check_review_tip(&svg, "s@L9:dot:", &["when s is assigned again", mode_text("when s goes out of scope", "execution reaches the end of s's scope with the resource still held, it is dropped there")],
-        &["If it has one, its resource is dropped when s goes out of scope."]);
+    // (mf7, single: the condition moved s (consume(s)) and may have given it a
+    // new value; the join states the drop at the next assignment or, if there
+    // is none, at the scope end, in those words.)
+    check_review_tip(&svg, "s@L9:dot:", &["when s is assigned again", mode_text("when s goes out of scope", "if s is never assigned again, when s goes out of scope")],
+        &["If it has one, its resource is dropped when s goes out of scope.", "If the branch that ran didn't move it"]);
 }
 
 #[test]
@@ -49914,15 +49930,22 @@ fn owner_lines_explain_a_field_loan_until_its_holder_drops_1916() {
     }
 }
 
-fn assert_drop_holder_releases_1921(svg: &str, fork: usize, drop: usize, assign: usize, fields: &[&str]) {
+/// `freed`: no other loan of b survives the holder's drop, so b is free after
+/// the explicit drop and after the assignment (rustc accepts a write of b
+/// there; probe p3_1921 in mf7's artifacts). Then saying so there is true,
+/// and only the fork must not.
+fn assert_drop_holder_releases_1921(svg: &str, fork: usize, drop: usize, assign: usize, fields: &[&str], freed: bool) {
     let dots: Vec<_> = rv_elements(svg, "b@L").into_iter().filter(|(id, ..)| {
         id.contains(":dot:") && id[3..].split(':').next().and_then(|row| row.parse::<usize>().ok())
             .is_some_and(|row| (fork..=assign).contains(&row))
     }).collect();
     let forbidden = ["b's resource is no longer immutably borrowed", "a or b", "<temp>", "<operand>"];
+    let others = ["a or b", "<temp>", "<operand>"];
     for (id, tip, ..) in &dots {
-        if [fork, drop, assign].iter().any(|line| id.starts_with(&format!("b@L{line}:"))) {
+        if id.starts_with(&format!("b@L{fork}:")) || !freed && [drop, assign].iter().any(|line| id.starts_with(&format!("b@L{line}:"))) {
             assert_review_title(tip, &[], &forbidden);
+        } else if [drop, assign].iter().any(|line| id.starts_with(&format!("b@L{line}:"))) {
+            assert_review_title(tip, &[], &others);
         }
     }
     let x_at = |row, kind: &str| {
@@ -49934,14 +49957,29 @@ fn assert_drop_holder_releases_1921(svg: &str, fork: usize, drop: usize, assign:
     for field in fields {
         let clause = format!("The old {field}'s shared borrow of b ends when the old h is dropped");
         let releases: Vec<_> = dots.iter().filter(|(_, tip, ..)| tip.contains(&clause)).collect();
-        assert_eq!(releases.len(), 2, "{clause}: {dots:?}");
-        let (id, _, then_x, _) = releases.iter().find(|(id, ..)| id.starts_with(&format!("b@L{drop}:dot:")))
-            .expect("release at the explicit drop");
-        assert!(then_x.0 < fork_x, "{id} must be on the taken leg");
+        // (mf7, single: at the explicit `drop(h)` the end is stated as the
+        // call's return, where h is dropped, on the taken leg; the
+        // assignment's drop of the old h is the reason stated where it
+        // runs, REL.C3.)
+        if single_mode() {
+            let at_drop = dots.iter().find(|(id, tip, ..)| id.starts_with(&format!("b@L{drop}:dot:")) && tip.contains("This borrow ends when drop returns"))
+                .expect("release at the explicit drop");
+            assert!(at_drop.2.0 < fork_x, "{} must be on the taken leg", at_drop.0);
+            assert_eq!(releases.len(), 1, "{clause}: {dots:?}");
+        } else {
+            assert_eq!(releases.len(), 2, "{clause}: {dots:?}");
+            let (id, _, then_x, _) = releases.iter().find(|(id, ..)| id.starts_with(&format!("b@L{drop}:dot:")))
+                .expect("release at the explicit drop");
+            assert!(then_x.0 < fork_x, "{id} must be on the taken leg");
+        }
         let (id, tip, assignment_x, _) = releases.iter().find(|(id, ..)| id.starts_with(&format!("b@L{assign}:dot:")))
             .expect("release at the assignment boundary");
         assert_eq!(assignment_x.0, fork_x, "{id} must be on the assignment boundary");
-        assert_review_title(tip, &["This borrow no longer restricts access to b", "Its destructor can use this reference before the replacement is installed", "runtime drop flag"], &forbidden);
+        // (s2 per-kind boilerplate, "This borrow no longer restricts access",
+        // is not required in single mode: the contract's §2.)
+        let required: &[&str] = if single_mode() { &["its destructor can use this reference before the replacement is installed", "runtime drop flag"] }
+            else { &["This borrow no longer restricts access to b", "Its destructor can use this reference before the replacement is installed", "runtime drop flag"] };
+        assert_review_title(tip, required, if freed { &others } else { &forbidden });
     }
     for field in fields {
         assert!(!rv_elements(svg, &format!("{field}>b@")).iter().any(|(_, tip, ..)| tip.contains("a or b")));
@@ -49954,7 +49992,7 @@ fn overwritten_drop_holder_releases_the_old_loan_on_its_paths_1921() {
     // Rustc rejects writing b before drop(h) or in the else body with
     // E0502 and accepts it after either drop. The elaborated MIR tests
     // the holder's drop flag before installing the replacement.
-    assert_drop_holder_releases_1921(&svg, 8, 9, 14, &["h.0"]);
+    assert_drop_holder_releases_1921(&svg, 8, 9, 14, &["h.0"], single_mode());
 }
 
 #[test]
@@ -49962,7 +50000,7 @@ fn overwritten_drop_holder_can_end_while_another_loan_survives_1921() {
     let svg = run_with_local_backend("rv3_1921_drop_holder_overwrite").timeline_panel_string();
     // Writing b immediately after drop(h) is E0502 because keep is
     // read later, independently of the reference held in h.0.
-    assert_drop_holder_releases_1921(&svg, 34, 35, 39, &["h.0"]);
+    assert_drop_holder_releases_1921(&svg, 34, 35, 39, &["h.0"], false);
     // The replacement store is a boundary inside the continuing loan.
     for id in ["b@L35-36:branch_line:partial_privilege", "b@L36-37:branch_line:partial_privilege",
         "b@L39-40:line:partial_privilege"] {
@@ -49975,7 +50013,7 @@ fn overwritten_drop_holder_ends_each_projected_loan_1921() {
     let svg = run_with_local_backend("rv3_1921_drop_holder_overwrite").timeline_panel_string();
     // NLL issues two different loans of b for the two fields. The
     // destructor can read both of them on either path to replacement.
-    assert_drop_holder_releases_1921(&svg, 13, 14, 18, &["h.0", "h.1"]);
+    assert_drop_holder_releases_1921(&svg, 13, 14, 18, &["h.0", "h.1"], false);
 }
 
 #[test]
@@ -56150,7 +56188,9 @@ fn issue_1966_remaining_field_reaches_each_selected_move() {
     // read right and then move it into drop, but cannot use pair whole.
     let svg = run_with_local_backend("remaining_field_reaches_its_arm_move_1966").timeline_panel_string();
     for (from, to) in [(9, 10), (12, 13)] {
-        check_review_tip(&svg, &if single_mode() { format!("pair@L{from}-{}:branch_line:full_privilege", to + 1) }
+        // (mf7: single mode splits the stroke at the move of pair.right, where
+        // what it says changes: the stroke up to the move says it.)
+        check_review_tip(&svg, &if single_mode() { format!("pair@L{from}-{to}:branch_line:full_privilege") }
                 else { format!("pair@L{from}-{to}:line:full_privilege") },
             &["pair.left was moved out", "pair can't be used as a whole", "pair still owns pair.right"],
             &["pair is the owner of the resource", "pair.right was moved out"]);
@@ -63986,4 +64026,114 @@ fn single_intk_d37_follow_ups() {
     let if_lane: Vec<_> = rv_elements_by_id(&svg, "y@L7-9:branch_line:full_privilege").into_iter()
         .filter(|(id, ..)| !id.contains("_gray")).collect();
     assert!(!if_lane.is_empty() && if_lane.iter().all(|(_, tip, ..)| tip.contains("Part of y was moved out")), "{if_lane:?}");
+}
+
+/// cx-rv3-mf7 (REASSIGN.R2): a reassignment of a place whose old value was
+/// moved out drops nothing, and says so: whole (`s = …` after `takes(s)`,
+/// Book c4_12), or every part (`w = (x, y)` after `x = w.1; y = w.0`; probe
+/// p1_selfswap prints no drop at the store). Never "the initialized parts".
+/// A first assignment of a `let x;` has no old value to speak of.
+#[test]
+fn mf7_reassignment_after_a_move_drops_nothing() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c4_12_move_then_reassign").timeline_panel_string();
+    check_review_tip(&svg, "s@L8:dot:acquire", &["s acquires ownership of a new resource", "Its previous value was moved out earlier, so nothing is dropped"],
+        &["previous resource is dropped"]);
+    let svg = run_with_local_backend("tuple_self_swap_1138").timeline_panel_string();
+    check_review_tip(&svg, "w@L35:dot:", &["Its previous value's parts were all moved out (w.0 and w.1), so nothing is dropped"],
+        &["Rust drops the initialized parts", "previous resource is dropped"]);
+    let svg = run_with_local_backend("destructure_assign_literal_temp_1387").timeline_panel_string();
+    for (_, tip, ..) in rv_elements(&svg, "a@L18:dot:") {
+        assert!(!tip.contains("previous value"), "a first assignment: {tip}");
+    }
+}
+
+/// cx-rv3-mf7: a statement that changes what a stroke states with the
+/// place's permission unchanged ends the stroke at a mark: another part
+/// moved out of a partly moved place (`let y = w.0;` after `let x = w.1;`),
+/// a ManuallyDrop's contents written through a raw pointer (`ptr::write`,
+/// probe p2_manuallydrop prints "new"). Main's stroke ran on with the old
+/// text ("w still owns w.0", "The String was taken out").
+#[test]
+fn mf7_a_stroke_ends_where_what_it_states_changes() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("tuple_self_swap_1138").timeline_panel_string();
+    check_review_tip(&svg, "w@L34:dot:move", &["Part of w's resource (w.0) is moved to y"], &[]);
+    check_review_tip(&svg, "w@L33-34:line:full_privilege", &["w.1 was moved out", "w still owns w.0"], &[]);
+    check_review_tip(&svg, "w@L34-35:line:full_privilege", &["w.1 and w.0 were moved out"], &["still owns"]);
+    let svg = run_with_local_backend("fields_maybe_all_moved_1583").timeline_panel_string();
+    check_review_tip(&svg, "p@L14:dot:move", &["Part of p's resource (p.a) is moved to drop"], &[]);
+    let svg = run_with_local_backend("manually_drop_take_paths").timeline_panel_string();
+    check_review_tip(&svg, "raw_slot@L34:dot:", &["New contents are written into raw_slot's ManuallyDrop wrapper here"], &[]);
+    check_review_tip(&svg, "raw_slot@L32-34:line:full_privilege", &["The String was taken out"], &[]);
+    let svg = run_with_local_backend("rv3_owner_lines_1852").timeline_panel_string();
+    check_review_tip(&svg, "b@L27-28:branch_line:full_privilege", &["b's contents were moved out (b.0 and b.1)"], &["b still owns b.1"]);
+}
+
+/// cx-rv3-mf7 (Join R2): a join's cause comes from the join's own changes.
+/// A move in the conditional's scrutinee happens before any arm runs
+/// (probe p4_scrutinee: rustc points at the scrutinee's `drop(s)`); where
+/// every arm moved the place and only some gave it a new value (`s = s`,
+/// probe p5_selfassign), no arm "didn't move it".
+#[test]
+fn mf7_join_causes_follow_the_joins_changes() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("p4_join_review").timeline_panel_string();
+    check_review_tip(&svg, "s@L77:dot:branch_join", &["s may have been moved above", "can't be used after the match", "If s still holds a value"],
+        &["was moved in at least one branch above", "If the branch that ran didn't move it"]);
+    check_review_tip(&svg, "s@L85:dot:branch_join", &["s was moved in every branch above, and only some of them gave it a new value", "If s still holds a value"],
+        &["If the branch that ran didn't move it"]);
+    check_review_tip(&svg, "p@L93:dot:branch_join", &["If p still holds a value", "lowers the reference count"], &["If the branch that ran didn't move it"]);
+}
+
+/// cx-rv3-mf7 (OWN.C3): a maybe stroke's slant into or out of an arm says
+/// why, as its stroke does; where every path that runs moved the place and
+/// only borrow checking counts one that didn't (`take(z)` in a let-chain
+/// whose first test always matches), it says that.
+#[test]
+fn mf7_maybe_connectors_say_why() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("maybe_moved_returned_1037").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "t@L30-31:branch_line:full_privilege_uninit") {
+        assert!(tip.contains("t may have been moved out") && !tip.contains("can't prove"), "{id}: {tip}");
+    }
+    let svg = run_with_local_backend("edition2024/chain_assign_then_move_603").timeline_panel_string();
+    check_review_tip(&svg, "z@L10-12:branch_line:full_privilege_uninit", &["z was moved out on every path that runs here, but the borrow checker also counts a path"], &[]);
+}
+
+/// cx-rv3-mf7 (REL.R2/C3, D12): the end of a holder's loan at its drop says
+/// so (the old h at the reassignment, its destructor), not that the holder
+/// "doesn't use it again"; a holder repointed away (`h.r = &t`) gives back
+/// nothing it no longer holds; a reasonless end names its one holder, but
+/// never an arm's binding for a scrutinee's loan on another arm's path.
+#[test]
+fn mf7_loan_ends_name_their_holder_and_reason() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("rv3_issues/1778_drop_holder_moved_in_rhs").timeline_panel_string();
+    check_review_tip(&svg, "b@L14:dot:", &["The old h.0's shared borrow of b ends when the old h is dropped", "its destructor can use this reference"],
+        &["doesn't use it again"]);
+    let svg = run_with_local_backend("edition2024/progen_6607_field_release_with_return").timeline_panel_string();
+    assert!(rv_elements(&svg, "h.r>s@L9:arrow:static_die").is_empty(), "h.r holds t at L9");
+    check_review_tip(&svg, "h.r@L9:dot:", &["this is the borrow of t"], &["this is the borrow of s"]);
+    let svg = run_with_local_backend("ref_reassigned_other_ref_dead_1439").timeline_panel_string();
+    check_review_tip(&svg, "s2@L28:dot:static_reacquire", &["its holder r2 doesn't use it again on this path"], &[]);
+    let svg = run_with_local_backend("book/c6_05_match_on_ref").timeline_panel_string();
+    for (_, tip, ..) in rv_elements(&svg, "opt@L5:dot:") {
+        assert!(!tip.contains("its holder s"), "s isn't bound on the None path: {tip}");
+    }
+}
+
+/// cx-rv3-mf7: a parameter's scope end at the closing brace is drawn only
+/// where a path reaches it without having dropped the parameter on an
+/// early exit (probe p8_only_try's MIR: the return is reached only from
+/// the `?`'s residual path, which drops w). A loop with no `break` never
+/// reaches it.
+#[test]
+fn mf7_unreached_closing_brace_ends_no_parameter() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("loop_exit_texts_1043").timeline_panel_string();
+    assert!(rv_elements(&svg, "w@L55:dot:").is_empty(), "w is dropped at the `?` only");
+    check_review_tip(&svg, "w@L53:dot:exit_path_drop", &["w goes out of scope here"], &[]);
+    let svg = run_with_local_backend("loop_runs_on_1057").timeline_panel_string();
+    assert!(rv_elements(&svg, "g@L16:dot:").is_empty(), "g is dropped at the `return` only");
 }

@@ -1722,7 +1722,7 @@ fn render_branch_dots(
                     &is.extract_rap().map_or(String::new(), |r| r.drop_note()))
             } else if join.is_some_and(|j| j.change.replaces_moved) {
                 hover_messages::event_dot_branch_merge_replaced_or_moved(
-                    rap.name(), rap.drops_nothing(), rap.is_mut(), reassigned, by_cond, &rap.drop_note(),
+                    rap.name(), rap.drops_nothing(), rap.is_mut(), reassigned, by_cond, false, &rap.drop_note(),
                 )
             } else if mixed_box_paths(rap, &history.iter()
                 .take_while(|(_, e)| !std::ptr::eq(e, event)).cloned()

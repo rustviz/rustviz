@@ -6938,12 +6938,35 @@ impl BodyModel {
                 let copy = tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(body.local_decls[arg].ty));
                 params.insert(name.clone(), ParamPart { arg: name.clone(), whole: true, copy });
                 extra.entry(name.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry", None));
-                extra.entry(name.clone()).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
+                // (mf7: not on a return every path to which drops the
+                // parameter on an early exit first, a `?`'s return out of a
+                // `loop` with no `break`: its scope ended at that exit's drop
+                // (the facts' `Drop.early_exit`), and the closing brace is
+                // never reached normally.)
+                // (The parameter's own early-exit drops: another place's, a
+                // loop body's local dropped at a `break`, marks no exit from the
+                // function. A Copy parameter has none, and keeps its end.)
+                let exit_drops: BTreeSet<rustc_middle::mir::BasicBlock> = facts.rows.iter().flat_map(|r| &r.facts)
+                    .filter(|e| matches!(&e.fact, Fact::Drop { path, early_exit: Some(_), .. } if path == name || path.starts_with(&format!("{name}."))))
+                    .map(|e| e.occurrence.at.block).collect();
+                let dropped_before = |ret: rustc_middle::mir::BasicBlock| {
+                    let predecessors = body.basic_blocks.predecessors();
+                    let (mut work, mut seen) = (vec![ret], BTreeSet::new());
+                    while let Some(bb) = work.pop() {
+                        if !seen.insert(bb) || exit_drops.contains(&bb) { continue; }
+                        if bb == rustc_middle::mir::START_BLOCK { return false; }
+                        work.extend(predecessors[bb].iter().copied().filter(|p| !body[*p].is_cleanup));
+                    }
+                    true
+                };
+                let exits: Vec<usize> = return_rows.iter().copied().filter(|&row| body.basic_blocks.iter_enumerated().any(|(bb, data)| !data.is_cleanup
+                    && matches!(data.terminator().kind, TerminatorKind::Return) && line_of(data.terminator().source_info.span) == row && !dropped_before(bb))).collect();
+                extra.entry(name.clone()).or_default().extend(exits.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
                 let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.kind == "field").map(|c| c.name.clone()).collect();
                 for field in fields {
                     params.entry(field.clone()).or_insert(ParamPart { arg: name.clone(), whole: false, copy });
                     extra.entry(field.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry_field", None));
-                    extra.entry(field).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
+                    extra.entry(field).or_default().extend(exits.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
                 }
             }
         }
@@ -8522,6 +8545,8 @@ impl BodyModel {
             (drawn_row(i), at.map_or(usize::MAX, |l| rpo.get(l.block.index()).copied().unwrap_or(usize::MAX)),
                 at.map_or(0, |l| l.statement_index), i)
         });
+        // (mf7: the stroke content each leg last observed, `content_changed`.)
+        let mut last_content: BTreeMap<String, (Option<Vec<String>>, Option<bool>)> = BTreeMap::new();
         for index in order {
             let sample = &samples[index];
             let row = drawn_row(index);
@@ -8718,6 +8743,27 @@ impl BodyModel {
                 (None, None) => false,
                 _ => true,
             };
+            // (mf7: a statement that changes what the place's stroke states
+            // with its permission unchanged, another part moved out of a
+            // partly moved place, a ManuallyDrop's contents taken or written
+            // again: the stroke must not run on over the change.)
+            let content = |cell: super::table::RowCell<'_>| match cell {
+                Ok(c) => (c.parts.as_ref().map(|p| p.moved.clone()), c.manually_taken.as_ref().map(|t| t.maybe)),
+                Err(_) => (None, None),
+            };
+            // (Where the table has no cell before the statement, the leg's
+            // last observed one: a write through a raw pointer, `ptr::write`.)
+            let previous = match input {
+                Some(a) => Drawn::of(a.cell).has_value().then(|| content(a.cell)),
+                None => last_content.get(&label).cloned(),
+            };
+            let content_changed = sample.effect && output.is_some_and(|b| Drawn::of(b.cell).has_value()
+                && previous.as_ref().is_some_and(|p| *p != content(b.cell)));
+            match output {
+                Some(b) if Drawn::of(b.cell).has_value() => { last_content.insert(label.clone(), content(b.cell)); }
+                Some(_) => { last_content.remove(&label); }
+                None => {}
+            }
             let effects: BTreeSet<EffectKind> = by_sample.get(&index).into_iter().flatten()
                 .filter(|(place, _, local)| place == name && local.is_none_or(|l| locals.contains(&l)))
                 .map(|(_, kind, _)| *kind).collect();
@@ -8742,7 +8788,7 @@ impl BodyModel {
             // A changed sample with no fact attached to it on this place:
             // the attachment rules look for the fact that explains it.
             let attachment = match (&drawn_in, &drawn_out) {
-                (Some(a), Some(b)) if effects.is_empty() && before != after => {
+                (Some(a), Some(b)) if effects.is_empty() && (before != after || content_changed) => {
                     let locations: BTreeSet<_> = point_locations(sample.input).into_iter()
                         .chain(point_locations(sample.output)).collect();
                     let records = locations.iter().flat_map(|at| ctx.by_location.get(at).into_iter().flatten())
@@ -8776,9 +8822,11 @@ impl BodyModel {
             let holds_value = before.as_ref().is_some_and(Permission::has_value) || after.as_ref().is_some_and(Permission::has_value);
             let direct = effects.iter().any(|k| *k != EffectKind::StorageDead) || !effects.is_empty() && holds_value;
             let mut selection = select(before.as_ref(), after.as_ref(), direct || attachment.is_some(), sample.effect, key_changed);
+            if content_changed && matches!(selection, Selection::SamePermission | Selection::Unchanged | Selection::Lifetime) { selection = Selection::Unexplained; }
             if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == format!("{name}*")) {
-                eprintln!("DUMPALL {name} #{index} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?}->{:?} {:?}", sample.row,
-                    sample.boundary, sample.input, sample.output, before.as_ref().map(|p| p.init), after.as_ref().map(|p| p.init), effects);
+                eprintln!("DUMPALL {name} #{index} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?}->{:?} {:?} content {:?} -> {:?} effect {}", sample.row,
+                    sample.boundary, sample.input, sample.output, before.as_ref().map(|p| p.init), after.as_ref().map(|p| p.init), effects,
+                    input.map(|a| content(a.cell)), output.map(|b| content(b.cell)), sample.effect);
             }
             if std::env::var("RV3_DRAW_MODEL_DUMP").is_ok_and(|v| v == name) && (key_changed || !effects.is_empty()) {
                 eprintln!("DUMP {name} row {row} (sample row {}) leg [{label}] {:?} in {:?} out {:?} {:?} {:?}", sample.row,
