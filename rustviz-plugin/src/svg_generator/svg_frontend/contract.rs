@@ -548,7 +548,8 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
     let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
     // (A constant's "static" loan lends no place: no text names it as a
     // lender, `titles::display_loan_sources`.)
-    infos.into_iter().filter(|i| !through.contains(&i.loan) && !i.is_constant()).map(lender_words)
+    // (D34: nor static data reborrowed through a constant's reference.)
+    infos.into_iter().filter(|i| !through.contains(&i.loan) && !ctx.table.static_data(ctx.body.function, i.loan)).map(lender_words)
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
@@ -1012,7 +1013,7 @@ pub(super) fn dot(
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
                     let info = ctx.table.loan(ctx.body.function, *loan);
                     let who = info.map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
-                    if who != var && !info.is_some_and(LoanInfo::is_constant) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
+                    if who != var && !info.is_some_and(|i| ctx.table.static_data(ctx.body.function, i.loan)) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
                     // (D19: an operator's call is the expression written, `v[i]`, or the
@@ -1024,7 +1025,11 @@ pub(super) fn dot(
                             names.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
                             names
                         });
-                    match named_endpoint(ctx.body, holder, *occurrence) {
+                    // (D34: a reborrow of static data, `*text` of a string
+                    // literal's reference: no holder clause is owed.)
+                    if ctx.table.static_data(ctx.body.function, *loan) {
+                        m.info.push("LEND.R2: static data (D34)".to_owned());
+                    } else { match named_endpoint(ctx.body, holder, *occurrence) {
                         Ok(_) if operator.is_some() => {
                             let names: Vec<&str> = operator.iter().flatten().map(String::as_str).collect();
                             m.required.push(req("LEND.R2", kind, "names_any", &names))
@@ -1050,7 +1055,7 @@ pub(super) fn dot(
                                 .and_then(|h| endpoint(h)).filter(|k| *k != var);
                             if let Some(keeper) = keeper { m.required.push(req("LEND.R2", kind, "name", &[&keeper])) }
                         }
-                    }
+                    } }
                     if lender != &name { m.required.push(req("LEND.R1", kind, "part", &[&part_words(lender)])); }
                     m.required.push(req("LEND.R3", kind, "usable", &[if exclusive { "unusable" } else { "readonly" }]));
                 }
@@ -1062,7 +1067,7 @@ pub(super) fn dot(
                 m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
                 let infos: Vec<&LoanInfo> = new.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
                 let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !i.is_constant()).map(lender_words).filter(|w| *w != var).collect();
+                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !ctx.table.static_data(ctx.body.function, i.loan)).map(lender_words).filter(|w| *w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
             }
@@ -1133,6 +1138,11 @@ pub(super) fn dot(
             // (A constant's synthetic record: no loan ends, so nothing is
             // owed about one; `static_claims` forbids stating one.)
             if ctx.table.loan(ctx.body.function, end.loan).is_some_and(LoanInfo::is_constant) { continue; }
+            // (D34: nor is anything owed, by its holder, about a reborrow of
+            // static data, `*text` of a string literal's reference. The
+            // lender's side, a call borrowing through it, still owes its end.)
+            if ctx.table.static_data(ctx.body.function, end.loan)
+                && !(matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name) || end.lent_columns.contains(&name)) { continue; }
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
             // several holders' uses and release several restricted columns.
@@ -1435,6 +1445,8 @@ pub(super) fn arrow(body: &SingleBody, arrow: &Arrow, rec: Option<&ArrowRecord>,
         Arrow::Move { .. } if copied => ("arrow:copy", "copied", vec![]),
         Arrow::Move { .. } => ("arrow:move", "moved", vec![]),
         Arrow::Copy { .. } => ("arrow:copy", "copied", vec![]),
+        // (D36: `x = y;` of a shared reference reads as the copy it is.)
+        Arrow::Borrow { .. } if rec.is_some_and(|r| r.copied_reference.is_some()) => ("arrow:copy", "copied", vec![]),
         Arrow::Borrow { kind, .. } => ("arrow:borrow", "reference", vec![if *kind == "mut" { "mut".to_owned() } else { "shared".to_owned() }]),
         Arrow::Release { .. } => ("arrow:release", "released", vec![]),
         Arrow::Return { .. } => ("arrow:return", "moved_or_ref", vec![]),
@@ -1576,7 +1588,16 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         };
         let exempt = status.starts_with("exempt:")
             || matches!(status.as_str(), "drawn" | "dest_unknown" | "folded:self_call" | "folded:unit_return");
+        // (tr3, D22: a `?`'s success value, the desugaring's `Continue(val)`
+        // binding, is stated on the `?`'s note, which names the construct
+        // and where the value goes, never the binding.)
+        let try_payload = own.iter().any(|r| r.source_place.as_ref().is_some_and(|p| p.projection.is_empty() && body.try_payloads.contains_key(&p.local)));
         let targets = if exempt { Vec::new() } else if let Some(transport) = transport { vec![transport] }
+        else if let (true, Some(t)) = (try_payload && status == "folded:try", t.as_ref().filter(|t| to.ends_with("()") || t.starts_with('<'))) {
+            let kind = req("CENSUS.TRANSFER", "census:transfer", if transfer == "copy" { "copied" } else { "moved" }, &[]);
+            vec![FoldTarget { var: "the `?` operator".to_owned(), line: None, mark: None,
+                facts: vec![kind, Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: vec![t.clone()] }] }]
+        }
         else if let Some(protocol) = written.as_ref().err().copied().filter(|p| status == format!("folded:{p}")) {
             // (A desugared protocol's call: the student wrote its source,
             // not the call. Its source's mark states it in those terms.)

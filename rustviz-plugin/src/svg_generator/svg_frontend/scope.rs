@@ -39,7 +39,15 @@ impl DropFacts {
             let [(moved_at, row, to)] = sites.as_slice() else { continue };
             // (D19: an operand an overloaded operator takes by value moves
             // into the expression as written, not into its trait method.)
-            let to = crate::facts::draw_model::operator_consumer_at(tcx, body, *moved_at, to).map_or_else(|| to.clone(), |e| format!("`{e}`"));
+            // (D17: moved in as a method call's receiver, into that call
+            // as written: `shoes.into_iter()`.)
+            let receiver_call = || crate::facts::draw_model::written_callee_at(tcx, body, *moved_at)
+                .filter(|w| w.strip_prefix(name.as_str()).and_then(|m| m.strip_prefix('.'))
+                    .is_some_and(|m| !m.is_empty() && m.chars().all(|c| c.is_alphanumeric() || c == '_')))
+                .filter(|w| to.strip_suffix("()").is_some_and(|callee| w.rsplit('.').next() == callee.rsplit("::").next()))
+                .map(|w| format!("`{w}()`"));
+            let to = crate::facts::draw_model::operator_consumer_at(tcx, body, *moved_at, to).map(|e| format!("`{e}`"))
+                .or_else(receiver_call).unwrap_or_else(|| to.clone());
             for at in facts.rows.iter().flat_map(|r| &r.facts).flat_map(|e|
                 [Some(e.occurrence.at), e.occurrence.exit, e.occurrence.successor].into_iter().flatten()) {
                 if dominators.is_reachable(moved_at.block) && dominators.is_reachable(at.block) && dominators.dominates(moved_at.block, at.block)

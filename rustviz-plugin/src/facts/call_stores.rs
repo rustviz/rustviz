@@ -71,6 +71,185 @@ pub(super) fn receiver_ties<'tcx>(
     })).map(|(index, _)| index).collect()
 }
 
+/// What a call's result can borrow from, by the callee's signature alone,
+/// never its body: rustc's `fn_sig` states the lifetimes the elision rules
+/// give (a single reference input, `&self`) and the explicit ones, and
+/// `predicates_of` the declared outlives bounds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ResultTie {
+    /// The inputs whose types carry a lifetime of the result's component
+    /// at the path, or one that outlives it (`'static` does): the loans
+    /// they carry can live on in the result.
+    pub inputs: BTreeSet<usize>,
+    /// The component is a reference, and these are the inputs it can point
+    /// into: each is a reference with the component's lifetime (or one
+    /// outliving it) whose referent holds no reference that could lead to
+    /// a value of the component's pointee type. Empty when the signature
+    /// doesn't fix that (`fn f<'a>(v: &'a Vec<&'a str>) -> &'a str` can
+    /// return what an element points to).
+    pub referents: BTreeSet<usize>,
+    /// The resolved callee is the standard library's (`core`, `alloc`,
+    /// `std`). A signature alone allows `'static` data in place of what
+    /// it ties (a `DerefMut` that returns `Box::leak`ed memory): only the
+    /// standard library's documented views are read as pointing into
+    /// their referents, never this crate's code, whose bodies say more.
+    pub library: bool,
+}
+
+/// The signature ties of the result of the call `func(args)`, written to
+/// `destination`, for its component at `path` (`[]`: the whole result;
+/// `Option<&T>`'s payload: `[Variant(1), Field(0)]`).
+pub(crate) fn result_ties<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    func: &Operand<'tcx>,
+    args: &[rustc_span::Spanned<Operand<'tcx>>],
+    destination: Place<'tcx>,
+    path: &[Projection],
+) -> Option<ResultTie> {
+    use rustc_middle::ty::{GenericArgKind, Region, Ty};
+    let (def, actual) = func.const_fn_def()?;
+    // (A closure's `Fn*` call: its result comes from the closure's body.)
+    if super::call_relationships::kind(tcx, Some(def)).is_callable() { return None; }
+    let (def, actual) = rustc_middle::ty::Instance::try_resolve(tcx, body.typing_env(tcx), def, actual)
+        .ok().flatten().filter(|instance| matches!(instance.def, rustc_middle::ty::InstanceKind::Item(_))
+            && matches!(tcx.def_kind(instance.def_id()), rustc_hir::def::DefKind::Fn | rustc_hir::def::DefKind::AssocFn))
+        .map_or((def, actual), |instance| (instance.def_id(), instance.args));
+    let sig = tcx.fn_sig(def).instantiate_identity().skip_norm_wip();
+    let sig = tcx.liberate_late_bound_regions(def, sig);
+    if sig.c_variadic() || sig.inputs().len() != args.len() { return None; }
+    // The component's formal type, by the path's variant and field indices.
+    let mut component = sig.output();
+    let mut variant = None;
+    for step in path {
+        component = match (step, component.kind()) {
+            (&Projection::Variant(v), TyKind::Adt(adt, _)) if adt.is_enum() => { variant = Some(v); continue }
+            (&Projection::Field(f), TyKind::Adt(adt, formal)) => {
+                let fields = &adt.variant(rustc_abi::VariantIdx::from_usize(variant.take().unwrap_or(0))).fields;
+                fields.get(rustc_abi::FieldIdx::from_usize(f))?.ty(tcx, formal)
+            }
+            (&Projection::Field(f), TyKind::Tuple(fields)) => *fields.get(f)?,
+            _ => return None,
+        };
+    }
+    let actual_component = project(tcx, body, destination, path)?.ty(&body.local_decls, tcx).ty;
+    // (A type parameter whose instantiation holds no lifetime carries no loan.)
+    let carries_regions = |index: u32| actual.get(index as usize)
+        .is_some_and(|arg| arg.walk().any(|arg| matches!(arg.kind(), GenericArgKind::Lifetime(_))));
+    let predicates = tcx.predicates_of(def).predicates;
+    // The lifetimes `regions` and those the declared bounds make outlive
+    // one of them; the type parameters bounded by one of them.
+    let close = |mut regions: HashSet<Region<'tcx>>, mut types: BTreeSet<u32>| {
+        loop {
+            let before = (regions.len(), types.len());
+            for (clause, _) in predicates.iter() {
+                if let Some(bound) = clause.as_region_outlives_clause() {
+                    let rustc_middle::ty::OutlivesPredicate(from, to) = bound.skip_binder();
+                    if regions.contains(&to) { regions.insert(from); }
+                }
+                if let Some(bound) = clause.as_type_outlives_clause() {
+                    let rustc_middle::ty::OutlivesPredicate(ty, to) = bound.skip_binder();
+                    if let TyKind::Param(param) = ty.kind() {
+                        if regions.contains(&to) && carries_regions(param.index) { types.insert(param.index); }
+                    }
+                }
+            }
+            if (regions.len(), types.len()) == before { break; }
+        }
+        (regions, types)
+    };
+    let mentions = |ty: Ty<'tcx>, (regions, types): &(HashSet<Region<'tcx>>, BTreeSet<u32>)| ty.walk().any(|arg| match arg.kind() {
+        GenericArgKind::Lifetime(region) => region.is_static() || regions.contains(&region),
+        GenericArgKind::Type(ty) => matches!(ty.kind(), TyKind::Param(p) if types.contains(&p.index)),
+        _ => false,
+    });
+    let mut regions = HashSet::new();
+    let mut types = BTreeSet::new();
+    for arg in component.walk() {
+        match arg.kind() {
+            GenericArgKind::Lifetime(region) if !region.is_static() => { regions.insert(region); }
+            GenericArgKind::Type(ty) => if let TyKind::Param(p) = ty.kind() {
+                if carries_regions(p.index) { types.insert(p.index); }
+            },
+            _ => {}
+        }
+    }
+    let library = !def.is_local() && matches!(tcx.crate_name(def.krate).as_str(), "core" | "alloc" | "std");
+    if regions.is_empty() && types.is_empty() { return Some(ResultTie { library, ..ResultTie::default() }); }
+    let all = close(regions, types);
+    let inputs: BTreeSet<usize> = sig.inputs().iter().enumerate().filter(|(_, input)| mentions(**input, &all)).map(|(i, _)| i).collect();
+    // Where the component reference can point: the inputs its own
+    // lifetime ties, when each is a reference with that lifetime whose
+    // referent can't lead to the pointee elsewhere.
+    let mut referents = BTreeSet::new();
+    if let (TyKind::Ref(region, _, _), TyKind::Ref(_, pointee, _)) = (component.kind(), actual_component.kind()) {
+        let own = close(HashSet::from([*region]), BTreeSet::new());
+        let tied: Vec<usize> = sig.inputs().iter().enumerate().filter(|(_, input)| mentions(**input, &own)).map(|(i, _)| i).collect();
+        let pointee = tcx.erase_and_anonymize_regions(*pointee);
+        let names = |i: usize| {
+            let TyKind::Ref(outer, formal, _) = sig.inputs()[i].kind() else { return false };
+            let TyKind::Ref(_, referent, _) = args[i].node.ty(&body.local_decls, tcx).kind() else { return false };
+            (outer.is_static() || own.0.contains(outer)) && !mentions(*formal, &own)
+                && !may_lead_to(tcx, *referent, pointee)
+        };
+        if !tied.is_empty() && tied.iter().all(|&i| names(i)) { referents.extend(tied); }
+    }
+    Some(ResultTie { inputs, referents, library })
+}
+
+/// Whether a place of type `pointee` might be reached from a value of type
+/// `ty` by following a reference (or a pointer) in it, rather than lie in
+/// its own data (a `Vec`'s or `Box`'s heap data is its own). A type that
+/// could hide a reference (a type parameter, an alias, a trait object, a
+/// closure, an ADT with lifetime parameters) might lead anywhere.
+fn may_lead_to<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee: rustc_middle::ty::Ty<'tcx>) -> bool {
+    match *ty.kind() {
+        TyKind::Ref(_, inner, _) => owns(tcx, inner, pointee, &mut Vec::new()) || may_lead_to(tcx, inner, pointee),
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) | TyKind::Str | TyKind::Never => false,
+        TyKind::Array(elem, _) | TyKind::Slice(elem) => may_lead_to(tcx, elem, pointee),
+        TyKind::Tuple(fields) => fields.iter().any(|f| may_lead_to(tcx, f, pointee)),
+        TyKind::Adt(adt, args) => tcx.generics_of(adt.did()).own_params.iter()
+            .any(|p| matches!(p.kind, rustc_middle::ty::GenericParamDefKind::Lifetime))
+            || args.types().any(|t| may_lead_to(tcx, t, pointee)),
+        _ => true,
+    }
+}
+
+/// Whether a value of type `ty` holds another value of its own type in its
+/// own data (`struct Node { children: Vec<Node> }`): a place of that type
+/// inside it need not be the value itself.
+pub(crate) fn nests_itself<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> bool {
+    let ty = tcx.erase_and_anonymize_regions(ty);
+    let mut seen = vec![ty];
+    match *ty.kind() {
+        TyKind::Array(elem, _) | TyKind::Slice(elem) => owns(tcx, elem, ty, &mut seen),
+        TyKind::Tuple(fields) => fields.iter().any(|f| owns(tcx, f, ty, &mut seen)),
+        TyKind::Adt(adt, args) if adt.did().is_local() => adt.all_fields().any(|f| owns(tcx, f.ty(tcx, args), ty, &mut seen)),
+        TyKind::Adt(_, args) => args.types().any(|t| owns(tcx, t, ty, &mut seen)),
+        _ => false,
+    }
+}
+
+/// Whether a value of type `ty` holds a place of type `pointee` in its own
+/// data: itself, a field (of this crate's types; a library type's by its
+/// type arguments), an element.
+fn owns<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>, pointee: rustc_middle::ty::Ty<'tcx>,
+    seen: &mut Vec<rustc_middle::ty::Ty<'tcx>>) -> bool {
+    let ty = tcx.erase_and_anonymize_regions(ty);
+    if ty == pointee { return true; }
+    if seen.contains(&ty) { return false; }
+    seen.push(ty);
+    let found = match *ty.kind() {
+        TyKind::Array(elem, _) | TyKind::Slice(elem) => owns(tcx, elem, pointee, seen),
+        TyKind::Tuple(fields) => fields.iter().any(|f| owns(tcx, f, pointee, seen)),
+        TyKind::Adt(adt, args) if adt.did().is_local() => adt.all_fields().any(|f| owns(tcx, f.ty(tcx, args), pointee, seen)),
+        TyKind::Adt(_, args) => args.types().any(|t| owns(tcx, t, pointee, seen)),
+        _ => false,
+    };
+    seen.pop();
+    found
+}
+
 /// A source argument whose value may be written behind a destination argument.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Store {

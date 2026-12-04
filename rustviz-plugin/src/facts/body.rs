@@ -1488,7 +1488,7 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     rustc_hir::ExprKind::Call(callee, _) => {
                         if let Ok(t) = sm.span_to_snippet(callee.span) {
                             let t = t.trim();
-                            return t.split("::<").next().unwrap_or(t).to_string();
+                            return super::draw_model::without_generic_args(t);
                         }
                     }
                     _ => {}
@@ -1498,7 +1498,8 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
         let t = self.tcx.sess.source_map().span_to_snippet(fn_span).unwrap_or_default();
         let head = t.split('(').next().unwrap_or("").trim();
         let head = head.rsplit('.').next().unwrap_or(head).trim();
-        let head = head.split("::<").next().unwrap_or(head);
+        let head = super::draw_model::without_generic_args(head);
+        let head = head.as_str();
         // An operator (`v[..]`, `a + b`) or desugaring calls a trait
         // method the source doesn't name: the method's own name.
         let written = t.contains('(') && !head.is_empty() && head.chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':');
@@ -8630,6 +8631,17 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         .collect();
     let dead_regions = super::notes::dead_regions(tcx, body, &checked, &executes_at, &cx.rows.row, &dead_lines, &run_lines,
         &|span| cx.r.line_lo(span));
+    let dead_blocks: BTreeSet<BasicBlock> = checked.iter().copied().filter(|&b| !executes_at(b) && !body.basic_blocks[b].is_cleanup).collect();
+    // (The code of the body's last statement or tail, as MIR spans place it:
+    // with some, all on blocks that never run, the normal end never runs.)
+    let normal_end_dead = body.source.def_id().as_local().and_then(|local| tcx.hir_maybe_body_owned_by(local)).and_then(|hir| {
+        let rustc_hir::ExprKind::Block(block, _) = hir.value.kind else { return None };
+        let last = block.expr.map(|e| e.span).or_else(|| block.stmts.last().map(|s| s.span))?;
+        let sites: Vec<BasicBlock> = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup).flat_map(|(bb, data)|
+            data.statements.iter().map(|st| st.source_info.span).chain(std::iter::once(data.terminator().source_info.span))
+                .filter(|span| !span.from_expansion() && last.contains(*span)).map(move |_| bb)).collect();
+        Some(!sites.is_empty() && sites.iter().all(|&bb| dead_blocks.contains(&bb)))
+    }).unwrap_or(false);
     // (A `let … else` binding's store, on the path where its pattern matched.)
     let let_else_stores = cx.rows.row.iter().filter(|(l, _)| executes_at(l.block) && cx.r.let_else_end(**l).is_some())
         .filter_map(|(&at, &row)| {
@@ -10120,6 +10132,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         dead_regions,
         run_lines,
         checked_joins,
+        dead_blocks,
+        normal_end_dead,
         let_else_stores,
         dead_arms,
         dead_guarded_bodies,

@@ -105,4 +105,18 @@ impl<'tcx> BorrowSpelling<'tcx> {
                 .is_some_and(|(issue, _)| body.source_info(issue).span.with_parent(None) == span);
         !through_written_borrow
     }
+
+    /// D36: a shared reborrow `&(*y)` the source doesn't write, of a whole
+    /// shared reference `y` (`let x: &T = y;`, `x = y;` at a coercion
+    /// site). A shared reference is `Copy`, and this reborrow is
+    /// observationally a copy of `y`: the student reads it as one. Its loan
+    /// is the borrow checker's, unchanged. Not `&*y` as written, nor a
+    /// reborrow of a `&mut` (both are reborrows a student sees).
+    pub(super) fn implicit_shared_copy(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: Location) -> Option<rustc_middle::mir::Local> {
+        let StatementKind::Assign(assignment) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+        let Rvalue::Ref(_, BorrowKind::Shared, place) = assignment.1 else { return None };
+        if place.projection.as_slice() != [ProjectionElem::Deref] { return None; }
+        if body.local_decls[place.local].ty.ref_mutability() != Some(Mutability::Not) { return None; }
+        (!self.is_written(tcx, body, at)).then_some(place.local)
+    }
 }
