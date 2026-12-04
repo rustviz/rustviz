@@ -36,6 +36,7 @@ type DotPositions = BTreeSet<(i64, i64)>;
 /// the same line of that column. Two events on one line used to get two
 /// dots at the same point, and only the top one could be hovered
 /// (#309). They now share one dot whose tooltip lists each event.
+#[derive(Clone)]
 struct PendingDot {
     hash: u64,
     x: i64,
@@ -345,6 +346,21 @@ struct WithRv<'a, T: Serialize> {
 }
 
 fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
+    // D27 (the line's drawing only): a temporary has no scope the student
+    // can see. Its lines say it is dropped here (and why), never "goes out
+    // of scope".
+    let temporary;
+    let dot = if single::enabled() && (dot.var == "(temporary)" || (dot.var.starts_with("(temporary ") && dot.var.ends_with(')'))) {
+        let mut d = dot.clone();
+        let n = styled_name_html(&dot.var);
+        let texts = single::temporary_scope_lines(d.lines.iter().chain(&d.staged_drop_lines).chain(&d.replacement_drop_lines)
+            .map(|(_, t)| t.clone()).collect(), &n, None);
+        let keep = |lines: &Vec<(Option<usize>, String)>| lines.iter().filter(|(_, t)| texts.contains(&single::temporary_scope_words(t, &n, None))
+            || !t.contains("goes out of scope")).map(|(l, t)| (*l, single::temporary_scope_words(t, &n, None))).collect::<Vec<_>>();
+        d.lines = keep(&d.lines); d.staged_drop_lines = keep(&d.staged_drop_lines); d.replacement_drop_lines = keep(&d.replacement_drop_lines);
+        temporary = d;
+        &temporary
+    } else { dot };
     let title = if dot.never_initialized {
         let name = styled_name_html(&dot.var);
         if dot.call {

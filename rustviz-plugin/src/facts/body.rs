@@ -1669,7 +1669,20 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                                 self.tcx.adt_def(*id).variant(*variant).fields[field].name.to_string(),
                             _ => field.index().to_string(),
                         };
-                        format!("{d}.{name}")
+                        // An enum variant's payload has no place expression
+                        // (`w.0` on an Option is E0609): say it in words, as
+                        // `payload_words` does for MIR places. A part of a
+                        // place already in words is a "field of" it.
+                        let prose = d.starts_with("the ") || d.starts_with("field ");
+                        match kind {
+                            AggregateKind::Adt(id, variant, ..) if self.tcx.adt_def(*id).is_enum() => {
+                                let def = self.tcx.adt_def(*id).variant(*variant);
+                                let payload = format!("the {} payload of {d}", def.name);
+                                if def.fields.len() == 1 { payload } else { format!("field {name} of {payload}") }
+                            }
+                            _ if prose => format!("field {name} of {d}"),
+                            _ => format!("{d}.{name}"),
+                        }
                     }
                     _ => d,
                 };

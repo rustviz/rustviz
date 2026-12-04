@@ -457,6 +457,11 @@ const END: &[&str] = &[
     "move", "owner_go_out_of_scope", "ref_go_out_of_scope", "manually_drop_by_hand",
     "loop_exit_move", "or_alt_move", "closure_call", "loop_iterator_drop", "owner_drop_unless_returned",
 ];
+/// Marks that truly end the one drawn pass of a loop (D13, D30): "x still
+/// holds its resource where the loop goes back to its start". The column
+/// still holds its value there, so this is not an `END`, but nothing more is
+/// drawn for that pass: a column may end on it.
+const PASS_END: &[&str] = &["loop_end"];
 /// Uses of a column's value.
 const USE: &[&str] = &["static_lend", "mutable_lend", "duplicate", "move", "or_alt_lend"];
 /// Ends of a borrow (the column's own, or a loan of it).
@@ -869,7 +874,8 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
             // no binding takes the value (#1367).
             let taken_temp = ds.len() == 1 && last.has("acquire")
                 && last.tip.contains("what the temporary holds is dropped with it");
-            if !last.has_any(END) && !last.has_any(&["tuple_temp_drop", "temporary_drop", "dead_else_note"]) && !taken_temp {
+            if !last.has_any(END) && !last.has_any(PASS_END)
+                && !last.has_any(&["tuple_temp_drop", "temporary_drop", "dead_else_note"]) && !taken_temp {
                 out.push(("column-ends-without-scope-end", last.describe()));
             }
         }
@@ -1379,5 +1385,26 @@ mod unit {
         let s = [header("s", 1), line("s", 1, 95, 155, "full_privilege"), dot("s", 1, 95, "acquire", false, "a"),
                  dot("s", 1, 155, "static_lend static_reacquire", false, "r")].concat();
         assert_eq!(invs(&s), vec!["column-ends-without-scope-end"]);
+    }
+
+    #[test]
+    fn a_column_may_end_at_its_loop_end_dot_d30() {
+        // D30.1: one pass of a loop is drawn (D13); the dot at the loop's
+        // closing brace ends that pass, so the column may end there.
+        let tip = "x still holds its resource where the loop goes back to its start";
+        let x = [header("x", 1), line("x", 1, 95, 155, "full_privilege"), dot("x", 1, 95, "acquire", false, "a"),
+                 dot("x", 1, 155, "loop_end", false, tip)].concat();
+        assert_eq!(invs(&x), Vec::<&str>::new());
+        // Mutation control: the same column ending on a dot that is not a
+        // pass end (here a lend and its give-back) still ends nowhere.
+        let nowhere = [header("x", 1), line("x", 1, 95, 155, "full_privilege"), dot("x", 1, 95, "acquire", false, "a"),
+                       dot("x", 1, 155, "static_lend static_reacquire", false, tip)].concat();
+        assert_eq!(invs(&nowhere), vec!["column-ends-without-scope-end"]);
+        // And a loop-end dot that isn't the column's last doesn't excuse
+        // a later dot the column really ends on.
+        let after = [header("x", 1), line("x", 1, 95, 215, "full_privilege"), dot("x", 1, 95, "acquire", false, "a"),
+                     dot("x", 1, 155, "loop_end", false, tip),
+                     dot("x", 1, 215, "static_lend static_reacquire", false, "r")].concat();
+        assert_eq!(invs(&after), vec!["column-ends-without-scope-end"]);
     }
 }

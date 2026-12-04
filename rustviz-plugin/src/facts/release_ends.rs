@@ -61,8 +61,9 @@ pub(crate) enum EndWhy {
     /// A holder the facts prove held the loan isn't used again, with no
     /// single earlier read reaching the end.
     Dead(EndPlace),
-    /// The call the loan is passed to returns.
-    CallReturns(String),
+    /// The call the loan is passed to returns; for an operator the student
+    /// wrote, its words (D19: `the comparison `a == b``).
+    CallReturns(String, Option<String>),
 }
 
 /// G3: the path an end is on, by compiler identity: the arm a switch edge
@@ -77,6 +78,8 @@ pub(crate) struct PathId {
     pub branch: String,
     pub arm: usize,
     pub kind: PathKind,
+    /// A `Chain` path's words ("`c` is true"): the test the part runs after.
+    pub words: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -94,6 +97,9 @@ pub(crate) enum PathKind {
     /// An arm of a macro's own branch (`assert_eq!`'s test): no path the
     /// student wrote, only one inside the invocation.
     InMacro,
+    /// The right side of a `&&` or `||` the student wrote: it runs only
+    /// where the left side is true (`&&`) or false (`||`).
+    Chain,
 }
 
 /// The path of a switch successor edge (`at` -> `to`), when the switch
@@ -107,7 +113,7 @@ pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
     if let Node::LetStmt(stmt) = tcx.hir_node(arm.branch) {
         if stmt.els.is_none() || super::is_macro_expansion(stmt.span) { return None; }
         let kind = if arm.index == 1 { PathKind::LetElseMatches } else { PathKind::LetElseFails };
-        return Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind });
+        return Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind, words: None });
     }
     let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
     let kind = match expr.kind {
@@ -120,7 +126,7 @@ pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
             if to.and_then(|to| crate::facts::iterator_exhaustion(tcx, body, to)).is_some() { PathKind::LoopExit } else { PathKind::LoopPass },
         _ => return arm_path(tcx, arm),
     };
-    Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind })
+    Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind, words: None })
 }
 
 /// The path of a written branch's arm (an `if`/`else`, an `if let`, a
@@ -130,7 +136,48 @@ pub(crate) fn arm_path(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<PathId> {
     let Node::Expr(expr) = tcx.hir_node(arm.branch) else { return None };
     let kind = if super::is_macro_expansion(expr.span) { PathKind::InMacro } else { PathKind::Arm };
     matches!(expr.kind, ExprKind::If(..) | ExprKind::Match(_, _, MatchSource::Normal | MatchSource::TryDesugar(_)))
-        .then(|| PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind })
+        .then(|| PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind, words: None })
+}
+
+/// The `&&`/`||` part an instruction is in, as a path: the innermost
+/// chain the student wrote whose right side contains it. A chain with a
+/// `let` in it (a let-chain) is drawn by its own machinery and has none.
+pub(crate) fn chain_path(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location) -> Option<PathId> {
+    use rustc_hir::{BinOpKind, ExprKind, Node};
+    let start = body.location_to_hir_id(at);
+    let mut child = start;
+    for (parent, node) in tcx.hir_parent_iter(start) {
+        if let Node::Expr(e) = node {
+            match e.kind {
+                ExprKind::Closure(..) => return None,
+                ExprKind::Binary(op, lhs, rhs) if matches!(op.node, BinOpKind::And | BinOpKind::Or) && rhs.hir_id == child => {
+                    if super::is_macro_expansion(e.span) || has_let(e) { return None; }
+                    let and = op.node == BinOpKind::And;
+                    let (side, operator) = (if and { "true" } else { "false" }, if and { "&&" } else { "||" });
+                    let snippet = tcx.sess.source_map().span_to_snippet(lhs.span).ok()
+                        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                        .filter(|t| t.len() <= 30 && !lhs.span.from_expansion() && !t.contains('`'));
+                    let words = match snippet {
+                        Some(t) => format!("`{t}` is {side}"),
+                        None => format!("the left side of the `{operator}` is {side}"),
+                    };
+                    return Some(PathId { branch: format!("{:?}", parent.local_id), arm: 0, kind: PathKind::Chain, words: Some(words) });
+                }
+                _ => {}
+            }
+        }
+        child = parent;
+    }
+    return None;
+
+    fn has_let(e: &rustc_hir::Expr<'_>) -> bool {
+        use rustc_hir::{BinOpKind, ExprKind};
+        match e.kind {
+            ExprKind::Let(..) => true,
+            ExprKind::Binary(op, l, r) if matches!(op.node, BinOpKind::And | BinOpKind::Or) => has_let(l) || has_let(r),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -494,9 +541,16 @@ pub(super) fn resolve<'tcx>(
             if !lent_columns.contains(&column) { lent_columns.push(column); }
         }
     }
-    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref(),
+    let operator = call_return.as_ref().and_then(|_| crate::facts::draw_model::operator_phrase_at(tcx, body, at));
+    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref(), operator,
         borrowed_place(tcx, body, bwf, info));
-    let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten();
+    // (An arm this row shares with a sibling names the path already; the
+    // chain part's words are for an end nothing else qualifies.)
+    let qualify_path = facts.legs.samples.iter().any(|other| other.row == row
+        && facts.legs.samples[sample].leg.iter().any(|arm|
+            other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index)));
+    let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten()
+        .or_else(|| (!conditional && !qualify_path).then(|| chain_path(tcx, body, at)).flatten());
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
         remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
@@ -510,9 +564,7 @@ pub(super) fn resolve<'tcx>(
         }).collect()).unwrap_or_default(),
         region_holder: info.region_holder.clone(),
         fieldless: ev.fieldless_operand.clone(), call_return,
-        qualify_path: facts.legs.samples.iter().any(|other| other.row == row
-            && facts.legs.samples[sample].leg.iter().any(|arm|
-                other.leg.iter().any(|sibling| arm.branch == sibling.branch && arm.index != sibling.index))),
+        qualify_path,
         continuing_iterator: ev.continuing_iterator.is_some(), lent_columns, columns: Vec::new(), conditional,
         sample, row, leg: String::new(), folded: false, order: ev.order, why, path, effect: None })
 }
@@ -524,10 +576,10 @@ pub(super) fn resolve<'tcx>(
 /// holder the facts name by its last read.
 #[expect(clippy::too_many_arguments, reason = "the resolved end's parts")]
 fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
-    holders: &[EndHolder], region: Option<&str>, call: Option<&str>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
+    holders: &[EndHolder], region: Option<&str>, call: Option<&str>, operator: Option<String>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
     let at = ev.occurrence.at;
     let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
-    why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned())));
+    why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
     for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some()) {
         match h.last_use {
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),

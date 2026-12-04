@@ -159,6 +159,10 @@ pub(crate) struct Mark {
     pub line: usize,
     pub line_end: Option<usize>,
     pub detail: String,
+    /// A margin note's identity among the notes of its place on its line
+    /// (D25: the effects it states). Not in the report.
+    #[serde(skip)]
+    pub ident: String,
     pub hash: Option<u64>,
     pub leg: Option<String>,
     pub fn_line: usize,
@@ -345,7 +349,7 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 use crate::facts::schema::TempValue;
                 let (label, how, slot) = match &ev.fact {
                     Fact::Drop { path, how, .. } => (crate::expr_visitor_utils::display_text(path), *how, ev.drop_place.clone()),
-                    Fact::TempDrop { place, what, remainder, .. } => (format!("the temporary created by {what}"), match remainder.value {
+                    Fact::TempDrop { place, what, remainder, .. } => (format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), match remainder.value {
                         TempValue::Whole => "drops", TempValue::Remaining => "drops_rest",
                         TempValue::Conditional => "drops_if_init", TempValue::Empty => "nothing_to_drop",
                     }, Some(place.clone())),
@@ -737,7 +741,13 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
         m.required.push(req("REL.C3", kind, "region_end", &[region]));
     }
     let protocol = with_index(body.function.body, |ix| ix.evidence.protocol_calls.contains(&end.occurrence.at)).unwrap_or(false);
-    let call = end.call_return.as_ref().filter(|_| !protocol).map(|c| format!("call:{}", c.trim_end_matches("()")));
+    // (D19: an operator the student wrote is named by its expression, `item > largest`.)
+    let operator = end.why.iter().find_map(|why| match why {
+        crate::facts::draw_model::EndWhy::CallReturns(_, Some(phrase)) => Some(phrase.split('`').nth(1).unwrap_or(phrase).to_owned()),
+        _ => None,
+    });
+    let call = end.call_return.as_ref().filter(|_| !protocol)
+        .map(|c| format!("call:{}", operator.clone().unwrap_or_else(|| c.trim_end_matches("()").to_owned())));
     if end.region_holder.is_none() && end.holders.is_empty() {
         if let Some(call) = &call { m.required.push(req("REL.C3", kind, "end_reason", &[call])); }
     }
@@ -1021,12 +1031,25 @@ pub(super) fn dot(
                         }
                         // (A union of holders names those that hold this loan.)
                         Ok(h) if h.contains('|') => {
-                            let current = super::current_holders(ctx.table, ctx.body.function, &h, &BTreeSet::from([*loan])).join("|");
-                            if current != var { m.required.push(req("LEND.R2", kind, "name", &[&current])) }
+                            // (This place is one of them: the mark is its own, and what it
+                            // owes is the others. C28: not the literal union `x|y`.)
+                            let current = super::current_holders(ctx.table, ctx.body.function, &h, &BTreeSet::from([*loan]))
+                                .into_iter().filter(|holder| *holder != var).collect::<Vec<_>>().join("|");
+                            if !current.is_empty() { m.required.push(req("LEND.R2", kind, "name", &[&current])) }
                         }
                         Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
                         Ok(_) => {}
-                        Err(why) => m.info.push(format!("LEND.R2: holder {holder:?} ({why})")),
+                        Err(why) => {
+                            m.info.push(format!("LEND.R2: holder {holder:?} ({why})"));
+                            // (A reference a call or an implicit dereference makes and a place
+                            // keeps, `let maybe = if c { v.first() } else { None }`: the
+                            // signature ties the result to the lender, so the lender stays
+                            // borrowed while that place is in use, P12 and D23.)
+                            let keeper = ctx.table.loan(ctx.body.function, *loan).filter(|_| why == "deref").and_then(|info|
+                                info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<')))
+                                .and_then(|h| endpoint(h)).filter(|k| *k != var);
+                            if let Some(keeper) = keeper { m.required.push(req("LEND.R2", kind, "name", &[&keeper])) }
+                        }
                     }
                     if lender != &name { m.required.push(req("LEND.R1", kind, "part", &[&part_words(lender)])); }
                     m.required.push(req("LEND.R3", kind, "usable", &[if exclusive { "unusable" } else { "readonly" }]));
@@ -1294,6 +1317,13 @@ pub(super) fn dot(
     }
     if structures.contains("fork") && m.kinds.is_empty() { m.kinds.push("dot:fork"); }
     if m.kinds.is_empty() { m.kinds.push("dot:other"); }
+    // D27: a temporary has no binding and no scope the student can see.
+    // Its drop dot says the temporary is dropped here, and why (the end of
+    // its statement, or of its extended lifetime), never "goes out of
+    // scope": no scope-end sentence is owed for a temporary place.
+    if ctx.place.locals.first().is_some_and(|l| ctx.body.model.temporaries.get(&l.index()).is_some_and(|t| t.name == ctx.place.name)) {
+        m.required.retain(|q| !(q.rule == "DROP.R1" && q.fact == "scope_end"));
+    }
     // Forbidden claims every dot is checked for.
     let kind = m.kinds[0];
     // (On a write through r an assignment does run, to the referent: only
@@ -1316,7 +1346,9 @@ pub(super) fn dot(
     let loop_assigned = structures.contains("loop_exit") && with_index(ctx.body.function.body, |ix| ix.loops.iter()
         .filter(|(first, last)| *first <= row && row <= *last)
         .any(|(first, last)| ix.facts.range(*first..=*last).flat_map(|(_, fs)| fs)
-            .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name)))).unwrap_or(false);
+            // (An assignment to the whole, `p = P {..}`, gives its fields
+            // `p.name` and `p.n` new values too, F011/F016.)
+            .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name || is_part_of(&name, path))))).unwrap_or(false);
     // (A store into a whole the column is an owned field of, `*bp = P {..}`
     // for `bp.b`, assigns the field too: the model's `reassigned_value`,
     // from the MIR destination's place prefix, F019.)
@@ -1764,9 +1796,11 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
 /// A statement note in the margin (a drop with no column to carry it,
 /// e.g. a temporary's, or code that never runs beside no column): a mark
 /// the censuses can find; it requires nothing.
-pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'static str) {
+pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'static str, detail: &str) {
+    // (`detail` tells apart two notes of one place on one line, D25: the
+    // effects each states.)
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
-        kinds: vec![kind], ..Default::default() };
+        kinds: vec![kind], ident: detail.to_owned(), ..Default::default() };
     general_forbidden(&mut mark, kind, line, None);
     push_mark(mark);
 }
@@ -1777,11 +1811,18 @@ pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'sta
 /// the flow service's clause for any transport, a call result's included.)
 pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
     target: Option<(&str, usize, Option<u64>, &[&'static str])>) {
+    transport_in(body, transfer, target, None);
+}
+
+/// `transport`, on the margin note whose `detail` (`statement_note`) is given.
+pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
+    target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) {
     let rule = "CENSUS.STORE";
     // The MIR identity retains shadowed locals. The carrying SVG and its
     // teaching words use the renderer's display spelling of those locals.
     let source = crate::expr_visitor_utils::display_text(&transfer.source);
-    let destination = crate::expr_visitor_utils::display_text(&transfer.destination);
+    // (A destination's code spans, the `for` loop, are set in code font: no backticks in the text.)
+    let destination = crate::expr_visitor_utils::display_text(&transfer.destination).replace('`', "");
     let required = req(rule, "census:receipt", "transport_clause", &[transfer.how, &source, &destination]);
     if let Some((var, line, hash, events)) = target {
         let var = crate::expr_visitor_utils::display_text(var);
@@ -1789,7 +1830,8 @@ pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::
         OUT.with(|cell| {
             let mut output = cell.borrow_mut();
             if let Some(mark) = output.marks.iter_mut().find(|m| m.fn_line == body.fn_line
-                && m.var == var && m.line == line && m.hash == hash && m.detail == detail && matches!(m.elem, "dot" | "note")) {
+                && m.var == var && m.line == line && m.hash == hash && m.detail == detail && matches!(m.elem, "dot" | "note")
+                && note_detail.is_none_or(|ident| m.elem != "note" || m.ident == ident)) {
                 if !mark.required.contains(&required) { mark.required.push(required.clone()); }
             }
         });

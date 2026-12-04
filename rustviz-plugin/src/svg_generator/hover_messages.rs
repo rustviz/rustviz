@@ -7490,7 +7490,7 @@ pub fn arrow_title(e: &ExternalEvent) -> String {
 /// operator's result (D19) is named by its expression, `a + b`, never by
 /// the operator's symbol or method.
 pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &Function) -> String {
-    if f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) {
+    if f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) || w_is_method_call(f) {
         let result = function_result(f, "value");
         return if copy { format!("Copy of {result} to the caller") } else { format!("Move from {result} to the caller") };
     }
@@ -7782,7 +7782,10 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     if let (ExternalEvent::Move { .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
         if f.mir_result && f.callable_result && !to.is_closure() {
             title = arrow_callable_result(f, &styled_to_string);
-        } else if !into_closure && title.starts_with("Move from ") && f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) {
+        } else if !into_closure && title.starts_with("Move from ") && f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()
+            // (D17/D22: a method the source calls on a receiver, `s1.clone`,
+            // is named whole, never by the bare method.)
+            || w_is_method_call(f)) {
             // (D19: an overloaded operator's result, by its expression as
             // written, never the operator's symbol or method alone. Only the
             // single renderer sets `written`.)
@@ -7863,6 +7866,11 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
         title.push_str(&arrow_borrow_via_call_suffix(&to.name(), &via.func, &via.lenders, via.also_unnamed, &via.tie, via.carrier, &via.passed_on, option_ref));
     }
     title
+}
+
+/// A call written on a receiver (`s1.clone`, `iter.collect`).
+fn w_is_method_call(f: &Function) -> bool {
+    !f.inline_closure && f.written.as_deref().is_some_and(|w| w.contains('.') && w != f.name)
 }
 
 pub fn arrow_callable_result(f: &Function, destination: &str) -> String {
@@ -7957,7 +7965,15 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
         let call = mutable_receiver_call(function);
         return format!("{styled_from_name} is passed to {call} by mutable reference. The call may read or write it");
     }
-    let styled_fn_name = styled_name_html(&function.name);
+    let styled_fn_name = match &function.operator_phrase {
+        Some(phrase) => phrase.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect(),
+        None => styled_name_html(&function.name),
+    };
+    // (A sentence that starts with the operator's words: "The comparison ...".)
+    let fn_subject = match styled_fn_name.strip_prefix("the ") {
+        Some(rest) => format!("The {rest}"),
+        None => styled_fn_name.clone(),
+    };
     // `k[0].push('!')` with k an array of `&mut String` (#1319): push
     // writes through the reference in k[0], not through k's value.
     let styled_via = match external_event {
@@ -8099,7 +8115,7 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
             let kind = if mutable { "mutable" } else { "shared" };
             let place = projected.unwrap_or(&styled_via);
             let how = if projected.is_none() && through { "through" } else { "to" };
-            let read = if reads { format!(". {styled_fn_name} may read it") } else { String::new() };
+            let read = if reads { format!(". {fn_subject} may read it") } else { String::new() };
             format!("A {kind} reference {how} {place} is passed by value to {styled_fn_name}{read}{alt_suffix}{reborrow_suffix}{stored_suffix}")
         } else if interior_mut_through_ref {
             let msg = fn_dot_shared_ref_interior_mut(
@@ -8121,34 +8137,34 @@ pub fn arrow_call_title(external_event: &ExternalEvent, function: &Function, fro
             };
             let access = if mutable { "read or write" } else { "read" };
             let call = if matches!(external_event, ExternalEvent::PassByMutableReference { manually_takes: true, .. }) {
-                format!("{styled_fn_name} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}")
+                format!("{fn_subject} takes an exclusive borrow of the ManuallyDrop wrapper and reads out the inner value, leaving the wrapper's storage unchanged{alt_suffix}")
             } else if matches!(external_event, ExternalEvent::PassByMutableReference { terminal: Some(crate::facts::TerminalArgument::Formatted), .. }) {
-                format!("A mutable reference through {styled_via} is passed to {styled_fn_name}{alt_suffix}. {styled_fn_name} passes a shared reference to its parameter to the panic formatter")
+                format!("A mutable reference through {styled_via} is passed to {styled_fn_name}{alt_suffix}. {fn_subject} passes a shared reference to its parameter to the panic formatter")
             } else if let ImplicitRef::Capture { place, unique, interior_mut } = implicit {
                 let how = if *unique { "unique immutable reference" } else if mutable { "mutable reference" } else { "reference" };
                 let access = if *interior_mut && !mutable && !unique { ". Its contents can change even through a shared borrow" } else { "" };
-                format!("{styled_fn_name} captures {} by {how}{alt_suffix}{access}", styled_name_html(place))
+                format!("{fn_subject} captures {} by {how}{alt_suffix}{access}", styled_name_html(place))
             } else if let ImplicitRef::MacroArg { place } | ImplicitRef::FormatArg { place } = implicit {
                 let purpose = if matches!(implicit, ImplicitRef::FormatArg { .. }) { " for formatting" } else { "" };
                 let operand = place.as_deref().map(styled_name_html).unwrap_or_else(|| "its argument".into());
                 let kept = if place.is_some() { format!("{operand} isn't moved") } else { "the borrow doesn't move the argument".into() };
-                format!("{styled_fn_name} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}")
+                format!("{fn_subject} borrows {operand}{purpose} through an implicit {kind} reference{alt_suffix}, so {kept}")
             } else if let ImplicitRef::Comparison { place } | ImplicitRef::Receiver { place, .. } = implicit {
                 if matches!(implicit, ImplicitRef::Receiver { .. }) && from_variable.is_ref()
                     && !of_ref_var && place.as_deref() == Some(&format!("*{}", from_variable.name())) {
-                    format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {styled_fn_name} may {access} through it")
+                    format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
                 } else if let Some(p) = place {
                     let operand = styled_name_html(p);
-                    format!("{operand} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}. {styled_fn_name} may {access} it")
+                    format!("{operand} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}. {fn_subject} may {access} it")
                 } else {
-                    format!("{styled_fn_name} takes a {kind} reference{receiver}{alt_suffix}. It may {access} through that reference")
+                    format!("{fn_subject} takes a {kind} reference{receiver}{alt_suffix}. It may {access} through that reference")
                 }
             } else if reborrow && matches!(from_variable, ResourceTy::DerefField(..)) {
-                format!("A {kind} reference to {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {styled_fn_name} may {access} through it")
+                format!("A {kind} reference to {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
             } else if reborrow || (!of_ref_var && matches!(from_variable, ResourceTy::Value(r) if r.is_ref())) {
-                format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {styled_fn_name} may {access} through it")
+                format!("A {kind} reference through {styled_via} is passed to {styled_fn_name}{receiver}{alt_suffix}. {fn_subject} may {access} through it")
             } else {
-                format!("{styled_via} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}. {styled_fn_name} may {access} it")
+                format!("{styled_via} is passed to {styled_fn_name} by {kind} reference{receiver}{alt_suffix}. {fn_subject} may {access} it")
             };
             format!("{call}{reborrow_suffix}{stored_suffix}")
         }

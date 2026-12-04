@@ -552,6 +552,10 @@ pub struct Function {
     /// carries. A clause naming the result says "returned by" it, without
     /// a `()` the source doesn't write after a callee.
     pub(crate) written: Option<String>,
+    /// D19 (flagged mode only): the operator expression the student wrote
+    /// where this call is an operator's, in words with the expression in
+    /// backticks (`the comparison `a == b``), set on the callee a borrow goes to.
+    pub(crate) operator_phrase: Option<String>,
 }
 
 // ResourceTy is a wrapper for ResourceAccessPoints

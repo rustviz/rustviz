@@ -1478,6 +1478,36 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
     (written && !expression.contains(&format!("{item}("))).then_some(expression)
 }
 
+/// D19: the words for an operator the student wrote, around its expression
+/// in backticks (`the comparison `a == b``, `the index `v[i]``, `*r`), at
+/// the operator's call `at`. `None` for any other call.
+pub(crate) fn operator_phrase_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<String> {
+    let TerminatorKind::Call { func, fn_span, .. } = &body.basic_blocks.get(at.block)?.terminator.as_ref()?.kind else { return None };
+    let (def, _) = func.const_fn_def()?;
+    let method = tcx.item_name(def).to_string();
+    let Some(expression) = operator_expression_at(tcx, body, at) else {
+        // (A string pattern, `match s { "a" => .. }`, compares with `==`'s
+        // trait but writes no operator: the comparison the pattern makes.)
+        let pattern = matches!(method.as_str(), "eq" | "ne") && !fn_span.from_expansion()
+            && tcx.trait_of_assoc(def).is_some_and(|t| tcx.def_path_str(t).ends_with("PartialEq"))
+            && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| !s.contains(&format!("{method}(")) && !s.contains("=="));
+        return pattern.then(|| "the pattern comparison".to_owned());
+    };
+    Some(operator_phrase(&method, &expression))
+}
+
+/// `operator_phrase_at` for a method and expression in hand.
+pub(crate) fn operator_phrase(method: &str, expression: &str) -> String {
+    let code = format!("`{expression}`");
+    match method {
+        "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp" => format!("the comparison {code}"),
+        "index" | "index_mut" => format!("the index {code}"),
+        "deref" | "deref_mut" => code,
+        m if m.ends_with("_assign") => format!("the compound assignment {code}"),
+        _ => format!("the expression {code}"),
+    }
+}
+
 /// The whole `v[i]` an overloaded index call's brackets (`fn_span`) belong to.
 fn index_expression_span<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, brackets: rustc_span::Span) -> Option<rustc_span::Span> {
     struct Find { brackets: rustc_span::Span, found: Option<rustc_span::Span> }
@@ -2018,7 +2048,7 @@ fn drop_record<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts,
     let column = displayed.and_then(|p| column_of_place(tcx, facts, p));
     let label = if let Fact::TempDrop { what, .. } = &ev.fact {
         let part = if place.projection.is_empty() { "" } else { "an initialized part of " };
-        format!("{part}the temporary created by {what}")
+        format!("{part}the temporary created by {}", temporary_source_words(what))
     }
         else { displayed.and_then(|p| payload_label(tcx, body, facts, p)
             .or_else(|| resolved_place_label(tcx, body, facts, p).map(|p| p.0)))? };
@@ -4127,8 +4157,32 @@ pub(crate) fn place_key(name: &str, local: Local) -> String {
 
 /// The deepest drawn column containing `name` (`s.r` for `s.r`, `v` for
 /// `v[_]`).
+/// A temporary's source in a note: the `for` loop's iterator, which the
+/// facts spell `into_iter(v)`, is "the for loop over v" (D22: the call the
+/// desugaring makes is no name a student wrote).
+pub(crate) fn temporary_source_words(what: &str) -> String {
+    match what.strip_prefix("into_iter(").and_then(|rest| rest.strip_suffix(')')) {
+        Some(iterated) => format!("the for loop over {iterated}"),
+        None => what.to_owned(),
+    }
+}
+
+/// The place a name in words (`payload_words`' "the Some payload of x",
+/// "field a of the P payload of x") is a part of; any other name as it is.
+pub(crate) fn payload_base(name: &str) -> &str {
+    let mut name = name;
+    while let Some(rest) = name.strip_prefix("the ").and_then(|r| r.split_once(" payload of ").map(|(_, rest)| rest))
+        .or_else(|| name.strip_prefix("field ").and_then(|r| r.split_once(" of ").map(|(_, rest)| rest))) {
+        name = rest;
+    }
+    name
+}
+
 fn column_of(facts: &BodyFacts, name: &str) -> Option<String> {
     let mut candidate = name;
+    // A variant payload is named in words ("the Some payload of x", "field a
+    // of the P payload of x"): the column is that of the place it is in.
+    candidate = payload_base(candidate);
     loop {
         if facts.columns.iter().any(|c| c.name == candidate) { return Some(candidate.to_owned()); }
         let cut = candidate.rfind(['.', '['])?;
@@ -8918,10 +8972,17 @@ impl BodyModel {
                 // (A drop of the old value where the place is assigned
                 // again ends nothing: the new value goes round.)
                 let reassigned = |b: &ModelBoundary| boundaries.iter().any(|x| x.row == b.row && x.leg == b.leg && x.effects.contains(&EffectKind::Init));
+                // (A temporary's drop ends it: nothing assigns a temporary
+                // again. A nested `for` loop's iterator, dropped where that
+                // loop ends, holds nothing at the outer loop's brace.)
                 let ended = boundaries.iter().any(|b| b.row >= span.from && b.row <= lp.end && on_lane(b) && !exit_path(b)
-                    && (b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead))
+                    && (b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::TempDrop))
                         || b.effects.contains(&EffectKind::Drop) && !reassigned(b)));
-                if marked || ended { continue; }
+                // (The dot says the place still holds its value at the
+                // brace (D13, D30), so only where the run reaching the brace
+                // owns a whole value: not a temporary whose payload a pattern
+                // moved out.)
+                if marked || ended || span.state.init != "own" { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
                 if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
