@@ -1136,6 +1136,10 @@ pub(crate) struct Routes {
     pub decl_spans: BTreeMap<Local, rustc_span::Span>,
     /// The locals that are the program's own bindings (not temporaries).
     pub bindings: BTreeSet<Local>,
+    /// D31 (b): the program's bindings whose storage ends at the end of
+    /// every pass of a loop (nothing but other scope ends follows, up to
+    /// the back edge, and every pass reaches them).
+    pub pass_locals: BTreeSet<Local>,
     /// Per leaving arm (leg label) whose written exits are all `break`s or
     /// `continue`s, the spans of the loops and blocks they leave.
     pub break_targets: BTreeMap<String, Vec<rustc_span::Span>>,
@@ -3574,6 +3578,10 @@ pub(crate) struct BodyModel {
     /// by call occurrence (`bb3[4]`).
     #[serde(skip)]
     pub written_calls: BTreeMap<String, String>,
+    /// D31 (b): bindings that go out of scope at the end of each pass of a
+    /// loop (`Routes::pass_locals`).
+    #[serde(skip)]
+    pub pass_locals: BTreeSet<Local>,
     pub first_line: usize,
     pub last_line: usize,
     pub places: BTreeMap<String, PlaceModel>,
@@ -6945,6 +6953,58 @@ impl BodyModel {
                 }
             }
         }
+        // D31 (b): a binding goes out of scope at the end of every pass
+        // when its `StorageDead` is followed, to the loop's back edge, by
+        // nothing but other scope ends (so the pass ends there), and its
+        // `StorageLive` is on every path to that back edge (not in a branch
+        // or a nested block that only some passes enter). (Not a `Drop` of
+        // a place: that may be an assignment's drop of the old value, and
+        // a parameter has no `StorageDead`.)
+        {
+            use rustc_middle::mir::{BasicBlock, StatementKind as Sk};
+            let doms = body.basic_blocks.dominators();
+            let mut lives: BTreeMap<Local, Vec<BasicBlock>> = BTreeMap::new();
+            for (bb, data) in body.basic_blocks.iter_enumerated() {
+                for st in &data.statements {
+                    if let Sk::StorageLive(l) = st.kind { lives.entry(l).or_default().push(bb); }
+                }
+            }
+            // (A scope end, or the unit a block hands its enclosing block.)
+            let trivial = |stmts: &[rustc_middle::mir::Statement<'tcx>]| stmts.iter().all(|st| match &st.kind {
+                Sk::StorageDead(_) | Sk::Nop => true,
+                Sk::Assign(b) => matches!(&b.1, Rvalue::Use(rustc_middle::mir::Operand::Constant(c)) if c.const_.ty().is_unit()),
+                _ => false,
+            });
+            for (dead_bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| runs.contains(b) && !d.is_cleanup) {
+                for (at, st) in data.statements.iter().enumerate() {
+                    let Sk::StorageDead(l) = st.kind else { continue };
+                    if !routes.bindings.contains(&l) || routes.pass_locals.contains(&l) { continue; }
+                    let Some(live) = lives.get(&l) else { continue };
+                    // (Walk to the back edge, through scope ends only.)
+                    let mut ends: Vec<BasicBlock> = Vec::new();
+                    let mut seen: BTreeSet<BasicBlock> = BTreeSet::new();
+                    let mut stack = vec![dead_bb];
+                    let mut ok = trivial(&data.statements[at + 1..]);
+                    while ok {
+                        let Some(bb) = stack.pop() else { break };
+                        let blk = &body.basic_blocks[bb];
+                        if bb != dead_bb && !trivial(&blk.statements) { ok = false; break; }
+                        let next = match &blk.terminator().kind {
+                            TerminatorKind::Goto { target } => *target,
+                            TerminatorKind::Drop { target, .. } => *target,
+                            TerminatorKind::FalseEdge { real_target, .. } | TerminatorKind::FalseUnwind { real_target, .. } => *real_target,
+                            _ => { ok = false; break; }
+                        };
+                        if doms.dominates(next, bb) { ends.push(bb); }
+                        else if body.basic_blocks[next].is_cleanup || !seen.insert(next) { continue; }
+                        else { stack.push(next); }
+                    }
+                    if ok && !ends.is_empty() && live.iter().all(|lb| ends.iter().all(|e| doms.dominates(*lb, *e))) {
+                        routes.pass_locals.insert(l);
+                    }
+                }
+            }
+        }
         // Each block's position in reverse postorder (MIR order within a row).
         let mut rpo = vec![usize::MAX; body.basic_blocks.len()];
         for (position, block) in body.basic_blocks.reverse_postorder().iter().enumerate() {
@@ -7868,7 +7928,7 @@ impl BodyModel {
                 }
                 columns
             },
-            drop_records, call_kinds, rc_calls, written_calls, function: tcx.def_path_str(function.body),
+            drop_records, call_kinds, rc_calls, written_calls, pass_locals: routes.pass_locals.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,

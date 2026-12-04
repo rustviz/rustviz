@@ -29873,10 +29873,10 @@ fn issue_1972_last_use_preserves_binding_and_permission_clauses() {
     if single {
         // D9: each reference's line ends at its last use, before the `if`,
         // so neither is forked and there is no join to explain; each still
-        // gets its scope end at the loop body's close.
+        // gets its scope end at the loop body's close (D31 (b): each pass).
         for (var, end) in [("a", 11), ("d", 21)] {
             assert!(rv_elements(&svg, &format!("{var}@L")).iter().all(|(id, ..)| !id.contains(":dot:branch_join")), "{var}");
-            assert!(tooltip_of_id(&svg, &format!("{var}@L{end}:dot:ref_go_out_of_scope")).is_some_and(|t| t == format!("{var} goes out of scope")), "{var}");
+            assert!(tooltip_of_id(&svg, &format!("{var}@L{end}:dot:ref_go_out_of_scope")).is_some_and(|t| t == format!("{var} goes out of scope at the end of each pass")), "{var}");
         }
     } else {
         for clause in ["a isn't moved in any of the branches above",
@@ -48219,7 +48219,8 @@ fn scope_end_after_computed_break_keeps_the_continuing_path() {
         assert!(lines.iter().any(|(id, t, ..)| id.ends_with("-6:line:full_privilege") && t.contains("is the owner")));
         assert!(!lines.iter().any(|(id, t, ..)| id.contains("-6:line:") && t.contains("may have been moved out")));
         check_review_tip(&svg, &format!("{name}@L5:dot:"), &["break", "is dropped here"], &["return", "caller"]);
-        let expected = format!("{name} goes out of scope. Its resource is dropped.");
+        // (Single mode, D31 (b): a loop-body local goes out of scope at the end of each pass.)
+        let expected = format!("{name} goes out of scope{}. Its resource is dropped.", mode_text("", " at the end of each pass"));
         assert!(rv_elements(&svg, &format!("{name}@L6:dot:")).iter().any(|(_, t, ..)| t.contains(&expected)));
     }
 }
@@ -62795,4 +62796,33 @@ fn single_inti_loop_body_local_goes_out_of_scope_each_pass_d31() {
     check_review_tip(&svg, "p@L21:dot:loop_end",
         &["p still holds its resource where the loop goes back to its start"],
         &["each pass", "nothing is dropped"]);
+}
+
+/// cx-rv3-fx6, D31 (b): a local declared in a loop body (any loop kind,
+/// nested loops) goes out of scope at the end of every pass, and its
+/// scope-end dot says so; a local declared before the loop, and the
+/// `break` path's "goes out of scope here", don't.
+#[test]
+fn single_fx6_loop_body_local_scope_end_says_each_pass_d31b() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx6_pass_scope").timeline_panel_string();
+    for id in ["s@L8:dot:", "t@L19:dot:", "u@L17:dot:", "w@L23:dot:"] {
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass. Its resource is dropped."], &["goes out of scope. Its resource"]);
+    }
+    // Copy locals: the storage ends each pass too; nothing is dropped.
+    for id in ["n@L8:dot:", "i@L8:dot:", "q@L19:dot:", "_j@L17:dot:"] {
+        check_review_tip(&svg, id, &["goes out of scope at the end of each pass"], &["resource is dropped"]);
+    }
+    // Declared before the loops: one scope end, after them.
+    check_review_tip(&svg, "outer@L24:dot:", &["goes out of scope. Its resource is dropped."], &["each pass"]);
+    check_review_tip(&svg, "k@L24:dot:", &["goes out of scope"], &["each pass"]);
+    // The `break` path leaves the loop: no later pass.
+    check_review_tip(&svg, "w@L22:dot:", &["goes out of scope here"], &[]);
+    // `nested` (L27-): a local of an `if` arm (`a`) or of a block with code
+    // after it (`b`) does not end the pass; one declared after a `continue`
+    // guard (`d`) and the `for` binding (`x`) do, on every pass that gets there.
+    check_review_tip(&svg, "a@L32:dot:", &["a goes out of scope. Its resource is dropped."], &["each pass"]);
+    check_review_tip(&svg, "b@L36:dot:", &["b goes out of scope. Its resource is dropped."], &["each pass"]);
+    check_review_tip(&svg, "d@L41:dot:", &["d goes out of scope at the end of each pass. Its resource is dropped."], &[]);
+    check_review_tip(&svg, "x@L41:dot:", &["x goes out of scope at the end of each pass"], &["resource is dropped"]);
 }

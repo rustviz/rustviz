@@ -5977,6 +5977,20 @@ impl<'a> Ctx<'a> {
         if self.table.assigned_none(self.body.function, name, b.row) {
             lines = lines.into_iter().map(|line| hm::reassign_to_none(name, line)).collect();
         }
+        // D31 (b): a binding of a loop body goes out of scope at the end of
+        // every pass (its storage ends with nothing after it in the pass but other
+        // scope ends: `Routes::pass_locals`), so its ordinary scope-end
+        // sentence says so.
+        if events.iter().any(|e| matches!(*e, "owner_go_out_of_scope" | "ref_go_out_of_scope"))
+            && b.structure != "loop_end" && b.structure != "fn_exit"
+            && b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead | Fx::Drop))
+            && self.place.locals.iter().any(|l| self.body.model.pass_locals.contains(l))
+        {
+            let head = format!("{n} goes out of scope");
+            if let Some(line) = lines.iter_mut().find(|l| l.strip_prefix(head.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))) {
+                *line = format!("{n} goes out of scope at the end of each pass{}", &line[head.len()..]);
+            }
+        }
         let keys = (0..lines.len()).map(|i| checkpoints.iter().rev().find(|(start, _)| *start <= i).and_then(|(_, key)| *key)).collect();
         (events, lines, draw_drop, keys)
     }
