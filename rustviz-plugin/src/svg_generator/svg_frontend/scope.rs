@@ -37,6 +37,9 @@ impl DropFacts {
         let mut known_moves = BTreeMap::new();
         for ((local, name), sites) in moves {
             let [(moved_at, row, to)] = sites.as_slice() else { continue };
+            // (D19: an operand an overloaded operator takes by value moves
+            // into the expression as written, not into its trait method.)
+            let to = crate::facts::draw_model::operator_consumer_at(tcx, body, *moved_at, to).map_or_else(|| to.clone(), |e| format!("`{e}`"));
             for at in facts.rows.iter().flat_map(|r| &r.facts).flat_map(|e|
                 [Some(e.occurrence.at), e.occurrence.exit, e.occurrence.successor].into_iter().flatten()) {
                 if dominators.is_reachable(moved_at.block) && dominators.is_reachable(at.block) && dominators.dominates(moved_at.block, at.block)
@@ -90,6 +93,8 @@ impl DropFacts {
         let line = source_to_panel.get(row).map(|row| format!(" at L{row}")).unwrap_or_default();
         let reason = if to == "<return>" {
             format!("its value was moved to the caller{line}")
+        } else if let Some(expression) = crate::facts::draw_model::operator_written(to) {
+            format!("its value was moved into {}{line}", styled_name_html(expression))
         } else if self.named_columns.iter().any(|(_, name)| name == to) || to.ends_with("()") {
             // (Into another binding of the same name: told apart.)
             let told = (crate::expr_visitor_utils::display_text(to) == crate::expr_visitor_utils::display_text(name))
@@ -178,6 +183,8 @@ pub(super) fn drop_text(drop: &crate::facts::draw_model::DropRecord) -> String {
     text.push('.');
     if drop.extended { text.push_str(" A let binding extended this temporary's lifetime beyond its statement."); }
     if drop.route == DropRoute::Unwind {
+        let mut chars = text.chars();
+        let text = chars.next().map_or_else(String::new, |c| c.to_lowercase().chain(chars).collect());
         format!("If this operation unwinds and cleanup completes, {text} Execution does not continue along the normal path.")
     } else { text }
 }

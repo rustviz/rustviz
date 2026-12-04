@@ -13,6 +13,8 @@ use crate::svg_generator::data::CapturedFate;
 #[derive(Default)]
 pub(crate) struct TeachingEffects {
     pub captures: BTreeMap<(String, usize), (String, bool)>,
+    /// The same for a Copy value a `move` closure captures (a copy).
+    pub copy_captures: BTreeMap<(String, usize), (String, bool)>,
     pub calls: BTreeMap<(String, usize), Vec<CapturedFate>>,
     pub writes: BTreeSet<(String, usize, CaptureWrite)>,
     pub guards: BTreeSet<(String, usize, GuardEffect)>,
@@ -111,8 +113,10 @@ pub(crate) fn collect<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
             })
         });
         if let Some(target) = target {
-            if cap.transfer == super::call_relationships::CaptureTransfer::Move {
-                out.captures.insert((source.clone(), cap.row), target);
+            match cap.transfer {
+                super::call_relationships::CaptureTransfer::Move => { out.captures.insert((source.clone(), cap.row), target); }
+                super::call_relationships::CaptureTransfer::Copy => { out.copy_captures.insert((source.clone(), cap.row), target); }
+                _ => {}
             }
         }
         let Some(id) = cap.closure.as_local() else { continue };

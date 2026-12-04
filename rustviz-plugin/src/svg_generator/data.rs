@@ -4907,8 +4907,10 @@ pub enum ApproxNote {
     /// A compiler-derived display row for an operation or binding that
     /// has a single pictured dot in this column.
     SourceRow { hash: u64, line: usize, event: NoteEvent, text: String },
-    /// A compiler-backed operation matched to the event that pictures it.
-    Operation { hash: u64, id: usize, text: String },
+    /// A compiler-backed operation matched to the event that pictures it
+    /// (`id`, the walk's event), and the operation's MIR location (`at`),
+    /// which the single renderer's dots carry instead.
+    Operation { hash: u64, id: usize, at: Option<rustc_middle::mir::Location>, text: String },
     /// rustc checks this transfer after a closure call whose body cannot return.
     UnreachedTransfer { id: usize, scope_ends: Vec<(u64, usize)>, unwind_drop: Option<&'static str> },
     UnreachedValue { hash: u64 },

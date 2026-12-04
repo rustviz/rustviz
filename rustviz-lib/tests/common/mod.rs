@@ -4,5 +4,6 @@
 pub mod contract;
 pub mod geometry;
 pub mod invariants;
+pub mod marks;
 pub mod oracle;
 pub mod svg;

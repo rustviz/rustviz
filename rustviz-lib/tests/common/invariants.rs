@@ -556,7 +556,8 @@ fn restricted_continuation(fig: &Fig, segment: &Seg, seen: &mut HashSet<String>)
 fn payload_move(d: &Dot, restricted: bool) -> bool {
     contents_moved(d) || elems_moved(d) || temp_keeps_rest(d)
         || restricted && d.tip.split(" / ").any(|clause| {
-            let clause = clause.trim_start_matches("• ");
+            // (A D20 note ends with its sentence's period.)
+            let clause = clause.trim_start_matches("• ").trim_end_matches('.');
             clause.ends_with(" is moved")
                 || clause.starts_with("Part of ") && clause.contains(" is moved")
                 || clause.starts_with("The pattern moves ")

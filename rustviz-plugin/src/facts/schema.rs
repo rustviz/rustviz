@@ -257,6 +257,15 @@ pub struct BodyFacts {
     /// Number of owned resource fields in the binding's closure type.
     #[serde(skip)]
     pub closure_captures: BTreeMap<String, usize>,
+    /// A direct holder named without its enum variant (`o.0` for the Some
+    /// payload of `o`, which has no Rust place expression): its typed
+    /// description ("the Some payload of o").
+    #[serde(skip)]
+    pub(crate) payload_holders: BTreeMap<String, String>,
+    /// What the binding's closure captures, and how ("by value", "by
+    /// mutable reference", …), in rustc's capture order.
+    #[serde(skip)]
+    pub closure_capture_list: BTreeMap<String, Vec<(String, &'static str)>>,
     #[serde(skip)]
     pub(crate) segment_points: BTreeMap<SegmentPoint, State>,
     /// Additional point cells for the row planner. These do not affect
@@ -1196,6 +1205,15 @@ pub struct LoanInfo {
 }
 
 impl LoanInfo {
+    /// A reference to a constant (`"hi"`, a promoted `&5`): the fact
+    /// layer's "static" record, not a borrowck loan (MIR stores the
+    /// constant, `_4 = const "hi"`). It lends no place, so no text names a
+    /// lender for it and no borrow of it ends. The one test every renderer
+    /// and contract filter uses.
+    pub(crate) fn is_constant(&self) -> bool {
+        self.source == "static"
+    }
+
     pub(crate) fn target_for(&self, local: Option<rustc_middle::mir::Local>, name: &str) -> super::semantics::BorrowTarget {
         use super::semantics::BorrowTarget;
         // This displayed reference column is the borrowed MIR place itself,

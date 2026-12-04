@@ -109,7 +109,11 @@ impl<'tcx> Labels<'_, 'tcx> {
                 let traced = self.flow.flow.place_of(self.tcx.mk_place_deref(receiver), at, crate::facts::flow::Stop::At(&self.stop));
                 let crate::facts::flow::Origin::Place(p) = traced.definite()?.origin else { return None }; p
             } else { receiver };
-            return Some(format!("{}()", self.place(receiver, at, BTreeSet::new())?));
+            // (The closure a call dispatches on is the one the student
+            // called, also when MIR first moved it into a temporary.)
+            let name = self.place(receiver, at, BTreeSet::new())?;
+            let name = name.strip_prefix("the value previously taken from ").map_or_else(|| name.clone(), str::to_owned);
+            return Some(format!("{name}()"));
         }
         if occurrence_protocol(self.tcx, self.body, at).is_some() { return None; }
         if fn_span.from_expansion() { return callee_name(self.tcx, func, *fn_span); }
@@ -119,8 +123,9 @@ impl<'tcx> Labels<'_, 'tcx> {
         Some(format!("{}()", self.place(source, at, BTreeSet::new())?))
     }
     /// D17: a call's result, named by its callee as written (`String::from`,
-    /// `s.clone`, `f` for a closure's call). An operator has no written
-    /// callee: its method's name (`call`).
+    /// `s.clone`, `f` for a closure's call); D19: an operator's by its
+    /// expression ("`a + b`", `written_callee_at`). Only a call with
+    /// neither falls back to its method's name (`call`).
     fn returned_by(&self, at: Location) -> Option<String> {
         let callee = self.call(at)?;
         Some(written_callee_at(self.tcx, self.body, at).unwrap_or(callee))
@@ -356,7 +361,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                 // The call occurrence and item come from MIR. Do not infer
                 // provenance from a source snippet's spelling of the call.
                 let callee = self.returned_by(call_at)?;
-                self.project(format!("the value returned by {callee}"), destination.ty(self.body, tcx).ty, &projection, at, &seen)
+                self.project(crate::facts::draw_model::result_label(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen)
             }
             crate::facts::flow::Origin::Borrow { mutable, referent, .. } => {
                 let place = match *referent {
@@ -364,7 +369,7 @@ impl<'tcx> Labels<'_, 'tcx> {
                     crate::facts::flow::Origin::CallResult { call, projection } => {
                         let TerminatorKind::Call { destination, .. } = &self.body[call.block].terminator().kind else { return None };
                         let callee = self.returned_by(call)?;
-                        self.project(format!("the value returned by {callee}"), destination.ty(self.body, tcx).ty, &projection, at, &seen)?
+                        self.project(crate::facts::draw_model::result_label(&callee), destination.ty(self.body, tcx).ty, &projection, at, &seen)?
                     }
                     _ => return None,
                 };
@@ -692,7 +697,7 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             // path. A join's binding span can start before that call runs.
             let staged = at != call;
             out.push(Transfer { proof, row: 0, leg: String::new(), producer: Some(format!("{call:?}")), at: call, local,
-                column: if staged { String::new() } else { column }, source: format!("the value returned by {callee}"), destination,
+                column: if staged { String::new() } else { column }, source: crate::facts::draw_model::result_label(&callee), destination,
                 how: if local == RETURN_PLACE { "return" } else { "receipt" }, reference: ty.is_ref(), returned: local == RETURN_PLACE,
                 source_side: false, alternative: alternative && !staged, staged, occurrence: None });
         }

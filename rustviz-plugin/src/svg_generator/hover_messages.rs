@@ -3105,7 +3105,7 @@ fn function_invocation(f: &Function) -> String {
     if f.inline_closure {
         f.name.clone()
     } else if let Some(written) = &f.written {
-        styled_name_html(written)
+        styled_name_html(crate::facts::draw_model::operator_written(written).unwrap_or(written))
     } else {
         format!("{}()", styled_name_html(&f.name))
     }
@@ -3115,12 +3115,23 @@ fn function_invocation(f: &Function) -> String {
 /// value returned by String::from": `noun` is what the call returns.
 fn call_returns(f: &Function, noun: &str) -> String {
     match &f.written {
+        // (D19: an overloaded operator's result is named by its expression,
+        // `s1 + &s2`, not by the trait's method.)
+        Some(written) if !f.inline_closure && crate::facts::draw_model::operator_written(written).is_some() => {
+            let expression = styled_name_html(crate::facts::draw_model::operator_written(written).unwrap_or(written));
+            if noun.contains(" inside ") { format!("{noun} that {expression} produces") } else { format!("the result of {expression}") }
+        }
         Some(written) if !f.inline_closure => format!("{noun} returned by {}", styled_name_html(written)),
         _ => format!("{noun} {} returns", function_invocation(f)),
     }
 }
 
 fn function_result(f: &Function, what: &str) -> String {
+    // (D19: with the expression as written, single renderer, that is
+    // what names the result: "the result of `s1 + &s2`".)
+    if let Some(expression) = f.written.as_deref().and_then(crate::facts::draw_model::operator_written) {
+        return format!("the result of {}", styled_name_html(expression));
+    }
     if f.operator {
         let name = styled_name_html(&f.name);
         return format!("the result of the {name} expression");
@@ -4074,6 +4085,31 @@ pub fn state_maybe_init(name: &str, cell: &crate::facts::table::Cell) -> String 
     format!("{me} may have no value here. Some paths the borrow checker considers never assigned it.{runtime} The borrow checker {moved}, so {me} can't be used here")
 }
 
+/// A scope end of an array some elements' payloads of which were moved
+/// out (`ScopeArray::empty_payload`): what each element still drops,
+/// after `base` ("a goes out of scope.").
+pub(crate) fn array_payload_scope_drop(mut title: String, parts: &crate::facts::schema::ScopeArray) -> String {
+    for element in &parts.moved_payload {
+        title.push_str(&format!(" The payload of {} was moved out.", styled_name_html(element)));
+    }
+    for (element, variant) in &parts.absent_variant {
+        title.push_str(&format!(" {} holds {}.", styled_name_html(element), styled_name_html(variant)));
+    }
+    for element in &parts.empty_payload {
+        title.push_str(&format!(" No payload remains to drop in {}.", styled_name_html(element)));
+    }
+    for element in &parts.left {
+        title.push_str(&format!(" {} is dropped.", styled_name_html(element)));
+    }
+    for element in &parts.moved {
+        title.push_str(&format!(" {} was moved out earlier.", styled_name_html(element)));
+    }
+    for element in &parts.conditional {
+        title.push_str(&format!(" {} is dropped only on paths that still hold it.", styled_name_html(element)));
+    }
+    title
+}
+
 pub fn event_dot_partial_scope_drop(
     name: &String, split: &crate::facts::schema::PartialDrop, plain: bool, boxed: bool,
 ) -> String {
@@ -4208,6 +4244,18 @@ pub fn state_shared_by(name: &String, holder: Option<&str>, value: bool) -> Stri
     match holder {
         Some(h) => format!("{}. {} holds a shared borrow", state_partial_privilege(name, value), styled_name_html(h)),
         None => state_partial_privilege(name, value),
+    }
+}
+
+/// RV3: a place several live shared loans restrict, each carried by one
+/// named variable: "… r1 and r2 hold shared borrows" when each is its
+/// loan's holder, else "… s stays borrowed while a and b are in use".
+pub fn state_shared_by_several(name: &String, holders: &[String], exact: bool, value: bool) -> String {
+    let names: Vec<Option<String>> = holders.iter().map(|h| Some(styled_name_html(h))).collect();
+    if exact {
+        format!("{}. {} hold shared borrows", state_partial_privilege(name, value), place_list(&names, "and"))
+    } else {
+        format!("{}. {} stays borrowed while {} are in use", state_partial_privilege(name, value), styled_name_html(name), place_list(&names, "and"))
     }
 }
 
@@ -4922,6 +4970,9 @@ pub enum LentTo<'a> {
     /// Nothing RustViz can name (several holders, or a call's result
     /// that isn't bound).
     Unknown,
+    /// RV3: a call the loan was passed to, or the closure passed to one,
+    /// already worded ("sort_by_key", "the closure passed to sort_by_key").
+    Phrase(&'a str),
 }
 
 /// RustViz 3: a column a closure borrows uniquely (it writes through a
@@ -4932,6 +4983,7 @@ pub fn state_unique_lent(my_name: &String, to: LentTo) -> String {
     let me = styled_name_html(my_name);
     let by = match &to {
         LentTo::Var(v) | LentTo::Closure(v) => format!(" by closure {}", styled_name_html(v)),
+        LentTo::Phrase(p) if p.starts_with("the closure ") => format!(" by {p}"),
         _ => " by a closure".to_owned(),
     };
     format!(
@@ -5000,6 +5052,7 @@ pub fn state_lent_out(name: &str, to: LentTo, place: LentPlace, alt: Option<&cra
         LentTo::Var(v) => format!(" by {}", styled_name_html(v)),
         LentTo::Closure(c) => format!(" by closure {}", styled_name_html(c)),
         LentTo::LoopIterator => " by the `for` loop's iterator".to_owned(),
+        LentTo::Phrase(p) => format!(" by {p}"),
         LentTo::Unknown => String::new(),
     };
     let condition = alt.map_or_else(String::new, break_alt_if_suffix);
@@ -7698,6 +7751,11 @@ pub fn arrow_full_title(external_event: &ExternalEvent, from: &ResourceTy, to: &
     if let (ExternalEvent::Move { .. }, ResourceTy::Value(ResourceAccessPoint::Function(f))) = (external_event, from) {
         if f.mir_result && f.callable_result && !to.is_closure() {
             title = arrow_callable_result(f, &styled_to_string);
+        } else if !into_closure && title.starts_with("Move from ") && f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) {
+            // (D19: an overloaded operator's result, by its expression as
+            // written, never the operator's symbol or method alone. Only the
+            // single renderer sets `written`.)
+            title = format!("Move from {} to {}", function_result(f, "value"), styled_to_string);
         }
     }
     // A Copy-typed value a call returns (`let n = v.len();`): the
@@ -8533,7 +8591,7 @@ pub(crate) fn projected_call_result(
     origin: &crate::facts::draw_model::CallResultOrigin, callee: &str, destination: &str, copied: bool,
 ) -> String {
     use crate::facts::draw_model::ResultProjection;
-    let mut value = format!("the value returned by {}", styled_name_html(callee));
+    let mut value = crate::facts::draw_model::result_words(callee, &|n: &str| styled_name_html(n));
     for step in &origin.projection {
         value = match step {
             ResultProjection::Deref => format!("the value pointed to by {value}"),

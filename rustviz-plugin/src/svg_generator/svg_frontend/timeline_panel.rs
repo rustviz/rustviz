@@ -637,7 +637,8 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
             output_string.push_str(&registry.render("struct_template", &output_data).unwrap());
         }
         if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING panel done"); }
-        return (output_string, width, bottom as i32);
+        // D20: every tooltip's notes as separate sentences, at one join.
+        return (titles::sentence_tooltips(&output_string), width, bottom as i32);
     }
     // Place event dots before the branch bars and arrows, which need
     // their positions.
@@ -1985,26 +1986,7 @@ fn scope_end_message(
         if let Some(parts) = end.and_then(|end| end.array.as_ref()) {
             let drops = !parts.conditional.is_empty() || !parts.left.is_empty();
             if !parts.empty_payload.is_empty() {
-                let mut title = event.print_message_with_name(&mut name) + ".";
-                for element in &parts.moved_payload {
-                    title.push_str(&format!(" The payload of {} was moved out.", hover_messages::styled_name_html(element)));
-                }
-                for (element, variant) in &parts.absent_variant {
-                    title.push_str(&format!(" {} holds {}.", hover_messages::styled_name_html(element), hover_messages::styled_name_html(variant)));
-                }
-                for element in &parts.empty_payload {
-                    title.push_str(&format!(" No payload remains to drop in {}.", hover_messages::styled_name_html(element)));
-                }
-                for element in &parts.left {
-                    title.push_str(&format!(" {} is dropped.", hover_messages::styled_name_html(element)));
-                }
-                for element in &parts.moved {
-                    title.push_str(&format!(" {} was moved out earlier.", hover_messages::styled_name_html(element)));
-                }
-                for element in &parts.conditional {
-                    title.push_str(&format!(" {} is dropped only on paths that still hold it.", hover_messages::styled_name_html(element)));
-                }
-                return (title, drops);
+                return (hover_messages::array_payload_scope_drop(event.print_message_with_name(&mut name) + ".", parts), drops);
             }
             if drops || ro.elems_left().is_some() || ro.is_member() {
                 return (hover_messages::event_dot_struct_partial_go_out_of_scope(
@@ -10886,6 +10868,7 @@ fn planned_segment(
     let break_alt = |loan: usize| function.and_then(|f| reference_break_alt(&vd.external_events, vd, f, loan));
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, with_row.then_some(row));
     let side = SideFacts {
+        protocol_calls: None,
         model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
@@ -10912,6 +10895,7 @@ fn owner_segment_of<'a>(
     let loop_it = |st: &State| loop_iterator_title(st, rap, vd, row);
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, with_row.then_some(row));
     let side = SideFacts {
+        protocol_calls: None,
         model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
@@ -10942,6 +10926,7 @@ fn fieldless_join_title(vd: &VisualizationData, rap: &ResourceAccessPoint, id: u
 fn owner_value_title(rap: &ResourceAccessPoint, vd: &VisualizationData, fn_line: FunctionStart, cell: &crate::facts::table::Cell, row: Option<usize>) -> String {
     let fallback = |st: &State, with_row: bool| timeline_segment_title(st, rap, vd, if with_row { row } else { None });
     let side = SideFacts {
+        protocol_calls: None,
         model_occupancy: false,
         unreached_value: vd.approx_notes.iter().any(|note| matches!(note, ApproxNote::UnreachedValue { hash } if hash == rap.hash())),
         closure_result_holder: vd.row_layout.closure_result_holders.contains(rap.hash()),
@@ -10967,6 +10952,7 @@ fn reference_segment(
     let break_alt = |loan: usize| function.and_then(|f| reference_break_alt(&vd.external_events, vd, f, loan));
     let fallback = |st: &State, _| st.print_message_with_name(rap.name());
     let side = SideFacts {
+        protocol_calls: None,
         model_occupancy: false,
         unreached_value: false,
         closure_result_holder: false,

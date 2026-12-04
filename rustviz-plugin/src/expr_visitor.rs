@@ -13514,7 +13514,7 @@ pub fn print_out_of_scope(&mut self){
         // A reference to a string literal or a `static` (its loan never ends;
         // a copy, `longest(.., string2)`, may hold it on): its own end at
         // its last use (Q7).
-        let all_static = mine.iter().all(|id| info(id).is_some_and(|f| f.source == "static"));
+        let all_static = mine.iter().all(|id| info(id).is_some_and(|f| f.is_constant()));
         let (end, own) = match (e.last_end, e.gives_back, e.stops) {
           // A reference copied out of a collection can point to static data.
           // The collection can hold it for longer than this binding is live.

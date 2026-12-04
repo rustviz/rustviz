@@ -2894,6 +2894,29 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let count = counts.next()??;
         counts.all(|n| n == Some(count)).then(|| (name.clone(), count))
     }).collect();
+    // What each closure column's closure captures and how (rustc's capture
+    // analysis), when every local of the column holds the same closure.
+    let closure_capture_list = cx.names.bindings.columns.iter().filter_map(|(name, locals)| {
+        let mut ids = locals.iter().map(|&l| match body.local_decls[l].ty.kind() {
+            TyKind::Closure(id, _) => Some(*id),
+            _ => None,
+        });
+        let id = ids.next()??;
+        if !ids.all(|other| other == Some(id)) { return None; }
+        let list: Vec<(String, &'static str)> = tcx.closure_captures(id.as_local()?).iter().map(|c| {
+            use rustc_middle::ty::{BorrowKind, UpvarCapture};
+            let place = if c.place.projections.is_empty() {
+                crate::expr_visitor_utils::binding_name(&tcx, c.get_root_variable())
+            } else { c.to_string(tcx) };
+            (place, match c.info.capture_kind {
+                UpvarCapture::ByValue | UpvarCapture::ByUse => "by value",
+                UpvarCapture::ByRef(BorrowKind::Immutable) => "by shared reference",
+                UpvarCapture::ByRef(BorrowKind::Mutable) => "by mutable reference",
+                UpvarCapture::ByRef(BorrowKind::UniqueImmutable) => "by unique borrow",
+            })
+        }).collect();
+        (!list.is_empty()).then(|| (name.clone(), list))
+    }).collect();
     let mut binding_loans = BTreeMap::new();
     let reference_slots: Vec<_> = columns.iter().chain(&synth).filter_map(|(_, slot, name)| {
         let TyKind::Ref(_, referent, mutability) = *slot.ty(body, tcx).ty.kind() else { return None };
@@ -3617,6 +3640,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             || ty.ty_adt_def().is_some_and(|adt| adt.is_box() || adt.is_struct() && !adt.did().is_local())
     };
     let mut holder_places: BTreeMap<usize, Vec<(Place<'tcx>, String)>> = BTreeMap::new();
+    let mut payload_holders: BTreeMap<String, String> = BTreeMap::new();
     for (&at, issues) in &direct.issues {
         for &(place, loan) in issues {
             let label = if at.is_none() || place.is_indirect() {
@@ -3638,8 +3662,15 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             let projection = tcx.mk_place_elems_from_iter(install.place.projection.iter()
                 .filter(|p| !matches!(p, ProjectionElem::Downcast(..))));
             let mut ty = body.local_decls[install.place.local].ty;
-            cx.names.locals.get(&install.place.local).map(|root|
-                super::places::name_projections(root.clone(), &mut ty, projection.as_slice()))
+            cx.names.locals.get(&install.place.local).map(|root| {
+                let alias = super::places::name_projections(root.clone(), &mut ty, projection.as_slice());
+                // (The alias names no Rust place, `o.0` for `o`'s Some
+                // payload: what the student reads is the typed payload.)
+                if let Some(words) = super::places::payload_words(tcx, body, root.clone(), install.place) {
+                    payload_holders.insert(alias.clone(), words);
+                }
+                alias
+            })
         } else { None };
         let kind = const_kind(decl_place_ty(tcx, body, install.place));
         let at = install.occurrence.at;
@@ -9969,6 +10000,8 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         uniform_option_refs,
         loans,
         closure_captures,
+        payload_holders,
+        closure_capture_list,
         iterators: for_loops,
         binding_loans,
         swapped_holder_bindings,

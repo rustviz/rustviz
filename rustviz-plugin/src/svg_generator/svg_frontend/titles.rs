@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::Local;
 
-use crate::facts::schema::{DropLoanHolder, HolderType};
+use crate::facts::schema::{DropLoanHolder, HolderType, Lent};
 use crate::facts::table::{Cell, FunctionStart, Init, RowCell, StateTable};
 use crate::svg_generator::data::{
     ApproxNote, BreakAlt, LineState, MutRef, NoteEvent, ResourceAccessPoint, ResourceTy, State,
@@ -62,6 +62,9 @@ pub(crate) struct SideFacts<'a> {
     pub reference_break_alt: Option<&'a dyn Fn(usize) -> Option<(&'a BreakAlt, Option<&'a ResourceAccessPoint>)>>,
     /// Fallback owner/closure title for a given `State` and whether to use the row.
     pub fallback_owner_title: &'a dyn Fn(&State, bool) -> String,
+    /// RV3: the calls the compiler's desugaring makes in the body (`index`,
+    /// `deref`, `next`, …), by callee name: never named as a holder (D13).
+    pub protocol_calls: Option<&'a BTreeSet<String>>,
 }
 
 impl<'a> SideFacts<'a> {
@@ -82,6 +85,7 @@ impl<'a> SideFacts<'a> {
             loop_iterator_title: None,
             reference_break_alt: None,
             fallback_owner_title,
+            protocol_calls: None,
         }
     }
 }
@@ -107,11 +111,12 @@ pub(crate) fn model_owner_fallback_title(
     if rap.is_closure() {
         if let State::FullPrivilege { .. } = state {
             if closure_move_captures > 0 {
-                // Capturing a value by move says nothing about drop glue
-                // (a closure may capture a RefCell<i32> or an i32).
+                // (The count is of the captures the closure owns and drops,
+                // `BodyFacts::closure_captures`; a Copy value it captures by
+                // value, a `bool`, isn't one, F040.)
                 let n = styled_name_html(rap.name());
                 let what = if rap.holds_value() { "value" } else { "resource" };
-                return format!("{n} holds a closure {what} with {closure_move_captures} captured value{} by value",
+                return format!("{n} holds a closure {what} that owns {closure_move_captures} captured resource{}",
                     if closure_move_captures == 1 { "" } else { "s" });
             }
             return hover_messages::state_closure_full_privilege_no_resource(rap.name());
@@ -579,7 +584,7 @@ pub(crate) fn display_loan_sources(
     // to a constant, `"b"`: the borrow checker lends no place there, so it
     // names no lender.)
     ids.iter()
-        .filter(|&&id| table.loan(function, id).is_none_or(|loan| loan.source != "static"))
+        .filter(|&&id| table.loan(function, id).is_none_or(|loan| !loan.is_constant()))
         .map(|&id| {
             let loan = table.loan(function, id)?;
             if loan.source == "temporary" {
@@ -683,14 +688,20 @@ pub(crate) fn owner_loan_title(
     let holder = holder.filter(|_| shown_holder.is_some());
     let holder_rap = |h: &str| columns.column_in_body(fn_line.body, h);
     let subject = borrowed.first().copied().filter(|_| borrowed.len() == 1);
-    let inherited = subject.is_some_and(|p| p != name && rap.is_member());
-    let exact = holder.is_some_and(|h| {
+    // Whether `h` holds every loan in `ls`, each of one lender (`borrowed`
+    // of `ls`), as its direct holder or the reference it was forwarded to.
+    let exact_for = |h: &str, ls: &[&Lent]| {
         if holder_rap(h).is_some_and(|r| r.is_closure()) {
             return true;
         }
+        let borrowed: BTreeSet<_> = ls
+            .iter()
+            .filter_map(|l| table.loan(fn_line, l.loan).map(|info| info.lender.as_str()))
+            .collect();
+        let inherited = borrowed.first().is_some_and(|p| *p != name && rap.is_member());
         let sources = cell.holder_sources.get(h);
         borrowed.len() == 1
-            && loans.iter().all(|l| {
+            && ls.iter().all(|l| {
                 !table.kept_through_drop(fn_line, l.loan, h)
                     && table.loan(fn_line, l.loan).is_some_and(|i| {
                         (i.direct_holders.iter().any(|d| d == h) || l.forwarded_to.contains(h))
@@ -709,8 +720,35 @@ pub(crate) fn owner_loan_title(
                     })
             })
             && !(exclusive && holder_rap(h).is_some_and(|r| r.is_ref() && !r.is_mutref()))
-    }) && !iterator;
+    };
+    let exact = holder.is_some_and(|h| exact_for(h, &loans)) && !iterator;
     let exact_holder = shown_holder.as_deref().filter(|_| exact);
+    // RV3: several shared loans live at once, each carried by one variable
+    // (`r1` and `r2`, both `&s`): name them all. Whether every one is the
+    // loan's proven holder decides the wording, as for one holder.
+    let several_holders: Option<(Vec<String>, bool)> = (side.model_occupancy && !exclusive && !iterator
+        && holder.is_none() && !cell.may_lend && table.shared_drop_holder(fn_line, name, cell).is_none() && loans.len() > 1)
+        .then(|| loans.iter().map(|l| {
+            let h = l.current.first().filter(|_| l.current.len() == 1)?;
+            Some((display_place(fn_line, name, h, columns)?, exact_for(h, &[*l])))
+        }).collect::<Option<Vec<(String, bool)>>>())
+        .flatten()
+        .map(|hs| (hs.iter().map(|(h, _)| h.clone()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>(), hs.iter().all(|(_, e)| *e)))
+        .filter(|(hs, _)| hs.len() > 1);
+    // RV3: a loan held by the call it was passed to (`list.sort_by_key(..)`,
+    // the autoref of `list`), or by a closure literal passed to a call (its
+    // capture), while that call runs: no variable holds it.
+    let call_holder: Option<String> = (side.model_occupancy && !iterator && exact_holder.is_none() && !loans.is_empty())
+        .then(|| loans.first().map(|l| l.holder.clone()))
+        .flatten()
+        .filter(|h| loans.iter().all(|l| l.current.is_empty() && l.holder == *h))
+        .and_then(|h| {
+            let (closure, call) = match h.strip_prefix("closure ") { Some(c) => (true, c), None => (false, h.as_str()) };
+            let callee = call.strip_suffix("()").filter(|c| !c.is_empty() && !c.starts_with('<'))?;
+            if side.protocol_calls.is_some_and(|p| p.contains(callee.rsplit("::").next().unwrap_or(callee))) { return None; }
+            let callee = styled_name_html(callee);
+            Some(if closure { format!("the closure passed to {callee}") } else { callee })
+        });
     let kept_by = shown_holder.as_deref().filter(|_| !exact && !iterator);
     let to = match exact_holder {
         _ if iterator => hover_messages::LentTo::LoopIterator,
@@ -718,7 +756,10 @@ pub(crate) fn owner_loan_title(
             hover_messages::LentTo::Closure(h)
         }
         Some(h) => hover_messages::LentTo::Var(h),
-        None => hover_messages::LentTo::Unknown,
+        None => match &call_holder {
+            Some(phrase) => hover_messages::LentTo::Phrase(phrase),
+            None => hover_messages::LentTo::Unknown,
+        },
     };
     let whole = loans.iter().all(|l| {
         table.loan(fn_line, l.loan).is_some_and(|i| {
@@ -864,6 +905,10 @@ pub(crate) fn owner_loan_title(
         )
     } else if checked_carrier {
         checker_shared("The borrow checker")
+    } else if let Some((holders, exact)) = &several_holders {
+        hover_messages::state_shared_by_several(name, holders, *exact, rap.holds_value())
+    } else if let Some(phrase) = call_holder.as_deref().filter(|_| exact_holder.is_none()) {
+        format!("{}. {phrase} holds a shared borrow", hover_messages::state_partial_privilege(name, rap.holds_value()))
     } else {
         hover_messages::state_shared_by(name, exact_holder, rap.holds_value())
     };
@@ -1803,7 +1848,7 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
         }
     }
     for note in notes {
-        if let ApproxNote::Operation { hash, id, text } = note {
+        if let ApproxNote::Operation { hash, id, text, .. } = note {
             for dot in dots.iter_mut() {
                 if dot.hash() == *hash && dot.operation_ids().contains(id) {
                     dot.push_note(DotNote::Other(text.clone()));
@@ -1850,4 +1895,98 @@ pub(crate) fn apply_approx_notes<D: ApproxDot>(
             }
         }
     }
+}
+
+/// D20: the one join every single-renderer tooltip goes through. A
+/// tooltip is its notes, one per line (`&lt;br&gt;`); each note is a
+/// sentence:
+/// - it starts with a capital ("the value being prepared …" → "The …");
+/// - in a tooltip of several notes, it ends with a period, so no note runs
+///   into the next;
+/// - a clause continued after a comma starts lowercase ("On this path, the
+///   value …"), except a code identifier in code font or a type name;
+/// - a doubled period ("scope.. Any") is one.
+///
+/// Code spans are left as they are. Applied once to the panel's SVG
+/// (`sentence_tooltips`), so no producer builds its own join.
+pub(crate) fn sentences(tooltip: &str) -> String {
+    const BR: &str = "&lt;br&gt;";
+    let lines: Vec<&str> = tooltip.split(BR).collect();
+    let notes = lines.iter().filter(|l| !l.trim().is_empty()).count() > 1;
+    lines.iter().map(|line| sentence(line, notes)).collect::<Vec<_>>().join(BR)
+}
+
+/// One note of `sentences`.
+fn sentence(line: &str, terminate: bool) -> String {
+    const SPAN_OPEN: &str = "&lt;span";
+    const SPAN_CLOSE: &str = "&lt;/span&gt;";
+    // (Words a clause starts with that read as a new sentence after a
+    // comma; never a type or variant name such as `String` or `Some`.)
+    const STARTERS: [&str; 14] = ["The", "A", "An", "Any", "If", "On", "This", "Its", "No", "When", "Move", "Copy", "Each", "Nothing"];
+    let lead = line.len() - line.trim_start().len();
+    let (indent, body) = line.split_at(lead);
+    let (bullet, body) = match body.strip_prefix("• ") { Some(rest) => ("• ", rest), None => ("", body) };
+    // The note as plain-text runs and code spans (opaque).
+    let mut parts: Vec<(bool, String)> = Vec::new();
+    let mut rest = body;
+    while let Some(i) = rest.find(SPAN_OPEN) {
+        let Some(j) = rest[i..].find(SPAN_CLOSE).map(|j| i + j + SPAN_CLOSE.len()) else { break };
+        if i > 0 { parts.push((false, rest[..i].to_owned())); }
+        parts.push((true, rest[i..j].to_owned()));
+        rest = &rest[j..];
+    }
+    if !rest.is_empty() { parts.push((false, rest.to_owned())); }
+    for (k, (code, text)) in parts.iter_mut().enumerate() {
+        // (Code font is left as written, also a label set in it whole.)
+        if *code { continue; }
+        // A doubled period (not an ellipsis, not a range `[1..3]`).
+        let mut from = 0;
+        while let Some(i) = text[from..].find("..").map(|i| from + i) {
+            let run = text[i..].chars().take_while(|&c| c == '.').count();
+            let after = text[i + run..].chars().next();
+            if run == 2 && after.is_none_or(|c| c == ' ') && !text[..i].ends_with(|c: char| c.is_ascii_digit()) {
+                text.replace_range(i..i + 2, ".");
+            }
+            from = i + run.min(2).max(1);
+        }
+        // A clause continued after a comma.
+        for word in STARTERS {
+            let comma = format!(", {word} ");
+            while let Some(i) = text.find(&comma) {
+                let lower = format!(", {}{} ", word[..1].to_lowercase(), &word[1..]);
+                text.replace_range(i..i + comma.len(), &lower);
+            }
+        }
+        // The note's first word.
+        if k == 0 {
+            for word in ["the ", "a ", "an "] {
+                if text.starts_with(word) { text.replace_range(0..1, &word[..1].to_uppercase()); break; }
+            }
+        }
+    }
+    let mut out: String = parts.into_iter().map(|(_, t)| t).collect();
+    if terminate {
+        let trimmed = out.trim_end().len();
+        out.truncate(trimmed);
+        // (A parenthesized sentence, "(RustViz draws one pass ….)", is one.)
+        let closed = out.strip_suffix(')').is_some_and(|inner| inner.ends_with(['.', '!', '?']));
+        if !out.is_empty() && !closed && !out.ends_with(['.', '!', '?', ':']) { out.push('.'); }
+    }
+    format!("{indent}{bullet}{out}")
+}
+
+/// D20: `sentences` for every tooltip in a rendered panel.
+pub(crate) fn sentence_tooltips(svg: &str) -> String {
+    const ATTR: &str = "data-tooltip-text=\"";
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find(ATTR) {
+        let start = i + ATTR.len();
+        out.push_str(&rest[..start]);
+        let end = rest[start..].find('"').map_or(rest.len(), |j| start + j);
+        out.push_str(&sentences(&rest[start..end]));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }

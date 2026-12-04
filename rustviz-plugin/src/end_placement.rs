@@ -758,7 +758,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
             continue;
           }
           let Some(info) = facts.loans.iter().find(|l| l.loan == *loan) else { continue };
-          if info.source == "static" { continue; }
+          if info.is_constant() { continue; }
           let mine = h.split('|').any(|h| h == holder || holder.strip_prefix(h).is_some_and(|part| part.starts_with('.')));
           let drawn = to.real_name();
           // A later overwrite in an arm may have emitted the end of an
