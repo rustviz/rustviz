@@ -28,12 +28,11 @@
 # referent over rows where a write through another reference or `mem::swap` changed it (false); the value flow doesn't
 # know the new one there, so the stroke says less (G5). Per rule: cx-rv3-sk1.report.md.
 # tr3 (cx-rv3-tr3: sk1 + part transfers drawn on their column, field stores into their container, `?` payload notes, Deref clauses, D34, sk1 follow-ups 1 and 3). Regenerated: (mark kinds) missing 1,436 -> 1,399, forbidden 21 -> 21 (Book 14 / 0 -> 14 / 0); no fixture's count rose.
+# fx9 (cx-rv3-fx9: tr3 + OWN.C1 credits `the match`, the census skips undrawn variables, aggregate copies stated on the source's dot). Regenerated: (mark kinds) missing 1,399 -> 1,341, forbidden 21 -> 21 (Book 14 / 0 unchanged); OWN.C1 89 -> 37, CENSUS.TRANSFER 127 -> 117, COPY.R3 35 -> 29. Counted debt, not an allowance.
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
 aggregate_hold_end_1941	INIT.R2	1	0
 aggregate_hold_end_1941	LEND.R1	3	0
-aggregate_operand_loans_1657	CENSUS.TRANSFER	1	0
-aggregate_operand_loans_1657	COPY.R3	1	0
 anonymous_fnparam	COPY.R3	1	0
 approx_async_135	CENSUS.DROP	2	0
 approx_closure_body_133	REL.R2	1	0
@@ -42,9 +41,7 @@ approx_method_chain_687	CENSUS.RESULT	1	0
 arm_binding_value_1327	OWN.C4	1	0
 arm_binding_value_1327	REL.C2	2	0
 arm_binding_value_1327	STATIC.F1	0	1
-arm_local_lender_outer_holder_1498	OWN.C1	1	0
 arm_local_lender_outer_holder_1498	OWN.C2	1	0
-arm_local_ref_caller_end_1502	OWN.C1	5	0
 arm_one_line_borrow_return_710	REL.R2	1	0
 arm_ref_handoff_1333	OWN.C4	1	0
 arm_ref_handoff_1333	REL.C2	1	0
@@ -64,7 +61,6 @@ assign_field_of_method_result	CENSUS.TRANSFER	1	0
 basic_if12	JOIN.R1	1	0
 basic_if7	JOIN.R1	1	0
 basic_match2	HOLD.R2	1	0
-basic_match2	OWN.C1	2	0
 block_break_local_1288	PART.R2	2	0
 block_break_local_1288	PART.R3	2	0
 block_break_skips_move_1286	OWN.C3	1	0
@@ -195,8 +191,6 @@ conditional_literal_part_1256	MOVE.R3	1	0
 copy_arrow_partial_result	REL.R2	1	0
 copy_field_assign	REASSIGN.F1	0	1
 copy_local_exit_scope_1348	CENSUS.RESULT	1	0
-copy_sources_and_returns	CENSUS.TRANSFER	1	0
-copy_sources_and_returns	COPY.R3	1	0
 ctor_cond_assign_holder_1470	REL.C2	1	0
 ctor_cond_holder_1457	REL.C2	1	0
 ctor_let_950	MOVE.R3	2	0
@@ -281,18 +275,15 @@ edition2024/progen_1906_1127_01_copied_parameter	OWN.C3	1	0
 edition2024/progen_1906_1127_01_copied_parameter	REF.R2	1	0
 edition2024/progen_1906_1127_01_copied_parameter	REL.R2	2	0
 edition2024/progen_1906_1127_01_event_on_dead_column	OWN.C1	1	0
-edition2024/progen_1906_1127_06_borrow_kind_mismatch	OWN.C1	1	0
 edition2024/progen_1906_1127_06_borrow_kind_mismatch	REL.R2	1	0
 edition2024/progen_1906_1127_08_oracle_usable	OWN.C2	2	0
 edition2024/progen_1906_1127_08_oracle_usable	PART.R3	1	0
 edition2024/progen_1906_1127_14_event_on_dead_column	REL.R2	1	0
 edition2024/progen_1906_1127_43_drop_without_value	PART.R3	1	0
 edition2024/progen_1906_1127_43_drop_without_value	REASSIGN.R2	1	0
-edition2024/progen_1906_1127_44_event_on_dead_column	OWN.C1	1	0
 edition2024/progen_1906_1127_45_event_on_dead_column	REL.R2	1	0
 edition2024/progen_1906_1127_46_invalid_state	REL.R2	2	0
 edition2024/progen_1906_1127_47_invalid_state	REL.R2	1	0
-edition2024/progen_1906_1127_53_oracle_usable	OWN.C1	1	0
 edition2024/progen_1906_1127_54_oracle_usable	OWN.C3	1	0
 edition2024/progen_1906_1127_54_oracle_usable	REL.R2	1	0
 edition2024/progen_1906_1127_remaining_02	COPY.R1	1	0
@@ -306,7 +297,6 @@ edition2024/progen_1906_1127_remaining_04	REL.C2	2	0
 edition2024/progen_1906_1127_remaining_04	REL.R2	1	0
 edition2024/progen_1906_2711_01_late_copy	OWN.C3	1	0
 edition2024/progen_1906_2711_01_late_copy	REL.R2	1	0
-edition2024/progen_1906_2711_09_borrow_kind_mismatch	OWN.C1	1	0
 edition2024/progen_1906_2711_12_oracle_usable	OWN.C3	1	0
 edition2024/progen_1906_2711_12_oracle_usable	OWN.C5	1	0
 edition2024/progen_1906_2711_remaining_01	LEND.R2	1	0
@@ -322,7 +312,6 @@ edition2024/progen_1906_edge_holders	OWN.C1	1	0
 edition2024/progen_1906_edge_holders	REL.C2	5	0
 edition2024/progen_1906_edge_holders	REL.H1	4	0
 edition2024/progen_1906_index_receivers	CENSUS.TRANSFER	1	0
-edition2024/progen_1906_index_receivers	OWN.C1	2	0
 edition2024/progen_1906_restored_closure	OWN.C5	4	0
 edition2024/progen_1906_review_iterator_break	REL.R2	1	0
 edition2024/progen_1906_review_iterator_reborrow	REL.H1	1	0
@@ -430,12 +419,9 @@ geometry_1907/rv3_1907_1127_34_arrow_along_leg	OWN.C3	1	0
 geometry_1907/rv3_1907_1127_36_arrow_along_leg	REL.R2	2	0
 geometry_1907/rv3_1907_1127_41_arrow_along_leg	REL.R2	2	0
 geometry_1907/rv3_1907_1127_42_arrow_along_leg	REL.R2	1	0
-geometry_1907/rv3_1907_1127_55_outside_figure	OWN.C1	1	0
 geometry_1907/rv3_1907_2711_11_line_through_fork	REL.R2	2	0
 geometry_1907/rv3_1907_2711_14_arrow_along_leg	REL.R2	1	0
 geometry_1907/rv3_1907_2711_15_arrow_along_leg	LEND.R2	2	0
-geometry_1907/rv3_1907_2711_18_arrow_along_leg	OWN.C1	1	0
-geometry_1907/rv3_1907_2711_19_arrow_along_leg	OWN.C1	1	0
 geometry_1907/rv3_1907_2711_23_arrow_along_leg	OWN.C3	1	0
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	OWN.C3	1	0
 geometry_1907/rv3_1907_2711_24_arrow_along_leg	REL.C2	2	0
@@ -443,7 +429,6 @@ geometry_1907/rv3_1907_2711_25_arrow_along_leg	COPY.R1	1	0
 geometry_1907/rv3_1907_2711_25_arrow_along_leg	COPY.R3	1	0
 geometry_1907/rv3_1907_2711_26_arrow_along_leg	REL.R2	1	0
 geometry_1907/rv3_1907_2711_27_arrow_along_leg	OWN.C3	1	0
-geometry_1907/rv3_1907_2711_33_arrow_along_leg	OWN.C1	1	0
 geometry_1907/rv3_1907_2711_35_arrow_along_leg	REL.R2	3	0
 get_mut_param_967	REL.R2	1	0
 get_mut_write_861	REL.R2	1	0
@@ -487,7 +472,6 @@ known_bugs/1131_mut_ref_to_temp_ref	CENSUS.TRANSFER	1	0
 known_bugs/1131_mut_ref_to_temp_ref	HOLD.R2	1	0
 known_bugs/1138_tuple_self_swap	REASSIGN.R2	1	0
 known_bugs/1152_iter_mut_through_ref	REL.R2	1	0
-known_bugs/1566_arm_ref_copy_end	OWN.C1	2	0
 known_bugs/1580_repoint_later_use	REF.R2	1	0
 known_bugs/1580_repoint_nested_arm_live_loan	OWN.C3	1	0
 known_bugs/1580_repoint_nested_arm_live_loan	REL.R2	1	0
@@ -516,8 +500,6 @@ known_bugs/1642_projected_branch_writes	LEND.R1	1	0
 known_bugs/1653_or_pattern_unreachable	OWN.C2	2	0
 known_bugs/1653_or_pattern_unreachable	PART.R3	1	0
 known_bugs/1660_try_after_diverging_assignment	OWN.C3	6	0
-known_bugs/1662_arm_loan_kinds	CENSUS.TRANSFER	1	0
-known_bugs/1662_arm_loan_kinds	COPY.R3	1	0
 known_bugs/1662_arm_loan_kinds	OWN.C1	1	0
 known_bugs/1666_struct_last_move_in_arms	OWN.C2	1	0
 known_bugs/1678_closure_shared_read	OWN.C5	1	0
@@ -547,8 +529,6 @@ known_bugs/1711_struct_inner_moves	REASSIGN.R2	1	0
 known_bugs/1715_nested_downgrade	LEND.R3	1	0
 known_bugs/1724_try_and_or_pattern_let_chains	OWN.C2	2	0
 known_bugs/1724_try_if_condition	CENSUS.TRANSFER	1	0
-known_bugs/1732_stored_loan_kinds	CENSUS.TRANSFER	1	0
-known_bugs/1732_stored_loan_kinds	COPY.R3	1	0
 known_bugs/1732_stored_loan_kinds	LEND.R2	2	0
 known_bugs/1736_try_call_arguments	MOVE.R3	1	0
 known_bugs/1738_drop_after_later_conditional	OWN.C3	2	0
@@ -623,7 +603,6 @@ match_arm_call_no_blank_row	MOVE.R3	1	0
 match_arm_let_owned_move	MOVE.R3	1	0
 match_arm_on_split_line	MOVE.R3	1	0
 match_as_let_rhs	INIT.R2	1	0
-match_binding_end_in_nested_arm_1513	OWN.C1	12	0
 match_call_borrow_arms	REL.R2	2	0
 match_five_arms	MOVE.R3	2	0
 match_guard_assign_then_move_603	OWN.C3	1	0
@@ -745,7 +724,6 @@ partial_move_one_arm_tuple	OWN.C2	2	0
 pattern_let_else_struct_ref	OWN.C4	1	0
 pattern_let_else_struct_ref	REL.C2	1	0
 pattern_ref_several_lenders	REL.R2	1	0
-pattern_struct_ref_field	OWN.C1	2	0
 pattern_struct_ref_field	REL.R2	1	0
 place_without_column	CENSUS.TRANSFER	1	0
 plain_struct_fields_move_1284	MOVE.R3	11	0
@@ -775,8 +753,6 @@ ref_swap_keeps_borrow	REL.H1	1	0
 ref_to_call_temp_1209	HOLD.R2	1	0
 ref_to_call_temp_1209	REL.F2	0	1
 ref_to_call_temp_1209	REL.R2	1	0
-reference_arm_privileges_1962	CENSUS.TRANSFER	1	0
-reference_arm_privileges_1962	COPY.R3	1	0
 reference_arm_privileges_1962	REF.R2	2	0
 reference_arm_privileges_1962	REL.C2	1	0
 reference_loan_holders_1862	ARROW.F1	0	1
@@ -809,7 +785,6 @@ rv3_1921_drop_holder_join	REL.H1	1	0
 rv3_1921_drop_holder_overwrite	REL.H1	3	0
 rv3_1921_drop_holder_short_circuit	OWN.C4	4	0
 rv3_1921_drop_holder_short_circuit	REL.H1	2	0
-rv3_1935_17	OWN.C1	1	0
 rv3_1935_46	DROP.R2	1	0
 rv3_1935_53	LEND.R2	2	0
 rv3_1935_field_alternatives	REL.C2	1	0
@@ -819,7 +794,6 @@ rv3_1954_inline_calls	INIT.R2	1	0
 rv3_1954_inline_calls	OWN.C5	2	0
 rv3_1957_shared_payload_swap	HOLD.R2	3	0
 rv3_1957_shared_payload_swap	LEND.R2	3	0
-rv3_1957_shared_payload_swap	OWN.C1	4	0
 rv3_1957_shared_payload_swap	REF.R2	8	0
 rv3_1957_shared_payload_swap	REL.C2	7	0
 rv3_1957_shared_payload_swap	REL.H1	1	0
@@ -845,7 +819,6 @@ rv3_facts_review_1854	CENSUS.TRANSFER	1	0
 rv3_facts_review_1854	REL.C2	1	0
 rv3_facts_review_1854	REL.R2	1	0
 rv3_issues/1489_arrow_along_leg_else_if_repoint	REL.R2	2	0
-rv3_issues/1566_ref_copy_end_later_arm	OWN.C1	1	0
 rv3_issues/1569_nested_return_other_arm	REL.R2	1	0
 rv3_issues/1574_iflet_nested_if	OWN.C3	1	0
 rv3_issues/1574_iflet_nested_if	REL.R2	2	0
@@ -856,7 +829,6 @@ rv3_issues/1587_loop_then_two_ifs	CENSUS.TRANSFER	1	0
 rv3_issues/1587_loop_then_two_ifs	OWN.C3	3	0
 rv3_issues/1589_copied_ref_repoint_read_other_arm	REL.R2	1	0
 rv3_issues/1590_box_rebox_in_arm	OWN.C2	1	0
-rv3_issues/1592_match_arm_binding_repoint	OWN.C1	2	0
 rv3_issues/1592_match_arm_binding_repoint	REL.R2	1	0
 rv3_issues/1595_struct_moved_in_arm	OWN.C2	1	0
 rv3_issues/1601_box_contents_leg	LEND.R2	2	0
@@ -891,8 +863,6 @@ rv3_issues/1727_for_in_mut_iter	CENSUS.RESULT	1	0
 rv3_issues/1730_fnonce_field_partly_moved	INIT.R2	1	0
 rv3_issues/1730_fnonce_field_partly_moved	OWN.C2	1	0
 rv3_issues/1732_choose_id_two_lenders	LEND.R2	1	0
-rv3_issues/1732_extend_mixed_tuple	CENSUS.TRANSFER	1	0
-rv3_issues/1732_extend_mixed_tuple	COPY.R3	1	0
 rv3_issues/1734_boxed_closure_captures_deref_of_ref	REL.H1	1	0
 rv3_issues/1735_deref_deref_write	REASSIGN.F1	0	1
 rv3_issues/1738_join_drop_timing	OWN.C3	1	0
@@ -913,7 +883,6 @@ rv3_issues/1779_vec_macro_loop_and_closure_elements	CENSUS.STORE	6	0
 rv3_issues/1779_vec_macro_loop_and_closure_elements	DROP.R1	1	0
 rv3_issues/1779_vec_macro_loop_and_closure_elements	MOVEIN.R1	1	0
 rv3_issues/1779_vec_macro_loop_and_closure_elements	OWN.R1	2	0
-rv3_issues/1782_iflet_brace_own_line	OWN.C1	2	0
 rv3_issues/1782_iflet_brace_own_line	OWN.C3	1	0
 rv3_issues/1782_iflet_brace_own_line	REL.R2	2	0
 rv3_issues/1782_iflet_else_same_name_b	REL.R2	1	0
@@ -967,8 +936,6 @@ skip_field_move_fresh_loop_1869	REF.R2	1	0
 skip_field_move_guards_1869	OWN.C2	1	0
 skip_field_move_guards_1869	REF.R2	3	0
 skip_field_move_guards_1869	REL.C2	1	0
-skip_marker_let	CENSUS.TRANSFER	1	0
-skipped_var_uncoloured_1313	CENSUS.TRANSFER	3	0
 slice_elem_moves_1285	OWN.C2	1	0
 slice_patterns_all_elems_1302	OWN.C2	1	0
 staged_residual_drop_1911	MOVE.R3	6	0
@@ -1034,7 +1001,6 @@ tuple_scrutinee_part_columns	MOVE.R3	12	0
 tuple_scrutinee_var_field_977	MOVE.R3	1	0
 tuple_self_swap_1138	REASSIGN.R2	4	0
 unreachable_loop_1935	NOTE.LOOP	1	0
-unused_arm_binding_move_1503	OWN.C1	8	0
 unwind_paths_1884	REL.C2	1	0
 value_not_resource_1163	MOVE.R3	2	0
 vec_closure_cleanup_1779	CENSUS.DROP	6	0

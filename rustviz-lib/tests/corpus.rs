@@ -62951,3 +62951,65 @@ fn reference_parameter_in_arm_names_the_callers_value_tr3() {
     let m7: Vec<String> = sk1_strokes("arm_local_ref_caller_end_1502", "m", 7);
     assert!(m7.iter().any(|t| t.contains("the caller's value")), "{m7:?}");
 }
+
+/// fx9 (1): the scrutinee's loan is held by the match (D23) wherever an arm's
+/// binding doesn't yet hold it; OWN.C1 accepts "the match" or the binding, and
+/// still flags a stroke that names neither (mutation control).
+#[test]
+fn own_c1_credits_the_match_as_holder_fx9() {
+    use common::contract::{check, states};
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(states("holder_name", &args(&["x", "the match"]), "v stays borrowed while the match uses it"));
+    assert!(states("holder_name", &args(&["x", "the match"]), "v stays borrowed while x is in use"));
+    assert!(!states("holder_name", &args(&["x", "the match"]), "v stays borrowed while z uses it"));
+    let fixture = "arm_local_ref_caller_end_1502";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let contract = &rv.facts().unwrap()["contract"];
+    let owns = |svg: &str| check(fixture, svg, contract).into_iter().filter(|m| m.elem == "line" && m.var == "v" && m.line == 18)
+        .flat_map(|m| m.required.iter().filter(|r| r.0 == "OWN.C1").cloned().map(|r| (r, m.missing.iter().any(|x| x.0 == "OWN.C1"))).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let ok = owns(&svg);
+    assert!(ok.iter().any(|(r, _)| r.2 == "holder_name" && r.3.iter().any(|a| a == "the match")), "{ok:?}");
+    assert!(ok.iter().all(|(_, missing)| !missing), "the match is a holder: {ok:?}");
+    // A stroke that names a wrong holder (`z`) instead of the match is flagged.
+    let wrong = svg.replace("stays borrowed while the match uses it", "stays borrowed while z uses it");
+    assert_ne!(wrong, svg);
+    assert!(owns(&wrong).iter().any(|(_, missing)| *missing), "a wrong holder must stay flagged");
+}
+
+/// fx9 (2, 3): the census exempts transfers out of a variable the fixture
+/// leaves undrawn (`// rustviz: skip`); a copy into an aggregate or a value
+/// built for a call is stated on the source's dot, as Rust does it (`r` is
+/// `Copy`: the tuple gets a copy and `r` stays usable).
+#[test]
+fn census_skips_undrawn_and_aggregate_copies_are_stated_fx9() {
+    use common::contract::check;
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    for (fixture, var, line) in [("skip_marker_let", "q", 9), ("skipped_var_uncoloured_1313", "u", 20), ("skipped_var_uncoloured_1313", "v", 20)] {
+        let rv = run_with_local_backend(fixture);
+        let bad: Vec<_> = check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]).into_iter()
+            .filter(|m| m.var == var && m.line == line && m.missing.iter().any(|r| r.0 == "CENSUS.TRANSFER")).collect();
+        if !bad.is_empty() { failed.push(format!("{fixture} {var}@L{line}: {bad:?}")); }
+    }
+    // (A `?` payload's binding is not a skipped variable: its transfer is still owed.)
+    let rv = run_with_local_backend("rv3_issues/1760_try_in_push_str_arg");
+    if !check("rv3_issues/1760_try_in_push_str_arg", &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]).iter()
+        .any(|m| m.var == "val" && m.missing.iter().any(|r| r.0 == "CENSUS.TRANSFER")) {
+        failed.push("1760 val: the `?` payload's borrow must still be owed (known gap)".to_owned());
+    }
+    for (fixture, var, line, has, not) in [
+        ("rv3_issues/1732_extend_mixed_tuple", "r", 6, "r's reference is copied into a tuple, part of what is passed to extend", "r's resource is copied"),
+        ("aggregate_operand_loans_1657", "carried", 123, "the copy is part of what is passed to push", "carried's resource"),
+        ("copy_sources_and_returns", "bound", 37, "bound's value is copied; the copy is part of what is passed to payload", "moved"),
+    ] {
+        let texts = tr3_texts(&tr3_marks(fixture), "dot", var, line);
+        if !texts.iter().any(|t| t.contains(has)) || texts.iter().any(|t| t.contains(not)) { failed.push(format!("{fixture} {var}@L{line}: want {has:?}, not {not:?}: {texts:?}")); }
+        let rv = run_with_local_backend(fixture);
+        let bad: Vec<_> = check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]).into_iter()
+            .filter(|m| m.var == var && m.line == line && m.missing.iter().any(|r| r.0 == "CENSUS.TRANSFER" || r.0 == "COPY.R3")).collect();
+        if !bad.is_empty() { failed.push(format!("{fixture} {var}@L{line} still missing: {bad:?}")); }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}

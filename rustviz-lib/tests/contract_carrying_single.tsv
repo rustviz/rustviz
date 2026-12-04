@@ -13,6 +13,7 @@
 # intH (cx-rv3-intH: geoT + intT; D30.1). Carrying marks 192,515 -> 192,508 (geoD's re-cut slants).
 # sk1 (cx-rv3-sk1): carrying marks 192,508 -> 193,302 (strokes cut where the loans they state change).
 # tr3 (cx-rv3-tr3: sk1 + part transfers drawn on their column, field stores into their container, `?` payload notes, Deref clauses, D34, sk1 follow-ups 1 and 3). Regenerated: (mark kinds) missing 1,436 -> 1,399, forbidden 21 -> 21 (Book 14 / 0 -> 14 / 0); no fixture's count rose.
+# fx9 (cx-rv3-fx9): regenerated; a few fixtures' carrying counts rise by 1-4 (the aggregate-copy and `the match` clauses add requirements).
 adapter_loops_on_mut_1066	173	420
 advanced_deref	46	107
 advanced_deref2	26	64
@@ -36,7 +37,7 @@ approx_loop_nested_853	65	118
 approx_loop_one_pass_853	81	156
 approx_method_chain_687	56	152
 approx_raw_pointer_194	41	86
-approx_runtime_borrow_685	60	144
+approx_runtime_borrow_685	60	145
 arm_binding_value_1327	261	771
 arm_call_borrow_end_no_blank_row	28	54
 arm_call_no_blank_row	30	56
@@ -383,7 +384,7 @@ closure_move_multi	17	40
 closure_move_single	11	26
 closure_moved_in_branch_1158	56	109
 closure_moved_or_copied	64	174
-closure_mutex_795	23	59
+closure_mutex_795	23	62
 closure_never_call_1562	102	218
 closure_owning_still_resource	21	48
 closure_return_move	38	81
@@ -994,7 +995,7 @@ inline_exit_nested_1013	167	298
 inline_exit_nested_body	22	43
 inner_block_before_all_exit_1139	113	225
 interior_mut_calls	44	116
-interior_mut_lend	48	129
+interior_mut_lend	48	130
 interior_mut_opaque	44	124
 interior_mut_user_borrow_mut	35	82
 issue_1909_aggregate_move	21	42
@@ -2102,7 +2103,7 @@ struct_update_return	64	121
 struct_update_syntax	42	87
 struct_update_unbound	44	84
 struct_variant_enum_907	34	61
-sync_lock_resource	42	87
+sync_lock_resource	42	91
 t2_result_targets	85	185
 take_and_return	22	50
 take_array_ref_arg	23	58

@@ -1789,8 +1789,8 @@ fn model_arrow_events(
         }
         if std::env::var_os("RV3_ARROWS_DUMP").is_some() {
             for arrow in &body.model.arrows { eprintln!("RV3_ARROWS_DUMP fn {} {:?}", body.fn_line, arrow); }
-            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} from_call {:?} via {:?} staged_branch_result {}",
-                body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.from_call, rec.via, rec.staged_branch_result); }
+            for rec in &body.model.arrow_records { eprintln!("RV3_RECORD_DUMP fn {} body {} {:?} at {:?} place {:?} label {:?} projected {} transfer {} edge {:?} call {:?} from_call {:?} via {:?} staged_branch_result {} dest {:?}",
+                body.fn_line, rec.body, rec.arrow, rec.at, rec.place, rec.place_label, rec.projected, rec.transfer, rec.edge, rec.call, rec.from_call, rec.via, rec.staged_branch_result, rec.destination_label); }
         }
         // A projected result can be extracted on a later arm row. Keep
         // the producer's MIR call row independently of that transfer row.
@@ -2608,7 +2608,12 @@ fn model_arrow_events(
         if contract::enabled() {
             // (Source rows as the code panel numbers them, as marks are.)
             let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
-            contract::transfers(body, &vd.state_table, &drawn, &skipped, &panel);
+            // (fx9: a variable with a model place and no column, which is what
+            // `// rustviz: skip` leaves: its transfers have no mark to state them.)
+            let columns = BodyColumns::from_registration(vd);
+            let undrawn = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_')
+                && body.model.places.get(n).is_some_and(|p| !p.locals.iter().any(|l| body.try_payloads.contains_key(l))) && columns.column_in_body(body.function.body, n).is_none();
+            contract::transfers(body, &vd.state_table, &drawn, &skipped, &panel, &undrawn);
             contract::body_census(body, &vd.state_table, &panel);
         }
     }
@@ -5173,6 +5178,17 @@ impl<'a> Ctx<'a> {
                         || after_cell.is_some_and(|c| c.why.iter().any(|w| matches!(w, Why::Assigned { .. })))
                         || !before.is_some_and(has_value);
                     let to_caller = self.arrows_at(b.row).any(|a| place_source(a) && matches!(a, Arrow::Return { from, .. } if from == name));
+                    // fx9: a copy into an aggregate (`push((r, &c))`): the
+                    // aggregate as written (`a tuple`) and the call it feeds.
+                    let aggregate_copy = self.arrows_at(b.row).find_map(|a| match a {
+                        Arrow::Copy { from, to, .. } if from == name && to.ends_with("()") && !to.ends_with("!()") => {
+                            let recs: Vec<_> = self.body.model.records_of(a).collect();
+                            (!recs.is_empty() && recs.iter().all(|r| r.call.is_none() && r.protocol.is_none() && r.from_protocol.is_none() && r.operand_of.is_empty())
+                                && recs.iter().all(|r| r.destination_label.as_ref().is_none_or(|l| !l.contains("returned to the caller"))))
+                                .then(|| (recs.iter().find_map(|r| r.destination_label.clone()), to.trim_end_matches("()").to_owned()))
+                        }
+                        _ => None,
+                    });
                     if source || deref_copy {
                         events.push("duplicate");
                         if let Some(label) = proj_copy_label.filter(|_| deref_copy) {
@@ -5185,6 +5201,11 @@ impl<'a> Ctx<'a> {
                             lines.push(format!("{n}'s value is copied into {dest}; {n} can still be used"));
                         } else if self.rap.is_ref() && to_caller {
                             lines.push(hm::event_dot_copy_ref_to_caller(name));
+                        } else if let Some((aggregate, callee)) = aggregate_copy.filter(|_| !to_caller) {
+                            // (fx9: the copy goes into an aggregate the call's
+                            // operand is built from; the aggregate has no
+                            // column, so the source's dot says so.)
+                            lines.push(hm::event_dot_copy_into_aggregate(name, self.rap.is_ref().then(|| self.rap.points_to_copy()), aggregate.as_deref(), &callee));
                         } else if self.rap.is_ref() {
                             lines.push(hm::event_dot_ref_copied(name, self.rap.points_to_copy()));
                         } else if to_caller {

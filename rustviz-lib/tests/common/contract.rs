@@ -190,6 +190,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
                 && names(clause, arg(1)) && names(clause, arg(2)))
         }
         "name" => name(arg(0)),
+        // fx9 (D23): the arm's binding, or the construct that holds the
+        // scrutinee's loan where the binding doesn't yet (`the match`).
+        "holder_name" => name(arg(0)) || lc.contains(&arg(1).to_lowercase()),
         "names_all" => args.iter().all(|a| name(a)),
         "names_any" => args.iter().any(|a| name(a)),
         // A destination's dot: it takes the moved value, the copy, the loan.

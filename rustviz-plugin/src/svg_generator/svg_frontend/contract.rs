@@ -520,6 +520,23 @@ fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
 
 /// The holders a set of loans restricts a place for, as the text names
 /// them (D2's region holder where no variable carries the loan).
+/// fx9 (tr3 follow-up 1, D23): the construct that holds a cell's loans of a
+/// scrutinee wherever the arm's binding `holder` doesn't yet (`the match`),
+/// by holder name. A stroke may name either; naming neither is still wrong.
+pub(super) fn construct_holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeMap<String, &'static str> {
+    cell.lent.iter().filter_map(|lent| ctx.body.scrutinee_loans.get(&lent.loan)
+        .and_then(|w| endpoint(&lent.holder).map(|h| (h, *w)))).collect()
+}
+
+/// The OWN.C1 requirement for holder `h`: its name, or the construct that
+/// holds the scrutinee's loan (fx9).
+pub(super) fn holder_req(ctx: &Ctx<'_>, cell: Option<&Cell>, kind: &'static str, h: &str) -> Req {
+    match cell.and_then(|c| construct_holders(ctx, c).get(h).copied()) {
+        Some(w) => req("OWN.C1", kind, "holder_name", &[h, w]),
+        None => req("OWN.C1", kind, "name", &[h]),
+    }
+}
+
 fn holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
@@ -692,7 +709,7 @@ pub(super) fn stroke(
                 let hs = holders(ctx, cell);
                 if hs.len() == 1 {
                     let h = hs.iter().next().cloned().unwrap_or_default();
-                    m.required.push(req("OWN.C1", kind, "name", &[&h]));
+                    m.required.push(holder_req(ctx, Some(cell), kind, &h));
                 }
             }
             if let Some(parts) = &cell.parts {
@@ -1526,7 +1543,7 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
 /// itself, a `()` returned) or folded: a mark must state it (G4, D13), which
 /// the coverage check verifies. A transport the renderer attached to its
 /// exact carrying mark (`transport`) is checked on that mark only.
-pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>) {
+pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&str) -> bool) {
     for crate::facts::draw_model::InventoryTransfer { row, from, to, how: transfer, loan_kind, id, runs } in &body.model.transfer_inventory {
         let (row, transfer, loan_kind) = (*row, *transfer, *loan_kind);
         let Some(f) = endpoint(&from) else { continue };
@@ -1554,6 +1571,8 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             // (An operator's or a condition's operand copy, by its MIR
             // statement or call source: no teaching fact, answer 3.)
             _ if exemption.is_some() => format!("exempt:{}", exemption.unwrap_or_default()),
+            // (fx9: the source is a variable the fixture leaves undrawn.)
+            _ if undrawn(&f) => "exempt:undrawn_source".to_owned(),
             (None, _) => "dest_unknown".to_owned(),
             (Some(t), _) if *t == f => "folded:self_call".to_owned(),
             (Some(_), _) if recs.iter().any(|r| drawn.contains(&r.arrow)) => "drawn".to_owned(),
