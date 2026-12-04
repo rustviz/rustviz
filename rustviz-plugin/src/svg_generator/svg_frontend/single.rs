@@ -112,6 +112,9 @@ pub(crate) struct SingleBody {
     /// the copy's MIR location (`{:?}`) and destination binding, with its
     /// arrow's title (`array_copies`).
     pub array_copies: BTreeMap<(String, String), String>,
+    /// Each temporary the program's expressions create, by MIR local: the
+    /// expression as written, for a mark with no fact of its own.
+    pub temp_sources: BTreeMap<rustc_middle::mir::Local, String>,
 }
 
 /// COPY.R2 (G1, G5): a shared reference copied out of a fixed slot of an
@@ -520,6 +523,7 @@ pub(crate) fn single_body<'tcx>(
                 }).collect()
         },
         array_copies: array_copies(tcx, body, facts),
+        temp_sources: facts.temps.iter().map(|t| (t.local, crate::facts::draw_model::temporary_source_words(&t.what))).collect(),
         run_rows: facts.run_lines.clone(),
         label: match tcx.def_kind(def_id) {
             rustc_hir::def::DefKind::Closure => "the closure".to_owned(),
@@ -756,6 +760,10 @@ struct DotEntry {
     lines: Vec<String>,
     /// Each line's `LineKey` (`None`: no effect of its own).
     keys: Vec<Option<LineKey>>,
+    /// Each line from a loan boundary as the fact layer worded it (before
+    /// a loan's position qualifies it), and the loans it states: one
+    /// clause per loan, though two loans word it alike.
+    loan_lines: Vec<(String, BTreeSet<usize>)>,
     drop: bool,
     /// The anchor the dot is drawn at: the first fork or join merged
     /// into it (`marks` keeps them all). (Task A marks this, and the
@@ -788,6 +796,44 @@ struct MarkIdentity {
 impl DotEntry {
     fn add_line(&mut self, line: String, key: Option<LineKey>) {
         if !self.lines.contains(&line) { self.lines.push(line); self.keys.push(key); }
+    }
+
+    /// A clause about `loans` (a loan's lend or end, M5 T085). Two loans
+    /// of one place on one mark word their clauses alike (`r = &s;
+    /// read(r); s.clear(); r = &s; read(r);` issues two borrows of `s`,
+    /// each lent, last used and ended): each is stated, qualified by
+    /// where its borrow is written, keyed by loan id, never merged by
+    /// text. `position` names a loan's source position.
+    fn add_loan_line(&mut self, line: String, key: Option<LineKey>, loans: &BTreeSet<usize>, position: &dyn Fn(usize) -> Option<String>,
+        same_holders: &dyn Fn(&BTreeSet<usize>, &BTreeSet<usize>) -> bool) {
+        let label = |set: &BTreeSet<usize>| set.iter().next().and_then(|&l| position(l));
+        let same: Vec<usize> = (0..self.loan_lines.len()).filter(|&i| self.loan_lines[i].0 == line).collect();
+        if same.is_empty() {
+            if !self.lines.contains(&line) {
+                self.loan_lines.push((line.clone(), loans.clone()));
+                self.lines.push(line);
+                self.keys.push(key);
+            }
+            return;
+        }
+        let Some(new) = label(loans) else { return };
+        let others: Vec<Option<String>> = same.iter().map(|&i| label(&self.loan_lines[i].1)).collect();
+        if others.iter().any(|o| o.as_ref().is_none_or(|o| *o == new)) || same.iter().any(|&i| !self.loan_lines[i].1.is_disjoint(loans)) { return; }
+        // (Only loans that one holder takes in turn: where another holder
+        // is the other loan's, the text is not about both.)
+        if same.iter().any(|&i| !same_holders(&self.loan_lines[i].1, loans)) { return; }
+        for &i in &same {
+            // (The first loan's clause gets its qualifier now.)
+            if let Some(at) = self.lines.iter().position(|l| *l == line) {
+                if let Some(old) = label(&self.loan_lines[i].1) { self.lines[at] = format!("The borrow written at {old}: {line}"); }
+            }
+        }
+        let qualified = format!("The borrow written at {new}: {line}");
+        if !self.lines.contains(&qualified) {
+            self.loan_lines.push((line, loans.clone()));
+            self.lines.push(qualified);
+            self.keys.push(key);
+        }
     }
 }
 
@@ -935,6 +981,8 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches"),
         PathKind::LetElseFails => ("If the pattern doesn't match", "if the pattern doesn't match"),
         PathKind::InMacro => ("On one path inside this macro invocation", "on one path inside this macro invocation"),
+        // (Said once, where the part's own test is the whole path.)
+        PathKind::Chain => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
         // (Named by its labels, above.)
         PathKind::Arm => return None,
     };
@@ -969,7 +1017,7 @@ fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
 /// only that it is an outgoing branch.
 fn on_end_path(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, row: usize, text: &str) -> String {
     match end_path_words(body, end, row) {
-        Some(words) if end.conditional || end.qualify_path => format!("{words}: {text}"),
+        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::Chain) => format!("{words}: {text}"),
         None if end.conditional => format!("On an outgoing branch, {}", lower_first(text)),
         _ => text.to_owned(),
     }
@@ -5026,7 +5074,13 @@ impl<'a> Ctx<'a> {
             match parent {
                 Some((parent, true)) => lines.push(format!("{n} is part of {}, which is moved on this line, so {n} is moved with it", styled_name_html(parent))),
                 Some((parent, false)) => lines.push(format!("{n} is part of {}, which is dropped on this line, so {n} is dropped with it", styled_name_html(parent))),
-                None => lines.push(format!("{n}'s access changes here")),
+                // (A temporary's storage ends with its scope, and a
+                // value that needs a drop has a drop fact of its own: this
+                // one has nothing left in it to drop.)
+                None => match self.place.locals.iter().find_map(|l| self.body.temp_sources.get(l)).filter(|_| b.structure == "cleanup") {
+                    Some(what) => lines.push(format!("The temporary created by {} goes out of scope here; nothing is left in it to drop", with_code_spans(&format!("`{what}`")))),
+                    None => lines.push(format!("{n}'s access changes here")),
+                },
             }
         }
         if let Some(cond) = &exit_cond {
@@ -5620,7 +5674,29 @@ fn render_with(
             if !slot_store.is_empty() { slot_stores.entry((lane.clone(), b.row)).or_insert(slot_store); }
             let entry = at.entry((lane, b.row)).or_default();
             for e in events { if !entry.events.contains(&e) { entry.events.push(e); } }
-            for (l, key) in lines.into_iter().zip(keys) { entry.add_line(l, key); }
+            // (A loan clause is per loan, by id: the text alone never says
+            // two loans are one. A clause's loan is the loan effect at its
+            // own MIR occurrence (its `LineKey`) that restricts this
+            // column; a clause with no single such loan stays as it is.)
+            let position = |loan: usize| vd.state_table.loan(body.function, loan).filter(|l| l.line > 0).map(|l| format!("L{}:C{}", l.line, l.col));
+            let holders = |set: &BTreeSet<usize>| -> Option<Vec<String>> {
+                let mut all = set.iter().map(|&loan| vd.state_table.loan(body.function, loan).map(|info| info.direct_holders.clone()));
+                let first = all.next()??;
+                all.all(|h| h.as_ref() == Some(&first)).then_some(first).filter(|h| !h.is_empty())
+            };
+            let same_holders = |a: &BTreeSet<usize>, b: &BTreeSet<usize>| holders(a).is_some() && holders(a) == holders(b);
+            for (l, key) in lines.into_iter().zip(keys) {
+                let loans: BTreeSet<usize> = key.filter(|_| l.contains("borrow")).into_iter().flat_map(|(x, y, phase)|
+                    body.model.effect_ids.iter().filter(move |(id, _)| body.model.exec_key(id.occurrence.at) == (x, y)
+                        && match phase {
+                            0 => id.role == crate::facts::draw_model::EffectKind::Borrow,
+                            1 => matches!(id.role, crate::facts::draw_model::EffectKind::BorrowEnd | crate::facts::draw_model::EffectKind::HoldEnd),
+                            _ => false,
+                        }).filter_map(|(id, _)| match &id.slot { crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }))
+                    .filter(|&loan| vd.state_table.loan(body.function, loan).is_some_and(|info| info.columns.iter().any(|c| c == rap.name())))
+                    .collect();
+                if loans.len() == 1 { entry.add_loan_line(l, key, &loans, &position, &same_holders); } else { entry.add_line(l, key); }
+            }
             entry.drop |= draw_drop;
             entry.at.extend(b.at);
             entry.projected_access |= b.assigned_part.is_some();
@@ -6416,7 +6492,7 @@ fn render_with(
                 for line in store { entry.add_line(line, None); }
             }
         }
-        for ((leg, row), DotEntry { mut events, mut lines, mut keys, drop, mark, at: locations, projected_access, identity, marks }) in at {
+        for ((leg, row), DotEntry { mut events, mut lines, mut keys, drop, mark, at: locations, projected_access, identity, marks, .. }) in at {
             if census && y_of(row).is_none() {
                 for t in &identity.effects { eprintln!("RV3_ORIGIN\t{}\t{}\t{row}\t{leg}\t{t}\tskipped:no_display_row\t{}", body.model.function, rap.name(), sites_token(body_ix, &identity.sites)); }
             }
@@ -6749,9 +6825,17 @@ fn render_with(
             }
         }
         for (row, entries) in margin {
-            let mut grouped: BTreeMap<String, (Vec<String>, Vec<usize>, MarkIdentity)> = BTreeMap::new();
+            // D25: a mark stands for an effect or an edge, never for a
+            // spelling. Notes that state different fact effects keep their
+            // own diamonds even when their destinations read alike (two
+            // producers that spell a "caller" part the same); clauses of
+            // one effect, and clauses with no effect of their own (an
+            // argument passed to a call, a statement note), share the
+            // diamond of their name.
+            let mut grouped: BTreeMap<(String, String), (Vec<String>, Vec<usize>, MarkIdentity)> = BTreeMap::new();
             for (name, texts, transfer, identity) in entries {
-                let (clauses, transfers, merged) = grouped.entry(name).or_default();
+                let key = identity.effects.join(" ");
+                let (clauses, transfers, merged) = grouped.entry((name, key)).or_default();
                 for text in texts { if !clauses.contains(&text) { clauses.push(text); } }
                 transfers.extend(transfer);
                 merged.extend(&identity);
@@ -6760,12 +6844,12 @@ fn render_with(
                 if contract::enabled() { for (_, (_, transfers, _)) in grouped { for index in transfers { contract::transport(body, &body.model.transfers[index], None); } } }
                 continue;
             };
-            for (index, (name, (texts, transfers, identity))) in grouped.iter().enumerate() {
+            for (index, ((name, effects), (texts, transfers, identity))) in grouped.iter().enumerate() {
                 if contract::enabled() {
                     let line = rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(row);
                     let kind = if !transfers.is_empty() { "note:transfer" } else { texts.iter().find_map(|t| margin_kinds.get(t).copied()).unwrap_or("note:drop") };
-                    contract::statement_note(body.fn_line, line, name, kind);
-                    for index in transfers { contract::transport(body, &body.model.transfers[*index], Some((name, line, None, &[]))); }
+                    contract::statement_note(body.fn_line, line, name, kind, effects);
+                    for index in transfers { contract::transport_in(body, &body.model.transfers[*index], Some((name, line, None, &[])), Some(effects)); }
                 }
                 let title = texts.join("&lt;br&gt;");
                 let x = width + 12 + index as i32 * 18;

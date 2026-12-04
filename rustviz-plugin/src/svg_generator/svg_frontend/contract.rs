@@ -159,6 +159,10 @@ pub(crate) struct Mark {
     pub line: usize,
     pub line_end: Option<usize>,
     pub detail: String,
+    /// A margin note's identity among the notes of its place on its line
+    /// (D25: the effects it states). Not in the report.
+    #[serde(skip)]
+    pub ident: String,
     pub hash: Option<u64>,
     pub leg: Option<String>,
     pub fn_line: usize,
@@ -1767,9 +1771,11 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
 /// A statement note in the margin (a drop with no column to carry it,
 /// e.g. a temporary's, or code that never runs beside no column): a mark
 /// the censuses can find; it requires nothing.
-pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'static str) {
+pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'static str, detail: &str) {
+    // (`detail` tells apart two notes of one place on one line, D25: the
+    // effects each states.)
     let mut mark = Mark { elem: "note", var: crate::expr_visitor_utils::display_text(var), line, fn_line,
-        kinds: vec![kind], ..Default::default() };
+        kinds: vec![kind], ident: detail.to_owned(), ..Default::default() };
     general_forbidden(&mut mark, kind, line, None);
     push_mark(mark);
 }
@@ -1780,6 +1786,12 @@ pub(super) fn statement_note(fn_line: usize, line: usize, var: &str, kind: &'sta
 /// the flow service's clause for any transport, a call result's included.)
 pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
     target: Option<(&str, usize, Option<u64>, &[&'static str])>) {
+    transport_in(body, transfer, target, None);
+}
+
+/// `transport`, on the margin note whose `detail` (`statement_note`) is given.
+pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
+    target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) {
     let rule = "CENSUS.STORE";
     // The MIR identity retains shadowed locals. The carrying SVG and its
     // teaching words use the renderer's display spelling of those locals.
@@ -1793,7 +1805,8 @@ pub(super) fn transport(body: &SingleBody, transfer: &crate::facts::draw_model::
         OUT.with(|cell| {
             let mut output = cell.borrow_mut();
             if let Some(mark) = output.marks.iter_mut().find(|m| m.fn_line == body.fn_line
-                && m.var == var && m.line == line && m.hash == hash && m.detail == detail && matches!(m.elem, "dot" | "note")) {
+                && m.var == var && m.line == line && m.hash == hash && m.detail == detail && matches!(m.elem, "dot" | "note")
+                && note_detail.is_none_or(|ident| m.elem != "note" || m.ident == ident)) {
                 if !mark.required.contains(&required) { mark.required.push(required.clone()); }
             }
         });

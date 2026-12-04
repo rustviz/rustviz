@@ -50988,7 +50988,36 @@ fn p4_review_residual_drops_use_each_conversion_edge() {
 fn p4_review_moved_place_has_no_residual_drop() {
     let rv = run_with_local_backend("p4_join_review");
     // No drop glue for local on the residual route after drop(local).
-    assert!(rv_elements_by_id(&rv.timeline_panel_string(), "local@L109:dot:owner_drop_if_try_returns").is_empty());
+    let svg = rv.timeline_panel_string();
+    if single_mode() {
+        // MIR witness (`rustc -Zunpretty=mir`, fn `empty`): `drop(local)` is
+        // `_3 = drop::<String>(move _2)`, and no block drops `_2` afterwards,
+        // on the `?` route or the normal one: elaboration removed the drop of
+        // a definitely moved local. The single renderer still draws the end
+        // of the column's scope on the `?` exit (its fact effect is the
+        // unelaborated `Drop` of `_2`), and that mark must say nothing is
+        // dropped. A mark claiming a drop here would be the false one.
+        no_drop_claimed(&svg, "local", 109);
+        return;
+    }
+    assert!(rv_elements_by_id(&svg, "local@L109:dot:owner_drop_if_try_returns").is_empty());
+}
+
+/// Under the single renderer: the place has a mark on that line (its scope
+/// ends there), and no sentence of any of its dots says a resource is
+/// dropped (only that none is). Identity read, never a renderer-private id.
+fn no_drop_claimed(svg: &str, place: &str, line: usize) {
+    let marks = common::marks::mark(place, line, common::marks::Kind::Dot).select(svg);
+    assert!(!marks.is_empty(), "{place} has a scope-end mark on L{line}");
+    for m in &marks {
+        for sentence in &m.lines {
+            for part in sentence.split(" • ").flat_map(|p| p.split(". ")) {
+                let says_dropped = part.contains("is dropped") || part.contains("are dropped");
+                let says_none = part.contains("No resource is dropped") || part.contains("no resource is dropped");
+                assert!(!says_dropped || says_none, "{place}@L{line} claims a drop: {part} ({})", m.id);
+            }
+        }
+    }
 }
 
 #[test]
@@ -51089,7 +51118,12 @@ fn shared_scope_drop_flags_follow_the_exit_operand() {
         let svg = run_with_local_backend("scope_drop_edges").timeline_panel_string();
         check_review_tip(&svg, "spare@L12:dot:exit_path_drop",
             &["If the function returns", "spare's resource is dropped here"], &["only if spare still holds it"]);
-        assert!(rv_elements_by_id(&svg, "spare@L13:dot:owner_go_out_of_scope").is_empty());
+        // MIR witness (`rustc -Zunpretty=mir`, `visit`): `1 => return spare`
+        // is `_0 = move _2` then the return; no block drops `_2` on that
+        // route (elaboration removed the drop of a moved local). What this
+        // row draws is the end of spare's scope on the exit path, and it
+        // says no resource is dropped.
+        no_drop_claimed(&svg, "spare", 13);
         check_review_tip(&svg, "spare@L13:dot:", &["moved to the caller", "no resource is dropped"], &["Its resource is dropped."]);
         check_review_tip(&svg, "spare@L18:dot:", &["Its resource is dropped."], &["drop flag"]);
         for row in [12, 13, 18] {
@@ -58393,10 +58427,11 @@ fn geometry_model_contract_geop1() {
     assert!(ids(&svg, "a@L12:dot:").iter().any(|(_, t)| t.contains("a goes out of scope here; a's resource is dropped here")), "a dropped at the break");
     // (And its line ends there: a is the if-let arm's binding, and that
     // arm leaves the loop at the break; no `for` pass carries it on.)
-    // Absence is checked by the renderer's own ids only: an identity read
-    // would also find a's later segments in single mode, which is a
-    // separate question (recorded in the sel1 report), not a selector fix.
-    assert!(rv_elements_by_id(&svg, "a@L13-").is_empty() && rv_elements_by_id(&svg, "a@L12-").is_empty(), "no line of a past the break");
+    // (An identity read of "a@L12-" finds the dot where a's scope ends at
+    // the `break`, which is right: MIR drops `_17`, a's local, there. The
+    // claim is about strokes: none covers L12 to L13.)
+    assert!(common::marks::stroke("a", 12, 13).select(&svg).is_empty(), "no line of a past the break");
+    assert!(common::marks::stroke("a", 13, 14).select(&svg).is_empty(), "no line of a past the break");
     // `match p { P { a, .. } if c => { take(a); } _ => {} }`: only the
     // guarded arm moves p.a out (MIR `_x = move (_1.0)` after the guard,
     // an effect the facts put on p.a that changes p: an attached effect).
@@ -61697,4 +61732,64 @@ fn contract_calibration_fx2() {
         if !ok { failures.push(format!("{uid} {fixture} {var}@{line} {elem}: want {want:?}, got {marks:#?}")); }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// fx3 item 1 (D25): marks are keyed by effect or edge identity, never by
+/// the spelling of their destination. `aggregate_operand_loans_1657`'s `?`
+/// row has an effectless transport ("returned to field 1 of the Some payload
+/// of the return value for the caller") and the `Copy` effect into the same
+/// place: two margin diamonds, not one with both clauses.
+#[test]
+fn single_fx3_d25_effects_keep_their_own_diamonds() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("aggregate_operand_loans_1657").timeline_panel_string();
+    let place = "field 1 of the Some payload of the return value for the caller";
+    let notes = common::marks::mark(place, 92, common::marks::Kind::Note).select(&svg);
+    assert_eq!(notes.len(), 2, "two diamonds: {:?}", notes.iter().map(|m| &m.tip).collect::<Vec<_>>());
+    assert!(notes.iter().any(|m| m.tip.starts_with("Copy from") && m.effects.iter().any(|e| e.starts_with("Copy@"))), "the Copy effect's diamond");
+    assert!(notes.iter().any(|m| m.tip.contains("is returned to") && m.effects.is_empty()), "the transport's diamond");
+    for m in &notes { assert!(!(m.tip.contains("Copy from") && m.tip.contains("is returned to")), "one diamond states both: {}", m.tip); }
+}
+
+/// fx3 item 2: a loan end inside the right side of a `&&` or `||` says it
+/// is there only where the left side is true (`&&`) or false (`||`).
+#[test]
+fn single_fx3_chain_parts_name_their_path() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit_release").timeline_panel_string();
+    common::marks::check_tip(&svg, &common::marks::mark("b", 7, common::marks::Kind::Dot).with(common::marks::Role::HoldEnd),
+        &["If c is true: This local loan end"], &["If c is false"]);
+    let svg = run_with_local_backend("fx3_followups").timeline_panel_string();
+    common::marks::check_tip(&svg, &common::marks::mark("s", 6, common::marks::Kind::Dot).with(common::marks::Role::BorrowEnd),
+        &["If c is false: s's resource is no longer immutably borrowed"], &["If c is true"]);
+}
+
+/// fx3 item 3: a temporary that holds nothing to drop says what it is when
+/// its scope ends, never "(temporary)'s access changes here".
+#[test]
+fn single_fx3_temporary_scope_end_has_a_reason() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    for name in ["plain_struct_fields_move_1284", "tuple_scrutinee_ref_1363"] {
+        let tips = fx2_tips(name);
+        fx2_says(&tips, "The temporary created by (p, q) goes out of scope here; nothing is left in it to drop");
+        fx2_never_says(&tips, "(temporary)'s access changes here");
+    }
+}
+
+/// fx3 item 5 (mf5's T085): `r = &s; read(r); s.clear(); r = &s; read(r);`
+/// borrows `s` twice for `r`. Each loan, its end and `r`'s last use of it
+/// is its own clause, named by where its borrow is written.
+#[test]
+fn single_fx3_two_loans_on_one_mark_are_two_clauses() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("repoint_review").timeline_panel_string();
+    let marks = common::marks::mark("s", 20, common::marks::Kind::Dot).select(&svg);
+    let tip = marks.iter().map(|m| m.tip.clone()).collect::<Vec<_>>().join(" ");
+    for at in ["L20:C9", "L20:C37"] {
+        for clause in ["s's resource is immutably borrowed by r", "s's resource is no longer immutably borrowed", "This borrow ends when read returns", "r uses this borrow for the last time here"] {
+            assert!(tip.contains(&format!("The borrow written at {at}: {clause}")), "{at}: {clause}\n{tip}");
+        }
+    }
+    // The `clear` borrow is one loan: its clauses stay unqualified.
+    assert!(tip.contains("• s's resource is mutably borrowed by clear") && !tip.contains("written at L20:C22"), "{tip}");
 }
