@@ -1232,6 +1232,9 @@ pub(crate) struct Routes {
     /// The `for` loops' heads (`MatchSource::ForLoopDesugar` branches), by
     /// key: one pass of the body is drawn, so no place forks there.
     pub loop_heads: BTreeSet<String>,
+    /// The drawn short circuits (`c && { … }`), by key: the operand that may
+    /// be skipped is an arm, but the boolean result is the expression's own.
+    pub short_circuits: BTreeSet<String>,
     /// The blocks that run (`running_blocks`).
     pub runs: BTreeSet<rustc_middle::mir::BasicBlock>,
     /// Task B: per sample, arms whose own code the sample is that its leg
@@ -1985,7 +1988,14 @@ impl Drawn {
             Init::Own => "own", Init::Moved => "moved", Init::Maybe => "maybe",
             Init::Partly => "partly", Init::Unassigned => "unassigned",
         };
-        Self { init, partial, lent: lent.iter().map(|l| (l.loan, l.kind)).collect(), reference_live, holds }
+        // (A loan of a strict part of a reference's referent restricts that
+        // part, not the reference: its stroke keeps its style, #1073. The
+        // loan stays in the key, so the stroke still splits where it starts
+        // or ends; `permission` doesn't count it.)
+        let kind = |l: &crate::facts::schema::Lent| if !l.referent_part { l.kind } else {
+            match l.kind { "shared" => "part:shared", "mut" => "part:mut", "unique" => "part:unique", "reserved" => "part:reserved", _ => "part" }
+        };
+        Self { init, partial, lent: lent.iter().map(|l| (l.loan, kind(l))).collect(), reference_live, holds }
     }
 
     fn has_value(&self) -> bool {
@@ -2788,6 +2798,7 @@ pub(crate) fn plan_branches(
             let valued_before = legs.iter().filter(|(l, _)| !through(l, &key)).flat_map(|(_, ivs)| ivs)
                 .any(|iv| iv.from <= f && iv.to > f && live_value(&iv.state));
             inits.len() >= 2 && !valued_before && join_cells.get(&key).is_some_and(live_value)
+                && !routes.short_circuits.contains(&key)
         });
         // geoX (M3): a branch only one of whose arms runs (the others are
         // past a constant condition's edge or a pattern that can't fail)
@@ -4479,6 +4490,9 @@ pub(crate) fn arm_entry_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
         Node::Expr(expr) => match expr.kind {
             ExprKind::If(_, then, els) => if arm.index == 0 { Some(then.span) } else { els.map(|e| e.span) },
             ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.get(arm.index).map(|a| a.pat.span),
+            // (A drawn short circuit, `c && { … }`: its arm is the operand
+            // that may not run, `control::enclosing_arms_with`.)
+            ExprKind::Binary(_, _, rhs) => (arm.index == 0).then_some(rhs.span),
             _ => None,
         },
         Node::LetStmt(stmt) => if arm.index == 0 { stmt.els.map(|e| e.span) } else { Some(stmt.pat.span) },
@@ -4530,6 +4544,7 @@ pub(crate) fn arm_end_row(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<usize> {
         Node::Expr(expr) => match expr.kind {
             ExprKind::If(_, then, els) => if arm.index == 0 { Some(then.span) } else { Some(els.map_or(expr.span, |e| e.span)) },
             ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.get(arm.index).map(|a| a.body.span),
+            ExprKind::Binary(_, _, rhs) => Some(if arm.index == 0 { rhs.span } else { expr.span }),
             _ => None,
         },
         Node::LetStmt(stmt) => if arm.index == 0 { stmt.els.map(|e| e.span) } else { None },
@@ -4551,6 +4566,7 @@ pub(crate) fn arm_own_rows(tcx: TyCtxt<'_>, arm: SourceArm) -> Option<(usize, us
         Node::Expr(expr) => match expr.kind {
             ExprKind::If(_, then, els) => if arm.index == 0 { Some((then.span, then.span)) } else { els.map(|e| (e.span, e.span)) },
             ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.get(arm.index).map(|a| (a.pat.span, a.body.span)),
+            ExprKind::Binary(_, _, rhs) => (arm.index == 0).then_some((rhs.span, rhs.span)),
             _ => None,
         },
         Node::LetStmt(stmt) => if arm.index == 0 { stmt.els.map(|e| (e.span, e.span)) } else { None },
@@ -7040,6 +7056,46 @@ impl BodyModel {
                     hir: hir_label(tcx.local_def_id_to_hir_id(function.body.expect_local())), ancestors: Vec::new() });
             }
         }
+        // gd1: a parameter's scope ends at the function's closing brace only
+        // where some path gets there without a written exit (a `return` or
+        // a `?` states its own scope ends on its row): a body whose every
+        // path returns early, or loops until it does, never reaches it. The
+        // normal end writes the return place outside every exit expression.
+        let param_end_rows: Vec<usize> = {
+            struct Exits(Vec<rustc_span::Span>);
+            impl<'v> rustc_hir::intravisit::Visitor<'v> for Exits {
+                fn visit_expr(&mut self, e: &'v rustc_hir::Expr<'v>) {
+                    match e.kind {
+                        rustc_hir::ExprKind::Closure(..) => return,
+                        rustc_hir::ExprKind::Ret(_) | rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::TryDesugar(_)) => self.0.push(e.span),
+                        _ => {}
+                    }
+                    rustc_hir::intravisit::walk_expr(self, e);
+                }
+            }
+            let mut exits = Exits(Vec::new());
+            let value = tcx.hir_body_owned_by(function.body.expect_local()).value;
+            rustc_hir::intravisit::Visitor::visit_expr(&mut exits, value);
+            let reachable: BTreeSet<rustc_middle::mir::BasicBlock> = rustc_middle::mir::traversal::reachable(body).map(|(bb, _)| bb).collect();
+            let outside_exits = |span: rustc_span::Span| !exits.0.iter().any(|x| x.contains(span.source_callsite()));
+            let normal_end = body.basic_blocks.iter_enumerated().filter(|(bb, data)| !data.is_cleanup && reachable.contains(bb))
+                .any(|(_, data)| data.statements.iter().any(|st| matches!(&st.kind, StatementKind::Assign(a)
+                        if a.0.local == rustc_middle::mir::RETURN_PLACE && a.0.projection.is_empty()) && outside_exits(st.source_info.span))
+                    || matches!(&data.terminator().kind, TerminatorKind::Call { destination, .. }
+                        if destination.local == rustc_middle::mir::RETURN_PLACE && destination.projection.is_empty())
+                        && outside_exits(data.terminator().source_info.span));
+            // (An exit that is the body's own last expression, `return x;`,
+            // leaves at the closing brace: that end stays there.)
+            let tail = match value.kind {
+                rustc_hir::ExprKind::Block(block, _) => block.expr.or_else(|| match block.stmts.last()?.kind {
+                    rustc_hir::StmtKind::Expr(e) | rustc_hir::StmtKind::Semi(e) => Some(e),
+                    _ => None,
+                }).map(|e| e.span),
+                _ => Some(value.span),
+            };
+            let tail_exit = tail.is_some_and(|t| exits.0.contains(&t));
+            if normal_end || exits.0.is_empty() || tail_exit { return_rows.clone() } else { Vec::new() }
+        };
         // Parameters hold their values from the function's first line.
         let mut params = BTreeMap::new();
         for arg in body.args_iter() {
@@ -7051,12 +7107,12 @@ impl BodyModel {
                 let copy = tcx.type_is_copy_modulo_regions(body.typing_env(tcx), tcx.erase_and_anonymize_regions(body.local_decls[arg].ty));
                 params.insert(name.clone(), ParamPart { arg: name.clone(), whole: true, copy });
                 extra.entry(name.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry", None));
-                extra.entry(name.clone()).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
+                extra.entry(name.clone()).or_default().extend(param_end_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
                 let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.kind == "field").map(|c| c.name.clone()).collect();
                 for field in fields {
                     params.entry(field.clone()).or_insert(ParamPart { arg: name.clone(), whole: false, copy });
                     extra.entry(field.clone()).or_default().push((function.line, EffectKind::Init, "fn_entry_field", None));
-                    extra.entry(field).or_default().extend(return_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
+                    extra.entry(field).or_default().extend(param_end_rows.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
                 }
             }
         }
@@ -7657,7 +7713,8 @@ impl BodyModel {
         let mut end_rows: Vec<(rustc_hir::HirId, usize)> = Vec::new();
         for (branch, _) in &fork_rows {
             if let rustc_hir::Node::Expr(expr) = tcx.hir_node(*branch) {
-                if matches!(expr.kind, rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal))
+                if (matches!(expr.kind, rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Match(_, _, rustc_hir::MatchSource::Normal))
+                    || facts.short_circuit_branches.contains(branch))
                     && !expr.span.from_expansion()
                 {
                     end_rows.push((*branch, tcx.sess.source_map().lookup_char_pos(expr.span.hi()).line));
@@ -7746,6 +7803,11 @@ impl BodyModel {
                 rustc_hir::Node::Expr(e) => match e.kind {
                     rustc_hir::ExprKind::Match(_, arms, _) => arms.len(),
                     rustc_hir::ExprKind::If(..) | rustc_hir::ExprKind::Loop(..) => 2,
+                    // (A drawn short circuit: its operand runs or is skipped.)
+                    rustc_hir::ExprKind::Binary(..) if facts.short_circuit_branches.contains(branch) => {
+                        routes.short_circuits.insert(branch_key(*branch));
+                        2
+                    }
                     _ => 0,
                 },
                 rustc_hir::Node::LetStmt(_) => 2,
@@ -8923,8 +8985,11 @@ impl BodyModel {
             row_occurrences.entry((label.clone(), row)).or_default().extend(occurrences.iter().cloned());
             // A changed sample with no fact attached to it on this place:
             // the attachment rules look for the fact that explains it.
+            // (A loan of part of a reference's referent starting or ending
+            // changes what the stroke states, not its style, #1073.)
+            let part_loans = |d: &Drawn| -> Vec<usize> { d.lent.iter().filter(|(_, kind)| kind.starts_with("part")).map(|(loan, _)| *loan).collect() };
             let attachment = match (&drawn_in, &drawn_out) {
-                (Some(a), Some(b)) if effects.is_empty() && before != after => {
+                (Some(a), Some(b)) if effects.is_empty() && (before != after || part_loans(a) != part_loans(b)) => {
                     let locations: BTreeSet<_> = point_locations(sample.input).into_iter()
                         .chain(point_locations(sample.output)).collect();
                     let records = locations.iter().flat_map(|at| ctx.by_location.get(at).into_iter().flatten())
@@ -8979,8 +9044,13 @@ impl BodyModel {
             if selection.is_dot() {
                 // A liveness-only change doesn't split the place's own
                 // timeline at a branch (it ends a reference's use, D9).
+                // (A loan of part of a reference's referent starting or
+                // ending is a change too, though not of its style, #1073.)
+                let parts = |d: &Option<Drawn>| -> Vec<usize> { d.iter().flat_map(|d| d.lent.iter())
+                    .filter(|(_, kind)| kind.starts_with("part")).map(|(loan, _)| *loan).collect() };
                 let liveness_only = matches!((&before, &after), (Some(a), Some(b))
-                    if Permission { reference_live: None, ..a.clone() } == Permission { reference_live: None, ..b.clone() });
+                    if Permission { reference_live: None, ..a.clone() } == Permission { reference_live: None, ..b.clone() })
+                    && parts(&drawn_in) == parts(&drawn_out);
                 if !liveness_only { boundary_legs.push(sample_leg.iter().map(|arm| arm.branch).collect()); }
                 let at = point_locations(sample.output).first().copied();
                 let drops = ctx.drops.get(&index).into_iter().flatten()
@@ -9169,7 +9239,15 @@ impl BodyModel {
             }).count() >= 2;
             let on_entry = declared || changing || arms.iter().any(|arm| table.row_plan_fork(function, column, *arm)
                 .is_some_and(|cell| Drawn::of(cell.cell).has_value()));
-            if forks(branch, on_entry, &boundary_legs, &exits) {
+            // (Arms that leave a reference with different loans of parts of
+            // its referent, which its style doesn't show, divide it too:
+            // each arm's stroke then states its own, #1073.)
+            let fork_exits: Vec<Option<(Permission, Vec<usize>)>> = arms.iter().zip(&exits).map(|(arm, exit)| exit.clone().map(|p| {
+                let parts = table.row_plan_arm(function, column, *arm, true).map(|cell| Drawn::of(cell.cell).lent.iter()
+                    .filter(|(_, kind)| kind.starts_with("part")).map(|(loan, _)| *loan).collect()).unwrap_or_default();
+                (p, parts)
+            })).collect();
+            if forks(branch, on_entry, &boundary_legs, &fork_exits) {
                 let join = table.join_row(function.body, *branch).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
                 joins.push(join);
                 arm_joins.push(join.or_else(|| branch_rows.get(&format!("{:?}", branch.local_id)).and_then(|(_, j)| *j)));

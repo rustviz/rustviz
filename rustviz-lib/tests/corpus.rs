@@ -42224,7 +42224,11 @@ fn dashed_and_solid_arm_stretches_glow_separately() {
             !(dashed && solid),
             "a dashed and a solid stretch share one hover group:\n{group}"
         );
-        dashed_groups += (dashed && group.contains("The underlined code is not part of that branch")) as usize;
+        // (Single mode draws no hover underlines, so its dashed stretch
+        // names its branch only; "the underlined code" would point at
+        // nothing there: gd1, `arm_hovers_that_underline_nothing_do_not_mention_underlined_code`.)
+        let dashed_text = if single_mode() { "This segment is for the" } else { "The underlined code is not part of that branch" };
+        dashed_groups += (dashed && group.contains(dashed_text)) as usize;
         solid_groups += (solid && group.contains("is the owner of the resource")) as usize;
     }
     assert!(dashed_groups >= 3, "expected dashed stretches for else, _ and the implicit else");
@@ -49877,7 +49881,10 @@ fn short_circuit_holder_receipt_uses_the_join_inputs_1921() {
     // its parent, then restores the field before reaching the join.
     let svg = run_with_local_backend("rv3_1921_drop_holder_short_circuit").timeline_panel_string();
     for row in [12, 24] {
-        let id = if single_mode() { format!("h.0@L{}-{}:line:partial_privilege", row - 1, row + 1) }
+        // (Single mode: the short circuit forks the holder (gd1), so the
+        // trunk resumes at the join row; before, one undivided stroke ran
+        // through the block as if it always ran.)
+        let id = if single_mode() { format!("h.0@L{row}-{}:line:partial_privilege", row + 1) }
             else { format!("h.0@L{row}:dot:branch_join") };
         check_review_tip(&svg, &id,
             &[mode_text("h.0 holds an immutable reference after the short-circuit expression", "h.0 holds an immutable reference")],
@@ -56413,8 +56420,11 @@ fn outer_skip_leg_does_not_execute_the_inner_else_if_test_1966() {
     let svg = run_with_local_backend("else_if_condition_row_1380").timeline_panel_string();
     // c's false MIR successor skips the entire nested conditional.
     // On c's true successor the inner else-if test still reads r.
-    let skip = "This segment is for the else branch. The underlined code is not part of that branch.";
-    check_review_tip(&svg, mode_text("e@L39-43:branch_line:full_privilege_gray", "e@L38-43:branch_line:full_privilege_gray"), &[skip], &[]);
+    // (Single mode draws no hover underlines: its skip stroke names the
+    // branch only, and must not mention underlined code, gd1.)
+    let skip = mode_text("This segment is for the else branch. The underlined code is not part of that branch.", "This segment is for the else branch.");
+    let forbidden: &[&str] = if single_mode() { &["underlined code"] } else { &[] };
+    check_review_tip(&svg, mode_text("e@L39-43:branch_line:full_privilege_gray", "e@L38-43:branch_line:full_privilege_gray"), &[skip], forbidden);
     check_review_tip(&svg, mode_text("e@L40:branch_line:partial_privilege", "e@L38-39:branch_line:partial_privilege#2"),
         &["r holds a shared borrow"], &[skip]);
 }

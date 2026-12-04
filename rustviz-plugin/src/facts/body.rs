@@ -2264,7 +2264,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
     let typing_env = rustc_middle::ty::TypingEnv::post_analysis(tcx, def_id);
     let r = Rows { tcx, body };
     let mut names = Names::new(tcx, body);
-    let switches = super::control::switch_exits(tcx, body, &names.bindings);
+    let mut switches = super::control::switch_exits(tcx, body, &names.bindings);
     let rows = r.build(&switches);
     for (&local, name) in &names.bindings.locals {
         let ty = body.local_decls[local].ty;
@@ -2712,6 +2712,50 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     local: source.local, fields: fields.iter().map(|(_, _, name)| name.clone()).collect(),
                 });
             }
+        }
+    }
+    // A drawn short circuit is a conditional of its own: its left operand's
+    // test enters the right operand (arm 0) or skips it (arm 1), as an `if`
+    // without `else` would. The tests and their successors are MIR's; the
+    // operand an instruction belongs to is its source scope's. (The
+    // single-source renderer only: the default renderer keeps its own
+    // short-circuit drawing, byte for byte.)
+    if !short_circuit_branches.is_empty() && crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
+        use rustc_hir::{ExprKind, Node};
+        // (The drawn short circuit whose operand `side` (0 left, 1 right)
+        // contains the instruction at `at`, through no other conditional.)
+        let operand_of = |at: Location| -> Option<(rustc_hir::HirId, usize)> {
+            let id = body.location_to_hir_id(at);
+            let mut child = id;
+            for (parent, node) in tcx.hir_parent_iter(id) {
+                match node {
+                    Node::Expr(e) => match e.kind {
+                        ExprKind::Binary(_, lhs, rhs) if short_circuit_branches.contains(&parent) => {
+                            if child == lhs.hir_id { return Some((parent, 0)); }
+                            if child == rhs.hir_id { return Some((parent, 1)); }
+                            return None;
+                        }
+                        ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Closure(..) | ExprKind::Loop(..) => return None,
+                        _ => {}
+                    },
+                    Node::Item(_) | Node::TraitItem(_) | Node::ImplItem(_) => return None,
+                    _ => {}
+                }
+                child = parent;
+            }
+            None
+        };
+        for exit in switches.iter_mut().filter(|e| e.branch.is_none() && !body[e.edge.switch.block].is_cleanup) {
+            let Some((branch, 0)) = operand_of(exit.edge.switch) else { continue };
+            let first = body[exit.edge.successor].statements.iter()
+                .position(|st| !matches!(st.kind, StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop))
+                .unwrap_or(body[exit.edge.successor].statements.len());
+            exit.arm = match operand_of(Location { block: exit.edge.successor, statement_index: first }) {
+                Some((b, 1)) if b == branch => Some(0),
+                Some((b, 0)) if b == branch => continue,
+                _ => Some(1),
+            };
+            exit.branch = Some(branch);
         }
     }
 
@@ -7650,6 +7694,11 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
                     st.lent.entry(c.clone()).or_default().push(Lent { loan: l.loan, kind, holder: holder.clone(), iterator, iterator_handoff, current: current.clone(), ..Default::default() });
                     for (slot, name, kind) in &reference_slots {
                         if *name != c || st.locals.get(c) != Some(&Some(slot.local)) { continue; }
+                        if matches!(l.reference_targets.get(&(slot.local, c.clone())), Some(ReferenceTarget::Part)) {
+                            if let Some(lent) = st.lent.get_mut(c).and_then(|v| v.last_mut()).filter(|x| x.loan == l.loan) {
+                                lent.referent_part = true;
+                            }
+                        }
                         match l.reference_targets.get(&(slot.local, c.clone())) {
                             Some(ReferenceTarget::Binding | ReferenceTarget::Ancestor) if kind.mutable => {
                                 st.lent_references.insert(c.clone());

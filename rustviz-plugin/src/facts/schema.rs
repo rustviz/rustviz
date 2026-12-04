@@ -1274,6 +1274,11 @@ pub struct Lent {
     /// The drop-use origins of this holder carry the loan to a reassignment drop.
     #[serde(skip)]
     pub drop_holder: Option<DropLoanHolder>,
+    /// The column is a reference and the loan is of a strict part of what
+    /// it points to (`self.items` through `self: &mut Bag`): the reference
+    /// itself stays usable for the other parts (#1073).
+    #[serde(skip)]
+    pub referent_part: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
