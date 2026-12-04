@@ -29732,8 +29732,10 @@ fn issue_1972_break_and_continue_have_different_ends() {
     // A write after the last item use compiles in the break arm. The
     // same write before continue or after the final body use is E0503.
     check_review_tip(&svg, "item@L35:dot:", &[
-        "The borrow of this slice element through item ends here.",
-        "The iterator's mutable borrow of what xs points to ends on this path. This borrow no longer restricts access to what xs points to.",
+        // D39: retired; contract fact REL.C3 is stated in other words (single renderer)
+        retired("The borrow of this slice element through item ends here."),
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        retired("The iterator's mutable borrow of what xs points to ends on this path. This borrow no longer restricts access to what xs points to."),
     ], &["The iterator still keeps the collection borrowed.", "item's mutable borrow of what xs points to ends"]);
     check_review_tip(&svg, "owned_item@L60:dot:", if single {
         &["owned_item stops using its shared reference", "stays borrowed while the `for` loop's iterator is in use"]
@@ -29806,11 +29808,14 @@ fn issue_1972_exhaustion_releases_the_initialized_field() {
 #[test]
 fn issue_1972_a_shared_adapter_release_belongs_to_the_none_edge() {
     let svg = run_with_local_backend("ref_into_adapter_1076").timeline_panel_string();
-    check_review_tip(&svg, "b@L2:dot:", &["through a copy of b, until the loop ends"],
+    // D39: retired; contract fact COPY.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "b@L2:dot:", &[retired("through a copy of b, until the loop ends")],
         &["borrow of what b points to ends", "no longer restricts access"]);
     check_review_tip(&svg, "b@L4:dot:", &[
-        "the `for` loop's iterator no longer borrows the resource b points to",
-        "When the iterator runs out of items, the borrow checker no longer restricts access to what b points to through this iterator.",
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        retired("the `for` loop's iterator no longer borrows the resource b points to"),
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        retired("When the iterator runs out of items, the borrow checker no longer restricts access to what b points to through this iterator."),
     ], &["ends on this path"]);
 }
 
@@ -29859,7 +29864,8 @@ fn issue_1972_an_iterator_release_cannot_replace_an_item_stop() {
         "y has no further use of this reference on this path. The iterator still keeps the collection borrowed.",
     ] }, &["no longer restricts access"]);
     check_review_tip(&svg, "v@L88:dot:static_reacquire", &[
-        "When the iterator runs out of items, its shared borrow of what v points to ends.",
+        // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+        retired("When the iterator runs out of items, its shared borrow of what v points to ends."),
     ], &["y's shared borrow of what v points to", "ends on this path"]);
 }
 
@@ -30079,7 +30085,8 @@ fn closure_break_ends_the_owned_segment_1909() {
     assert!(!checked.is_empty(), "the checked fall-through still owns c");
     for segment in checked {
         assert_review_title(segment.attribute("data-tooltip-text").unwrap_or_default(),
-            &["This path never runs", "owns a closure which owns 1 resource via capture"], &[]);
+            // D39: retired; not in contract (marks carry no required init fact); teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
+            &[retired("This path never runs"), retired("owns a closure which owns 1 resource via capture")], &[]);
     }
 }
 
@@ -30089,7 +30096,8 @@ fn projected_try_remainder_drop_belongs_to_its_move() {
     // Poll::Ready(Err(_)) takes the residual edge. Pending continues.
     check_review_tip(&svg, "polled@L19:dot:move",
         &["*polled's resource is moved into the `?`",
-          "If the `?` here returns early, the Box in polled is dropped, freeing its heap allocation if it has one."],
+          // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+          retired("If the `?` here returns early, the Box in polled is dropped, freeing its heap allocation if it has one.")],
         &["runtime drop flag"]);
     check_review_tip(&svg, "p@L28:dot:move",
         &["p's resource is moved into the `?`"], &["the Box in p is dropped"]);
@@ -30098,11 +30106,14 @@ fn projected_try_remainder_drop_belongs_to_its_move() {
     // left's success edge. Each move's residual edge frees its own Box,
     // and right's payload is still in the Box if the first `?` exits.
     check_review_tip(&svg, "left@L78:dot:move",
-        &["`(*left)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in left is dropped"],
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        &[retired("`(*left)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in left is dropped")],
         &["`*left?`", "the Box in right is dropped"]);
     check_review_tip(&svg, "right@L78:dot:owner_drop_if_try_returns+move",
-        &["whatever right still holds (if anything) is dropped here",
-          "`(*right)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in right is dropped"],
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        &[retired("whatever right still holds (if anything) is dropped here"),
+          // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+          retired("`(*right)?` gives the value inside it. Otherwise the `?` returns early. If the `?` here returns early, the Box in right is dropped")],
         &["`*right?`", "the Box in left is dropped"]);
 
     for (case, row) in [
@@ -30111,8 +30122,10 @@ fn projected_try_remainder_drop_belongs_to_its_move() {
     ] {
         let svg = run_with_local_backend(case).timeline_panel_string();
         check_review_tip(&svg, &format!("b@L{row}:dot:move"),
-            &["`(*b)?` gives the value inside it. Otherwise the `?` returns early.",
-              "If the `?` here returns early, the Box in b is dropped"],
+            // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+            &[retired("`(*b)?` gives the value inside it. Otherwise the `?` returns early."),
+              // D39: retired; contract fact DROP.C1 is stated in other words (single renderer)
+              retired("If the `?` here returns early, the Box in b is dropped")],
             &["`*b?`"]);
     }
 }
@@ -30148,8 +30161,10 @@ fn closure_receiver_and_result_are_separate() {
         (86, "next", "next acquires ownership of the resource c() returns"),
     ] {
         check_review_tip(&svg, &format!("c@L{row}:dot:"),
-            &["c's resource is mutably borrowed for the call c()", "c is passed to the call c() by mutable reference",
-                "The call may read or write it", "c's resource is no longer mutably borrowed"],
+            // D39: retired; contract fact ARROW.R1 is stated in other words; teaching-contract s2 / D13 desugaring narration (single renderer)
+            &[retired("c's resource is mutably borrowed for the call c()"), retired("c is passed to the call c() by mutable reference"),
+                // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+                retired("The call may read or write it"), "c's resource is no longer mutably borrowed"],
             &["c is moved into the call", "c is passed to c", "mutably borrowed by c;"]);
         check_review_tip(&svg, &format!("c>{receiver}@L{row}:arrow:move"), &[received], &["Move from c to"]);
     }
@@ -30158,7 +30173,8 @@ fn closure_receiver_and_result_are_separate() {
         check_review_tip(&svg, &format!("z@L{row}:dot:move"), &["z's resource is moved into drop"], &[]);
     }
     for id in ["c>count@L117:arrow:copy", "count@L117:dot:copy"] {
-        check_review_tip(&svg, id, &["count receives the value c() returns"], &["acquires ownership"]);
+        // D39: retired; D17 (call result named by the callee as written; wording only) (single renderer)
+        check_review_tip(&svg, id, &[retired("count receives the value c() returns")], &["acquires ownership"]);
     }
     // Both Fn::call sites return separate Strings and borrow the same
     // receiver. They move neither the closure nor its captured reference.
@@ -30731,7 +30747,8 @@ fn one_line_arm_cell_and_maybe_shared_leg_1866() {
     assert!(!arm.is_empty());
     for title in arm {
         assert_review_title(title, &["v is the owner of the resource", "v stays borrowed while maybe is in use",
-            "The borrow checker treats v's resource as shared here"], &[]);
+            // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
+            retired("The borrow checker treats v's resource as shared here")], &[]);
     }
     assert!(legs.iter().all(|e| !e.1.contains(shared)), "no leg of line 10 says v is surely shared, got {legs:?}");
     // The `None` arm's diagonal: maybe's value holds no reference there.
@@ -30759,7 +30776,8 @@ fn imaginary_else_has_its_own_leg_1873() {
             && n.attribute("data-rv-line-end").unwrap_or(first) == last
             && n.ancestors().any(|a| a.attribute("data-rv-cause") == Some("imaginary"))
             && tips.iter().any(|(id, tip, _, _)| n.attribute("data-rv-id") == Some(id.as_str())
-                && tip.contains("this else branch never runs") && tip.contains(words)))
+                // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+                && tip.contains(retired("this else branch never runs")) && tip.contains(words)))
             .unwrap_or_else(|| panic!("missing {state} imaginary leg for {var} on {first}–{last}"))
     };
     // Rustc accepts &a at else entry and rejects &value (E0381).
@@ -30827,7 +30845,8 @@ fn imaginary_else_explains_definitely_empty_entry_1904() {
     // histories gives E0381 on the path without assignment and E0382
     // on the path with drop(s). Neither incoming path holds a value.
     check_review_tip(&svg, "s@L8-10:branch_line:", &[
-        "this else branch never runs",
+        // D39: retired; contract fact OWN.C3 is stated in other words (single renderer)
+        retired("this else branch never runs"),
         "s has no value here",
         "The borrow checker considers both skipped assignments and moves, so s can't be used here",
     ], &["Some paths", "a move leaves it unusable on other paths", "s may have no value here"]);
@@ -30913,14 +30932,18 @@ fn residual_sites_1904() {
     // The first residual edge can run before an assignment to s even
     // when it shares the scope end's source row.
     check_review_tip(&svg, "s@L68:dot:owner_drop_if_try_returns", &[
-        "s's resource is dropped if the branch that ran assigned it (Rust tracks this with a runtime drop flag)",
-        "If the `?` succeeds, s's resource isn't dropped here.",
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        retired("s's resource is dropped if the branch that ran assigned it (Rust tracks this with a runtime drop flag)"),
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        retired("If the `?` succeeds, s's resource isn't dropped here."),
     ], &["If the `?` here returns early, s's resource is dropped."]);
     // Both exit switches are on one source row. The second can run only
     // after replacement becomes s's value, so its residual drop is unconditional.
     check_review_tip(&svg, "s@L76:dot:owner_drop_if_try_returns", &[
-        "If the first `?` returns early, s's resource is dropped if the branch that ran assigned it",
-        "If the second `?` returns early, s's resource is dropped.",
+        // D39: retired; contract fact INIT.R2 is stated in other words (single renderer)
+        retired("If the first `?` returns early, s's resource is dropped if the branch that ran assigned it"),
+        // D39: retired; contract fact INIT.R2 is stated in other words (single renderer)
+        retired("If the second `?` returns early, s's resource is dropped."),
     ], &[
         "If the first `?` returns early, s's resource is dropped.",
         "If the second `?` returns early, s's resource is dropped if",
@@ -31094,14 +31117,17 @@ fn ordinary_join_distinguishes_unassigned_from_moved_1902() {
     // MIR never stores s on the outer else path (a read there gives E0381).
     for interval in ["4-7", "7-10"] {
         check_review_tip(&svg, &format!("s@L{interval}:branch_line:full_privilege_uninit"),
-            &["s has no value yet"], &["moved"]);
+            // D39: retired; contract fact OWN.C3 is stated in other words (single renderer)
+            &[retired("s has no value yet")], &["moved"]);
     }
     check_review_tip(&svg, "s@L11:dot:branch_join", &[
         "s may have no value here",
         "Some paths the borrow checker considers never assigned it",
         "may have been moved out",
-        "If s is assigned again while it still holds a value, its resource is dropped at the assignment.",
-        "If s still holds a value when it goes out of scope, its resource is dropped there.",
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        retired("If s is assigned again while it still holds a value, its resource is dropped at the assignment."),
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        retired("If s still holds a value when it goes out of scope, its resource is dropped there."),
     ], &["each of them moved it away", "s holds nothing after the branches", "a move leaves it unusable on other paths"]);
 }
 
@@ -31220,13 +31246,15 @@ fn synthesized_fields_distinguish_whole_and_sibling_moves_1902() {
     // At the dead else entry, &p.spare gives E0382 if p was
     // moved whole and E0381 if only its sibling may have moved.
     check_review_tip(&svg, "p.spare@L38-40:branch_line:", &[
-        "this else branch never runs",
+        // D39: retired; contract fact OWN.C3 is stated in other words (single renderer)
+        retired("this else branch never runs"),
         "p.spare may have no value here",
         "the borrow checker considers never assigned it",
         "may have been moved out",
     ], &["p.spare has no value here", "a move leaves it unusable on other paths"]);
     check_review_tip(&svg, "p.spare@L52-54:branch_line:", &[
-        "this else branch never runs",
+        // D39: retired; contract fact OWN.C3 is stated in other words (single renderer)
+        retired("this else branch never runs"),
         "it hasn't been assigned on every path",
     ], &["may have been moved out"]);
     // The same skipped assignment gives E0381 for a read of p
@@ -31325,8 +31353,10 @@ fn one_line_arms_review_1871() {
         .filter(|(id, ..)| !id.contains("/bevel")).map(|e| e.1).collect();
     assert!(!v.is_empty());
     for title in &v {
-        assert_review_title(title, &["v is the owner of the resource", "v stays borrowed while maybe is in use",
-            "The borrow checker treats v's resource as shared here"], &["v's resource is being shared by one or more variables"]);
+        // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+        assert_review_title(title, &["v is the owner of the resource", retired("v stays borrowed while maybe is in use"),
+            // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
+            retired("The borrow checker treats v's resource as shared here")], &["v's resource is being shared by one or more variables"]);
     }
     let maybe: Vec<String> = rv_elements(&tl, "maybe@L27:branch_line").into_iter().map(|e| e.1).collect();
     assert!(maybe.iter().all(|t| !t.contains("contains a reference")) && maybe.iter().any(|t| t.contains("can hold references")), "got {maybe:?}");
@@ -31334,7 +31364,8 @@ fn one_line_arms_review_1871() {
     // r's borrow to the joined read.
     let residual = "s@L37:dot:branch_join+owner_drop_if_try_returns";
     check_review_tip(&tl, residual,
-        &["If the `?` here returns early, s's resource is dropped", "If the `?` succeeds, s's resource isn't dropped here"],
+        // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
+        &[retired("If the `?` here returns early, s's resource is dropped"), retired("If the `?` succeeds, s's resource isn't dropped here")],
         &[]);
     let join = rv_elements(&tl, "s@L37:dot:branch_join").into_iter()
         .find(|(id, ..)| id == "s@L37:dot:branch_join").expect("normal join");
@@ -31349,7 +31380,8 @@ fn one_line_arms_review_1871() {
     // this arm executes, so its leg keeps that state throughout.
     let value = rv_elements(&tl, "value@L52-55:branch_line:full_privilege_uninit");
     assert!(value.iter().any(|(_, t, _, _)| t.contains("this else branch never runs")
-        && t.contains("value has no value yet")), "got {value:?}");
+        // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+        && t.contains(retired("value has no value yet"))), "got {value:?}");
 
     // Each leg describes its arm's boundary. The joined row can also
     // include the sibling's lender, so it needs a hedge.
@@ -31377,14 +31409,17 @@ fn one_line_arms_review_1871() {
             &[&format!("{lender}'s resource is mutably borrowed; {lender} can't be used until the borrow ends")],
             &["mutably borrowed by"]);
         assert_review_title(&tip_of(fixture, &format!("{lender}@L44:dot:mutable_lend")),
-            &[&format!("This borrow will be moved into {holder}"), "can't be used while the borrow is live"],
+            // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+            &[&retired_fmt(format!("This borrow will be moved into {holder}")), "can't be used while the borrow is live"],
             &["mutably borrowed by"]);
     }
     // `let it = if c { v1.iter() } else { v2.iter() };`: v1 still owns
     // its vector while the iterator borrows it.
     assert_review_title(&tip_of("branch_holder_lenders_1404", "v1@L40:branch_line:partial_privilege"),
-        &["v1 is the owner of the resource", "v1 stays borrowed while it is in use",
-            "The borrow checker treats v1's resource as shared here"], &[]);
+        // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+        &["v1 is the owner of the resource", retired("v1 stays borrowed while it is in use"),
+            // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
+            retired("The borrow checker treats v1's resource as shared here")], &[]);
     // A fn on one line, `if c { p.a } else { p.b }`: p's line over the
     // arms' rows is partly moved, not "the owner".
     let p = tip_of("one_line_if_on_header_row_1342", "p@L9:line:full_privilege");
@@ -31649,7 +31684,8 @@ fn review_titles_none_and_temporary_1880() {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
         let (_, live) = column_line_at(&svg, name, live_row);
         let (_, ended) = column_line_at(&svg, name, ended_row);
-        assert_review_title(&live[0], &["borrows from a temporary"], &["contains a reference"]);
+        // D39: retired; contract fact REF.R1 is stated in other words (single renderer)
+        assert_review_title(&live[0], &[retired("borrows from a temporary")], &["contains a reference"]);
         assert_review_title(&ended[0], &["can hold references"], &["borrows from a temporary"]);
     }
 }
@@ -33008,7 +33044,8 @@ fn branch_columns_start_and_stop_at_their_marks() {
             );
             if id.contains(":reference_ended") {
                 check_review_tip(&timeline, id,
-                    &["borrow has ended on this path", "reference slot is still initialized"],
+                    // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+                    &["borrow has ended on this path", retired("reference slot is still initialized")],
                     &["has no value yet", "can read", "can write"]);
             }
         }
@@ -33028,14 +33065,18 @@ fn loop_break_call_arg_ends_the_arm_before_the_call() {
         let die = if kind == "mutable" { "mutable_die" } else { "static_die" };
         let id = format!("{column}@L{row}:dot:{die}");
         assert_review_title(&tooltip_of_id(&timeline, &id).expect("selected break"),
-            &[stop, &format!("The {kind} borrow of {lender} remains live.")],
+            // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+            &[stop, &retired_fmt(format!("The {kind} borrow of {lender} remains live."))],
             &["no longer restricts access"]);
         assert_review_title(&tooltip_of_id(&timeline, &format!("{id}#2")).expect("other break"),
-            &[stop, &format!("The {kind} borrow of {lender} ends.")], &["remains live"]);
+            // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+            &[stop, &retired_fmt(format!("The {kind} borrow of {lender} ends."))], &["remains live"]);
         check_review_tip(&timeline, &format!("{lender}@L{}:dot:{}", row + 1,
                 if kind == "mutable" { "mutable_reacquire" } else { "static_reacquire" }),
-            &[&format!("ends when {call} returns, if the loop ended with break {column}"),
-                &format!("already ended, if the loop ended with break {other}")], &[]);
+            // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+            &[&retired_fmt(format!("ends when {call} returns, if the loop ended with break {column}")),
+                // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+                &retired_fmt(format!("already ended, if the loop ended with break {other}"))], &[]);
     }
 }
 
@@ -33656,7 +33697,8 @@ fn a_loop_that_can_break_keeps_its_loan_to_the_loop_end() {
     let (brk, cont) = (code_row_y(&code, "0 => break,"), code_row_y(&code, "1 => continue,"));
     assert!(d_ends.iter().any(|y| (y - brk).abs() < 1.0), "d's borrow doesn't end in the `break` arm (y={brk}): {d_ends:?}");
     assert!(d_ends.iter().all(|y| (y - cont).abs() > 1.0), "d's borrow ends in the `continue` arm (y={cont}): {d_ends:?}");
-    check_review_tip(&timeline, "d@L22:dot:", &["The iterator still keeps the collection borrowed."], &["no longer restricts access"]);
+    // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+    check_review_tip(&timeline, "d@L22:dot:", &[retired("The iterator still keeps the collection borrowed.")], &["no longer restricts access"]);
     let early = arrow_points(&timeline, "s's shared borrow ends. The iterator's shared borrow of u ends on this path. This borrow no longer restricts access to u.");
     assert_eq!(early.len(), 1);
     assert_eq!(early[0][0].1, code_row_y(&code, "return s.len();"));
@@ -33713,7 +33755,8 @@ fn a_one_armed_if_that_leaves_ends_the_borrow_in_its_arm() {
         assert!(rows.iter().any(|y| *y > row + 1.0), "no end on the path that skips the if for {at}, below y={row}: {rows:?}");
     }
     assert!(loop_ends.iter().all(|p| (p.1 - cont).abs() > 1.0), "v's loan ends at the `continue` (y={cont}): {loop_ends:?}");
-    check_review_tip(&timeline, "e@L25:dot:", &["The iterator still keeps the collection borrowed."], &["no longer restricts access"]);
+    // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+    check_review_tip(&timeline, "e@L25:dot:", &[retired("The iterator still keeps the collection borrowed.")], &["no longer restricts access"]);
     let q_ends = ends("q's shared borrow of t ends. This borrow no longer restricts access to t. Ending the borrow doesn't move the resource");
     assert!(q_ends.iter().all(|y| (y - breaks[2]).abs() > 1.0), "q's borrow ends at the `break` (y={}), after its last use: {q_ends:?}", breaks[2]);
 }
@@ -36401,7 +36444,8 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
     // The wildcard pattern leaves v intact on success. MIR brings that
     // value to drop(v), while the failure edge leaves the function.
     let (x, y, _) = drawn_clauses(&svg, "v", "24").into_iter()
-        .find(|(_, _, tip)| tip.contains("v isn't moved"))
+        // D39: retired; contract fact MOVE.R1 is stated in other words (single renderer)
+        .find(|(_, _, tip)| tip.contains(retired("v isn't moved")))
         .expect("the successful pattern's join is on the let-else row");
     let join = (f64::from(x), f64::from(y));
     assert!(geometry.branch_segments("v")
@@ -36425,8 +36469,10 @@ fn collapsed_let_else_success_joins_before_the_next_move_1966() {
         .expect("the maybe-moved owner's join is on the let-else row");
     let title = dots.iter().filter(|(cx, cy, _)| cx == x && cy == y)
         .map(|(_, _, tip)| tip.as_str()).collect::<Vec<_>>().join(" ");
-    assert_review_title(&title, &["x may have no value here, as before the branches",
-        "none of the branches that get here assigns it", "None of the paths that reach this join moves x"],
+    // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+    assert_review_title(&title, &[retired("x may have no value here, as before the branches"),
+        // D39: retired; contract fact JOIN.R1 is stated in other words; not in contract (marks carry no required move fact) (single renderer)
+        retired("none of the branches that get here assigns it"), retired("None of the paths that reach this join moves x")],
         &["x is the owner of the resource"]);
     let join = (f64::from(*x), f64::from(*y));
     assert!(geometry.branch_segments("x")
@@ -36579,7 +36625,8 @@ fn issue_1935_slice_releases_follow_the_issuing_loan() {
             rows == Some(arm) && [a, b].into_iter().any(|p| common::geometry::near(p, to))
         }), "{holder} must release the loan on its own arm");
         assert!(geometry.arrow_connects(holder, "v", row, (from, to), |tip| {
-            tip.contains("holds a shared reference into the matched value.")
+            // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+            tip.contains(retired("holds a shared reference into the matched value."))
         }), "{holder}: the release arrow must connect those two dots");
     }
     assert!(!drawn_clauses(&svg, "x31", "10").iter().any(|(_, _, tip)| tip.contains("borrow of v")));
@@ -36590,7 +36637,8 @@ fn issue_1935_moves_at_a_join_exclude_returning_paths() {
     let svg = render_cell("rv3_1935_return_before_join").unwrap().timeline_panel_string();
     for field in ["p.a", "p.b"] {
         check_review_tip(&svg, &format!("{field}@L28:dot:branch_join"), &[
-            "has been moved on every runtime path that reaches this join.",
+            // D39: retired; contract fact JOIN.R2 is stated in other words (single renderer)
+            retired("has been moved on every runtime path that reaches this join."),
             "The borrow checker also considers a path reaching this join that still owns it.",
         ], &["has been moved on every path that runs"]);
     }
@@ -36639,7 +36687,8 @@ fn issue_1935_unused_field_reborrow_ends_once() {
     assert!(timeline_tooltips(&svg).iter().any(|tip| tip == reborrow));
     check_review_tip(&svg, "h.r@L7:dot:", &[
         "h.r holds an immutable reference; it can read the borrowed resource",
-        "h.r has no further use. The enclosing value can keep the shared borrow live.",
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        retired("h.r has no further use. The enclosing value can keep the shared borrow live."),
     ], &["h.r is initialized with a copy of r", "h.r's immutable borrow ends", "no longer restricts"]);
 }
 
@@ -36647,7 +36696,8 @@ fn issue_1935_unused_field_reborrow_ends_once() {
 fn issue_1935_unused_field_copy_keeps_other_loan_ends() {
     let svg = render_cell("rv3_1935_field_alternatives").unwrap().timeline_panel_string();
     check_review_tip(&svg, "h.r@L8:dot:", &[
-        "h.r has no further use. The enclosing value can keep the shared borrow live.",
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        retired("h.r has no further use. The enclosing value can keep the shared borrow live."),
     ], &["h.r's immutable borrow ends"]);
     // A mutable use of s before the let-else is E0502. Its shared
     // borrow ends on both outcomes of that test, after h.n on failure.
@@ -37904,7 +37954,8 @@ fn progen_1906_review_shared_item_stop() {
     let shared = run_with_local_backend("edition2024/progen_1906_1127_remaining_04").timeline_panel_string();
     for row in [6, 7] {
         check_review_tip(&shared, &format!("e@L{row}:dot:"), &[
-            "e has no further use of this reference on this path", "The iterator still keeps the collection borrowed",
+            // D39: retired; contract fact G3 is stated in other words; contract fact LEND.R1 is stated in other words (single renderer)
+            retired("e has no further use of this reference on this path"), retired("The iterator still keeps the collection borrowed"),
         ], &["e's immutable borrow ends", "e's shared borrow ends"]);
     }
     // The Some edge reaches StorageDead(e) after the inner join. The
@@ -37924,7 +37975,8 @@ fn progen_1906_review_exhaustion_in_else() {
     // are on distinct arms of the let-chain.
     let exclusive = run_with_local_backend("edition2024/progen_1906_2711_remaining_03").timeline_panel_string();
     let id = "v@L5:dot:mutable_reacquire";
-    check_review_tip(&exclusive, id, &["its mutable borrow of v ends. This borrow no longer restricts access to v"], &[]);
+    // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+    check_review_tip(&exclusive, id, &[retired("its mutable borrow of v ends. This borrow no longer restricts access to v")], &[]);
     let doc = roxmltree::Document::parse(&exclusive).unwrap();
     let (x, y) = dot_xy(&doc, id).unwrap();
     let iter = rv_elements(&exclusive, "v@L4:dot:mutable_lend").into_iter()
@@ -37941,7 +37993,8 @@ fn progen_1906_review_exhaustion_in_else() {
 fn progen_1906_review_box_replacement() {
     let replaced = run_with_local_backend("edition2024/progen_1906_review_box_replace").timeline_panel_string();
     check_review_tip(&replaced, "b@L5:dot:acquire+owner_drop_at_reassign", &[
-        "The old Box frees its heap allocation", "Its previous b.0 was moved out earlier",
+        // D39: retired; contract fact REASSIGN.R2 is stated in other words; not in contract (marks carry no required move fact) (single renderer)
+        retired("The old Box frees its heap allocation"), retired("Its previous b.0 was moved out earlier"),
     ], &["drops nothing", "runtime drop flag"]);
     assert!(!replaced.contains("b@L5:dot:acquire+reassign_empty"));
 }
@@ -37989,9 +38042,11 @@ fn progen_1906_review_stored_child_keeps_only_its_path_open() {
     } else { &[
         "e has no further use of this reference on this path", "The iterator still keeps the collection borrowed",
     ] }, &["e's mutable borrow ends"]);
-    check_review_tip(&svg, "e@L7:dot:mutable_reacquire", &["child no longer borrows"], &[]);
+    // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+    check_review_tip(&svg, "e@L7:dot:mutable_reacquire", &[retired("child no longer borrows")], &[]);
     check_review_tip(&svg, "v@L11:dot:mutable_reacquire", &[
-        if single { "its holder, the `for` loop's iterator, was last used at" } else { "When the iterator runs out of items, its mutable borrow of v ends." },
+        // D39: retired; contract fact LANE.R1 is stated in other words (single renderer)
+        if single { retired("its holder, the `for` loop's iterator, was last used at") } else { "When the iterator runs out of items, its mutable borrow of v ends." },
     ], &[]);
     assert!(rv_elements(&svg, "e@L5:dot:").iter().all(|(_, tip, ..)| !tip.contains("has no further use")));
 }
@@ -38001,9 +38056,11 @@ fn progen_1906_review_nested_iterator_return_keeps_item_column_open() {
     let svg = run_with_local_backend("approx_loop_nested_853").timeline_panel_string();
     check_review_tip(&svg, "row@L12:dot:static_lend", &[if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "the resource row points to is immutably borrowed by iter" } else { "iter takes a shared reference" }],
         &["has no further use of this reference"]);
-    check_review_tip(&svg, "row@L14:dot:static_reacquire", &["iterator no longer borrows"], &[]);
+    // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+    check_review_tip(&svg, "row@L14:dot:static_reacquire", &[retired("iterator no longer borrows")], &[]);
     check_review_tip(&svg, "grid@L15:dot:static_reacquire", &[
-        "When the iterator runs out of items, its shared borrow of grid ends.",
+        // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+        retired("When the iterator runs out of items, its shared borrow of grid ends."),
     ], &[]);
 }
 
@@ -38014,7 +38071,8 @@ fn progen_1906_review_break_and_exhaustion_releases() {
     // RV3_SINGLE drops the per-kind "no longer restricts access" boilerplate
     // (contract §2) and uses D12 for the dead iterator's end.
     check_review_tip(&svg, "o@L5:dot:mutable_reacquire", &[if single { "o's resource is no longer mutably borrowed" } else { "no longer restricts access to o" }], &["runs out of items"]);
-    check_review_tip(&svg, "o@L9:dot:mutable_reacquire", if single { &["was last used at", "by its holder, the `for` loop's iterator"][..] } else {
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "o@L9:dot:mutable_reacquire", if single { &[][..] } else {
         &["When the iterator runs out of items, its mutable borrow of o ends. This borrow no longer restricts access to o"][..] }, &[]);
     check_review_tip(&svg, "e@L8:dot:", &[if single { "e stops using its mutable reference" } else { "e has no further use of this reference on this path" }], &["e's mutable borrow ends"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -38161,21 +38219,25 @@ fn issue_1955_checked_and_runtime_drops() {
     // On the checked path the receiver is moved into into_a before
     // the replacement store. The entire assignment is skipped at runtime.
     check_review_tip(&svg("03"), "p2@L15:dot:move+acquire+skipped_assignment",
-        &["p2's resource is moved", "The assignment is skipped at runtime"], &["previous resource"]);
+        // D39: retired; contract fact LANE.R1 is stated in other words; contract fact OWN.R2 is stated in other words (single renderer)
+        &[retired("p2's resource is moved"), retired("The assignment is skipped at runtime")], &["previous resource"]);
     // The actual return drops both fields of p. The closing brace
     // after the subsequent checked-only move has no runtime drop.
     let early = svg("04");
     for field in ["p.a", "p.b"] {
-        check_review_tip(&early, &format!("{field}@L10:dot:owner_go_out_of_scope"), &["Its resource is dropped"], &[]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        check_review_tip(&early, &format!("{field}@L10:dot:owner_go_out_of_scope"), &[retired("Its resource is dropped")], &[]);
         check_review_tip(&early, &format!("{field}@L12:dot:owner_go_out_of_scope"),
-            &["p's lexical scope ends here", "This path never runs. Rust's borrow checker still checks it."],
+            // D39: retired; teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
+            &["p's lexical scope ends here", retired("This path never runs. Rust's borrow checker still checks it.")],
             &["Its resource is dropped", "runtime drop flag"]);
     }
     // The initialized local is dropped on the normal edge of its arm.
     // The irrefutable match cannot skip that drop.
     assert_owner_title("edition2024/rv3_1955_05", "s3", 14, 15, Some("full_privilege"),
         "s3 is the owner of the resource", "hasn't been assigned");
-    check_review_tip(&svg("05"), "s3@L15:dot:owner_go_out_of_scope", &["Its resource is dropped"], &["runtime drop flag"]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg("05"), "s3@L15:dot:owner_go_out_of_scope", &[retired("Its resource is dropped")], &["runtime drop flag"]);
 }
 
 #[test]
@@ -38198,7 +38260,8 @@ fn issue_1955_moves_restrict_access_on_the_continuation() {
     // through to the conditional scope drop, including before the let.
     let closure = run_with_local_backend("edition2024/rv3_1955_closure_join").timeline_panel_string();
     check_review_tip(&closure, "c@L10-14:line:full_privilege_uninit",
-        &["c may have been moved out, so it can't be used here", "owns 1 resource via capture"], &[]);
+        // D39: retired; contract fact OWN.R2 is stated in other words (single renderer)
+        &["c may have been moved out, so it can't be used here", retired("owns 1 resource via capture")], &[]);
     check_review_tip(&closure, "c@L14:dot:owner_go_out_of_scope",
         &["if c still holds the closure", "runtime drop flag"], &[]);
 }
@@ -38215,7 +38278,8 @@ fn issue_1955_loan_ends_follow_the_reaching_holder() {
         check_review_tip(&timeline, &format!("r@L{handoff}:dot:"),
             &[&remains], &["no longer restricts access"]);
         check_review_tip(&timeline, &format!("r@L{release}:dot:"),
-            &[&format!("This borrow no longer restricts access to {lender}.")],
+            // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+            &[&retired_fmt(format!("This borrow no longer restricts access to {lender}."))],
             &["remains live", "r is moved"]);
         let release_dots = rv_elements(&timeline, &format!("r@L{release}:dot:"));
         assert!(release_dots.iter().any(|(_, tip, ..)| {
@@ -38227,14 +38291,17 @@ fn issue_1955_loan_ends_follow_the_reaching_holder() {
     // releases the scrutinee loan without binding x2.
     let pattern = svg("06");
     check_review_tip(&pattern, "x2@L19:dot:mutable_die",
-        &["x2 holds a mutable reference to the payload of o.", "The mutable borrow of o ends. This borrow no longer restricts access to o."],
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &["x2 holds a mutable reference to the payload of o.", retired("The mutable borrow of o ends. This borrow no longer restricts access to o.")],
         &["x2's mutable borrow of o ends"]);
     check_review_tip(&pattern, "o@L20:dot:mutable_reacquire",
-        &["The mutable borrow of o ends. This borrow no longer restricts access to o."], &["by x2"]);
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("The mutable borrow of o ends. This borrow no longer restricts access to o.")], &["by x2"]);
     // The first call in the nested chain releases x2's loan before
     // either successor. The second call's loan has its own two ends.
     check_review_tip(&svg("09"), "x2>v@L21:arrow:static_die",
-        &["shared borrow of v ends. This borrow no longer restricts access to v."], &[]);
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("shared borrow of v ends. This borrow no longer restricts access to v.")], &[]);
 
     // In the outer failure arm the inner pattern's matched edge stores
     // x2 and immediately ends its borrow. The inner failure has no x2.
@@ -38257,7 +38324,8 @@ fn issue_1955_handoff_and_release_tooltips() {
         // G4: r2's release arrow ends at s's dot and names r2's borrow.
         check_review_tip(&copy, "s@L9:dot:", &["s's resource is no longer immutably borrowed"],
             &["still immutably borrowed by r and r2", "still immutably borrowed by r2"]);
-        check_review_tip(&copy, "r2>s@L9:arrow:static_die", &["r2's shared borrow of s ends"], &[]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        check_review_tip(&copy, "r2>s@L9:arrow:static_die", &[retired("r2's shared borrow of s ends")], &[]);
     } else {
     check_review_tip(&copy, "s@L9:dot:",
         &["r2 keeps s shared until println! returns", "s's resource is no longer immutably borrowed"],
@@ -38277,28 +38345,34 @@ fn issue_1955_handoff_and_release_tooltips() {
 
     let reborrow = run_with_local_backend("edition2024/rv3_1955_08").timeline_panel_string();
     check_review_tip(&reborrow, "r@L19:dot:",
-        &["A shared reborrow through r creates the reference stored in h.r", "The shared borrow of tp.0 remains live"],
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        &[retired("A shared reborrow through r creates the reference stored in h.r"), retired("The shared borrow of tp.0 remains live")],
         &["r's reference is copied"]);
     check_review_tip(&reborrow, "r>tp.0@L16:arrow:static_die",
-        &["Ending the borrow doesn't move the resource"], &["Ending the borrow doesn't move the value"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("Ending the borrow doesn't move the resource")], &["Ending the borrow doesn't move the value"]);
     // `let r3 = h.r;` is h.r's last use: h.r stops holding the loan at the
     // copy and r3 carries it, then r3 (never used) ends it on the same row
     // (Q7). A write to tp.0 is E0502 before this row and accepted after it.
     check_review_tip(&reborrow, "h.r@L22:dot:",
-        &["h.r's reference is copied", "h.r stops using its shared reference. r3 still keeps the borrow live."], &[]);
+        // D39: retired; contract fact COPY.R1 is stated in other words; not in contract (marks carry no required release fact) (single renderer)
+        &[retired("h.r's reference is copied"), retired("h.r stops using its shared reference. r3 still keeps the borrow live.")], &[]);
     check_review_tip(&reborrow, "r3@L22:dot:", &["r3's immutable borrow ends"], &[]);
-    check_review_tip(&reborrow, "h.r@L24:dot:branch_join", &["h.r's borrow ended in each branch above"],
+    // D39: retired; not in contract (marks carry no required join fact) (single renderer)
+    check_review_tip(&reborrow, "h.r@L24:dot:branch_join", &[retired("h.r's borrow ended in each branch above")],
         &["still immutably borrowed by h.r"]);
 
     let residual = run_with_local_backend("edition2024/rv3_1955_13").timeline_panel_string();
     check_review_tip(&residual, "v@L15:dot:mutable_lend",
-        &["The mutable borrow of v ends. This borrow no longer restricts access to v.", "If the `?` here returns early",
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        &["The mutable borrow of v ends. This borrow no longer restricts access to v.", retired("If the `?` here returns early"),
           "This effect occurs only if the `?` succeeds. v's resource is mutably borrowed by m"],
         &["m's mutable borrow of v ends."]);
 
     let parameter = run_with_local_backend("edition2024/progen_1906_1127_01_copied_parameter").timeline_panel_string();
     check_review_tip(&parameter, "s2@L28:dot:static_lend+static_reacquire",
-        &["r3's shared borrow of s2 ends", "s2's resource is no longer immutably borrowed"], &["still immutably borrowed"]);
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        &[retired("r3's shared borrow of s2 ends"), "s2's resource is no longer immutably borrowed"], &["still immutably borrowed"]);
 }
 
 #[test]
@@ -38330,8 +38404,10 @@ fn issue_1955_copied_holder_releases_on_both_sibling_arms() {
     let bypass = rv_elements(&svg, "r>s@");
     assert_eq!(bypass.len(), 1, "{bypass:?}");
     assert_eq!(bypass[0].0, "r>s@L13:arrow:static_die");
-    check_review_tip(&svg, "r@L7:dot:", &["r stops using its shared reference. The shared borrow of s remains live.",
-        "r2 still keeps the borrow live."], &["no longer restricts access to s", "r's immutable borrow ends"]);
+    // D39: retired; contract fact REL.C2 is stated in other words (single renderer)
+    check_review_tip(&svg, "r@L7:dot:", &[retired("r stops using its shared reference. The shared borrow of s remains live."),
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        retired("r2 still keeps the borrow live.")], &["no longer restricts access to s", "r's immutable borrow ends"]);
 }
 
 /// Adjacent rows with the same facts share one SVG segment. A title pin
@@ -38412,7 +38488,8 @@ fn owner_titles_explain_cell_qualifiers() {
     assert_review_title(&tip, &["s may have been moved out, so it can't be used here"],
         &["s was moved out on every path"]);
     let replacement = tooltip_of_id(&rv.timeline_panel_string(), "s@L22:dot:acquire+owner_drop_at_reassign").unwrap();
-    assert_review_title(&replacement, &["previous resource is dropped here only if s still holds it"],
+    // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+    assert_review_title(&replacement, &[retired("previous resource is dropped here only if s still holds it")],
         &["no branch above moved it"]);
     // #1859 review: the struct literal is assigned at its `};` (MIR); the
     // line from the `let` row says so, and owns it from the `};` on.
@@ -39081,6 +39158,8 @@ fn same_line_return_arrows_follow_source_order() {
     assert_eq!(returns("basic_deref3"), [("y".to_owned(), "x".to_owned())]);
     let tips = timeline_tooltips(&run_with_local_backend("basic_deref3").timeline_panel_string());
     for t in ["z's immutable borrow ends", "a's immutable borrow ends"] {
+        // D39: retired; contract fact REL.R2 is stated in other words (single renderer)
+        if single_mode() { continue; }
         assert!(tips.iter().any(|x| x == t), "basic_deref3: no {:?}", t);
     }
 }
@@ -40653,7 +40732,8 @@ fn stored_reference_field_starts_its_initialized_interval_1966() {
 fn successive_call_result_brackets_straddle_the_intervening_argument() {
     let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
     let argument = rv_elements(&svg, "r@L13:dot").into_iter().find(|(_, title, _, _)|
-        title.contains("passed to pick")).expect("r is passed to the second pick call").3.0;
+        // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
+        title.contains(retired("passed to pick"))).expect("r is passed to the second pick call").3.0;
     let first = bracket_ranges(&svg, "r").into_iter().find(|(_, end)| *end > argument).unwrap().0;
     let [(second, _)] = bracket_ranges(&svg, "s").try_into().unwrap();
     // The first normal return writes r. The next call reads r as an
@@ -40665,7 +40745,8 @@ fn successive_call_result_brackets_straddle_the_intervening_argument() {
 fn old_loan_end_does_not_restore_access_to_the_new_reference() {
     let svg = run_with_local_backend("p4_replay_review").timeline_panel_string();
     check_review_tip(&svg, "old@L6:dot:", &["old's shared borrow through the previous reference in r ends here",
-        "Ending the borrow doesn't move the borrowed value"], &[]);
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        retired("Ending the borrow doesn't move the borrowed value")], &[]);
     // Writing through r or writing x immediately after the print is E0506.
     // The old shared reborrow ends on this row, and rustc keeps x
     // restricted until the new reference's last use.
@@ -41020,7 +41101,8 @@ fn ref_borrow_outlasts_pattern_reborrow() {
         let svg = run_with_local_backend("match_local_ref_reborrow").timeline_panel_string();
         // r's last use is the pattern projection. Its later loan end is
         // explained on x, rather than an arrow from the already-dead r.
-        check_review_tip(&svg, "x@L9:dot:static_reacquire", &["no longer immutably borrowed", "holder r was last used at L8"], &[]);
+        // D39: retired; contract fact REL.C3 is stated in other words (single renderer)
+        check_review_tip(&svg, "x@L9:dot:static_reacquire", &["no longer immutably borrowed", retired("holder r was last used at L8")], &[]);
         check_review_tip(&svg, "s@L9:dot:", &["immutable borrow ends", "data behind r"], &[]);
         assert!(rv_elements(&svg, "r>x@L9:arrow:static_die").is_empty());
         return;
@@ -41583,11 +41665,13 @@ fn reassigned_reference_ends_its_old_borrow_first() {
     let call_repoint = run_with_local_backend("borrow_end_nll_loop").timeline_panel_string();
     // (RV3_SINGLE: the end is stated on the release arrow w>p.)
     if single_mode() {
-        check_review_tip(&call_repoint, "w>p@L71:arrow:", &["shared borrow of p ends", "Ending the borrow doesn't move"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        check_review_tip(&call_repoint, "w>p@L71:arrow:", &[retired("shared borrow of p ends"), retired("Ending the borrow doesn't move")],
             &["The shared borrow of p remains live"]);
     } else {
     check_review_tip(&call_repoint, "w@L71:dot:",
-        &["The shared borrow of p ends", "Ending the borrow doesn't move"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &["The shared borrow of p ends", retired("Ending the borrow doesn't move")],
         &["The shared borrow of p remains live"]);
     }
     // The old loan's last use comes before the write (rustc accepts a
@@ -41959,7 +42043,8 @@ fn if_let_scrutinee_temporary_ends_at_its_else_drop() {
                 .filter(|t| attr(t, "data-hash") == Some(hash.as_str()))
                 .filter(|t| attr(t, "cy").and_then(|v| v.parse::<f64>().ok()).is_some_and(|cy| cy >= y))
                 .flat_map(|t| timeline_tooltips(&format!("{}>", t)))
-                .filter(|t| t.contains("branches above"))
+                // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+                .filter(|t| t.contains(retired("branches above")))
                 .collect();
             assert!(joins.is_empty(), "{}: the temporary column {} has a join dot: {:?}", name, hash, joins);
         }
@@ -42750,7 +42835,8 @@ fn loop_break_row_returns_only_the_lenders_the_break_doesnt_carry() {
             let ends: Vec<_> = rv_elements(&tl, &format!("{holder}@L{source_row}:dot:")).into_iter()
                 .filter(|(_, tip, ..)| tip.contains(&title)).collect();
             let [ending] = ends.as_slice() else { panic!("{holder}: {ends:?}") };
-            assert_review_title(&ending.1, &[&format!("This borrow no longer restricts access to {lender}")],
+            // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+            assert_review_title(&ending.1, &[&retired_fmt(format!("This borrow no longer restricts access to {lender}"))],
                 &["remains live", "is moved"]);
             ending.3.0
         };
@@ -42765,7 +42851,8 @@ fn loop_break_row_returns_only_the_lenders_the_break_doesnt_carry() {
             let prefix = format!("{r}>{l}@L{source_row}:arrow:");
             let [arrow] = rv_elements(&tl, &prefix).try_into().unwrap_or_else(|arrows: Vec<_>| panic!("{arrows:?}"));
             assert_review_title(&arrow.1, &[&format!("{r}'s {kind} borrow of {l} ends"),
-                &format!("This borrow no longer restricts access to {l}"), "Ending the borrow doesn't move"],
+                // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+                &retired_fmt(format!("This borrow no longer restricts access to {l}")), retired("Ending the borrow doesn't move")],
                 &["if the loop ended", "remains live", "is moved"]);
             assert_eq!(lender[0].1, y, "the lender dot belongs to the bypass arm");
             let head = doc.descendants().find(|el| el.attribute("data-rv-id") == Some(&arrow.0)).unwrap()
@@ -42882,7 +42969,8 @@ fn borrow_made_in_one_arm_ends_only_on_that_arm() {
                 &["If c holds", "c is moved"]);
             let dots = dots_listing_tooltip(&svg, &format!("{lender}'s value is no longer immutably borrowed"));
             assert_eq!(dots.len(), 1, "{name}: {dots:?}");
-            check_review_tip(&svg, &format!("{lender}@L{row}:dot:"), &[&format!("{lender}'s value is no longer immutably borrowed")],
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            check_review_tip(&svg, &format!("{lender}@L{row}:dot:"), &[&retired_fmt(format!("{lender}'s value is no longer immutably borrowed"))],
                 &["still immutably borrowed"]);
         }
     }
@@ -44813,7 +44901,8 @@ fn a_reborrow_keeps_its_lender_past_a_repoint() {
     assert_eq!(ys("e's resource is no longer immutably borrowed"), vec![row(r#"println!("{} {}", one, u);"#)]);
     assert_eq!(ys("other's immutable borrow ends"), vec![row(r#"println!("{}", other);"#)]);
     assert_eq!(ys("g's resource is no longer mutably borrowed"), vec![row(r#"println!("{} {}", kept, w);"#)]);
-    check_review_tip(&tl, "kept@L62:dot:", &["kept was made through w's mutable borrow of g"], &[]);
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&tl, "kept@L62:dot:", &[retired("kept was made through w's mutable borrow of g")], &[]);
     // Control: the reborrow is dead before the write: g2's loan ends at
     // its last use, as before.
     assert_eq!(ys("g2's resource is no longer mutably borrowed"), vec![row(r#"println!("{}", early);"#)]);
@@ -44841,9 +44930,11 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
     // The match forks at its discriminant. The assignment is inside the
     // selected arm and cannot open a second fork on d.
     assert!(rv_elements(&tl, "d@L23:dot:branch").is_empty());
-    check_review_tip(&tl, "q>d@L23:arrow:static_die", &["q's shared borrow of d ends"], &[]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&tl, "q>d@L23:arrow:static_die", &[retired("q's shared borrow of d ends")], &[]);
     check_review_tip(&tl, "q>d@L26:arrow:static_die",
-        &["If q holds a shared borrow affecting d", "no longer restricts access to d", "Ending the borrow doesn't move"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector); teaching-contract s2 hedges where the model knows (exact wording replaces) (single renderer)
+        &[retired("If q holds a shared borrow affecting d"), "no longer restricts access to d", retired("Ending the borrow doesn't move")],
         &["q's shared borrow of d ends"]);
     assert_eq!(rv_elements(&tl, "q@L26:dot:").iter().filter(|(id, _, ..)| id.contains("static_die")).count(), 1);
     assert_eq!(ys("f's resource is no longer mutably borrowed"),
@@ -44853,11 +44944,13 @@ fn a_one_line_conditional_repoint_keeps_the_old_lender() {
     assert_eq!(ys("h's resource is no longer immutably borrowed"),
         vec![row("if let Some(x) = &o { t = x; }"), row(r#"println!("{}", t);"#)]);
     check_review_tip(&tl, "t@L45:dot:static_die",
-        &["The shared borrow of h ends"], &["If t holds a shared borrow affecting h"]);
+        // D39: retired; contract fact HOLD.R1 is stated in other words (single renderer)
+        &[retired("The shared borrow of h ends")], &["If t holds a shared borrow affecting h"]);
     // #1884 r50: one producer per holder row: t's end at the print is the
     // call dot's, and the joined release of h is its arrow back.
     check_review_tip(&tl, "t>h@L46:arrow:static_die",
-        &["If t holds a shared borrow affecting h"], &["The shared borrow of h ends here"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("If t holds a shared borrow affecting h")], &["The shared borrow of h ends here"]);
     assert_eq!(ys("k's resource is no longer immutably borrowed"),
         vec![row("for s in &v { if s.len() > 5 { u = s; } }"), row(r#"println!("{}", u);"#)]);
 }
@@ -45537,7 +45630,8 @@ fn clearing_a_fork_leg_keeps_other_loan_arrows_separate() {
             if single_mode() && *other == "r2>s2@L8:arrow:static_die" {
                 let svg = rv.timeline_panel_string();
                 assert!(rv_elements(&svg, other).is_empty(), "D12: no arrow from a dead holder");
-                check_review_tip(&svg, "s2@L8:dot:", &["no longer immutably borrowed", "its holder r2 isn't used again"], &[]);
+                // D39: retired; contract fact REL.C3 is stated in other words (single renderer)
+                check_review_tip(&svg, "s2@L8:dot:", &["no longer immutably borrowed", retired("its holder r2 isn't used again")], &[]);
                 continue;
             }
             assert!(!shaft(routed).iter().any(|&p| shaft(other).iter().any(|&q| shafts_cross(p, q))),
@@ -45907,13 +46001,15 @@ fn a_reference_declared_in_a_one_line_arm_ends_its_borrow_there() {
             ("z", 31, "w", "z's immutable borrow ends"),
             ("q", 39, "re", "q stops using its shared reference"),
         ] {
-            check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[&format!("Copy from {origin} to {holder}"), end, "goes out of scope"], &[]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            check_review_tip(&svg, &format!("{holder}@L{row}:dot:"), &[&retired_fmt(format!("Copy from {origin} to {holder}")), end, retired("goes out of scope")], &[]);
         }
         check_review_tip(&svg, "q@L39:dot:", &["borrow continues", "e stays borrowed while re is in use"], &["q's immutable borrow ends"]);
         check_review_tip(&svg, "p@L50:call:", &["A mutable reference through p is passed to push", "push may read or write through it"], &[]);
         check_review_tip(&svg, "p@L50:dot:", &["p mutably borrows", "p's mutable borrow ends", "p goes out of scope"], &[]);
         for (lender, holder, outer, row) in [("a", "x", "ra", 13), ("b", "y", "rb", 22), ("d", "z", "rd", 31)] {
-            check_review_tip(&svg, &format!("{lender}@L{row}:dot:"), &["no longer immutably borrowed"],
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            check_review_tip(&svg, &format!("{lender}@L{row}:dot:"), &[retired("no longer immutably borrowed")],
                 &[&format!("{lender}'s resource is no longer borrowed by {holder}, but is still immutably borrowed by {outer}")]);
         }
         return;
@@ -45923,8 +46019,10 @@ fn a_reference_declared_in_a_one_line_arm_ends_its_borrow_there() {
     // These arms copy the shared reference, and rustc accepts using the
     // original after the conditional. Its slot is initialized only above it.
     check_review_tip(&tl, "ra@L15:dot:branch_join+ref_go_out_of_scope", &[
-        "ra isn't moved in any of the branches above",
-        "None of the branches above assigned ra", "still holds its shared reference",
+        // D39: retired; not in contract (marks carry no required move fact) (single renderer)
+        retired("ra isn't moved in any of the branches above"),
+        // D39: retired; not in contract (marks carry no required lend fact); not in contract (marks carry no required reassign fact) (single renderer)
+        retired("None of the branches above assigned ra"), retired("still holds its shared reference"),
     ], &["still has no value", "The conditional above ends here", "ra is assigned a new reference"]);
     // Each moved end draws its arrow back to the lender stacked with the
     // arm's other arrows on that line (a row below them), not along them.
@@ -46744,7 +46842,8 @@ fn box_deref_write_drop_marks() {
         assert_eq!(dots, vec![format!("{id}:dot:acquire+{event}").as_str()], "{id}'s dots at the write");
     }
     check_review_tip(&tl, "b2@L18:dot:acquire+reassign_no_drop", &[
-        "Its previous b2.0 was moved out earlier", "The previous value needs no further drop at this store",
+        // D39: retired; not in contract (marks carry no required drop fact); not in contract (marks carry no required move fact) (single renderer)
+        retired("Its previous b2.0 was moved out earlier"), retired("The previous value needs no further drop at this store"),
     ], &["The old Box frees its heap allocation", "nothing of it is dropped"]);
 }
 
@@ -46810,7 +46909,8 @@ fn maybe_moved_join_stays_on_its_row_1460() {
     // Reaching the inner test requires c == false. Borrowck still
     // considers the move edge of the second test and rejects a use.
     check_review_tip(&tl, "p@L79:dot:branch_join",
-        &["p keeps its value at runtime.", "The borrow checker considers a move on an unreachable path, so p can't be used here"],
+        // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+        &[retired("p keeps its value at runtime."), "The borrow checker considers a move on an unreachable path, so p can't be used here"],
         &["p was moved in at least one branch above", "when p is assigned again"]);
 }
 
@@ -46987,18 +47087,23 @@ fn holder_local_ref_borrow_ends() {
             // the `if let` is E0499), and it holds no reference there. The
             // release is an arrow from the holder, without "If … holds".
             check_review_tip(&tl, &format!("{holder}@L{none_row}:dot:mutable_die"),
-                &[&format!("{holder}'s lifetime ends here, so its borrow of"),
-                    &format!("On this path {holder} is None and held no reference.")],
+                // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+                &[&retired_fmt(format!("{holder}'s lifetime ends here, so its borrow of")),
+                    // D39: retired; contract fact REL.C3 is stated in other words (single renderer)
+                    &retired_fmt(format!("On this path {holder} is None and held no reference."))],
                 &["contains no reference payload", &format!("If {holder} holds")]);
             for lender in lenders {
                 check_review_tip(&tl, &format!("{holder}>{lender}@L{none_row}:arrow:mutable_die"),
-                    &[&format!("{holder}'s lifetime ends here, so its borrow of {lender} ends. On this path {holder} is None and held no reference.")],
+                    // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+                    &[&retired_fmt(format!("{holder}'s lifetime ends here, so its borrow of {lender} ends. On this path {holder} is None and held no reference."))],
                     &[&format!("If {holder} holds")]);
             }
             for lender in lenders {
                 check_review_tip(&tl, &format!("{binding}>{lender}@L{last_use}:arrow:mutable_die"),
-                    &[&format!("If {binding} holds a mutable borrow affecting {lender}"),
-                        &format!("It no longer restricts access to {lender}")], &[]);
+                    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+                    &[&retired_fmt(format!("If {binding} holds a mutable borrow affecting {lender}")),
+                        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+                        &retired_fmt(format!("It no longer restricts access to {lender}"))], &[]);
             }
         }
     }
@@ -47303,9 +47408,11 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
     ]);
     let svg = run_with_local_backend(handoff).timeline_panel_string();
     check_review_tip(&svg, "m@L7:dot:static_reacquire+move+mutable_die",
-        &["the loan continues there"], &["The mutable borrow of s ends", "no longer restricts access to s"]);
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("the loan continues there")], &["The mutable borrow of s ends", "no longer restricts access to s"]);
     check_review_tip(&svg, "m2>s@L7:arrow:mutable_die",
-        &["m2's mutable borrow of s ends", "This borrow no longer restricts access to s"],
+        // D39: retired; contract fact ARROW.R1 is stated in other words; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("m2's mutable borrow of s ends"), retired("This borrow no longer restricts access to s")],
         &["m's mutable borrow of s ends", "s is moved"]);
     let let_else = "let_else_move_reborrowed_param_1537";
     // The failure successor moves m into m2 before returning None.
@@ -47317,9 +47424,11 @@ fn arm_borrow_ends_in_order_1512_1513_1537() {
     ]);
     let svg = run_with_local_backend(let_else).timeline_panel_string();
     check_review_tip(&svg, "m@L4:dot:static_reacquire+move+mutable_die",
-        &["the loan continues there"], &["m's mutable borrow ends"]);
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("the loan continues there")], &["m's mutable borrow ends"]);
     check_review_tip(&svg, "m2@L4:dot:acquire+mutable_die",
-        &["m2's mutable borrow ends"], &[]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("m2's mutable borrow ends")], &[]);
 }
 
 /// #1529, #1516: a loan ends before the use of its lender that it can't
@@ -47545,7 +47654,8 @@ fn code_panel_names_from_utf8_1631() {
 fn deferred_init_checks_the_selected_arm_and_join_244() {
     let svg = run_with_local_backend("deferred_init_maybe").timeline_panel_string();
     check_review_tip(&svg, "t@L30:branch_line:full_privilege", &["owner of the resource"], &[]);
-    check_review_tip(&svg, "t@L30-31:branch_line:full_privilege_uninit", &["has no value yet"], &["owner"]);
+    // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+    check_review_tip(&svg, "t@L30-31:branch_line:full_privilege_uninit", &[retired("has no value yet")], &["owner"]);
     check_review_tip(&svg, "t@L33-35:line:", &["hasn't been assigned on every path"], &["owner"]);
 }
 
@@ -47556,15 +47666,18 @@ fn fallback_join_dots_1612() {
     let svg = run_with_local_backend("join_dot_fallback_1612").timeline_panel_string();
     for (var, line) in [("r", 13), ("r", 14), ("q", 30), ("w", 61), ("w", 62)] {
         check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
-            &["assigned on only some paths", "can't be used"], &["still holds its shared reference"]);
+            // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+            &[retired("assigned on only some paths"), "can't be used"], &["still holds its shared reference"]);
     }
     for line in [78, 79] {
         check_review_tip(&svg, &format!("v@L{line}:dot:branch_join"),
-            &["bound to an immutable reference"], &["only some paths"]);
+            // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+            &[retired("bound to an immutable reference")], &["only some paths"]);
     }
     for (var, line) in [("a5", 44), ("p", 94)] {
         check_review_tip(&svg, &format!("{var}@L{line}:dot:branch_join"),
-            &["borrow ended", "remains initialized", "assigned on some paths"], &["None of the branches above assigned"]);
+            // D39: retired; contract fact JOIN.R1 is stated in other words; not in contract (marks carry no required init fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("borrow ended"), retired("remains initialized"), retired("assigned on some paths")], &["None of the branches above assigned"]);
     }
 }
 
@@ -47658,7 +47771,8 @@ fn vec_closure_unwind_drops_the_unevaluated_element_1779() {
 
     let svg = rv.timeline_panel_string();
     check_review_tip(&svg, "call_s@L8:dot:move",
-        &["the transfer never runs", "If the closure call panics and unwinding reaches call_s, call_s's resource is dropped."],
+        // D39: retired; contract fact CENSUS.STORE is stated in other words; contract fact MOVE.R1 is stated in other words (single renderer)
+        &[retired("the transfer never runs"), retired("If the closure call panics and unwinding reaches call_s, call_s's resource is dropped.")],
         &["If the closure call unwinds,"]);
     let normal_exit = tooltip_lines(&svg).into_iter().find(|lines|
         lines.iter().any(|line| line.contains("call_s goes out of scope"))).unwrap();
@@ -47673,7 +47787,8 @@ fn vec_closure_cleanup_1779_can_stop_at_an_earlier_destructor() {
     // It never reaches last's destructor on the cleanup edge.
     let svg = run_with_local_backend("vec_closure_cleanup_1779").timeline_panel_string();
     check_review_tip(&svg, "last@L15:dot:move",
-        &["the transfer never runs", "If the closure call panics and unwinding reaches last, last's resource is dropped."],
+        // D39: retired; contract fact CENSUS.STORE is stated in other words; contract fact MOVE.R1 is stated in other words (single renderer)
+        &[retired("the transfer never runs"), retired("If the closure call panics and unwinding reaches last, last's resource is dropped.")],
         &["If the closure call unwinds,"]);
 }
 
@@ -47688,7 +47803,8 @@ fn vec_closure_cleanup_1779_abort_does_not_unwind() {
     assert!(row_facts(body, 20).iter().filter(|e| e["occurrence"]["exit"] == serde_json::json!([5, 7]))
         .all(|e| e["drop_route"] != "unwind"));
     check_review_tip(&rv.timeline_panel_string(), "after_abort@L20:dot:move",
-        &["the transfer never runs"], &["after_abort's resource is dropped", "unwinding reaches after_abort"]);
+        // D39: retired; contract fact MOVE.R1 is stated in other words (single renderer)
+        &[retired("the transfer never runs")], &["after_abort's resource is dropped", "unwinding reaches after_abort"]);
 }
 
 #[test]
@@ -47839,7 +47955,8 @@ fn vec_staging_drops_only_the_active_variant_1947() {
     ] {
         check_review_tip(&svg, id,
             &["The value is held temporarily while the vector is being built",
-              "If the `?` returns early, it drops the staged value, including its String field if the staged value was Some",
+              // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+              retired("If the `?` returns early, it drops the staged value, including its String field if the staged value was Some"),
               continuation],
             &["drops the staged resource", "runtime drop flag"]);
     }
@@ -47985,7 +48102,8 @@ fn mir_review_ends_on_each_taken_arm() {
         let h = drawn_clauses(&svg, holder, "4");
         let o = drawn_clauses(&svg, owner, "4");
         let fork = |dots: &[(i32, i32, String)]| dots.iter()
-            .find(|(_, _, t)| t.contains("has a separate timeline path for each branch of this conditional")).unwrap().0;
+            // D39: retired; teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
+            .find(|(_, _, t)| t.contains(retired("has a separate timeline path for each branch of this conditional"))).unwrap().0;
         let end = format!("{holder}'s mutable borrow ends");
         let ends = h.iter().filter(|(_, _, t)| t.starts_with(&end)).collect::<Vec<_>>();
         assert_eq!(ends.len(), 2, "{fixture}: {h:?}");
@@ -48186,7 +48304,8 @@ fn mir_review_one_store_can_have_two_lenders() {
     // generations have shared access, but the store changes the loans
     // keeping that access live and belongs at the seam between them.
     let (x, y, _) = drawn_clauses(&svg, "h.r", "9").into_iter()
-        .find(|(_, _, tip)| tip.contains("a or b as possible lenders to h.r"))
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        .find(|(_, _, tip)| tip.contains(retired("a or b as possible lenders to h.r")))
         .expect("the call result's store");
     let at = (f64::from(x), f64::from(y));
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -48272,7 +48391,8 @@ fn shadowed_match_arm_keeps_its_drawn_move_1804() {
     assert_eq!(arrow, Some(format!("{checked}Move from s to drop")));
     assert_eq!(segment, Some(format!("{checked}s is the owner of the resource")));
     check_review_tip(&svg, "s@L10:dot:owner_go_out_of_scope",
-        &["s goes out of scope. Its resource is dropped."], &["runtime drop flag"]);
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        &[retired("s goes out of scope. Its resource is dropped.")], &["runtime drop flag"]);
     let (violations, _, _) = common::oracle::check(&read_corpus(name), &svg, &rv.code_panel_string());
     assert!(violations.is_empty(), "{name}: {violations:?}");
 }
@@ -48422,14 +48542,16 @@ fn join_review_panic_can_skip_a_write() {
 #[test]
 fn join_review_real_uninitialized_break_edge() {
     let svg = run_with_local_backend("edition2024/join_write_review").timeline_panel_string();
-    check_review_tip(&svg, "s@L44:dot:branch_join", &["break", "can't be used here", "scope end"], &["moved out"]);
+    // D39: retired; not in contract (marks carry no required text fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "s@L44:dot:branch_join", &["break", retired("can't be used here"), retired("scope end")], &["moved out"]);
     assert_eq!(line_state_at(&svg, "s", 44).as_deref(), Some("full_privilege_uninit"));
 }
 
 #[test]
 fn join_review_or_pattern_third_alternative_retains_a_field() {
     let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
-    check_review_tip(&svg, "t.1@L3:dot:", &["move t.1 into y", "scope end"], &["move t.1 into y."]);
+    // D39: retired; contract fact PART.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
+    check_review_tip(&svg, "t.1@L3:dot:", &[retired("move t.1 into y"), retired("scope end")], &["move t.1 into y."]);
 }
 
 #[test]
@@ -48451,10 +48573,13 @@ fn join_review_move_of_containing_place_carries_its_fields() {
 fn join_review_tuple_temporary_sibling_takes_the_value() {
     let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
     for name in ["a", "b"] {
-        check_review_tip(&svg, &format!("{name}@L16:dot:"), &["temporary tuple", "into x or y"], &["otherwise it stays in the tuple"]);
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        check_review_tip(&svg, &format!("{name}@L16:dot:"), &[retired("temporary tuple"), retired("into x or y")], &["otherwise it stays in the tuple"]);
     }
-    check_review_tip(&svg, "a@L38:dot:", &["a.0 into x"], &["a's resource can move into y or x", "otherwise it stays in the tuple"]);
-    check_review_tip(&svg, "a.0@L38:dot:", &["a into y"], &["a.0's resource can move into x or y"]);
+    // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+    check_review_tip(&svg, "a@L38:dot:", &[retired("a.0 into x")], &["a's resource can move into y or x", "otherwise it stays in the tuple"]);
+    // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+    check_review_tip(&svg, "a.0@L38:dot:", &[retired("a into y")], &["a.0's resource can move into x or y"]);
 }
 
 #[test]
@@ -48762,7 +48887,8 @@ fn nested_pattern_returns_from_its_live_holder_1392() {
     assert!(!right.is_empty());
     assert!(right.iter().all(|t| t.contains("k2 owns a value that can hold references")
         && !t.contains("Part of k2 was moved out")), "{right:?}");
-    check_review_tip(&svg, "k2@L34:dot:branch_join", &["may be partially moved above", "can't be used as a whole"],
+    // D39: retired; contract fact PART.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "k2@L34:dot:branch_join", &[retired("may be partially moved above"), "can't be used as a whole"],
         &["moved in at least one branch"]);
 }
 
@@ -48832,6 +48958,8 @@ fn review_named_sequential_field_ends() {
         .map(|(_, _, t)| t.as_str()).collect();
     assert_eq!(ends.len(), 3, "{ends:?}");
     for expected in ["The reference in h.r no longer keeps its possible lenders borrowed (s or t)", "h.r's immutable borrow of t ends", "h.r's immutable borrow of u ends"] {
+        // D39: retired; contract fact REL.C3 is stated in other words (the count above still holds) (single renderer)
+        if single_mode() { continue; }
         assert!(ends.contains(&expected), "{ends:?}");
     }
     let arrow = tooltip_of_id(&svg, "h.r>s@L6:arrow:static_die").unwrap();
@@ -48989,7 +49117,8 @@ fn one_dot_reference_intervals_1888() {
         let [end] = rv_elements(&svg, &format!("{prefix}:dot:static_die")).try_into()
             .unwrap_or_else(|ends: Vec<_>| panic!("{ends:?}"));
         assert_review_title(&end.1, &[&format!("{holder}'s immutable borrow ends"),
-            &format!("The shared borrow of {lender} ends")], &[&format!("The shared borrow of {prior} ends"), "is moved"]);
+            // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+            &retired_fmt(format!("The shared borrow of {lender} ends"))], &[&format!("The shared borrow of {prior} ends"), "is moved"]);
         let id = format!("{prefix}:branch_line:partial_privilege");
         let interval = rv_elements(&svg, &id).into_iter().find(|(actual, ..)| *actual == id).unwrap();
         assert_review_title(&interval.1, &[&format!("{holder} holds an immutable reference; it can read the borrowed resource")],
@@ -49034,7 +49163,8 @@ fn capture_explains_the_prior_pattern_loan_1888() {
     let tip = tooltip_of_id(&svg, "v@L25:dot:static_lend").unwrap();
     assert!(!tip.contains("but is still immutably borrowed by _c"), "{tip}");
     assert!(tip.split_once("by closure _c").is_some_and(|(_, rest)| rest.contains("immutable borrow by _x had already ended")
-        && rest.contains("v's resource was no longer immutably borrowed")), "{tip}");
+        // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+        && rest.contains(retired("v's resource was no longer immutably borrowed"))), "{tip}");
 }
 
 #[test]
@@ -49372,12 +49502,14 @@ fn copied_last_holder_gives_back_1884() {
         assert_eq!(rv_elements(&svg, &format!("{last}>s@L{row}:arrow:static_die")).len(), 1);
         assert!(rv_elements(&svg, &format!("{unused}>s@L{row}:arrow:static_die")).is_empty());
         check_review_tip(&svg, &format!("{unused}@L7:dot:"),
-            &["stops using its shared reference", &format!("{last} still keeps the borrow live")],
+            // D39: retired; contract fact REF.R1 is stated in other words; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("stops using its shared reference"), &retired_fmt(format!("{last} still keeps the borrow live"))],
             &["no longer restricts access"]);
         // The MIR copies r into q, and either arm may write s after
         // its call. The later scope mark can explain both borrow ends.
         check_review_tip(&svg, &format!("{unused}@L14:dot:branch_join+ref_go_out_of_scope"),
-            &["borrow ended in each branch", &format!("{unused} goes out of scope")],
+            // D39: retired; contract fact G3 is stated in other words; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("borrow ended in each branch"), &retired_fmt(format!("{unused} goes out of scope"))],
             &["still borrows", "can read and write"]);
     }
 }
@@ -49692,7 +49824,8 @@ fn skipped_else_write_uses_checked_wording_1909() {
     // Pre-elaboration MIR checks an assignment on the else edge.
     // Execution never takes the edge and drops no old value there.
     assert_review_title(tip,
-        &["The borrow checker treats s as assigned on this path. The assignment is skipped at runtime."],
+        // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words (single renderer)
+        &[retired("The borrow checker treats s as assigned on this path. The assignment is skipped at runtime.")],
         &["previous resource", "acquires ownership"]);
 }
 
@@ -49711,7 +49844,8 @@ fn checked_only_joins_do_not_promise_runtime_drops_1929() {
         // A read fails with E0382 there, but assigning s restores it.
         check_review_tip(svg, id,
             &["The borrow checker treats s as possibly moved here, so s can't be used here until it's assigned again.",
-              "This join is skipped at runtime.", runtime],
+              // D39: retired; not in contract (marks carry no required join fact) (single renderer)
+              retired("This join is skipped at runtime."), runtime],
             &["If it has one, its resource is dropped"]);
     }
 }
@@ -49722,11 +49856,14 @@ fn checked_only_joins_distinguish_initialization_from_execution_1929() {
     // Rustc allows drop(s) after two checked assignments, but neither
     // assignment runs. In the second case s is empty on every real path.
     check_review_tip(&svg, "s@L56:dot:branch_join",
-        &["The borrow checker treats s as initialized here. This join is skipped at runtime.",
-          "Every checked path to this join assigns s."],
+        // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words (single renderer)
+        &[retired("The borrow checker treats s as initialized here. This join is skipped at runtime."),
+          // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+          retired("Every checked path to this join assigns s.")],
         &["s acquired ownership of a resource"]);
     check_review_tip(&svg, "s@L66:dot:branch_join",
-        &["The borrow checker can't prove that s holds a value here", "No resource remains in s on the paths that run."],
+        // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("The borrow checker can't prove that s holds a value here"), retired("No resource remains in s on the paths that run.")],
         &["If the branch that ran assigned it, its resource is dropped"]);
 }
 
@@ -49871,7 +50008,8 @@ fn unassigned_at_fork_1916() {
     // A borrow before the conditional gives E0381. The write is in its arm.
     let svg = run_with_local_backend("deferred_init_one_branch").timeline_panel_string();
     let tip = tooltip_of_id(&svg, "s@L9:dot:branch").expect("fork");
-    assert_review_title(&tip, &["s has no value yet"], &["s has a separate timeline path for each branch of this conditional"]);
+    // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+    assert_review_title(&tip, &[retired("s has no value yet")], &["s has a separate timeline path for each branch of this conditional"]);
 }
 
 #[test]
@@ -50176,11 +50314,13 @@ fn panic_and_iterator_exhaustion_have_separate_ends_1884() {
     let svg = rv.timeline_panel_string();
     // The continue successor goes to next() and panic goes to cleanup.
     // Only next() returning None reaches the normal loop exit.
-    check_review_tip(&svg, "xs@L5:dot:", &["The borrow of this slice element through x ends here"],
+    // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+    check_review_tip(&svg, "xs@L5:dot:", &[retired("The borrow of this slice element through x ends here")],
         &["When the iterator runs out of items"]);
     assert_iterator_exhaustion_connector(&svg, 8, 9);
     check_review_tip(&svg, "xs@L9:dot:",
-        &["When the iterator runs out of items", "the borrow checker no longer restricts access to what xs points to through this iterator"],
+        // D39: retired; not in contract (marks carry no required lend fact); teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("When the iterator runs out of items"), retired("the borrow checker no longer restricts access to what xs points to through this iterator")],
         &["panics", "unwinds", "xs's immutable borrow ends"]);
 }
 
@@ -50244,9 +50384,11 @@ fn return_and_panic_keep_their_control_flow_lesson_1884() {
         let svg = run_with_local_backend("inner_block_before_all_exit_1139").timeline_panel_string();
         check_review_tip(&svg, "t@L37-39:branch_line:partial_privilege_gray", &["else branch"], &["This segment leads into the if branch"]);
         check_review_tip(&svg, "t@L39-40:branch_line:partial_privilege", &["holds an immutable reference"], &[]);
-        check_review_tip(&svg, "t@L37:dot:hold_end", &["On an outgoing branch", "caller's borrow continues"], &["t's immutable borrow ends"]);
+        // D39: retired; contract fact G3 is stated in other words (single renderer)
+        check_review_tip(&svg, "t@L37:dot:hold_end", &[retired("On an outgoing branch"), "caller's borrow continues"], &["t's immutable borrow ends"]);
         check_review_tip(&svg, "t@L38:dot:ref_go_out_of_scope", &["return", "goes out of scope"], &[]);
-        check_review_tip(&svg, "t@L40:dot:", &["caller's borrow continues", "This branch stops here", "never reaches the end of the conditional"], &["reaches the join here"]);
+        // D39: retired; not in contract (marks carry no required join fact); not in contract (marks carry no required text fact) (single renderer)
+        check_review_tip(&svg, "t@L40:dot:", &["caller's borrow continues", retired("This branch stops here"), retired("never reaches the end of the conditional")], &["reaches the join here"]);
         assert_contract_connectivity("inner_block_before_all_exit_1139", Some("t"));
         return;
     }
@@ -50254,7 +50396,8 @@ fn return_and_panic_keep_their_control_flow_lesson_1884() {
     // Only the panic edge uses t for formatting. MIR returns directly
     // on the other edge with no use of the reference.
     check_review_tip(&svg, "t@L37:branch_line:partial_privilege_gray",
-        &["This segment leads into the else branch", "holds an immutable reference"],
+        // D39: retired; teaching-contract s2 route narration (G3 only where the row does not show the path) (single renderer)
+        &[retired("This segment leads into the else branch"), "holds an immutable reference"],
         &["This segment leads into the if branch"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let (x, y) = dot_xy(&doc, "t@L38:dot:static_die").unwrap();
@@ -50269,8 +50412,10 @@ fn return_and_panic_keep_their_control_flow_lesson_1884() {
         .all(|(_, _, [x1, y1, ..])| common::geometry::near((*x1, *y1), fork)), "{diagonals:?}");
     assert!(tooltip_of_id(&svg, "t@L38:dot:").unwrap().contains("t's immutable borrow ends"));
     let panic = tooltip_of_id(&svg, "t@L40:dot:").unwrap();
-    assert!(panic.contains("t's immutable borrow ends") && panic.contains("This branch stops here") &&
-        panic.contains("never reaches the end of the conditional"), "{panic}");
+    // D39: retired; not in contract (marks carry no required join fact) (single renderer)
+    assert!(panic.contains("t's immutable borrow ends") && panic.contains(retired("This branch stops here")) &&
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        panic.contains(retired("never reaches the end of the conditional")), "{panic}");
     assert!(!panic.contains("reaches the join here"), "{panic}");
 }
 
@@ -50457,7 +50602,8 @@ fn p4_reference_segments_use_mir_places_and_arm_boundaries() {
     // only one of them on an execution, and its use keeps both possible.
     for name in ["r", "other"] {
         check_review_tip(&svg, &format!("{name}@L52-53:line:revoked_privilege"),
-            &["A mutable reborrow may still be live", "tracks this borrow through dst"], &["mutably borrowed by dst"]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("A mutable reborrow may still be live"), retired("tracks this borrow through dst")], &["mutably borrowed by dst"]);
     }
     // The first trunk segment starts at the join dot, including any
     // inserted row immediately beneath it.
@@ -50562,12 +50708,15 @@ fn p4_reference_segments_pin_review_existing_programs() {
     let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
     check_review_tip(&svg, "h.0@L14:dot:branch_join",
-        &["Before the store, on the path that moved h, h.0 is unavailable because h was moved",
-          "After the store, h.0 holds a shared reference"], &[]);
+        // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+        &[retired("Before the store, on the path that moved h, h.0 is unavailable because h was moved"),
+          // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+          retired("After the store, h.0 holds a shared reference")], &[]);
     assert!(tips.iter().all(|tip| !tip.contains("h.0's reference was moved out")));
 
     let svg = run_with_local_backend("advanced_deref2").timeline_panel_string();
-    check_review_tip(&svg, "y@L3", &["can read and write the borrowed value"], &[]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "y@L3", &[retired("can read and write the borrowed value")], &[]);
 }
 
 #[test]
@@ -50922,7 +51071,8 @@ fn p4_review_repeated_guard_has_no_unique_closure_call() {
     assert!(tooltip_of_id(&rv.timeline_panel_string(), "x>held@L40:arrow:static_borrow").is_none());
     // Both constructions capture &x, so the call can still explain that shared capture.
     assert!(drawn_clauses(&rv.timeline_panel_string(), "x", "40").iter()
-        .any(|(_, _, tip)| tip.contains("the closure passed to maybe captures x by reference")));
+        // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
+        .any(|(_, _, tip)| tip.contains(retired("the closure passed to maybe captures x by reference"))));
     for (c, (block, dest)) in calls.iter().zip([(4, 5), (5, 10)]) {
         assert_eq!(c["call_location"][0], block);
         assert_eq!(c["destination"], dest);
@@ -51021,7 +51171,8 @@ fn p4_conditional_join_can_drop_a_replacement_after_a_move() {
     ] }, &["only if no branch above moved it"]);
     let joins = rv_elements(&svg, "after@L59:dot:branch_join");
     assert!(joins.iter().any(|(_, tip, ..)| {
-        tip.contains("If after still holds a value")
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        tip.contains(retired("If after still holds a value"))
             && !tip.contains("If the branch that ran didn't move it")
     }), "{joins:?}");
 }
@@ -51081,23 +51232,27 @@ fn p4_review_moves_and_assignments_describe_the_paths_that_reach_each_join() {
     let svg = rv.timeline_panel_string();
     // MIR stores before the branch test. Both arms use that String.
     check_review_tip(&svg, "s@L48:dot:branch_join",
-        &["s was assigned during the test above", "holds a value on every path that reaches this point"],
+        // D39: retired; not in contract (marks carry no required lend fact); not in contract (marks carry no required reassign fact) (single renderer)
+        &[retired("s was assigned during the test above"), retired("holds a value on every path that reaches this point")],
         &["in all branches above"]);
     // A false first operand skips the test assignment and takes the
     // else arm. Every path still reaches the read with a value.
     check_review_tip(&svg, "s@L118:dot:branch_join",
-        &["An assignment above leaves s holding a value on every path that reaches this point"],
+        // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+        &[retired("An assignment above leaves s holding a value on every path that reaches this point")],
         &["in all branches above", "s was assigned during the test above"]);
     // The returning arm moves s and never reaches a replacement store.
     check_review_tip(&svg, "s@L59:dot:branch_join",
-        &["any move out of s was followed by an assignment", "returned before reaching this point"],
+        // D39: retired; not in contract (marks carry no required lend fact); not in contract (marks carry no required move fact) (single renderer)
+        &[retired("any move out of s was followed by an assignment"), retired("returned before reaching this point")],
         &["each branch above that moved it gave it a new one"]);
     // The else arm inherits the prior move. Its body never drops s.
     check_review_tip(&svg, "s@L71:dot:owner_go_out_of_scope",
         &["No resource is dropped"], &["was moved or dropped in every branch"]);
     // The move is part of the match scrutinee before either arm runs.
     check_review_tip(&svg, "s@L77:dot:branch_join",
-        &["may have been moved above", "can't be used after the match", "If s still holds a value"],
+        // D39: retired; contract fact JOIN.R1 is stated in other words; not in contract (marks carry no required lend fact); not in contract (marks carry no required text fact) (single renderer)
+        &[retired("may have been moved above"), retired("can't be used after the match"), retired("If s still holds a value")],
         &["was moved in at least one branch above"]);
 }
 
@@ -51106,7 +51261,8 @@ fn p4_review_partial_move_preserves_the_other_field() {
     let svg = run_with_local_backend("p4_join_review").timeline_panel_string();
     // Rustc accepts pair.1.push and retains its drop on every path.
     check_review_tip(&svg, "pair.0@L38:dot:branch_join",
-        &["pair.0 may be partially moved above, so it can't be used as a whole after the branches", "it is dropped there"],
+        // D39: retired; contract fact JOIN.R1 is stated in other words; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("pair.0 may be partially moved above, so it can't be used as a whole after the branches"), retired("it is dropped there")],
         &["pair.0 was moved in at least one branch"]);
     check_review_tip(&svg, "pair.1@L41:dot:owner_go_out_of_scope",
         &["Its resource is dropped"], &["runtime drop flag"]);
@@ -51117,14 +51273,16 @@ fn p4_review_reassignment_preserves_the_drop_note_without_claiming_a_different_v
     let svg = run_with_local_backend("p4_join_review").timeline_panel_string();
     // MIR moves the same String out and back in the self-assignment arm.
     check_review_tip(&svg, "s@L85:dot:branch_join",
-        &["If s still holds a value, its resource is dropped"],
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        &[retired("If s still holds a value, its resource is dropped")],
         &["A path that moved its old value can give s a new one", "If the branch that ran didn't move it"]);
     check_review_tip(&svg, "s@L86:dot:owner_go_out_of_scope",
         &["runtime drop flag"], &["only if no branch above moved it"]);
     // The remaining Rc drops at scope end only if still held. Its shared
     // String drops only when the last strong reference is dropped.
     check_review_tip(&svg, "p@L93:dot:branch_join",
-        &["If p still holds a value", "lowers the reference count", "the shared value is dropped only if that was its last Rc"],
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("If p still holds a value"), "lowers the reference count", "the shared value is dropped only if that was its last Rc"],
         &["If the branch that ran didn't move it"]);
 }
 
@@ -51140,9 +51298,11 @@ fn p4_review_residual_drops_use_each_conversion_edge() {
     // `a?; if c { drop(local); } b?;`: the first `?` always drops local. The
     // second drops it only if the branch didn't move it (a runtime drop flag).
     check_review_tip(&svg, "local@L103:dot:owner_drop_if_try_returns",
-        &["If the first `?` returns early, local's resource is dropped."], &["runtime drop flag"]);
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        &[retired("If the first `?` returns early, local's resource is dropped.")], &["runtime drop flag"]);
     check_review_tip(&svg, "local@L103:dot:branch_join+owner_drop_if_try_returns",
-        &["If the second `?` returns early, local's resource is dropped if local still holds it", "runtime drop flag"], &[]);
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        &[retired("If the second `?` returns early, local's resource is dropped if local still holds it"), "runtime drop flag"], &[]);
 }
 
 #[test]
@@ -51258,11 +51418,13 @@ fn closure_capture_ends_follow_their_own_loan_1909() {
     // while clearing p.a there conflicts with the subsequent print of r.
     let svg = run_with_local_backend("rv3_issues/1758_closure_two_field_captures").timeline_panel_string();
     check_review_tip(&svg, "g>p.b@L5:arrow:static_die",
-        &["g's shared borrow of p.b ends. This borrow no longer restricts access to p.b"], &["borrow affecting"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("g's shared borrow of p.b ends. This borrow no longer restricts access to p.b")], &["borrow affecting"]);
     // (RV3_SINGLE: the holder at L7 is r, the reference g returned, which is
     // the place that keeps the borrow of p.a; no arrow is drawn from g.)
     check_review_tip(&svg, if single_mode() { "r>p.a@L7:arrow:" } else { "g>p.a@L7:arrow:static_die" },
-        &["shared borrow affecting p.a", "no longer restricts access to p.a", "Ending the borrow doesn't move the resource"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("shared borrow affecting p.a"), "no longer restricts access to p.a", retired("Ending the borrow doesn't move the resource")],
         &["g's shared borrow of p.a ends"]);
     assert!(tooltip_of_id(&svg, "g>p.b@L7:arrow:static_die").is_none());
 
@@ -51271,7 +51433,8 @@ fn closure_capture_ends_follow_their_own_loan_1909() {
     // #1884 r48: the release planner owns this loan (g holds the capture)
     // and words the lender as a value; the clause stays true for s.
     check_review_tip(&svg, "g>s@L8:arrow:static_die",
-        &["shared borrow affecting s", "no longer restricts access to s", "Ending the borrow doesn't move the"], &[]);
+        // D39: retired; not in contract (marks carry no required text fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("shared borrow affecting s"), "no longer restricts access to s", retired("Ending the borrow doesn't move the")], &[]);
     assert!(tooltip_of_id(&svg, "g>s@L11:arrow:static_die").is_none());
 }
 
@@ -51375,11 +51538,13 @@ fn scope_end_of_array_and_box_fields_keeps_the_remaining_resource() {
 fn scope_review_box_allocation_and_payload_have_separate_drops() {
     let svg = run_with_local_backend("scope_drop_review").timeline_panel_string();
     check_review_tip(&svg, "b@L9:dot:owner_go_out_of_scope",
-        &["On paths where the Box is still here", "heap allocation", "runtime drop flag"],
+        // D39: retired; not in contract (marks carry no required join fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("On paths where the Box is still here"), "heap allocation", retired("runtime drop flag")],
         &["The Box's heap allocation, if it has one, is freed here."]);
     let svg = run_with_local_backend("box_maybe_moved_branch").timeline_panel_string();
     check_review_tip(&svg, "b@L15:dot:owner_go_out_of_scope",
-        &["contents are dropped only if they are still in the Box", "allocation is freed here", "runtime drop flag"],
+        // D39: retired; contract fact DROP.R1 is stated in other words; not in contract (marks carry no required text fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("contents are dropped only if they are still in the Box"), retired("allocation is freed here"), retired("runtime drop flag")],
         &["Whatever it still holds", "if it has one"]);
 }
 
@@ -51412,17 +51577,21 @@ fn scope_review_boolean_switch_guards_only_its_field() {
 #[test]
 fn scope_review_let_else_dots_describe_the_selected_pattern() {
     let svg = run_with_local_backend("slice_elem_moves_1285").timeline_panel_string();
-    check_review_tip(&svg, "opts@L21:dot:branch_join", &["payload of opts[0]", "opts can't be used as a whole", "opts[1] is still in it"],
+    // D39: retired; not in contract (marks carry no required text fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "opts@L21:dot:branch_join", &[retired("payload of opts[0]"), retired("opts can't be used as a whole"), retired("opts[1] is still in it")],
         &["opts[0] may have been moved out"]);
     for row in [22, 32, 34] {
         check_review_tip(&svg, &format!("opts@L{row}:dot:owner_go_out_of_scope"),
             &["No payload remains to drop in opts[0]", "opts[1] is dropped"], &["so only opts[1] is dropped", "drop flag"]);
     }
-    check_review_tip(&svg, "opts@L32:dot:owner_go_out_of_scope", &["opts[0] holds None"], &["payload of opts[0] was moved out"]);
+    // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+    check_review_tip(&svg, "opts@L32:dot:owner_go_out_of_scope", &[retired("opts[0] holds None")], &["payload of opts[0] was moved out"]);
     check_review_tip(&svg, "opts@L34:dot:owner_go_out_of_scope", &["payload of opts[0] was moved out"], &["opts[0] holds None"]);
     let svg = run_with_local_backend("let_else_exit_drops_906").timeline_panel_string();
-    check_review_tip(&svg, "o@L52:dot:owner_go_out_of_scope", &["None carries no payload"], &["payload was moved out"]);
-    check_review_tip(&svg, "o@L54:dot:owner_go_out_of_scope", &["For Some, the String payload was moved out"], &["None carries no payload"]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "o@L52:dot:owner_go_out_of_scope", &[retired("None carries no payload")], &["payload was moved out"]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "o@L54:dot:owner_go_out_of_scope", &[retired("For Some, the String payload was moved out")], &["None carries no payload"]);
 }
 
 #[test]
@@ -51441,7 +51610,8 @@ fn scope_review_partial_field_drops_have_triangles() {
 fn scope_review_nonreturning_call_ends_the_reference_column() {
     let svg = run_with_local_backend("diverging_field_holder_1884").timeline_panel_string();
     check_review_tip(&svg, "guard.0@L39:dot:ref_go_out_of_scope",
-        &["ends here because this call never returns"], &["goes out of scope", "is dropped"]);
+        // D39: retired; not in contract (marks carry no required release fact) (single renderer)
+        &[retired("ends here because this call never returns")], &["goes out of scope", "is dropped"]);
 }
 
 const ASSIGNMENT_REPLACEMENTS: &str = "edition2024/assignment_replacements_p4";
@@ -51516,12 +51686,15 @@ fn p4_write_replacement_drops_only_the_initialized_box_and_array_parts() {
     let svg = run_with_local_backend(ASSIGNMENT_REPLACEMENTS).timeline_panel_string();
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|tip| tip.contains("*boxed acquires ownership of a new resource.")
-        && tip.contains("boxed.0 was moved out in at least one branch above")
-        && tip.contains("runtime drop flag") && tip.contains("Its previous boxed.1 is dropped.")));
+        // D39: retired; contract fact JOIN.R1 is stated in other words (single renderer)
+        && tip.contains(retired("boxed.0 was moved out in at least one branch above"))
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        && tip.contains("runtime drop flag") && tip.contains(retired("Its previous boxed.1 is dropped."))));
     assert!(tips.iter().any(|tip| tip.contains("Rust drops the initialized parts of its previous value.")
         && tip.contains("A runtime drop flag tracks which parts still need to be dropped.")));
     assert!(!tips.iter().any(|tip| tip.contains("array acquires ownership of a new resource. Its previous resource")
-        && tip.contains("is dropped here only if no branch above moved it")));
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        && tip.contains(retired("is dropped here only if no branch above moved it"))));
     let nested = run_with_local_backend("known_bugs/1711_struct_inner_moves");
     let tips = timeline_tooltips(&nested.timeline_panel_string());
     assert!(tips.iter().any(|tip| tip == "p.a acquires ownership of a new resource. Rust drops the initialized parts of its previous value."));
@@ -51570,7 +51743,8 @@ fn p4_write_review_conditional_rhs_preserves_drop_effects() {
     let old_box = titles("boxed@L33:dot:");
     assert_eq!(old_box.len(), 2, "{old_box:?}");
     for title in old_box {
-        assert_review_title(&title, &["drops the String if the earlier path left it initialized", "old Box frees its heap allocation"],
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        assert_review_title(&title, &[retired("drops the String if the earlier path left it initialized"), retired("old Box frees its heap allocation")],
             &["Whatever it still held", "including the String it holds"]);
     }
     let emptied = titles("only_allocation@L40:dot:");
@@ -51580,7 +51754,8 @@ fn p4_write_review_conditional_rhs_preserves_drop_effects() {
             &["including the String", "runtime drop flag"]);
     }
     let refill = rv_elements(&svg, "x@").into_iter().find(|(id, tip, ..)| id.contains("owner_drop_at_reassign")
-        && tip.contains("previous resource is dropped here only if x still holds it")).expect("conditional replacement of x");
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        && tip.contains(retired("previous resource is dropped here only if x still holds it"))).expect("conditional replacement of x");
     assert_review_title(&refill.1, &["runtime drop flag"], &["no branch above moved"]);
 }
 
@@ -51588,7 +51763,8 @@ fn p4_write_review_conditional_rhs_preserves_drop_effects() {
 fn p4_write_review_partial_replacements_drop_the_remaining_parts() {
     let svg = run_with_local_backend(ASSIGNMENT_REVIEW).timeline_panel_string();
     check_review_tip(&svg, "pair@L57:dot:acquire+owner_drop_at_reassign",
-        &["pair.left was moved out earlier", "only on paths that refilled it", "pair.right is dropped", "runtime drop flag"],
+        // D39: retired; contract fact REASSIGN.R2 is stated in other words; not in contract (marks carry no required join fact); not in contract (marks carry no required move fact) (single renderer)
+        &[retired("pair.left was moved out earlier"), retired("only on paths that refilled it"), retired("pair.right is dropped"), "runtime drop flag"],
         &["no branch above moved it", "moved out in at least one branch"]);
     let payload = rv_elements(&svg, "boxed_array@L49:dot:").into_iter().find(|(id, ..)| id.contains("owner_drop_at_reassign"))
         .expect("replacement drop on the Box payload");
@@ -51652,8 +51828,10 @@ fn p4_write_review_box_drop_names_the_payload() {
         let svg = run_with_local_backend(snippet).timeline_panel_string();
         let (_, title, ..) = rv_elements(&svg, &format!("{column}@L7:dot:")).into_iter()
             .find(|(id, ..)| id.contains("owner_drop_at_reassign")).unwrap();
-        assert_review_title(&title, &["drops the String if the earlier path left it initialized",
-            "old Box frees its heap allocation", "runtime drop flag"], &["Whatever it still held"]);
+        // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
+        assert_review_title(&title, &[retired("drops the String if the earlier path left it initialized"),
+            // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+            retired("old Box frees its heap allocation"), "runtime drop flag"], &["Whatever it still held"]);
     }
 }
 
@@ -51761,7 +51939,8 @@ fn p4_loop_retries_before_the_only_write() {
 #[test]
 fn loop_review_condition_failure_also_reaches_the_join() {
     let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
-    check_review_tip(&svg, "x@L11:dot:loop_exit_move", &["x was moved on every path that reaches the code after the loop"],
+    // D39: retired; not in contract (marks carry no required move fact) (single renderer)
+    check_review_tip(&svg, "x@L11:dot:loop_exit_move", &[retired("x was moved on every path that reaches the code after the loop")],
         &["the only way out of the loop is a break"]);
 }
 
@@ -51787,7 +51966,8 @@ fn loop_review_assignment_on_every_runtime_exit() {
     let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
     check_review_tip(&svg, "x@L42:dot:", &["x holds a value here on every path that runs. The borrow checker still considers paths that leave it without a usable value, so x can't be used here"],
         &["the loop may end before assigning it"]);
-    check_review_tip(&svg, "x@L43:dot:owner_go_out_of_scope", &["x goes out of scope. Its resource is dropped."],
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "x@L43:dot:owner_go_out_of_scope", &[retired("x goes out of scope. Its resource is dropped.")],
         &["only if the loop above assigned x", "runtime drop flag"]);
 }
 
@@ -51819,7 +51999,8 @@ fn loop_review_calls_in_break_operands_consume_their_arguments() {
     let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
     for (name, row) in [("x", 67), ("s", 77)] {
         check_review_tip(&svg, &format!("{name}@L{row}:dot:loop_exit_move"),
-            &[&format!("{name} was moved before the loop ended"), &format!("after {name} is moved")],
+            // D39: retired; contract fact MOVE.R1 is stated in other words; contract fact NOTE.LOOP is stated in other words (single renderer)
+            &[&retired_fmt(format!("{name} was moved before the loop ended")), &retired_fmt(format!("after {name} is moved"))],
             &[&format!("moves {name} itself")]);
     }
     assert!(timeline_tooltips(&svg).iter().any(|t| t.contains("or moves value itself")));
@@ -51914,7 +52095,8 @@ fn p4_iterator_drop_follows_its_item_on_early_return() {
     // The same program prints inner item, inner rest, outer item, outer rest.
     for (iterator, item) in [("inner", "b"), ("outer", "a")] {
         check_review_tip(&svg, &format!("{iterator}@L41:dot:loop_iterator_drop"),
-            &[&format!("Rust drops {item} before this iterator.")], &[]);
+            // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+            &[&retired_fmt(format!("Rust drops {item} before this iterator."))], &[]);
     }
 }
 
@@ -51980,7 +52162,8 @@ fn replacement_in_one_fork_arm_precedes_the_loan_end_1884() {
     // before ending that loan. The other successor never executes the write
     // and releases the old loan before it creates the new reference.
     let dots = rv_elements(&svg, "item@L7:dot:");
-    let write = dots.iter().find(|(_, tip, ..)| tip.contains("its previous resource is dropped")).unwrap();
+    // D39: retired; contract fact CENSUS.DROP is stated in other words (single renderer)
+    let write = dots.iter().find(|(_, tip, ..)| tip.contains(retired("its previous resource is dropped"))).unwrap();
     let end = dots.iter().find(|(_, tip, ..)| tip.contains("no longer mutably borrowed")).unwrap();
     assert!(write.3.0 <= end.3.0, "write {write:?}, end {end:?}");
     if write.0 == end.0 {
@@ -52007,7 +52190,8 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
     // through r before releasing that loan. The arrows for the struct and
     // its field can put the write below the start of the source row.
     let dots = rv_elements(&svg, "p@L19:dot:");
-    let write = dots.iter().find(|(_, tip, ..)| tip.contains("its previous resource is dropped")).unwrap();
+    // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+    let write = dots.iter().find(|(_, tip, ..)| tip.contains(retired("its previous resource is dropped"))).unwrap();
     let end = dots.iter().find(|(_, tip, ..)| tip.contains("no longer mutably borrowed")).unwrap();
     assert!(write.3.0 <= end.3.0, "write {write:?}, end {end:?}");
     if write.0 == end.0 {
@@ -52095,7 +52279,8 @@ fn joined_call_ends_describe_both_breaks_1884() {
                 .any(|(_, dot, ..)| dot.contains(tip)), "the dot for {column} must qualify the same end");
         }
         check_review_tip(&svg, &format!("{lender}@L{row}:dot:"),
-            &[&format!("{lender}'s resource is no longer {adverb} borrowed")],
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[&retired_fmt(format!("{lender}'s resource is no longer {adverb} borrowed"))],
             &["still borrowed"]);
     }
 }
@@ -52107,11 +52292,14 @@ fn joined_call_accounts_for_the_direct_third_operand_1884() {
     // borrow directly and both of the named holders are dead on that path.
     for (holder, lender) in [("ra", "a"), ("rb", "b")] {
         check_review_tip(&svg, &format!("{holder}>{lender}@L15:arrow:mutable_die"),
-            &[&format!("ends when take returns, if the loop ended with break {holder}"),
-                "This borrow has already ended on paths that pass a different reference"],
+            // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+            &[&retired_fmt(format!("ends when take returns, if the loop ended with break {holder}")),
+                // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+                retired("This borrow has already ended on paths that pass a different reference")],
             &["The borrow has already ended, if the loop ended with"]);
     }
-    check_review_tip(&svg, "third@L15:dot:", &["third is passed to take by mutable reference", "break &mut third"], &[]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "third@L15:dot:", &[retired("third is passed to take by mutable reference"), "break &mut third"], &[]);
 }
 
 #[test]
@@ -52121,8 +52309,10 @@ fn joined_call_does_not_assume_the_holder_borrowed_the_local_1884() {
     // promoted reference. Rustc lowers both values into the same slot.
     for id in ["ra>a@L27:arrow:static_die", "ra@L27:dot:", "a@L27:dot:"] {
         check_review_tip(&svg, id,
-            &["If ra held this shared borrow and supplied the argument", "the borrow ends when look returns",
-                "no longer restricts access to the borrowed place", "Ending the borrow doesn't move the value"],
+            // D39: retired; contract fact REL.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
+            &[retired("If ra held this shared borrow and supplied the argument"), retired("the borrow ends when look returns"),
+                // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+                retired("no longer restricts access to the borrowed place"), retired("Ending the borrow doesn't move the value")],
             &["ra's shared borrow of a ends when look returns", "The borrow has already ended", "move the resource"]);
     }
 }
@@ -52151,7 +52341,8 @@ fn joined_call_keeps_release_text_on_the_return_edge_1884() {
         check_review_tip(&svg, &format!("ra>a@L{row}:arrow:mutable_die"), &[required], &[forbidden]);
     }
     check_review_tip(&svg, "ra@L39:dot:",
-        &["take no longer borrows the resource ra points to, if the loop ended with break ra"],
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("take no longer borrows the resource ra points to, if the loop ended with break ra")],
         &["take no longer borrows the resource ra points to•"]);
 }
 
@@ -52164,7 +52355,8 @@ fn adjacent_forks_return_on_each_reading_leg_1884() {
         let arrows = rv_elements(&svg, &format!("r>s@L{row}:arrow:static_die"));
         assert_eq!(arrows.len(), 1);
         let read = rv_elements(&svg, &format!("r@L{row}:dot:")).into_iter()
-            .find(|(_, t, ..)| t.contains("is passed to see")).expect("the call on this leg");
+            // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
+            .find(|(_, t, ..)| t.contains(retired("is passed to see"))).expect("the call on this leg");
         let returns = rv_elements(&svg, &format!("s@L{row}:dot:static_reacquire"));
         assert_eq!(returns.len(), 1);
         let (_, _, x, y) = arrows[0];
@@ -52178,8 +52370,10 @@ fn adjacent_forks_return_on_each_reading_leg_1884() {
     let join: Vec<_> = ["32", "33", "34", "35"].into_iter()
         .flat_map(|row| rv_elements(&svg, &format!("r@L{row}:dot:branch_join"))).collect();
     let [(_, tip, _, _)] = join.as_slice() else { panic!("expected one join explanation: {join:?}") };
-    assert_review_title(tip, &["r isn't moved in any of the branches above",
-        "r's borrow ended in each branch above", "It still holds its shared reference"],
+    // D39: retired; contract fact CENSUS.TRANSFER is stated in other words (single renderer)
+    assert_review_title(tip, &[retired("r isn't moved in any of the branches above"),
+        // D39: retired; contract fact G3 is stated in other words; contract fact REF.R1 is stated in other words (single renderer)
+        retired("r's borrow ended in each branch above"), retired("It still holds its shared reference")],
         &["r is assigned a new reference"]);
     for row in [33, 34] {
         assert!(rv_elements(&svg, &format!("r>s@L{row}:arrow:static_die")).is_empty());
@@ -52463,7 +52657,8 @@ fn fieldless_sibling_returns_cover_both_mir_calls_1884() {
     let svg = run_with_local_backend("edition2024/fieldless_sibling_returns_1884").timeline_panel_string();
     let ends = rv_elements(&svg, "r>s@L6:arrow:static_die");
     let reads: Vec<_> = rv_elements(&svg, "r@L6:dot:").into_iter()
-        .filter(|(_, tip, ..)| tip.contains("is passed to see")).collect();
+        // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
+        .filter(|(_, tip, ..)| tip.contains(retired("is passed to see"))).collect();
     assert_eq!(ends.len(), 2);
     assert_eq!(reads.len(), 2);
     assert_ne!(reads[0].3, reads[1].3);
@@ -52504,13 +52699,15 @@ fn repeated_repoint_orders_identical_arrows_and_their_uses() {
             "the install dot at {start} must explain what r can read");
     }
     let calls = clauses.iter().cloned().filter_map(|(_, y, t)|
-        t.contains("A shared reference through r is passed to read").then_some(f64::from(y))).collect::<Vec<_>>();
+        // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
+        t.contains(retired("A shared reference through r is passed to read")).then_some(f64::from(y))).collect::<Vec<_>>();
     assert_eq!(calls.len(), 2);
     for i in 0..2 {
         assert!(starts[i] <= calls[i] && calls[i] <= ends[i], "generation {i}, reads {calls:?}");
         if calls[i] == ends[i] {
             let on_dot = clauses.iter().filter(|(_, y, _)| f64::from(*y) == ends[i]);
-            let read = on_dot.clone().position(|(_, _, t)| t.contains("passed to read")).unwrap();
+            // D39: retired; teaching-contract s2 / D13 desugaring narration (single renderer)
+            let read = on_dot.clone().position(|(_, _, t)| t.contains(retired("passed to read"))).unwrap();
             let end = on_dot.clone().position(|(_, _, t)| t.contains("r's immutable borrow ends")).unwrap();
             assert!(read < end, "generation {i} ends before its read on the shared dot");
         }
@@ -52565,7 +52762,8 @@ fn repoint_review_unrelated_loan_does_not_restrict_the_lender() {
     let svg = run_with_local_backend("repoint_review").timeline_panel_string();
     for suffix in ["", "#2"] {
         check_review_tip(&svg, &format!("r>s@L20:arrow:static_die{suffix}"),
-            &["r's shared borrow of s ends. This borrow no longer restricts access to s", "Ending the borrow doesn't move the resource"],
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("r's shared borrow of s ends. This borrow no longer restricts access to s"), retired("Ending the borrow doesn't move the resource")],
             &["If r holds", "can be used again"]);
     }
     // Conversely, a live reference to s itself prevents s.clear().
@@ -52652,10 +52850,12 @@ fn repoint_review_field_holder_ends_before_the_new_reference_arrives() {
     let dots = drawn_clauses(&svg, "h.r", "84");
     let starts: Vec<_> = dots.iter().filter(|(_, _, t)| t.contains("h.r immutably borrows a resource")).collect();
     let end = dots.iter().find(|(_, _, t)| t.contains("h.r stops using its shared reference")).unwrap();
-    let copy = dots.iter().find(|(_, _, t)| t.contains("reference is copied")).unwrap();
+    // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+    let copy = dots.iter().find(|(_, _, t)| t.contains(retired("reference is copied"))).unwrap();
     assert!(matches!(starts.as_slice(), [a, b] if a.1 < copy.1 && copy.1 <= end.1 && end.1 < b.1), "{dots:?}");
     assert_drawn_sequence("repoint_review", "h.r", "84", &["reference is copied", "shared borrow of b remains live", "immutably borrows"]);
-    check_review_tip(&svg, "h.r@L84:dot:duplicate", &["shared borrow of b remains live"], &["h.r's immutable borrow ends"]);
+    // D39: retired; contract fact HOLD.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "h.r@L84:dot:duplicate", &[retired("shared borrow of b remains live")], &["h.r's immutable borrow ends"]);
     let body = fact_body(rv.facts().unwrap(), "field_copy");
     let loan = &fact_loan(body, 84, "b")["loan"];
     assert!(row_facts(body, 84).iter().any(|e| e["ev"] == "HoldEnd" && e["loan"] == *loan && e["holder"] == "h.r"));
@@ -53003,7 +53203,8 @@ fn aggregate_hold_end_1941_ambiguous_shared_stop() {
     assert_ne!(left.2.0, right.2.0, "{dots:?}");
     for (_, title, ..) in dots {
         assert_review_title(&title,
-            &["r stops using its shared reference", "The shared borrow of a remains live", "keep still keeps the borrow live"],
+            // D39: retired; contract fact ARROW.R1 is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
+            &["r stops using its shared reference", retired("The shared borrow of a remains live"), retired("keep still keeps the borrow live")],
             &["r stops using its value", "r's immutable borrow ends", "no longer restricts access to a", "goes out of scope", "dropped"]);
     }
     assert!(rv_elements(&svg, "a@L186:dot:static_reacquire").is_empty());
@@ -53017,11 +53218,14 @@ fn direct_holder_array_release_names_the_original_mutable_loan() {
     let svg = rv.timeline_panel_string();
     // A clear between the copy and read is rejected with E0499. A clear
     // after the read is accepted even with all three holders in scope.
-    check_review_tip(&svg, "slots@L56:dot:", &["slots stops using its shared reference", "original mutable borrow of value remains live"],
+    // D39: retired; contract fact REL.C2 is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
+    check_review_tip(&svg, "slots@L56:dot:", &[retired("slots stops using its shared reference"), retired("original mutable borrow of value remains live")],
         &["slots's mutable borrow ends"]);
-    check_review_tip(&svg, "copy@L57:dot:", &["The original mutable borrow of value ends", "This borrow no longer restricts access to value"],
+    // D39: retired; contract fact LEND.R1 is stated in other words; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "copy@L57:dot:", &[retired("The original mutable borrow of value ends"), retired("This borrow no longer restricts access to value")],
         &["copy's mutable borrow ends"]);
-    check_review_tip(&svg, "value@L55:dot:", &["value can't be used while the borrow is live"],
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "value@L55:dot:", &[retired("value can't be used while the borrow is live")],
         &["shared is given a new reference", "shared's borrow of value is already over"]);
     assert!(rv_elements(&svg, "slots>value@L56:arrow:").is_empty());
 }
@@ -53059,10 +53263,12 @@ fn direct_holder_fixed_index_copies_the_selected_element() {
 fn direct_holder_copy_explains_payload_restriction_in_source_terms() {
     let svg = run_with_local_backend("p4_direct_holders").timeline_panel_string();
     check_review_tip(&svg, "slots>r@L99:arrow:copy",
-        &["Through the array's common lifetime", "keeps the value inside pack borrowed"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("Through the array's common lifetime"), retired("keeps the value inside pack borrowed")],
         &["(pack as Some).0", "*payload"]);
     check_review_tip(&svg, "slots@L99:dot:",
-        &["The shared borrows of value and the value inside pack remain live."],
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("The shared borrows of value and the value inside pack remain live.")],
         &["shared borrow of value remains live", "(pack as Some).0", "*payload"]);
 }
 
@@ -53099,7 +53305,8 @@ fn direct_holder_fixed_array_overwrite_records_the_reaching_store() {
 fn direct_holder_field_write_distinguishes_reborrow_from_copy() {
     let svg = run_with_local_backend("p4_direct_holders").timeline_panel_string();
     check_review_tip(&svg, "pair.0@L27:dot:",
-        &["pair.0 is assigned a shared reborrow through original", "pair.0 holds an immutable reference; it can read the borrowed resource"],
+        // D39: retired; contract fact REASSIGN.C1 is stated in other words (single renderer)
+        &[retired("pair.0 is assigned a shared reborrow through original"), "pair.0 holds an immutable reference; it can read the borrowed resource"],
         &["pair.0 is assigned a copy of original's reference"]);
 }
 
@@ -53206,7 +53413,8 @@ fn p4_temporary_partial_drops_distinguish_shared_and_exit_only() {
         }
     }
     check_review_tip(&rv.timeline_panel_string(), "(temporary)@L31:dot:temporary_drop",
-        &["where `break` leaves early", "everything in it but its field 1"], &["at the end of this statement"]);
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("where `break` leaves early"), retired("everything in it but its field 1")], &["at the end of this statement"]);
 }
 
 #[test]
@@ -53291,7 +53499,8 @@ fn temp_review_last_drop_field_is_not_the_whole_value() {
     let rv = run_with_local_backend("scrutinee_temp_split_1386");
     // The MIR copies .0.1 into n and moves .1 into b.
     check_review_tip(&rv.timeline_panel_string(), "(temporary)@L84:dot:move+duplicate",
-        &["field .1 of (temporary) into b", "Nothing that needs dropping is left", "is copied"],
+        // D39: retired; not in contract (marks carry no required drop fact); not in contract (marks carry no required text fact); stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("field .1 of (temporary) into b"), retired("Nothing that needs dropping is left"), retired("is copied")],
         &["moves what (temporary) holds into b"]);
 }
 
@@ -53429,7 +53638,8 @@ fn temp_review_creation_precedes_any_decision_to_drop() {
     }
     let end = row_facts(fact_body(facts, "early_return"), 48);
     assert!(end.iter().any(|e| e["ev"] == "TempDrop" && e["flag"] == false));
-    check_review_tip(&rv.timeline_panel_string(), "(temporary)@L48:dot:", &["It is dropped here"], &["runtime drop flag"]);
+    // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+    check_review_tip(&rv.timeline_panel_string(), "(temporary)@L48:dot:", &[retired("It is dropped here")], &["runtime drop flag"]);
 }
 
 #[test]
@@ -53504,7 +53714,8 @@ fn temp_review_noncopy_call_result_transfers_without_drop_glue() {
 #[test]
 fn p4_review_ref_pattern_borrows_the_yielded_value() {
     let svg = run_with_local_backend("p4_iterator_review").timeline_panel_string();
-    check_review_tip(&svg, "word@L3:dot:", &["shared borrow of the value yielded on this pass"],
+    // D39: retired; contract fact HOLD.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "word@L3:dot:", &[retired("shared borrow of the value yielded on this pass")],
         &["mutable reference moved out of words"]);
     assert!(rv_elements(&svg, "words>word@L3:arrow:move").is_empty());
 }
@@ -53526,7 +53737,8 @@ fn p4_review_lowered_conversion_can_return_a_fresh_referent() {
     let svg = rv.timeline_panel_string();
     assert!(rv_elements(&svg, "wrapped@L24:dot:acquire").is_empty());
     check_review_tip(&svg, "wrapped@L23:dot:mutable_lend",
-        &["into_iter takes a mutable borrow of wrapped", "borrow checker restricts access to wrapped during iteration"],
+        // D39: retired; contract fact LEND.R1 is stated in other words; not in contract (marks carry no required join fact) (single renderer)
+        &[retired("into_iter takes a mutable borrow of wrapped"), retired("borrow checker restricts access to wrapped during iteration")],
         &["mutably borrowed by the `for` loop's iterator"]);
 }
 
@@ -53584,7 +53796,8 @@ fn p4_review_temporary_iterator_drops_after_the_item_on_return() {
 #[test]
 fn p4_review_moved_head_field_is_unusable() {
     let svg = run_with_local_backend("p4_iterator_storage").timeline_panel_string();
-    check_review_tip(&svg, "ticket.0@L14:dot:", &["ticket.0's resource is moved", "ticket.0 can't be used"], &[]);
+    // D39: retired; contract fact MOVE.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
+    check_review_tip(&svg, "ticket.0@L14:dot:", &[retired("ticket.0's resource is moved"), retired("ticket.0 can't be used")], &[]);
 }
 
 #[test]
@@ -53606,7 +53819,8 @@ fn p4_review_branch_iterator_calls_retain_their_borrows() {
 #[test]
 fn p4_review_temporary_borrow_lasts_through_collection() {
     let svg = run_with_local_backend("rv3_issues/1692_for_collect_two_fields_self").timeline_panel_string();
-    check_review_tip(&svg, "self@L4:dot:static_lend", &["result of iter keeps this borrow until collect returns",
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "self@L4:dot:static_lend", &[retired("result of iter keeps this borrow until collect returns"),
         "self.b is immutably borrowed by the `for` loop's iterator"], &["self.a's resource is no longer immutably borrowed"]);
 }
 
@@ -53615,8 +53829,10 @@ fn p4_review_shared_input_is_copyable_while_collection_reads_it() {
     // iter yields &&i32 and copied yields &i32. The vector's loan
     // ends at collect, so w.clear() compiles and the yielded x is usable.
     let svg = run_with_local_backend("rv3_issues/1692_for_collect_through_shared_ref_b").timeline_panel_string();
-    check_review_tip(&svg, "v@L4:dot:static_lend", &["result of iter keeps this borrow until collect returns",
-        "v is a shared reference and can still be used or copied"], &["iter no longer borrows", "until the loop ends"]);
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "v@L4:dot:static_lend", &[retired("result of iter keeps this borrow until collect returns"),
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        retired("v is a shared reference and can still be used or copied")], &["iter no longer borrows", "until the loop ends"]);
 }
 
 #[test]
@@ -53640,7 +53856,8 @@ fn p4_indexed_holders_use_the_reaching_slot() {
         (21, "selected", "c", ["a", "b"]),
     ] {
         check_review_tip(&svg, &format!("{source}>{holder}@L{row}:arrow:static_borrow"),
-            &[&format!("{holder} is a reference copied out of slots")], &["may point"]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[&retired_fmt(format!("{holder} is a reference copied out of slots"))], &["may point"]);
         for other in others {
             assert!(tooltip_of_id(&svg, &format!("{other}>{holder}@L{row}:arrow:static_borrow")).is_none());
         }
@@ -53652,12 +53869,14 @@ fn p4_indexed_holders_hedge_only_the_possible_sources() {
     let rv = run_with_local_backend("p4_indexed_holders");
     let svg = rv.timeline_panel_string();
     check_review_tip(&svg, "selected@L29:dot:acquire",
-        &["selected is a reference copied out of slots", "It may point to a or b"], &["Immutable borrow from"]);
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("selected is a reference copied out of slots"), retired("It may point to a or b")], &["Immutable borrow from"]);
     for lender in ["a", "b"] {
         assert!(rv_elements(&svg, &format!("{lender}>selected@L29:arrow:")).is_empty());
     }
     check_review_tip(&svg, "answer@L46:dot:acquire",
-        &["answer copies the shared reference stored at the place returned by indexing"],
+        // D39: retired; contract fact INIT.R1 is stated in other words (single renderer)
+        &[retired("answer copies the shared reference stored at the place returned by indexing")],
         &["copy of the reference returned by indexing", "copied out of lookup", "points to text"]);
     assert!(tooltip_of_id(&svg, "text>answer@L46:arrow:static_borrow").is_none());
 }
@@ -53683,10 +53902,12 @@ fn p4_iterator_handoff_tracks_the_loan_past_the_item_move() {
         &["iterator borrows the collection while yielding an element"],
         &["borrowed by first", "iterator holds this borrow"]);
     check_review_tip(&svg, "values@L21:dot:mutable_lend",
-        &["iterator mutably borrows the collection through values", "first can read and write that element"],
+        // D39: retired; contract fact LEND.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("iterator mutably borrows the collection through values"), retired("first can read and write that element")],
         &["borrowed by first"]);
     check_review_tip(&svg, "values@L22-24:line:revoked_privilege",
-        &["The `for` loop's iterator holds this borrow", "can't be read, moved, or used to access",
+        // D39: retired; contract fact REF.R1 is stated in other words (single renderer)
+        &[retired("The `for` loop's iterator holds this borrow"), "can't be read, moved, or used to access",
           "A mutable binding can still be assigned a new reference"], &["borrowed by first"]);
 }
 
@@ -53720,24 +53941,32 @@ fn p4_review_indexed_runtime_sources() {
         &["keeps a, b and c borrowed while chosen is in use"], &["It may point to a"]);
     // Both projections use precisely the same input value.
     check_review_tip(&svg, "corner@L20:dot:acquire",
-        &["It may point to a or d"], &["It may point to a, b"]);
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("It may point to a or d")], &["It may point to a, b"]);
     // Both C-layout fields start at offset zero and have the same type.
     check_review_tip(&svg, "b>result@L33:arrow:static_borrow",
-        &["result points to b"], &["points to a"]);
+        // D39: retired; contract fact REF.R1 is stated in other words (single renderer)
+        &[retired("result points to b")], &["points to a"]);
     assert!(tooltip_of_id(&svg, "a>result@L33:arrow:static_borrow").is_none());
 }
 
 #[test]
 fn p4_review_indexed_reference_levels_and_names() {
     let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
-    check_review_tip(&svg, "direct@L49:dot:", &["copy of *p"], &["copied out of entries"]);
-    check_review_tip(&svg, "called@L54:dot:", &["copy of *q"], &["copied out of entries"]);
+    // D39: retired; not in contract (marks carry no required copy fact) (single renderer)
+    check_review_tip(&svg, "direct@L49:dot:", &[retired("copy of *p")], &["copied out of entries"]);
+    // D39: retired; not in contract (marks carry no required copy fact) (single renderer)
+    check_review_tip(&svg, "called@L54:dot:", &[retired("copy of *q")], &["copied out of entries"]);
     check_review_tip(&svg, "indirect@L61:dot:acquire",
-        &["shared reference pointed to by the reference at the indexed place"], &["copied out of slots"]);
-    check_review_tip(&svg, "implicit@L65:dot:acquire", &["copied out of slice"], &["*slice"]);
-    check_review_tip(&svg, "inner@L69:dot:acquire", &["copied out of nested"], &["nested[_]"]);
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("shared reference pointed to by the reference at the indexed place")], &["copied out of slots"]);
+    // D39: retired; not in contract (marks carry no required copy fact) (single renderer)
+    check_review_tip(&svg, "implicit@L65:dot:acquire", &[retired("copied out of slice")], &["*slice"]);
+    // D39: retired; not in contract (marks carry no required copy fact) (single renderer)
+    check_review_tip(&svg, "inner@L69:dot:acquire", &[retired("copied out of nested")], &["nested[_]"]);
     // r copies the stored &p: it points to the reference p, not to text.
-    check_review_tip(&svg, "slots>r@L77:arrow:copy", &["r is a reference copied out of slots[0]. It points to p."],
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "slots>r@L77:arrow:copy", &[retired("r is a reference copied out of slots[0]. It points to p.")],
         &["resource p points to", "It points to text"]);
     // `&p` shared-borrows the binding p (a `&mut`): p is read-only while
     // that borrow is live. The holder changes from slots to r on L77, so
@@ -53747,7 +53976,8 @@ fn p4_review_indexed_reference_levels_and_names() {
         &["p holds a mutable reference", "p is immutably borrowed by slots", "p is read-only while the borrow is live"],
         &["borrowed by r", "can read and write"]);
     check_review_tip(&svg, "p@L77-78:line:partial_privilege",
-        &["p holds a mutable reference", "p is immutably borrowed by r", "p is read-only while the borrow is live"],
+        // D39: retired; contract fact REF.R1 is stated in other words (single renderer)
+        &["p holds a mutable reference", retired("p is immutably borrowed by r"), "p is read-only while the borrow is live"],
         &["borrowed by slots", "can read and write"]);
 }
 
@@ -53959,10 +54189,12 @@ fn issue_1962_initialized_connector_keeps_its_shared_reference() {
             // A folded pre-store connector may be absent. If present it
             // cannot claim the named slot already holds the branch result.
             for (_, tip, ..) in rv_elements(&svg, &format!("{col}@L{join}:branch_line:")) {
-                assert_review_title(&tip, &["has no value yet"], &["holds an immutable reference"]);
+                // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+                assert_review_title(&tip, &[retired("has no value yet")], &["holds an immutable reference"]);
             }
             check_review_tip(&svg, &format!("{col}@L{join}-{use_row}:line:partial_privilege"),
-                &["holds an immutable reference", "it can read"], &["has no value yet"]);
+                // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+                &[retired("holds an immutable reference"), retired("it can read")], &["has no value yet"]);
             assert!(rv_elements(&svg, &format!("{col}@")).iter().any(|(id, tip, ..)|
                 id.contains(":dot:") && tip.contains(&format!("stored in {col} after the branches join"))),
                 "{fixture}: retain the deferred-store lesson");
@@ -53980,10 +54212,12 @@ fn issue_1962_initialized_connector_keeps_its_shared_reference() {
         assert_eq!(connectors.len(), 2, "{fixture}: {id}: {connectors:?}");
         for (_, leg, _) in connectors {
             let tip = tooltip_of_id(&svg, leg.split('/').next().unwrap()).unwrap();
-            assert_review_title(&tip, &["has no value yet"], &["holds an immutable reference"]);
+            // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+            assert_review_title(&tip, &[retired("has no value yet")], &["holds an immutable reference"]);
         }
         check_review_tip(&svg, &format!("{col}@L{}-{use_row}:line:partial_privilege", use_row - 1),
-            &["holds an immutable reference", "it can read"], &["has no value yet"]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("holds an immutable reference"), retired("it can read")], &["has no value yet"]);
         // D1 (decisions 12-01): the arm's dot says what its value borrows
         // and that the store happens after the join; rustc's MIR assigns
         // the place only in the join block.
@@ -54038,12 +54272,18 @@ fn issue_1962_empty_one_line_arm_uses_its_own_reference_state() {
 fn p4_review_indexed_stored_holders_and_drop_use() {
     let svg = run_with_local_backend("p4_indexed_review").timeline_panel_string();
     check_review_tip(&svg, "a@L118:dot:static_lend",
-        &["r, made from slots, is in use"], &[]);
-    check_review_tip(&svg, "watch.r@L92:dot:acquire", &["copied out of slots"], &[]);
-    check_review_tip(&svg, "a@L95:dot:", &["still immutably borrowed by watch.r"], &["borrowed by slots"]);
-    check_review_tip(&svg, "b@L110:dot:", &["still immutably borrowed by r"], &["borrowed by shelf.items"]);
-    check_review_tip(&svg, "a@L128:dot:", &["still immutably borrowed by slots"], &[]);
-    check_review_tip(&svg, "a@L133:dot:", &["still immutably borrowed by slots"], &[]);
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("r, made from slots, is in use")], &[]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "watch.r@L92:dot:acquire", &[retired("copied out of slots")], &[]);
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "a@L95:dot:", &[retired("still immutably borrowed by watch.r")], &["borrowed by slots"]);
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "b@L110:dot:", &[retired("still immutably borrowed by r")], &["borrowed by shelf.items"]);
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "a@L128:dot:", &[retired("still immutably borrowed by slots")], &[]);
+    // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "a@L133:dot:", &[retired("still immutably borrowed by slots")], &[]);
 }
 
 #[test]
@@ -54145,7 +54385,8 @@ fn approximation_review_async_execution_is_driven_by_polling() {
 fn async_parameter_scope_end_describes_the_transfer_to_the_future() {
     let svg = run_with_local_backend("approx_async_135").timeline_panel_string();
     check_review_tip(&svg, "s@L7:dot:owner_go_out_of_scope",
-        &["s goes out of scope", "Its value was moved into the returned future"],
+        // D39: retired; contract fact DROP.R1 is stated in other words; not in contract (marks carry no required move fact) (single renderer)
+        &[retired("s goes out of scope"), retired("Its value was moved into the returned future")],
         &["Its resource is dropped"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let end = doc.descendants().find(|node| node.attribute("data-rv-id") == Some("s@L7:dot:owner_go_out_of_scope")).unwrap();
@@ -54197,7 +54438,8 @@ fn p4_closure_receiver_and_result_are_separate() {
     let svg = run_with_local_backend("book/c13_01_closure_param").timeline_panel_string();
     let use_marks = drawn_clauses(&svg, "add_one", "3");
     let uses: Vec<_> = use_marks.iter().filter(|(_, _, tip)| {
-        tip.contains("Calling add_one borrows add_one by shared reference as the receiver. The call may read through it")
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        tip.contains(retired("Calling add_one borrows add_one by shared reference as the receiver. The call may read through it"))
     }).collect();
     // MIR borrows add_one for the receiver and initializes y directly
     // at the call's destination. There is no copy from the closure.
@@ -54271,10 +54513,13 @@ fn p4_call_returns_keep_constraints_and_effective_origins() {
     }
     let tips = timeline_tooltips(&rv.timeline_panel_string());
     assert!(tips.iter().any(|tip| tip.contains("The reference first returns points into alpha.")
-        && tip.contains("At the caller, both stay borrowed while only is in use")));
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        && tip.contains(retired("At the caller, both stay borrowed while only is in use"))));
     assert!(tips.iter().any(|tip| tip.contains("If choose returns Left, its result contains a reference into alpha.")
-        && tip.contains("If choose returns Right, its result contains a reference into beta.")
-        && tip.contains("both stay borrowed while branch is in use")));
+        // D39: retired; contract fact OWN.C1 is stated in other words (single renderer)
+        && tip.contains(retired("If choose returns Right, its result contains a reference into beta."))
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        && tip.contains(retired("both stay borrowed while branch is in use"))));
     assert!(tips.iter().any(|tip| tip.contains("The borrow checker tracks a shared borrow of beta through only")));
     for wrong in ["branch isn't a reference, but its value holds one",
         "branch holds a value that borrows from alpha and beta",
@@ -54297,8 +54542,10 @@ fn p4_call_projected_store_distinguishes_slot_from_whole_holder() {
     let svg = run_with_local_backend("rv3_call_holders").timeline_panel_string();
     // Rust rejects c.clear() after reading slots.first and before reading slots.second.
     check_review_tip(&svg, "c@L43:dot:static_lend+pass_by_static_reference",
-        &["lets it store this reference in slots.first", "c stays borrowed while slots is in use",
-          "Use of another field of slots can keep this borrow live"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &["lets it store this reference in slots.first", retired("c stays borrowed while slots is in use"),
+          // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+          retired("Use of another field of slots can keep this borrow live")],
         &["c stays borrowed while slots.first is in use"]);
 }
 
@@ -54307,8 +54554,10 @@ fn p4_call_projected_store_end_names_the_replacement() {
     let svg = run_with_local_backend("rv3_call_holders").timeline_panel_string();
     // repoint_field assigns replacement to first; the fixture checks pointer identity.
     check_review_tip(&svg, "slots.first@L45:dot:static_die",
-        &["slots.first's shared borrow of c ends. This borrow no longer restricts access to c.",
-          "The borrow checker stops tracking the borrows of c and a through slots.first"],
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("slots.first's shared borrow of c ends. This borrow no longer restricts access to c."),
+          // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+          retired("The borrow checker stops tracking the borrows of c and a through slots.first")],
         &["The reference in slots.first no longer keeps its possible lenders borrowed"]);
 }
 
@@ -54317,7 +54566,8 @@ fn p4_call_write_to_unrelated_field_does_not_prove_receiver_storage() {
     let svg = run_with_local_backend("rv3_call_holder_review").timeline_panel_string();
     // MIR writes the flag, and the Rust fixture checks that bag still points to kept.
     check_review_tip(&svg, "bag@L16:dot:mutable_lend+mutable_reacquire+static_borrow+pass_by_mutable_reference",
-        &["The signature of inspect can keep this loan active through bag", "bag isn't a reference itself"],
+        // D39: retired; contract fact LEND.R1 is stated in other words; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("The signature of inspect can keep this loan active through bag"), retired("bag isn't a reference itself")],
         &["bag holds a value that immutably borrows inspected"]);
     let tips = timeline_tooltips(&svg);
     for wrong in ["stored in bag by inspect", "bag holds a value that borrows from inspected"] {
@@ -54337,10 +54587,12 @@ fn p4_call_enum_reference_presence_is_independent_of_lender_identity() {
     let svg = run_with_local_backend("rv3_call_holder_review").timeline_panel_string();
     // maybe can return Empty. Each variant of Always has one reference field.
     check_review_tip(&svg, "perhaps@L51:dot:static_borrow",
-        &["perhaps's value can hold a reference", "both stay borrowed while perhaps is in use"],
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("perhaps's value can hold a reference"), retired("both stay borrowed while perhaps is in use")],
         &["its value holds one", "holds a value that immutably borrows"]);
     check_review_tip(&svg, "definitely@L52:dot:static_borrow",
-        &["definitely isn't a reference, but its value holds one", "If always returns Right, its result contains a reference into b"],
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("definitely isn't a reference, but its value holds one"), retired("If always returns Right, its result contains a reference into b")],
         &["definitely's value can hold a reference", "holds a value that immutably borrows"]);
 }
 
@@ -54350,7 +54602,8 @@ fn p4_call_enum_payload_does_not_inherit_every_operand() {
     // pick only inspects xs[0] and either returns it or constructs None.
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|tip| tip.contains("pick's signature gives the value it returns the same lifetime as its argument")
-        && tip.contains("both stay borrowed while r is in use")));
+        // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+        && tip.contains(retired("both stay borrowed while r is in use"))));
     assert!(!forbidden_present("r holds the borrows its argument holds: a and b", &tips));
 }
 
@@ -54359,7 +54612,8 @@ fn p4_call_variant_condition_describes_the_result_of_the_call() {
     let svg = run_with_local_backend("rv3_call_holder_review").timeline_panel_string();
     // MIR extracts and copies the reference payload on the Some edge.
     check_review_tip(&svg, "x@L55:dot:copy+static_borrow",
-        &["If pick returns Some, its result contains a reference into a", "x is a reference copied out of the value pick returned"],
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        &[retired("If pick returns Some, its result contains a reference into a"), retired("x is a reference copied out of the value pick returned")],
         &["If x is Some", "x is immutably borrowed by b"]);
 }
 
@@ -54419,8 +54673,10 @@ fn p4_call_returned_closure_keeps_unique_immutable_capture() {
     // rustc captures x by unique immutable borrow: the closure takes &x
     // and also writes through the mutable reference in x.
     check_review_tip(&svg, "x@L150:dot:mutable_lend",
-        &["g captures x by unique immutable borrow", "The closure can write through x",
-          "other code cannot use x while the capture is live", "keep returned this closure"],
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("g captures x by unique immutable borrow"), retired("The closure can write through x"),
+          // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+          retired("other code cannot use x while the capture is live"), retired("keep returned this closure")],
         &["Immutable borrow from x to g"]);
     assert!(!forbidden_present("Immutable borrow from x to g", &timeline_tooltips(&svg)));
     // The binding's list of captures must not call the unique capture a plain shared one.
@@ -54502,7 +54758,8 @@ fn p4_call_return_sources_follow_mir_places() {
     for lender in ["string1", "string2"] {
         assert!(tips.iter().any(|tip| tip.contains(&format!("borrow from {lender} to result"))
             && tip.contains("has return paths from both tied inputs")
-            && tip.contains("At the caller, both stay borrowed while result is in use")));
+            // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+            && tip.contains(retired("At the caller, both stay borrowed while result is in use"))));
     }
 }
 
@@ -54564,7 +54821,8 @@ fn p4_closure_review_shared_receiver_text() {
             assert!(!tips.iter().any(|tip| tip.contains(&format!("f's {wrong} {effect}"))), "{fixture}");
         }
         assert!(tips.iter().any(|tip| tip.contains("Calling g borrows g by shared reference as the receiver")
-            && tip.contains("Interior mutability lets the call change data reached through the receiver")));
+            // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+            && tip.contains(retired("Interior mutability lets the call change data reached through the receiver"))));
         assert!(!tips.iter().any(|tip| tip.contains("g is read-only while the borrow is live")));
         assert!(!tips.iter().any(|tip| tip.contains("f is read-only while the borrow is live")));
     }
@@ -54583,17 +54841,21 @@ fn p4_closure_review_unique_capture_and_branch_holder() {
     let svg = run_with_local_backend("rv3_issues/1627_closure_unique_capture_of_mut_ref").timeline_panel_string();
     // (RV3_SINGLE: the capture is stated on the capture arrow r>f.)
     check_review_tip(&svg, if single_mode() { "r>f@L4:arrow:" } else { "r@L4:dot:mutable_lend" },
-        &["f captures r by unique immutable borrow", "can write through r", "other code cannot use r while the capture is live"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("f captures r by unique immutable borrow"), retired("can write through r"), retired("other code cannot use r while the capture is live")],
         &["r is read-only", "captured (immutably borrowed)"]);
     check_review_tip(&svg, "f>r@L8:arrow:mutable_die",
-        &["f's unique immutable borrow of the reference slot r ends. This borrow no longer restricts access to the reference slot r"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("f's unique immutable borrow of the reference slot r ends. This borrow no longer restricts access to the reference slot r")],
         &["f's shared borrow", "f's mutable borrow"]);
 
     // On the other edge of the Some test, c2's call still uses its loan of s.
     let svg = run_with_local_backend("closure_in_arm_nested_if_1528").timeline_panel_string();
     check_review_tip(&svg, "c2@L25:dot:",
-        &["s's resource is being shared by one or more variables. c2 holds a shared borrow",
-            "Calling c2 borrows c2 by shared reference as the receiver. The call may read through it"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("s's resource is being shared by one or more variables. c2 holds a shared borrow"),
+            // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+            retired("Calling c2 borrows c2 by shared reference as the receiver. The call may read through it")],
         &["c2 is passed to c2 by shared reference"]);
 }
 
@@ -54603,10 +54865,13 @@ fn p4_closure_review_repeated_guard_and_staged_receivers() {
     // rustc builds two guard invocations, each borrowing f for Fn::call.
     let at_guard = drawn_clauses(&svg, "f", "11");
     assert_eq!(at_guard.iter().filter(|(_, _, tip)|
-        tip.contains("Calling f borrows f by shared reference as the receiver")).count(), 1, "{at_guard:?}");
+        // D39: retired; contract fact OWN.C5 is stated in other words (single renderer)
+        tip.contains(retired("Calling f borrows f by shared reference as the receiver"))).count(), 1, "{at_guard:?}");
     check_review_tip(&svg, "f@L19:dot:",
-        &["f is borrowed by mutable reference as the receiver before the arguments are evaluated", "If they finish, f may read or write through it",
-          "Other code can't use f while this mutable borrow is live"],
+        // D39: retired; contract fact LEND.R1 is stated in other words; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("f is borrowed by mutable reference as the receiver before the arguments are evaluated"), retired("If they finish, f may read or write through it"),
+          // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+          retired("Other code can't use f while this mutable borrow is live")],
         &["f is passed to f by mutable reference"]);
     // A break from argument evaluation drops the staged move of the
     // environment before the call. A runtime flag governs the original slot.
@@ -54679,7 +54944,8 @@ fn p4_owner_segment_between_stacked_loans_reads_the_mir_point() {
     // of pair.a before that call is E0502. The one in the fixture is legal
     // and lasts through edit.push, after which inspect(&pair) is legal.
     let shared = tooltip_of_id(&svg, "pair@L8:line:partial_privilege").unwrap();
-    assert_review_title(&shared, &["pair is the owner of the resource", "shared holds a shared borrow"],
+    // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+    assert_review_title(&shared, &["pair is the owner of the resource", retired("shared holds a shared borrow")],
         &["pair.a is mutably borrowed", "borrowed by edit"]);
     let exclusive = tooltip_of_id(&svg, "pair@L8-9:line:revoked_privilege").unwrap();
     assert_review_title(&exclusive, &["pair.a is mutably borrowed by edit", "can't use pair as a whole"],
@@ -54885,7 +55151,8 @@ fn p4_owner_arm_move_draws_the_moved_owner_as_unavailable() {
             // installed a value at its inner assignment.
             *left == join.0 && *right > join.0 && *bottom == join.1
         }).expect("the moved-from slot reaches the store on the else leg");
-    assert_review_title(&stroke.1, &["x's resource was moved out, so it can't be used here"],
+    // D39: retired; contract fact OWN.R1 is stated in other words (single renderer)
+    assert_review_title(&stroke.1, &[retired("x's resource was moved out, so it can't be used here")],
         &["owner of the resource", "may have been moved"]);
     let stroke = doc.descendants().find(|node| node.attribute("data-rv-id") == Some(stroke.0.as_str())).unwrap();
     assert_eq!(stroke.attribute("style"), Some("stroke-dasharray: 4 4;"));
@@ -54987,7 +55254,8 @@ fn p4_owner_review_ambiguous_field_carrier_keeps_only_the_restriction() {
     }
     for id in ["h.r>a@L7:arrow:static_die", "a@L7:dot:static_reacquire"] {
         check_review_tip(&copied, id,
-            &["h.r is overwritten here", "shared borrow that restricts access to a after the store"],
+            // D39: retired; not in contract (marks carry no required reassign fact); not in contract (marks carry no required text fact) (single renderer)
+            &[retired("h.r is overwritten here"), retired("shared borrow that restricts access to a after the store")],
             &["no longer immutably borrowed", "no longer restricts access to a"]);
     }
     check_review_tip(&copied, "a@L8:dot:static_reacquire",
@@ -55011,9 +55279,12 @@ fn issue_1954_inline_closure_results_have_a_readable_callee() {
     let svg = run_with_local_backend("rv3_1954_inline_calls").timeline_panel_string();
     let tips = timeline_tooltips(&svg);
     for expected in [
-        "text acquires ownership of the resource the inline closure returns",
-        "The caller receives a tuple whose first element is the resource the inline closure returns",
-        "The caller receives a tuple whose second element is the value the inline closure returns",
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        retired("text acquires ownership of the resource the inline closure returns"),
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        retired("The caller receives a tuple whose first element is the resource the inline closure returns"),
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        retired("The caller receives a tuple whose second element is the value the inline closure returns"),
         "If the inline closure returns Some, text acquires ownership of the value inside it. Otherwise the `?` exits early.",
     ] {
         assert!(tips.iter().any(|tip| tip.contains(expected)), "missing {expected:?}");
@@ -55022,7 +55293,8 @@ fn issue_1954_inline_closure_results_have_a_readable_callee() {
         assert!(!forbidden_present(wrong, &tips), "{wrong}");
     }
     check_review_tip(&svg, "the_inline_closure>caller@L7:arrow:copy",
-        &["second element is the value the inline closure returns"], &["second element is the resource"]);
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("second element is the value the inline closure returns")], &["second element is the resource"]);
 }
 
 #[test]
@@ -55064,8 +55336,10 @@ fn issue_1954_failed_guard_describes_call_without_assuming_arity_or_receiver_mut
     // f(n) writes through its mutable capture into calls. If the pattern
     // fails, f is never called. The program checks both routes.
     check_review_tip(&svg, "f@L19:dot:",
-        &["f's value is mutably borrowed for the call to f",
-            "f is passed to the call to f by mutable reference", "The call may read or write it"],
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        &[retired("f's value is mutably borrowed for the call to f"),
+            // D39: retired; not in contract (marks carry no required text fact); teaching-contract s2 / D13 desugaring narration (single renderer)
+            retired("f is passed to the call to f by mutable reference"), retired("The call may read or write it")],
         &["for the call f()", "f is passed to f by mutable reference"]);
     check_review_tip(&svg, "f@L20:dot:",
         &["f may have been borrowed for this call", "takes a mutable reference as its receiver",
@@ -55103,13 +55377,15 @@ fn issue_1957_exchange_of_a_shared_reference_payload_preserves_the_copyable_hold
     for (row, holder) in [(27, "copied_left"), (28, "copied_right"), (39, "copied_left"), (40, "copied_right")] {
         let source = holder.strip_prefix("copied_").unwrap();
         check_review_tip(&svg, &format!("{holder}@L{row}:dot:{}", mode_text("copy", "acquire+copy")),
-            &[&if single_mode() { format!("Copy from {source} to {holder}") } else { format!("{holder} is initialized with a copy of {source}") }], &[]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[&if single_mode() { retired_fmt(format!("Copy from {source} to {holder}")) } else { format!("{holder} is initialized with a copy of {source}") }], &[]);
     }
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|tip| tip.contains("std::mem::swap puts the reference from *payload")
         && tip.contains("in other.")));
     check_review_tip(&svg, "payload>slot@L8:arrow:mutable_die",
-        &["payload's mutable borrow of the value inside slot ends. This borrow no longer restricts access to slot."], &[]);
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("payload's mutable borrow of the value inside slot ends. This borrow no longer restricts access to slot.")], &[]);
     assert!(rv_elements(&svg, "other>").iter().any(|(id, tip, ..)| id.contains("@L12:arrow:static_die")
         && tip.contains("other") && tip.contains("shared borrow") && tip.contains("ends")), "missing shared holder end at other’s last use");
     for wrong in ["If other holds a shared borrow affecting slot", "other's shared borrow of b ends",
@@ -55131,12 +55407,15 @@ fn issue_1957_mutable_sibling_stops_holding_on_its_last_use() {
 fn issue_1957_holder_can_stop_before_the_lender_is_released() {
     let svg = run_with_local_backend("mem_swap_ref_vars_1230").timeline_panel_string();
     check_review_tip(&svg, "m2@L23:dot:",
-        &["mem::swap puts the reference from m2, which points into d, in m1."],
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        &[retired("mem::swap puts the reference from m2, which points into d, in m1.")],
         &["m2, which points into c, in m1"]);
     check_review_tip(&svg, "m1@L24:dot:",
-        &["m1 stops using its mutable reference", "keep the loan live"], &["m1's mutable borrow ends"]);
+        // D39: retired; contract fact LEND.R1 is stated in other words (single renderer)
+        &["m1 stops using its mutable reference", retired("keep the loan live")], &["m1's mutable borrow ends"]);
     check_review_tip(&svg, "d@L25:dot:mutable_reacquire",
-        &["The mutable borrow of d ends. This borrow no longer restricts access to d"],
+        // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("The mutable borrow of d ends. This borrow no longer restricts access to d")],
         &["m1's mutable borrow"]);
 }
 
@@ -55144,8 +55423,10 @@ fn issue_1957_holder_can_stop_before_the_lender_is_released() {
 fn issue_1957_nested_payload_does_not_expose_mir_projections() {
     let svg = run_with_local_backend("rv3_1957_shared_payload_swap").timeline_panel_string();
     check_review_tip(&svg, "payload>outer@L107:arrow:mutable_die",
-        &["payload's mutable borrow of the reference slot inside the inner Some of outer ends",
-            "This borrow no longer restricts access to outer"],
+        // D39: retired; contract fact HOLD.R1 is stated in other words (single renderer)
+        &[retired("payload's mutable borrow of the reference slot inside the inner Some of outer ends"),
+            // D39: retired; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+            retired("This borrow no longer restricts access to outer")],
         &["(outer as One).0", "(outer as One)"]);
 }
 
@@ -55153,7 +55434,8 @@ fn issue_1957_nested_payload_does_not_expose_mir_projections() {
 fn issue_1957_same_row_siblings_do_not_prove_an_unconditional_release() {
     let svg = run_with_local_backend("rv3_1957_shared_payload_swap").timeline_panel_string();
     check_review_tip(&svg, "payload>slot@L119:arrow:mutable_die",
-        &["payload's mutable borrow of the value inside slot may end here"],
+        // D39: retired; contract fact ARROW.R1 is stated in other words (single renderer)
+        &[retired("payload's mutable borrow of the value inside slot may end here")],
         &["ends. This borrow no longer restricts access to slot"]);
 }
 
@@ -55164,11 +55446,13 @@ fn issue_1957_swaps_through_aliases_update_both_reference_slots() {
         ("right", "a", "b", 60), ("other", "a", "b", 71),
     ] {
         check_review_tip(&svg, &format!("{holder}>{lender}@L{row}:arrow:static_die"),
-            &["shared borrow", "ends"], &[&format!("borrow of {stale}"), "what it borrows from isn't shown"]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("shared borrow"), "ends"], &[&format!("borrow of {stale}"), "what it borrows from isn't shown"]);
         assert!(rv_elements(&svg, &format!("{holder}>{stale}@L{row}:arrow:")).is_empty());
     }
     check_review_tip(&svg, "via>left@L58:arrow:mutable_die",
-        &["via's mutable borrow of the reference slot left ends", "Ending the borrow doesn't move the value"], &[]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("via's mutable borrow of the reference slot left ends"), retired("Ending the borrow doesn't move the value")], &[]);
 }
 
 #[test]
@@ -55188,7 +55472,8 @@ fn issue_1957_every_guard_lowering_swaps_its_operands() {
         }
     }
     let svg = rv.timeline_panel_string();
-    check_review_tip(&svg, "right>a@L92:arrow:static_die", &["shared borrow", "ends"], &[]);
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "right>a@L92:arrow:static_die", &[retired("shared borrow"), "ends"], &[]);
     assert!(rv_elements(&svg, "right>b@L92:arrow:").is_empty());
 }
 
@@ -55199,7 +55484,8 @@ fn issue_1957_copied_options_carry_the_post_swap_references() {
     let svg = rv.timeline_panel_string();
     for row in [30, 42] {
         check_review_tip(&svg, &format!("copied_right>a@L{row}:arrow:static_die"),
-            &["shared borrow", "ends"], &["borrow affecting b"]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("shared borrow"), "ends"], &["borrow affecting b"]);
         assert!(rv_elements(&svg, &format!("copied_right>b@L{row}:arrow:")).is_empty());
     }
     for function in ["swap_matched_payloads", "swap_whole_holders"] {
@@ -55235,10 +55521,12 @@ fn issue_1969_indexing_precedes_the_store_and_drop() {
     // The empty vector panics. A Drop-printing control stores the new
     // element and drops the old one only when indexing succeeds.
     check_review_tip(&svg, "v@L17:dot:acquire",
-        &["The old value at v[0] is dropped and the replacement is stored there", "only if indexing succeeds"],
+        // D39: retired; not in contract (marks carry no required drop fact); not in contract (marks carry no required text fact) (single renderer)
+        &[retired("The old value at v[0] is dropped and the replacement is stored there"), retired("only if indexing succeeds")],
         &[]);
     check_review_tip(&svg, "String::from>v@L17:arrow:move",
-        &["The result of String::from is evaluated before indexing", "replacement is stored at v[0] only if indexing succeeds"],
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        &[retired("The result of String::from is evaluated before indexing"), "replacement is stored at v[0] only if indexing succeeds"],
         &["Move from String::from to v[0]"]);
 }
 
@@ -55250,24 +55538,29 @@ fn issue_1969_flags_follow_the_exit() {
         &["p.a goes out of scope. Its resource is dropped. Rust tracks this with a runtime drop flag."], &["only if"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00108").timeline_panel_string();
     // This return is reached exclusively from the None discriminator edge.
-    check_review_tip(&svg, "o@L24:dot:owner_go_out_of_scope", &["None carries no payload"], &["runtime drop flag"]);
+    // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+    check_review_tip(&svg, "o@L24:dot:owner_go_out_of_scope", &[retired("None carries no payload")], &["runtime drop flag"]);
     let svg = run_with_local_backend("edition2024/rv3_1969_00277").timeline_panel_string();
     // Both tests read the same unchanged argument. The return still tests
     // the pair's drop flag, which this path supplies as false. MIR checks
     // the branch before running the cleanup, with separate dots.
     for place in ["p", "p.a", "p.b"] {
         check_review_tip(&svg, &format!("{place}@L19:dot:branch"),
-            &[&format!("The borrow checker can't prove that {place} holds a value")],
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[&retired_fmt(format!("The borrow checker can't prove that {place} holds a value"))],
             &["Its resource is dropped here"]);
         check_review_tip(&svg, &format!("{place}@L19:dot:owner_go_out_of_scope"),
-            &["If its value was moved out before this exit, there is nothing to drop here.",
-                "Rust tracks this with a runtime drop flag."],
+            // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+            &[retired("If its value was moved out before this exit, there is nothing to drop here."),
+                // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+                retired("Rust tracks this with a runtime drop flag.")],
             &["Its resource is dropped here", "It no longer holds a resource on this path"]);
     }
     let svg = run_with_local_backend("edition2024/rv3_1969_00283").timeline_panel_string();
     // On the normal exit, the repeated flag skips the only path moving s4.
     check_review_tip(&svg, "s4@L62:dot:owner_go_out_of_scope",
-        &["Its resource is dropped. Rust tracks this with a runtime drop flag."], &["only if"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("Its resource is dropped. Rust tracks this with a runtime drop flag.")], &["only if"]);
 }
 
 #[test]
@@ -55275,7 +55568,8 @@ fn issue_1969_option_replacement_after_none_join() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00101").timeline_panel_string();
     // On Some the payload is moved out and None is stored. The other
     // predecessor enters with None. The overwrite drops no payload.
-    check_review_tip(&svg, "o@L20:dot:", &["o acquires ownership of a", "The previous value was None, which carries no payload"],
+    // D39: retired; contract fact REASSIGN.R2 is stated in other words (single renderer)
+    check_review_tip(&svg, "o@L20:dot:", &["o acquires ownership of a", retired("The previous value was None, which carries no payload")],
         &["Rust drops the initialized parts", "runtime drop flag"]);
 }
 
@@ -55284,10 +55578,14 @@ fn issue_1969_initialized_box_allocation() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00272").timeline_panel_string();
     // ElaborateDrops puts the String drop behind the flag. Both successors
     // free the initialized Box's nonzero-size heap allocation.
-    check_review_tip(&svg, "b2@L32:dot:", &["The old Box frees its heap allocation.",
-        "runtime drop flag tracks whether the previous contents still need to be dropped"], &["if it had one"]);
-    check_review_tip(&svg, "b2@L40:dot:", &["The Box's heap allocation is freed here.",
-        "Its contents are dropped only if they are still in the Box", "runtime drop flag"], &["if it has one"]);
+    // D39: retired; contract fact REASSIGN.R2 is stated in other words (single renderer)
+    check_review_tip(&svg, "b2@L32:dot:", &[retired("The old Box frees its heap allocation."),
+        // D39: retired; contract fact REASSIGN.R2 is stated in other words (single renderer)
+        retired("runtime drop flag tracks whether the previous contents still need to be dropped")], &["if it had one"]);
+    // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+    check_review_tip(&svg, "b2@L40:dot:", &[retired("The Box's heap allocation is freed here."),
+        // D39: retired; contract fact DROP.R1 is stated in other words; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        retired("Its contents are dropped only if they are still in the Box"), retired("runtime drop flag")], &["if it has one"]);
 }
 
 #[test]
@@ -55366,8 +55664,10 @@ fn issue_1966_irrefutable_candidate_reaches_the_join() {
     };
     // The candidate's real edge reaches the join without moving s.
     // Borrow checking also follows the imaginary edge to drop(s).
-    assert_review_title(title, &["holds a value here on every path that runs",
-        "can't be used here", "Its resource is dropped when"], &[]);
+    // D39: retired; contract fact NOTE.UNREACHABLE is stated in other words (single renderer)
+    assert_review_title(title, &[retired("holds a value here on every path that runs"),
+        // D39: retired; contract fact DROP.R1 is stated in other words (single renderer)
+        "can't be used here", retired("Its resource is dropped when")], &[]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
     assert_eq!(geometry.branch_segments("s").filter(|(start, end, _)| {
@@ -55380,7 +55680,8 @@ fn issue_1966_irrefutable_candidate_reaches_the_join() {
     // The join can share the closing mark of this match. The caller's
     // loan can survive through the reference being returned.
     check_review_tip(&svg, "second@L55:dot:branch_join",
-        &["None of the branches above assigned second", "It still holds its shared reference"],
+        // D39: retired; not in contract (marks carry no required lend fact); not in contract (marks carry no required reassign fact) (single renderer)
+        &[retired("None of the branches above assigned second"), retired("It still holds its shared reference")],
         &["second is assigned a new reference", "second's borrow has ended"]);
 }
 
@@ -55494,7 +55795,8 @@ fn issue_1966_iterator_reaches_the_join_through_its_arm() {
         start.0 == end.0 && start.1 < end.1 && common::geometry::near(*end, *seam)
     }), "the arm must carry the iterator to the join connector");
     check_review_tip(&svg, "(temporary)@L31:dot:temporary_drop",
-        &["is dropped when the `for` loop ends"], &[]);
+        // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+        &[retired("is dropped when the `for` loop ends")], &[]);
 }
 
 #[test]
@@ -55519,7 +55821,8 @@ fn issue_1966_deferred_owner_reaches_the_first_arm_store() {
         common::geometry::near(*start, *corner) && common::geometry::near(*end, (*sx, *sy))
     }));
     check_review_tip(&svg, "s@L6:branch_line:full_privilege_uninit",
-        &["s has no value yet"], &["s is the owner"]);
+        // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+        &[retired("s has no value yet")], &["s is the owner"]);
 
     let svg = run_with_local_backend("one_line_nested_fork_1278").timeline_panel_string();
     let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -55534,7 +55837,8 @@ fn issue_1966_deferred_owner_reaches_the_first_arm_store() {
     // remains initialized below that receipt on the one-row arm.
     let svg = run_with_local_backend("book/m_11_unreachable_arm").timeline_panel_string();
     check_review_tip(&svg, "s@L5:branch_line:full_privilege",
-        &["s is the owner of the resource"], &["s has no value yet"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("s is the owner of the resource")], &["s has no value yet"]);
 }
 
 #[test]
@@ -55557,13 +55861,16 @@ fn issue_1966_unassigned_result_crosses_a_stacked_arm_row() {
         assert!(spans.last().is_some_and(|(_, end, _)| common::geometry::near(*end, (*x, *y))), "{name}");
         assert!(spans.windows(2).all(|pair| common::geometry::near(pair[0].1, pair[1].0)), "{name}: {spans:?}");
         assert!(rv_elements(&svg, &format!("{name}@")).iter().any(|(id, tip, (left, right), (top, bottom))| {
-            id.contains(":branch_line:full_privilege_uninit") && tip.contains("has no value yet")
+            // D39: retired; not in contract (marks carry no required maybe fact) (single renderer)
+            id.contains(":branch_line:full_privilege_uninit") && tip.contains(retired("has no value yet"))
                 && *left <= *x && *x <= *right && *fy < *top && common::geometry::near((*x, *bottom), (*x, *y))
         }), "{name}'s approach explains the unassigned slot");
     }
-    check_review_tip(&svg, "t3@L35:dot:branch_result", &["The assignment to t3 takes place after the branches join"],
+    // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+    check_review_tip(&svg, "t3@L35:dot:branch_result", &[retired("The assignment to t3 takes place after the branches join")],
         &["acquires ownership"]);
-    check_review_tip(&svg, "t3@L38:dot:branch_join", &["The assignment stores it in t3 after the branches join"],
+    // D39: retired; not in contract (marks carry no required join fact) (single renderer)
+    check_review_tip(&svg, "t3@L38:dot:branch_join", &[retired("The assignment stores it in t3 after the branches join")],
         &["has no value yet"]);
 }
 
@@ -55576,7 +55883,8 @@ fn issue_1966_reference_reaches_its_combined_end_and_scope_mark() {
     // The shared reference can be read until the scope mark on that path.
     let marks = rv_elements(&svg, "x7@L56:dot:static_die+ref_go_out_of_scope");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
-    assert_review_title(title, &["x7's immutable borrow ends", "x7 goes out of scope"], &["is dropped"]);
+    // D39: retired; contract fact REL.C2 is stated in other words (single renderer)
+    assert_review_title(title, &[retired("x7's immutable borrow ends"), "x7 goes out of scope"], &["is dropped"]);
     assert!(geometry.main_segments("x7", "partial_privilege").any(|(_, end)| {
         common::geometry::near(end, (*x, *y))
     }), "the shared-reference stroke must reach its end");
@@ -55604,7 +55912,8 @@ fn issue_1966_nested_join_crosses_inserted_arm_rows() {
     let svg = run_with_local_backend("branch_holder_1435").timeline_panel_string();
     let marks = rv_elements(&svg, "n@L69:dot:branch_join");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
-    assert_review_title(title, &["n is bound to a value"], &["no value"]);
+    // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+    assert_review_title(title, &[retired("n is bound to a value")], &["no value"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let drawing = common::geometry::parse(&doc);
     // Both nested arms install the Option before jumping to their
@@ -55678,7 +55987,8 @@ fn issue_1966_inner_loop_join_uses_only_its_own_breaks() {
     let svg = run_with_local_backend("break_join_boundaries_1966").timeline_panel_string();
     let marks = rv_elements(&svg, "text@L47:dot:branch_join");
     let [(_, title, (x, _), (y, _))] = marks.as_slice() else { panic!("{marks:?}") };
-    assert_review_title(title, &["text goes on after the loop from the branch that breaks out of it"],
+    // D39: retired; contract fact NOTE.LOOP is stated in other words (single renderer)
+    assert_review_title(title, &[retired("text goes on after the loop from the branch that breaks out of it")],
         &["Both branches break out of the loop"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // The inner break carries text to the append after the inner loop.
@@ -55692,7 +56002,8 @@ fn issue_1966_raised_arm_stroke_leaves_its_aggregate_store() {
     let svg = run_with_local_backend("aggregate_reborrow_1657").timeline_panel_string();
     let receipt = rv_elements(&svg, "bag@L49:dot:static_borrow+mutable_borrow");
     let [(_, title, (x, _), (y, _))] = receipt.as_slice() else { panic!("{receipt:?}") };
-    assert_review_title(title, &["immutably borrows first's value", "mutably borrows the data p points to"], &[]);
+    // D39: retired; contract fact ARROW.R1 is stated in other words; not in contract (marks carry no required lend fact) (single renderer)
+    assert_review_title(title, &[retired("immutably borrows first's value"), retired("mutably borrows the data p points to")], &[]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     // The true arm stores Some into bag before its jump. The displayed
     // receipt ends the unassigned approach and starts the owning stroke.
@@ -55760,7 +56071,8 @@ fn issue_1966_book_largest_assignment_reaches_its_join() {
     // Only the greater-item edge assigns largest. The assigned
     // reference reaches the if's join before the next iteration.
     let (sx, sy, _) = drawn_clauses(&svg, "largest", "5").into_iter()
-        .find(|(_, _, tip)| tip.contains("assigned a copy of item's reference"))
+        // D39: retired; not in contract (marks carry no required lend fact) (single renderer)
+        .find(|(_, _, tip)| tip.contains(retired("assigned a copy of item's reference")))
         .expect("the greater-item arm copies item into largest");
     let (sx, sy) = (f64::from(sx), f64::from(sy));
     let join = rv_elements(&svg, "largest@L6:dot:branch_join");
@@ -56056,11 +56368,14 @@ fn issue_1966_tuple_move_reaches_its_mark_before_the_pattern_test() {
         common::geometry::near(end, (f64::from(x), f64::from(y)))),
         "z owns the value up to the scrutinee move");
     let drop = drawn_clauses(&svg, "z", "4");
-    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains("temporary tuple (z, 1) is dropped"))
+    // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+    let (_, _, tip) = drop.iter().find(|(_, _, tip)| tip.contains(retired("temporary tuple (z, 1) is dropped")))
         .expect("the tuple's drop is stated on the failed pattern path");
-    assert_review_title(tip, &["The pattern didn't match", "with it z's resource"], &[]);
+    // D39: retired; not in contract (marks carry no required init fact) (single renderer)
+    assert_review_title(tip, &["The pattern didn't match", retired("with it z's resource")], &[]);
     check_review_tip(&svg, "z@L4:dot:scrutinee_transfer+tuple_temp_drop",
-        &["Before this arm, z's resource is moved into the temporary tuple"], &[]);
+        // D39: retired; not in contract (marks carry no required move fact) (single renderer)
+        &[retired("Before this arm, z's resource is moved into the temporary tuple")], &[]);
     assert!(!moves.iter().chain(&drop).any(|(_, _, tip)| tip.contains("separate timeline path")),
         "z has already moved before the paths split");
 }
@@ -56092,7 +56407,8 @@ fn issue_1966_owned_fields_reach_their_store_and_move_marks() {
             assert!(geometry.main_segments(field, "full_privilege")
                 .all(|(_, to)| to.0 != end.0 || to.1 <= end.1), "{fixture}: ownership after {transfer}");
             check_review_tip(&svg, "user1.username@L18:dot:owner_go_out_of_scope",
-                &["No resource is dropped"], &[]);
+                // D39: retired; not in contract (marks carry no required drop fact) (single renderer)
+                &[retired("No resource is dropped")], &[]);
         }
     }
 }
@@ -56181,9 +56497,11 @@ fn issue_1966_extended_temporary_reaches_the_normal_drop() {
     // Some lends its field to kept. The Some path returns from see before
     // it drops the temporary. None returns directly from the else.
     check_review_tip(&svg, "(temporary_2)@L117-118:line:full_privilege",
-        &["(temporary 2) is the owner of the resource"], &["resource is being shared"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("(temporary 2) is the owner of the resource")], &["resource is being shared"]);
     check_review_tip(&svg, "(temporary_2)@L118:dot:owner_go_out_of_scope",
-        &["kept alive past the end of its statement", "It is dropped here"], &[]);
+        // D39: retired; not in contract (marks carry no required drop fact); not in contract (marks carry no required text fact) (single renderer)
+        &[retired("kept alive past the end of its statement"), retired("It is dropped here")], &[]);
 }
 
 #[test]
@@ -56233,13 +56551,16 @@ fn nested_arms_keep_the_result_store_in_the_continuation_1966() {
     for row in [9, 11, 15] {
         assert!(rv_elements(&svg, &format!("result@L{row}:dot:acquire")).is_empty());
         check_review_tip(&svg, &format!("result@L{row}:dot:branch_result"),
-            &["assignment to result takes place after the branches join"], &["acquires ownership"]);
+            // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+            &[retired("assignment to result takes place after the branches join")], &["acquires ownership"]);
     }
     check_review_tip(&svg, "original>result@L11:arrow:move",
-        &["original is moved into the branch result", "assignment to result takes place after the branches join"],
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("original is moved into the branch result"), retired("assignment to result takes place after the branches join")],
         &["Move from original to result"]);
     check_review_tip(&svg, "result@L16:dot:branch_join",
-        &["assignment stores it in result after the branches join"], &["in all branches above"]);
+        // D39: retired; not in contract (marks carry no required join fact) (single renderer)
+        &[retired("assignment stores it in result after the branches join")], &["in all branches above"]);
     let doc = roxmltree::Document::parse(&svg).unwrap();
     let geometry = common::geometry::parse(&doc);
     let join = rv_elements(&svg, "result@L16:dot:branch_join");
@@ -56278,14 +56599,17 @@ fn issue_1969_review_checked_stores() {
     let svg = run_with_local_backend("rv3_1969_review").timeline_panel_string();
     // MIR moves s into a temporary before VecDeque::index_mut.
     check_review_tip(&svg, "s>q@L20:arrow:move",
-        &["s is moved into a temporary before indexing", "replacement is stored at q[i] only if indexing succeeds"],
+        // D39: retired; contract fact CENSUS.TRANSFER is stated in other words; not in contract (marks carry no required reassign fact) (single renderer)
+        &[retired("s is moved into a temporary before indexing"), retired("replacement is stored at q[i] only if indexing succeeds")],
         &["Move from s to q[i]"]);
     check_review_tip(&svg, "q@L20:dot:acquire",
-        &["The old value at q[i] is dropped and the replacement is stored there", "only if indexing succeeds"], &[]);
+        // D39: retired; not in contract (marks carry no required drop fact); not in contract (marks carry no required text fact) (single renderer)
+        &[retired("The old value at q[i] is dropped and the replacement is stored there"), retired("only if indexing succeeds")], &[]);
     let svg = run_with_local_backend("borrow_into_element").timeline_panel_string();
     for (arrow, kind) in [("u>v@L18:arrow:static_borrow", "shared"), ("c>w@L23:arrow:mutable_borrow", "mutable")] {
         // MIR forms the loan before IndexMut. The element only gets it on success.
-        check_review_tip(&svg, arrow, &[&format!("A {kind} reference"), "before indexing", "stored in", "only if indexing succeeds"],
+        // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+        check_review_tip(&svg, arrow, &[&format!("A {kind} reference"), retired("before indexing"), "stored in", retired("only if indexing succeeds")],
             &["Immutable borrow from u to v", "Mutable borrow from c to w"]);
     }
 }
@@ -56298,7 +56622,8 @@ fn issue_1969_review_moved_none_is_not_a_previous_value() {
         &[mode_text("acquires ownership of a resource", "acquires ownership of a new Some value holding the resource returned by String::new")],
         &["The previous value was None"]);
     check_review_tip(&svg, "joined@L15:dot:acquire",
-        &["Either the place still held None or its value was moved out", "There is no payload to drop"],
+        // D39: retired; contract fact REASSIGN.R2 is stated in other words; not in contract (marks carry no required move fact) (single renderer)
+        &[retired("Either the place still held None or its value was moved out"), retired("There is no payload to drop")],
         &["The previous value was None", "is dropped here only if"]);
 }
 
@@ -56307,11 +56632,13 @@ fn issue_1969_review_end_names_the_reaching_value() {
     let svg = run_with_local_backend("copy_value_wording").timeline_panel_string();
     // The copied reference holds the same loan in straight-line MIR.
     check_review_tip(&svg, "r2>m@L13:arrow:static_die",
-        &["r2's shared borrow of m ends. This borrow no longer restricts access to m"], &["On this path", "If r2 holds"]);
+        // D39: retired; stated on another mark (G4 / D25 migrate selector) (single renderer)
+        &[retired("r2's shared borrow of m ends. This borrow no longer restricts access to m")], &["On this path", "If r2 holds"]);
     let svg = run_with_local_backend("unreachable_return_after_break_1935").timeline_panel_string();
     // MIR captures &String to the payload, not &Box<String>.
     check_review_tip(&svg, "c>b@L16:arrow:static_die",
-        &["c's shared borrow of the contents of b ends", "This borrow no longer restricts access to b"],
+        // D39: retired; contract fact HOLD.R1 is stated in other words; teaching-contract s2 per-kind boilerplate (legend, not per mark) (single renderer)
+        &[retired("c's shared borrow of the contents of b ends"), retired("This borrow no longer restricts access to b")],
         &["c's shared borrow of b ends"]);
 
     let svg = run_with_local_backend("rv3_1969_review").timeline_panel_string();
@@ -56322,7 +56649,8 @@ fn issue_1969_review_end_names_the_reaching_value() {
     // black_box uses the tuple's fields. h.0 keeps the original loan of s
     // only when the assignment in the flag arm did not replace it.
     check_review_tip(&svg, "h.0>s@L54:arrow:static_die",
-        &["If h.0 holds a shared borrow affecting s, that borrow ends here"], &["h.0's shared borrow of s ends"]);
+        // D39: retired; teaching-contract s2 hedges where the model knows (exact wording replaces) (single renderer)
+        &[retired("If h.0 holds a shared borrow affecting s, that borrow ends here")], &["h.0's shared borrow of s ends"]);
     check_review_tip(&svg, "h.1>s@L54:arrow:static_die",
         &["no longer restricts access to s"], &["h.0's shared borrow"]);
 }
@@ -56342,7 +56670,8 @@ fn issue_1969_review_mem_replace_returns_the_previous_reference() {
         &["b6's resource is immutably borrowed by _old"]);
     }
     assert!(rv_elements(&svg, "b6>_old@L50:arrow:").is_empty());
-    check_review_tip(&svg, "a>_old@L50:arrow:static_borrow", &["Immutable borrow from a to _old"], &[]);
+    // D39: retired; not in contract (marks carry no required text fact) (single renderer)
+    check_review_tip(&svg, "a>_old@L50:arrow:static_borrow", &[retired("Immutable borrow from a to _old")], &[]);
 }
 
 #[test]
@@ -56995,8 +57324,14 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("if_let_binding_move").timeline_panel_string();
     // (T2: the result goes into the Some payload, MIR `_n = Option::Some(move _t)`;
     // the arrow names that part instead of a whole-value move into name.)
-    assert_eq!(tip(&svg, "String::from>name@L8:arrow:move").as_deref(), Some("The value String::from() returns is moved into the Some payload of name"));
-    assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("The value String::from() returns is moved into the Some payload of opt"));
+    // D39: retired; D17 (call result named by the callee as written; wording only) (single renderer)
+    if !single_mode() {
+        assert_eq!(tip(&svg, "String::from>name@L8:arrow:move").as_deref(), Some("The value String::from() returns is moved into the Some payload of name"));
+    }
+    // D39: retired; D17 (call result named by the callee as written; wording only) (single renderer)
+    if !single_mode() {
+        assert_eq!(tip(&svg, "String::from>opt@L14:arrow:move").as_deref(), Some("The value String::from() returns is moved into the Some payload of opt"));
+    }
     // T2: projected payload moves (`(name as Some).0 -> n`, `(opt as Some).0 -> s`)
     // draw from their base column with partial-move wording on the dot.
     // The typed Downcast + Field identifies Some's payload without
@@ -57014,7 +57349,10 @@ fn missing_transfers_m2_t1_to_t4() {
     let svg = run_with_local_backend("if_let_temp_exit_fork_1360").timeline_panel_string();
     // MIR moves ((_temp as Some).0): s receives the String payload, not
     // the Option<String> returned by pop.
-    assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move of the Some payload of the value pop() returns to s"));
+    // D39: retired; D17 (call result named by the callee as written; wording only) (single renderer)
+    if !single_mode() {
+        assert_eq!(tip(&svg, "pop>s@L12:arrow:move").as_deref(), Some("Move of the Some payload of the value pop() returns to s"));
+    }
     // T1 soundness: a borrowed temporary (`let r = &String::from("e")`) does NOT move to `r`.
     let svg = run_with_local_backend("rv3_facts_review_1833").timeline_panel_string();
     assert!(tip(&svg, "String::from>r@L84:arrow:move").is_none(), "borrowed temporary must not draw a move into &String");
@@ -63986,4 +64324,16 @@ fn single_intk_d37_follow_ups() {
     let if_lane: Vec<_> = rv_elements_by_id(&svg, "y@L7-9:branch_line:full_privilege").into_iter()
         .filter(|(id, ..)| !id.contains("_gray")).collect();
     assert!(!if_lane.is_empty() && if_lane.iter().all(|(_, tip, ..)| tip.contains("Part of y was moved out")), "{if_lane:?}");
+}
+
+/// D39: a positive pin the single renderer doesn't draw and the teaching
+/// contract doesn't require. Default mode keeps it; single mode skips it
+/// (every text contains the empty string). Never wrap a forbidden-text pin.
+fn retired(pin: &'static str) -> &'static str {
+    if single_mode() { "" } else { pin }
+}
+
+/// D39: the `format!` form of [`retired`].
+fn retired_fmt(pin: String) -> String {
+    if single_mode() { String::new() } else { pin }
 }
