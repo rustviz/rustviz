@@ -59549,8 +59549,8 @@ fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
     // closure called is named, as written: `c()`.)
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
     let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
-    assert_review_title(&title, &["The block's value is the resource c() returns; s2 is initialized with it when the block ends"],
-        &["copyable", "s2 acquires ownership", "s2 is given"]);
+    assert_review_title(&title, &["The block's value is the resource c returns; s2 is initialized with it when the block ends"],
+        &["copyable", "s2 acquires ownership", "s2 is given", "c() returns"]);
     let title = tooltip_of_id(&svg, "s2@L7:dot:").unwrap();
     assert_review_title(&title, &["s2 acquires ownership of a resource here, where its `let` finishes"], &["copyable"]);
 }
@@ -61303,8 +61303,8 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     check_review_tip(&svg, "slots@L27-28:line:", &["slots's resource is being shared"], &["index holds", "by index"]);
     let svg = run_with_local_backend("book/c13_02_fnonce_move_return").timeline_panel_string();
     check_review_tip(&svg, "f@L3-4:line:", &["The closure captures s by value"], &[]);
-    check_review_tip(&svg, "t@L4:dot:acquire", &["t acquires ownership of the resource f() returns", "t receives the value returned by f"],
-        &["previously taken", "the closure call returns"]);
+    check_review_tip(&svg, "t@L4:dot:acquire", &["t acquires ownership of the resource f returns", "t receives the value returned by f"],
+        &["previously taken", "the closure call returns", "f() returns"]);
     let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
     check_review_tip(&svg, "inc@L4-5:line:", &["The closure captures count by mutable reference"], &[]);
     // (`break 'blk Some(c())` stores a Some value, not what c returns.)
@@ -61474,4 +61474,84 @@ fn single_intu10_d20_every_note_is_a_sentence() {
         }
     }
     assert!(bad.is_empty(), "{} notes that aren't separate sentences, e.g.:\n{}", bad.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// fx1, the follow-ups of the intU10 report (each fails on intU10):
+/// 1. `let [first, .., last] = *b;` moves elements 0 and 2 of the Box's
+///    array. The Box, and element 1, are still dropped at the end of the
+///    function; intU10 said "b's resource is moved." (the same for
+///    assignment_review_p4's `let [first, _] = *boxed_array;`, one
+///    element). A tuple or struct taken apart through `*b` names its
+///    moved field, as before.
+/// 2. `again.0 = &n` stores a new loan of n in maker through `again`;
+///    `item` holds the older reference (`once(self.0)`), so a holder list
+///    for this loan doesn't name `item`, nor `again` (a reference to
+///    maker, which holds it).
+/// 3. `u + &v` as a function's tail: the arrow to the caller carries the
+///    result of the expression, "Move from the result of `u + &v`", not a
+///    value named `+`.
+/// 4. `Holder { name: &s1 }` coerces `&String` to `&str` (a `deref` call
+///    the compiler inserts); the student wrote no call, so the borrower is
+///    "an implicit dereference", not "the call deref()". `shelf.items[0]`
+///    is an index expression, `*guard` a dereference the student wrote.
+/// 5. `f()` calls a closure: "the resource `f` returns", as D17 names a
+///    callee as written, not "f()".
+#[test]
+fn single_fx1_item1_box_element_moves_are_partial() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "b@L22:dot:move", &[
+        "(*b)[0]'s resource is moved to first (part of b's resource)",
+        "(*b)[2]'s resource is moved to last (part of b's resource)",
+        "Moving the contents does not move the Box",
+    ], &["b's resource is moved.", "b's resource is moved to"]);
+    check_review_tip(&svg, "b.0@L27:dot:move", &["b.0's resource is moved to x"], &["b's resource is moved."]);
+    check_review_tip(&svg, "b.left@L31:dot:move", &["b.left's resource is moved to left"], &["b's resource is moved."]);
+    let svg = run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string();
+    check_review_tip(&svg, "boxed_array@L46:dot:move", &["(*boxed_array)[0]'s resource is moved to first (part of boxed_array's resource)"],
+        &["boxed_array's resource is moved."]);
+}
+
+#[test]
+fn single_fx1_item2_holder_lists_name_only_holders_of_this_loan() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "n@L39:dot:static_lend", &["n's value is immutably borrowed by again.0 or maker;"], &["item", "or again"]);
+    let svg = run_with_local_backend("p4_iterator_review").timeline_panel_string();
+    check_review_tip(&svg, "n@L117:dot:static_lend", &["n's value is immutably borrowed by again.0 or maker;"], &["item", "or again"]);
+}
+
+#[test]
+fn single_fx1_item3_return_arrows_name_the_operator_expression() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    let arrows: Vec<_> = rv_elements(&svg, "").into_iter().filter(|(_, tip, ..)| tip.contains("to the caller") && tip.contains("Move from")).collect();
+    assert!(arrows.iter().any(|(_, tip, ..)| tip.contains("Move from the result of u + &v to the caller")), "{arrows:?}");
+    assert!(arrows.iter().all(|(_, tip, ..)| !tip.contains("Move from + ")), "{arrows:?}");
+    for name in ["operator_result_destination_1351", "string_add_in_fn", "if_else_both_return"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("Move from + "), "{name} {id}: {tip}"); }
+    }
+}
+
+#[test]
+fn single_fx1_item4_borrowers_are_never_a_trait_method() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "s1@L48:dot:static_lend", &["s1's resource is immutably borrowed by an implicit dereference"], &["deref()", "the call deref"]);
+    let svg = run_with_local_backend("holder_borrows_1094").timeline_panel_string();
+    check_review_tip(&svg, "shelf.items@L47:dot:", &["shelf.items's resource is immutably borrowed by the index shelf.items[0]"], &["index()", "the call index"]);
+    let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
+    check_review_tip(&svg, "guard@L48:dot:", &["guard's resource is mutably borrowed by *guard"], &["deref_mut()", "the call deref_mut"]);
+    let svg = run_with_local_backend("p4_arm_review").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("the call eq()"), "{id}: {tip}"); }
+}
+
+#[test]
+fn single_fx1_item5_closure_results_name_the_callee_as_written() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "r@L56:dot:acquire", &["r acquires ownership of the resource f returns"], &["f() returns"]);
+    let svg = run_with_local_backend("closure_call_result").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("add_one() returns"), "{id}: {tip}"); }
 }

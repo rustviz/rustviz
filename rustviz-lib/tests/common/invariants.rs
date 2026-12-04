@@ -504,6 +504,12 @@ fn reboxes_contents(d: &Dot) -> bool {
 /// the elements (`pair[0]'s resource is moved`).
 fn elems_moved(d: &Dot) -> bool {
     d.tip.trim_start_matches("• ").starts_with(&format!("{}[", d.var))
+        // (An element of a Box's array, `(*b)[0]`, G1: "(*b)[0]'s resource is
+        // moved to first (part of b's resource)".)
+        || d.tip.split(" / ").any(|part| {
+            let part = part.trim_start_matches("• ");
+            part.starts_with(&format!("(*{})[", d.var)) && part.contains(&format!("(part of {}'s ", d.var))
+        })
 }
 
 /// A pattern's move of part of a scrutinee temporary's value, which keeps

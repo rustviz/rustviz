@@ -5,6 +5,8 @@
 # robustness fixes for intU10's wording: a borrow end's "this is the borrow of X" qualifier is read without the D20
 # sentence period, and G1 `enum_field` flags only positional fields (`o.0`), not a D17 method callee ("x.is_some").
 # Per-rule before/after: night2/codexfix-cx-rv3-intU10.md. This is counted debt, not an allowance.
+# fx1 (cx-rv3-fx1, on intU10): intU10's follow-ups: Box element moves, exact holder lists, D19 operators, D17 closures.
+# Same check (cal1o's): missing 5,440 -> 5,420 (includes the new fixture fx1_intu10_followups' 6), forbidden 56 -> 55 (Book 35 / 0 -> 34 / 0).
 advanced_deref	OWN.C1	1	0
 advanced_deref2	REL.C3	2	0
 advanced_deref3	OWN.C1	3	0
@@ -129,7 +131,6 @@ book/c8_14_hashmap_entry	LEND.R2	1	0
 book/c8_14_hashmap_entry	OWN.C4	3	0
 book/c9_08_unwrap_or_else	CENSUS.DROP	2	0
 book/m_07_tuple_var_destructure_move	PART.R3	1	0
-book/x14_nested_string_fn	ARROW.R2	1	0
 borrow_call_result_no_drop_1155	HOLD.R2	5	0
 borrow_call_result_no_drop_1155	OWN.C4	2	0
 borrow_call_result_no_drop_1155	REL.R2	1	0
@@ -313,8 +314,6 @@ collection_drop_holds	CENSUS.RESULT	1	0
 collection_drop_holds_exit	CENSUS.DROP	2	0
 collection_drop_holds_exit	CENSUS.TRANSFER	1	0
 compound_assign	CENSUS.TRANSFER	2	0
-compound_assign	LEND.R2	1	0
-compound_assign	REL.R2	2	0
 cond_holder_local_ref_1475	OWN.C1	12	0
 cond_holder_local_ref_1475	OWN.C4	4	0
 cond_holder_local_ref_1475	OWN.R1	3	0
@@ -350,11 +349,9 @@ ctor_ref_assign_875	OWN.C1	1	0
 d2_projected_drop_outcomes	OWN.C2	1	0
 dashed_arm_hover	MOVE.R3	1	0
 dead_else_1873	OWN.C3	1	0
-dead_loan_call_write_1452	LEND.R2	1	0
 dead_loan_call_write_1452	OWN.C1	1	0
 dead_loan_call_write_1452	REF.R1	4	0
 dead_loan_call_write_1452	REF.R2	6	0
-dead_loan_call_write_1452	REL.R2	1	0
 dead_loan_note_row_1443	MOVE.R3	1	0
 dead_loan_note_row_1443	REF.R1	3	0
 dead_loan_note_row_1443	REF.R2	1	0
@@ -416,7 +413,6 @@ early_return_field_1141	PART.R3	5	0
 edition2024/assignment_replacements_p4	MOVE.R3	1	0
 edition2024/assignment_replacements_p4	OWN.C2	2	0
 edition2024/assignment_review_p4	OWN.C1	1	0
-edition2024/assignment_review_p4	PART.F1	0	1
 edition2024/assignment_review_p4	REASSIGN.R2	1	0
 edition2024/box_contents_moved_by_chain_940	OWN.C2	6	0
 edition2024/box_partial_move_chain_892	COPY.R1	1	0
@@ -686,7 +682,6 @@ exit_outer_borrow_return	OWN.C1	4	0
 exit_outer_borrow_return	REF.R1	2	0
 exit_outer_borrow_unused	OWN.C1	6	0
 exit_outer_borrow_unused	REF.R2	1	0
-exit_return_borrowed_value	ARROW.R2	1	0
 exit_return_borrowed_value	CENSUS.TRANSFER	2	0
 ext_temp_in_some_or_array_1357	REL.C2	3	0
 ext_temp_in_some_or_array_1357	REL.H1	1	0
@@ -712,7 +707,6 @@ field_borrow_through_ref_1073	CENSUS.TRANSFER	2	0
 field_borrow_through_ref_1073	OWN.C1	1	0
 field_borrow_through_ref_1073	REF.C1	1	0
 field_borrow_through_ref_1073	REL.R2	3	0
-field_compound_assign_through_ref	REL.R2	1	0
 field_lenders_1354	CENSUS.TRANSFER	3	0
 field_lenders_1354	OWN.C1	3	0
 field_moves_with_struct_1283	MOVE.R3	3	0
@@ -802,6 +796,10 @@ fork_release_marks_1884	REF.C1	2	0
 fork_release_marks_1884	REF.R2	18	0
 fork_release_marks_1884	REL.C2	8	0
 fork_write_ends_1884	OWN.C1	2	0
+fx1_intu10_followups	CENSUS.TRANSFER	2	0
+fx1_intu10_followups	LEND.R2	2	0
+fx1_intu10_followups	OWN.C1	1	0
+fx1_intu10_followups	OWN.C4	1	0
 generic_fn_param_call	REL.R2	1	0
 geometry_1907/rv3_1907_1127_07_line_starts_nowhere	OWN.C3	1	0
 geometry_1907/rv3_1907_1127_12_arrow_along_leg	REL.R2	2	0
@@ -944,7 +942,6 @@ holder_tuple_literal_1459	OWN.C1	3	0
 holder_tuple_literal_1459	OWN.C4	1	0
 holder_tuple_literal_1459	REL.C2	8	0
 holds_all_literal_arg	OWN.C1	2	0
-if_else_both_return	ARROW.R2	2	0
 if_else_move_both	CENSUS.DROP	1	0
 if_exit_borrow_end	REF.R1	2	0
 if_exit_borrow_end	REF.R2	4	0
@@ -992,10 +989,8 @@ iter_on_mut_ref_1059	LEND.R2	1	0
 iter_on_mut_ref_1059	OWN.C1	1	0
 iter_on_mut_ref_1059	REL.R2	2	0
 join_after_early_exit	CENSUS.TRANSFER	2	0
-join_after_early_exit	LEND.R2	1	0
 join_after_early_exit	REF.R1	3	0
 join_after_early_exit	REF.R2	8	0
-join_after_early_exit	REL.R2	1	0
 join_below_arm_on_closing_row_1374	OWN.R1	1	0
 join_dot_fallback_1612	OWN.C1	2	0
 join_dot_fallback_1612	REF.R2	2	0
@@ -1412,17 +1407,11 @@ oneline_if_repoint_1188	LEND.R1	1	0
 oneline_if_repoint_1188	LEND.R2	1	0
 oneline_if_repoint_1188	LEND.R3	1	0
 oneline_if_repoint_1188	OWN.C1	2	0
-operator_name_escaped	LEND.R2	1	0
-operator_name_escaped	REL.R2	1	0
 operator_not_actor_908	CENSUS.TRANSFER	2	0
 operator_not_actor_908	LEND.R2	1	0
 operator_not_actor_908	REF.R2	3	0
-operator_result_destination_1351	ARROW.R2	4	0
 operator_result_destination_1351	CENSUS.TRANSFER	2	0
 operator_result_destination_1351	COPY.R3	1	0
-operator_result_destination_1351	LEND.R2	1	0
-operator_result_destination_1351	REL.R2	1	0
-operator_result_struct_fields	ARROW.R2	1	0
 operator_result_struct_fields	CENSUS.TRANSFER	2	0
 or_pattern_arms	OWN.C1	1	0
 or_pattern_if_let_ref_different_places	OWN.C1	2	0
@@ -1771,11 +1760,10 @@ rv3_facts_review_1850	OWN.C2	1	0
 rv3_facts_review_1851	CENSUS.TRANSFER	1	0
 rv3_facts_review_1854	CENSUS.TRANSFER	2	0
 rv3_facts_review_1854	COPY.R3	1	0
-rv3_facts_review_1854	LEND.R2	1	0
 rv3_facts_review_1854	OWN.C1	1	0
 rv3_facts_review_1854	OWN.C4	1	0
 rv3_facts_review_1854	REL.C2	1	0
-rv3_facts_review_1854	REL.R2	2	0
+rv3_facts_review_1854	REL.R2	1	0
 rv3_facts_untracked_loans	OWN.C1	2	0
 rv3_facts_untracked_loans	OWN.C4	1	0
 rv3_facts_untracked_loans	REF.R2	2	0
@@ -2073,7 +2061,6 @@ self_method_into_iter	CENSUS.TRANSFER	2	0
 self_method_option	CENSUS.DROP	2	0
 shadow_matrix_let	REL.C3	2	0
 shadow_matrix_patterns	MOVE.R3	1	0
-shadow_matrix_scopes	ARROW.R2	1	0
 shadow_matrix_scopes	CENSUS.TRANSFER	1	0
 shared_borrow_of_ref_var_925	OWN.C1	3	0
 shared_coerced_reborrow_939	OWN.C1	2	0
@@ -2101,7 +2088,6 @@ slice_ref_value	CENSUS.TRANSFER	2	0
 staged_residual_drop_1911	LANE.R1	2	0
 staged_residual_drop_1911	MOVE.R3	6	0
 static_mut_ref_assign_1162	NOTE.LOOP	1	0
-stop_bar_under_dot_1375	ARROW.R2	1	0
 store_through_mut_ref_1124	CENSUS.TRANSFER	1	0
 store_through_mut_ref_1124	OWN.C1	1	0
 store_through_mut_ref_1124	REF.R1	1	0
@@ -2138,7 +2124,6 @@ straight_display_windows_1966	OWN.C1	8	0
 straight_display_windows_1966	REF.R1	1	0
 straight_display_windows_1966	REF.R2	6	0
 straight_display_windows_1966	REL.H1	1	0
-string_add_in_fn	ARROW.R2	1	0
 string_add_in_fn	CENSUS.TRANSFER	2	0
 struct_destructure_let	COPY.R1	1	0
 struct_destructure_let	PART.R3	1	0

@@ -1457,7 +1457,10 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
         other => operator_symbol(other)?,
     };
     if !operator_trait { return None; }
-    let snippet = tcx.sess.source_map().span_to_snippet(*fn_span).ok()?;
+    // (An index expression's `fn_span` is only its brackets, `[i]`: the
+    // expression the HIR writes around them is the whole `v[i]`.)
+    let span = if symbol == "[]" { index_expression_span(tcx, body, *fn_span).unwrap_or(*fn_span) } else { *fn_span };
+    let snippet = tcx.sess.source_map().span_to_snippet(span).ok()?;
     let expression = snippet.split_whitespace().collect::<Vec<_>>().join(" ");
     let written = match symbol {
         "[]" => expression.contains('['),
@@ -1466,6 +1469,57 @@ pub(crate) fn operator_expression_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>,
         _ => expression.contains(symbol),
     };
     (written && !expression.contains(&format!("{item}("))).then_some(expression)
+}
+
+/// The whole `v[i]` an overloaded index call's brackets (`fn_span`) belong to.
+fn index_expression_span<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, brackets: rustc_span::Span) -> Option<rustc_span::Span> {
+    struct Find { brackets: rustc_span::Span, found: Option<rustc_span::Span> }
+    impl<'v> rustc_hir::intravisit::Visitor<'v> for Find {
+        fn visit_expr(&mut self, expr: &'v rustc_hir::Expr<'v>) {
+            if let rustc_hir::ExprKind::Index(_, _, b) = expr.kind {
+                if b.source_equal(self.brackets) { self.found = Some(expr.span); }
+            }
+            rustc_hir::intravisit::walk_expr(self, expr);
+        }
+    }
+    let mut find = Find { brackets, found: None };
+    let hir_body = tcx.hir_maybe_body_owned_by(body.source.def_id().as_local()?)?;
+    rustc_hir::intravisit::Visitor::visit_body(&mut find, hir_body);
+    find.found.filter(|span| !span.from_expansion())
+}
+
+/// D19: the operator call a borrow taken at `at` is passed to, named as
+/// `callee` (`deref()`, `eq()`, `index()`) by the facts: the method and the
+/// expression the source writes for it, `None` for the expression when the
+/// compiler inserted the call (a deref coercion). The first call on the path
+/// on from `at` (as `operator_consumer_at` follows it) to an operator
+/// trait's method of that name.
+pub(crate) fn operator_borrower_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location, callee: &str) -> Option<(String, Option<String>)> {
+    let method = callee.strip_suffix("()")?;
+    let mut block = at.block;
+    for _ in 0..8 {
+        let terminator = body.basic_blocks.get(block)?.terminator.as_ref()?;
+        let next = match &terminator.kind {
+            TerminatorKind::Call { func, target, fn_span, .. } => {
+                if let Some((def, _)) = func.const_fn_def().filter(|(def, _)| tcx.item_name(*def).as_str() == method) {
+                    let trait_path = tcx.def_path_str(tcx.trait_of_assoc(def)?);
+                    let operator = ["ops::", "cmp::PartialEq", "cmp::PartialOrd"].iter()
+                        .any(|t| trait_path.strip_prefix("std::").or_else(|| trait_path.strip_prefix("core::")).is_some_and(|rest| rest.starts_with(t)));
+                    if !operator { return None; }
+                    // (An operator method the source calls by name, `a.eq(&b)`, is
+                    // a call the student wrote: its own words name it.)
+                    let written_by_name = !fn_span.from_expansion()
+                        && tcx.sess.source_map().span_to_snippet(*fn_span).is_ok_and(|s| s.contains(&format!("{method}(")));
+                    return (!written_by_name).then(|| (method.to_owned(), operator_expression_at(tcx, body, body.terminator_loc(block))));
+                }
+                (*target)?
+            }
+            TerminatorKind::Goto { target } => *target,
+            _ => return None,
+        };
+        block = next;
+    }
+    None
 }
 
 /// D19: the operator expression a value moved at `at` goes into: the
@@ -1574,6 +1628,15 @@ pub(crate) fn starts_panic<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::Op
 
 /// An overloaded operator's method as written in operator syntax
 /// (`s1 + &s2` calls `Add::add`).
+/// The symbol of an operator trait's method, comparisons included.
+pub(crate) fn operator_symbol_of(method: &str) -> Option<&'static str> {
+    match method {
+        "eq" => Some("=="), "ne" => Some("!="), "lt" => Some("<"), "le" => Some("<="), "gt" => Some(">"), "ge" => Some(">="),
+        "deref" | "deref_mut" => Some("*"),
+        other => operator_symbol(other),
+    }
+}
+
 pub(crate) fn operator_symbol(method: &str) -> Option<&'static str> {
     Some(match method {
         "add" => "+", "sub" => "-", "mul" => "*", "div" => "/", "rem" => "%",

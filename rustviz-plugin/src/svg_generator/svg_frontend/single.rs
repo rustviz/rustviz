@@ -96,6 +96,10 @@ pub(crate) struct SingleBody {
     /// D19: each move into an overloaded operator's call, by the move's MIR
     /// location (`{:?}`): the expression as written (`s1 + &s2`).
     pub operator_moves: BTreeMap<String, String>,
+    /// D19: per borrow (its location and holder) whose holder is an operator's
+    /// call (`deref()`, `eq()`, `index()`): the method and the expression
+    /// written for it, if any.
+    pub operator_borrows_at: BTreeMap<(String, String), (String, Option<String>)>,
     /// The calls that run and never return (no normal successor), by
     /// location: as written, and whether the callee starts a panic
     /// (`draw_model::starts_panic`). Their cleanup is the only way on.
@@ -493,6 +497,13 @@ pub(crate) fn single_body<'tcx>(
                 .map(|e| (format!("{:?}", ev.occurrence.at), e)),
             _ => None,
         }).collect(),
+        // (By the arrow record's own effect: a borrow the facts give no
+        // `Borrow` of that holder to, a guard's autoderef.)
+        operator_borrows_at: model.arrow_records.iter().filter_map(|r| match (&r.arrow, r.effect.as_ref()) {
+            (Arrow::Borrow { holder, .. }, Some(effect)) => crate::facts::draw_model::operator_borrower_at(tcx, body, effect.occurrence.at, holder)
+                .map(|call| (holder.clone(), r.at.clone(), format!("{:?}", effect.occurrence.at), call)),
+            _ => None,
+        }).flat_map(|(holder, at, effect_at, call)| at.into_iter().chain([effect_at]).map(move |at| ((at, holder.clone()), call.clone())).collect::<Vec<_>>()).collect(),
         protocol_calls: BTreeSet::new(),
         diverging: {
             let running = crate::facts::draw_model::running_blocks(tcx, body);
@@ -2025,7 +2036,7 @@ fn model_arrow_events(
         if contract::enabled() {
             // (Source rows as the code panel numbers them, as marks are.)
             let panel = |line: usize| vd.row_lines.iter().position(|l| *l == Some(line)).and_then(|r| vd.panel_lines.get(r).copied().flatten());
-            contract::transfers(body, &drawn, &skipped, &panel);
+            contract::transfers(body, &vd.state_table, &drawn, &skipped, &panel);
             contract::body_census(body, &vd.state_table, &panel);
         }
     }
@@ -2062,6 +2073,26 @@ fn payload_source(body: &SingleBody, arrow: &Arrow) -> Option<String> {
 /// D13 presentation of protocol tags established at MIR call occurrences.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Protocol { ForLoop, Call, Try, Index, Deref }
+
+/// The places of a facts' holder union (`a|b|c`) that hold one of `loans`.
+/// A place the facts record as holding another loan, and none of these, holds
+/// something else: an older reference to the same lender, `item` when
+/// `again.0 = &n` runs (the union names it because its lifetime is the
+/// same), or a reference to another named holder, `again` for `&mut maker`.
+/// A place they record nothing for stays, and so does the owner a listed
+/// holder points into, `refs` for `*e2 = &a1`: say less only where the facts
+/// say so.
+pub(super) fn current_holders(table: &StateTable, function: FunctionStart, holder: &str, loans: &BTreeSet<usize>) -> Vec<String> {
+    let all: Vec<&str> = holder.split('|').collect();
+    let lenders: BTreeSet<&str> = loans.iter().filter_map(|&l| table.loan(function, l)).map(|i| i.lender.as_str())
+        .chain(all.iter().copied()).collect();
+    let holds = |info: &crate::facts::LoanInfo, h: &str| info.direct_holders.iter().chain(&info.via_call).any(|d| d == h);
+    let older = |h: &str| !loans.iter().filter_map(|&l| table.loan(function, l)).any(|i| holds(i, h))
+        && table.loans(function).any(|(id, i)| !loans.contains(&id) && lenders.contains(i.lender.as_str()) && holds(i, h))
+        && !table.loans(function).any(|(_, i)| i.lender == h && all.iter().any(|p| holds(i, p)));
+    let kept: Vec<&str> = all.iter().copied().filter(|h| !older(h)).collect();
+    (if kept.is_empty() { all } else { kept }).into_iter().map(str::to_owned).collect()
+}
 
 fn protocol(body: &SingleBody, line: usize, callee: &str) -> Option<Protocol> {
     let callee = callee.trim_end_matches("()");
@@ -3002,9 +3033,10 @@ impl<'a> Ctx<'a> {
     /// A holder as the student can read it: an enum payload named without
     /// its variant (`o.0`, E0609) by its typed words; one of several
     /// holders (the facts' `a|b`) as "a or b".
-    fn holder_text(&self, holder: &str) -> Option<String> {
+    fn holder_text(&self, holder: &str, loans: &BTreeSet<usize>) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
-        for h in holder.split('|') {
+        let names = current_holders(self.table, self.body.function, holder, loans);
+        for h in names.iter().map(String::as_str) {
             let part = self.body.model.payload_holders.get(h).cloned().or_else(|| shown(h))?;
             if !parts.contains(&part) { parts.push(part); }
         }
@@ -3017,10 +3049,14 @@ impl<'a> Ctx<'a> {
     fn exact_element(&self, rec: &crate::facts::draw_model::ArrowRecord) -> Option<String> {
         if !rec.place_label.as_deref().is_some_and(|l| l.contains("[_]")) { return None; }
         let at = rec.at.as_ref()?;
-        let mut labels = self.body.model.transfers.iter().filter(|t| format!("{:?}", t.at) == *at
+        let labels = self.body.model.transfers.iter().filter(|t| format!("{:?}", t.at) == *at
             && t.proof.source.is_some() && t.proof.source == rec.source_place).map(|t| t.source.clone());
-        let label = labels.next()?;
-        (labels.all(|l| l == label) && label.contains('[') && !label.contains("[_]") && !label.contains(' ')).then_some(label)
+        // (The transfers of one source place: the element, and the parts of
+        // it that travel with it, `(*b)[0]` and `(*b)[0].0`.)
+        let mut all: Vec<String> = labels.collect();
+        all.sort_by_key(String::len);
+        let label = all.first()?.clone();
+        (all.iter().all(|l| l.starts_with(&label)) && label.contains('[') && !label.contains("[_]") && !label.contains(' ')).then_some(label)
     }
 
     /// Projected moves out of `name` on `row` (e.g. `*b`, `arr[0]`, `(opt as Some).0`),
@@ -3052,7 +3088,9 @@ impl<'a> Ctx<'a> {
             let Some(label) = rec.place_label.as_deref() else { continue };
             let payload = payload_source(self.body, &rec.arrow).or_else(|| self.exact_element(rec));
             let display = payload.as_deref().unwrap_or(label);
-            if !display.starts_with('(') && !out.iter().any(|(f, _)| f == display) {
+            // (A part of a Box's contents, `(*b)[0]`, is a place the student can name;
+            // a downcast, `(opt as Some).0`, is not.)
+            if (!display.starts_with('(') || display.starts_with("(*")) && !out.iter().any(|(f, _)| f == display) {
                 if let Some(effect) = &rec.effect { self.stated_effects.borrow_mut().push(effect.clone()); }
                 let dest = if to == "_0" || to == "the caller" { Some("<return>".to_owned()) } else { destination(to) };
                 out.push((display.to_owned(), dest));
@@ -3456,7 +3494,7 @@ impl<'a> Ctx<'a> {
                     // (Only a store of the call's own result is that result:
                     // `Some(c())` stored is a Some value, not what c returns.)
                     let result = b.at.and_then(|at| self.closure_result_at(at, name));
-                    let call = result.and_then(|r| r.callable.clone()).map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&format!("{c}()")));
+                    let call = result.and_then(|r| r.callable.clone()).map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&c));
                     let holds = staged_holds(self.table, self.body.function, self.rap, after_cell)
                         .or_else(|| result.is_some().then(||
                             if self.binding_value(local).0 == Some("owns a resource") { format!("is the resource {call} returns") }
@@ -3484,7 +3522,7 @@ impl<'a> Ctx<'a> {
                             if resource { lines.push(hm::event_dot_acquire(name)); }
                         }
                         (_, Some(result)) => {
-                            let call = result.callable.as_ref().map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&format!("{c}()")));
+                            let call = result.callable.as_ref().map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(c));
                             lines.push(if resource { format!("{n} acquires ownership of the resource {call} returns") }
                                 else { format!("{n} is given the value {call} returns") });
                         }
@@ -3496,7 +3534,7 @@ impl<'a> Ctx<'a> {
                             if let Some(r) = self.body.model.arrow_records.iter().find(|r| r.from_protocol == Some("closure-call") && r.destination_part.is_some()
                                 && at.is_some() && (r.at == at || r.result_store == at)
                                 && matches!(&r.arrow, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name)) {
-                                let call = r.callable.as_ref().map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(&format!("{c}()")));
+                                let call = r.callable.as_ref().map_or_else(|| "the closure call".to_owned(), |c| styled_name_html(c));
                                 let how = if r.copy_value == Some(true) { "copied" } else { "moved" };
                                 lines.push(format!("The value {call} returns is {how} into {}", styled_name_html(r.destination_part.as_deref().unwrap_or_default())));
                             }
@@ -3978,7 +4016,7 @@ impl<'a> Ctx<'a> {
                         if self.arrows_at(b.row).any(|a| matches!(a, Arrow::Borrow { lender, holder: h, kind: k, .. }
                             if shown(lender).as_deref() == Some(name.as_str()) && *h == holder && LoanKind::from_fact(k) == kind) && staged_branch_result(a).is_some())
                         {
-                            lines.push(hm::event_dot_lend_typed(name, &self.holder_text(&holder).unwrap_or_else(|| holder.clone()), kind, target, value_type, true));
+                            lines.push(hm::event_dot_lend_typed(name, &self.holder_text(&holder, &lend_loans).unwrap_or_else(|| holder.clone()), kind, target, value_type, true));
                             continue;
                         }
                         if kind == LoanKind::Unique {
@@ -4054,12 +4092,31 @@ impl<'a> Ctx<'a> {
                                 && a.key.kind.same_effect(AnnKind::Lend { mutable }))
                                 .filter(|a| own_calls.iter().any(|c| ann_matches_callee(a, Some(c)))).collect();
                         }
+                        // (D19: an operator's call is the expression written, never the
+                        // trait's method: `the comparison a == b`, not `the call eq()`.)
+                        let operator_by: Option<(String, String)> = {
+                            let records: Vec<_> = self.body.model.arrow_records.iter().filter(|r|
+                                matches!(&r.arrow, Arrow::Borrow { lender, holder: h, kind: k, row }
+                                    if *row == b.row && shown(lender).as_deref() == Some(name.as_str())
+                                        && *h == holder && LoanKind::from_fact(k) == kind)).collect();
+                            let words: BTreeSet<(String, String)> = records.iter()
+                                .filter_map(|r| r.at.as_ref().and_then(|at| self.body.operator_borrows_at.get(&(at.clone(), holder.clone()))))
+                                .map(|(method, expression)| (method.clone(), hm::operator_borrower(method, expression.as_deref()))).collect();
+                            (words.len() == 1).then(|| words.into_iter().next().unwrap_or_default())
+                        };
                         let by = lend_anns.iter().flat_map(|a| a.ingredients.iter()).find_map(|i| match i {
                                 Ingredient::Macro(m) | Ingredient::Callee(m) => Some(m.clone()),
                                 _ => None,
                             })
-                            .or_else(|| (calls.len() == 1).then(|| format!("the call {}()", calls.first().unwrap().trim_end_matches("()"))))
-                            .or_else(|| self.holder_text(&holder)).unwrap_or_else(|| "a reference".to_owned());
+                            // (An annotation naming the trait's method, `deref`; an operator's
+                            // symbol, `==`, stays.)
+                            .map(|m| match &operator_by {
+                                Some((method, words)) if m.trim_end_matches("()") == method => words.clone(),
+                                _ => m,
+                            })
+                            .or_else(|| (calls.len() == 1).then(|| operator_by.clone().map(|(_, words)| words)
+                                .unwrap_or_else(|| format!("the call {}()", calls.first().unwrap().trim_end_matches("()")))))
+                            .or_else(|| self.holder_text(&holder, &lend_loans)).unwrap_or_else(|| "a reference".to_owned());
                         if let Some(text) = iterated {
                             lines.push(text);
                         } else if self.rap.is_ref() {

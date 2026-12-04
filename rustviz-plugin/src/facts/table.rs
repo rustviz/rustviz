@@ -1530,6 +1530,11 @@ impl StateTable {
             matches!(why, Why::Dropped { how: "drops_rest", early_exit: None, at_reassign: false, .. })))
     }
 
+    /// Every loan of the body, by id.
+    pub fn loans(&self, function: FunctionStart) -> impl Iterator<Item = (usize, &LoanInfo)> {
+        self.bodies.get(&function.body).into_iter().flat_map(|b| b.loans.iter().map(|(id, info)| (*id, info)))
+    }
+
     pub fn loan(&self, function: FunctionStart, loan: usize) -> Option<&LoanInfo> {
         self.bodies.get(&function.body)?.loans.get(&loan)
     }

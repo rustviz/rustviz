@@ -7479,12 +7479,36 @@ pub fn arrow_title(e: &ExternalEvent) -> String {
 
 /// The title of the arrow from a function to the caller (`f` returns a
 /// value): `copy` for a Copy-typed value, `named_call` when the callee is
-/// a real function rather than a constructor or macro.
-pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str) -> String {
+/// a real function rather than a constructor or macro. An overloaded
+/// operator's result (D19) is named by its expression, `a + b`, never by
+/// the operator's symbol or method.
+pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &Function) -> String {
+    if f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) {
+        let result = function_result(f, "value");
+        return if copy { format!("Copy of {result} to the caller") } else { format!("Move from {result} to the caller") };
+    }
     match (copy, named_call) {
         (true, true) => format!("Copy of the value {}() returns to the caller", styled_fn),
         (true, false) => format!("Copy from {} to the caller", styled_fn),
         _ => format!("Move from {} to the caller", styled_fn),
+    }
+}
+
+/// D19: the borrower an operator's call is, in the student's words: the
+/// expression as written (`a == b`, `v[i]`, `*r`), never the trait's
+/// method (`eq`, `index`, `deref`). With no expression written (a deref
+/// coercion), the operation alone.
+pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
+    match (method, expression) {
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => format!("the comparison {e}"),
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => "a comparison".to_owned(),
+        ("index" | "index_mut", Some(e)) => format!("the index {e}"),
+        ("index" | "index_mut", None) => "an index expression".to_owned(),
+        ("deref" | "deref_mut", Some(e)) => e.to_owned(),
+        ("deref" | "deref_mut", None) => "an implicit dereference".to_owned(),
+        (m, Some(e)) if m.ends_with("_assign") => format!("the compound assignment {e}"),
+        (_, Some(e)) => format!("the expression {e}"),
+        (_, None) => "an operator expression".to_owned(),
     }
 }
 

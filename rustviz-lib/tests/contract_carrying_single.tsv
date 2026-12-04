@@ -5,6 +5,8 @@
 # robustness fixes for intU10's wording: a borrow end's "this is the borrow of X" qualifier is read without the D20
 # sentence period, and G1 `enum_field` flags only positional fields (`o.0`), not a D17 method callee ("x.is_some").
 # Per-rule before/after: night2/codexfix-cx-rv3-intU10.md. This is counted debt, not an allowance.
+# fx1 (cx-rv3-fx1, on intU10): intU10's follow-ups: Box element moves, exact holder lists, D19 operators, D17 closures.
+# Same check (cal1o's): missing 5,440 -> 5,420 (includes the new fixture fx1_intu10_followups' 6), forbidden 56 -> 55 (Book 35 / 0 -> 34 / 0).
 adapter_loops_on_mut_1066	173	409
 advanced_deref	45	105
 advanced_deref2	26	64
@@ -821,6 +823,7 @@ for_var_string_drop	11	23
 fork_release_marks_1884	502	1176
 fork_write_ends_1884	66	130
 freefn_call_in_println	13	26
+fx1_intu10_followups	199	417
 generic_by_value_ref	31	81
 generic_fn	20	44
 generic_fn_param_call	19	39
