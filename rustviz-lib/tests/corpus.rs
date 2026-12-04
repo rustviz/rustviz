@@ -62256,3 +62256,56 @@ fn band_ports_and_joinless_arms_geod() {
         "1726: d isn't drawn as owner across its move at L6".to_owned());
     assert!(failures.is_empty(), "{} geometry-D checks failed:\n{}", failures.len(), failures.join("\n"));
 }
+
+/// Geometry T (D29): a run never stops at a row with no mark. Its end is
+/// a drawn mark with true text (a scope end, a call that never returns, a
+/// loop's closing brace), or it runs on to the place's scope end; a join
+/// no path reaches with a value, where the place has no storage, draws no
+/// dot of its own.
+#[test]
+fn run_ends_have_marks_geot() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    let tips_at = |marks: &[GeobMark], var: &str, line: u32| -> Vec<String> {
+        let prefix = format!("{var}@L{line}:dot");
+        marks.iter().filter(|m| m.var == var && m.id.starts_with(&prefix)).map(|m| m.tip.clone()).collect()
+    };
+    // `std::process::exit(run(config))` (L20) never returns (MIR: the call
+    // has no return edge), so n (an i32) is never dropped: its line ends at
+    // a mark that says so, not in mid-air.
+    let marks = geob_marks(&run_with_local_backend("call_arg_inner_call_1161").timeline_panel_string());
+    check(tips_at(&marks, "n", 20).iter().any(|t| t.contains("doesn't return here") && t.contains("holds no resource to drop")),
+        format!("call_arg_inner_call_1161: n at L20: {:?}", tips_at(&marks, "n", 20)));
+    // `u = String::from("")` (L25) inside `while let … = first(u)`: the
+    // old value's drop at the reassignment doesn't end u; it holds the new
+    // String where the loop goes back to its start (L27), as v does at L39.
+    let marks = geob_marks(&run_with_local_backend("edition2024/while_cond_move_968").timeline_panel_string());
+    for (var, line) in [("u", 27), ("v", 39)] {
+        check(tips_at(&marks, var, line).iter().any(|t| t.contains("still holds its resource where the loop goes back to its start")),
+            format!("while_cond_move_968: {var} at L{line}: {:?}", tips_at(&marks, var, line)));
+    }
+    // `return x;` (L26): the parameter n holds its value until the function
+    // returns, where its scope-end dot is (L27): no gap and no loose end.
+    let marks = geob_marks(&run_with_local_backend("p4_scope_and_private_field").timeline_panel_string());
+    let dangling = geob_dangling_ends(&marks, "n", 24..=27);
+    check(dangling.is_empty(), format!("p4_scope_and_private_field: n: {dangling:?}"));
+    // `if let (p, q) = pair && p.len() > 3 { … } else { … }`: p and q go
+    // out of scope at L10 on both paths; nothing of theirs reaches the join
+    // at L12, which draws no dot for them. The scrutinee temporary of
+    // `if let Some(_) = names().pop()` is dropped on each path at L16, before
+    // they meet: no join dot after its drops.
+    let marks = geob_marks(&run_with_local_backend("edition2024/if_let_chain_irrefutable_move").timeline_panel_string());
+    for var in ["p", "q"] {
+        check(tips_at(&marks, var, 12).is_empty(), format!("if_let_chain_irrefutable_move: {var} at L12: {:?}", tips_at(&marks, var, 12)));
+    }
+    let marks = geob_marks(&run_with_local_backend("edition2024/temporary_drop_if_let_no_else").timeline_panel_string());
+    check(!marks.iter().any(|m| m.var == "(temporary)" && m.id.starts_with("(temporary)@L16:dot:branch_join")),
+        "temporary_drop_if_let_no_else: a join dot after the temporary's drops at L16".to_owned());
+    // Guard: a join whose place still exists keeps its true summary (t was
+    // moved on the only path that reaches it).
+    let marks = geob_marks(&run_with_local_backend("diverging_branch_stops").timeline_panel_string());
+    check(tips_at(&marks, "t", 12).iter().any(|t| t.contains("moved out on every path that reaches this point")),
+        format!("diverging_branch_stops: t's join at L12: {:?}", tips_at(&marks, "t", 12)));
+    assert!(failures.is_empty(), "{} geometry-T checks failed:\n{}", failures.len(), failures.join("\n"));
+}

@@ -2857,7 +2857,7 @@ pub(crate) fn arm_lane(lane: &str, key: &str, index: usize) -> String {
 pub(crate) fn lane_plan(
     per_leg: &BTreeMap<String, Vec<Observation>>, join_sites: &BTreeMap<String, BTreeSet<SiteId>>, exit_sites: &BTreeSet<SiteId>,
     dead_sites: &BTreeSet<SiteId>, dead_rows: &BTreeSet<usize>, branches: &mut BTreeMap<String, PlaceBranch>, boundaries: &[ModelBoundary],
-    carried: &BTreeMap<String, Vec<Carried>>, loop_body: &BTreeMap<String, (usize, usize)>, loops: &[LoopSpan],
+    carried: &BTreeMap<String, Vec<Carried>>, loop_body: &BTreeMap<String, (usize, usize)>, loops: &[LoopSpan], stops: &BTreeSet<usize>,
 ) -> BTreeMap<String, PlaceLane> {
     // Each dividing branch's lane: its parent leg's lane at the fork (the
     // arms of the branches it forks before the join of), outer branches
@@ -2879,6 +2879,20 @@ pub(crate) fn lane_plan(
         lanes_of.push((key, lane));
     }
     let branches: &BTreeMap<String, PlaceBranch> = branches;
+    if std::env::var_os("RV3_LANE_DEBUG").is_some() {
+        let st = |p: &Option<Permission>| p.as_ref().map_or("-".to_string(), |p| format!("{}{}{}{}{}", p.init, if p.partial { "P" } else { "" }, if p.shared { "S" } else { "" }, if p.mutable { "M" } else { "" },
+            match p.reference_live { Some(true) => "+", Some(false) => "~", None => "" }));
+        for (leg, points) in per_leg {
+            eprintln!("RV3_LEG [{leg}] {}", points.iter().map(|o| format!("{}@{}={}", o.site.0, o.row, st(&o.state))).collect::<Vec<_>>().join(" "));
+        }
+        for b in boundaries {
+            eprintln!("RV3_BOUNDARY [{}] row {} {:?} {:?} {} sites {:?}", b.leg, b.row, b.selection, b.effects, b.structure, b.sites.iter().map(|s| s.0).collect::<Vec<_>>());
+        }
+        for (k, b) in branches {
+            eprintln!("RV3_BRANCH {k} forks {} fork {:?} join {:?} cjoin {:?} lane {:?} arms {:?}", b.forks, b.fork, b.join, b.compiler_join, b.lane,
+                b.arms.iter().map(|a| (a.index, a.rows, a.exit_row(), a.leaves_branch(), a.breaks_to)).collect::<Vec<_>>());
+        }
+    }
     let mut out: BTreeMap<String, PlaceLane> = BTreeMap::new();
     out.insert(String::new(), PlaceLane { parent: None, arm: None, spans: Vec::new() });
     for (key, parent) in &lanes_of {
@@ -3106,6 +3120,39 @@ pub(crate) fn lane_plan(
             runs.push(Run { leg, kind: RunKind::Latch, from: last.row, to: lp.end, state: state.clone(),
                 sites: RowSites { from: Some(last.site), to: None, rule: "latch" } });
         }
+    }
+    // D29: a route's last observation that holds a value, with no edge on
+    // from it (its leg has nothing after it: an arm past which the place is
+    // next seen only at its scope end), runs on to the place's scope end on
+    // its path, the first boundary that ends the place on the leg or a leg
+    // it goes on as (a `fn_exit`, a scope or storage end, a drop that isn't
+    // a reassignment's), when nothing is observed on those legs in between.
+    // The line never stops at a row with no mark of its own. (Not a path
+    // that stops at a call that never returns, nor one that leaves.)
+    let ends_place = |b: &ModelBoundary| b.structure == "fn_exit" && b.route.as_ref().is_some_and(|r| r.leaves_fn)
+        || b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead))
+        || b.effects.contains(&EffectKind::Drop) && !boundaries.iter().any(|x| x.row == b.row && x.leg == b.leg && x.effects.contains(&EffectKind::Init));
+    for (leg, points) in per_leg {
+        let Some(last) = points.last() else { continue };
+        let Some(state) = last.state.as_ref().filter(|s| live_value(s)) else { continue };
+        if stops.contains(&last.row) || left_by(leg, last.row) || dead_sites.contains(&last.site) || dead_rows.contains(&last.row) { continue; }
+        // (A leg whose path goes on into an arm, observed there, ends nothing.)
+        if per_leg.iter().any(|(l, ps)| extends(l, leg) && ps.iter().any(|o| o.row >= last.row)) { continue; }
+        if runs.iter().any(|r| r.leg == *leg && r.from >= last.row && r.to > last.row) { continue; }
+        // (A path that goes on as a leg it rejoins, observed there from
+        // this row on, is that leg's from here: its runs draw it.)
+        let lineage: Vec<String> = std::iter::once(leg.clone()).chain(ancestors(leg)).collect();
+        let Some(end) = boundaries.iter().filter(|b| lineage.contains(&b.leg) && b.row >= last.row && ends_place(b)).min_by_key(|b| b.row) else { continue };
+        if end.row == last.row || (last.row..end.row).any(|r| dead_rows.contains(&r)) { continue; }
+        // (Only a run that would otherwise stop at a row with no mark: one
+        // that ends at an effect of the place's ends at that effect's dot.)
+        if boundaries.iter().any(|b| lineage.contains(&b.leg) && b.row == last.row && !b.effects.is_empty()) { continue; }
+        // (Nor out of a loop the last observation is in: its path goes
+        // round from there, the latch's, or leaves by a `break` edge.)
+        if loops.iter().any(|lp| lp.head <= last.row && last.row <= lp.end && end.row > lp.end) { continue; }
+        if ancestors(leg).iter().any(|l| per_leg.get(l).is_some_and(|ps| ps.iter().any(|o| o.row >= last.row && o.row < end.row))) { continue; }
+        runs.push(Run { leg, kind: RunKind::Step, from: last.row, to: end.row, state: state.clone(),
+            sites: RowSites { from: Some(last.site), to: end.sites.last().copied(), rule: "to_end" } });
     }
     // Who holds each row of each lane. A run holds the rows from its first
     // site's to its second's on the lane its route is drawn on there (not
@@ -7719,7 +7766,7 @@ impl BodyModel {
             arena.sites[i].value = Some(sites::ValueId { place, definitions });
         }
         if std::env::var_os("RV3_SITE_DUMP").is_some() {
-            eprintln!("RV3_SITE_DUMP {} {}", tcx.def_path_str(function.body), serde_json::to_string(&arena).unwrap_or_default());
+            eprintln!("RV3_SITE_DUMP {}:{} {}", function.body.index.as_u32(), tcx.def_path_str(function.body), serde_json::to_string(&arena).unwrap_or_default());
         }
         let effect_ids: Vec<(EffectId, EdgeKind)> = ctx.ids.iter().map(|(id, edge, _)| (id.clone(), *edge)).collect();
         let rows = facts.rows.iter().map(|row| row.line);
@@ -8757,11 +8804,11 @@ impl BodyModel {
         }
         let mut plan_branches = plan_branches(&legs, &boundaries, &passing, &arm_joins, branch_rows, &routes.loop_heads, &own_join_cells, routes, &arm_cells, &fork_cells);
         let cover = cover_spans(&legs, &plan_branches, &unobserved_rows, &cell_after, &carried);
-        if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LANE_PLACE {name} {}", function.line); }
+        if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LANE_PLACE {name} {} body {}", function.line, function.body.index.as_u32()); }
         // (D15: the rows whose code never runs, `BodyFacts::dead_lines`.)
         let never_rows: BTreeSet<usize> = lane_points.values().flatten().map(|o| o.row).min().zip(lane_points.values().flatten().map(|o| o.row).max())
             .map(|(lo, hi)| (lo..=hi).filter(|&row| table.dead_line(function, row)).collect()).unwrap_or_default();
-        let lanes = lane_plan(&lane_points, &join_sites, &exit_sites, &dead_sites, &never_rows, &mut plan_branches, &boundaries, &carried, &routes.loop_body, &routes.loops);
+        let lanes = lane_plan(&lane_points, &join_sites, &exit_sites, &dead_sites, &never_rows, &mut plan_branches, &boundaries, &carried, &routes.loop_body, &routes.loops, &routes.diverging.iter().map(|d| d.0).collect());
         // A lane whose line starts, or goes on in a state that may have no
         // value (or only part of it), on a seam with no boundary of its own
         // (where paths with different states meet: an or-pattern's
@@ -8829,6 +8876,8 @@ impl BodyModel {
         // A call that never returns, on the row a lane's line ends on with
         // no mark of its own: the place's path ends there (the code after
         // the call never runs).
+        let silent = |b: &ModelBoundary| b.selection == Selection::Lifetime && b.effects.is_empty() && b.attachment.is_none()
+            && b.call.is_none() && b.binds.is_none() && b.staged.is_none() && matches!(b.structure, "row" | "cleanup");
         for (row, call, at, panics) in &routes.diverging {
             for (lane, l) in &lanes {
                 // (Only a line whose route reaches the call: its last run
@@ -8836,7 +8885,9 @@ impl BodyModel {
                 // beside a sibling arm's code.)
                 let Some(span) = l.spans.iter().find(|sp| sp.to == *row && sp.sites.to.is_some_and(|s| arena.get(s).preferred_row == *row)) else { continue };
                 if l.spans.iter().any(|n| n.from == *row) { continue; }
-                let marked = boundaries.iter().any(|b| b.row == *row && (b.selection.is_dot() || !b.effects.is_empty() || b.changed || b.call.is_some())
+                // (A storage boundary with nothing to state, a cell that
+                // starts or ends with no effect on the row, draws no dot.)
+                let marked = boundaries.iter().any(|b| b.row == *row && !silent(b) && (b.selection.is_dot() || !b.effects.is_empty() || b.changed || b.call.is_some())
                     && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
                 if marked { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
@@ -8864,8 +8915,12 @@ impl BodyModel {
                 // that path only.)
                 let exit_path = |b: &ModelBoundary| leg_arm_list(&b.leg).iter().any(|(k, i)| plan_branches.get(k)
                     .and_then(|pb| pb.arms.iter().find(|a| a.index == *i)).is_some_and(PlaceArm::leaves_branch));
+                // (A drop of the old value where the place is assigned
+                // again ends nothing: the new value goes round.)
+                let reassigned = |b: &ModelBoundary| boundaries.iter().any(|x| x.row == b.row && x.leg == b.leg && x.effects.contains(&EffectKind::Init));
                 let ended = boundaries.iter().any(|b| b.row >= span.from && b.row <= lp.end && on_lane(b) && !exit_path(b)
-                    && b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead | EffectKind::Drop)));
+                    && (b.effects.iter().any(|e| matches!(e, EffectKind::ScopeEnd | EffectKind::StorageDead))
+                        || b.effects.contains(&EffectKind::Drop) && !reassigned(b)));
                 if marked || ended { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
@@ -9433,13 +9488,13 @@ mod tests {
         let own = perm("own", false, None);
         let moved = Permission { init: "moved", ..own.clone() };
         let per_leg = BTreeMap::from([(String::new(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(moved)), (5, Some(own.clone())), (6, Some(own.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::from([SiteId(3)]), &BTreeSet::from([3]), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new());
         let spans: Vec<(usize, usize, bool)> = lanes[""].spans.iter().map(|s| (s.from, s.to, s.jump)).collect();
         assert_eq!(spans, vec![(1, 2, false), (2, 5, true), (5, 6, false)]);
         // Without the dead site the move is the leg's own: its line stops
         // at its last observation in its value.
         let per_leg = BTreeMap::from([(String::new(), vec![(1, Some(own.clone())), (2, Some(own.clone())), (3, Some(Permission { init: "moved", ..own.clone() })), (5, Some(own.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut BTreeMap::new(), &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new());
         assert_eq!(lanes[""].spans.iter().map(|s| (s.from, s.to, s.jump)).collect::<Vec<_>>(), vec![(1, 2, false)]);
     }
 
@@ -9452,7 +9507,7 @@ mod tests {
         // arriving at L5 with nothing between: the state changed on an edge
         // the leg doesn't observe, so L3-L5 isn't stroked.
         let per_leg = BTreeMap::from([(String::new(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(lent.clone())), (6, Some(lent.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new());
         let rows: Vec<(usize, usize, bool)> = lanes[""].spans.iter().map(|s| (s.from, s.to, s.state.shared)).collect();
         assert_eq!(rows, vec![(2, 3, false), (5, 6, true)]);
         // Task B: maybe arriving at L5 from own with nothing between is a
@@ -9460,7 +9515,7 @@ mod tests {
         // leg's run goes on from L3 in the merged state, its first site the
         // merge (`merge`), not stopped in empty space.
         let per_leg = BTreeMap::from([(String::new(), vec![(2, Some(own.clone())), (3, Some(own.clone())), (5, Some(maybe.clone())), (6, Some(maybe.clone()))])]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new());
         let rows: Vec<(usize, usize, &str)> = lanes[""].spans.iter().map(|s| (s.from, s.to, s.state.init)).collect();
         assert_eq!(rows, vec![(2, 3, "own"), (3, 6, "maybe")]);
         assert!(lanes[""].spans[1].sites.rules.contains(&"merge"));
@@ -9481,7 +9536,7 @@ mod tests {
         // (Task B2: the trunk's row-6 observation, the third site, is the
         // branch's join.)
         let joins = BTreeMap::from([("7".to_owned(), BTreeSet::from([SiteId(3)]))]);
-        let lanes = lane_plan(&observed(per_leg), &joins, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let lanes = lane_plan(&observed(per_leg), &joins, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new());
         assert_eq!(branches["7"].lane.as_deref(), Some(""));
         assert_eq!(lanes.keys().cloned().collect::<Vec<_>>(), vec![String::new(), "7.0".to_owned(), "7.1".to_owned()]);
         // The trunk isn't stroked inside the branch; the arm is, from the
@@ -9499,7 +9554,7 @@ mod tests {
             (String::new(), vec![(1, Some(own.clone())), (3, Some(own.clone())), (6, Some(own.clone())), (8, Some(own.clone()))]),
             ("7.0".to_owned(), vec![(3, Some(own.clone())), (4, Some(own.clone()))]),
         ]);
-        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[]);
+        let lanes = lane_plan(&observed(per_leg), &BTreeMap::new(), &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), &mut branches, &[], &BTreeMap::new(), &BTreeMap::new(), &[], &BTreeSet::new());
         assert_eq!(lanes["7.0"].spans.iter().map(|s| (s.from, s.to)).collect::<Vec<_>>(), vec![(3, 4)]);
     }
 

@@ -6071,8 +6071,19 @@ fn render_with(
             if b.structure == "join" && !b.changed && b.branch.as_ref().and_then(|key| Some((key, plan.get(key)?))).is_some_and(|(key, pb)|
                 !pb.join_cell.as_ref().is_some_and(Permission::has_value) && pb.join.is_some_and(|j| pb.arms.iter().all(|a| {
                     let lane = arm_lane(pb.lane.as_deref().unwrap_or(""), key, a.index);
-                    a.exit.as_ref().is_some_and(|e| !e.has_value()) && (a.rows.is_some() || !pb.fork_cell.as_ref().is_some_and(Permission::has_value))
-                        && !place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to >= j))
+                    // (An arm with no cell at its exit: the place's storage
+                    // ended inside it, so it brings nothing either.)
+                    // (An arm whose exit cell has no value brings none, though
+                    // its lane reaches the join's row: its line ends at a drop
+                    // on that row, before the paths meet.)
+                    // (Both only where the place has no cell at the join at
+                    // all: a join cell that holds no value is a state the
+                    // join's mark states.)
+                    (a.exit.as_ref().is_some_and(|e| !e.has_value()) || a.exit.is_none() && pb.join_cell.is_none())
+                        && (a.exit.is_some() && pb.join_cell.is_none() && place.boundaries.iter().any(|o| o.row == j && o.leg == lane
+                                && o.effects.iter().any(|e| matches!(e, Fx::Drop | Fx::TempDrop | Fx::StorageDead | Fx::ScopeEnd)))
+                            || (a.rows.is_some() || !pb.fork_cell.as_ref().is_some_and(Permission::has_value))
+                                && !place.plan.lanes.get(&lane).is_some_and(|l| l.spans.iter().any(|sp| sp.to >= j)))
                 }))) { skipped(b, "join_nothing_meets"); continue; }
             // The model can name one path with its arms in either order
             // ("65.0/58.1", "58.1/65.0"): read the boundary's path from both.
@@ -6274,7 +6285,7 @@ fn render_with(
         // slant to the join. A join every arm's lane ends before, or at
         // such a dot, joins nothing: no join dot either.
         let ends_at = |at: &BTreeMap<(String, usize), DotEntry>, lane: &str, row: usize| at.get(&(lane.to_owned(), row))
-            .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope")));
+            .is_some_and(|e| e.events.iter().any(|ev| matches!(*ev, "owner_go_out_of_scope" | "ref_go_out_of_scope" | "temporary_drop")));
         let empty_joins: Vec<(String, usize)> = at.iter().filter(|(_, e)| e.events == ["branch_join"])
             .filter_map(|((lane, row), e)| {
                 let key = e.mark.as_ref().filter(|(join, _)| *join)?.1.clone();
