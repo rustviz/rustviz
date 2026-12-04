@@ -4,6 +4,11 @@
 use super::*;
 use crate::facts::value_flow::{OperandEffect, ResultDestination, ReturnPart};
 use crate::facts::schema::IteratorInput;
+
+/// D22: where an argument goes when a `?` or a `for` the student wrote
+/// makes the call. Backticked parts are set in code font.
+pub(crate) const TRY_OPERATOR: &str = "the `?` operator";
+pub(crate) const FOR_LOOP: &str = "the `for` loop";
 use rustc_middle::mir::{Const, Location, Operand, PlaceElem, PlaceTy, RETURN_PLACE};
 
 #[derive(Clone, Debug, Serialize)]
@@ -117,6 +122,9 @@ impl<'tcx> Labels<'_, 'tcx> {
         }
         if occurrence_protocol(self.tcx, self.body, at).is_some() { return None; }
         if fn_span.from_expansion() { return callee_name(self.tcx, func, *fn_span); }
+        // (D19: an operator the student wrote is its expression, never the
+        // trait's method.)
+        if let Some(phrase) = operator_phrase_at(self.tcx, self.body, at) { return Some(phrase); }
         if let Some((def, _)) = func.const_fn_def() { return Some(format!("{}()", self.tcx.item_name(def))); }
         let value = self.flow.flow.value(func.place()?, at, crate::facts::flow::Stop::At(&self.stop));
         let crate::facts::flow::Origin::Place(source) = value.definite()?.origin else { return None };
@@ -262,9 +270,26 @@ impl<'tcx> Labels<'_, 'tcx> {
                 Some(self.tcx.def_path_str(c.def)),
             _ if c.const_.ty() == self.tcx.types.usize =>
                 c.const_.try_eval_bits(self.tcx, self.body.typing_env(self.tcx)).map(|n| n.to_string()),
-            _ if c.const_.ty().is_integral() || c.const_.ty().is_bool() || c.const_.ty().is_char() => Some(c.const_.to_string()),
+            _ if c.const_.ty().is_integral() || c.const_.ty().is_bool() || c.const_.ty().is_char() => {
+                let mir = c.const_.to_string();
+                Some(self.literal_as_written(c.span, &mir).unwrap_or(mir))
+            }
             _ => None,
         }
+    }
+
+    /// A numeric literal as the source writes it (`1`, `5u8`, `-3`), not as
+    /// MIR prints it (`1_i32`): the span's text, when it is that same number.
+    fn literal_as_written(&self, span: rustc_span::Span, mir: &str) -> Option<String> {
+        if span.from_expansion() { return None; }
+        let written = self.tcx.sess.source_map().span_to_snippet(span).ok()?;
+        let written = written.trim();
+        let digits = |text: &str| -> String { text.chars().filter(|c| *c != '_').take_while(|c| c.is_ascii_digit() || *c == '-').collect() };
+        let number = digits(written);
+        let plain = !written.is_empty() && written.len() <= 24
+            && written.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && number.chars().any(|c| c.is_ascii_digit()) && !written.starts_with("0x") && !written.starts_with("0b") && !written.starts_with("0o");
+        (plain && number == digits(mir)).then(|| written.to_owned())
     }
 
     fn operand(&self, op: &Operand<'tcx>, at: Location, seen: &BTreeSet<Local>) -> Option<String> {
@@ -564,15 +589,19 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let destination = if returned { "the caller".to_owned() } else {
                 let Some(destination) = labels.place(dest, at, BTreeSet::new()) else { continue }; destination
             };
+            // (A part of the returned value is part of the return value, not
+            // of "the caller": `element 0 of the return value for the caller`.)
+            let root = if returned { "the return value for the caller".to_owned() } else { destination.clone() };
             let mut parts = match op {
-                Some(op) => labels.parts(op, at, &destination, &mut BTreeSet::new()),
+                Some(op) => labels.parts(op, at, &root, &mut BTreeSet::new()),
                 None if borrowed.is_some() => {
                     let Rvalue::Ref(_, _, place) = a.1 else { unreachable!() };
                     vec![(borrowed.unwrap(), destination.clone(), dest.ty(body, tcx).ty,
                         TransportProof { read: Some(format!("{at:?}")), source: Some(TransientPlace::new(tcx, place)), ..Default::default() })]
                 }
-                None => labels.aggregate(at, &destination, &mut BTreeSet::new()),
+                None => labels.aggregate(at, &root, &mut BTreeSet::new()),
             };
+            for (_, part, _, _) in &mut parts { if returned && *part == root { part.clone_from(&destination); } }
             if let Rvalue::Cast(_, _, ty) = &a.1 {
                 for (source, _, source_ty, _) in &mut parts {
                     *source = format!("the value obtained by converting {source} to {}", student_type(tcx, *ty));
@@ -648,7 +677,14 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
                     if !matches!(&body[producer.block].terminator().kind, TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion()) { continue; }
                 } else if !named_input { continue; }
                 let Some(source) = labels.operand(&arg.node, call, &BTreeSet::new()) else { continue };
-                let Some(destination) = callee_name(tcx, func, *fn_span) else { continue };
+                // (A call the `?` or `for` the student wrote makes, `branch`
+                // or `into_iter`, is the construct itself, D22.)
+                let destination = match occurrence_protocol(tcx, body, call) {
+                    Some("try") => Some(TRY_OPERATOR.to_owned()),
+                    Some("for-loop") => Some(FOR_LOOP.to_owned()),
+                    _ => callee_name(tcx, func, *fn_span),
+                };
+                let Some(destination) = destination else { continue };
                 let mut proof = labels.proof(&arg.node, call);
                 proof.argument = Some(arg_slot);
                 proof.final_at = Some(format!("{call:?}"));
@@ -712,7 +748,13 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
             let Some(column) = column_of_place(tcx, facts, Place::from(binding.local)) else { continue };
             let ty = body.local_decls[binding.local].ty;
             let source = if part.is_empty() { format!("each element of {}", head.place.name) }
-                else { format!("the {part} part of each element of {}", head.place.name) };
+                else {
+                    // (A part `.0.name`, in words: "field name of field 0 of each
+                    // element of v", never the bare path run into "the .0 part".)
+                    let fields: Vec<&str> = part.split('.').filter(|f| !f.is_empty()).collect();
+                    let outer = fields.iter().fold(format!("each element of {}", head.place.name), |inner, field| format!("field {field} of {inner}"));
+                    outer
+                };
             let proof = match body[binding.at.block].statements.get(binding.at.statement_index).map(|s| &s.kind) {
                 Some(StatementKind::Assign(a)) => match &a.1 {
                     Rvalue::Use(op) => labels.proof(op, binding.at),

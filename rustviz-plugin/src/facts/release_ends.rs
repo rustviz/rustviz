@@ -56,8 +56,9 @@ pub(crate) enum EndWhy {
     /// A holder the facts prove held the loan isn't used again, with no
     /// single earlier read reaching the end.
     Dead(EndPlace),
-    /// The call the loan is passed to returns.
-    CallReturns(String),
+    /// The call the loan is passed to returns; for an operator the student
+    /// wrote, its words (D19: `the comparison `a == b``).
+    CallReturns(String, Option<String>),
 }
 
 /// G3: the path an end is on, by compiler identity: the arm a switch edge
@@ -479,7 +480,8 @@ pub(super) fn resolve<'tcx>(
             if !lent_columns.contains(&column) { lent_columns.push(column); }
         }
     }
-    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref());
+    let operator = call_return.as_ref().and_then(|_| crate::facts::draw_model::operator_phrase_at(tcx, body, at));
+    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref(), operator);
     let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten();
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
@@ -499,10 +501,10 @@ pub(super) fn resolve<'tcx>(
 /// holder the facts name by its last read.
 #[expect(clippy::too_many_arguments, reason = "the resolved end's parts")]
 fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
-    holders: &[EndHolder], region: Option<&str>, call: Option<&str>) -> Vec<EndWhy> {
+    holders: &[EndHolder], region: Option<&str>, call: Option<&str>, operator: Option<String>) -> Vec<EndWhy> {
     let at = ev.occurrence.at;
     let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
-    why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned())));
+    why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned(), operator)));
     for h in holders.iter().filter(|h| h.live || h.proven || h.last_use.is_some()) {
         match h.last_use {
             Some(line) if !h.live && !h.proven => why.push(EndWhy::Named(h.place.clone(), line)),

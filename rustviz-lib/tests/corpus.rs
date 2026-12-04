@@ -34035,8 +34035,8 @@ fn loop_head_borrow_only_the_iterator_holds_spans_the_loop() {
             .expect("a closing brace below the loop body");
         // RV3_SINGLE: the same borrow by the loop's iterator, with the
         // permission "while the borrow is live" (its end is checked below).
-        let single_start = if kind == "mutably" { format!("{var}'s resource is mutably borrowed by the `for` loop's iterator (into_iter); {var} can't be used while the borrow is live") }
-            else { format!("{var}'s resource is immutably borrowed by the `for` loop's iterator (into_iter); {var} is read-only while the borrow is live") };
+        let single_start = if kind == "mutably" { format!("{var}'s resource is mutably borrowed by the `for` loop's iterator; {var} can't be used while the borrow is live") }
+            else { format!("{var}'s resource is immutably borrowed by the `for` loop's iterator; {var} is read-only while the borrow is live") };
         let starts = dots_listing_tooltip(&timeline, if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { &single_start } else { start });
         assert!(
             starts.len() == 1 && (starts[0].1 - for_row).abs() < 1.0,
@@ -34106,8 +34106,8 @@ fn for_ref_copy_of_stored_ref_borrows_only_via_the_iterator() {
             .expect("a closing brace below the loop body");
         // RV3_SINGLE: the same borrow by the loop's iterator, with the
         // permission "while the borrow is live" (its end is checked below).
-        let single_start = if kind == "mutably" { format!("{var}'s resource is mutably borrowed by the `for` loop's iterator (into_iter); {var} can't be used while the borrow is live") }
-            else { format!("{var}'s resource is immutably borrowed by the `for` loop's iterator (into_iter); {var} is read-only while the borrow is live") };
+        let single_start = if kind == "mutably" { format!("{var}'s resource is mutably borrowed by the `for` loop's iterator; {var} can't be used while the borrow is live") }
+            else { format!("{var}'s resource is immutably borrowed by the `for` loop's iterator; {var} is read-only while the borrow is live") };
         let starts = dots_listing_tooltip(&timeline, if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { &single_start } else { start });
         assert!(
             starts.len() == 1 && (starts[0].1 - for_row).abs() < 1.0,
@@ -57410,7 +57410,9 @@ fn contract_calibration_cal1o() {
         ("M18", "rv3_issues/1845_guard_and_return_causes", "line", "value", 15, NotRequired("OWN.C3", &["moved"])),
         ("M18", "rv3_issues/1845_guard_and_return_causes", "line", "value", 15, NoMissing("OWN.C3", &[])),
         ("M28", "destructure_cycle_1343", "dot", "m2", 23, NoMissing("REL.C3", &["m2"])),
-        ("P03", "ref_reassigned_other_ref_dead_1439", "dot", "x2", 27, Missing("REL.C3", &["x2"])),
+        // (fx2, C09/C24: "x2 doesn't use this borrow again" is the holder's end stated by its use, so P03's
+        // requirement is now met: x2 is never used, and the text says it doesn't use the borrow again.)
+        ("P03", "ref_reassigned_other_ref_dead_1439", "dot", "x2", 27, NoMissing("REL.C3", &["x2"])),
     ];
     let mut failures = Vec::new();
     for (uid, fixture, elem, var, line, want) in pins {
@@ -59709,7 +59711,7 @@ fn tr1_producer_through_slot_has_receipt() {
 }
 #[test]
 fn tr1_loop_tuple_component_has_source() {
-    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "the .1 part of each element of values"]);
+    tr1_transfer_clause("rv3_transfer_destinations_tr1", &["second", "field 1 of each element of values"]);
 }
 #[test]
 fn tr1_indirect_call_has_receipt() {
@@ -61538,7 +61540,9 @@ fn single_fx1_item3_return_arrows_name_the_operator_expression() {
 fn single_fx1_item4_borrowers_are_never_a_trait_method() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
-    check_review_tip(&svg, "s1@L48:dot:static_lend", &["s1's resource is immutably borrowed by an implicit dereference"], &["deref()", "the call deref"]);
+    // (D23, fx2: the borrower is the place that keeps the reference, not the
+    // implicit dereference that made it.)
+    check_review_tip(&svg, "s1@L48:dot:static_lend", &["s1's resource is immutably borrowed by h.name"], &["deref()", "the call deref", "an implicit dereference"]);
     let svg = run_with_local_backend("holder_borrows_1094").timeline_panel_string();
     check_review_tip(&svg, "shelf.items@L47:dot:", &["shelf.items's resource is immutably borrowed by the index shelf.items[0]"], &["index()", "the call index"]);
     let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
@@ -61554,4 +61558,143 @@ fn single_fx1_item5_closure_results_name_the_callee_as_written() {
     check_review_tip(&svg, "r@L56:dot:acquire", &["r acquires ownership of the resource f returns"], &["f() returns"]);
     let svg = run_with_local_backend("closure_call_result").timeline_panel_string();
     for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("add_one() returns"), "{id}: {tip}"); }
+}
+
+/// fx2 (ver9's wording): every tooltip text of a fixture, as plain text.
+fn fx2_tips(name: &str) -> Vec<String> {
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    rv_elements(&svg, "").into_iter().map(|(_, tip, ..)| tip).collect()
+}
+
+fn fx2_says(tips: &[String], text: &str) { assert!(tips.iter().any(|t| t.contains(text)), "no tooltip says {text:?}"); }
+
+fn fx2_never_says(tips: &[String], text: &str) {
+    if let Some(t) = tips.iter().find(|t| t.contains(text)) { panic!("a tooltip says {text:?}: {t}"); }
+}
+
+/// Item 3: an enum payload has no place expression (`w.0` on an Option is
+/// E0609), so a constructor's destination is "the Some payload of w".
+#[test]
+fn single_fx2_item3_constructor_destinations_name_payloads_in_words() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tips = fx2_tips("fx2_ver9_wording");
+    fx2_says(&tips, "d's resource is moved to the Some payload of w");
+    fx2_never_says(&tips, "moved to w.0");
+    fx2_never_says(&tips, "payload of w.0");
+    for name in ["let_ctor_conditional_1225", "conditional_literal_ctor_part_1267"] {
+        let tips = fx2_tips(name);
+        for old in ["moved to _x.0", "moved to w.0", "moved to z.0", "moved to _t.0.0", "moved to _w.s.0"] { fx2_never_says(&tips, old); }
+    }
+    fx2_says(&fx2_tips("let_ctor_conditional_1225"), "moved to the Some payload of w");
+}
+
+/// Item 10 (D22): a `?` is "the `?` operator", a `for` loop "the for loop",
+/// a method on a receiver is named whole, and no clause names `branch`.
+#[test]
+fn single_fx2_item10_constructs_and_method_results_are_named_as_written() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tips = fx2_tips("fx2_ver9_wording");
+    fx2_says(&tips, "the value returned by a.parse is passed to the ? operator");
+    fx2_never_says(&tips, "passed to branch");
+    fx2_says(&tips, "is passed to the for loop");
+    fx2_never_says(&tips, "passed to into_iter");
+    fx2_never_says(&tips, "iterator (into_iter)");
+    fx2_never_says(&tips, "created by into_iter(");
+    fx2_says(&tips, "Move from the value returned by s1.clone to s2");
+    fx2_never_says(&tips, "Move from clone to s2");
+    let tips = fx2_tips("book/c4_01_clone");
+    fx2_says(&tips, "Move from the value returned by s1.clone to s2");
+    // The assert's own `if` is no path the student wrote.
+    let tips = fx2_tips("book/c15_03_ref_deref");
+    fx2_never_says(&tips, "On the Else path: assert_eq! receives");
+    fx2_says(&tips, "assert_eq! receives a shared reference to (*y)");
+}
+
+/// D19: a comparison the student wrote is its expression, never `eq`.
+#[test]
+fn single_fx2_d19_operators_are_never_named_by_their_trait_method() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tips = fx2_tips("fx2_ver9_wording");
+    fx2_says(&tips, "a is passed to the comparison a == b by shared reference. The comparison a == b may read it");
+    fx2_says(&tips, "This borrow ends when the comparison a == b has been evaluated");
+    fx2_never_says(&tips, "passed to eq");
+    fx2_never_says(&tips, "when eq returns");
+    // A function the student named `add` keeps its name.
+    for (id, tip) in fx2_tips("mut_ref_passed_as_shared_1329").into_iter().enumerate() {
+        assert!(!tip.contains("the expression"), "{id}: {tip}");
+    }
+    fx2_says(&fx2_tips("mut_ref_passed_as_shared_1329"), "This borrow ends when add returns");
+}
+
+/// D23: the borrower is the place that keeps the reference.
+#[test]
+fn single_fx2_d23_borrower_is_the_place_that_keeps_the_reference() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tips = fx2_tips("fx2_ver9_wording");
+    fx2_says(&tips, "s's resource is immutably borrowed by e.part; s is read-only while the borrow is live");
+    for name in ["lifetime_excerpt", "struct_ref_field_moved_1127", "field_arms_lenders_assign_1402"] {
+        fx2_never_says(&fx2_tips(name), "borrowed by an implicit dereference");
+    }
+}
+
+/// Item 13: a literal as written, an expression whole, the return value,
+/// a part's path in words, and a part's reason.
+#[test]
+fn single_fx2_item13_cosmetics() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let tips = fx2_tips("fx2_ver9_wording");
+    fx2_says(&tips, "Copy from 1 to element 0 of v");
+    fx2_never_says(&tips, "1_i32");
+    fx2_says(&tips, "created by ::std::string::String::from_utf8_lossy(b&quot;ho&quot;) is dropped here");
+    fx2_never_says(&tips, "from_utf8_lossy(b is dropped");
+    fx2_says(&tips, "element 0 of the return value for the caller");
+    fx2_never_says(&tips, "element 0 of the caller");
+    fx2_says(&tips, "Copy from field 1 of each element of pairs to n");
+    fx2_never_says(&tips, "the .1 part");
+    let tips = fx2_tips("wt1_destructuring_lets");
+    fx2_says(&tips, "p.x is part of p, which is moved on this line, so p.x is moved with it");
+    fx2_never_says(&tips, "p.x's access changes here");
+    fx2_never_says(&fx2_tips("book/c8_02_vec_index_ref"), "1_i32");
+}
+
+/// fx2 (item 12): the checker's predicates against ver9's hand judgments, as
+/// cal1o's pins read them. C09/C24: "doesn't use it again" states an unused
+/// holder; C28: LEND.R2 owes the other holders, not the literal union `x|y`;
+/// F11/F16: a loop left only by `break` after `p = P {..}` gives `p.name` and
+/// `p.n` new values; F27: "A value inside x was moved" is no whole move; P12:
+/// the reference `first()` makes and `maybe` keeps owes the keeper; P13: the
+/// `t` of "can't" is no name (`names` is pinned in `common::contract`).
+#[test]
+fn contract_calibration_fx2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    #[derive(Debug)]
+    enum Want { NoForbidden(&'static str), NoMissing(&'static str, &'static [&'static str]),
+        Required(&'static str, &'static [&'static str]), NotRequired(&'static str, &'static [&'static str]) }
+    use Want::*;
+    let pins: &[(&str, &str, &str, &str, usize, Want)] = &[
+        ("C09", "geometry_1907/rv3_1907_2711_28_arrow_along_leg", "dot", "s", 5, NoMissing("REL.C3", &["m2"])),
+        ("C24", "same_line_borrows_1529", "dot", "s", 11, NoMissing("REL.C3", &["m"])),
+        ("C24", "same_line_borrows_1529", "dot", "s", 11, NoMissing("REL.C3", &["r"])),
+        ("C28", "known_bugs/1732_stored_loan_kinds", "dot", "x", 4, NotRequired("LEND.R2", &["x|y"])),
+        ("F11", "loop_exit_kept_1000", "dot", "p.name", 60, NoForbidden("REASSIGN.F1")),
+        ("F16", "loop_exit_kept_1000", "dot", "p.n", 60, NoForbidden("REASSIGN.F1")),
+        ("F27", "edition2024/if_let_chain_else_try_moved", "dot", "x", 12, NoForbidden("PART.F1")),
+        ("P12", "known_bugs/1694_nested_overlapping_loans", "dot", "mixed_v", 30, Required("LEND.R2", &["maybe"])),
+    ];
+    let mut failures = Vec::new();
+    for (uid, fixture, elem, var, line, want) in pins {
+        let rv = run_with_local_backend(fixture);
+        let judged = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
+        let marks: Vec<_> = judged.iter().filter(|m| m.elem == *elem && m.var == *var && m.line == *line).collect();
+        let has = |v: &[(String, String, String, Vec<String>)], rule: &str, args: &[&str]| v.iter()
+            .any(|q| q.0 == rule && (args.is_empty() || q.3.iter().map(String::as_str).eq(args.iter().copied())));
+        let ok = !marks.is_empty() && match want {
+            NoForbidden(rule) => !marks.iter().any(|m| m.forbidden.iter().any(|q| q.0 == *rule)),
+            NoMissing(rule, args) => !marks.iter().any(|m| has(&m.missing, rule, args)),
+            Required(rule, args) => marks.iter().any(|m| has(&m.required, rule, args)),
+            NotRequired(rule, args) => !marks.iter().any(|m| has(&m.required, rule, args)),
+        };
+        if !ok { failures.push(format!("{uid} {fixture} {var}@{line} {elem}: want {want:?}, got {marks:#?}")); }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

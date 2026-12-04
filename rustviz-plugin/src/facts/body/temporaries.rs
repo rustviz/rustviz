@@ -269,7 +269,7 @@ pub(super) fn collect<'tcx>(
             local, expression, scope, iterator_binding: for_iter(local).then_some(span), extended: extension.is_some(), extension, conditional: false,
             root_flags: BTreeMap::new(), root_ends: BTreeMap::new(), has_root_drop: false,
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
-            what: what.chars().take(40).collect(), ty: ty.to_string(), created_line, held_by,
+            what: shorten_expression(&what), ty: ty.to_string(), created_line, held_by,
         });
     }
 
@@ -434,6 +434,19 @@ fn has_glue<'tcx>(
         }
         // A Box can still free its allocation.
         _ => true,
+    }
+}
+
+/// A source expression for a note, whole: its whitespace collapsed, and
+/// when it is long, its callee with the arguments elided (`f(…)`), never
+/// cut inside a token or a string literal.
+fn shorten_expression(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" .", ".").replace("( ", "(").replace(" )", ")");
+    if text.chars().count() <= 60 { return text; }
+    match text.find('(') {
+        Some(open) if text[..open].chars().count() <= 55
+            && text[..open].chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '.')) => format!("{}(…)", &text[..open]),
+        _ => format!("{}…", text.chars().take(57).collect::<String>()),
     }
 }
 
