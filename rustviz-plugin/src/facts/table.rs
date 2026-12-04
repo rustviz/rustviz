@@ -2261,6 +2261,8 @@ mod tests {
             dead_regions: Vec::new(),
             run_lines: BTreeSet::new(),
             checked_joins: Vec::new(),
+            dead_blocks: BTreeSet::new(),
+            normal_end_dead: false,
             let_else_stores: Vec::new(),
             dead_arms: Default::default(),
             dead_guarded_bodies: Default::default(),

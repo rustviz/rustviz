@@ -35018,7 +35018,9 @@ fn scrutinee_move_is_on_the_parent_column() {
         let moved = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
             // The move now also names its MIR destination. Keep checking
             // the same move's placement before either branch.
-            dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, &moved_text) || l.starts_with(&format!("{moved_text} to "))))
+            // (mf6, D17: a receiver goes into its call as written, `v.into_iter()`.)
+            dots_where(&timeline, |lines| lines.iter().any(|l| same_note(l, &moved_text) || l.starts_with(&format!("{moved_text} to "))
+                || l.starts_with(&format!("{moved_text} into "))))
         } else { dots_with_tooltip(&timeline, &moved_text) };
         assert_eq!((parent.len(), moved.len()), (1, 1), "{}: dots {:?} {:?}", name, parent, moved);
         assert_eq!(parent[0].0, moved[0].0,
@@ -35807,9 +35809,11 @@ fn single_staged_branch_dots_follow_d1_1966() {
             "the original reference held in m can't be used to access that data while the borrow is live",
             "m can't be used while the borrow is live"),
         // MIR: the then arm borrows t, the else arm reborrows *m, and m is
-        // assigned the selected value after the join.
+        // assigned the selected value after the join. (mf6: each arm's dot
+        // states its own arm's loan, G3; "*m or t" said on the If path was
+        // false there.)
         ("assign_branch_keeps_ref_1430", "m@L23:dot:mutable_lend+mutable_borrow+hold_end+acquire+mutable_die+mutable_reacquire",
-            "The selected branch's value mutably borrows *m or t; it is stored in m after the branches join.",
+            "This branch's value mutably borrows t; it is stored in m after the branches join (on the If path)",
             "m mutably borrows a resource"),
         // (S1: `h = H(&a)` drops the old H and stores a new one; the
         // field's column is given its new reference, it doesn't go out of
@@ -48219,7 +48223,8 @@ fn scope_end_after_computed_break_keeps_the_continuing_path() {
         assert!(lines.iter().any(|(id, t, ..)| id.ends_with("-6:line:full_privilege") && t.contains("is the owner")));
         assert!(!lines.iter().any(|(id, t, ..)| id.contains("-6:line:") && t.contains("may have been moved out")));
         check_review_tip(&svg, &format!("{name}@L5:dot:"), &["break", "is dropped here"], &["return", "caller"]);
-        let expected = format!("{name} goes out of scope. Its resource is dropped.");
+        // (mf6: a path suffix follows the sentence without its period, D20.)
+        let expected = format!("{name} goes out of scope. Its resource is dropped");
         assert!(rv_elements(&svg, &format!("{name}@L6:dot:")).iter().any(|(_, t, ..)| t.contains(&expected)));
     }
 }
@@ -62688,4 +62693,93 @@ fn loop_end_dot_ends_a_column_d30() {
         let false_holds: Vec<&String> = marks.iter().filter(|m| m.tip.contains(&format!("{var} still holds"))).map(|m| &m.tip).collect();
         assert!(false_holds.is_empty(), "{fixture}: {var} holds nothing at L{line}: {false_holds:?}");
     }
+}
+
+/// mf6, ver10's must-fix items (each fails on intH, `f12a97c8`):
+/// 1. A scope end on a row an `if c { a } else { b }` shares with its arms
+///    (one line): the move is on one arm, and drop elaboration tests a flag
+///    at the drop (`drops_if_init`), so nothing says "No resource is
+///    dropped"; the move says which path (G3). `t` of `'b: { if true {
+///    break 'b s; } { t } }` is never moved at runtime: MIR drops it under a
+///    flag, so its end says so, not "moved out earlier".
+/// 2. `r = &mut *r;` / `r = r;`: r holds the reborrow itself, so it isn't
+///    "unusable while the borrow is live"; the loan the assignment ends is
+///    the borrow of `*r`, not r's borrow of its lender.
+/// 3. `m = if t.len() > 0 { &mut t } else { m };` on one line: each arm's
+///    dot states its own arm's loan; the If path's value borrows t.
+/// 5. Past `if true { return … }`, no path that runs reaches L6–L8: no
+///    stroke "goes around L7" there, and the normal end's scope ends are the
+///    checked path's.
+/// 6. A D15 jump names the dead rows it goes around, not the block's
+///    closing row where the `let` finishes.
+/// 7. Book: a closure call is `inc()` and returns as `inc`, never `call_mut`; `shoes.into_iter()`
+///    takes shoes; the None lane beside the `Some(s)` arm's row names its path.
+/// 8. `(String::from("ab"))` is a call of `String::from`.
+/// 9. A `let … else { return; }` exit's scope end is not repeated without
+///    its exit's condition.
+#[test]
+fn single_mf6_ver10_must_fix_items() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // 1.
+    let svg = run_with_local_backend("one_line_if_on_header_row_1342").timeline_panel_string();
+    for (id, path) in [("a@L7:dot:", "If"), ("b@L7:dot:", "Else"), ("a@L2:dot:", "If"), ("b@L2:dot:", "Else"), ("p.a@L9:dot:", "If"), ("p.b@L9:dot:", "Else")] {
+        check_review_tip(&svg, id, &["a runtime drop flag allows the drop only if a value remains initialized", &format!("(on the {path} path)")],
+            &["No resource is dropped: its value was moved out earlier"]);
+    }
+    check_review_tip(&svg, "s@L4:dot:", &["a runtime drop flag allows the drop only if a value remains initialized"], &["No resource is dropped"]);
+    let svg = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
+    check_review_tip(&svg, "t@L6:dot:", &["t's value is dropped here"], &["No resource is dropped"]);
+    // 2.
+    for (fixture, id, r) in [("reslice_in_place_1123", "r@L28:dot:", "r"), ("self_assign_mut_ref_1556", "r@L13:dot:", "r"),
+        ("self_assign_mut_ref_1556", "p.r@L24:dot:", "p.r")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("borrowed again through {r}, and {r} itself holds the new reference; {r} is used through it")],
+            &[&format!("borrowed by {r} through {r}; {r} can't be used while the borrow is live")]);
+    }
+    for (fixture, id) in [("reslice_in_place_1123", "slice@L7:dot:"), ("known_bugs/1123_self_reslice", "slice@L6:dot:")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &["The mutable borrow of *slice ends"], &["slice's mutable borrow ends"]);
+    }
+    // 3.
+    let svg = run_with_local_backend("assign_branch_keeps_ref_1430").timeline_panel_string();
+    check_review_tip(&svg, "m@L23:dot:", &["This branch's value mutably borrows t; it is stored in m after the branches join (on the If path)",
+        "This branch's value mutably borrows *m; it is stored in m after the branches join (on the Else path)"],
+        &["original reference held in m can't be used to access that data while the borrow is live (on the If path)", "mutably borrows *m or t"]);
+    // 5.
+    let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") {
+        assert!(!tip.contains("This path goes around L7"), "{id}: {tip}");
+    }
+    for id in ["c@L8:dot:", "q@L8:dot:"] {
+        check_review_tip(&svg, id, &["On the path only the borrow checker checks, which never runs:"], &[]);
+    }
+    // 6.
+    for (fixture, id, rows, wrong) in [("issue_1909_review_exits", "a@L10-13:", "L11,", "L11–L12"), ("issue_1909_review_closure", "b@L22-25:", "L23,", "L23–L24"),
+        ("edition2024/dead_else_review_1873", "c@L137-141:", "L138,", "L138–L140")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("This path goes around {rows} code that never runs")], &[wrong]);
+    }
+    // 7.
+    let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") { assert!(!tip.contains("call_mut"), "{id}: {tip}"); }
+    check_review_tip(&svg, "inc@L4:dot:", &["inc's value is mutably borrowed by the call inc()", "This borrow ends when inc returns"], &[]);
+    check_review_tip(&svg, "count@L5:dot:", &["This borrow ends when inc returns"], &[]);
+    let svg = run_with_local_backend("book/c13_07_into_iter_filter").timeline_panel_string();
+    check_review_tip(&svg, "shoes@L6:dot:", &["shoes's resource is moved into shoes.into_iter()"], &["moved to into_iter"]);
+    check_review_tip(&svg, "shoes>into_iter@L6:arrow:", &["Move from shoes to shoes.into_iter()"], &[]);
+    check_review_tip(&svg, "shoes@L7:dot:", &["its value was moved into shoes.into_iter() at L6"], &["moved out earlier", "moved to into_iter"]);
+    let svg = run_with_local_backend("book/x17_match_arm_fn_call_body").timeline_panel_string();
+    assert!(rv_elements_by_id(&svg, "opt@L8-9:").iter().any(|(_, tip, ..)| tip.starts_with("On the None path: opt is the owner of the resource")),
+        "x17: the None lane on the Some(s) row names its path");
+    // 9. (`let … else { return; }` on one line: its exit's scope end is said
+    // once, under the exit's condition.)
+    for (fixture, id, x) in [("let_else_exit_drops_906", "opt@L15:dot:", "opt"), ("known_bugs/1594_let_else_one_line_binds_at_join", "o@L17:dot:", "o")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("goes out of scope here; no payload remains to drop. No value inside {x} remains to drop here")],
+            &[&format!("no payload remains to drop. {x} goes out of scope")]);
+    }
+    // 8.
+    let svg = run_with_local_backend("edition2024/rv3_1955_sibling_holders").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "") { assert!(!tip.contains("Move from from to tp"), "{id}: {tip}"); }
+    check_review_tip(&svg, "String::from>tp@L2:arrow:", &["Move from String::from to tp"], &[]);
 }

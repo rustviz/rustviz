@@ -562,7 +562,7 @@ pub(crate) fn call_protocol<'tcx>(tcx: TyCtxt<'tcx>, func: &rustc_middle::mir::O
 /// Protocol folding is attached to the exact MIR call. A normal HIR call
 /// whose typed callee and call span match MIR was written explicitly, including
 /// UFCS and method calls with arbitrary whitespace.
-fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<&'static str> {
+pub(crate) fn occurrence_protocol<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, at: rustc_middle::mir::Location) -> Option<&'static str> {
     use rustc_hir::ExprKind;
     let TerminatorKind::Call { func, fn_span, call_source, .. } = &body[at.block].terminator().kind else { return None };
     let tag = call_protocol(tcx, func)?;
@@ -1703,8 +1703,10 @@ pub(crate) fn operator_symbol(method: &str) -> Option<&'static str> {
 }
 
 /// The callee text of a written call: everything before its argument list,
-/// minus a method call's receiver and any turbofish.
+/// minus a method call's receiver and any turbofish. (A parenthesized
+/// call's span can include its parentheses, `(String::from("ab"))`.)
 pub(crate) fn written_callee(call: &str) -> Option<String> {
+    let call = call.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
     let head = call.split('(').next()?.trim();
     let head = head.split("::<").next()?;
     let name = match head.rfind('.') { Some(dot) => &head[dot + 1..], None => head };
@@ -3307,12 +3309,20 @@ pub(crate) fn lane_plan(
     for (_, b) in blocks.iter_mut() {
         while *b < last_row && !observed_rows.contains(b) { *b += 1; }
     }
+    // (G2, item 5: a route through an arm that returns, past its exit, is
+    // no path that runs, whatever rows its cleanup has: `if true { return
+    // … }` leaves the code after it to checked paths only. It jumps nothing.)
+    let returned = |leg: &str, row: usize| leg_arm_list(leg).iter().any(|(key, index)| branches.get(key)
+        .and_then(|b| b.arms.iter().find(|a| a.index == *index)).filter(|a| a.leaves_branch() && !a.goes_round && a.breaks_to.is_none())
+        .is_some_and(|a| a.exit_row().is_some_and(|e| row > e && !loops.iter().any(|lp| lp.head <= e && e < lp.end))));
     for (lane, by_row) in rows.iter_mut() {
         for &(a, b) in &blocks {
             let runtime = |row: usize| held_by_run.get(&(lane.clone(), row)).copied().filter(|&i| runs[i].sites.rule != "checked");
             if let Some(i) = a.checked_sub(1).and_then(runtime).filter(|&i| runs[i].to >= b) {
                 let run = &runs[i];
-                jumps.entry(lane.clone()).or_default().push((a - 1, b, run.state.clone(), run.leg.to_owned(), RowSites { rule: "jump", ..run.sites }));
+                if !returned(run.leg, a - 1) {
+                    jumps.entry(lane.clone()).or_default().push((a - 1, b, run.state.clone(), run.leg.to_owned(), RowSites { rule: "jump", ..run.sites }));
+                }
                 by_row.remove(&(a - 1));
             }
             for row in a..b {
@@ -9318,6 +9328,7 @@ mod tests {
         // A method call's span starts at its name (MIR's `fn_span`).
         assert_eq!(written_callee("zip(b.iter())").as_deref(), Some("zip"));
         assert_eq!(written_callee("v.push(x)").as_deref(), Some("push"));
+        assert_eq!(written_callee("(String::from(\"ab\"))").as_deref(), Some("String::from"));
     }
 
     #[test]

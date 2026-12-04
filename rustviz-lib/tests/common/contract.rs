@@ -157,6 +157,13 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
         "<static>" => any(&lc, &["literal", "constant", "static", "\""]),
         "<temporary>" => any(&lc, &["temporar"]),
         "<iterator>" => lc.contains("iterator"),
+        // (A closure passed to a call, the facts' `closure apply`, is "the
+        // closure passed to apply", as the lend that made the borrow says.)
+        _ if n.starts_with("closure ") => names(text, n) || n.strip_prefix("closure ").is_some_and(|call|
+            text.match_indices("closure passed to ").any(|(i, m)| {
+                let rest = &text[i + m.len()..];
+                rest.starts_with(call) && !rest[call.len()..].chars().next().is_some_and(ident)
+            })),
         _ => names(text, n) || n.contains("::") && names(text, n.rsplit("::").next().unwrap_or(n)),
     };
     match fact {

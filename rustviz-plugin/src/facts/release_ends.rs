@@ -542,7 +542,18 @@ pub(super) fn resolve<'tcx>(
         }
     }
     let operator = call_return.as_ref().and_then(|_| crate::facts::draw_model::operator_phrase_at(tcx, body, at));
-    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref(), operator,
+    // (D22: a closure's call is the closure as the student wrote it, `inc`
+    // (D17's naming of its result), not the `FnMut::call_mut` it desugars to.)
+    let written_call = call_return.as_ref()
+        .filter(|_| crate::facts::draw_model::occurrence_protocol(tcx, body, at) == Some("closure-call"))
+        .and_then(|_| crate::facts::draw_model::written_callee_at(tcx, body, at)
+            // (A called expression that isn't a name, `callbacks[0]()`: the call as written.)
+            .or_else(|| match &body[at.block].terminator().kind {
+                TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion() => tcx.sess.source_map().span_to_snippet(*fn_span).ok()
+                    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|s| !s.contains('\n') && s.len() <= 40),
+                _ => None,
+            }));
+    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), written_call.as_deref().or(call_return.as_deref()), operator,
         borrowed_place(tcx, body, bwf, info));
     // (An arm this row shares with a sibling names the path already; the
     // chain part's words are for an end nothing else qualifies.)

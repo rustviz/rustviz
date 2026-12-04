@@ -2229,6 +2229,16 @@ pub fn event_dot_lend_through_ref(ref_name: &String, target_name: &String, mutab
     }
 }
 
+// Lender dot of a reborrow through r that r itself receives (`r = &mut
+// *r;`, `r = r;`, #1123, #1556): the loan is of what r points to, and its
+// holder is r, so r isn't kept from use; it is used through the new
+// reference.
+pub fn event_dot_self_reborrow_lend(ref_name: &String, mutable: bool, pointee_copy: bool) -> String {
+    let r = styled_name_html(ref_name);
+    let how = if mutable { "mutably" } else { "immutably" };
+    format!("the {} {r} points to is {how} borrowed again through {r}, and {r} itself holds the new reference; {r} is used through it", held(pointee_copy))
+}
+
 // Lender dot of `&mut r` with r a reference variable: r itself is
 // borrowed (the borrower is a `&mut &mut T` / `&mut &T`), not what it
 // points to. Always so for a `&T` r, which can't hand out mutable
@@ -6067,8 +6077,14 @@ pub fn event_dot_dead_else_note(my_name: &String) -> String {
 
 /// D15: the note on a stroke drawn beside rows that never run (dead code
 /// the borrow checker still checks): the path that runs jumps over them.
-pub fn jump_stroke_note(first: usize, last: usize) -> String {
-    let rows = if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") };
+/// `rows`: the dead rows it goes around, as `(first, last)` ranges.
+pub fn jump_stroke_note(rows: &[(usize, usize)]) -> String {
+    let ranges: Vec<String> = rows.iter().map(|&(first, last)|
+        if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") }).collect();
+    let rows = match ranges.as_slice() {
+        [.., last] if ranges.len() > 1 => format!("{} and {last}", ranges[..ranges.len() - 1].join(", ")),
+        _ => ranges.concat(),
+    };
     format!("This path goes around {rows}, code that never runs (the borrow checker still checks it).")
 }
 
