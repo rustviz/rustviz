@@ -59,6 +59,7 @@
 # 4,776 / 21 and 1,379 / 12 -> 1,333 / 12. No fixture-rule rises above both its intG2 and its intJ/tr3 counts: two stay at
 # intG2's level, not intJ's (loop_always_breaks_1467 OWN.C3 3, loop_break_value_cond_receivers CENSUS.TRANSFER 1, geometry-side).
 # tr3's static-data predicate was folded into intJ's `StateTable::static_data` (one D34 rule).
+# bk1 (D18): PART.R2 0 -> 1 in for_head_moved_1129_1164 (h.hr@L34) and operator_result_struct_fields (self.label@L10): the parent's "partially moved" fact was carried by its stroke, which W6 removes (every field moved: nothing usable, nothing to drop); a field column's own move dot doesn't name the parent. Accepted; follow-up: say it on the field's move dot.
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
 aggregate_hold_end_1941	INIT.R2	1	0
@@ -389,6 +390,7 @@ for_element_move_forms	REL.R2	1	0
 for_head_moved_1129_1164	CENSUS.RESULT	1	0
 for_head_moved_1129_1164	G6.F1	0	1
 for_head_moved_1129_1164	LEND.R2	2	0
+for_head_moved_1129_1164	PART.R2	1	0
 for_iter_method_borrow_1347	OWN.C1	1	0
 for_iterator_break_outer	CENSUS.RESULT	2	0
 for_iterator_continue_outer	CENSUS.RESULT	1	0
@@ -640,6 +642,7 @@ one_line_else_if_rows_1426	LEND.R2	5	0
 one_line_join_below_1392	OWN.C4	7	0
 oneline_if_repoint_1188	REL.H1	1	0
 operator_result_destination_1351	COPY.R3	1	0
+operator_result_struct_fields	PART.R2	1	0
 or_pattern_arms	COPY.R2	1	0
 or_pattern_arms	LEND.R1	1	0
 or_pattern_join_review	CENSUS.TRANSFER	2	0

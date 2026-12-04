@@ -40657,6 +40657,9 @@ fn pattern_reference_cannot_read_the_sibling_field() {
 fn moved_fields_do_not_leave_a_fully_owned_trunk_at_a_fork() {
     let svg = run_with_local_backend("edition2024/progen_1906_1127_08_oracle_usable").timeline_panel_string();
     let legs = rv_elements(&svg, mode_text("p@L16:branch_line:full_privilege", "p@L16-17:branch_line:full_privilege"));
+    // (bk1 W6: single mode draws no line for p after both fields moved out
+    // at L15: nothing in it can be used or dropped.)
+    if single_mode() { assert!(legs.is_empty(), "{legs:#?}"); return; }
     assert!(legs.iter().any(|(_, title, ..)| title.contains("p.a and p.b were moved out")
         && title.contains("nothing is left in p to drop")), "{legs:#?}");
     assert!(legs.iter().all(|(_, title, ..)| title != "p is the owner of the resource"), "{legs:#?}");
@@ -57083,7 +57086,7 @@ fn value_origins_exact_variant_payloads() {
         assert!(tip.contains("the Some payload of opt") && tip.contains("to s"), "{tip}");
         assert!(!tip.contains("Partial move from opt"), "name the exact payload: {tip}");
     }
-    let tip = origin_tip("book/c6_05_match_on_ref", "s@L4:dot:acquire+static_lend+static_die+static_reacquire+ref_go_out_of_scope");
+    let tip = origin_tip("book/c6_05_match_on_ref", "s@L4:dot:acquire+static_lend+static_borrow+static_die+static_reacquire+ref_go_out_of_scope");
     assert!(tip.contains("immutably borrows the Some payload of opt"), "{tip}");
     assert!(!tip.contains("acquires ownership"), "a reference does not own the payload: {tip}");
     let tip = origin_tip("rv3_value_origins", "pair@L35:dot:move");
@@ -61072,8 +61075,12 @@ fn single_ends1_end_reasons_and_paths() {
         ("book/x15_question_in_main_style", "b@L4:dot:", &["On the early-return `?` at L4:C18 path: b doesn't use this borrow again on this path; the caller's value stays borrowed."],
             &["If the `?` here returns early, on the"]),
         // Paths. An arm, from the switch edge's committed arm.
-        ("book/c10_01_largest_generic", "largest@L4:dot:", &["On the If path: largest's immutable borrow ends; this is the borrow of an element of *list"],
-            &["On an outgoing branch, largest's"]),
+        // (bk1 W5: this entry pinned "On the If path: largest's immutable
+        // borrow ends", which is false: largest is returned, so rustc keeps
+        // its loan to the end of the body (E0506 in the `&mut` probe). The
+        // comparison's own loan still ends here.)
+        ("book/c10_01_largest_generic", "largest@L4:dot:", &["This borrow ends when the comparison item > largest has been evaluated"],
+            &["On an outgoing branch, largest's", "largest's immutable borrow ends"]),
         // A loop's test: where it leaves the loop, where it runs the body.
         ("deref_write_ends_borrow", "it@L9:dot:", &["On the path that leaves the loop: it's mutable borrow ends; this is the borrow of v",
             "On the path that leaves the loop: This borrow was last used at L7 by it on this path."], &["On an outgoing branch"]),
@@ -63808,4 +63815,129 @@ fn single_intk_d37_follow_ups() {
     let if_lane: Vec<_> = rv_elements_by_id(&svg, "y@L7-9:branch_line:full_privilege").into_iter()
         .filter(|(id, ..)| !id.contains("_gray")).collect();
     assert!(!if_lane.is_empty() && if_lane.iter().all(|(_, tip, ..)| tip.contains("Part of y was moved out")), "{if_lane:?}");
+}
+
+/// cx-rv3-bk1: the Book pass's wrong items (book-pass-intK.md W1-W6) and
+/// their sibling contexts (`bk1_book_pass`), one test each. Each
+/// `must_not_contain` is the false text intK drew; each was checked against
+/// rustc (the report's probes: E0506/E0382 witnesses, MIR StorageDead and
+/// drops). Each fails on intK's plugin.
+fn bk1_book(name: &str) -> String { run_with_local_backend(&format!("book/{name}")).timeline_panel_string() }
+fn bk1_fixture() -> String { run_with_local_backend("bk1_book_pass").timeline_panel_string() }
+fn bk1_none_says(svg: &str, prefix: &str, text: &str) {
+    for (id, tip, ..) in rv_elements_by_id(svg, prefix) { assert!(!tip.contains(text), "{id}: {tip}"); }
+}
+
+#[test]
+fn single_bk1_w1_scope_end_not_in_macro() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // W1: a reference's scope ends at its block's closing brace (MIR's one
+    // StorageDead there), not on the `assert_eq!`/`assert!` row, where only
+    // the macro's failing (diverging) path leaves the function.
+    let svg = bk1_book("c15_03_ref_deref");
+    check_review_tip(&svg, "y@L5:dot:", &["last use of this reference in y"], &["y goes out of scope"]);
+    check_review_tip(&svg, "y@L6:dot:", &["y goes out of scope"], &[]);
+    let svg = bk1_book("c4_11_array_slice");
+    check_review_tip(&svg, "slice@L4:dot:", &["last use of this reference in slice"], &["slice goes out of scope"]);
+    check_review_tip(&svg, "slice@L5:dot:", &["slice goes out of scope"], &[]);
+    let fx = bk1_fixture();
+    for row in 24..57 { bk1_none_says(&fx, &format!("r@L{row}:dot:"), "r goes out of scope"); }
+    check_review_tip(&fx, "r@L57:dot:", &["r goes out of scope"], &[]);
+}
+
+#[test]
+fn single_bk1_w2_loan_identity() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = bk1_fixture();
+    // W2: two parameters hold two loans; neither uses the other's borrow.
+    let svg = bk1_book("c5_09_can_hold");
+    check_review_tip(&svg, "self@L8:dot:", &["last use of this reference in self"], &["other uses this borrow"]);
+    check_review_tip(&svg, "other@L8:dot:", &["last use of this reference in other"], &["self uses this borrow"]);
+    check_review_tip(&fx, "self@L7:dot:", &["last use of this reference in self"], &["other uses this borrow"]);
+    check_review_tip(&fx, "other@L7:dot:", &["last use of this reference in other"], &["self uses this borrow"]);
+}
+
+#[test]
+fn single_bk1_w3_copy_result_not_reference() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = bk1_fixture();
+    // W3: a getter returning a copy passes no reference to the caller (the
+    // probe mutates the struct while the copy is in use). (c10_01's
+    // `largest@L8`, in the W5 test, is the control: a returned reference
+    // does.)
+    let svg = bk1_book("c5_10_one_field_getter");
+    check_review_tip(&svg, "self@L7:dot:", &["Copy from", "the caller's value stays borrowed"], &["passes its reference to the caller", "continues in the returned value"]);
+    check_review_tip(&fx, "self@L11:dot:", &["Copy from"], &["passes its reference to the caller"]);
+}
+
+#[test]
+fn single_bk1_w4_arm_binding_starts_in_arm() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = bk1_fixture();
+    // W4: a binding of `match &opt` exists only in its arm: no mark of it
+    // on the scrutinee's row, and the borrow arrow starts in the arm. The
+    // match holds the scrutinee's borrow until then.
+    let svg = bk1_book("c6_05_match_on_ref");
+    assert!(rv_elements_by_id(&svg, "s@L3").is_empty(), "{:?}", rv_elements_by_id(&svg, "s@L3"));
+    check_review_tip(&svg, "opt@L3:dot:", &["borrowed by the match"], &["borrowed by s"]);
+    assert!(!rv_elements_by_id(&svg, "opt>s@L4:arrow:").is_empty() && rv_elements_by_id(&svg, "opt>s@L3:arrow:").is_empty());
+    assert!(rv_elements_by_id(&fx, "s3@L42").is_empty());
+    check_review_tip(&fx, "opt@L42:dot:", &["borrowed by the match"], &["borrowed by s3"]);
+    // (Control: `if let Some(s2) = &opt {` binds s2 on the scrutinee's own
+    // row, where it exists on the path that matches: named as before.)
+    check_review_tip(&fx, "opt@L39:dot:", &["borrowed by s2"], &[]);
+    assert!(!rv_elements_by_id(&fx, "opt>s3@L43:arrow:").is_empty());
+}
+
+#[test]
+fn single_bk1_w5_returned_reference_keeps_loan() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = bk1_fixture();
+    // W5: a reference that is returned keeps its loan to the end of the
+    // body (E0506 in the `&mut` probe), even where it is overwritten on
+    // one path: no end of it on the comparison row.
+    let svg = bk1_book("c10_01_largest_generic");
+    check_review_tip(&svg, "largest@L4:dot:", &["borrowed by"], &["immutable borrow ends"]);
+    bk1_none_says(&svg, "list@L4:dot:", "no longer borrows");
+    bk1_none_says(&svg, "item@L4:dot:", "The borrow ended here");
+    check_review_tip(&svg, "largest@L8:dot:", &["passes its reference to the caller"], &[]);
+    bk1_none_says(&fx, "best@L61:dot:", "immutable borrow ends");
+}
+
+#[test]
+fn single_bk1_w6_moved_out_owner_has_no_line() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = bk1_fixture();
+    // W6: a struct or tuple every field of which was moved out draws no
+    // owner line after the move (E0382 on any use; MIR never drops it);
+    // its scope end is still a dot.
+    let svg = bk1_book("m_07_tuple_var_destructure_move");
+    assert!(rv_elements_by_id(&svg, "pair@L3-").is_empty(), "{:?}", rv_elements_by_id(&svg, "pair@L3-"));
+    check_review_tip(&svg, "pair@L5:dot:", &["pair goes out of scope"], &[]);
+    // (The stroke's true clause is said on the move that empties it.)
+    check_review_tip(&svg, "pair@L3:dot:", &["neither pair nor any of its fields can be used", "nothing is left in pair to drop"], &[]);
+    assert!(rv_elements_by_id(&fx, "p@L55-").is_empty());
+    assert!(rv_elements_by_id(&bk1_book("c5_07_method_self_consume"), "self@L7-").is_empty());
+}
+
+#[test]
+fn single_bk1_lost_arrow_for_element_move() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // Lost arrows: `for s in v` gives s each element of v (D13 folds the
+    // desugaring's `into_iter`/`next`, not the transfer the student wrote).
+    let svg = bk1_book("c8_15_vec_for_by_value");
+    let arrow = rv_elements_by_id(&svg, "v>s@L3:arrow:move");
+    assert!(arrow.iter().any(|(_, tip, ..)| tip.contains("each element of v")), "{arrow:?}");
+}
+
+#[test]
+fn single_bk1_margin_diamonds_themed() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let fx = bk1_fixture();
+    // Margin diamonds take the theme's text colour (black is invisible on
+    // the dark themes).
+    let svg = bk1_book("c8_15_vec_for_by_value");
+    for svg in [&fx, &svg] {
+        assert!(svg.contains("◆") && svg.matches("◆</text>").count() == svg.matches("style=\"fill:var(--rv-caption)\"").count());
+    }
 }
