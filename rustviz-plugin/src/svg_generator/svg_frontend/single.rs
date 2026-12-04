@@ -4209,7 +4209,9 @@ fn construction_value(resource: bool, c: &crate::facts::draw_model::transfers::C
         Part::Constant(text) => styled_name_html(text),
         Part::Empty(built) => match built {
             Built::Named(ctor) => format!("{} {} value", crate::facts::draw_model::transfers::article(ctor), styled_name_html(ctor)),
-            other => other.noun(),
+            // (A nested tuple with no operands is the unit value `()`.)
+            Built::Tuple => "the unit value ()".to_owned(),
+            Built::Array => "an empty array".to_owned(),
         },
         Part::Other(label) => written(label),
         Part::Unknown => return None,

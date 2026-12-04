@@ -27,3 +27,8 @@ fn built() {
     println!("{:?} {} {} {}", p, h.n, h.r, big.0);
     let _ = (o, t, q, nest);
 }
+
+fn unit_payload() {
+    let r: Result<i32, ()> = Err(());
+    let _ = r;
+}

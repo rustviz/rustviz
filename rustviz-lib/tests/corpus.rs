@@ -56954,9 +56954,9 @@ fn single_copy_and_write_contract_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let cases: &[(&str, &str, usize, &[&str], &[&str])] = &[
         ("book/c5_04_struct_update", "user2", 16,
-            &["A value is copied for a component of user2"], &["user2 is bound to a copyable value", "user2 is assigned a copy of user1"]),
+            &[mode_text("A value is copied for a component of user2", "a new User value holding a copy of user1.active, user1.username (moved in)")], &["user2 is bound to a copyable value", "user2 is assigned a copy of user1"]),
         ("copy_write_contract_1966", "new", 8,
-            &["A value is copied for a component of new"], &["new is bound to a copyable value", "new is assigned a copy of old"]),
+            &[mode_text("A value is copied for a component of new", "a new Packet value holding a copy of old.flag and the resource String::from returns")], &["new is bound to a copyable value", "new is assigned a copy of old"]),
         ("deref_assign_copy", "r", 6,
             &["*r is assigned a new value through r, changing x"], &["r is given a copy", "r mutably borrows"]),
         ("deref_assign_copy", "r", 7,
@@ -60566,6 +60566,7 @@ fn single_st2_constructions_say_what_was_built_and_from_what() {
         ("constructor_provenance_st2", "nest@L24:dot:", "nest acquires ownership of a new tuple holding v (moved in), a copy of x and 2 more values", "a copy of v"),
         ("constructor_provenance_st2", "big@L25:dot:", "big is bound to a new tuple holding a copy of x, a copy of y and 3 more values", "big is a copy of"),
         ("constructor_provenance_st2", "inside@L26:dot:", "inside is bound to the value inside a new One value: a copy of n", "n (moved in)"),
+        ("constructor_provenance_st2", "r@L32:dot:", "r is bound to a new Err value holding the unit value ()", "holding a tuple"),
         ("constructor_articles_1950", "onerous@L9:dot:", "onerous is bound to a new Onerous value holding the value number() returns", "a Onerous"),
         ("constructor_articles_1950", "direct@L18:dot:", "direct is bound to a new One value holding 2", "an One value"),
         ("rv3_1954_inline_calls", "result@L38:dot:", "result is bound to a new Some value holding the value the inline closure call returns",
