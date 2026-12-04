@@ -429,6 +429,16 @@ pub struct BodyFacts {
     /// rows share is named by its body).
     #[serde(skip)]
     pub(crate) run_lines: BTreeSet<usize>,
+    /// geoX (M3): the MIR blocks the borrow checker checks that never run
+    /// (not cleanup), the dead-region set `dead_lines` and `dead_regions`
+    /// are the rows of. Nothing that happens there is a runtime event.
+    #[serde(skip)]
+    pub(crate) dead_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
+    /// The body's normal end never runs: the code of its last statement or
+    /// tail has MIR only on blocks that never run. Its scope ends there
+    /// are the checked path's.
+    #[serde(skip)]
+    pub(crate) normal_end_dead: bool,
     /// Each join only the borrow checker reaches, with why (`notes`).
     #[serde(skip)]
     pub(crate) checked_joins: Vec<(rustc_hir::HirId, super::notes::DeadCause)>,

@@ -58521,9 +58521,15 @@ fn geometry_cover_plan_geop34() {
     // Two `if`s one after the other: the second leaves the trunk, not the
     // first one's arm (`if true`'s only arm, which MIR's legs keep naming
     // past its join: the drawn lane is the trunk's from the join on).
+    // (geoX, M3: each `if true`'s `else` never runs, so neither divides a:
+    // its reads at L5 and L9 are on the trunk, with no fork.)
     let svg = run_with_local_backend("basic_if6").timeline_panel_string();
-    let (trunk, fork) = (center(&svg, "a@L2:dot:acquire"), center(&svg, "a@L7:dot:branch"));
-    assert!(trunk.zip(fork).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "the second if forks from the trunk: {trunk:?} {fork:?}");
+    let trunk = center(&svg, "a@L2:dot:acquire");
+    for id in ["a@L5:dot:static_lend+static_reacquire", "a@L9:dot:static_lend+static_reacquire"] {
+        let at = center(&svg, id);
+        assert!(trunk.zip(at).is_some_and(|(t, f)| (t.0 - f.0).abs() < 0.5), "{id} on the trunk: {trunk:?} {at:?}");
+    }
+    assert!(center(&svg, "a@L7:dot:branch").is_none(), "basic_if6: no fork at the second `if true`");
     // `if true { take_ownership(x); } else { x.push('c'); }`: on the if
     // arm x is moved at L6 (rustc: `let _ = &x;` after the call is E0382,
     // probes/basic_if3_after_move.rs). The arm's lane says nothing held
@@ -60329,16 +60335,22 @@ fn single_n2_notes_follow_compiler_reachability() {
     for id in ["keep@L9:dot:", "keep@L10:dot:", "o@L10:dot:"] {
         assert!(!tip(id).contains("only if the pattern matches"), "{id}: {}", tip(id));
     }
-    // A region that never runs: one note on each column beside it (the
-    // `else` lane, write's stroke), with its compiler cause.
-    assert!(tip("old@L20-25:branch_line:full_privilege_gray").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
-        "{}", tip("old@L20-25:branch_line:full_privilege_gray"));
+    // A region that never runs: one note on each column beside it, with its
+    // compiler cause. (geoX, M3: `if true` has one arm that runs, so it
+    // divides nothing: old's runtime path jumps the dead `else` like write's,
+    // and the note is on its stroke past the region, not on a gray `else`
+    // lane the program never takes.)
+    assert!(tip("old@L25-26:line:").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
+        "{}", tip("old@L25-26:line:"));
+    assert!(tip("old@L21-25:line:").contains("This path goes around L22\u{2013}L24, code that never runs"), "{}", tip("old@L21-25:line:"));
     // (D15: write's runtime path jumps beside the rows that never run.)
     assert!(tip("write@L21-25:line:").contains("write holds a copyable value. This path goes around L22\u{2013}L24, code that never runs (the borrow checker still checks it)"),
         "{}", tip("write@L21-25:line:"));
     // A guard that always fails: its arm's body never runs; s keeps its value.
-    // (B2: the arm's run ends at the join's site, L36.)
-    assert!(tip("s@L33-36:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-36:branch_line:"));
+    // (B2: the arm's run ends at the join's site. geoX: its inactive
+    // stretch beside the dead body ends at L35, where the arm's own rows
+    // start.)
+    assert!(tip("s@L33-35:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-35:branch_line:"));
     assert!(tip("s@L37:dot:").contains("s still holds its value at runtime"), "{}", tip("s@L37:dot:"));
     assert!(tip("s@L38:dot:").contains("Its resource is dropped"), "{}", tip("s@L38:dot:"));
     // Nested loops: the outer `loop` never goes round; its note, on a row of
@@ -62065,12 +62077,15 @@ fn runs_follow_value_flow_edges_b2() {
     // breaks, so `String::from("x")` (L6) never runs; s2 gets c()'s value
     // at L5 and the path goes on past the block (L8, `[s2]` moves it).
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
-    // (intG: under S2, s2 exists only from where its `let` finishes, L7, so
-    // no s2 line crosses the dead L6 and there is nothing to jump; the
-    // break's value is the block's staged value at L5.)
-    check(b2_jumps(&svg, "s2").is_empty() && geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("s2@L7:") && m.event.contains("acquire"))
-        && !geob_marks(&svg).iter().any(|m| m.var == "s2" && m.is_stroke() && m.ys.0 < m.ys.1 && m.id.starts_with("s2@L5")),
-        format!("issue_1909_closure_break: s2 starts where its let finishes {:?}", b2_jumps(&svg, "s2")));
+    // (geoX, T3: the break's value is the block's staged value at L5 (S2:
+    // s2 is bound where its `let` finishes, L7); it lands in the block's
+    // result when `c()` returns, and that value is what s2 receives at L7.
+    // The path that runs goes beside the dead L6 carrying it, a D15 jump
+    // from the staged dot to the `let`'s dot; s2 acquires it there.)
+    check(b2_jumps(&svg, "s2").iter().any(|(a, b, tip)| (*a, *b) == (5, 7) && tip.contains("The block's value owns a resource")
+            && tip.contains("goes around L6, code that never runs"))
+        && geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("s2@L7:") && m.event.contains("acquire")),
+        format!("issue_1909_closure_break: s2's staged value jumps to where its let finishes {:?}", b2_jumps(&svg, "s2")));
     let dangling = geob_dangling_ends(&geob_marks(&svg), "s2", 4..=9);
     check(dangling.is_empty(), format!("issue_1909_closure_break: s2: {dangling:?}"));
     // A `break`'s edge to where its path goes on: `let r = loop { if c {
@@ -62926,5 +62941,105 @@ fn single_geor_run_end_contract() {
     check(tips_at(&marks, "t", 12).iter().any(|t| t.contains("still holds its resource") && t.contains("goes on where the loop ends")),
         format!("geor_break_port: t at L12: {:?}", tips_at(&marks, "t", 12)));
     check(svg.contains("data-rv-rule=\"break_port\""), "geor_break_port: no break port jump".into());
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// geoX (T3, M3 + M4): one dead-region set per body, and arms that end
+/// the run fork.
+/// - A branch only one of whose arms runs (a constant condition's other
+///   edge, a pattern that can't fail, never taken) divides nothing at
+///   runtime: `if true { break 'b s; }` moves s on s's own line (L3), with
+///   no fork to a one-row lane the line never reaches.
+/// - A D15 jump goes around the rows that never run and says only those
+///   (G1, ver10 must-fix 6): `let z = 'blk: { if true { break 'blk a; } b };`
+///   jumps L11, not L12, where z's `let` finishes.
+/// - Staged and break values jump too: `break 'blk c()`'s value lands in
+///   the block's result and s2 receives it at L7 (`issue_1909_closure_break`,
+///   in `runs_follow_value_flow_edges_b2`).
+/// - Nothing runtime is drawn past an always-taken `return` (G2, ver10
+///   must-fix 5): `if true { return … }` leaves L6-L8 to the checked path;
+///   no jump strokes there, and the normal end's scope ends say they are
+///   the checked path's (MIR: the tail `q` is only on blocks that never
+///   run). Likewise past `return if b { s } else { t };`.
+/// - A loop whose every path leaves before its latch: its closing brace is
+///   only the `break`s' way out, so a holder dropped at the `break`s gets no
+///   stray "A borrow ends here" there (`p4_loop_review` guard@L117), and a
+///   value assigned before the `break` is drawn to the loop's exit join
+///   (`issue_1909_review_drop` s@L27).
+/// - D16 extended: an arm whose path ends the run forks. `h()` moves h and
+///   never returns: its lane ends at the move (L51), and h goes on on the
+///   `else` path; `_ => panic!("no")` is its own arm below `0 =>
+///   consume(t)` (its body is a macro call), so the match's join is below
+///   both (L16), not at L14 above the panic arm's row.
+#[test]
+fn single_geox_dead_regions_and_ending_arms() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    let ids = |svg: &str, prefix: &str| -> Vec<(String, String)> {
+        rv_elements_by_id(svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
+    };
+    // issue_1909_review_exits: s moves to the caller on its own line at L3
+    // (no fork dot there); the a, b jumps go around L11 only.
+    let svg = run_with_local_backend("issue_1909_review_exits").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(!marks.iter().any(|m| m.var == "s" && m.id.starts_with("s@L3:dot:") && m.event.split(' ').any(|e| e == "branch")),
+        "issue_1909_review_exits: no fork of s at L3".into());
+    check(geob_connected_dot(&marks, "s@L3:dot:", "move", "").is_some(), "issue_1909_review_exits: s's line reaches its move at L3".into());
+    for var in ["a", "b"] {
+        let jumps = b2_jumps(&svg, var);
+        check(jumps.iter().any(|(a, _, tip)| *a == 10 && tip.contains("goes around L11, code"))
+            && !jumps.iter().any(|(.., tip)| tip.contains("L11\u{2013}L12")), format!("issue_1909_review_exits: {var} jumps L11 only: {jumps:?}"));
+    }
+    // rv3_issues/1743_return_if_rebox: nothing runtime past the `return`.
+    let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
+    for var in ["c", "q", "b", "_old"] {
+        check(b2_jumps(&svg, var).is_empty(), format!("1743: {var} jumps on rows that never run: {:?}", b2_jumps(&svg, var)));
+        let below: Vec<(String, String)> = ids(&svg, &format!("{var}@L")).into_iter()
+            .filter(|(id, _)| id.contains(":line:") || id.contains(":branch_line:"))
+            .filter(|(id, _)| id.split("@L").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r >= 6))
+            .collect();
+        check(below.is_empty(), format!("1743: {var} stroked past the return: {below:?}"));
+    }
+    for var in ["c", "q"] {
+        let at8: Vec<(String, String)> = ids(&svg, &format!("{var}@L8:dot:"));
+        check(!at8.is_empty() && at8.iter().all(|(_, t)| t.starts_with("On the path only the borrow checker checks, which never runs")),
+            format!("1743: {var}'s normal scope end at L8 is the checked path's: {at8:?}"));
+    }
+    // return_if_value: `return if b { s } else { t };` leaves at L6.
+    let svg = run_with_local_backend("return_if_value").timeline_panel_string();
+    for var in ["s", "t"] {
+        check(!ids(&svg, &format!("{var}@L6-7:")).iter().any(|(id, _)| id.contains("line:")), format!("return_if_value: {var} stroked past the return"));
+    }
+    // n2_note_lanes `checked_join`: old jumps the dead `else` (L22-L24) on
+    // its own line; no fork into a gray lane.
+    let svg = run_with_local_backend("n2_note_lanes").timeline_panel_string();
+    check(b2_jumps(&svg, "old").iter().any(|(.., tip)| tip.contains("goes around L22\u{2013}L24")), format!("n2_note_lanes: old {:?}", b2_jumps(&svg, "old")));
+    check(ids(&svg, "old@L20:dot:").is_empty(), "n2_note_lanes: no fork of old at L20".into());
+    // p4_loop_review: guard is dropped at the `break`s (L113, L116).
+    let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
+    for var in ["guard", "guard.0"] {
+        let at117 = ids(&svg, &format!("{var}@L117:dot:"));
+        check(!at117.iter().any(|(_, t)| t.contains("A borrow ends here")), format!("p4_loop_review: {var}@L117: {at117:?}"));
+    }
+    // issue_1909_review_drop `first_iteration`: s's line runs from the
+    // `break` (L27) to the loop's exit join (L28).
+    let svg = run_with_local_backend("issue_1909_review_drop").timeline_panel_string();
+    let dangling = geob_dangling_ends(&geob_marks(&svg), "s", 24..=29);
+    check(dangling.is_empty(), format!("issue_1909_review_drop: s: {dangling:?}"));
+    // closure_never_call_1562 `moved`: h's arm lane ends at its move.
+    let svg = run_with_local_backend("closure_never_call_1562").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(marks.iter().any(|m| m.id.starts_with("h@L50:dot:") && m.event.split(' ').any(|e| e == "branch")), "closure_never_call_1562: h forks at L50".into());
+    check(ids(&svg, "h@L52:dot:").iter().any(|(_, t)| t.contains("A branch that moved h left before this join")),
+        format!("closure_never_call_1562: h's join {:?}", ids(&svg, "h@L52:dot:")));
+    check(!ids(&svg, "h@L51-").iter().any(|(id, _)| id.contains("line:")), "closure_never_call_1562: no h stroke past its move".into());
+    // match_diverging_arm: t's join is below the panic arm.
+    let svg = run_with_local_backend("match_diverging_arm").timeline_panel_string();
+    check(ids(&svg, "t@L16:dot:").iter().any(|(_, t)| t.contains("t's value was moved out on every path that reaches this point")),
+        format!("match_diverging_arm: t's join at L16 {:?}", ids(&svg, "t@L16:dot:")));
+    check(!ids(&svg, "t@L14:dot:").iter().any(|(id, _)| id.contains("branch_join")), "match_diverging_arm: no join above the panic arm".into());
+    let dangling = geob_dangling_ends(&geob_marks(&svg), "t", 12..=18);
+    check(dangling.is_empty(), format!("match_diverging_arm: t: {dangling:?}"));
     assert!(failures.is_empty(), "{failures:#?}");
 }

@@ -25,6 +25,11 @@
 # borrow merged from every failing test, as rustc does (E0502 on `t.push` at the else's first line, night2/codexfix-cx-
 # rv3-geoM.md); the check reads the row's cell of one incoming edge. Needs a decision. Missing rises: OWN.C1/REF.R2 on
 # the `break` jump strokes of joined_call_histories_1884 (holder not named), OWN.C3 +1, CENSUS.TRANSFER +1.
+# geoX (cx-rv3-geoX, T3: dead regions and ending arms). Missing 5,373 -> 5,370, forbidden 25 -> 25 (Book 37 / 0 unchanged).
+# Two fixtures rise, both on strokes that are new, true and less specific: basic_if12 REF.R2 +5 (`if true` divides
+# nothing, so c's runtime stretch L8-L15 is now drawn on its own line, where it had no stroke; those strokes of a
+# reference overwritten before any use don't name y, z: dead-reference lenders, D12); closure_never_call_1562 OWN.C5
+# +1 (the new fork of h at L50, M4: its slant into the `if` arm gets the generic fork-slant state, not the capture list).
 adapter_loops_on_mut_1066	LEND.R2	2	0
 advanced_deref	OWN.C1	1	0
 advanced_deref3	OWN.C1	3	0
@@ -113,6 +118,7 @@ basic_deref2	OWN.C1	1	0
 basic_deref4	OWN.C1	1	0
 basic_if12	JOIN.R1	1	0
 basic_if12	REF.R1	1	0
+basic_if12	REF.R2	5	0
 basic_if7	JOIN.R1	1	0
 basic_if7	OWN.C1	1	0
 basic_match2	HOLD.R2	1	0
@@ -324,6 +330,7 @@ closure_kept_by_callee	OWN.C1	1	0
 closure_moved_in_branch_1158	OWN.C5	2	0
 closure_moved_or_copied	OWN.C1	2	0
 closure_mutex_795	CENSUS.DROP	3	0
+closure_never_call_1562	OWN.C5	1	0
 closure_rwlock_795	CENSUS.DROP	3	0
 closure_value_not_resource	OWN.C1	2	0
 closure_value_not_resource	OWN.C4	1	0

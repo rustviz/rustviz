@@ -6116,8 +6116,15 @@ pub fn event_dot_dead_else_note(my_name: &String) -> String {
 
 /// D15: the note on a stroke drawn beside rows that never run (dead code
 /// the borrow checker still checks): the path that runs jumps over them.
-pub fn jump_stroke_note(first: usize, last: usize) -> String {
-    let rows = if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") };
+/// `rows`: the rows that never run it goes around, as `(first, last)`
+/// ranges.
+pub fn jump_stroke_note(rows: &[(usize, usize)]) -> String {
+    let ranges: Vec<String> = rows.iter().map(|&(first, last)|
+        if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") }).collect();
+    let rows = match ranges.as_slice() {
+        [.., last] if ranges.len() > 1 => format!("{} and {last}", ranges[..ranges.len() - 1].join(", ")),
+        _ => ranges.concat(),
+    };
     format!("This path goes around {rows}, code that never runs (the borrow checker still checks it).")
 }
 

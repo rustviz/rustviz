@@ -90,6 +90,11 @@ pub(crate) struct SingleBody {
     /// N2: the regions that never run, the `let … else` stores and the
     /// loops, each owed a note (`facts::notes`).
     pub dead_regions: Vec<crate::facts::notes::DeadRegion>,
+    /// geoX (M3): the blocks only the borrow checker's paths run
+    /// (`BodyFacts::dead_blocks`), and whether the body's normal end is
+    /// among them (`BodyFacts::normal_end_dead`).
+    pub dead_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
+    pub normal_end_dead: bool,
     pub let_else_stores: Vec<crate::facts::notes::LetElseStore>,
     pub loop_notes: Vec<crate::facts::notes::LoopNote>,
     /// The rows of joins only the borrow checker reaches with no region
@@ -588,6 +593,8 @@ pub(crate) fn single_body<'tcx>(
         deref_writes: deref_writes(tcx, body, facts),
         teaching: crate::facts::teaching::collect(tcx, body, facts),
         dead_regions: facts.dead_regions.clone(),
+        dead_blocks: facts.dead_blocks.clone(),
+        normal_end_dead: facts.normal_end_dead,
         let_else_stores: facts.let_else_stores.clone(),
         loop_notes: crate::facts::notes::loop_notes(tcx, body, facts, def_id),
         checked_joins: facts.checked_joins.iter().filter_map(|&(hir, cause)| Some((table.join_row(def_id.to_def_id(), hir)?, cause)))
@@ -5634,6 +5641,17 @@ impl<'a> Ctx<'a> {
             }).flatten());
             let can_draw_drop = before.is_some_and(|p| p.init == "own" && !p.partial)
                 || before.is_none() && starts && init_here && proj_moves.is_empty();
+            // geoX (G2, ver10 must-fix 5): a scope end MIR has only on blocks
+            // that never run, or the body's normal end where an always-taken
+            // `return` leaves first, is the checked path's: said so. The
+            // exit's own marks state the scope end that runs.
+            let scope_lines_from = lines.len();
+            let checked_only_end = match b.at {
+                Some(at) => self.body.dead_blocks.contains(&at.block),
+                // (A path end with no MIR location: the body's normal end.)
+                None => self.body.normal_end_dead && b.structure == "fn_exit"
+                    && b.route.as_ref().is_some_and(|r| r.written.is_none() && r.kind.is_none() && r.leaves_fn),
+            };
             if self.rap.is_static() {
                 lines.push(hm::event_dot_static(name));
             } else if self.rap.is_ref() {
@@ -5782,6 +5800,11 @@ impl<'a> Ctx<'a> {
                     lines.push(format!("{base}. No resource is dropped: {n} was never assigned a value."));
                 } else {
                     lines.push(base);
+                }
+            }
+            if checked_only_end {
+                for line in &mut lines[scope_lines_from..] {
+                    *line = format!("On the path only the borrow checker checks, which never runs: {}", lower_first(line));
                 }
             }
         }
@@ -7214,7 +7237,18 @@ fn render_with(
                             format!("This path leaves through the `break` at L{from} and goes on where the {} ends, without running the code in between.",
                                 if span.sites.rules != ["break"] { "loop" } else { "block" })
                         } else { "This path leaves the loop at its head and goes on where the loop ends, without running the loop's body.".to_owned() }
-                    } else { crate::svg_generator::hover_messages::jump_stroke_note(from + 1, to - 1) };
+                    } else {
+                        // (geoX, G1, ver10 must-fix 6: the rows it goes around
+                        // are the dead regions' rows between its ends, not
+                        // every row there: a block's closing row, where its
+                        // `let` finishes, runs.)
+                        let panel = |row: usize| source_to_panel.get(&row).copied().unwrap_or(row);
+                        let jumped: Vec<(usize, usize)> = body.dead_regions.iter()
+                            .map(|r| (r.rows.0.max(from + 1), r.rows.1.min(to - 1))).filter(|(lo, hi)| lo <= hi)
+                            .map(|(lo, hi)| (panel(lo), panel(hi))).collect();
+                        let jumped = if jumped.is_empty() { vec![(from + 1, to - 1)] } else { jumped };
+                        crate::svg_generator::hover_messages::jump_stroke_note(&jumped)
+                    };
                     let title = format!("{}. {}", base.trim_end_matches('.'), note);
                     // (geoM: a `break`'s path is one path of a conditional,
                     // drawn beside the lane: a branch line, on the trunk too.)
@@ -8036,6 +8070,26 @@ fn render_with(
                 // (Task A: no fact effect states it; its source is the region.)
                 note_identity.entry((b, String::new())).or_default().origin("unreachable_region");
             }
+        }
+        // geoX: a loop with code that never runs in it, none of whose rows
+        // has a dot of any column (with its checked-only rows, no fork or
+        // join is drawn there): its one-pass note in the margin on its head
+        // row (the dots' own placement, `body_notes`, has nothing to put it
+        // on).
+        // (Not one whose body may never run, `while false`: no pass of it
+        // happens to draw.)
+        for lp in body.loop_notes.iter().filter(|lp| lp.always_enters && body.dead_regions.iter().any(|r| lp.head <= r.rows.0 && r.rows.1 <= lp.end)) {
+            let line = |d: &SingleDot| rv_attrs::line_of(d.row, &vd.row_lines);
+            if pending_dots.iter().any(|d| d.body == body.function.body.index && line(d).is_some_and(|l| (lp.head..=lp.end).contains(&l))) { continue; }
+            let text = if lp.at_most_once && lp.always_enters {
+                crate::svg_generator::hover_messages::approx_note_loop_once()
+            } else {
+                crate::svg_generator::hover_messages::approx_note_loop(lp.declares, lp.at_most_once, lp.constant_pruned_backedge)
+            };
+            let text = text.trim().trim_start_matches('(').trim_end_matches(')').to_owned();
+            scope_notes.entry((lp.head, String::new())).or_default().push(text.clone());
+            margin_kinds.insert(text, "note:loop");
+            note_identity.entry((lp.head, String::new())).or_default().origin("loop_note");
         }
         // A join only the borrow checker reaches, with nothing that never
         // runs drawn beside it: its note on each column's dot on its row,
