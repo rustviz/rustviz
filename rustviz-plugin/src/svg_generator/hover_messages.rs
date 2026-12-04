@@ -3077,20 +3077,7 @@ pub fn event_dot_copyable_assign_copy_inside(my_name: &String, from_name: &Strin
 // `Shape::Circle`).
 pub fn ctor_value_phrase(ctor: &str) -> String {
     let last = ctor.rsplit("::").next().unwrap_or(ctor);
-    // Use the first word of a compound identifier. "OneMore" begins with
-    // "one" (/w/), while "Onerous" begins with a vowel sound.
-    let word_end = last.char_indices().skip(1).find(|&(_, c)| c.is_uppercase() || !c.is_alphabetic())
-        .map_or(last.len(), |(i, _)| i);
-    let word = last[..word_end].to_ascii_lowercase();
-    let vowel_sound = match word.as_str() {
-        "one" | "once" | "ewe" | "europe" | "european" | "union" | "unique" | "unit" | "united"
-        | "uniform" | "unicorn" | "universal" | "universe" | "university" | "use" | "user"
-        | "useful" | "usual" | "utility" => false,
-        "heir" | "heirloom" | "honest" | "honor" | "honour" | "hour" => true,
-        _ => word.starts_with(['a', 'e', 'i', 'o', 'u']),
-    };
-    let article = if vowel_sound { "an" } else { "a" };
-    format!("{article} {last} value")
+    format!("{} {last} value", crate::facts::draw_model::transfers::article(last))
 }
 
 pub(crate) fn function_result_value(f: &Function) -> String {
@@ -3121,6 +3108,7 @@ fn call_returns(f: &Function, noun: &str) -> String {
             let expression = styled_name_html(crate::facts::draw_model::operator_written(written).unwrap_or(written));
             if noun.contains(" inside ") { format!("{noun} that {expression} produces") } else { format!("the result of {expression}") }
         }
+        Some(written) if !f.inline_closure && crate::facts::draw_model::macro_creates(written) => format!("{noun} created by {}", styled_name_html(written)),
         Some(written) if !f.inline_closure => format!("{noun} returned by {}", styled_name_html(written)),
         _ => format!("{noun} {} returns", function_invocation(f)),
     }
@@ -6077,6 +6065,13 @@ pub fn event_dot_dead_else_note(my_name: &String) -> String {
     )
 }
 
+/// D15: the note on a stroke drawn beside rows that never run (dead code
+/// the borrow checker still checks): the path that runs jumps over them.
+pub fn jump_stroke_note(first: usize, last: usize) -> String {
+    let rows = if first >= last { format!("L{first}") } else { format!("L{first}\u{2013}L{last}") };
+    format!("This path goes around {rows}, code that never runs (the borrow checker still checks it).")
+}
+
 pub fn event_dot_imaginary_change(name: &String, assigned: bool, usable: bool) -> String {
     let me = styled_name_html(name);
     let change = if assigned { "would replace its value" } else { "would move its value" };
@@ -6436,6 +6431,18 @@ pub fn event_dot_loop_exit_kept(my_name: &String, reassigned: bool, value: bool)
 pub fn event_dot_loop_head_maybe_moved(my_name: &String) -> String {
     format!(
         "{0} may have been moved: the loop can come back here after {0} is moved further down, so {0} can't be used until it gets a new value",
+        styled_name_html(my_name)
+    )
+}
+
+// At the start of a loop's body, for a variable the loop is entered
+// without (moved, or not yet assigned) and that the body gives a value on
+// its way round: `drop(s); loop { if n >= k { break; } s = …; }`. The
+// first time round s has no value here, a later one it may; rustc rejects
+// a use before s gets a new value.
+pub fn event_dot_loop_head_maybe_given(my_name: &String) -> String {
+    format!(
+        "{0} may have no value here: the loop starts without one, and only a time round that gives {0} a value further down comes back here holding it, so {0} can't be used until it gets a new value",
         styled_name_html(my_name)
     )
 }
@@ -7479,12 +7486,36 @@ pub fn arrow_title(e: &ExternalEvent) -> String {
 
 /// The title of the arrow from a function to the caller (`f` returns a
 /// value): `copy` for a Copy-typed value, `named_call` when the callee is
-/// a real function rather than a constructor or macro.
-pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str) -> String {
+/// a real function rather than a constructor or macro. An overloaded
+/// operator's result (D19) is named by its expression, `a + b`, never by
+/// the operator's symbol or method.
+pub fn arrow_fn_return_title(copy: bool, named_call: bool, styled_fn: &str, f: &Function) -> String {
+    if f.written.as_deref().is_some_and(|w| crate::facts::draw_model::operator_written(w).is_some()) {
+        let result = function_result(f, "value");
+        return if copy { format!("Copy of {result} to the caller") } else { format!("Move from {result} to the caller") };
+    }
     match (copy, named_call) {
         (true, true) => format!("Copy of the value {}() returns to the caller", styled_fn),
         (true, false) => format!("Copy from {} to the caller", styled_fn),
         _ => format!("Move from {} to the caller", styled_fn),
+    }
+}
+
+/// D19: the borrower an operator's call is, in the student's words: the
+/// expression as written (`a == b`, `v[i]`, `*r`), never the trait's
+/// method (`eq`, `index`, `deref`). With no expression written (a deref
+/// coercion), the operation alone.
+pub fn operator_borrower(method: &str, expression: Option<&str>) -> String {
+    match (method, expression) {
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", Some(e)) => format!("the comparison {e}"),
+        ("eq" | "ne" | "lt" | "le" | "gt" | "ge" | "partial_cmp", None) => "a comparison".to_owned(),
+        ("index" | "index_mut", Some(e)) => format!("the index {e}"),
+        ("index" | "index_mut", None) => "an index expression".to_owned(),
+        ("deref" | "deref_mut", Some(e)) => e.to_owned(),
+        ("deref" | "deref_mut", None) => "an implicit dereference".to_owned(),
+        (m, Some(e)) if m.ends_with("_assign") => format!("the compound assignment {e}"),
+        (_, Some(e)) => format!("the expression {e}"),
+        (_, None) => "an operator expression".to_owned(),
     }
 }
 

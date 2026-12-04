@@ -164,7 +164,8 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
                 "try" => any(&lc, &["`?`", "successful", "residual"]),
                 "closure-call" => any(&lc, &["closure call", "called", "call to"]),
                 "index" => any(&lc, &["element", "indexed", "[", "index"]),
-                "deref" => any(&lc, &["referent", "points to", "contents", "deref"]),
+                // (D19: a dereference the student wrote is named by its expression, `*guard`.)
+                "deref" => any(&lc, &["referent", "points to", "contents", "deref", "*"]),
                 _ => false,
             } && match arg(1) {
                 "copy" => any(&lc, &["cop", "receives", "gives"]),

@@ -26,7 +26,7 @@ pub(super) fn synthetic_places<'tcx>(cx: &Cx<'_, 'tcx>, temps: &BTreeMap<Local, 
     let args: BTreeSet<_> = cx.body.args_iter().filter(|arg| !cx.names.locals.contains_key(arg)).collect();
     let mut places: Vec<_> = args.iter().copied().map(Place::from).collect();
     places.extend(borrows.filter(|place| args.contains(&place.local) && !place.is_indirect()));
-    for temp in temps.values().filter(|temp| temp.expression.is_some() || temp.iterator_binding.is_some()) {
+    for temp in temps.values().filter(|temp| temp.has_cells()) {
         let root = Place::from(temp.local);
         places.push(root);
         if temp.extended {
@@ -270,8 +270,32 @@ pub(super) fn collect<'tcx>(
             root_flags: BTreeMap::new(), root_ends: BTreeMap::new(), has_root_drop: false,
             created_at: Vec::new(), moves: Vec::new(), drop_lines: Vec::new(),
             what: what.chars().take(40).collect(), ty: ty.to_string(), created_line, held_by,
+            needs_drop: ty.needs_drop(tcx, env), returned_by: None,
+            statement_scope: lifetime.and_then(|s| s.hir_id(tree)).is_some_and(|id| matches!(tcx.hir_node(id), Node::Stmt(_))),
         });
     }
+    // The callee whose result each local receives from a call's return.
+    let mut call_results = BTreeMap::<Local, Vec<String>>::new();
+    for (bb, block) in body.basic_blocks.iter_enumerated() {
+        if let TerminatorKind::Call { destination, func, fn_span, .. } = &block.terminator().kind {
+            if let Some(local) = destination.as_local() {
+                // (A `for` loop's `into_iter` call has the iterator expression's span:
+                // its HIR node is a call inside that expression, not the call itself.)
+                let name = match func.const_fn_def() {
+                    Some((def, _)) if tcx.lang_items().into_iter_fn() == Some(def) => "into_iter".to_owned(),
+                    _ => cx.call_name(*fn_span, func, body.terminator_loc(bb)),
+                };
+                call_results.entry(local).or_default().push(name);
+            }
+        }
+    }
+    // What each creating assignment stores: a call's result, stored by the
+    // call itself or moved from its destination (a `for` loop's iterator).
+    let mut sources = BTreeMap::<Local, Vec<Option<String>>>::new();
+    let single_call = |local: Local| match call_results.get(&local).map(Vec::as_slice) {
+        Some([name]) => Some(name.clone()),
+        _ => None,
+    };
 
     // MoveData also contains synthetic StorageDead moves. Only MIR operands transfer values.
     struct Moves<'tcx>(Vec<Place<'tcx>>);
@@ -292,6 +316,11 @@ pub(super) fn collect<'tcx>(
                 let StatementKind::Assign(a) = &stmt.kind else { continue };
                 if let Some(t) = a.0.as_local().and_then(|l| temps.get_mut(&l)) {
                     t.created_at.push(at);
+                    let source = match &a.1 {
+                        Rvalue::Use(Operand::Move(p)) => p.as_local().and_then(single_call),
+                        _ => None,
+                    };
+                    sources.entry(t.local).or_default().push(source);
                 }
                 if let Rvalue::Ref(_, kind, p) = a.1 {
                     if matches!(kind, BorrowKind::Fake(_)) || !temps.get(&p.local).is_some_and(|t| t.extended) { continue; }
@@ -321,9 +350,10 @@ pub(super) fn collect<'tcx>(
                 }
                 Some(&**a)
             } else {
-                if let TerminatorKind::Call { destination, target: Some(_), .. } = block.terminator().kind {
+                if let TerminatorKind::Call { destination, target: Some(_), func, fn_span, .. } = &block.terminator().kind {
                     if let Some(t) = destination.as_local().and_then(|l| temps.get_mut(&l)) {
                         t.created_at.push(body.terminator_loc(bb));
+                        sources.entry(t.local).or_default().push(Some(cx.call_name(*fn_span, func, at)));
                     }
                 }
                 moves.visit_terminator(block.terminator(), at);
@@ -339,6 +369,17 @@ pub(super) fn collect<'tcx>(
                     }
                     _ => None,
                 });
+                // (Named as `Fact::Move` names a destination: a user place, or the call.)
+                let to = match assignment {
+                    Some((lhs, Rvalue::Use(Operand::Move(_)))) => cx.name(*lhs),
+                    Some(_) => None,
+                    None => match &block.terminator().kind {
+                        TerminatorKind::Call { func, fn_span, args, .. }
+                            if args.iter().any(|arg| matches!(arg.node, Operand::Move(src) if src == p)) =>
+                            Some(format!("{}()", cx.call_name(*fn_span, func, at))),
+                        _ => None,
+                    },
+                };
                 if tcx.type_is_copy_modulo_regions(env, tcx.erase_and_anonymize_regions(p.ty(body, tcx).ty)) { continue; }
                 let LookupResult::Exact(root) = rt.md.rev_lookup.find(Place::from(p.local).as_ref()) else { continue };
                 let sites = runtime_sites(at);
@@ -355,7 +396,7 @@ pub(super) fn collect<'tcx>(
                 t.moves.push(TempMove {
                     field: p.projection.iter().all(|step| matches!(step, ProjectionElem::Field(..)))
                         .then(|| cx.names.name_in_temp(body, p, String::new())),
-                    at, from: TransientPlace::new(tcx, p), into: transfer.map(|p| TransientPlace::new(tcx, p)), after, enclosing,
+                    at, from: TransientPlace::new(tcx, p), into: transfer.map(|p| TransientPlace::new(tcx, p)), after, to, enclosing,
                 });
             }
         }
@@ -371,6 +412,9 @@ pub(super) fn collect<'tcx>(
         if let Some(ext) = &temp.extension {
             temp.conditional = conditional_creation(ext.initializer, &temp.created_at);
         }
+        let mut stored = sources.remove(&temp.local).unwrap_or_default().into_iter();
+        let first = stored.next().flatten();
+        temp.returned_by = first.filter(|name| stored.all(|other| other.as_ref() == Some(name)));
     }
     temps.retain(|_, t| !t.created_at.is_empty() || !t.moves.is_empty());
     let mut promoted_operands = rustc_data_structures::fx::FxHashSet::default();

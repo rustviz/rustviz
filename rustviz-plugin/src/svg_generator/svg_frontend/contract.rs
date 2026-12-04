@@ -499,7 +499,9 @@ fn place_kind(ctx: &Ctx<'_>) -> PlaceKind {
     let name = ctx.rap.name();
     let var = with_index(ctx.body.function.body, |ix| ix.vars.iter()
         .find(|v| v.name == *name && ctx.place.local.is_none_or(|l| l == v.local)).cloned()).flatten();
-    let ty = ctx.table.place_value_type(ctx.body.function, name, &ctx.place.locals);
+    // (A compiler temporary's place has its MIR type in the model.)
+    let ty = ctx.table.place_value_type(ctx.body.function, name, &ctx.place.locals)
+        .or_else(|| ctx.body.model.synthetic_types.get(&ctx.place.name).copied());
     let needs_drop = ty.map(|t| t.needs_drop)
         .or(var.as_ref().map(|v| v.needs_drop)).unwrap_or(!ctx.rap.never_drops());
     PlaceKind {
@@ -1003,7 +1005,25 @@ pub(super) fn dot(
                     if who != var && !info.is_some_and(LoanInfo::is_constant) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
+                    // (D19: an operator's call is the expression written, `v[i]`, or the
+                    // operation it is, never the trait's method.)
+                    // (A tooltip names it by the expression, or by the operator itself.)
+                    let operator: Option<Vec<String>> = ctx.body.operator_borrows_at.get(&(format!("{:?}", occurrence.at), holder.clone()))
+                        .map(|(method, expression)| {
+                            let mut names = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
+                            names.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
+                            names
+                        });
                     match named_endpoint(ctx.body, holder, *occurrence) {
+                        Ok(_) if operator.is_some() => {
+                            let names: Vec<&str> = operator.iter().flatten().map(String::as_str).collect();
+                            m.required.push(req("LEND.R2", kind, "names_any", &names))
+                        }
+                        // (A union of holders names those that hold this loan.)
+                        Ok(h) if h.contains('|') => {
+                            let current = super::current_holders(ctx.table, ctx.body.function, &h, &BTreeSet::from([*loan])).join("|");
+                            if current != var { m.required.push(req("LEND.R2", kind, "name", &[&current])) }
+                        }
                         Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
                         Ok(_) => {}
                         Err(why) => m.info.push(format!("LEND.R2: holder {holder:?} ({why})")),
@@ -1149,7 +1169,12 @@ pub(super) fn dot(
                     }
                 };
                 for w in whose.iter().filter(|w| w.as_str() != "<iterator>").map(|w| crate::expr_visitor_utils::display_text(w)) {
-                    if w != var { m.required.push(req("REL.R2", kind, "name", &[&w])); }
+                    // (An operator's call: its symbol names it as well, `&` for `bitand`.)
+                    match crate::facts::draw_model::operator_symbol_of(&w) {
+                        Some(symbol) if w != var => m.required.push(req("REL.R2", kind, "names_any", &[&w, symbol])),
+                        _ if w != var => m.required.push(req("REL.R2", kind, "name", &[&w])),
+                        _ => {}
+                    }
                 }
                 if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
                     m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
@@ -1465,7 +1490,7 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
 /// itself, a `()` returned) or folded: a mark must state it (G4, D13), which
 /// the coverage check verifies. A transport the renderer attached to its
 /// exact carrying mark (`transport`) is checked on that mark only.
-pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>) {
+pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>) {
     for crate::facts::draw_model::InventoryTransfer { row, from, to, how: transfer, loan_kind, id, runs } in &body.model.transfer_inventory {
         let (row, transfer, loan_kind) = (*row, *transfer, *loan_kind);
         let Some(f) = endpoint(&from) else { continue };
@@ -1527,7 +1552,19 @@ pub(super) fn transfers(body: &SingleBody, drawn: &BTreeSet<Arrow>, skipped: &BT
             // The words a dot names the other endpoint with: the place or
             // call, or the aggregate it goes into (`a tuple`).
             let mut destinations: Vec<String> = t.iter().cloned().collect();
+            // (D19: an operator's borrow, named by the expression written.)
+            if let Some((method, expression)) = loan_kind.and_then(|_| body.operator_borrows_at.get(&(format!("{:?}", id.occurrence.at), if to.ends_with("()") { to.clone() } else { format!("{to}()") }))) {
+                destinations = vec![expression.clone().unwrap_or_else(|| crate::svg_generator::hover_messages::operator_borrower(method, None))];
+                destinations.extend(crate::facts::draw_model::operator_symbol_of(method).map(str::to_owned));
+            }
             destinations.extend(recs.iter().filter_map(|r| r.destination_label.clone()));
+            // (A union of holders names those that hold this loan.)
+            let loans: BTreeSet<usize> = recs.iter().filter_map(|r| r.loan).collect();
+            for d in &mut destinations {
+                if d.contains('|') && !loans.is_empty() {
+                    *d = super::current_holders(table, body.function, d, &loans).join("|");
+                }
+            }
             destinations.sort();
             destinations.dedup();
             let kind = match loan_kind {

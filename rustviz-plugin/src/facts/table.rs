@@ -1530,6 +1530,11 @@ impl StateTable {
             matches!(why, Why::Dropped { how: "drops_rest", early_exit: None, at_reassign: false, .. })))
     }
 
+    /// Every loan of the body, by id.
+    pub fn loans(&self, function: FunctionStart) -> impl Iterator<Item = (usize, &LoanInfo)> {
+        self.bodies.get(&function.body).into_iter().flat_map(|b| b.loans.iter().map(|(id, info)| (*id, info)))
+    }
+
     pub fn loan(&self, function: FunctionStart, loan: usize) -> Option<&LoanInfo> {
         self.bodies.get(&function.body)?.loans.get(&loan)
     }
@@ -1707,6 +1712,11 @@ impl StateTable {
     }
 
     /// A segment that reads the checked path leaving an unreachable row.
+    /// Whether a row's code never runs (`BodyFacts::dead_lines`).
+    pub fn dead_line(&self, function: FunctionStart, row: usize) -> bool {
+        self.bodies.get(&function.body).is_some_and(|b| b.dead_lines.contains(&row))
+    }
+
     pub fn segment_never_runs(&self, function: FunctionStart, row: usize) -> bool {
         let Some(body) = self.bodies.get(&function.body) else { return false };
         body.dead_lines.contains(&row) && body.rows.get(&row)

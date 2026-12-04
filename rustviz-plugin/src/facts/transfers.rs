@@ -78,6 +78,147 @@ pub(crate) fn component(root: &str, path: &[ReturnPart]) -> String {
     label
 }
 
+/// The indefinite article a word takes as it is pronounced: "a One",
+/// "a Unit", "an Onerous", "an Ok", "an hour". (A compound identifier is
+/// read by its first word: "OneMore" begins with "one", /w/.)
+pub(crate) fn article(word: &str) -> &'static str {
+    let word_end = word.char_indices().skip(1).find(|&(_, c)| c.is_uppercase() || !c.is_alphabetic())
+        .map_or(word.len(), |(i, _)| i);
+    let first = word[..word_end].to_ascii_lowercase();
+    let vowel_sound = match first.as_str() {
+        "one" | "once" | "ewe" | "europe" | "european" | "union" | "unique" | "unit" | "united"
+        | "uniform" | "unicorn" | "universal" | "universe" | "university" | "use" | "user"
+        | "useful" | "usual" | "utility" => false,
+        "heir" | "heirloom" | "honest" | "honor" | "honour" | "hour" => true,
+        _ => first.starts_with(['a', 'e', 'i', 'o', 'u']),
+    };
+    if vowel_sound { "an" } else { "a" }
+}
+
+/// What an aggregate builds, named as the program writes its constructor
+/// (`One(s)` for `use Some as One` is a One value).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Built { Tuple, Array, Named(String) }
+
+impl Built {
+    /// "a tuple", "an array", "a One value".
+    pub(crate) fn noun(&self) -> String {
+        match self {
+            Built::Tuple => "a tuple".to_owned(),
+            Built::Array => "an array".to_owned(),
+            Built::Named(name) => format!("{} {name} value", article(name)),
+        }
+    }
+}
+
+/// One operand a newly built value holds, from the MIR operand and Flow:
+/// how it got in (moved, copied, borrowed, a call's result, a constant).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Part {
+    /// A binding's value moved in.
+    Moved(String),
+    /// A copy of a binding's value (or part).
+    Copied(String),
+    /// What a call returns; `resource` when its type needs drop.
+    Returned { callee: String, resource: bool },
+    /// A constant, as written.
+    Constant(String),
+    /// A nested value with no operands of its own (`None`).
+    Empty(Built),
+    /// Another nameable value: a reference to a place, a conversion.
+    Other(String),
+    /// A nested aggregate built in place, with its own operands (D21: the
+    /// wording names one inner level).
+    Nested { built: Built, parts: Vec<Part> },
+    /// Flow doesn't name it.
+    Unknown,
+}
+
+impl Part {
+    /// Whether every operand, nested ones included, is named.
+    pub(crate) fn named(&self) -> bool {
+        match self {
+            Part::Unknown => false,
+            Part::Nested { parts, .. } => parts.iter().all(Part::named),
+            _ => true,
+        }
+    }
+
+    /// The values it stands for, counting a nested aggregate's operands.
+    pub(crate) fn leaves(&self) -> usize {
+        match self {
+            Part::Nested { parts, .. } => parts.iter().map(Part::leaves).sum(),
+            _ => 1,
+        }
+    }
+}
+
+/// A binding initialized with a newly built aggregate: the store, what it
+/// builds and its operands, a nested aggregate as its own part (D21).
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Construction {
+    #[serde(serialize_with = "location")]
+    pub at: Location,
+    #[serde(skip)]
+    pub local: Local,
+    pub column: String,
+    pub built: Built,
+    pub parts: Vec<Part>,
+    /// The binding gets one operand of the new value, not the value
+    /// (`if let Some(x) = Some(n)`): `parts` are that operand's.
+    pub inside: bool,
+}
+
+/// The constructors written in a body (not its closures), by expression
+/// span: a struct literal's path, a tuple struct or variant constructor
+/// called, a unit variant. The name is the path's last segment as
+/// resolved by rustc (`Self` names nothing: the type's own name is used).
+pub(crate) fn written_constructors(tcx: TyCtxt<'_>, body: &Body<'_>) -> BTreeMap<rustc_span::Span, String> {
+    struct V<'tcx> { typeck: &'tcx rustc_middle::ty::TypeckResults<'tcx>, out: BTreeMap<rustc_span::Span, String> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for V<'tcx> {
+        fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+            use rustc_hir::{def::{DefKind, Res}, ExprKind, QPath};
+            let ctor = |q: &QPath<'_>, id| matches!(self.typeck.qpath_res(q, id), Res::Def(DefKind::Ctor(..), _));
+            let qpath = match &e.kind {
+                ExprKind::Struct(q, ..) => Some(*q),
+                ExprKind::Call(callee, _) => match &callee.kind {
+                    ExprKind::Path(q) if ctor(q, callee.hir_id) => Some(q),
+                    _ => None,
+                },
+                ExprKind::Path(q) if ctor(q, e.hir_id) => Some(q),
+                _ => None,
+            };
+            let segment = qpath.and_then(|q| match q {
+                QPath::Resolved(_, path) => path.segments.last().map(|s| s.ident),
+                QPath::TypeRelative(_, segment) => Some(segment.ident),
+            });
+            if let Some(ident) = segment.filter(|i| i.name != rustc_span::symbol::kw::SelfUpper && !e.span.from_expansion()) {
+                self.out.insert(e.span, ident.to_string());
+            }
+            rustc_hir::intravisit::walk_expr(self, e);
+        }
+    }
+    let Some(def_id) = body.source.def_id().as_local() else { return BTreeMap::new() };
+    let Some(hir) = tcx.hir_maybe_body_owned_by(def_id) else { return BTreeMap::new() };
+    let mut v = V { typeck: tcx.typeck(def_id), out: BTreeMap::new() };
+    rustc_hir::intravisit::Visitor::visit_body(&mut v, hir);
+    v.out
+}
+
+/// What the aggregate at `at` builds, with its written constructor name.
+pub(crate) fn built_at<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, written: &BTreeMap<rustc_span::Span, String>, at: Location) -> Option<Built> {
+    let StatementKind::Assign(a) = &body[at.block].statements.get(at.statement_index)?.kind else { return None };
+    let Rvalue::Aggregate(kind, _) = &a.1 else { return None };
+    use rustc_middle::mir::AggregateKind;
+    Some(match **kind {
+        AggregateKind::Tuple => Built::Tuple,
+        AggregateKind::Array(_) => Built::Array,
+        AggregateKind::Adt(def, variant, ..) => Built::Named(written.get(&body.source_info(at).span).cloned()
+            .unwrap_or_else(|| tcx.adt_def(def).variant(variant).name.to_string())),
+        _ => return None,
+    })
+}
+
 struct Labels<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'a Body<'tcx>,
@@ -223,6 +364,99 @@ impl<'tcx> Labels<'_, 'tcx> {
             }
             _ => return None,
         })
+    }
+
+    /// The call at `call` as a receipt names it (D17): a path-qualified
+    /// callee as written (`String::from`), else `number()`, `f()`.
+    fn written_call(&self, call: Location) -> Option<String> {
+        let TerminatorKind::Call { func, fn_span, args, .. } = &self.body[call.block].terminator().kind else { return None };
+        // (A closure written where it is called, `(|| 7)()`: its definition
+        // lies inside the call, and no binding names it.)
+        let inline = || {
+            let receiver = args.first()?.node.ty(self.body, self.tcx).peel_refs();
+            let rustc_middle::ty::Closure(def, _) = receiver.kind() else { return None };
+            fn_span.contains(self.tcx.def_span(*def)).then(|| "the inline closure call".to_owned())
+        };
+        // (A closure called by value, `FnOnce`, is moved into the call
+        // through a temporary: name the binding Flow finds it came from.)
+        if occurrence_protocol(self.tcx, self.body, call) == Some("closure-call") {
+            use crate::facts::flow::{Origin, Stop};
+            let receiver = args.first()?.node.place()?;
+            let traced = if receiver.ty(self.body, self.tcx).ty.is_ref() {
+                self.flow.flow.place_of(self.tcx.mk_place_deref(receiver), call, Stop::At(&self.stop))
+            } else { self.flow.flow.value(receiver, call, Stop::At(&self.stop)) };
+            return match traced.definite().map(|t| &t.origin) {
+                Some(Origin::Place(p)) if self.stop.contains(&p.local) => Some(format!("{}()", self.place(*p, call, BTreeSet::new())?)),
+                _ => inline(),
+            };
+        }
+        let callee = self.call(call)?;
+        Some(func.const_fn_def().filter(|_| occurrence_protocol(self.tcx, self.body, call).is_none())
+            .and_then(|_| callee_name(self.tcx, func, *fn_span)).filter(|name| name.contains("::")).unwrap_or(callee))
+    }
+
+    /// A constant operand as written (`2`, `"a"`), else as MIR prints it.
+    fn literal(&self, c: &rustc_middle::mir::ConstOperand<'tcx>) -> Option<String> {
+        (!c.span.from_expansion()).then(|| self.tcx.sess.source_map().span_to_snippet(c.span).ok()).flatten()
+            .or_else(|| self.constant(c))
+    }
+
+    /// The operands the aggregate built at `at` holds, in order; a nested
+    /// aggregate's operands stand in its place (it owns them).
+    fn construction_parts(&self, at: Location, seen: &mut BTreeSet<Location>) -> Vec<Part> {
+        let Some(StatementKind::Assign(a)) = self.body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return vec![Part::Unknown] };
+        let Rvalue::Aggregate(_, ops) = &a.1 else { return vec![Part::Unknown] };
+        ops.iter().flat_map(|op| self.construction_part(op, at, seen)).collect()
+    }
+
+    /// One aggregate operand: a binding's value moved or copied in (Flow
+    /// follows MIR's operand temporaries back to it), a call's result, a
+    /// constant, or a nested aggregate's own operands.
+    fn construction_part(&self, op: &Operand<'tcx>, at: Location, seen: &mut BTreeSet<Location>) -> Vec<Part> {
+        use crate::facts::flow::Origin;
+        let tcx = self.tcx;
+        let ty = op.ty(self.body, tcx);
+        let copy = tcx.type_is_copy_modulo_regions(self.body.typing_env(tcx), tcx.erase_and_anonymize_regions(ty));
+        let held = |name: String, copied: bool| if copied || copy { Part::Copied(name) } else { Part::Moved(name) };
+        let p = match op {
+            Operand::Constant(c) => return vec![self.literal(c).map_or(Part::Unknown, Part::Constant)],
+            Operand::Copy(p) | Operand::Move(p) => *p,
+            _ => return vec![Part::Unknown],
+        };
+        if self.stop.contains(&p.local) {
+            return vec![self.place(p, at, BTreeSet::new()).map_or(Part::Unknown, |name| held(name, matches!(op, Operand::Copy(_))))];
+        }
+        let value = self.flow.flow.value(p, at, crate::facts::flow::Stop::At(&self.stop));
+        let Some(v) = value.definite() else { return vec![Part::Unknown] };
+        match &v.origin {
+            Origin::New { at: inner, what: "aggregate" } => {
+                if !seen.insert(*inner) { return vec![Part::Unknown]; }
+                let parts = self.construction_parts(*inner, seen);
+                seen.remove(inner);
+                let written = written_constructors(tcx, self.body);
+                let built = built_at(tcx, self.body, &written, *inner);
+                // (D21: a nested aggregate is its own value, holding its
+                // operands; one we can't name stands for them.)
+                if !parts.is_empty() {
+                    return match built { Some(built) => vec![Part::Nested { built, parts }], None => parts };
+                }
+                vec![built.map_or(Part::Unknown, Part::Empty)]
+            }
+            Origin::Place(source) if self.stop.contains(&source.local) =>
+                vec![self.place(*source, at, BTreeSet::new()).map_or(Part::Unknown, |name| held(name, v.copied))],
+            Origin::CallResult { call, projection } if projection.is_empty()
+                && occurrence_protocol(tcx, self.body, *call).is_none_or(|p| p == "closure-call")
+                && matches!(&self.body[call.block].terminator().kind, TerminatorKind::Call { fn_span, .. } if !fn_span.from_expansion()) =>
+                vec![self.written_call(*call).map_or(Part::Unknown, |callee| Part::Returned { callee, resource: ty.needs_drop(tcx, self.body.typing_env(tcx)) })],
+            Origin::Constant { at: defined } => match self.body[defined.block].statements.get(defined.statement_index).map(|s| &s.kind) {
+                Some(StatementKind::Assign(a)) => match &a.1 {
+                    Rvalue::Use(Operand::Constant(c)) => vec![self.literal(c).map_or(Part::Unknown, Part::Constant)],
+                    _ => vec![Part::Unknown],
+                },
+                _ => vec![Part::Unknown],
+            },
+            _ => vec![self.origin(p, v.clone(), at, BTreeSet::from([p.local])).map_or(Part::Unknown, Part::Other)],
+        }
     }
 
     /// The library's list-form vec! conversion preserves the initialized
@@ -825,6 +1059,60 @@ pub(crate) fn collect<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: 
         for (&i, path) in indices.iter().zip(paths) {
             out[i].leg = path.unwrap();
             out[i].alternative = false;
+        }
+    }
+    out
+}
+
+/// Every binding initialized or assigned with a newly built aggregate
+/// (directly, or through the temporary MIR builds it in), with what it
+/// builds and each operand's provenance (`Construction`).
+pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, facts: &'a BodyFacts, flow: &'a ModelFlow<'a, 'tcx>) -> Vec<Construction> {
+    let stop = facts.bindings.locals.keys().copied().filter(|l| !facts.value_flow.continuation_bindings.contains(l)).collect();
+    let labels = Labels { tcx, body, facts, flow, stop };
+    let written = written_constructors(tcx, body);
+    let runs = running_blocks(tcx, body);
+    let mut out = Vec::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated() {
+        if data.is_cleanup || !runs.contains(&bb) { continue; }
+        for (i, st) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(a) = &st.kind else { continue };
+            let at = Location { block: bb, statement_index: i };
+            if !a.0.projection.is_empty() || !labels.stop.contains(&a.0.local) { continue; }
+            let new_value = |p: Place<'tcx>| match flow.flow.value(p, at, crate::facts::flow::Stop::At(&labels.stop)).definite() {
+                Some(crate::facts::flow::Traced { origin: crate::facts::flow::Origin::New { at: built, what: "aggregate" }, .. }) => Some(*built),
+                _ => None,
+            };
+            // (The whole new value, or one operand selected out of it: the
+            // field a pattern binds, `[Downcast, Field]` or `[Field]`.)
+            let built_here = match &a.1 {
+                Rvalue::Aggregate(..) => Some((at, None)),
+                Rvalue::Use(Operand::Move(p) | Operand::Copy(p)) if !labels.stop.contains(&p.local) => match p.projection.as_slice() {
+                    [] => new_value(*p).map(|built| (built, None)),
+                    [ProjectionElem::Field(field, _)] | [ProjectionElem::Downcast(..), ProjectionElem::Field(field, _)] =>
+                        new_value(Place::from(p.local)).map(|built| (built, Some(*field))),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some((built_loc, field)) = built_here else { continue };
+            let Some(built) = built_at(tcx, body, &written, built_loc) else { continue };
+            let Some(column) = column_of_place(tcx, facts, a.0) else { continue };
+            let mut seen = BTreeSet::from([built_loc]);
+            let parts = match field {
+                None => labels.construction_parts(built_loc, &mut seen),
+                Some(field) => match body[built_loc.block].statements.get(built_loc.statement_index).map(|s| &s.kind) {
+                    Some(StatementKind::Assign(b)) => match &b.1 {
+                        Rvalue::Aggregate(_, ops) => match ops.get(field) {
+                            Some(op) => labels.construction_part(op, built_loc, &mut seen),
+                            None => continue,
+                        },
+                        _ => continue,
+                    },
+                    _ => continue,
+                },
+            };
+            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some() });
         }
     }
     out

@@ -504,12 +504,19 @@ fn reboxes_contents(d: &Dot) -> bool {
 /// the elements (`pair[0]'s resource is moved`).
 fn elems_moved(d: &Dot) -> bool {
     d.tip.trim_start_matches("• ").starts_with(&format!("{}[", d.var))
+        // (An element of a Box's array, `(*b)[0]`, G1: "(*b)[0]'s resource is
+        // moved to first (part of b's resource)".)
+        || d.tip.split(" / ").any(|part| {
+            let part = part.trim_start_matches("• ");
+            part.starts_with(&format!("(*{})[", d.var)) && part.contains(&format!("(part of {}'s ", d.var))
+        })
 }
 
-/// A pattern's move of part of a scrutinee temporary's value, which keeps
-/// the rest (#1386): its line goes on to its drop.
+/// A move of part of a temporary's value, which keeps the rest (#1386: a
+/// pattern's move out of a scrutinee temporary; "x.0 is moved out of x into
+/// a; x keeps the rest"): its line goes on to its drop.
 fn temp_keeps_rest(d: &Dot) -> bool {
-    d.tip.contains("'s value into ") && d.tip.contains(" keeps the rest")
+    d.tip.contains(" keeps the rest") && (d.tip.contains("'s value into ") || d.tip.contains(" is moved out of "))
 }
 
 const WHOLE_RESTRICTED: &str = "can't be used as a whole";

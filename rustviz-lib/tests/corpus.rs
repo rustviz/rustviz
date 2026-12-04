@@ -31222,7 +31222,10 @@ fn ending_storage_does_not_count_as_a_move_1902() {
     // Rustc accepts &e after the match. The arm that moved e and
     // assigned a new value then returns, so it never reaches this row.
     let svg = run_with_local_backend("exit_after_nested_reinit_1135").timeline_panel_string();
-    check_review_tip(&svg, "e@L64-65:line:", &["e is the owner of the resource"], &["may have been moved"]);
+    // geoB2: in single mode a run breaks only at a site of e, and L64 (the
+    // match's closing brace after a returning arm) has none: L63-65 is one run.
+    let e_line = if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "e@L63-65:line:" } else { "e@L64-65:line:" };
+    check_review_tip(&svg, e_line, &["e is the owner of the resource"], &["may have been moved"]);
 
     // Rustc accepts &p after the inner if. Ending the arm's storage
     // does not move either field out of p.
@@ -33332,7 +33335,8 @@ fn exit_drop_clause_is(line: &str, text: &str) -> bool {
     }
     let Some((var, rest)) = text.split_once(" goes out of scope. Its resource is dropped") else { return false };
     let held = match rest { "." => "", " (including every String it holds)." => " (including every String it holds)", _ => return false };
-    line.ends_with(&format!(", {var} goes out of scope here; {var}'s resource{held} is dropped here"))
+    // (D20: a list item ends with its period.)
+    line.trim_end_matches('.').ends_with(&format!(", {var} goes out of scope here; {var}'s resource{held} is dropped here"))
 }
 
 /// Whether a tooltip line is an approximation note (see
@@ -42386,10 +42390,12 @@ fn a_reference_out_of_a_loop_is_returned_at_the_receivers_last_use() {
     // The false successor never moves k to the loop result. Its loan
     // ends in that iteration. The break still carries it to r's last use.
     let branch = rv_elements(&tl, "d@L42:dot:branch");
-    let end = rv_elements(&tl, "d@L42:dot:mutable_reacquire");
+    // (Single: B2 gives the `if`'s join a site on L42, so the Else path's
+    // end shares the join's mark; geoC words the release by its holder.)
+    let end = rv_elements(&tl, if single_mode() { "d@L42:dot:branch_join+conditional_release" } else { "d@L42:dot:mutable_reacquire" });
     assert_eq!(end.len(), 1);
     if single_mode() {
-        assert_review_title(&end[0].1, &["On the Else path", "no longer mutably borrowed"], &["On the If path"]);
+        assert_review_title(&end[0].1, &["On the Else path", "k's mutable borrow of d ends"], &["On the If path"]);
     } else {
         assert!(end[0].2.0 > branch[0].2.0, "the end belongs on the continuing leg");
     }
@@ -46359,7 +46365,7 @@ fn diverging_first_arm_stops_on_its_own_row_1876() {
             assert_contract_connectivity(fixture, Some(column));
         }
         let svg = run_with_local_backend("nested_sibling_exit_1876").timeline_panel_string();
-        check_review_tip(&svg, "(temporary)@L11:dot:", &["temporary value is dropped here (on the Else path)"], &[]);
+        check_review_tip(&svg, "(temporary)@L11:dot:", &["the temporary created by make(c), is dropped here (on the Else path)"], &["goes out of scope when the match ends"]);
         for (fixture, row) in [("one_line_diverging_arm_1295", 11), ("nested_sibling_exit_1876", 6)] {
             let svg = run_with_local_backend(fixture).timeline_panel_string();
             check_review_tip(&svg, &format!("n@L{row}:dot:"), &["If the function returns", "copied to the caller", "goes out of scope here"], &[]);
@@ -51858,7 +51864,11 @@ fn stacked_fork_write_keeps_the_lender_borrowed_until_the_replacement_1884() {
 fn field_replacement_keeps_the_owner_teaching_on_the_continuation_1884() {
     if single_mode() {
         let svg = run_with_local_backend("field_write_return_in_line_1349").timeline_panel_string();
-        check_review_tip(&svg, "p.name@L22-24:branch_line:full_privilege_gray",
+        // (B2: the arm's lane runs on its exit edge to the join's site (L23)
+        // in the state the write leaves, then the gray stretch.)
+        check_review_tip(&svg, "p.name@L22-23:branch_line:full_privilege",
+            &["p.name is the owner of the resource"], &["p.name was moved out", "p.name can't be used until the borrow ends"]);
+        check_review_tip(&svg, "p.name@L23-24:branch_line:full_privilege_gray",
             &["Some(a) branch"], &["p.name was moved out", "p.name can't be used until the borrow ends"]);
         check_review_tip(&svg, "p.name@L22-23:branch_line:revoked_privilege",
             &["p.name is the owner of the resource", "mutably borrowed along with p by r"], &["p.name was moved out"]);
@@ -53049,7 +53059,8 @@ fn p4_temporary_alternatives_share_one_move_with_two_remainders() {
             && m["after"] == expected));
     }
     check_review_tip(&rv.timeline_panel_string(), "(temporary)@L85:dot:move",
-        &["Depending on which alternative matched", "nothing left to drop", "still owns part"],
+        if single_mode() { &["Part of (temporary)'s value is moved out into x", "what is left in (temporary) to drop depends on the path"] }
+        else { &["Depending on which alternative matched", "nothing left to drop", "still owns part"] },
         &["(temporary) keeps the rest"]);
     let arrays = run_with_local_backend("temporary_let_else_update_matched_field");
     let temps = fact_body(arrays.facts().unwrap(), "main")["temps"].as_array().unwrap();
@@ -53062,7 +53073,8 @@ fn p4_temporary_guarded_drop_and_promoted_operands() {
     // ElaborateDrops checks the payload's boolean flag after the guard.
     let split = run_with_local_backend("scrutinee_temp_split_1386");
     check_review_tip(&split.timeline_panel_string(), mode_text("(temporary)@L41:dot:branch_join+temporary_drop", "(temporary)@L41:dot:temporary_drop+branch_join"),
-        &["whatever that arm's pattern didn't move out of it", "runtime drop flag"], &[]);
+        if single_mode() { &["with what is left of its value (the parts not moved out)", "runtime drop flag"] }
+        else { &["whatever that arm's pattern didn't move out of it", "runtime drop flag"] }, &[]);
     // Only Ok reaches this break, and its only String was moved to s.
     let loop_body = fact_body(split.facts().unwrap(), "while_let");
     assert!(!row_facts(loop_body, 132).iter().any(|f| f["ev"] == "TempDrop"));
@@ -53124,8 +53136,16 @@ fn constructor_articles_follow_pronunciation_1950() {
         (10, "ok", "an Ok", "a Ok"),
         (11, "err", "an Err", "a Err"),
     ] {
-        let must_contain = format!("{correct} value holding the value number() returns");
         let must_not_contain = format!("{incorrect} value");
+        // (Single mode states the construction on the binding's dot; its
+        // arrow states the copy into the payload.)
+        if single_mode() {
+            let ctor = correct.split_once(' ').map_or(correct, |(_, c)| c);
+            let must_contain = format!("{binding} is bound to a new {ctor} value holding the value number() returns");
+            check_review_tip(&fixture, &format!("{binding}@L{row}:dot:"), &[&must_contain], &[&must_not_contain]);
+            continue;
+        }
+        let must_contain = format!("{correct} value holding the value number() returns");
         for id in [format!("{binding}@L{row}:dot:copy"), format!("number>{binding}@L{row}:arrow:copy")] {
             check_review_tip(&fixture, &id, &[&must_contain], &[&must_not_contain]);
         }
@@ -53143,24 +53163,31 @@ fn direct_constructor_dot_uses_the_pronounced_article_1950() {
     let svg = run_with_local_backend("constructor_articles_1950").timeline_panel_string();
     // MIR builds Number::One from a constant.
     check_review_tip(&svg, "direct@L18:dot:acquire",
-        &["direct is initialized with a One value"], &["an One value"]);
+        &[mode_text("direct is initialized with a One value", "direct is bound to a new One value holding 2")], &["an One value"]);
 }
 
 #[test]
 fn scrutinee_constructor_dot_uses_the_pronounced_article_1950() {
     let svg = run_with_local_backend("constructor_articles_1950").timeline_panel_string();
     // One names Option::Some here. The successful pattern copies its field.
-    check_review_tip(&svg, "inside@L19:dot:copy",
-        &["inside is initialized with the value inside a One value"],
-        &["an One value", "One() returns"]);
+    check_review_tip(&svg, mode_text("inside@L19:dot:copy", "inside@L19:dot:"),
+        &[mode_text("inside is initialized with the value inside a One value", "inside is bound to the value inside a new One value: a copy of n")],
+        &["an One value", "One() returns", "Some value"]);
 }
 
 #[test]
 fn temp_review_guarded_drop_keeps_scope_and_payload_distinct() {
     let rv = run_with_local_backend("scrutinee_temp_split_1386");
-    check_review_tip(&rv.timeline_panel_string(), mode_text("(temporary)@L41:dot:branch_join+temporary_drop", "(temporary)@L41:dot:temporary_drop+branch_join"),
+    // Single mode: the drop dot names the temporary's creator and says what the
+    // arm left in it (the parts its pattern didn't move out) and the drop flag.
+    let id = mode_text("(temporary)@L41:dot:branch_join+temporary_drop", "(temporary)@L41:dot:temporary_drop+branch_join");
+    let wanted: &[&str] = if single_mode() {
+        &["the temporary created by make_opt(), is dropped here", "with what is left of its value (the parts not moved out)", "runtime drop flag"]
+    } else {
         &["goes out of scope when the match ends", "after the arm that ran",
-          "whatever that arm's pattern didn't move out of it", "if anything still needs dropping", "runtime drop flag"],
+          "whatever that arm's pattern didn't move out of it", "if anything still needs dropping", "runtime drop flag"]
+    };
+    check_review_tip(&rv.timeline_panel_string(), id, wanted,
         &["This temporary Option<String> is dropped when the match ends"]);
 }
 
@@ -53194,7 +53221,7 @@ fn temp_review_promoted_call_argument_has_no_local_drop() {
         assert!(!titles.iter().any(|s| s.contains(false_text)), "{false_text}");
     }
     assert!(rv_elements(&rv.timeline_panel_string(), "(temporary)@L25:").iter()
-        .any(|(_, t, ..)| t.contains(mode_text("goes out of scope", "temporary value is dropped here"))), "the runtime Err still ends");
+        .any(|(_, t, ..)| t.contains(mode_text("goes out of scope", "the temporary created by Err(message), is dropped here"))), "the runtime Err still ends");
 }
 
 #[test]
@@ -53242,7 +53269,7 @@ fn temp_review_cleanup_follows_each_propagating_edge() {
     let svg = rv.timeline_panel_string();
     check_review_tip(&svg, "(temporary)@L61:dot:owner_go_out_of_scope", &[
         "this call never returns",
-        "kept alive past the end of its statement",
+        mode_text("kept alive past the end of its statement", "kept this temporary alive past the end of its statement"),
         "If the call unwinds, the temporary is dropped during cleanup",
     ], &[]);
     assert!(rv_elements(&svg, "(temporary)@L62:dot:owner_go_out_of_scope").is_empty(),
@@ -54501,7 +54528,9 @@ fn p4_owner_review_copy_and_ownership_survive_a_shared_borrow() {
         // The guard's shared borrow and Copy both occur at L4. Its dot
         // carries sharing; the adjacent interval retains the Copy lesson.
         check_review_tip(&svg, "n@L4:dot:", &["value is immutably borrowed", "value is no longer immutably borrowed", "Copy from n to x"], &["moved out"]);
-        check_review_tip(&svg, "n@L2-4:line:", &["n holds a copyable value"], &["moved out"]);
+        // (B2: a run never crosses a site; the match's fork at L3 is one.)
+        check_review_tip(&svg, "n@L2-3:line:", &["n holds a copyable value"], &["moved out"]);
+        check_review_tip(&svg, "n@L3-4:line:", &["n holds a copyable value"], &["moved out"]);
         check_review_tip(&svg, "n@L4-5:line:", &["n holds a copyable value"], &["moved out", "borrowed"]);
         let svg = run_with_local_backend("book/c6_05_match_on_ref").timeline_panel_string();
         check_review_tip(&svg, "opt@L3-4:branch_line:partial_privilege#2",
@@ -54807,9 +54836,10 @@ fn issue_1954_inline_closure_returns_whole_value_to_at_binding() {
 #[test]
 fn issue_1954_inline_closure_copy_inside_constructor() {
     let svg = run_with_local_backend("rv3_1954_inline_calls").timeline_panel_string();
-    check_review_tip(&svg, "result@L38:dot:copy",
-        &["result is initialized with a Some value holding the value the inline closure returns"],
-        &["the inline closure()", "resource"]);
+    check_review_tip(&svg, mode_text("result@L38:dot:copy", "result@L38:dot:"),
+        &[mode_text("result is initialized with a Some value holding the value the inline closure returns",
+            "result is bound to a new Some value holding the value the inline closure call returns")],
+        &["the inline closure()", "resource", "result is given the value the closure call returns"]);
 }
 
 #[test]
@@ -55657,7 +55687,9 @@ fn issue_1966_projected_holder_reaches_its_release() {
 #[test]
 fn issue_1966_owned_value_reaches_its_break_drop() {
     let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
-    let drop = "Its resource is dropped";
+    // (Single, geoC: the drop at the body's `}` is the `break`'s, stated
+    // with its exit: "…, w goes out of scope here; w's resource is dropped".)
+    let drop = if single { "w's resource is dropped" } else { "Its resource is dropped" };
     let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
     let marks = drawn_clauses(&svg, "w", "22");
     let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains(drop))
@@ -55780,7 +55812,7 @@ fn issue_1966_temporaries_start_at_their_creation() {
     for (fixture, acquisition, clause, drop_mark, drop_clause) in [
         ("book/c8_15_vec_for_by_value", "(temporary)@L3:dot:acquire",
             "The iterator lives through the loop and is dropped when the loop exits",
-            "(temporary)@L5:dot:temporary_drop", "is dropped when the `for` loop ends"),
+            "(temporary)@L5:dot:temporary_drop", mode_text("is dropped when the `for` loop ends", "is dropped here, when the `for` loop ends")),
         ("book/c10_03_trait_impl", "(temporary)@L18:dot:acquire+temporary_drop",
             "holds the value that summarize returns",
             "(temporary)@L18:dot:acquire+temporary_drop", "is dropped at the end of this statement"),
@@ -57106,9 +57138,9 @@ fn single_copy_and_write_contract_1966() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let cases: &[(&str, &str, usize, &[&str], &[&str])] = &[
         ("book/c5_04_struct_update", "user2", 16,
-            &["A value is copied for a component of user2"], &["user2 is bound to a copyable value", "user2 is assigned a copy of user1"]),
+            &[mode_text("A value is copied for a component of user2", "a new User value holding a copy of user1.active, user1.username (moved in)")], &["user2 is bound to a copyable value", "user2 is assigned a copy of user1"]),
         ("copy_write_contract_1966", "new", 8,
-            &["A value is copied for a component of new"], &["new is bound to a copyable value", "new is assigned a copy of old"]),
+            &[mode_text("A value is copied for a component of new", "a new Packet value holding a copy of old.flag and the resource returned by String::from")], &["new is bound to a copyable value", "new is assigned a copy of old"]),
         ("deref_assign_copy", "r", 6,
             &["*r is assigned a new value through r, changing x"], &["r is given a copy", "r mutably borrows"]),
         ("deref_assign_copy", "r", 7,
@@ -58367,7 +58399,11 @@ fn geometry_model_contract_geop1() {
     // table has no cell there) and touches no parameter, so n's line runs
     // on through its rows; it doesn't stop at L7 and start again at L12.
     let svg = run_with_local_backend("rv3_shadowed_call_arguments").timeline_panel_string();
-    assert!(has(&svg, "n@L7-12:line:full_privilege"), "n's line across the unreachable arm");
+    // D15 (geoB2): the runtime path jumps over the dead arm's rows, so n's
+    // line is a run up to the arm (L7-8) and a jump stroke beside its rows (L8-12).
+    assert!(has(&svg, "n@L7-8:line:full_privilege"), "n's line up to the unreachable arm");
+    assert!(svg.contains("data-rv-jump=\"true\" data-rv-id=\"n@L8-12:line:full_privilege\""),
+        "n's jump stroke beside the unreachable arm");
     // Two bindings named x (L9's `if let`, L11's `else if let`) share one
     // column: the column draws both MIR locals, not the one whose rows
     // happen to overlap its history most.
@@ -59159,7 +59195,9 @@ fn single_s2_binding_exists_from_its_completed_let() {
     assert!(single_scope_row_text(fx, 39, Some("s")).contains(acquired));
     // Loop initializer: the `break` value is the loop's.
     let lp = single_scope_row_text(fx, 45, Some("s"));
-    assert!(lp.contains("The loop's value owns a resource; s is initialized with it when the loop ends"), "{lp}");
+    // (B2/D10: the pass going round shares the break's lane, so the break's
+    // dot names its path.)
+    assert!(lp.contains("If the loop ends through the `break` at L45, the loop's value owns a resource; s is initialized with it when the loop ends"), "{lp}");
     assert!(!lp.contains("s acquires ownership") && !lp.contains("s is the owner"), "{lp}");
     assert!(single_scope_row_text(fx, 46, Some("s")).contains(acquired));
     // Same row: the `let` finishes, then s moves into drop, then its scope
@@ -59224,7 +59262,8 @@ fn single_t2_call_results_keep_their_target() {
         ("Box::new>Box::new@L25:arrow:move", "The value returned by Box::new is moved into a List value passed to Box::new", "Box::new is passed to Box::new"),
         ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (nothing is copied), now owned by b", "Move from Rc::clone to b"),
         ("f@L19:dot:", "The caller receives the value returned by f", "f's value is moved"),
-        ("v@L28:dot:", "v receives the value returned by vec!", "moved"),
+        // (D21: a macro creates its value; it has no callee the student wrote.)
+        ("v@L28:dot:", "v receives the value created by vec!", "returned by vec!"),
         ("s@L29:dot:", "s receives the value returned by format!", "moved"),
     ] {
         let t = text(id);
@@ -59562,8 +59601,8 @@ fn single_y2_resource_initialization_keeps_capture_and_return_origin() {
     // closure called is named, as written: `c()`.)
     let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
     let title = tooltip_of_id(&svg, "s2@L5:dot:").unwrap();
-    assert_review_title(&title, &["The block's value is the resource c() returns; s2 is initialized with it when the block ends"],
-        &["copyable", "s2 acquires ownership", "s2 is given"]);
+    assert_review_title(&title, &["The block's value is the resource c returns; s2 is initialized with it when the block ends"],
+        &["copyable", "s2 acquires ownership", "s2 is given", "c() returns"]);
     let title = tooltip_of_id(&svg, "s2@L7:dot:").unwrap();
     assert_review_title(&title, &["s2 acquires ownership of a resource here, where its `let` finishes"], &["copyable"]);
 }
@@ -59998,7 +60037,9 @@ fn single_marks_bind_their_mir_identities() {
     // match arm's `break m.name` (MIR `bb9[0]: _2 = move (_4.0)`), and the
     // break exit's drop of m runs after it (`bb9[1]: drop(_4)`, exit
     // bb9[0]). The arrow to r starts at one of that dot's own sites.
-    let k031 = "m.name@L48:dot:move+owner_go_out_of_scope";
+    // (geoB: the move and the drop are the break's exit path's, on the
+    // field's live line, D10; the mark is no longer on a dead column.)
+    let k031 = "m.name@L48:dot:exit_path_move+exit_path_scope_end";
     has("break_field_out_1280", k031, &["Move@bb9[0]/_4.0", "Drop@bb9[1]^bb9[0]/_4"], &[]);
     let arrow = mark("break_field_out_1280", "m.name>r@L48:arrow:move");
     assert!(rv_tokens(&arrow, "effect").contains("Move@bb9[0]/_4.0"), "K031 arrow: {arrow:?}");
@@ -60010,7 +60051,11 @@ fn single_marks_bind_their_mir_identities() {
     // for both early exits. The `return` at L9 (exit bb14[3], after `s.len()`
     // releases v's loans on `bb9[11] -> bb12`) and the `?` at L8 (exit
     // bb10[4]) each bind their own occurrence of it.
-    has("try_in_branch", "v@L9:dot:static_reacquire+exit_path_drop",
+    // (geoB: the `?`'s Continue path is the `if` arm going on, so the
+    // `return`'s drop is that arm's own path end, not an exit-path note.
+    // intG: with task C's binding the clause is on this mark, worded for the
+    // `return` ("If the function returns through the `return` at L9").)
+    has("try_in_branch", "v@L9:dot:static_reacquire+owner_go_out_of_scope",
         &["BorrowEnd@bb9[11]~bb12[0]/loan0", "Drop@bb20[1]^bb14[3]/_1"], &["Drop@bb20[1]^bb10[4]/_1"]);
     has("try_in_branch", "v@L8:dot:owner_go_out_of_scope+conditional_release",
         &["Drop@bb20[1]^bb10[4]/_1"], &["Drop@bb20[1]^bb14[3]/_1"]);
@@ -60026,9 +60071,13 @@ fn single_marks_bind_their_mir_identities() {
         ("site_identity_pins", 20, "loan0", "bb3[1]", "bb5[3]~bb5[4]", "bb4[2]~bb6[0]"),
     ] {
         let (attempt, success, failure) = (format!("Borrow@{attempt}/{loan}"), format!("BorrowEnd@{success}/{loan}"), format!("BorrowEnd@{failure}/{loan}"));
-        has(fixture, &format!("opt@L{row}:dot:static_lend"), &[&attempt], &[&success, &failure]);
-        let (success_mark, failure_mark) = if row == 4 { ("static_reacquire+move", "conditional_release") } else { ("move+conditional_release", "static_reacquire") };
-        has(fixture, &format!("opt@L{row}:dot:{success_mark}"), &[&success], &[&attempt, &failure]);
+        // (geoB: the attempt is the guarded arm's, on its lane, K279/K280;
+        // with the success on the same row it shares that arm's mark, which
+        // binds both. The failure is the next arm's, a mark of its own.
+        // Separate dots for two phases on one lane and row are the joint
+        // layout's.)
+        let (arm_mark, failure_mark) = if row == 4 { ("static_lend+static_reacquire+move", "conditional_release") } else { ("static_lend+static_reacquire+move", "static_reacquire") };
+        has(fixture, &format!("opt@L{row}:dot:{arm_mark}"), &[&attempt, &success], &[&failure]);
         has(fixture, &format!("opt@L{row}:dot:{failure_mark}"), &[&failure], &[&attempt, &success]);
     }
 
@@ -60201,7 +60250,8 @@ fn single_d2_box_allocation_after_payload_move() {
         .any(|f| f["ev"] == "Drop" && f["path"] == "value" && f["at_reassign"] == true && f["how"] == "drops_if_init"));
     for (fixture, mark) in [
         ("box_contents_maybe_moved_join_921", "b@L45:dot:"),
-        ("box_payload_whole_move_898", "b2@L19:dot:move"),
+        // (B2: the guard's release on the x path shares the move's dot.)
+        ("box_payload_whole_move_898", "b2@L19:dot:static_reacquire+move"),
         ("box_plain_contents_scope_end_929", "b@L15:dot:"),
         ("issue_1909_review_drop", "b@L2:dot:"),
         ("scope_drop_review", "b@L6:dot:"),
@@ -60244,11 +60294,14 @@ fn single_n2_notes_follow_compiler_reachability() {
     }
     // A region that never runs: one note on each column beside it (the
     // `else` lane, write's stroke), with its compiler cause.
-    for id in ["old@L20-25:branch_line:full_privilege_gray", "write@L20-25:line:"] {
-        assert!(tip(id).contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"), "{id}: {}", tip(id));
-    }
+    assert!(tip("old@L20-25:branch_line:full_privilege_gray").contains("The code from L22 to L24 never runs: the condition at L20 is always `true`. The borrow checker still checks it"),
+        "{}", tip("old@L20-25:branch_line:full_privilege_gray"));
+    // (D15: write's runtime path jumps beside the rows that never run.)
+    assert!(tip("write@L21-25:line:").contains("write holds a copyable value. This path goes around L22\u{2013}L24, code that never runs (the borrow checker still checks it)"),
+        "{}", tip("write@L21-25:line:"));
     // A guard that always fails: its arm's body never runs; s keeps its value.
-    assert!(tip("s@L33-37:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-37:branch_line:"));
+    // (B2: the arm's run ends at the join's site, L36.)
+    assert!(tip("s@L33-36:branch_line:").contains("The code on L34 never runs: the condition at L33 is always `false`"), "{}", tip("s@L33-36:branch_line:"));
     assert!(tip("s@L37:dot:").contains("s still holds its value at runtime"), "{}", tip("s@L37:dot:"));
     assert!(tip("s@L38:dot:").contains("Its resource is dropped"), "{}", tip("s@L38:dot:"));
     // Nested loops: the outer `loop` never goes round; its note, on a row of
@@ -60258,7 +60311,8 @@ fn single_n2_notes_follow_compiler_reachability() {
     assert!(!v.contains("through this loop, and it never runs a second"), "{v}");
     assert!(tip("s@L44:dot:").contains("one pass through this loop, which may run many times"), "{}", tip("s@L44:dot:"));
     // The shadowed arm: rustc's imaginary edge is its only way in.
-    assert!(tip("k@L56-61:line:").contains("The code from L58 to L60 never runs: the pattern at L56 always matches"), "{}", tip("k@L56-61:line:"));
+    // (D15: k's runtime path jumps beside the shadowed arm's rows.)
+    assert!(tip("k@L57-61:line:").contains("This path goes around L58\u{2013}L60, code that never runs"), "{}", tip("k@L57-61:line:"));
     // Nothing drawn beside the dead `else`: the note is in the margin.
     assert!(tip("@L69:note").contains("The code from L68 to L69 never runs: the condition at L66 is always `true`"), "{}", tip("@L69:note"));
 }
@@ -60559,7 +60613,8 @@ fn single_intu7_staged_values_reach_transports_receipts_and_slants() {
     check_review_tip(&svg, "z@L8:dot:", &["Move from z to the value being prepared for outer"], &[]);
     no_clause(&svg, "z@L8:dot:", &["Move from z to outer"]);
     let svg = run_with_local_backend("assign_block_reborrow_1486").timeline_panel_string();
-    check_review_tip(&svg, "v2@L30:dot:", &["the value being prepared for v2 receives the value returned by vec!"], &[]);
+    // (D21: `vec!` creates its value.)
+    check_review_tip(&svg, "v2@L30:dot:", &["the value being prepared for v2 receives the value created by vec!"], &["returned by vec!"]);
     no_clause(&svg, "v2@L30:dot:", &["v2 receives"]);
     let svg = run_with_local_backend("borrow_ends_at_condition_exit_1525").timeline_panel_string();
     let slants = rv_elements(&svg, "n@L80-81:branch_line:");
@@ -60701,7 +60756,10 @@ fn single_mf1_marks_inside_their_own_initializer_describe_the_value() {
     let mut failures = Vec::new();
     // (fixture, var, elem, line, line_end, must contain, must not contain)
     for (fixture, var, elem, line, line_end, want, wrong) in [
-        ("book/m_04_loop_break_string", "s", "dot", 6, None, "The loop's value owns a resource; s is initialized with it when the loop ends", "s acquires ownership"),
+        // (B2: the pass's latch runs on the break row's lane, so the break's
+        // dot says which way the loop ends, D10: "If the loop ends through
+        // the `break` at L6, the loop's value …".)
+        ("book/m_04_loop_break_string", "s", "dot", 6, None, "If the loop ends through the `break` at L6, the loop's value owns a resource; s is initialized with it when the loop ends", "s acquires ownership"),
         ("book/m_11_unreachable_arm", "s", "dot", 4, None, "This branch's value owns a resource; it is stored in s after the branches join", "s acquires ownership"),
         ("book/m_11_unreachable_arm", "s", "dot", 5, None, "This branch's value owns a resource; it is stored in s after the branches join", "s acquires ownership"),
         ("tuple_elem_holder_1454", "k.0", "branch_line", 36, Some(37), "This branch's value is a copyable value; it is stored in k.0 after the branches join", "k.0 owns"),
@@ -60885,7 +60943,12 @@ fn single_ends1_end_reasons_and_paths() {
         ("book/c15_01_box_deref", "x@L4:dot:", &["On one path inside this macro invocation: x's value is no longer immutably borrowed"],
             &["On an outgoing branch, x's", "On the If path: x's", "On the Else path: x's"]),
         // A `?`'s outcome is named (its desugared arms are struct patterns).
-        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value (on the successful `?` at L2:C13 path)"], &["(on this control-flow path)"]),
+        // (intG: B2 draws the `?`'s Continue path as the leg going on, so the
+        // binding's dot has no arm of its own to name: the qualifier is
+        // gone; the early-return path's own clauses still name theirs. The
+        // effects before the `?`'s switch can't be told apart from those
+        // after it on that leg, so no qualifier is guessed.)
+        ("book/c9_04_question_option", "x@L2:dot:", &["x is bound to a copyable value"], &["(on this control-flow path)", "(on the early-return"]),
         // One release arrow for ends on both arms of a one-line `if`.
         ("rv3_facts_review_1833", "r>x@L20:arrow:", &["On the If and Else paths: r's mutable borrow of x ends."], &[]),
     ] {
@@ -60963,7 +61026,8 @@ fn single_wt1_destructuring_let_binds_where_it_finishes() {
     check_review_tip(&svg, "t@L14:dot:", &["t's resource is moved into the block's value; a and _b get their values from it when the block ends"], &["moved to a"]);
     check_review_tip(&svg, "p@L21:dot:", &["p's resource is moved into this branch's value; after the branches join, x and y get their values from it"], &["moved to x"]);
     check_review_tip(&svg, "f@L40:dot:", &["after the branches join, a, b and k get their values from it", "Move from f to the value being prepared for a"], &["a.0.0"]);
-    check_review_tip(&svg, "a@L53:dot:", &["The loop's value owns a resource; a and b get their values from it when the loop ends"], &["a acquires"]);
+    // (B2/D10: the break's dot names its path; the pass goes round on its lane.)
+    check_review_tip(&svg, "a@L53:dot:", &["If the loop ends through the `break` at L53, the loop's value owns a resource; a and b get their values from it when the loop ends"], &["a acquires"]);
     for (var, line) in [("a", 12), ("a", 14), ("x", 20), ("x", 21), ("x", 23), ("s", 30), ("a", 39), ("a", 51), ("a", 53), ("a", 61)] {
         assert!(!acquires(&svg, var, line), "{var}@L{line} acquires inside its initializer");
     }
@@ -61035,11 +61099,12 @@ fn single_wt1_same_named_bindings_are_told_apart() {
 #[test]
 fn single_wt1_one_receipt_clause_per_transfer() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
-    let receipts = |tip: &str| tip.split('•').filter(|c| c.contains("receives the value returned by")).count();
+    let receipts = |tip: &str| tip.split('•').filter(|c| c.contains("receives the value returned by") || c.contains("receives the value created by")).count();
     for (fixture, id, clause) in [
         ("closure_capture_arm_tail_1523", "s5@L22:dot:", "On the Else path: the value being prepared for s5 receives the value returned by String::from"),
         ("closure_capture_arm_tail_1523", "t4@L44:dot:", "On the Else path: the value being prepared for t4 receives the value returned by String::from"),
-        ("holder_closure_ref", "v@L2:dot:", "v receives the value returned by vec!"),
+        // (D21: `vec!` creates its value.)
+        ("holder_closure_ref", "v@L2:dot:", "v receives the value created by vec!"),
         ("branch_call_ref_match", "a@L4:dot:", "a receives the value returned by String::from"),
     ] {
         let svg = run_with_local_backend(fixture).timeline_panel_string();
@@ -61237,8 +61302,10 @@ fn single_mf4_receiver_kinds_box_contents_captures_and_nested_references() {
         check_review_tip(&svg, &format!("b@L{row}:dot:move"), &["Moving the contents does not move the Box", "*b's resource is moved to the caller"],
             &["• b's resource is moved"]);
     }
-    check_review_tip(&svg, "b@L9:dot:", &["b goes out of scope. Its contents were moved out earlier, so the Box doesn't drop them"],
-        &["its value was moved out earlier"]);
+    // (geoC: the scope end is the `return`'s own exit clause; intG: worded
+    // for a Box whose contents left, never "(including the String it holds)".)
+    check_review_tip(&svg, "b@L9:dot:", &["b goes out of scope here. Its contents were moved out earlier, so the Box doesn't drop them"],
+        &["its value was moved out earlier", "including the String it holds"]);
     let svg = run_with_local_backend("rv3_arrow_operand_provenance").timeline_panel_string();
     check_review_tip(&svg, "f@L15-16:line:", &["f holds a closure resource that owns 1 captured resource"], &["captured value by value"]);
     let svg = run_with_local_backend("double_deref_receiver_952").timeline_panel_string();
@@ -61310,8 +61377,8 @@ fn single_tx1_owner_holders_captures_and_never_returning_cleanup() {
     check_review_tip(&svg, "slots@L27-28:line:", &["slots's resource is being shared"], &["index holds", "by index"]);
     let svg = run_with_local_backend("book/c13_02_fnonce_move_return").timeline_panel_string();
     check_review_tip(&svg, "f@L3-4:line:", &["The closure captures s by value"], &[]);
-    check_review_tip(&svg, "t@L4:dot:acquire", &["t acquires ownership of the resource f() returns", "t receives the value returned by f"],
-        &["previously taken", "the closure call returns"]);
+    check_review_tip(&svg, "t@L4:dot:acquire", &["t acquires ownership of the resource f returns", "t receives the value returned by f"],
+        &["previously taken", "the closure call returns", "f() returns"]);
     let svg = run_with_local_backend("book/c13_03_fnmut_counter").timeline_panel_string();
     check_review_tip(&svg, "inc@L4-5:line:", &["The closure captures count by mutable reference"], &[]);
     // (`break 'blk Some(c())` stores a Some value, not what c returns.)
@@ -61554,7 +61621,8 @@ fn single_mf5_path_true_ends_holders_alternatives_depth_scope_ends() {
     // 7.
     let svg = run_with_local_backend("loop_value_returned_1171").timeline_panel_string();
     check_review_tip(&svg, "b@L37:dot:", &["b goes out of scope. Its resource is dropped"], &["moved out earlier"]);
-    check_review_tip(&svg, "b@L33:dot:", &["No resource is dropped"], &[]);
+    // (geoC: stated as the exit's own clause, "…; no resource is dropped".)
+    check_review_tip(&svg, "b@L33:dot:", &["b goes out of scope here; no resource is dropped"], &[]);
     // 8.
     for (fixture, id, holder) in [("known_bugs/1123_self_reslice", "slice@L6:dot:", "slice"),
         ("reslice_in_place_1123", "r@L28:dot:", "r"), ("reslice_in_place_1123", "slice@L7:dot:", "slice"),
@@ -61568,4 +61636,573 @@ fn single_mf5_path_true_ends_holders_alternatives_depth_scope_ends() {
     for (id, tip, ..) in rv_elements_by_id(&svg, "f@L13:") {
         assert!(!tip.contains("f goes out of scope"), "{id}: {tip}");
     }
+}
+
+/// fx1, the follow-ups of the intU10 report (each fails on intU10):
+/// 1. `let [first, .., last] = *b;` moves elements 0 and 2 of the Box's
+///    array. The Box, and element 1, are still dropped at the end of the
+///    function; intU10 said "b's resource is moved." (the same for
+///    assignment_review_p4's `let [first, _] = *boxed_array;`, one
+///    element). A tuple or struct taken apart through `*b` names its
+///    moved field, as before.
+/// 2. `again.0 = &n` stores a new loan of n in maker through `again`;
+///    `item` holds the older reference (`once(self.0)`), so a holder list
+///    for this loan doesn't name `item`, nor `again` (a reference to
+///    maker, which holds it).
+/// 3. `u + &v` as a function's tail: the arrow to the caller carries the
+///    result of the expression, "Move from the result of `u + &v`", not a
+///    value named `+`.
+/// 4. `Holder { name: &s1 }` coerces `&String` to `&str` (a `deref` call
+///    the compiler inserts); the student wrote no call, so the borrower is
+///    "an implicit dereference", not "the call deref()". `shelf.items[0]`
+///    is an index expression, `*guard` a dereference the student wrote.
+/// 5. `f()` calls a closure: "the resource `f` returns", as D17 names a
+///    callee as written, not "f()".
+#[test]
+fn single_fx1_item1_box_element_moves_are_partial() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "b@L22:dot:move", &[
+        "(*b)[0]'s resource is moved to first (part of b's resource)",
+        "(*b)[2]'s resource is moved to last (part of b's resource)",
+        "Moving the contents does not move the Box",
+    ], &["b's resource is moved.", "b's resource is moved to"]);
+    check_review_tip(&svg, "b.0@L27:dot:move", &["b.0's resource is moved to x"], &["b's resource is moved."]);
+    check_review_tip(&svg, "b.left@L31:dot:move", &["b.left's resource is moved to left"], &["b's resource is moved."]);
+    let svg = run_with_local_backend("edition2024/assignment_review_p4").timeline_panel_string();
+    check_review_tip(&svg, "boxed_array@L46:dot:move", &["(*boxed_array)[0]'s resource is moved to first (part of boxed_array's resource)"],
+        &["boxed_array's resource is moved."]);
+}
+
+#[test]
+fn single_fx1_item2_holder_lists_name_only_holders_of_this_loan() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "n@L39:dot:static_lend", &["n's value is immutably borrowed by again.0 or maker;"], &["item", "or again"]);
+    let svg = run_with_local_backend("p4_iterator_review").timeline_panel_string();
+    check_review_tip(&svg, "n@L117:dot:static_lend", &["n's value is immutably borrowed by again.0 or maker;"], &["item", "or again"]);
+}
+
+#[test]
+fn single_fx1_item3_return_arrows_name_the_operator_expression() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    let arrows: Vec<_> = rv_elements(&svg, "").into_iter().filter(|(_, tip, ..)| tip.contains("to the caller") && tip.contains("Move from")).collect();
+    assert!(arrows.iter().any(|(_, tip, ..)| tip.contains("Move from the result of u + &v to the caller")), "{arrows:?}");
+    assert!(arrows.iter().all(|(_, tip, ..)| !tip.contains("Move from + ")), "{arrows:?}");
+    for name in ["operator_result_destination_1351", "string_add_in_fn", "if_else_both_return"] {
+        let svg = run_with_local_backend(name).timeline_panel_string();
+        for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("Move from + "), "{name} {id}: {tip}"); }
+    }
+}
+
+#[test]
+fn single_fx1_item4_borrowers_are_never_a_trait_method() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "s1@L48:dot:static_lend", &["s1's resource is immutably borrowed by an implicit dereference"], &["deref()", "the call deref"]);
+    let svg = run_with_local_backend("holder_borrows_1094").timeline_panel_string();
+    check_review_tip(&svg, "shelf.items@L47:dot:", &["shelf.items's resource is immutably borrowed by the index shelf.items[0]"], &["index()", "the call index"]);
+    let svg = run_with_local_backend("p4_note_review").timeline_panel_string();
+    check_review_tip(&svg, "guard@L48:dot:", &["guard's resource is mutably borrowed by *guard"], &["deref_mut()", "the call deref_mut"]);
+    let svg = run_with_local_backend("p4_arm_review").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("the call eq()"), "{id}: {tip}"); }
+}
+
+#[test]
+fn single_fx1_item5_closure_results_name_the_callee_as_written() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = run_with_local_backend("fx1_intu10_followups").timeline_panel_string();
+    check_review_tip(&svg, "r@L56:dot:acquire", &["r acquires ownership of the resource f returns"], &["f() returns"]);
+    let svg = run_with_local_backend("closure_call_result").timeline_panel_string();
+    for (id, tip, ..) in rv_elements(&svg, "") { assert!(!tip.contains("add_one() returns"), "{id}: {tip}"); }
+}
+
+// st1: a `for` loop's iterator needs drop, so it is a place with a stroke
+// from its creation (the `into_iter` call's result) to its drop at the
+// loop's end. Fails on intU8, where only the drop dot existed.
+#[test]
+fn st1_for_iterator_temporary_has_a_stroke_between_creation_and_drop() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c8_15_vec_for_by_value").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L3:dot:acquire", &["A temporary holds the iterator that into_iter returns"], &["holds a value"]);
+    check_review_tip(&svg, "(temporary)@L5:dot:temporary_drop",
+        &["the `for` loop's iterator", "is dropped here, when the `for` loop ends"], &["goes out of scope"]);
+    let strokes: Vec<_> = rv_elements(&svg, "(temporary)@L").into_iter().filter(|(id, ..)| id.contains(":line:")).collect();
+    assert!(!strokes.is_empty(), "the iterator has no stroke");
+    // The Vec's String elements are owned by the iterator: the stroke says it
+    // owns a resource (IntoIter<String> needs drop), not a bare "value".
+    assert!(strokes.iter().any(|(_, tip, ..)| tip.contains("is the owner of the resource")), "{strokes:?}");
+}
+
+/// st2: a binding given a newly built aggregate (a struct literal, a
+/// variant or tuple-struct constructor, a tuple, an array) says what was
+/// built, by the constructor as written, and what each operand is: moved
+/// in, copied, a reference, a call's result (D17) or a constant. The
+/// NLL MIR builds each from its operands (`_3 = Point { x: move _4, .. }`
+/// with `_4 = copy _1`; `_7 = Option::<String>::Some(move _8)` with `_8 =
+/// move _6`), and rustc agrees: using s, t2 or v afterwards is E0382, using
+/// x, y or n is fine, and mutating k while h is live is E0502. The closure
+/// and staged items replace false text: `Some((|| 7)())` is a Some value,
+/// not the closure's result.
+#[test]
+fn single_st2_constructions_say_what_was_built_and_from_what() {
+    if !single_mode() { return; }
+    let mut failures = Vec::new();
+    for (fixture, id, want, wrong) in [
+        ("constructor_provenance_st2", "p@L14:dot:", "p is bound to a new Point value holding a copy of x and a copy of y", "x (moved in)"),
+        ("constructor_provenance_st2", "o@L16:dot:", "o acquires ownership of a new One value holding s (moved in)", "a copy of s"),
+        ("constructor_provenance_st2", "s@L16:dot:", "s's resource is moved to a One value", "a Some value"),
+        ("constructor_provenance_st2", "t@L19:dot:", "t acquires ownership of a new tuple holding a copy of n and t2 (moved in)", "a copy of t2"),
+        ("constructor_provenance_st2", "h@L21:dot:", "h is bound to a new Holder value holding a shared reference to k and a copy of n", "a copy of k"),
+        // (D17/D21: a call's result is named by its callee as written.)
+        ("constructor_provenance_st2", "q@L22:dot:", "q acquires ownership of a new tuple holding the resource returned by make, 3 and the resource returned by String::from", "make() returns"),
+        // (D21: a nested aggregate names one inner level: the Some value, the
+        // array; not its operands flattened into the tuple's.)
+        ("constructor_provenance_st2", "nest@L24:dot:", "nest acquires ownership of a new tuple holding a Some value (which holds v (moved in)), an array (which holds a copy of x and a copy of y) and a None value", "2 more values"),
+        ("constructor_provenance_st2", "big@L25:dot:", "big is bound to a new tuple holding a copy of x, a copy of y and 3 more values", "big is a copy of"),
+        ("constructor_provenance_st2", "inside@L26:dot:", "inside is bound to the value inside a new One value: a copy of n", "n (moved in)"),
+        ("constructor_provenance_st2", "r@L32:dot:", "r is bound to a new Err value holding the unit value ()", "holding a tuple"),
+        ("constructor_articles_1950", "onerous@L9:dot:", "onerous is bound to a new Onerous value holding the value returned by number", "a Onerous"),
+        ("constructor_articles_1950", "direct@L18:dot:", "direct is bound to a new One value holding 2", "an One value"),
+        // D21: `Q { b: P { a: 6 } }` names the P (one inner level), not "a Q
+        // value holding 6"; a level below that is counted. `vec!` creates
+        // its value (a macro has no callee the student wrote).
+        ("constructor_provenance_st2", "qq@L43:dot:", "qq is bound to a new Q value holding a P value (which holds 6)", "Q value holding 6"),
+        ("constructor_provenance_st2", "rr@L44:dot:", "rr is bound to a new R value holding a Q value (which holds 1 value)", "R value holding 6"),
+        ("constructor_provenance_st2", "vv@L45:dot:", "vv receives the value created by vec!", "returned by vec!"),
+
+        ("rv3_1954_inline_calls", "result@L38:dot:", "result is bound to a new Some value holding the value the inline closure call returns",
+            "result is given the value the closure call returns"),
+        ("issue_1909_review_closure", "z@L13:dot:", "The block's value owns a resource: a new Some value holding the resource returned by c",
+            "The block's value is the resource the closure call returns"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let tips: Vec<String> = rv_elements(&svg, id).into_iter().map(|(_, tip, ..)| common::contract::clean(&tip)).collect();
+        if !tips.iter().any(|t| t.contains(want)) || tips.iter().any(|t| t.contains(wrong)) {
+            failures.push(format!("{fixture} {id}: want {want:?}, never {wrong:?}: {tips:#?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Task B (geoB): one painted mark of the single model, with the identity
+/// attributes it carries and its extent.
+struct GeobMark { id: String, var: String, kind: String, event: String, leg: String, state: String, tip: String, xs: (f64, f64), ys: (f64, f64) }
+
+fn geob_marks(svg: &str) -> Vec<GeobMark> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let plain = |t: &str| {
+        let mut out = String::new();
+        let mut tag = false;
+        for c in t.chars() {
+            match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} }
+        }
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    };
+    let mut out = Vec::new();
+    for n in doc.descendants().filter(|n| n.attribute("data-rv-id").is_some()) {
+        let a = |k: &str| n.attribute(k).unwrap_or("").to_owned();
+        let (mut xs, mut ys) = (Vec::new(), Vec::new());
+        for d in n.descendants() {
+            let num = |k: &str| d.attribute(k).and_then(|v| v.parse::<f64>().ok());
+            xs.extend(["x1", "x2", "cx"].into_iter().filter_map(num));
+            ys.extend(["y1", "y2", "cy"].into_iter().filter_map(num));
+            if let Some(p) = d.attribute("points") {
+                let nums: Vec<f64> = p.split([' ', ',']).filter_map(|w| w.parse().ok()).collect();
+                xs.extend(nums.iter().step_by(2));
+                ys.extend(nums.iter().skip(1).step_by(2));
+            }
+        }
+        if xs.is_empty() || ys.is_empty() { continue; }
+        let range = |v: &[f64]| (v.iter().copied().fold(f64::INFINITY, f64::min), v.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        out.push(GeobMark { id: a("data-rv-id"), var: a("data-rv-var"), kind: a("data-rv-kind"), event: a("data-rv-event"), leg: a("data-rv-leg"),
+            state: a("data-rv-state"), tip: n.attribute("data-tooltip-text").map(plain).unwrap_or_default(), xs: range(&xs), ys: range(&ys) });
+    }
+    out
+}
+
+impl GeobMark {
+    fn is_stroke(&self) -> bool { matches!(self.kind.as_str(), "line" | "branch_line") && !self.state.ends_with("_gray") }
+    /// A vertical stroke's end at (x, y): its x span holds x and one of
+    /// its y ends is y (within the dot's radius).
+    fn ends_at(&self, x: f64, y: f64) -> Option<bool> {
+        if !self.is_stroke() || self.xs.1 - self.xs.0 > 6.0 || x < self.xs.0 - 3.0 || x > self.xs.1 + 3.0 { return None; }
+        if (self.ys.1 - y).abs() <= 5.0 { Some(true) } else if (self.ys.0 - y).abs() <= 5.0 { Some(false) } else { None }
+    }
+}
+
+/// Every end of a live stroke of `var` meets a mark of `var` there: a dot,
+/// or another of its strokes (no line stops in empty space).
+fn geob_dangling_ends(marks: &[GeobMark], var: &str, rows: std::ops::RangeInclusive<u32>) -> Vec<String> {
+    let row = |m: &GeobMark| m.id.split("@L").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|r| r.parse::<u32>().ok());
+    let mine: Vec<&GeobMark> = marks.iter().filter(|m| m.var == var && row(m).is_some_and(|r| rows.contains(&r))).collect();
+    let mut out = Vec::new();
+    for s in mine.iter().filter(|m| m.is_stroke() && m.xs.1 - m.xs.0 <= 6.0) {
+        let x = (s.xs.0 + s.xs.1) / 2.0;
+        for y in [s.ys.0, s.ys.1] {
+            let dot = mine.iter().any(|d| d.kind == "dot" && (d.xs.0 - x).abs() <= 5.0 && (d.ys.0 - y).abs() <= 5.0);
+            let other = mine.iter().any(|o| !std::ptr::eq(*o, *s) && matches!(o.kind.as_str(), "line" | "branch_line")
+                && o.xs.0 <= x + 3.0 && o.xs.1 >= x - 3.0 && o.ys.0 <= y + 5.0 && o.ys.1 >= y - 5.0);
+            if !dot && !other { out.push(format!("{} ends at ({x}, {y})", s.id)); }
+        }
+    }
+    out
+}
+
+/// The dot `prefix` (its id starts so) with `event` among its events, and
+/// a live stroke of its column from `leg` (any leg when empty) ending at it
+/// from above.
+fn geob_connected_dot<'a>(marks: &'a [GeobMark], prefix: &str, event: &str, leg: &str) -> Option<&'a GeobMark> {
+    let var = prefix.split("@L").next().unwrap_or("");
+    marks.iter().filter(|m| m.kind == "dot" && m.id.starts_with(prefix) && m.event.split(' ').any(|e| e == event)).find(|d| {
+        let (x, y) = ((d.xs.0 + d.xs.1) / 2.0, (d.ys.0 + d.ys.1) / 2.0);
+        marks.iter().any(|s| s.var == var && (leg.is_empty() || s.leg == leg) && s.ends_at(x, y) == Some(true))
+    })
+}
+
+#[test]
+fn value_flow_edges_keep_exit_and_guard_identity_geob() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    // (Every pin is checked and every failure reported.)
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    // K031 / #431: `break m.name` (L48) moves the field into r on the
+    // iteration that ends the loop (the MIR move `_r = move (_m.0)` sits on
+    // the break's exit path, before the loop's exit block); the other arm
+    // goes round. The place doesn't fork: the move is drawn on the exit
+    // path with its condition, on m.name's live line (D10), not on a column
+    // the fork left dead. Base drew `move+owner_go_out_of_scope` at the
+    // trunk's x between two gray arms (event-on-dead-column).
+    for (fixture, prefix, clause) in [
+        // (S2: r doesn't exist until its `let` finishes; the break moves into
+        // the loop's value.)
+        ("break_field_out_1280", "m.name@L48:", "If the loop ends through the `break` at L48, m.name's resource is moved into the loop's value; r is initialized with it when the loop ends"),
+        ("loop_break_value_local", "k@L14:", "If the loop ends through the `break` at L14, k's resource is moved into the loop's value; r is initialized with it when the loop ends"),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = geob_marks(&svg);
+        match geob_connected_dot(&marks, prefix, "exit_path_move", "") {
+            None => check(false, format!("{fixture}: {prefix} exit-path move on a live line")),
+            Some(dot) => {
+                check(dot.tip.contains(clause), format!("{fixture}: {:?}", dot.tip));
+                let (x, y) = ((dot.xs.0 + dot.xs.1) / 2.0, (dot.ys.0 + dot.ys.1) / 2.0);
+                check(marks.iter().any(|s| s.var == dot.var && s.ends_at(x, y) == Some(false)),
+                    format!("{fixture}: the line goes on past the exit (the path that goes round still holds it)"));
+            }
+        }
+    }
+    // K279/K280: `Some(ref s) if n > 2` binds s (MIR: `_s = &((_o as Some).0)`
+    // in the guard's block, before the guard's switch) on the way into the
+    // guarded arm; a failing guard ends that loan and goes on to `_`. The
+    // lend is the guarded arm's attempt, on its lane, reached by a live
+    // stroke of that arm (22.0); the failing guard's release is the `_`
+    // arm's. Base drew the lend at the trunk's x inside the fork, where no
+    // line runs (event-on-dead-column, and one spot with the release).
+    for (fixture, event, release) in [("match_ref_guard_unused", "static_lend", "If this match guard fails, s's shared borrow"),
+        ("match_ref_mut_guard_last_use", "mutable_lend", "If this match guard fails, s's mutable borrow")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let marks = geob_marks(&svg);
+        let lend = geob_connected_dot(&marks, "o@L5:", event, "22.0");
+        check(lend.is_some_and(|l| l.tip.contains("borrowed by s")), format!("{fixture}: the guard's lend on the guarded arm's lane"));
+        let fail = marks.iter().find(|m| m.kind == "dot" && m.id.starts_with("o@L5:") && m.event.contains("conditional_release"));
+        check(fail.is_some_and(|f| f.tip.contains(release)), format!("{fixture}: the failing guard's release"));
+        if let (Some(lend), Some(fail)) = (lend, fail) {
+            check((fail.xs.0 - lend.xs.0).abs() > 10.0, format!("{fixture}: the attempt and the failing guard's release are on separate lanes"));
+        }
+    }
+    // K385: `let s = v.first()?;` inside `if flag { … }`. On the `?`'s
+    // Continue path s's loan of v (bb: `_s = move ((_c as Continue).0)`)
+    // is live up to `s.len()` at L9; the release (BorrowEnd after len
+    // returns) is that path's. The Continue arm is the `?`'s value: past
+    // it the path is the `if` arm's (15.0) going on, whose live line
+    // reaches the release. Base had no span there and drew the release on
+    // a dead column.
+    let svg = run_with_local_backend("try_in_branch").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(geob_connected_dot(&marks, "v@L9:", "static_reacquire", "15.0").is_some_and(|r| r.tip.contains("v's resource is no longer immutably borrowed")),
+        "try_in_branch: the release on the ?'s continuing path".to_owned());
+    // K373: `let p = part("a"); println!("{}", p.text);` — p.text holds a
+    // `&'static str` no local loan backs. MIR reads the field at L21
+    // (`_8 = &(_1.0)`), so it is in use from L20 to there; rustc's
+    // liveness is per local, and base, reading only the loans fields
+    // carry, drew p.text's formatting borrow on a column with no line.
+    let svg = run_with_local_backend("struct_field_from_literal_arg_1356").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    for (prefix, what) in [("p.text@L21:", "p.text"), ("q.0@L23:", "q.0"), ("t.a@L25:", "t.a")] {
+        check(geob_connected_dot(&marks, prefix, "static_lend", "").is_some(), format!("struct_field_from_literal_arg_1356: {what}'s use is reached by its live line"));
+    }
+    // A line goes on to the next mark of its value: the or-pattern's
+    // checked-only alternative moves u.1 (rustc: `let ((x, _) | (_, x)) = u;
+    // drop(u.1)` is E0382), so u.1's line runs into the merge's mark at L3;
+    // the irrefutable `if let`'s runtime path holds value from its
+    // assignment (L6) to the join at L11, over the dead `else`. The `if`
+    // arm holding a `?` reaches its join on the `?`'s Continue path (its
+    // line goes on to L15, past the else). `loop { if true { continue; }
+    // break; }` never ends: arr's line runs to the loop's end, where the
+    // pass goes round, not to L5 (its `continue` back edge belongs to the
+    // loop). Base stopped each line in empty space.
+    for (fixture, var, rows) in [("or_pattern_let_different_places", "u.1", 2..=5), ("or_pattern_nested_let", "t.1.1", 2..=5),
+        ("dead_else_1873", "value", 4..=13), ("try_in_if_else", "v", 7..=17), ("unreachable_after_loop_1935", "arr", 3..=9)] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        let dangling = geob_dangling_ends(&geob_marks(&svg), var, rows);
+        check(dangling.is_empty(), format!("{fixture}: {dangling:?}"));
+    }
+    // (Task B2: the loop never ends, its `break` never runs (MIR has no
+    // running jump to the loop's exit), so its end states that, the
+    // #1057 wording, `runs_follow_value_flow_edges_b2`.)
+    let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
+    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.tip.contains("arr is still alive while the loop keeps running")),
+        "unreachable_after_loop_1935: the loop's end, where the pass goes round".to_owned());
+    // The `?`'s Continue arm is the expression's value: it never leaves.
+    // In try_in_if_else v lives on to the function's end (L17); base said
+    // "v goes out of scope" at L13 on that path.
+    let svg = run_with_local_backend("try_in_if_else").timeline_panel_string();
+    let wrong: Vec<_> = geob_marks(&svg).into_iter().filter(|m| m.kind == "dot" && m.id.starts_with("v@L13:") && m.tip.contains("goes out of scope")).map(|m| m.tip).collect();
+    check(wrong.is_empty(), format!("try_in_if_else: {wrong:?}"));
+    assert!(failures.is_empty(), "{} pins fail:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Task B2: a D15 jump stroke of `var` (`data-rv-jump`), as its first and
+/// last source lines and its tooltip.
+fn b2_jumps(svg: &str, var: &str) -> Vec<(u32, u32, String)> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    let mut out: Vec<(u32, u32, String)> = doc.descendants()
+        .filter(|n| n.attribute("data-rv-jump") == Some("true") && n.attribute("data-rv-var") == Some(var))
+        .filter_map(|n| Some((n.attribute("data-rv-line")?.parse().ok()?, n.attribute("data-rv-line-end")?.parse().ok()?,
+            n.attribute("data-tooltip-text").unwrap_or("").to_owned())))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn runs_follow_value_flow_edges_b2() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, what: String| if !ok { failures.push(what); };
+    // D16: `a` is moved at L8, then each arm of `if c2` gives it a value
+    // (MIR: `_a = String::from("x")` and `_a = String::from("y")` in the two
+    // arms, both reaching the join before `return`). The arms each change
+    // a, so each has its own lane: a fork at L9, an acquire on each lane,
+    // and every line reaching a mark (the first arm's used to stop at L11,
+    // where the second arm's rows begin).
+    let svg = run_with_local_backend("exit_after_nested_reinit_1135").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("a@L9:") && m.event.split(' ').any(|e| e == "branch")),
+        "exit_after_nested_reinit_1135: a forks at the inner if (L9)".to_owned());
+    let acquires: Vec<f64> = marks.iter().filter(|m| m.kind == "dot" && (m.id.starts_with("a@L10:") || m.id.starts_with("a@L12:"))
+        && m.event.contains("acquire")).map(|m| m.xs.0).collect();
+    check(acquires.len() == 2 && (acquires[0] - acquires[1]).abs() > 10.0, format!("exit_after_nested_reinit_1135: the arms' acquires on separate lanes {acquires:?}"));
+    let dangling = geob_dangling_ends(&marks, "a", 5..=18);
+    check(dangling.is_empty(), format!("exit_after_nested_reinit_1135: {dangling:?}"));
+    // D15: an irrefutable `if let`'s `else` never runs (rustc: the
+    // `irrefutable_let_patterns` lint; the compiled program has no else
+    // block), but the borrow checker checks it, and there each value is
+    // moved or replaced. The path that runs keeps its value from the arm's
+    // exit to the join: a jump beside the dead rows, not a stroke on them
+    // in a runtime state rustc contradicts there (`drop(g)` then `&mut g`
+    // is E0382 inside the else). The line reaches the join's mark.
+    let svg = run_with_local_backend("edition2024/dead_else_987").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    for (var, rows, jump) in [("g", 9..=15, (12, 15)), ("r", 19..=25, (22, 25)), ("s2", 29..=38, (34, 36)), ("y", 29..=38, (34, 36)), ("h", 41..=48, (44, 46))] {
+        let jumps = b2_jumps(&svg, var);
+        check(jumps.iter().any(|(a, b, tip)| (*a, *b) == jump && tip.contains("code that never runs")),
+            format!("dead_else_987: {var} jumps L{}-L{} beside the dead else: {jumps:?}", jump.0, jump.1));
+        let dangling = geob_dangling_ends(&marks, var, rows);
+        check(dangling.is_empty(), format!("dead_else_987: {var}: {dangling:?}"));
+    }
+    // (No runtime state is painted on the dead rows: g's only strokes over
+    // L13-L14 are its jump's.)
+    let on_dead: Vec<&str> = marks.iter().filter(|m| m.var == "g" && m.is_stroke() && m.id.split("@L").nth(1).is_some_and(|r| r.starts_with("13") || r.starts_with("14")))
+        .map(|m| m.id.as_str()).collect();
+    check(on_dead.is_empty(), format!("dead_else_987: g stroked on the dead else: {on_dead:?}"));
+    // D15 for a block's dead tail: `if true { break 'blk c(); }` always
+    // breaks, so `String::from("x")` (L6) never runs; s2 gets c()'s value
+    // at L5 and the path goes on past the block (L8, `[s2]` moves it).
+    let svg = run_with_local_backend("issue_1909_closure_break").timeline_panel_string();
+    // (intG: under S2, s2 exists only from where its `let` finishes, L7, so
+    // no s2 line crosses the dead L6 and there is nothing to jump; the
+    // break's value is the block's staged value at L5.)
+    check(b2_jumps(&svg, "s2").is_empty() && geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("s2@L7:") && m.event.contains("acquire"))
+        && !geob_marks(&svg).iter().any(|m| m.var == "s2" && m.is_stroke() && m.ys.0 < m.ys.1 && m.id.starts_with("s2@L5")),
+        format!("issue_1909_closure_break: s2 starts where its let finishes {:?}", b2_jumps(&svg, "s2")));
+    let dangling = geob_dangling_ends(&geob_marks(&svg), "s2", 4..=9);
+    check(dangling.is_empty(), format!("issue_1909_closure_break: s2: {dangling:?}"));
+    // A `break`'s edge to where its path goes on: `let r = loop { if c {
+    // break a; } else { break b; } };` gives r a value on each break (L12)
+    // and both paths go on after the loop (MIR: each arm's move into r
+    // jumps to the loop's exit block); r's line runs from the breaks to its
+    // use at L14, not starting there out of nowhere.
+    let svg = run_with_local_backend("loop_break_several_values").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    // (The loop's exit, where both breaks' paths meet, is marked on the
+    // way: r owns a resource at every break.)
+    // (intG: under S2, r exists only from where its `let` finishes, L13: each
+    // break gives the loop's value, staged at L12 on its path, and r gets it
+    // at L13. So r's line starts at L13, not at the breaks.)
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L12:") && m.tip.contains("the loop's value owns a resource; r is initialized with it when the loop ends (on the If path)")
+        && m.tip.contains("(on the Else path)")), "loop_break_several_values: each break stages the loop's value".to_owned());
+    check(marks.iter().any(|m| m.kind == "dot" && m.id.starts_with("r@L13:") && m.tip.contains("r acquires ownership of a resource here, where its `let` finishes"))
+        && marks.iter().any(|m| m.var == "r" && m.is_stroke() && m.id.starts_with("r@L13-")),
+        "loop_break_several_values: r's line starts where its let finishes".to_owned());
+    check(geob_connected_dot(&marks, "r@L14:", "static_lend", "").is_some(), "loop_break_several_values: r's use at L14 is reached by its line".to_owned());
+    let dangling = geob_dangling_ends(&marks, "r", 11..=15);
+    check(dangling.is_empty(), format!("loop_break_several_values: r: {dangling:?}"));
+    // A loop's head is a merge: `drop(s); loop { if n >= k { break; } s =
+    // String::from("b"); … }` enters the loop without s's value and comes
+    // round holding one (rustc: a use of s at the head is E0382, "value
+    // used here after move"). The head's mark says so; s isn't moved in
+    // the loop (base's wording, for a value moved round, said it was).
+    let svg = run_with_local_backend("loop_given_round_1001").timeline_panel_string();
+    let marks = geob_marks(&svg);
+    let head = marks.iter().find(|m| m.kind == "dot" && m.id.starts_with("s@L18:"));
+    check(head.is_some_and(|h| h.tip.contains("s may have no value here: the loop starts without one") && !h.tip.contains("moved further down")),
+        format!("loop_given_round_1001: s's loop head {:?}", head.map(|h| &h.tip)));
+    let dangling = geob_dangling_ends(&marks, "s", 13..=25);
+    check(dangling.is_empty(), format!("loop_given_round_1001: s: {dangling:?}"));
+    // A loop whose `break` never runs (`if true { continue; }` before it:
+    // MIR has no running jump to the loop's exit) never ends, so arr is
+    // never dropped; its column ends where the loop keeps running (#1057).
+    let svg = run_with_local_backend("unreachable_after_loop_1935").timeline_panel_string();
+    check(geob_marks(&svg).iter().any(|m| m.kind == "dot" && m.id.starts_with("arr@L9:") && m.event.contains("owner_go_out_of_scope")
+        && m.tip.contains("arr is still alive while the loop keeps running")), "unreachable_after_loop_1935: arr's column ends at the never-ending loop".to_owned());
+    assert!(failures.is_empty(), "{} pins fail:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The clauses of every `{var}@L{row}:dot:…` mark of a timeline, one list
+/// per mark (markup stripped, the `• ` list bullet dropped).
+fn dot_clauses(svg: &str, var: &str, row: usize) -> Vec<Vec<String>> {
+    let prefix = format!(" data-rv-id=\"{var}@L{row}:dot:");
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = svg[from..].find(&prefix) {
+        let id_start = from + at + " data-rv-id=\"".len();
+        let id = &svg[id_start..id_start + svg[id_start..].find('"').unwrap()];
+        let mark = rv_mark(svg, id).unwrap_or_else(|| panic!("no mark {id}"));
+        let raw = mark.get("data-tooltip-text").cloned().unwrap_or_default();
+        let lines = tooltip_lines(&format!("data-tooltip-text=\"{raw}\"")).into_iter().flatten()
+            .map(|l| l.trim_start_matches("• ").to_owned()).collect();
+        out.push(lines);
+        from = id_start;
+    }
+    out
+}
+
+/// Task C (RV3_SINGLE=1): a scope end's clause belongs to the MIR
+/// occurrence that runs it. An exit's drop is stated on that exit's path
+/// (`Occurrence.exit`), never as the normal path's scope end at a brace;
+/// one cleanup reached from two exits is two clauses, each on its own
+/// exit; a drop of the old value at a store (`Drop.at_reassign`) is no
+/// scope end. Each expectation is rustc's, checked by the Drop-printing
+/// control program and the borrowck MIR cited beside it (see the geoC
+/// report), not by the plugin's output.
+#[test]
+fn single_terminal_clauses_bind_their_exit() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let svg = |fixture: &str| run_with_local_backend(fixture).timeline_panel_string();
+    // (D20: a list item ends with its period; compare without it.)
+    let any = |marks: &[Vec<String>], text: &str| marks.iter().flatten().any(|l| l.trim_end_matches('.') == text.trim_end_matches('.'));
+
+    // K055 (`drop_exit_sites_1904::two_residuals`, `first?; s = replacement;
+    // second?;` on L76): replacement is dropped only if `first?` returns
+    // early (MIR: `drop(_5)` reached from that `?`'s residual exit);
+    // `s = replacement` moves it on the normal path, so the function's
+    // `}` drops nothing of it. (Drop control: "drop replacement" prints
+    // only on the first `?`'s early return.)
+    let sites = svg("drop_exit_sites_1904");
+    let end = dot_clauses(&sites, "replacement", 78);
+    assert!(!any(&end, "replacement goes out of scope. Its resource is dropped."),
+        "K055: the first `?`'s exit drop is stated at the brace as the normal path's: {end:?}");
+    assert!(any(&end, "replacement goes out of scope. No resource is dropped: its value was moved to s at L76."), "K055: {end:?}");
+    assert!(any(&dot_clauses(&sites, "replacement", 76),
+        "On the early-return path through the `?` expression at L76:C5, replacement goes out of scope here; replacement's resource is dropped here."),
+        "K055: the first `?`'s exit no longer states its drop");
+    // `same_row`: `if c { drop(p.a); return; } else { return; }`. One
+    // cleanup drops p for both returns; on the `if` return p.a was moved
+    // into `drop` (nothing left of it), on the `else` return it is dropped
+    // (Drop control: "drop p.a" before "after drop(p.a)" on the first,
+    // after "else" on the second). Each return's mark states its own.
+    let moved = "If the function returns through the `return` at L107, p.a goes out of scope here; no resource is dropped because its value was moved out";
+    let dropped = "If the function returns through the `return` at L107, p.a goes out of scope here; p.a's resource is dropped here";
+    let rows = dot_clauses(&sites, "p.a", 107);
+    assert!(rows.iter().any(|m| m.iter().any(|l| l.trim_end_matches('.') == moved)) && rows.iter().any(|m| m.iter().any(|l| l.trim_end_matches('.') == dropped)), "{rows:?}");
+    assert!(!rows.iter().any(|m| m.iter().any(|l| l.trim_end_matches('.') == moved) && m.iter().any(|l| l.trim_end_matches('.') == dropped)),
+        "one return's mark states the other return's drop of p.a: {rows:?}");
+
+    // K166 (`if_else_both_return`): both arms return, so no path reaches
+    // the `}` after the if/else; MIR has one `drop(_2)` reached from the
+    // two `return` gotos only. r and a are dropped on each return, and
+    // nothing claims a drop where the arms join.
+    let both = svg("if_else_both_return");
+    for (var, brace, returns) in [("r", 11, [8, 10]), ("a", 22, [19, 20])] {
+        assert!(dot_clauses(&both, var, brace).iter().flatten().all(|l| !l.contains("Its resource is dropped")),
+            "K166: {var}'s exit drops are stated at L{brace}, which no path reaches");
+        for row in returns {
+            let own = format!("If the function returns through the `return` at L{row}, {var} goes out of scope here; {var}'s resource is dropped here");
+            assert!(any(&dot_clauses(&both, var, row), &own), "K166: {own}");
+        }
+    }
+    // K259 (`loop_runs_on_1057::nested`): the inner `loop` never falls
+    // through, so the outer loop's `}` (L76) never runs; MIR's `drop(_4)`
+    // there is reached only from the two `return`s (`goto -> bb8` at L69
+    // and L73).
+    let runs = svg("loop_runs_on_1057");
+    assert!(dot_clauses(&runs, "s", 76).iter().flatten().all(|l| !l.contains("dropped")),
+        "K259: s is dropped at the unreachable L76 brace: {:?}", dot_clauses(&runs, "s", 76));
+    assert!(any(&dot_clauses(&runs, "s", 73), "If the function returns through the `return` at L73, s goes out of scope here; s's resource is dropped here"));
+
+    // K087/K083 (`if let Some(a) = x && a.len() > 0 { consume(a); }`): a's
+    // two scope ends share one row on the trunk. If the second test fails
+    // a is dropped; if the body runs, a was moved into consume (Drop
+    // control: "drop a" without "consume" when the test fails). Each is
+    // stated on its own path, not as two contradicting unconditional ends.
+    for (fixture, row, call) in [("edition2024/if_let_chain_no_else_move", 12, 11), ("edition2024/if_let_chain_else_move", 16, 15)] {
+        let marks = dot_clauses(&svg(fixture), "a", row);
+        assert!(any(&marks, "On the Else path, a goes out of scope. Its resource is dropped."), "{fixture}: {marks:?}");
+        assert!(any(&marks, &format!("On the If path, a goes out of scope. No resource is dropped: its value was moved to consume() at L{call}.")), "{fixture}: {marks:?}");
+        assert!(!any(&marks, "a goes out of scope. Its resource is dropped."), "{fixture}: an unconditional drop contradicts the move: {marks:?}");
+    }
+
+    // `t = String::from("zero")` (`deferred_init_maybe` L30) stores t's
+    // first value; MIR's drop there is the store's `Drop { at_reassign }`
+    // of the uninitialized old value, not t's scope end.
+    assert!(dot_clauses(&svg("deferred_init_maybe"), "t", 30).iter().flatten().all(|l| !l.contains("goes out of scope")),
+        "a reassignment's drop is stated as t's scope end");
+    // `let n = a? + b?;`: on either `?`'s early return n's `let` hasn't
+    // finished, so no binding n goes out of scope there (its only storage
+    // end on those paths is the shared cleanup's).
+    assert!(dot_clauses(&svg("try_two_operands_on_a_line"), "n", 6).iter().flatten().all(|l| !l.contains("goes out of scope")),
+        "n is said to leave a scope it never entered");
+
+    // K217 class (`shared_ref_holding_mut_loan_1122::coercion`, `let mut
+    // rb: &String = &mut b;`): rb holds a *shared* reference (writing
+    // through it is E0596) that came from a *mutable* loan of b (reading b
+    // while rb is live is E0502; `probes/downgrade*.rs`). rb's release says
+    // what rb holds; b's says which loan ends.
+    let coerced = svg("shared_ref_holding_mut_loan_1122");
+    let rb = dot_clauses(&coerced, "rb", 24);
+    // (The line's release qualifier may follow: "; this is the borrow of b".)
+    assert!(rb.iter().flatten().any(|l| l.starts_with("rb's shared reference is no longer used, so the mutable borrow it relies on ends")), "{rb:?}");
+    assert!(!any(&rb, "rb's mutable borrow ends"), "rb is called a mutable borrower: {rb:?}");
+    assert!(any(&dot_clauses(&coerced, "b", 24), "b's resource is no longer mutably borrowed"));
+
+    // `book/x15_question_in_main_style`: `a.parse()?` (L4) and `b.parse()?`
+    // (L5) each return early and end a's and b's lanes there; only the
+    // normal path reaches `}` (L7). The `?` lanes get no second "goes out of
+    // scope" dot at L7, which no lane reaches (base drew one per `?` lane).
+    let question = svg("book/x15_question_in_main_style");
+    for var in ["a", "b"] {
+        let ends = dot_clauses(&question, var, 7);
+        assert_eq!(ends.len(), 1, "{var}: a scope-end dot at L7 for a path that returned at its `?`: {ends:?}");
+    }
+
+    // Regression guards, already true on the geoA base (the review's K339,
+    // K164 and K217 witnesses): no reassignment wording at a `return`, and
+    // release kinds follow the ended loan.
+    assert!(dot_clauses(&svg("rv3_1957_shared_payload_swap"), "a", 25).iter().flatten()
+        .all(|l| !l.contains("acquires ownership of a new resource")), "K339");
+    assert!(!timeline_tooltips(&svg("holder_ref_ends_first")).iter().any(|t| t.contains("it's value is no longer immutably borrowed")), "K164");
+    assert!(!timeline_tooltips(&svg("known_bugs/1823_shared_ref_of_mut_hedge")).iter().any(|t| t.contains("x19's mutable borrow ends")), "K217");
 }

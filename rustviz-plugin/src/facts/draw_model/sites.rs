@@ -12,15 +12,14 @@
 //! or a source row. A source row is only a site's `preferred_row`, a layout
 //! preference.
 //!
-//! Task A changes no drawing: the existing planner still decides rows and
-//! lanes, and reads the sites only to pass them on. What the planner
-//! derives rather than observes (a cell carried to another row, a filled
-//! hole, a loop exit's carried state) is a `SiteOrigin::Derived` site that
-//! names the rule and the observation it copies, so task B can replace each
-//! with a proven edge or report it as a hole. `FlowEdge::proven` says which
-//! edges the compiler establishes (an instruction's input to its output, or
-//! two observations of the same MIR point) and which are only the
-//! planner's row-order adjacency.
+//! Task A changed no drawing. Task B2's planner (`lane_plan`) builds each
+//! lane from runs between these sites, one value-flow edge each. What the
+//! model derives rather than observes (a sample's input carried to its
+//! row, a filled hole, a loop exit's state) is a `SiteOrigin::Derived`
+//! site that names the rule and the observation it copies.
+//! `FlowEdge::proven` says which edges the compiler establishes (an
+//! instruction's input to its output, or two observations of the same MIR
+//! point) and which are only the leg's row-order adjacency.
 //!
 //! The renderer (`RV3_SINGLE=1`) writes the ids on every mark it paints
 //! (`data-rv-site`, `data-rv-effect`, `data-rv-loan`, `data-rv-from-site`,
@@ -143,10 +142,10 @@ pub(crate) enum SiteOrigin {
     /// cleanup shown on its scope's rows): the fact effect it stands for,
     /// when there is one.
     Structural { what: &'static str, effect: Option<EffectIx> },
-    /// An observation the row planner derives from another (`of`): a cell
-    /// carried to another row, a hole filled from a neighbour, a loop
-    /// exit's state. Not a compiler observation (task B replaces each with
-    /// a proven edge or a reported hole).
+    /// An observation the model derives from another (`of`): a sample's
+    /// input carried to the row it arrives on, a hole filled from a
+    /// neighbour, a loop exit's state, a path's end. Not a compiler
+    /// observation (task B2's runs connect them by their edges).
     Derived { rule: &'static str, of: Option<SiteId> },
 }
 

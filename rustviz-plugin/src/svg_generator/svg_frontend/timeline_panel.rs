@@ -8396,7 +8396,7 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
         let named_call = !last.starts_with(|c: char| c.is_uppercase()) && !f.name.ends_with('!');
         let mut title = if let Some(title) = visualization_data.row_layout.returned_call_titles.get(&key.0) {
             if !f.callable_result && matches!(external_event, ExternalEvent::Move { .. }) {
-                let movement = hover_messages::arrow_fn_return_title(false, named_call, &styled_fn);
+                let movement = hover_messages::arrow_fn_return_title(false, named_call, &styled_fn, f);
                 format!("{movement}. {title}")
             } else {
                 title.clone()
@@ -8413,7 +8413,7 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
             }
         } else if f.callable_result && matches!(external_event, ExternalEvent::Move { .. }) {
             hover_messages::arrow_callable_result(f, "the caller")
-        } else { hover_messages::arrow_fn_return_title(matches!(external_event, ExternalEvent::Copy { .. }), named_call, &styled_fn) };
+        } else { hover_messages::arrow_fn_return_title(matches!(external_event, ExternalEvent::Copy { .. }), named_call, &styled_fn, f) };
         if f.callable_result {
             let alt = match external_event {
                 ExternalEvent::Move { break_alt, .. } | ExternalEvent::Copy { break_alt, .. } => break_alt.as_ref(),

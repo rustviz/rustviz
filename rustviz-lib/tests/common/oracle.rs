@@ -952,6 +952,9 @@ struct Seg {
     no_continuation: Option<(u32, u32)>,
     /// (x1, y1, x2, y2) of each drawn line.
     lines: Vec<(f64, f64, f64, f64)>,
+    /// A D15 jump (`data-rv-jump`): the path that runs, drawn beside rows
+    /// that never run, which it skips; its first line (the row it leaves).
+    jump: Option<u32>,
 }
 
 struct Drawing {
@@ -1036,7 +1039,9 @@ fn drawing(timeline: &str, code: &str) -> Result<Drawing, String> {
                     let (start, end) = g.attribute("data-rv-no-continuation")?.split_once(' ')?;
                     Some((start.parse().ok()?, end.parse().ok()?))
                 });
-                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line" });
+                let jump = n.ancestors().find(|g| g.attribute("data-rv-jump") == Some("true"))
+                    .and_then(|g| g.ancestors().find_map(|a| a.attribute("data-rv-line")?.parse().ok()));
+                d.segs.push(Seg { hash, imaginary, no_continuation, var: a("data-rv-var"), state: a("data-rv-state"), tip: plain(&tip), lines, branch: kind == "branch_line", jump });
             }
             "header" => {
                 d.header_x.entry(hash.clone()).or_insert(num(n, "x"));
@@ -1181,6 +1186,12 @@ fn claims(pts: &Points, d: &Drawing, skips: &mut Skips) -> Vec<Claim> {
                 .filter(|s| match (crossing(s, y), last) {
                     (None, _) => false,
                     (Some(_), _) if s.imaginary.is_some() => false,
+                    // (A jump beside rows that never run claims only the
+                    // state its path leaves its first row with: the rows it
+                    // goes around are checked by rustc on a path that never
+                    // runs, and where it comes back the borrow checker's
+                    // merged state is the join's mark's to state.)
+                    (Some(_), _) if s.jump.is_some_and(|first| p.line > first) => false,
                     (Some(x), Some(l)) if path_known => (x - l.x).abs() < 3.0,
                     _ => true,
                 })
