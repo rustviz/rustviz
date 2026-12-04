@@ -5877,6 +5877,10 @@ thread_local! {
     /// A given arrow's title from its model record, where the event kind's
     /// own wording would name another place (a pointee, `*b`).
     static ARROW_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// tr3: a given call icon's title from its model record, where the
+    /// event's wording would name the column for the part it passes
+    /// (`b.name` of `grow(&mut b.name)` drawn on `b`).
+    static ARROW_CALL_TITLES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Loan id(s) of each given release arrow (`Arrow::Release`), read beside
     /// `state_table.end_loans` in `render_arrow`.
     static ARROW_LOANS: std::cell::RefCell<BTreeMap<usize, Vec<usize>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -5913,6 +5917,11 @@ pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 
 /// An event of the given arrows (`render_given_arrows`): no walk history
 /// holds it, so the lookups by id needn't search.
+/// tr3: the call icon titles of the next `render_given_arrows`.
+pub(super) fn set_given_call_titles(titles: BTreeMap<usize, String>) {
+    ARROW_CALL_TITLES.with(|t| *t.borrow_mut() = titles);
+}
+
 fn given_arrow(id: usize) -> bool {
     id >= GIVEN_ARROW_IDS && ARROW_EVENTS.with(|e| e.get()).is_some()
 }
@@ -6028,6 +6037,7 @@ pub(super) fn render_given_arrows(
     ARROW_PROBES_LEFT.with(|d| d.set(None));
     ARROW_ENDS.with(|e| e.set(None));
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
+    ARROW_CALL_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_PATHS.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
@@ -8099,7 +8109,10 @@ fn render_generic_arrow(
 
             let receiver = layout.closure_receivers.get(&id);
             let effect = layout.reference_arguments.get(&id).copied();
-            let mut title = if let Some(ReferenceArgument::ByValue { mutable, through, reads }) = effect {
+            let given = given_arrow(id).then(|| ARROW_CALL_TITLES.with(|t| t.borrow().get(&id).cloned())).flatten();
+            let mut title = if let Some(given) = given {
+                given
+            } else if let Some(ReferenceArgument::ByValue { mutable, through, reads }) = effect {
                 let projected = layout.projected_loan_places.get(&id)
                     .map(|(_, place)| hover_messages::projected_place_html(place));
                 hover_messages::arrow_call_title(external_event, function, from_variable, Some((mutable, through, reads)), projected.as_deref())

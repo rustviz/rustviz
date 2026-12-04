@@ -548,7 +548,8 @@ fn lenders(ctx: &Ctx<'_>, holds: &[usize]) -> BTreeSet<String> {
     let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
     // (A constant's "static" loan lends no place: no text names it as a
     // lender, `titles::display_loan_sources`.)
-    infos.into_iter().filter(|i| !through.contains(&i.loan) && !i.is_constant()).map(lender_words)
+    // (D34: nor a reborrow of such static data, `*text`.)
+    infos.into_iter().filter(|i| !through.contains(&i.loan) && !super::of_static_data(ctx.table, ctx.body.function, i)).map(lender_words)
         .filter(|w| *w != *ctx.rap.name()).collect()
 }
 
@@ -1012,7 +1013,7 @@ pub(super) fn dot(
                     m.required.push(req("HOLD.R1", kind, "reference", &[lk]));
                     let info = ctx.table.loan(ctx.body.function, *loan);
                     let who = info.map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
-                    if who != var && !info.is_some_and(LoanInfo::is_constant) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
+                    if who != var && !info.is_some_and(|i| super::of_static_data(ctx.table, ctx.body.function, i)) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
                     // (D19: an operator's call is the expression written, `v[i]`, or the
@@ -1062,7 +1063,7 @@ pub(super) fn dot(
                 m.required.push(req("REASSIGN.R1", kind, "new_value", &[]));
                 let infos: Vec<&LoanInfo> = new.iter().filter_map(|&l| ctx.table.loan(ctx.body.function, l)).collect();
                 let through: BTreeSet<usize> = infos.iter().flat_map(|i| i.made_through.iter().copied()).collect();
-                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !i.is_constant()).map(lender_words).filter(|w| *w != var).collect();
+                let ls: BTreeSet<String> = infos.into_iter().filter(|i| !through.contains(&i.loan) && !super::of_static_data(ctx.table, ctx.body.function, i)).map(lender_words).filter(|w| *w != var).collect();
                 let args: Vec<&str> = ls.iter().map(String::as_str).collect();
                 if !args.is_empty() { m.required.push(req("REASSIGN.C1", kind, "names_all", &args)); }
             }
@@ -1133,6 +1134,8 @@ pub(super) fn dot(
             // (A constant's synthetic record: no loan ends, so nothing is
             // owed about one; `static_claims` forbids stating one.)
             if ctx.table.loan(ctx.body.function, end.loan).is_some_and(LoanInfo::is_constant) { continue; }
+            // (D34: nor, for its holder, of a reborrow of static data.)
+            let static_data = ctx.table.loan(ctx.body.function, end.loan).is_some_and(|i| super::of_static_data(ctx.table, ctx.body.function, i));
             let kind = "dot:release";
             // The arrow chooses one endpoint, but the occurrence can end
             // several holders' uses and release several restricted columns.
@@ -1143,6 +1146,7 @@ pub(super) fn dot(
                 || end.lent_columns.contains(&name);
             // (Folded off this row's path: the lender's note states it.)
             let folded = end.folded && b.row == end.row;
+            if static_data && holder.is_some() { continue; }
             if !folded && (holder.is_some() || lender || end.columns.contains(&name)) {
                 end_requirements(ctx.body, end, &mut m, kind);
             }
@@ -1574,7 +1578,16 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         };
         let exempt = status.starts_with("exempt:")
             || matches!(status.as_str(), "drawn" | "dest_unknown" | "folded:self_call" | "folded:unit_return");
+        // (tr3, D22: a `?`'s success value, the desugaring's `Continue(val)`
+        // binding, is stated on the `?`'s note, which names the construct
+        // and where the value goes, never the binding.)
+        let try_payload = own.iter().any(|r| r.source_place.as_ref().is_some_and(|p| p.projection.is_empty() && body.try_payloads.contains_key(&p.local)));
         let targets = if exempt { Vec::new() } else if let Some(transport) = transport { vec![transport] }
+        else if let (true, Some(t)) = (try_payload && status == "folded:try", t.as_ref().filter(|t| to.ends_with("()") || t.starts_with('<'))) {
+            let kind = req("CENSUS.TRANSFER", "census:transfer", if transfer == "copy" { "copied" } else { "moved" }, &[]);
+            vec![FoldTarget { var: "the `?` operator".to_owned(), line: None, mark: None,
+                facts: vec![kind, Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: vec![t.clone()] }] }]
+        }
         else if let Some(protocol) = written.as_ref().err().copied().filter(|p| status == format!("folded:{p}")) {
             // (A desugared protocol's call: the student wrote its source,
             // not the call. Its source's mark states it in those terms.)

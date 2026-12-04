@@ -739,8 +739,10 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                     continue;
                 }
                 // (The target place's own dot; its variable's where the place has none.)
-                let exact = marks.iter().any(|m| m.elem == "dot" && m.line == *at && m.var == *target);
-                for m in marks.iter().filter(|m| m.elem == "dot" && m.line == *at && if exact { m.var == *target } else { root(&m.var) == root(target) }).filter(in_body) {
+                // (tr3, D22: a `?`'s success value is stated on the `?`'s own note.)
+                let marked = |m: &&SvgMark| m.elem == "dot" || m.elem == "note" && target.starts_with("the `?`");
+                let exact = marks.iter().any(|m| marked(&m) && m.line == *at && m.var == *target);
+                for m in marks.iter().filter(|m| marked(m) && m.line == *at && if exact { m.var == *target } else { root(&m.var) == root(target) }).filter(in_body) {
                     let text = format!("{} || {}", m.text, neighbours(&m.var, m.line, false));
                     if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
                 }

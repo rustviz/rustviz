@@ -2074,6 +2074,42 @@ pub(crate) fn event_dot_lend_typed(
     format!("{what} is {action} by {by}; {restriction}")
 }
 
+/// tr3: a part with no column of its own lent where its column's dot is
+/// drawn: `p.a` reached through the reference `p` ("p.a is mutably
+/// borrowed by push_str through p"), or a part of an owner's value
+/// (`b.name` inside a Box). A shared loan says nothing about writes: the
+/// part may have interior mutability (`Cell`). `by` is already styled.
+pub(crate) fn event_dot_lend_unseen_part(part: &str, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool, kept: &[String]) -> String {
+    use crate::facts::semantics::LoanKind;
+    let p = styled_name_html(part);
+    let c = styled_name_html(column);
+    let how = match kind { LoanKind::Shared => "immutably", LoanKind::Mutable => "mutably",
+        LoanKind::Unique => "uniquely (exclusively)", LoanKind::Reserved => "reserved for a mutable borrow", LoanKind::Unknown => "currently" };
+    let action = if kind == LoanKind::Reserved { how.to_owned() } else { format!("{how} borrowed") };
+    let whose = if through_ref { format!(" through {c}") } else { format!(" (part of {c}'s value)") };
+    let restriction = if kind.exclusive() { format!("; {p} can't be used while the borrow is live") } else { String::new() };
+    // (`kept`: who keeps the loan after the call, already styled.)
+    let then = if kept.is_empty() { String::new() } else { format!(", then kept borrowed by {}", kept.join(" or ")) };
+    format!("{p} is {action} by {by}{whose}{then}{restriction}")
+}
+
+/// tr3: the call icon of a part with no column of its own passed to a
+/// call (`grow(&mut b.name)`, `p.a.push_str(..)` with `p: &mut S`): the
+/// part is what is passed, reached through the reference `column` or
+/// inside its value; `receiver`: as the method's `self`, borrowed
+/// implicitly (`Some(true)`) or not. `by` is already styled.
+pub(crate) fn call_title_unseen_part(part: &str, column: &str, by: &str, kind: crate::facts::semantics::LoanKind, through_ref: bool, receiver: Option<bool>) -> String {
+    let p = styled_name_html(part);
+    let c = styled_name_html(column);
+    let whose = if through_ref { format!(" (through {c})") } else { format!(" (part of {c}'s value)") };
+    let recv = match receiver { Some(true) => " (as self, implicitly borrowed)", Some(false) => " (as self)", None => "" };
+    if kind.exclusive() {
+        format!("{p}{whose} is passed to {by} by mutable reference{recv}, which may read or write it")
+    } else {
+        format!("{p}{whose} is passed to {by} by shared reference{recv}, which may read it")
+    }
+}
+
 /// S2: who gets a staged value where its `let` finishes, said after the
 /// value (`when`): the binding (`dest`), or, with a destructuring pattern,
 /// the bindings it takes the value apart into (each gets its part).
@@ -4313,7 +4349,7 @@ pub(crate) fn short_list(names: &[String]) -> String {
 /// holds the loan, "… while `assert_eq!` uses it" for a macro (D21: a
 /// macro doesn't return; `also`: after a clause naming another holder;
 /// `some_paths`: the cells lend on some paths only).
-pub fn state_stays_borrowed_while(name: &str, holders: &[String], calls: &[String], also: bool, some_paths: bool) -> String {
+pub fn state_stays_borrowed_while(name: &str, holders: &[String], calls: &[String], constructs: &[String], also: bool, some_paths: bool) -> String {
     let me = styled_name_html(name);
     let also = if also { "also " } else { "" };
     let mut how = Vec::new();
@@ -4326,6 +4362,10 @@ pub fn state_stays_borrowed_while(name: &str, holders: &[String], calls: &[Strin
     }
     if !macros.is_empty() {
         how.push(format!("while {} {} it", short_list(&macros), if macros.len() == 1 { "uses" } else { "use" }));
+    }
+    // (tr3: a `match`'s or `if let`'s scrutinee loan, D23.)
+    if !constructs.is_empty() {
+        how.push(format!("while {} {} it", short_list(constructs), if constructs.len() == 1 { "uses" } else { "use" }));
     }
     let text = format!("{me} {also}stays borrowed {}", how.join(" and "));
     if some_paths { format!("On some paths, {text}") } else { text }

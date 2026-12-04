@@ -222,7 +222,8 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
                 Fact::Borrow { loan, .. } => if let Some(loan) = ctx.table.loan(ctx.body.function, *loan) { borrowed.push(loan); },
                 Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => {
                     // (A reference to a constant holds no loan: none ends.)
-                    if let Some(info) = ctx.table.loan(ctx.body.function, *loan).filter(|info| !info.is_constant()) {
+                    // (D34: nor of a reborrow of static data.)
+                    if let Some(info) = ctx.table.loan(ctx.body.function, *loan).filter(|info| !crate::svg_generator::svg_frontend::timeline_panel::single::of_static_data(ctx.table, ctx.body.function, info)) {
                         let holder = ev.end_places.iter().any(|p| ctx.place.locals.iter().any(|l| l.index() == p.local) && p.name == *ctx.rap.name());
                         // Every continuing-loan rule shares the resolved
                         // end qualifiers. A caller loan can continue on the

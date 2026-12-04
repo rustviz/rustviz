@@ -62799,3 +62799,155 @@ fn reference_slants_say_kind_and_use_sk1() {
     if m15.is_empty() || !m15.iter().all(|t| t.contains("can only use it the way a shared reference can")) { failed.push(format!("m's fork slant: {m15:?}")); }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// tr3: every tooltip element of `name`'s timeline as (kind, var, line,
+/// id, plain text), for the pins below.
+fn tr3_marks(name: &str) -> Vec<(String, String, usize, String, String)> {
+    let svg = run_with_local_backend(name).timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let plain = |t: &str| {
+        let t = t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&");
+        let mut out = String::new();
+        let mut tag = false;
+        for c in t.chars() {
+            match c { '<' => tag = true, '>' => tag = false, c if !tag => out.push(c), _ => {} }
+        }
+        out
+    };
+    doc.descendants().filter_map(|n| Some((
+        n.attribute("data-rv-kind")?.to_owned(), n.attribute("data-rv-var").unwrap_or("").to_owned(),
+        n.attribute("data-rv-line").and_then(|l| l.parse().ok()).unwrap_or(0), n.attribute("data-rv-id").unwrap_or("").to_owned(),
+        plain(n.attribute("data-tooltip-text")?)))).collect()
+}
+
+/// tr3: the texts of `kind` marks (`dot`, `call`, `arrow`, `note`) of
+/// `var` on panel line `line` (every var with `var` empty).
+fn tr3_texts(marks: &[(String, String, usize, String, String)], kind: &str, var: &str, line: usize) -> Vec<String> {
+    marks.iter().filter(|(k, v, l, _, _)| k == kind && (var.is_empty() || v == var) && *l == line).map(|m| m.4.clone()).collect()
+}
+
+/// tr3 (1, 3, 5): a transfer out of a part with no column of its own is
+/// drawn on the column its arrow starts from: the reference it is reached
+/// through (`p.a.push_str(..)` with `p: &mut S`), or the owner whose value
+/// it is part of (`b.name` in a Box). The dot names the part and who it
+/// is lent to; the call icon names the part, never the column as passed.
+#[test]
+fn part_transfers_are_drawn_on_their_column_tr3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    let mut want = |name: &str, kind: &str, var: &str, line: usize, has: &[&str], not: &[&str]| {
+        let marks = tr3_marks(name);
+        let texts = tr3_texts(&marks, kind, var, line);
+        if !has.iter().all(|h| texts.iter().any(|t| t.contains(h))) || texts.iter().any(|t| not.iter().any(|n| t.contains(n))) {
+            failed.push(format!("{name} {kind} {var}@L{line}: want {has:?}, not {not:?}: {texts:?}"));
+        }
+    };
+    // `p.a.push_str("x")` (L27) through `p: &mut S`: a reborrow of the
+    // pointee's field, drawn from p with its call icon.
+    want("field_mut_borrow_through_ref", "dot", "p", 27, &["p.a is mutably borrowed by push_str through p"], &[]);
+    want("field_mut_borrow_through_ref", "call", "p", 27, &["p.a is passed to push_str by mutable reference (as self, implicitly borrowed)"], &[]);
+    // `let f = &mut p.a;` (L25): the same, kept by f.
+    want("field_mut_borrow_through_ref", "dot", "p", 25, &["p.a is mutably borrowed by f through p"], &[]);
+    // `self.items.iter().map(|x| *x as usize + self.n)` (L20): the closure
+    // captures `self.n` (edition 2021), iter borrows `self.items`; `it`
+    // keeps both. Never "self.n … by iter".
+    want("closure_field_capture_through_ref_1093", "dot", "self", 20,
+        &["self.items is immutably borrowed by iter through self, then kept borrowed by it",
+          "self.n is immutably borrowed by the closure passed to map through self, then kept borrowed by it"], &["self.n is immutably borrowed by iter"]);
+    // `let l = pick(&self.items, &self.other);` (L39).
+    want("two_field_borrow_through_ref_1080", "dot", "self", 39, &["self.items is immutably borrowed by pick through self, then kept borrowed by l",
+        "self.other is immutably borrowed by pick through self, then kept borrowed by l"], &[]);
+    // `grow(&mut b.name)` (L16), b a Box: b.name is passed, not b.
+    want("element_box_field_borrow_1176", "call", "b", 16, &["b.name (part of b's value) is passed to grow by mutable reference"], &["b is passed to grow"]);
+    // (3) A formatting borrow of a part: `println!("{} {}", b.age, n)`.
+    want("element_box_field_borrow_1176", "dot", "b", 17, &["b.age is immutably borrowed by println! (part of b's value)"], &[]);
+    want("for_copy_arrow", "dot", "p", 17, &["p.0 is immutably borrowed by println!"], &[]);
+    // (5) A Copy read through a reference into a call, `take(p.x)`.
+    want("field_read_through_ref", "arrow", "p", 63, &["Copy from p.x to take"], &[]);
+    // (5) The partial move into drop, `drop(b.inner.y)` (L35).
+    want("rv3_table_titles_1848", "dot", "b", 35, &["b.inner.y"], &["(*b.inner)"]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// tr3 (2): a copy or move into a part with no column of its own ends on
+/// the column that contains it, worded "into" the part.
+#[test]
+fn field_stores_end_on_their_container_tr3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    for (name, line, has) in [("borrow_stored_by_call", 13, "Copy from t into h.r (through h)"), ("borrow_stored_by_call", 11, "Copy from t into self.r (through self)"),
+        ("p4_scope_and_private_field", 18, "Copy from n into whole.number"), ("field_write_through_ref", 35, "Copy from z into p.x (through p)")] {
+        let texts = tr3_texts(&tr3_marks(name), "arrow", "", line);
+        if !texts.iter().any(|t| t.contains(has)) { failed.push(format!("{name} L{line}: want {has:?}: {texts:?}")); }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// tr3 (4, D22): a `?`'s success value moved on into a call or to the
+/// caller is said on the `?`'s note, as the construct written, never the
+/// desugaring's binding `val`.
+#[test]
+fn question_mark_payload_is_said_on_its_note_tr3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    for (name, line, has) in [("call_arg_before_try_1195", 14, "If the `?` succeeds, the Ok value of bar() is moved into take"),
+        ("call_arg_before_try_1195", 18, "If the `?` succeeds, the Ok value of bar() is moved into eat"),
+        ("rv3_closure_call_results", 95, "If the `?` succeeds, the Ok value of c() is moved to the caller")] {
+        let marks = tr3_marks(name);
+        let texts = tr3_texts(&marks, "note", "the `?` operator", line);
+        if !texts.iter().any(|t| t.contains(has)) { failed.push(format!("{name} L{line}: want {has:?}: {texts:?}")); }
+        let word = |t: &str| t.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "val");
+        let all: Vec<&String> = marks.iter().filter(|m| m.2 == line).map(|m| &m.4).filter(|t| word(t)).collect();
+        if !all.is_empty() { failed.push(format!("{name} L{line} names the desugaring's binding: {all:?}")); }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// tr3 (6): a borrow made for a `Deref` call, a deref coercion
+/// (`Two { a: &s1 }` into `&str`), says so on the lender's mark; a borrow
+/// with no `Deref` call in the MIR doesn't.
+#[test]
+fn deref_coercion_borrows_say_deref_tr3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let mut failed = Vec::new();
+    let s1 = tr3_texts(&tr3_marks("field_lenders_1354"), "dot", "s1", 23);
+    if !s1.iter().any(|t| t.contains("The borrow goes through `Deref` to the str inside s1")) { failed.push(format!("field_lenders_1354 s1@L23: {s1:?}")); }
+    let x = tr3_texts(&tr3_marks("let_else_borrow_ends_in_else_1573"), "dot", "x", 40);
+    if !x.iter().any(|t| t.contains("The borrow goes through `Deref` to the str inside x")) { failed.push(format!("1573 x@L40 (m.push_str(&x)): {x:?}")); }
+    // `point(&mut hold, &t)`: `&t` is the `&String` point takes, no Deref.
+    let t = tr3_texts(&tr3_marks("borrow_stored_by_call"), "dot", "t", 22);
+    if t.is_empty() || t.iter().any(|t| t.contains("Deref")) { failed.push(format!("borrow_stored_by_call t@L22: {t:?}")); }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// D34: static data is never kept borrowed. In c8_14, `text` holds a string
+/// literal; `text.split_whitespace()` reborrows `*text`, a loan made only
+/// through the literal's: no holder or "keeps … borrowed" clause names it,
+/// and word's last use stays stated.
+#[test]
+fn static_data_is_never_kept_borrowed_d34() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let marks = tr3_marks("book/c8_14_hashmap_entry");
+    let bad: Vec<&String> = marks.iter().map(|m| &m.4).filter(|t| t.contains("behind text") || t.contains("*text borrowed")).collect();
+    assert!(bad.is_empty(), "static data said borrowed: {bad:?}");
+    let word = tr3_texts(&marks, "dot", "word", 7);
+    assert!(word.iter().any(|t| t.contains("This is the last use of this reference in word")), "{word:?}");
+}
+
+/// tr3 (sk1 follow-up 1, D23): a `match` scrutinee's loan before an arm's
+/// binding takes it is held by the match, never by one arm's binding.
+#[test]
+fn scrutinee_loan_is_held_by_the_match_tr3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let v9 = sk1_strokes("geometry_1907/rv3_1907_1127_55_outside_figure", "v", 9);
+    assert!(!v9.is_empty() && v9.iter().any(|t| t.contains("v stays borrowed while the match uses it")) && !v9.iter().any(|t| t.contains("x2")), "{v9:?}");
+}
+
+/// tr3 (sk1 follow-up 3): a reference parameter's stroke inside an arm
+/// takes the parameter's entry contents, the caller's value.
+#[test]
+fn reference_parameter_in_arm_names_the_callers_value_tr3() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    let m7: Vec<String> = sk1_strokes("arm_local_ref_caller_end_1502", "m", 7);
+    assert!(m7.iter().any(|t| t.contains("the caller's value")), "{m7:?}");
+}
