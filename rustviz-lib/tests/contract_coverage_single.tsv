@@ -5,6 +5,9 @@
 # robustness fixes for intU10's wording: a borrow end's "this is the borrow of X" qualifier is read without the D20
 # sentence period, and G1 `enum_field` flags only positional fields (`o.0`), not a D17 method callee ("x.is_some").
 # Per-rule before/after: night2/codexfix-cx-rv3-intU10.md. This is counted debt, not an allowance.
+# mf5 (cx-rv3-mf5: ver9 must-fix items 1, 2, 4, 6, 7, 8, 9, 11). cal1o's check: missing 5,440 -> 5,437, forbidden
+# 56 -> 48 (Book 35 / 0 unchanged). One fixture rises: ref_borrow_end_in_arm_1292 REL.R2 +1, where intU10's false
+# "lifetime carried by r constrains this loan there" clause (ver9 must-fix 1) supplied the name.
 advanced_deref	OWN.C1	1	0
 advanced_deref2	REL.C3	2	0
 advanced_deref3	OWN.C1	3	0
@@ -37,7 +40,7 @@ arm_binding_value_1327	OWN.C1	2	0
 arm_binding_value_1327	OWN.C4	2	0
 arm_binding_value_1327	REF.R1	1	0
 arm_binding_value_1327	REF.R2	4	0
-arm_binding_value_1327	REL.C2	3	0
+arm_binding_value_1327	REL.C2	2	0
 arm_binding_value_1327	STATIC.F1	0	1
 arm_local_lender_outer_holder_1498	OWN.C1	1	0
 arm_local_ref_caller_end_1502	OWN.C1	5	0
@@ -94,7 +97,6 @@ basic_if12	JOIN.R1	1	0
 basic_if12	REF.R1	1	0
 basic_if7	JOIN.R1	1	0
 basic_if7	OWN.C1	1	0
-basic_match2	G1	0	1
 basic_match2	HOLD.R2	1	0
 basic_match2	OWN.C1	1	0
 basic_mutref2	OWN.C1	1	0
@@ -250,7 +252,6 @@ branch_call_ref_method	OWN.C1	1	0
 branch_dead_loan_move_1178	OWN.C1	4	0
 branch_dead_loan_move_1178	REF.R2	1	0
 branch_destructure_lenders_1405	CENSUS.TRANSFER	2	0
-branch_destructure_lenders_1405	G1	0	2
 branch_destructure_lenders_1405	OWN.C1	2	0
 branch_extended_temp_1397	CENSUS.TRANSFER	1	0
 branch_extended_temp_1397	OWN.C1	15	0
@@ -258,7 +259,6 @@ branch_extended_temp_1397	OWN.C4	2	0
 branch_extended_temp_1397	OWN.R1	3	0
 branch_extended_temp_1397	REF.R1	13	0
 branch_extended_temp_1397	REF.R2	11	0
-branch_extended_temp_1397	REL.F2	0	1
 branch_extended_temp_1397	REL.H1	14	0
 branch_holder_1435	G6.F1	0	1
 branch_holder_1435	OWN.C1	12	0
@@ -488,7 +488,7 @@ edition2024/loop_always_breaks_1467	OWN.C3	2	0
 edition2024/loop_always_breaks_1467	REASSIGN.R2	1	0
 edition2024/normal_fork_ends_1884	REF.C1	6	0
 edition2024/normal_fork_ends_1884	REF.R2	19	0
-edition2024/normal_fork_ends_1884	REL.C2	5	0
+edition2024/normal_fork_ends_1884	REL.C2	4	0
 edition2024/opaque_fork_end_1884	OWN.C1	7	0
 edition2024/opaque_fork_end_1884	REF.R1	1	0
 edition2024/opaque_fork_end_1884	REF.R2	2	0
@@ -677,7 +677,6 @@ exit_loop_body_all_exit	CENSUS.TRANSFER	1	0
 exit_maybe_init_1436	CENSUS.RESULT	2	0
 exit_maybe_init_1436	JOIN.R1	1	0
 exit_maybe_init_1436	LANE.R1	1	0
-exit_maybe_init_1436	REL.F2	0	1
 exit_maybe_init_1436	REL.H1	2	0
 exit_maybe_moved_1194	CENSUS.RESULT	1	0
 exit_outer_borrow_loop	CENSUS.RESULT	3	0
@@ -970,7 +969,6 @@ index_assign	COPY.R3	1	0
 index_assign_through_ref	COPY.R3	1	0
 index_copy_read	CENSUS.TRANSFER	1	0
 index_reborrow_through_ref	OWN.C1	1	0
-inline_exit_nested_1013	DROP.F6	0	2
 inline_exit_nested_body	NOTE.LOOP	1	0
 interior_mut_user_borrow_mut	CENSUS.TRANSFER	2	0
 issue_1909_block_binding	REF.R2	2	0
@@ -1279,7 +1277,6 @@ loop_runs_on_1057	NOTE.LOOP	1	0
 loop_struct_line_1031	CENSUS.TRANSFER	5	0
 loop_struct_line_1031	OWN.C2	1	0
 loop_unreachable_break_1518	REL.C3	2	0
-loop_value_returned_1171	DROP.F4	0	1
 loop_value_returned_1171	OWN.C3	2	0
 loop_var_in_branch	CENSUS.TRANSFER	1	0
 loop_var_name_reuse	CENSUS.TRANSFER	1	0
@@ -1573,7 +1570,6 @@ reborrow_last_used_in_one_arm_1513	REF.R1	1	0
 reborrow_last_used_in_one_arm_1513	REF.R2	14	0
 reborrow_outlives_repoint_1182	OWN.C1	7	0
 reborrow_outlives_repoint_1182	REF.C1	1	0
-reborrow_outlives_repoint_1182	REL.C2	1	0
 reborrow_outlives_repoint_1182	REL.H1	4	0
 reborrow_outlives_repoint_1182	REL.R2	1	0
 reborrow_through_local_mut_ref_1152	REF.C1	1	0
@@ -1586,12 +1582,12 @@ ref_borrow_end_in_arm_1292	OWN.C1	8	0
 ref_borrow_end_in_arm_1292	REF.R1	3	0
 ref_borrow_end_in_arm_1292	REF.R2	9	0
 ref_borrow_end_in_arm_1292	REL.H1	2	0
+ref_borrow_end_in_arm_1292	REL.R2	1	0
 ref_column_styles_1860	INIT.R2	1	0
 ref_column_styles_1860	OWN.C1	5	0
 ref_column_styles_1860	REF.C1	2	0
 ref_column_styles_1860	REF.R1	1	0
 ref_column_styles_1860	REF.R2	1	0
-ref_column_styles_1860	REL.C2	1	0
 ref_column_styles_1860	REL.H1	1	0
 ref_copy_into_holder_1384	OWN.C1	4	0
 ref_copy_into_holder_1384	OWN.C4	3	0

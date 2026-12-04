@@ -76,7 +76,9 @@ pub(crate) struct SingleBody {
     pub whole_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     pub aggregate_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     /// Box writes retain the existing Box replacement wording.
-    pub deref_writes: BTreeSet<(String, usize)>,
+    /// Box payload writes per (column, row): the exact place written, from
+    /// the MIR destination's projections (`**b` for `Box<Box<String>>`).
+    pub deref_writes: BTreeMap<(String, usize), String>,
     pub teaching: crate::facts::teaching::TeachingEffects,
     /// N2: the regions that never run, the `let … else` stores and the
     /// loops, each owed a note (`facts::notes`).
@@ -188,12 +190,13 @@ pub(crate) fn reference_writes(
     }).collect()
 }
 
-/// Box payload writes are distinct from writes through references.
-pub(crate) fn deref_writes(
-    tcx: rustc_middle::ty::TyCtxt<'_>, body: &rustc_middle::mir::Body<'_>, facts: &crate::facts::BodyFacts,
-) -> BTreeSet<(String, usize)> {
+/// Box payload writes are distinct from writes through references. Each
+/// names the place written, by its MIR projections.
+pub(crate) fn deref_writes<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts,
+) -> BTreeMap<(String, usize), String> {
     use rustc_middle::mir::{ProjectionElem, StatementKind, TerminatorKind};
-    let mut out = BTreeSet::new();
+    let mut out = BTreeMap::new();
     for data in body.basic_blocks.iter().filter(|b| !b.is_cleanup) {
         let destinations = data.statements.iter().filter_map(|stmt| match &stmt.kind {
             StatementKind::Assign(a) => Some((a.0, stmt.source_info.span)), _ => None,
@@ -203,7 +206,9 @@ pub(crate) fn deref_writes(
         for (place, span) in destinations {
             if body.local_decls[place.local].ty.is_box() && place.projection.first() == Some(&ProjectionElem::Deref) {
                 if let Some(name) = facts.bindings.locals.get(&place.local) {
-                    out.insert((name.clone(), tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line));
+                    let written = crate::facts::draw_model::resolved_place_label(tcx, body, facts, place)
+                        .map_or_else(|| format!("*{name}"), |(label, _)| label);
+                    out.entry((name.clone(), tcx.sess.source_map().lookup_char_pos(span.source_callsite().lo()).line)).or_insert(written);
                 }
             }
         }
@@ -983,6 +988,8 @@ fn end_why_line(why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw
         EndWhy::LastUsedAt(h, line) if h.name == column => format!("This borrow was last used at L{line} by {} on this path.", styled_name_html(&h.name)),
         EndWhy::LastUsedAt(h, line) => format!("The borrow ended here; it was last used at L{line} by {} on this path.", its_holder(&h.name)),
         EndWhy::Unused(h) => format!("{} isn't used while it holds this borrow, so the borrow ends right away.", shown_holder(&h.name)),
+        EndWhy::Overwritten(h) => format!("Assigning {} ends this borrow of {}: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
+            shown_holder(&h.name), styled_name_html(&format!("*{}", h.name))),
         EndWhy::Dead(h) if going_on || h.name == column => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
@@ -1011,6 +1018,16 @@ fn by_holder(name: &str) -> String {
 /// A holder as a sentence's subject (the `for` loop's iterator has no name).
 fn shown_holder(name: &str) -> String {
     if name == "<iterator>" { upper_first(crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER) } else { styled_name_html(name) }
+}
+
+/// Where a loan that ended on one path is lent again: the join where
+/// another path that still carries it reaches (`edge_truth::continuations`).
+fn rejoin_restriction(end: &crate::facts::draw_model::EndOccurrence, name: &str) -> Option<String> {
+    let holders: Vec<String> = end.later_continuing.iter().filter(|h| h.name == "<iterator>" || shown(&h.name).is_some())
+        .map(|h| shown_holder(&h.name)).collect();
+    if holders.is_empty() { return None; }
+    Some(format!("Where the paths join here, {} is borrowed again: on another path that reaches the join, {} still carries this borrow.",
+        styled_name_html(name), holders.join(" or ")))
 }
 
 fn upper_first(text: &str) -> String {
@@ -2999,12 +3016,55 @@ impl<'a> Ctx<'a> {
             .then_some(first)
     }
 
+    /// G3: a move out of `from` on `row` that only one outcome of a boolean
+    /// test makes (an or-pattern's alternative, the arrow records'
+    /// `condition`) says which: "When t.0 is true: ...".
+    /// (By the move's MIR location when the mark has one: one statement
+    /// runs on one alternative.)
+    fn with_move_condition(&self, b: &ModelBoundary, from: &str, line: String) -> String {
+        let at = b.at.map(|at| format!("{at:?}"));
+        let conditions: BTreeSet<_> = self.body.model.arrow_records.iter()
+            .filter(|r| match &r.arrow {
+                Arrow::Move { from: f, row, .. } if at.is_some() && r.at == at => *row == b.row && (f == from || r.from_columns.iter().any(|c| c == from)),
+                Arrow::Move { from: f, row, .. } => at.is_none() && f == from && *row == b.row,
+                _ => false,
+            })
+            .map(|r| r.condition.clone()).collect();
+        match (conditions.len(), conditions.first()) {
+            (1, Some(Some((place, value)))) => format!("When {} is {value}: {line}", styled_name_html(place)),
+            _ => line,
+        }
+    }
+
+    /// A write into a Box's contents (`*b = ..`, `**b = ..`): the exact
+    /// place written drops its old value; the Boxes it is reached through
+    /// stay as they are.
+    fn box_payload_overwrite(&self, name: &str, row: usize) -> String {
+        let star = format!("*{name}");
+        let written = self.body.deref_writes.get(&(name.to_owned(), row)).cloned().unwrap_or_else(|| star.clone());
+        let mut text = format!("The old value at {} is dropped and the replacement is stored there", styled_name_html(&written));
+        if written.starts_with("**") {
+            text.push_str(&format!("; the Box at {} itself is not replaced", styled_name_html(&written[1..])));
+        }
+        text
+    }
+
     /// A holder as the student can read it: an enum payload named without
     /// its variant (`o.0`, E0609) by its typed words; one of several
     /// holders (the facts' `a|b`) as "a or b".
     fn holder_text(&self, holder: &str) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         for h in holder.split('|') {
+            // (A `match`'s or `if let`'s scrutinee holds what it was built
+            // from while the arms run, `match (&mut x, y)`: the facts'
+            // `<match>`, `<if let>`, `<while let>`.)
+            // (Set in code font as a holder is: no backticks inside.)
+            let construct = match h { "<match>" => Some("the match"), "<if let>" => Some("the if let"),
+                "<while let>" => Some("the while let"), _ => None };
+            if let Some(construct) = construct {
+                if !parts.iter().any(|p| p == construct) { parts.push(construct.to_owned()); }
+                continue;
+            }
             let part = self.body.model.payload_holders.get(h).cloned().or_else(|| shown(h))?;
             if !parts.contains(&part) { parts.push(part); }
         }
@@ -3281,6 +3341,18 @@ impl<'a> Ctx<'a> {
                     hm::event_dot_loop_head_maybe_moved(name)
                 } else { self.join_title(branch, b.row, before) };
                 lines.push(text);
+                // (A loan that ended on an incoming path and is lent again
+                // here, because another incoming path still carries it.)
+                if let Some(key) = &b.branch {
+                    for end in self.body.model.ends.iter().filter(|end| end.reason == crate::facts::draw_model::EndReason::LoanEnds
+                        && (matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if l == name) || end.lent_columns.contains(name))) {
+                        for _ in end.rejoins.iter().filter(|r| r.branch.as_ref() == Some(key) && end.row != b.row) {
+                            if let Some(text) = rejoin_restriction(end, name) {
+                                if !lines.contains(&text) { lines.push(text); }
+                            }
+                        }
+                    }
+                }
             }
             // A loop's closing brace, where the place's line goes round
             // again, or (in a loop nothing breaks out of) runs on: the code
@@ -3372,7 +3444,7 @@ impl<'a> Ctx<'a> {
         };
         let deref_write_here = self.arrows_at(b.row).any(|a| matches!(a,
             Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == &format!("*{name}")))
-            || self.body.deref_writes.contains(&(name.clone(), b.row))
+            || self.body.deref_writes.contains_key(&(name.clone(), b.row))
                 && self.table.is_box(self.body.function, name)
                 && before.is_some_and(has_value)
                 && !self.arrows_at(b.row).any(|a| matches!(a, Arrow::Move { to, .. } | Arrow::Copy { to, .. } if to == name));
@@ -3629,7 +3701,7 @@ impl<'a> Ctx<'a> {
                     if was_empty {
                         lines.push(hm::event_dot_box_contents_write_after_move(&star, None, maybe));
                     } else {
-                        lines.push(format!("The old value at {} is dropped and the replacement is stored there", styled_name_html(&star)));
+                        lines.push(self.box_payload_overwrite(name, b.row));
                     }
                 }
                 Fx::Init => {
@@ -3677,7 +3749,7 @@ impl<'a> Ctx<'a> {
                                 Some(to) => format!("{part} is moved to {}", styled_name_html(to)),
                                 _ => format!("{part} is moved out"),
                             };
-                            lines.push(line);
+                            lines.push(self.with_move_condition(b, field, line));
                         }
                     } else {
                         let exact_transfer = b.at.and_then(|at| {
@@ -3778,6 +3850,10 @@ impl<'a> Ctx<'a> {
                             }
                             _ => hm::event_dot_move_to(name, self.rap.holds_value()),
                         });
+                        // (G3: a move on one alternative of an or-pattern, `(true,
+                        // (x, _), y) | (false, y, (x, _))`, happens only when its
+                        // test says so.)
+                        if let Some(line) = lines.pop() { lines.push(self.with_move_condition(b, name, line)); }
                     }
                 }
                 Fx::Copy if self.body.model.transfers.iter().any(|t| t.source_side && t.how == "copy"
@@ -4265,15 +4341,7 @@ impl<'a> Ctx<'a> {
                             }
                             continue;
                         }
-                        if !end.later_continuing.is_empty() {
-                            events.push("hold_end");
-                            // (Its reference to the loan's lender: a repointed reference
-                            // can refer to another place now.)
-                            let to = match &end.lender { Some(Lender::Column(l)) => format!(" to {}", styled_name_html(l)), _ => String::new() };
-                            if holder.is_some_and(|h| h.live || h.proven) { end_lines.push(format!("{n} stops using its reference{to} on this path")); }
-                            let holders = end.later_continuing.iter().map(|h| styled_name_html(&h.name)).collect::<Vec<_>>().join(" or ");
-                            end_lines.push(format!("This local loan end does not establish unrestricted access on the continuation: the lifetime carried by {holders} constrains this loan there. A carrier's lifetime can constrain access even when it holds no reference"));
-                        } else if let Some(holder) = holder.filter(|h| h.live) {
+                        if let Some(holder) = holder.filter(|h| h.live) {
                             events.push(match end.reason {
                                 EndReason::LoanEnds => holder_end_event(kind),
                                 EndReason::Returned => "reference_return",
@@ -4468,6 +4536,37 @@ impl<'a> Ctx<'a> {
                                     _ => end_lines.push(text),
                                 }
                             }
+                            // (The loan ends on this path but is lent again where
+                            // the path joins one that still carries it: it stops
+                            // restricting this place only until that join. The
+                            // join's own mark says why, else this one does.)
+                            // (Each join as this column draws it: its join mark's
+                            // row, else the join's own.)
+                            let hosts = |r: &crate::facts::draw_model::Rejoin| r.branch.as_ref().and_then(|key| self.place.boundaries.iter()
+                                .find(|j| j.structure == "join" && j.branch.as_ref() == Some(key)).map(|j| j.row));
+                            // (G6: this mark tells only that the freedom ends at
+                            // the join; the join's own mark, else its line, shows
+                            // the restriction there. A join on this very row has
+                            // no later mark: said here.)
+                            if !end.rejoins.is_empty() {
+                                // (Whose borrow: the end's written holder, else the
+                                // holders the facts prove held it.)
+                                let mut whose: Vec<String> = match &end.endpoint {
+                                    EndEndpoint::Holder(p) => shown(&p.name).into_iter().collect(),
+                                    EndEndpoint::LenderOnly => Vec::new(),
+                                };
+                                if whose.is_empty() {
+                                    whose = end.holders.iter().filter(|h| h.live || h.proven).filter_map(|h| shown(&h.place.name))
+                                        .collect::<BTreeSet<_>>().into_iter().collect();
+                                }
+                                end_lines.push(match whose.as_slice() {
+                                    [one] => format!("{}'s borrow stops restricting {n} only until the paths join.", styled_name_html(one)),
+                                    _ => format!("This borrow stops restricting {n} only until the paths join."),
+                                });
+                            }
+                            if end.rejoins.iter().any(|r| hosts(r).unwrap_or(r.row) == b.row) {
+                                if let Some(text) = rejoin_restriction(end, name) { end_lines.push(text); }
+                            }
                         }
                         if info.is_some_and(|info| info.source == "caller") {
                             if end.hold_end {
@@ -4490,7 +4589,8 @@ impl<'a> Ctx<'a> {
                                 _ => String::new(),
                             })).filter(|l| !l.is_empty()) {
                                 for text in &mut end_lines {
-                                    if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends") {
+                                    if text.starts_with(&format!("{n}'s")) && text.contains("borrow") && text.contains(" ends")
+                                        && !text.contains(&format!(" borrow of {lender} ends")) {
                                         text.push_str(&format!("; this is the borrow of {lender}"));
                                     }
                                 }
@@ -4585,8 +4685,7 @@ impl<'a> Ctx<'a> {
                     let moved_star_here = proj_moves.iter().any(|(f, _)| f == &format!("*{name}"));
                     if box_deref_overwrite {
                         events.push("owner_drop_at_reassign");
-                        let star = format!("*{name}");
-                        lines.push(format!("The old value at {} is dropped and the replacement is stored there", styled_name_html(&star)));
+                        lines.push(self.box_payload_overwrite(name, b.row));
                         if before.is_some_and(|p| p.init == "own" && !p.partial) {
                             draw_drop = true;
                         }
@@ -4859,10 +4958,11 @@ impl<'a> Ctx<'a> {
             events.push("move");
             let part = part.map(|p| format!("Part of {n}'s {res} ({})", styled_name_html(&p)))
                 .unwrap_or_else(|| format!("Part of {n}'s {res}"));
-            lines.push(match to {
+            let line = match to {
                 Some(to) => format!("{part} is moved to {}", styled_name_html(&to)),
                 None => format!("{part} is moved out"),
-            });
+            };
+            lines.push(self.with_move_condition(b, name, line));
         }
         // An aggregate's fields receive their call results at its MIR store,
         // even when the calls appear on other rows of a multiline literal.
@@ -5621,10 +5721,18 @@ fn render_with(
                 }
                 // (REL.C3: whose last use or store ends it, `EndWhy`.)
                 use crate::facts::draw_model::EndWhy;
-                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Dead(_))) {
+                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_))) {
                     let Some(text) = end_why_line(why, end, rap.name(), *row) else { continue };
                     let text = format!("{}, {}", condition, lower_first(&text));
                     entry.add_line(text, None);
+                }
+                // (Lent again where this path joins one that still carries
+                // it: free only until that join, said where it is.)
+                if !end.rejoins.is_empty() {
+                    entry.add_line(format!("{}, this borrow stops restricting {target} only until the paths join.", condition), None);
+                    if end.rejoins.iter().any(|r| r.row == *row) {
+                        if let Some(text) = rejoin_restriction(end, rap.name()) { entry.add_line(text, None); }
+                    }
                 }
             }
         }

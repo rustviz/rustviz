@@ -1525,19 +1525,51 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
     /// The flag means the value is inside a vector element. Its fields
     /// aren't fields of the column that owns the vector.
     fn destination(&self, place: Place<'tcx>, loc: Location, depth: usize) -> (String, bool, Option<Place<'tcx>>) {
+        let (name, element, dest, _) = self.destination_part(place, loc, depth, None, false);
+        (name, element, dest)
+    }
+
+    /// The holder a loan's reference goes to as it is taken: `destination`,
+    /// where a part of a temporary aggregate goes only where that field goes
+    /// (`let (a, b) = (&x, &y)`: a, not `a.0`; `match (&mut x, y)`: the
+    /// match, not the binding of another field).
+    fn holder_name(&self, place: Place<'tcx>, loc: Location) -> String {
+        match self.destination_part(place, loc, 0, None, true) {
+            (name, true, ..) if name == "<temp>" => "<temporary Vec>".into(),
+            (name, ..) => name,
+        }
+    }
+
+    /// `destination` of one field `part` of a temporary aggregate (the
+    /// operand it was built from): a use that moves another field of the
+    /// temporary (`c = move (_t.1)` for a loan in `_t.0`) is not where this
+    /// part goes. The flag says the use took exactly this field, so the
+    /// name is the part's own (`c`, not `c.0`).
+    fn destination_part(&self, place: Place<'tcx>, loc: Location, depth: usize, part: Option<rustc_abi::FieldIdx>, holder: bool) -> (String, bool, Option<Place<'tcx>>, bool) {
         if let Some(n) = self.name(place) {
-            return (n, false, Some(place));
+            return (n, false, Some(place), false);
         }
         if place.local == RETURN_PLACE {
-            return ("<return>".into(), false, None);
+            return ("<return>".into(), false, None, false);
         }
         if depth > 6 || !place.projection.is_empty() {
-            return ("<temp>".into(), false, None);
+            return ("<temp>".into(), false, None, false);
         }
         // A MIR temporary is assigned once and used once: follow it to
         // that use (whatever the rows in between).
         let tmp = place.local;
+        // (A `match`'s scrutinee built from parts, `match (&mut x, y) { .. }`,
+        // holds each part while the match runs: what each arm binds out of
+        // it differs per arm, so no one binding holds a part as it is built.
+        // A scrutinee that is itself the reference, `match &o`, is followed
+        // to the binding that reborrows through it, below.)
+        // (The single renderer's facts only: the default output is 2.x's.)
+        let single = holder && crate::svg_generator::svg_frontend::timeline_panel::single::enabled();
+        let scrutinee = (single && part.is_some()).then(|| self.body.basic_blocks.iter().flat_map(|data| &data.statements)
+            .find(|st| matches!(&st.kind, StatementKind::PlaceMention(p) if p.as_local() == Some(tmp)))
+            .and_then(|st| self.scrutinee_holder(st.source_info.span))).flatten();
         let mut best = None;
+        let mut took_part = false;
         for &bb in self.body.basic_blocks.reverse_postorder() {
             let data = &self.body.basic_blocks[bb];
             if data.is_cleanup || best.is_some() {
@@ -1558,6 +1590,26 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     matches!(o, Operand::Move(p) | Operand::Copy(p)
                         if p.local == tmp && p.projection.iter().all(|e| matches!(e, ProjectionElem::Field(..))))
                 };
+                // (Which field of the temporary the use reads, when it reads
+                // one: for a `part`, a read of another field doesn't move it.)
+                let field_read = |o: &Operand<'tcx>| match o {
+                    Operand::Move(p) | Operand::Copy(p) if p.local == tmp => match p.projection.first() {
+                        Some(ProjectionElem::Field(f, _)) => Some((*f, p.projection.len() == 1)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let (Some(part), Rvalue::Use(o), true) = (part, rv, single) {
+                    if let Some((f, exact)) = field_read(o) {
+                        if f != part { continue; }
+                        if exact && best.is_none() {
+                            let (d, element, dest) = self.destination(*lhs, here, depth + 1);
+                            best = Some((d, element, dest));
+                            took_part = true;
+                            continue;
+                        }
+                    }
+                }
                 // An operand of arithmetic or a comparison: copied to
                 // compute it, not into the result's place.
                 let operand = match rv {
@@ -1589,13 +1641,18 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     if let Some(&(call, result)) = self.vec_results.get(&st.source_info.span.ctxt().outer_expn()) {
                         return if self.row_of(loc) == self.row_of(call) && !self.replaces_after_call(call) && self.reaches_without_branch(loc, here) {
                             let (name, _, dest) = self.destination(result, call, depth + 1);
-                            (name, true, dest)
+                            (name, true, dest, false)
                         } else {
-                            ("<temp>".into(), false, None)
+                            ("<temp>".into(), false, None, false)
                         };
                     }
                 }
-                let (d, element, dest) = self.destination(*lhs, here, depth + 1);
+                let tuple_member = field.filter(|(k, _)| matches!(k, AggregateKind::Tuple | AggregateKind::Adt(..))).map(|(_, f)| f);
+                let (d, element, dest, inner_took) = self.destination_part(*lhs, here, depth + 1, tuple_member, holder);
+                if inner_took {
+                    best = Some((d, element, dest));
+                    continue;
+                }
                 let closure = matches!(rv, Rvalue::Aggregate(k, _) if matches!(**k, AggregateKind::Closure(..)));
                 let member = field.filter(|(k, _)| !element && matches!(k, AggregateKind::Tuple | AggregateKind::Adt(..)));
                 let dest = if let Some((kind, field)) = member {
@@ -1641,7 +1698,44 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                 }
             }
         }
-        best.unwrap_or_else(|| ("<temp>".into(), false, None))
+        // (A part of a `match`'s scrutinee no one binding takes as it is:
+        // the match holds it, whatever one arm binds.)
+        if let Some(construct) = scrutinee.filter(|_| !took_part) {
+            return (construct.into(), false, None, false);
+        }
+        let (name, element, dest) = best.unwrap_or_else(|| ("<temp>".into(), false, None));
+        (name, element, dest, took_part)
+    }
+
+    /// The written construct whose scrutinee an expression is, as a holder
+    /// token the renderer words (`holder_text`): a `match`, an `if let`, a
+    /// `while let`. None for any other (a `let` statement's pattern, a
+    /// desugaring).
+    fn scrutinee_holder(&self, span: rustc_span::Span) -> Option<&'static str> {
+        if span.from_expansion() || span.desugaring_kind().is_some() { return None; }
+        let tcx = self.tcx;
+        let mut found = None;
+        struct Find<'a, 'tcx> { tcx: TyCtxt<'tcx>, span: rustc_span::Span, found: &'a mut Option<&'static str> }
+        impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Find<'_, 'tcx> {
+            type NestedFilter = rustc_middle::hir::nested_filter::OnlyBodies;
+            fn maybe_tcx(&mut self) -> TyCtxt<'tcx> { self.tcx }
+            fn visit_expr(&mut self, e: &'tcx rustc_hir::Expr<'tcx>) {
+                use rustc_hir::{ExprKind, MatchSource};
+                match e.kind {
+                    ExprKind::Match(scrutinee, _, MatchSource::Normal) if scrutinee.span == self.span => *self.found = Some("<match>"),
+                    ExprKind::Let(l) if l.init.span == self.span => {
+                        let looped = self.tcx.hir_parent_iter(e.hir_id).take(4).any(|(_, n)| matches!(n,
+                            rustc_hir::Node::Expr(rustc_hir::Expr { kind: ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _), .. })));
+                        *self.found = Some(if looped { "<while let>" } else { "<if let>" });
+                    }
+                    _ => {}
+                }
+                rustc_hir::intravisit::walk_expr(self, e);
+            }
+        }
+        let body = tcx.hir_body_owned_by(self.body.source.def_id().expect_local());
+        rustc_hir::intravisit::Visitor::visit_body(&mut Find { tcx, span, found: &mut found }, body);
+        found
     }
 
     fn replaces_after_call(&self, call: Location) -> bool {
@@ -2948,7 +3042,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
         let two_phase = two_phase && !matches!(bd.activation_location(), TwoPhaseActivation::NotTwoPhase);
         let bp = bd.borrowed_place();
         let in_macro = cx.macro_at(*loc);
-        let mut direct = cx.dest_name(bd.assigned_place(), *loc, 0);
+        let mut direct = cx.holder_name(bd.assigned_place(), *loc);
         if direct.starts_with('<') {
             if let Some(m) = &in_macro {
                 direct = format!("{}()", m);

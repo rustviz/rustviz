@@ -558,6 +558,9 @@ fn payload_move(d: &Dot, restricted: bool) -> bool {
         || restricted && d.tip.split(" / ").any(|clause| {
             // (A D20 note ends with its sentence's period.)
             let clause = clause.trim_start_matches("• ").trim_end_matches('.');
+            // (mf5, G3: an or-pattern alternative's move, "When t.0 is
+            // true: Part of t's resource (t.1.0) is moved to x".)
+            let clause = clause.strip_prefix("When ").and_then(|rest| rest.split_once(": ")).map_or(clause, |(_, c)| c);
             clause.ends_with(" is moved")
                 || clause.starts_with("Part of ") && clause.contains(" is moved")
                 || clause.starts_with("The pattern moves ")

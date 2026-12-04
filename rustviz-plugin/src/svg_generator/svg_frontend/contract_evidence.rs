@@ -170,18 +170,6 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
         .chain(members.iter().flat_map(|b| b.ends.iter().map(|&i| ctx.body.model.ends[i].loan))));
     with_index(ctx.body.function.body, |ix| {
         let e = &ix.evidence;
-        if ctx.rap.is_ref() && members.iter().flat_map(|b| &b.ends).any(|&i| {
-            let end = &ctx.body.model.ends[i];
-            !end.later_continuing.is_empty() && end.lent_columns.contains(ctx.rap.name())
-        }) {
-            let mut origins = before.map_or_else(Vec::new, |c| c.holds.clone());
-            for ev in e.events_at(members) {
-                if let Fact::Repoint { reaching, .. } = &ev.fact { origins.extend(reaching.iter().flatten().copied()); }
-            }
-            for lender in lenders(ctx, &origins) {
-                mark.required.push(req("REL.C2", "dot:release", "name", &[&lender]));
-            }
-        }
         for local in &ctx.place.locals {
             for source in members.iter().filter_map(|b| b.at)
                 .filter_map(|at| e.receipts.get(&(*local, at))).flatten() {

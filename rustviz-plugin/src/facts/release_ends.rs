@@ -53,6 +53,11 @@ pub(crate) enum EndWhy {
     /// The holder is given the reference here and isn't used while it
     /// holds it: the loan ends right after the store.
     Unused(EndPlace),
+    /// The loan borrowed through the holder itself (`*slice`) and the store
+    /// that gives the holder a new reference overwrites it (`slice = &mut
+    /// slice[1..]`): the borrow checker kills a loan of the data behind a
+    /// reference when the reference is assigned, whatever is used later.
+    Overwritten(EndPlace),
     /// A holder the facts prove held the loan isn't used again, with no
     /// single earlier read reaching the end.
     Dead(EndPlace),
@@ -134,6 +139,13 @@ pub(crate) enum EndEndpoint {
     LenderOnly,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Rejoin {
+    pub row: usize,
+    /// `draw_model::branch_key` of the branch it joins, when it is one.
+    pub branch: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(crate) struct EndOccurrence {
     pub loan: usize,
@@ -149,8 +161,11 @@ pub(crate) struct EndOccurrence {
     /// None means no exact successor cell; it does not mean unrestricted.
     pub remaining: Option<Vec<crate::facts::schema::Lent>>,
     pub continuing: Vec<EndPlace>,
-    /// A restriction reached after this edge, separated by a permitted gap.
+    /// The loan ends on this path but is lent again where it joins a path
+    /// that still carries it: the carriers there (`edge_truth::continuations`).
     pub later_continuing: Vec<EndPlace>,
+    /// Those joins: the row, and the written branch whose join it is.
+    pub rejoins: Vec<Rejoin>,
     pub region_holder: Option<String>,
     pub fieldless: Option<EndPlace>,
     pub call_return: Option<String>,
@@ -300,7 +315,7 @@ pub(super) fn resolve<'tcx>(
     table: &StateTable, function: FunctionStart, ev: &Ev, sample: usize, row: usize,
     live: &mut Liveness<'_, 'tcx>, runs: &BTreeSet<rustc_middle::mir::BasicBlock>,
     sample_of: &BTreeMap<SegmentPoint, Vec<usize>>,
-    later_continuing: &[EndPlace],
+    continuation: Option<&super::edge_truth::Continuation>,
     flow: &ModelFlow<'_, 'tcx>,
 ) -> Option<EndOccurrence> {
     let loan = match ev.fact { Fact::BorrowEnd { loan, .. } | Fact::HoldEnd { loan, .. } => loan, _ => return None };
@@ -446,7 +461,7 @@ pub(super) fn resolve<'tcx>(
     // carries the loan) stops using it, the caller's value stays
     // borrowed. That is the holder stopping, not the loan ending.
     let caller_loan = info.source == "caller";
-    let reason = if returned { EndReason::Returned } else if matches!(ev.fact, Fact::BorrowEnd { .. }) && !caller_loan && later_continuing.is_empty() { EndReason::LoanEnds } else {
+    let reason = if returned { EndReason::Returned } else if matches!(ev.fact, Fact::BorrowEnd { .. }) && !caller_loan { EndReason::LoanEnds } else {
         let forwarded = body[at.block].statements.get(at.statement_index).and_then(|st| {
             let StatementKind::Assign(a) = &st.kind else { return None };
             let source = match &a.1 {
@@ -479,11 +494,21 @@ pub(super) fn resolve<'tcx>(
             if !lent_columns.contains(&column) { lent_columns.push(column); }
         }
     }
-    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref());
+    let why = end_why(tcx, body, ev, row, &reason, &holders, info.region_holder.as_deref(), call_return.as_deref(),
+        borrowed_place(tcx, body, bwf, info));
     let path = conditional.then(|| switch_path(tcx, body, facts, at, ev.occurrence.successor)).flatten();
     Some(EndOccurrence { loan, occurrence: ev.occurrence, reason, hold_end: matches!(ev.fact, Fact::HoldEnd { .. }), kind: crate::facts::semantics::LoanKind::from_fact(info.kind), holders, endpoint, lender,
         borrowed: borrowed_place(tcx, body, bwf, info).map(|p| TransientPlace::new(tcx, p)),
-        remaining, continuing: ev.continuing_places.clone(), later_continuing: later_continuing.to_vec(), region_holder: info.region_holder.clone(),
+        remaining, continuing: ev.continuing_places.clone(), later_continuing: continuation.map(|c| c.holders.clone()).unwrap_or_default(),
+        rejoins: continuation.map(|c| c.at.iter().map(|&point| {
+            let join = facts.joins.iter().find(|(_, j)| j.at == point);
+            Rejoin {
+                row: join.and_then(|(_, j)| j.continuation_row).unwrap_or_else(||
+                    tcx.sess.source_map().lookup_char_pos(body.source_info(point).span.source_callsite().lo()).line),
+                branch: join.map(|(id, _)| crate::facts::draw_model::branch_key(*id)),
+            }
+        }).collect()).unwrap_or_default(),
+        region_holder: info.region_holder.clone(),
         fieldless: ev.fieldless_operand.clone(), call_return,
         qualify_path: facts.legs.samples.iter().any(|other| other.row == row
             && facts.legs.samples[sample].leg.iter().any(|arm|
@@ -499,7 +524,7 @@ pub(super) fn resolve<'tcx>(
 /// holder the facts name by its last read.
 #[expect(clippy::too_many_arguments, reason = "the resolved end's parts")]
 fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reason: &EndReason,
-    holders: &[EndHolder], region: Option<&str>, call: Option<&str>) -> Vec<EndWhy> {
+    holders: &[EndHolder], region: Option<&str>, call: Option<&str>, borrowed: Option<Place<'tcx>>) -> Vec<EndWhy> {
     let at = ev.occurrence.at;
     let mut why: Vec<EndWhy> = region.map(|r| EndWhy::Region(r.to_owned())).into_iter().collect();
     why.extend(call.map(|c| EndWhy::CallReturns(c.to_owned())));
@@ -514,7 +539,10 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
                 && ev.occurrence.successor == Some(at.successor_within_block())
                 && body[at.block].statements.get(at.statement_index).is_some_and(|st|
                     matches!(&st.kind, StatementKind::Assign(a) if h.place.matches(tcx, a.0))) =>
-                why.push(EndWhy::Unused(h.place.clone())),
+                why.push(if borrowed.is_some_and(|p| p.local.index() == h.place.local && h.place.projection.is_empty()
+                    && p.projection.first() == Some(&rustc_middle::mir::ProjectionElem::Deref)) {
+                    EndWhy::Overwritten(h.place.clone())
+                } else { EndWhy::Unused(h.place.clone()) }),
             // (No single earlier read reaches this end; the holder that
             // provably held the loan is dead here.)
             None if h.proven && !h.live => why.push(EndWhy::Dead(h.place.clone())),

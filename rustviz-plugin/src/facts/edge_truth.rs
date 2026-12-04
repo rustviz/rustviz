@@ -29,12 +29,23 @@ pub(super) fn returns<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFa
     out
 }
 
-/// A local interval of loan liveness can end before the same loan is needed
-/// again at a reachable join. That is not permission to mutate its lender
-/// *past that join*: the carrier's single lifetime constrains it there.
-/// The gap itself can permit a mutation. Stop at reissuance so
-/// the next loop iteration's loan cannot masquerade as this occurrence.
-pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usize, Occurrence), Vec<EndPlace>> {
+/// Where a loan that ends on one path is borrowed again: a local interval
+/// of loan liveness can end before a join where another path's interval
+/// of the same loan reaches (`if f { c = &y }` with `c = &x` before it:
+/// x is usable inside the `if`, and borrowed again after the join). The
+/// carriers that hold the loan there and the first points where it is
+/// lent again, each a join of this path with one that still carries it.
+pub(crate) struct Continuation {
+    pub holders: Vec<EndPlace>,
+    pub at: Vec<Location>,
+}
+
+/// Search from each end's successor for the first points where the same
+/// loan is lent again. Stop at its issue: a search that reaches it can
+/// meet the loan issued anew (the next pass of a loop, `let r = if .. {
+/// &t } else { &s }`), where nothing of this occurrence continues, so the
+/// end is an ordinary end.
+pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usize, Occurrence), Continuation> {
     let mut out = BTreeMap::new();
     for ev in facts.rows.iter().flat_map(|r| &r.facts) {
         let Fact::BorrowEnd { loan, .. } = ev.fact else { continue };
@@ -43,10 +54,16 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
         let mut pending = vec![start];
         let mut seen = BTreeSet::new();
         let mut holders = BTreeSet::new();
+        let mut at_points = BTreeSet::new();
+        let mut reissued = false;
         while let Some(at) = pending.pop() {
-            if Some(at) == info.issue || !seen.insert(at) || body[at.block].is_cleanup { continue; }
+            if Some(at) == info.issue { reissued = true; continue; }
+            if !seen.insert(at) || body[at.block].is_cleanup { continue; }
             let point = SegmentPoint::Before(at);
-            if let Some(state) = facts.row_plan_points.get(&point).or_else(|| facts.segment_points.get(&point)) {
+            // (A written branch's join first: its state combines the paths
+            // that reach it.)
+            let join = facts.joins.values().find(|j| j.at == at).map(|j| &j.state);
+            if let Some(state) = join.or_else(|| facts.row_plan_points.get(&point)).or_else(|| facts.segment_points.get(&point)) {
                 if state.lent.values().flatten().any(|l| l.loan == loan) {
                     for (name, loans) in &state.holds {
                         if !loans.contains(&loan) { continue; }
@@ -56,6 +73,7 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
                             holders.insert(EndPlace { local: local.index(), projection: Vec::new(), name: name.clone() });
                         }
                     }
+                    at_points.insert(at);
                     // The first returning restriction on this path is enough.
                     continue;
                 }
@@ -70,7 +88,9 @@ pub(super) fn continuations(body: &Body<'_>, facts: &BodyFacts) -> BTreeMap<(usi
                 }
             }
         }
-        if !holders.is_empty() { out.insert((loan, ev.occurrence), holders.into_iter().collect()); }
+        if !holders.is_empty() && !reissued {
+            out.insert((loan, ev.occurrence), Continuation { holders: holders.into_iter().collect(), at: at_points.into_iter().collect() });
+        }
     }
     out
 }

@@ -752,7 +752,11 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
             // definition, by its proof: an unused `let x2 = &s2;`, P03.)
             || h.proofs.iter().any(|p| p.slot.local == h.place.local && p.slot.projection == h.place.projection
                 && p.definition.is_some_and(|d| d.at.successor_within_block() == end.occurrence.at)))
-            && end.reason == EndReason::LoanEnds {
+            && end.reason == EndReason::LoanEnds
+            // (Not where the store overwrites the reference the loan was
+            // reborrowed through, `slice = &mut slice[1..]`: the holder is
+            // used later; the overwrite ends the loan, `EndWhy::Overwritten`.)
+            && !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Overwritten(p) if *p == h.place)) {
             m.required.push(req("REL.C3", kind, "unused_holder", &[&h.place.name]));
         }
     }
@@ -763,10 +767,13 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
         },
         _ => {}
     }
-    for p in end.continuing.iter().chain(&end.later_continuing) {
+    // (A loan that ends on this path and is lent again at a join, where
+    // another path still carries it: the join's mark names the carriers,
+    // below; this end is the path's own.)
+    for p in &end.continuing {
         m.required.push(req("REL.C2", kind, "continuing_holder", &[&p.name]));
     }
-    if (end.reason != EndReason::LoanEnds || !end.later_continuing.is_empty())
+    if end.reason != EndReason::LoanEnds
         && end.holders.iter().any(|h| crate::expr_visitor_utils::display_text(&h.place.name) == m.var) {
         if let Some(Lender::Column(name) | Lender::Deref(name)) = &end.lender {
             m.required.push(req("REL.C2", kind, "name", &[name]));
@@ -1242,6 +1249,15 @@ pub(super) fn dot(
             .any(|d| d) || moved_in_branch && state.is_some_and(|p| p.init == "own");
         if differ { m.required.push(req("JOIN.R2", kind, "join_why", &[])); }
         if moved_in_branch { m.forbidden.push(req("JOIN.F1", kind, "not_moved_in_branches", &[])); }
+        // (A lender whose loan ended on an incoming path and is lent again
+        // here: the carriers on the other path, `EndOccurrence::rejoins`.)
+        for end in ctx.body.model.ends.iter().filter(|end| end.reason == EndReason::LoanEnds && end.row != row
+            && (matches!(&end.lender, Some(Lender::Column(l) | Lender::Deref(l)) if *l == name) || end.lent_columns.contains(&name))
+            && end.rejoins.iter().any(|r| r.branch.as_ref().is_some_and(|b| joined.contains(&b)))) {
+            for p in &end.later_continuing {
+                m.required.push(req("REL.C2", kind, "continuing_holder", &[&p.name]));
+            }
+        }
     }
     // A scope end with no fact of its own: a parameter's at the return
     // (MIR has no `StorageDead` for arguments), a shared cleanup.

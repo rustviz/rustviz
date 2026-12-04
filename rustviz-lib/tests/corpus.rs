@@ -35810,7 +35810,7 @@ fn single_staged_branch_dots_follow_d1_1966() {
         // (S1: `h = H(&a)` drops the old H and stores a new one; the
         // field's column is given its new reference, it doesn't go out of
         // scope, so the dot has no ref_go_out_of_scope event.)
-        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+hold_end+acquire",
+        ("rv3_1916_drop_holder_short_circuit_release", "h.0@L7:dot:static_borrow+static_die+acquire",
             "h.0 immutably borrows", "after the branches join"),
         ("rv3_1916_drop_holder_short_circuit_release", "a@L7:dot:static_lend",
             "a's resource is immutably borrowed", "after the branches join"),
@@ -43667,9 +43667,13 @@ fn chain_reference_borrows_end_on_each_path() {
         let svg = run_with_local_backend(snippet).timeline_panel_string();
         if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
             // Mutation just after the repoint compiles, but mutation on
-            // the joined continuation before reading r is E0502.
-            check_review_tip(&svg, &format!("t@L{write}:dot:hold_end"), &["lifetime carried by r constrains this loan there"], &["no longer restricts access"]);
-            assert!(rv_elements(&svg, &format!("r>t@L{write}:arrow:static_die")).is_empty());
+            // the joined continuation before reading r is E0502: the end
+            // is this path's, and free only until the paths join (mf5).
+            check_review_tip(&svg, &format!("t@L{write}:dot:"), &["t's resource is no longer immutably borrowed",
+                "r's borrow stops restricting t only until the paths join"], &["lifetime carried by", "does not establish"]);
+            for (id, tip, ..) in rv_elements_by_id(&svg, &format!("r>t@L{write}:arrow:static_die")) {
+                assert!(tip.contains("only until the paths join"), "{id}: {tip}");
+            }
         } else {
             check_review_tip(&svg, &format!("r>t@L{write}:arrow:static_die"),
                 &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
@@ -43912,8 +43916,12 @@ fn chain_call_reference_borrows_end_on_each_path() {
     let svg = run_with_local_backend("edition2024/chain_assigns_call_ref_1068").timeline_panel_string();
     let single = env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
     if single {
-        check_review_tip(&svg, "t@L10:dot:hold_end", &["lifetime carried by r constrains this loan there"], &["no longer restricts access"]);
-        assert!(rv_elements(&svg, "r>t@L10:arrow:static_die").is_empty());
+        // (mf5: the end is this path's, free only until the paths join.)
+        check_review_tip(&svg, "t@L10:dot:", &["t's resource is no longer immutably borrowed",
+            "r's borrow stops restricting t only until the paths join"], &["lifetime carried by", "does not establish"]);
+        for (id, tip, ..) in rv_elements_by_id(&svg, "r>t@L10:arrow:static_die") {
+            assert!(tip.contains("only until the paths join"), "{id}: {tip}");
+        }
     } else {
         check_review_tip(&svg, "r>t@L10:arrow:static_die",
             &["r's shared borrow of t ends", "no longer restricts access to t"], &[]);
@@ -43928,7 +43936,7 @@ fn chain_call_reference_borrows_end_on_each_path() {
     // its result is tied to both c and d until the read after the join.
     let svg = run_with_local_backend("edition2024/chain_assigns_ref_lenders_1068").timeline_panel_string();
     if single {
-        check_review_tip(&svg, "t@L24:dot:hold_end", &["lifetime carried by q constrains this loan there"], &["no longer restricts access"]);
+        check_review_tip(&svg, "t@L24:dot:", &["q's borrow stops restricting t only until the paths join"], &["lifetime carried by", "does not establish"]);
     } else {
         assert_eq!(rv_elements(&svg, "t@L24:dot:static_reacquire").len(), 1);
     }
@@ -56274,7 +56282,7 @@ fn folded_switch_releases_the_selected_loan_before_its_replacement_1884() {
         let svg = run_with_local_backend("basic_if7").timeline_panel_string();
         // rustc accepts a write to c on this successor even before x's
         // replacement store (folded_switch_before_store.rs).
-        check_review_tip(&svg, "c@L5:dot:hold_end", &["no longer immutably borrowed"],
+        check_review_tip(&svg, "c@L5:dot:", &["no longer immutably borrowed"],
             &["does not establish unrestricted access", "lifetime carried by x constrains"]);
         check_review_tip(&svg, "x@L7:dot:static_borrow+acquire", &["x immutably borrows a value", "given another reference"], &[]);
         return;
@@ -59295,11 +59303,13 @@ fn single_l1_mixed_loan_ends_keep_their_paths() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend("arm_binding_value_1327").timeline_panel_string();
     // fx-edge: this local end is followed by r2's constraint at the join.
-    // Both successors remain distinct, without promising a lasting release.
-    check_review_tip(&svg, "d2@L17:dot:",
-        &["On the If let path: d2 stops using", "lifetime carried by r2",
-          "On the Else path: d2 stops using", "borrow continues"],
-        &["On the Else path: d2's immutable borrow ends"]);
+    // Both successors remain distinct, without promising a lasting release
+    // (mf5: the If let path's end is its own, free only until the join).
+    check_review_tip(&svg, "d2@L17:dot:", &["On the If let path: d2's immutable borrow ends; this is the borrow of s2",
+        "On the Else path: d2 stops using", "borrow continues"],
+        &["On the Else path: d2's immutable borrow ends", "lifetime carried by"]);
+    check_review_tip(&svg, "s2@L17:dot:", &["On the If let path: d2's borrow stops restricting s2 only until the paths join",
+        "s2 is borrowed again: on another path that reaches the join, r2 still carries this borrow"], &["lifetime carried by"]);
     let svg = run_with_local_backend("ctor_cond_holder_1457").timeline_panel_string();
     for (holder, lender, ends, continues) in [("r1", "s", "Else", "If"), ("r2", "u", "If", "Else")] {
         check_review_tip(&svg, &format!("{holder}@L27:dot:"),
@@ -59409,9 +59419,12 @@ fn edge_truth_empty_carrier_keeps_constraint() {
         // After the join, s.clear() guarded by n == 0 is E0502 while
         // value is still used. Inside the Empty arm it compiles: the
         // holder's local end does not establish permission past the join.
+        // (mf5: the Empty arm's end is its own, free only until the join,
+        // where the restriction is stated.)
         let text = rv_elements(&svg, &format!("r@L{row}:dot")).into_iter().map(|(_, t, ..)| t).collect::<Vec<_>>().join(" ");
-        assert!(text.contains("lifetime carried by value constrains this loan there"), "{fixture}: {text}");
-        assert!(!text.contains("r's immutable borrow ends"), "{text}");
+        assert!(!text.contains("lifetime carried by"), "{fixture}: {text}");
+        check_review_tip(&svg, &format!("s@L{row}:dot:"), &["r's borrow stops restricting s only until the paths join"], &[]);
+        check_review_tip(&svg, "s@L54:dot:", &["s is borrowed again: on another path that reaches the join, value still carries this borrow"], &[]);
         assert!(rv_elements(&svg, &format!("r>s@L{row}:arrow")).is_empty(), "no false release on the Empty arm");
         check_review_tip(&svg, "s@L57:dot:static_reacquire", &["the resource s points to is no longer borrowed through s"], &[]);
     }
@@ -60497,6 +60510,9 @@ fn contract_audited_records_mf3() {
         ("rv3_issues/1804_or_pattern_sibling_bindings", "t.2", 3, "boolean_path", &["t.0", "false"][..], "Move from t.2 to x"),
         ("edition2024/chain_multiline_split_1291", "r", 54, "end_path", &["If"][..], "On an outgoing branch, r's mutable borrow ends; this is the borrow of c"),
         ("unused_arm_binding_move_1503", "v", 30, "unused_holder", &["x"][..], "v's resource is no longer immutably borrowed"),
+        // (mf5: the rejoin clause names kept, "kept's borrow stops
+        // restricting w only until the paths join"; intU10's text didn't.)
+        ("ref_column_styles_1860", "w", 35, "name", &["kept"][..], "This loan no longer restricts access to w"),
     ] {
         let rv = run_with_local_backend(fixture);
         let js = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
@@ -60507,15 +60523,6 @@ fn contract_audited_records_mf3() {
         }
         if js.iter().any(|m| m.var == var && m.line == row && m.missing.iter().any(|q| q.2 == fact)) {
             failures.push(format!("still omitted {fixture} {var}@{row}: {fact}"));
-        }
-    }
-    for (fixture, var, row, fact) in [
-        ("ref_column_styles_1860", "w", 35, "name"),
-    ] {
-        let rv = run_with_local_backend(fixture);
-        let js = common::contract::check(fixture, &rv.timeline_panel_string(), &rv.facts().unwrap()["contract"]);
-        if !js.iter().any(|m| m.var == var && m.line == row && m.missing.iter().any(|q| q.2 == fact)) {
-            failures.push(format!("missed omission {fixture} {var}@{row}: {fact}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -61474,4 +61481,91 @@ fn single_intu10_d20_every_note_is_a_sentence() {
         }
     }
     assert!(bad.is_empty(), "{} notes that aren't separate sentences, e.g.:\n{}", bad.len(), bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// mf5 (ver9 must-fix 1, 2, 4, 6, 7, 8, 9). Each assertion fails on intU10.
+///
+/// 1. A loan that ends on one path and is lent again where that path joins
+///    one that still carries it ends *on this path*: rustc accepts a use of
+///    the lender before the join (`borrow_end_other_path`'s own `x += 1`;
+///    ver9 probes t035, c3, c5) and rejects one after it (c4b, E0499). The
+///    end mark says so; the restriction is stated where the paths join. A
+///    loop whose next pass issues the loan again is an ordinary end (f06).
+/// 2. A part of a `match`'s tuple scrutinee is held by the match, not by
+///    the binding of another field (`c` in `(Some(s), c)` binds a `Fruit`;
+///    `c.0` is E0609); a field the pattern takes whole is held by that
+///    binding (`let (a, b) = (&x, &x)`: a and b, not `a.0`/`a.1`).
+/// 4. A move on one alternative of an or-pattern says which (MIR: one
+///    alternative moves `t.2` whole, the other only `t.2.0`).
+/// 6. A write through two Boxes names `**b` (MIR `drop((*_19))` on the
+///    String); the inner Box stays.
+/// 7. `}` of `in_branch` is reached only where `c` is false (b unmoved);
+///    the `return loop { break b; }` path's scope end is on its exit row.
+/// 8. `slice = &mut slice[1..]` kills the loan of `*slice` (facts: loan 3,
+///    end_lines [6]); slice is used on the next row, so "isn't used while
+///    it holds this borrow" is false.
+/// 9. f stays in scope past the irrefutable `if let`'s dead `}`.
+#[test]
+fn single_mf5_path_true_ends_holders_alternatives_depth_scope_ends() {
+    if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
+    const CARRIER: &str = "does not establish unrestricted access";
+    let notes = |tip: &str| tip.split('•').map(|n| n.trim().trim_end_matches('.').to_owned()).collect::<Vec<_>>();
+    // 1.
+    let svg = run_with_local_backend("borrow_end_other_path").timeline_panel_string();
+    check_review_tip(&svg, "x@L9:dot:", &["On the If path: x's value is no longer immutably borrowed",
+        "c's borrow stops restricting x only until the paths join"], &[CARRIER, "constrains this loan"]);
+    check_review_tip(&svg, "c@L9:dot:", &["On the If path: c's immutable borrow ends; this is the borrow of x"], &[CARRIER]);
+    check_review_tip(&svg, "x@L12:dot:", &["x is borrowed again: on another path that reaches the join, c still carries this borrow"], &[]);
+    let svg = run_with_local_backend("rv3_issues/1732_ref_to_one_of_two_holders").timeline_panel_string();
+    check_review_tip(&svg, "a@L11:dot:", &["On the Else path: a's resource is no longer mutably borrowed",
+        "a is borrowed again: on another path that reaches the join, rx still carries this borrow"], &[CARRIER]);
+    let svg = run_with_local_backend("rv3_issues/1747_holder_overwritten_if").timeline_panel_string();
+    check_review_tip(&svg, "a@L6:dot:", &["On the If path: a's resource is no longer immutably borrowed"], &[CARRIER]);
+    check_review_tip(&svg, "hold.r@L6:dot:", &["On the If path: hold.r's immutable borrow ends; this is the borrow of a"], &[CARRIER]);
+    check_review_tip(&svg, "a@L8:dot:", &["a is borrowed again: on another path that reaches the join, hold still carries this borrow"], &[]);
+    let svg = run_with_local_backend("branch_extended_temp_1397").timeline_panel_string();
+    check_review_tip(&svg, "s@L216:dot:", &["s's resource is no longer immutably borrowed"], &[CARRIER, "paths join"]);
+    for (id, tip, ..) in rv_elements_by_id(&run_with_local_backend("known_bugs/1626_repoint_return_let_else").timeline_panel_string(), "left@L22:") {
+        assert!(!tip.contains(CARRIER), "{id}: {tip}");
+    }
+    // 2.
+    let svg = run_with_local_backend("basic_match2").timeline_panel_string();
+    check_review_tip(&svg, "x@L16:dot:", &["x's resource is mutably borrowed by the match"], &["c.0"]);
+    let svg = run_with_local_backend("two_refs_tuple").timeline_panel_string();
+    for (holder, wrong) in [("a", "a.0"), ("b", "a.1")] {
+        assert!(rv_elements_by_id(&svg, &format!("x>{holder}@L7:arrow:static_borrow")).len() == 1, "x>{holder}");
+        for (id, tip, ..) in rv_elements_by_id(&svg, "x@L7:") { assert!(!tip.contains(&format!("borrowed by {wrong}")), "{id}: {tip}"); }
+    }
+    let svg = run_with_local_backend("edition2024/dead_else_review_1873").timeline_panel_string();
+    check_review_tip(&svg, "at_entry@L58:dot:", &["at_entry's value is mutably borrowed by the if let"], &["by a reference"]);
+    // 4.
+    let svg = run_with_local_backend("or_pattern_join_review").timeline_panel_string();
+    check_review_tip(&svg, "t.2@L10:dot:", &["When t.0 is true: t.2's resource is moved to y"], &[]);
+    check_review_tip(&svg, "t.1@L10:dot:", &["When t.0 is false: t.1's resource is moved to y"], &[]);
+    for column in ["t.1", "t.2"] {
+        for (id, tip, ..) in rv_elements_by_id(&svg, &format!("{column}@L10:dot:")) {
+            assert!(!notes(&tip).iter().any(|n| n == &format!("{column}'s resource is moved to y")), "{id}: {tip}");
+        }
+    }
+    // 6.
+    let svg = run_with_local_backend("rv3_issues/1735_deref_deref_write").timeline_panel_string();
+    check_review_tip(&svg, "b@L7:dot:", &["The old value at **b is dropped and the replacement is stored there",
+        "the Box at *b itself is not replaced"], &["The old value at *b is"]);
+    // 7.
+    let svg = run_with_local_backend("loop_value_returned_1171").timeline_panel_string();
+    check_review_tip(&svg, "b@L37:dot:", &["b goes out of scope. Its resource is dropped"], &["moved out earlier"]);
+    check_review_tip(&svg, "b@L33:dot:", &["No resource is dropped"], &[]);
+    // 8.
+    for (fixture, id, holder) in [("known_bugs/1123_self_reslice", "slice@L6:dot:", "slice"),
+        ("reslice_in_place_1123", "r@L28:dot:", "r"), ("reslice_in_place_1123", "slice@L7:dot:", "slice"),
+        ("assign_branch_keeps_ref_1430", "m@L23:dot:", "m")] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        check_review_tip(&svg, id, &[&format!("Assigning {holder} ends this borrow of *{holder}")],
+            &["isn't used while it holds this borrow", "the borrow ends right away"]);
+    }
+    // 9.
+    let svg = run_with_local_backend("inline_exit_nested_1013").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "f@L13:") {
+        assert!(!tip.contains("f goes out of scope"), "{id}: {tip}");
+    }
 }

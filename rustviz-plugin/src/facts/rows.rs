@@ -218,7 +218,8 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         let nodes = std::iter::once(self.tcx.hir_node(hir_id)).chain(self.tcx.hir_parent_iter(hir_id).map(|(_, n)| n));
         for n in nodes.take(12) {
             match n {
-                hir::Node::Expr(hir::Expr { kind: hir::ExprKind::Break(dest, _) | hir::ExprKind::Continue(dest), .. }) => {
+                hir::Node::Expr(e @ hir::Expr { kind: hir::ExprKind::Break(dest, _) | hir::ExprKind::Continue(dest), .. }) => {
+                    if self.returned_break(e) { break; }
                     if let Ok(target) = dest.target_id {
                         let sp = self.tcx.hir_span(target);
                         return sp.as_local(self.body.span).unwrap_or(sp);
@@ -231,6 +232,21 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             }
         }
         self.body.span
+    }
+
+    /// A `break` out of a loop whose value a `return` returns, `return loop
+    /// { break b; }`: MIR stores the value straight into the return place
+    /// and the path leaves the function from the `break`.
+    fn returned_break(&self, e: &hir::Expr<'_>) -> bool {
+        // (The single renderer's rows only: the default output is 2.x's.)
+        if !crate::svg_generator::svg_frontend::timeline_panel::single::enabled() { return false; }
+        match e.kind {
+            hir::ExprKind::Break(hir::Destination { target_id: Ok(target), .. }, Some(_)) =>
+                self.tcx.hir_parent_iter(target).map(|(_, n)| n).find(|n| !matches!(n,
+                    hir::Node::Expr(hir::Expr { kind: hir::ExprKind::DropTemps(_), .. })))
+                    .is_some_and(|n| matches!(n, hir::Node::Expr(hir::Expr { kind: hir::ExprKind::Ret(_), .. }))),
+            _ => false,
+        }
     }
 
     /// A closure's capture borrow (`_4 = &mut _2` for the closure
@@ -474,7 +490,7 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             hir::Node::Expr(hir::Expr { kind: hir::ExprKind::Ret(_), .. }) => Some(true),
             hir::Node::Expr(e @ hir::Expr { kind: hir::ExprKind::Break(..) | hir::ExprKind::Continue(_), .. }) => {
                 (!matches!(e.span.desugaring_kind(), Some(rustc_span::DesugaringKind::ForLoop | rustc_span::DesugaringKind::WhileLoop)))
-                    .then_some(false)
+                    .then_some(self.returned_break(e))
             }
             _ => None,
         };

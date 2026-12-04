@@ -34,7 +34,7 @@ mod release_ends;
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
 use sites::{EffectIx, FlowRole, Phase, PlaceId, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind};
+pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin};
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).
@@ -5025,7 +5025,7 @@ impl BodyModel {
                     Fact::BorrowEnd { loan, .. } => continuing.get(&(loan, ev.occurrence)),
                     _ => None,
                 };
-                let kind = if caller_end || continued.is_some() { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
+                let kind = if caller_end { EffectKind::HoldEnd } else { EffectKind::of(&ev.fact) };
                 let fact_effect = EffectId { body: body_name.clone(), occurrence: ev.occurrence,
                     slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind };
                 if census {
@@ -5201,7 +5201,7 @@ impl BodyModel {
                 }
                 let row = samples[found[0]].row;
                 let end = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                    found[0], row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow).map(|end| {
+                    found[0], row, &mut end_liveness, &runs, &sample_of, continued, &flow).map(|end| {
                         let index = end_occurrences.len();
                         end_occurrences.push(EndOccurrence { columns: places.clone(), effect: Some(EffectIx(id as u32)), ..end });
                         index
@@ -5213,7 +5213,7 @@ impl BodyModel {
                 if end.is_some() {
                     for &other in &found[1..] {
                         if let Some(more) = release_ends::resolve(tcx, body, bwf, facts, table, function, ev,
-                            other, samples[other].row, &mut end_liveness, &runs, &sample_of, continued.map_or(&[], Vec::as_slice), &flow) {
+                            other, samples[other].row, &mut end_liveness, &runs, &sample_of, continued, &flow) {
                             end_occurrences.push(EndOccurrence { columns: places.clone(), effect: Some(EffectIx(id as u32)), ..more });
                         }
                     }
@@ -5226,7 +5226,10 @@ impl BodyModel {
                 let lender = |loan| facts.loans.iter().find(|info| info.loan == loan)
                     .and_then(|info| release_lender(tcx, body, bwf, facts, info, ev.occurrence.at));
                 if let Some(mut a) = arrow(&ev.fact, row, holder, lender).filter(|_| runs.contains(&ev.occurrence.at.block)) {
-                    if end.is_some_and(|i| !matches!(end_occurrences[i].reason, EndReason::LoanEnds)) {
+                    // (A loan lent again where this path joins one that still
+                    // carries it: its end is stated on the lender's and holder's
+                    // marks, with the join, not by a release arrow to the lender.)
+                    if end.is_some_and(|i| !matches!(end_occurrences[i].reason, EndReason::LoanEnds) || !end_occurrences[i].rejoins.is_empty()) {
                         if let Arrow::Release { lender, .. } = &mut a { *lender = None; }
                     }
                     // T3: a Borrow statement whose MIR LHS is directly `_0`
@@ -8191,7 +8194,14 @@ impl BodyModel {
             let breaks_out = exit_storage_ends.iter().any(|(a, ended)| leg_label(&[*a]) == last_arm && ended.iter().any(|l| locals.contains(l)));
             let returning = returning_arms.iter().any(|a| leg_label(&[*a]) == last_arm);
             if !returning && !breaks_out { continue; }
-            let Some(last) = points.last() else { continue };
+            // (Its last row that runs where the place is still in scope
+            // after it: a row that never runs, the `else` of an irrefutable
+            // `if let` after the arm returned, is no point where the path
+            // ends when another path observes the place below it.)
+            let dead = |o: &Observation| dead_points.iter().any(|(r, _)| *r == o.row);
+            let Some(tail) = points.last() else { continue };
+            let outlives = dead(tail) && per_leg.values().flatten().any(|o| o.row > tail.row && !dead(o) && o.state.is_some());
+            let Some(last) = (if outlives { points.iter().rev().find(|o| !dead(o)) } else { Some(tail) }) else { continue };
             let row = last.row;
             if last.state.is_none() { continue; }
             let unbound = last.at.is_some_and(&pending);
