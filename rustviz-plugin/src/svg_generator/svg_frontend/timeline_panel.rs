@@ -354,9 +354,9 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
         let mut d = dot.clone();
         let n = styled_name_html(&dot.var);
         let texts = single::temporary_scope_lines(d.lines.iter().chain(&d.staged_drop_lines).chain(&d.replacement_drop_lines)
-            .map(|(_, t)| t.clone()).collect(), &n);
-        let keep = |lines: &Vec<(Option<usize>, String)>| lines.iter().filter(|(_, t)| texts.contains(&single::temporary_scope_words(t, &n))
-            || !t.contains("goes out of scope")).map(|(l, t)| (*l, single::temporary_scope_words(t, &n))).collect::<Vec<_>>();
+            .map(|(_, t)| t.clone()).collect(), &n, None);
+        let keep = |lines: &Vec<(Option<usize>, String)>| lines.iter().filter(|(_, t)| texts.contains(&single::temporary_scope_words(t, &n, None))
+            || !t.contains("goes out of scope")).map(|(l, t)| (*l, single::temporary_scope_words(t, &n, None))).collect::<Vec<_>>();
         d.lines = keep(&d.lines); d.staged_drop_lines = keep(&d.staged_drop_lines); d.replacement_drop_lines = keep(&d.replacement_drop_lines);
         temporary = d;
         &temporary

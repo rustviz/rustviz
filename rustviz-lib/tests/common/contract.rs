@@ -101,7 +101,12 @@ pub fn names(text: &str, name: &str) -> bool {
     !name.is_empty() && text.match_indices(name).any(|(i, _)| {
         let before = text[..i].chars().next_back();
         let after = text[i + name.len()..].chars().next();
-        !before.is_some_and(ident) && !after.is_some_and(|c| ident(c) && !name.ends_with('!'))
+        // (The `t` of "can't" is no name: an apostrophe between letters is
+        // inside a word, `'s` after a name is not.)
+        let inside_before = before == Some('\'') && text[..i - 1].chars().next_back().is_some_and(ident);
+        let contraction_after = after == Some('\'') && text[i + name.len() + 1..].starts_with('t')
+            && !text[i + name.len() + 2..].chars().next().is_some_and(ident);
+        !before.is_some_and(ident) && !inside_before && !contraction_after && !after.is_some_and(|c| ident(c) && !name.ends_with('!'))
     })
 }
 
@@ -250,8 +255,11 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             && any(&c.to_lowercase(), &["last use", "last time", "stops using"]))
             || names(text, arg(0)) && any(&lc, &["this is the last use", "this is its last use"]),
         "unused_holder" => clauses(text).any(|c| names(c, arg(0))
-            && any(&c.to_lowercase(), &["unused", "never used", "not used", "isn't used", "no use"])),
-        "call_end" => clauses(text).any(|c| names(c, arg(0)) && c.to_lowercase().contains("return")
+            && any(&c.to_lowercase(), &["unused", "never used", "not used", "isn't used", "no use",
+                // (The holder's end said by its last use: "m2 doesn't use it again", C09/C24.)
+                "doesn't use it again", "doesn't use this borrow again", "does not use it again"])),
+        // (An operator the student wrote is "evaluated", not "returns", D19.)
+        "call_end" => clauses(text).any(|c| names(c, arg(0)) && (c.to_lowercase().contains("return") || c.contains("has been evaluated"))
             && states("released", &[], c)),
         // (The region holder's own last use is that reason, M28.)
         "region_end" => names(text, arg(0)) && any(&lc, &["lifetime", "borrow checker"])
@@ -466,6 +474,8 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             .filter(|(i, _)| !text[..*i].to_lowercase().ends_with("part of "))
             // (Nor "the Some payload of o was moved": the payload is the subject.)
             .filter(|(i, _)| !text[..*i].ends_with(" of "))
+            // (Nor "A value inside x was moved out": a part is, F27.)
+            .filter(|(i, _)| !text[..*i].ends_with(" inside ") && !text[..*i].ends_with(" within "))
             .find_map(|(i, _)| {
                 let rest = &text[i + arg(0).len()..];
                 ["'s resource is moved", " is moved", "'s value is moved", " moves", " was moved"].iter()
@@ -482,6 +492,13 @@ pub fn claims(fact: &str, args: &[String], text: &str) -> Option<String> {
             if allowed { return None; }
             after_name(clause, arg(0), true).into_iter().find(|rest| rest.starts_with("'s") && rest.contains("borrow") && rest.contains(" ends"))
                 .map(|rest| format!("{}{}", arg(0), rest))
+        })
+        // (A mark that says the loan goes on past an end that is a plain end,
+        // F06/F21, is blamed on that continuation clause, not on the true
+        // "r's immutable borrow ends" beside it.)
+        .map(|found| match text.find("does not establish unrestricted access on the continuation") {
+            Some(i) => text[i..].split('.').next().map(|c| format!("This local loan end {c}")).unwrap_or(found),
+            None => found,
         }),
         "hedge" => text.match_indices("f ").find_map(|(i, _)| {
             let start = text[..i].ends_with('I') || text[..i].ends_with('i');
@@ -1027,6 +1044,29 @@ fn cal1o_phrase_families_follow_the_judged_records() {
     assert!(claims("moved_to_slot", &a(&["pp"]), "s4's resource is moved to pp").is_some());
     assert!(claims("moved_to_slot", &a(&["pp"]), "s4's resource is moved to **pp").is_none());
     assert!(claims("moved_to_slot", &a(&["pp"]), "s4's resource is moved to pp.0").is_none());
+}
+
+/// fx2: the predicates ver9's hand judgments found wrong (C09/C24, P13, F27,
+/// F06/F21, plus the loop-exit and enum-payload words).
+#[test]
+fn fx2_predicates_follow_the_ver9_judgments() {
+    let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    // C09/C24: "doesn't use it again" states that the holder is unused after.
+    assert!(states("unused_holder", &a(&["m2"]), "The borrow ended here; its holder m2 doesn't use it again on this path."));
+    assert!(!states("unused_holder", &a(&["m2"]), "The borrow ended here; its holder m2 reads it later."));
+    // P13: the `t` of "can't" is not the name `t`.
+    assert!(!names("p.a can't be used until the borrow ends", "t"));
+    assert!(!names("it can't be used", "can"));
+    assert!(names("t's resource is moved", "t"));
+    assert!(names("moved to t, then used", "t"));
+    // F27: "A value inside x was moved out" is a part, not x as a whole.
+    assert!(claims("whole_move", &a(&["x"]), "A value inside x was moved out earlier.").is_none());
+    assert!(claims("whole_move", &a(&["x"]), "x was moved out earlier.").is_some());
+    // F06/F21: the continuation clause is what is blamed, not the true end beside it.
+    let f06 = "r's immutable borrow ends. | This local loan end does not establish unrestricted access on the continuation: the lifetime carried by r constrains this loan there.";
+    let blamed = claims("borrow_ends", &a(&["r"]), f06).unwrap_or_default();
+    assert!(blamed.contains("does not establish unrestricted access"), "{blamed}");
+    assert!(claims("borrow_ends", &a(&["r"]), "r's immutable borrow ends.").unwrap_or_default().starts_with("r's"));
 }
 
 /// cal1o F031: two records with one key (an owner stroke before a partial

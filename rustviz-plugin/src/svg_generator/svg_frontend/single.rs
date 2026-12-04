@@ -46,13 +46,15 @@ pub(crate) struct SingleBody {
     /// Each branch's arm names as the default's arm texts use them
     /// ("If", "Else", a match arm's pattern), by branch key.
     pub arm_labels: BTreeMap<String, Vec<String>>,
+    /// Branches (keyed as `arm_labels`) a macro's expansion writes, not the student.
+    pub macro_branches: BTreeSet<String>,
     /// Occurrence qualifiers, including compiler-identified `?` outcomes.
     pub path_labels: BTreeMap<String, Vec<String>>,
     /// D26: for each MIR block, the `?` operators whose Continue (success)
     /// edge dominates it, as "successful `?` at L:C" labels (rustc's
     /// dominator tree; the Continue block has the switch as its only
     /// predecessor, so dominating the block is dominating the edge).
-    pub try_success: BTreeMap<rustc_middle::mir::BasicBlock, Vec<String>>,
+    pub try_success: BTreeMap<rustc_middle::mir::Location, Vec<String>>,
     /// The `match` arms whose pattern is a unit variant (`None`), by branch
     /// key and arm: that path's value has no payload to move.
     pub fieldless_arms: BTreeSet<(String, usize)>,
@@ -117,6 +119,9 @@ pub(crate) struct SingleBody {
     /// the copy's MIR location (`{:?}`) and destination binding, with its
     /// arrow's title (`array_copies`).
     pub array_copies: BTreeMap<(String, String), String>,
+    /// Each temporary the program's expressions create, by MIR local: the
+    /// expression as written, for a mark with no fact of its own.
+    pub temp_sources: BTreeMap<rustc_middle::mir::Local, String>,
 }
 
 /// COPY.R2 (G1, G5): a shared reference copied out of a fixed slot of an
@@ -426,14 +431,18 @@ fn path_labels(tcx: rustc_middle::ty::TyCtxt<'_>, facts: &crate::facts::BodyFact
     labels
 }
 
-/// D26: the blocks each `?`'s success edge dominates (`SingleBody::try_success`).
+/// D26/D28: the MIR locations each `?`'s success edge dominates and that
+/// are written in the `?`'s own statement (`SingleBody::try_success`): the
+/// binding or place that receives the `?`'s value, and the other effects
+/// of that statement that run after it. Later statements are not
+/// qualified: the `?`'s exit marks already show the early return.
 fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::mir::Body<'tcx>, facts: &crate::facts::BodyFacts)
-    -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<String>> {
+    -> BTreeMap<rustc_middle::mir::Location, Vec<String>> {
     use rustc_hir::{ExprKind, LangItem, MatchSource, Node, PatKind};
     use rustc_middle::mir::TerminatorKind;
     let labels = path_labels(tcx, facts);
     // (The `?`'s Continue block, its switch's block, and its label.)
-    let mut continues: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock, String)> = Vec::new();
+    let mut continues: Vec<(rustc_middle::mir::BasicBlock, rustc_middle::mir::BasicBlock, String, rustc_span::Span)> = Vec::new();
     for switch in &facts.switches {
         let Some(branch) = switch.branch else { continue };
         let Node::Expr(expr) = tcx.hir_node(branch) else { continue };
@@ -453,7 +462,22 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
         let Some(continue_idx) = adt.discriminants(tcx).find(|(v, _)| tcx.is_lang_item(adt.variant(*v).def_id, LangItem::ControlFlowContinue))
             .map(|(_, d)| d.val) else { continue };
         let Some((_, block)) = targets.iter().find(|(value, _)| *value == continue_idx) else { continue };
-        if !continues.iter().any(|(b, _, l)| *b == block && l == label) { continues.push((block, switch_block, label.clone())); }
+        // The statement the `?` is written in (or, for a block's tail
+        // expression, that expression).
+        let mut statement = expr.span;
+        let mut child = expr.span;
+        for (_, node) in tcx.hir_parent_iter(expr.hir_id) {
+            match node {
+                Node::Stmt(stmt) => { statement = stmt.span; break; }
+                Node::LetStmt(local) => { statement = local.span; break; }
+                Node::Expr(parent) => {
+                    child = parent.span;
+                    if matches!(parent.kind, ExprKind::Closure(_)) { statement = child; break; }
+                }
+                _ => { statement = child; break; }
+            }
+        }
+        if !continues.iter().any(|(b, _, l, _)| *b == block && l == label) { continues.push((block, switch_block, label.clone(), statement)); }
     }
     let mut out = BTreeMap::new();
     if continues.is_empty() { return out; }
@@ -462,11 +486,16 @@ fn try_success<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
     // block is reached only from its switch (or from itself, a loop). (A
     // `falseEdge`'s imaginary target is a borrowck-only edge: the Break
     // arm's guard-shaped edge back to the Continue block never runs.)
-    continues.retain(|(c, sw, _)| body.basic_blocks.predecessors()[*c].iter().all(|p| p == sw || dom.dominates(*c, *p)
+    continues.retain(|(c, sw, _, _)| body.basic_blocks.predecessors()[*c].iter().all(|p| p == sw || dom.dominates(*c, *p)
         || matches!(body[*p].terminator().kind, TerminatorKind::FalseEdge { imaginary_target, .. } if imaginary_target == *c)));
     for bb in body.basic_blocks.indices() {
-        let labels: Vec<String> = continues.iter().filter(|(c, _, _)| dom.dominates(*c, bb)).map(|(_, _, l)| l.clone()).collect();
-        if !labels.is_empty() { out.insert(bb, labels); }
+        for index in 0..=body[bb].statements.len() {
+            let at = rustc_middle::mir::Location { block: bb, statement_index: index };
+            let span = body.source_info(at).span.source_callsite();
+            let labels: Vec<String> = continues.iter().filter(|(c, _, _, statement)| dom.dominates(*c, bb) && statement.contains(span))
+                .map(|(_, _, l, _)| l.clone()).collect();
+            if !labels.is_empty() { out.insert(at, labels); }
+        }
     }
     out
 }
@@ -527,6 +556,9 @@ pub(crate) fn single_body<'tcx>(
         branches: model.branch_rows.clone(),
         branch_hirs,
         arm_labels: arm_labels(tcx, facts),
+        macro_branches: facts.switches.iter().filter_map(|s| s.branch)
+            .filter(|branch| matches!(tcx.hir_node(*branch), rustc_hir::Node::Expr(e) if e.span.from_expansion()))
+            .map(|branch| format!("{:?}", branch.local_id)).collect(),
         path_labels: path_labels(tcx, facts),
         try_success: try_success(tcx, body, facts),
         fieldless_arms: fieldless_arms(tcx, facts),
@@ -571,6 +603,7 @@ pub(crate) fn single_body<'tcx>(
                 }).collect()
         },
         array_copies: array_copies(tcx, body, facts),
+        temp_sources: facts.temps.iter().map(|t| (t.local, crate::facts::draw_model::temporary_source_words(&t.what))).collect(),
         run_rows: facts.run_lines.clone(),
         label: match tcx.def_kind(def_id) {
             rustc_hir::def::DefKind::Closure => "the closure".to_owned(),
@@ -777,17 +810,26 @@ impl LaneAnchors {
 /// already says the temporary is dropped ("the temporary created by …"), a
 /// bare scope-end line is redundant and goes; otherwise the scope-end words
 /// become the temporary's own ("ends here").
-pub(super) fn temporary_scope_lines(lines: Vec<String>, n: &str) -> Vec<String> {
+pub(super) fn temporary_scope_lines(lines: Vec<String>, n: &str, creator: Option<&str>) -> Vec<String> {
     let said = lines.iter().any(|l| l.contains("the temporary created by") && l.contains("dropped"));
     let bare = [format!("{n} goes out of scope"), format!("{n} goes out of scope.")];
     lines.into_iter().filter(|l| !(said && bare.contains(l)))
-        .map(|l| temporary_scope_words(&l, n)).collect()
+        .map(|l| temporary_scope_words(&l, n, creator)).collect()
 }
 
-/// D27: "N goes out of scope[ here]" as "N, a temporary value, ends here".
-pub(super) fn temporary_scope_words(text: &str, n: &str) -> String {
-    text.replace(&format!("{n} goes out of scope here"), &format!("{n}, a temporary value, ends here"))
-        .replace(&format!("{n} goes out of scope"), &format!("{n}, a temporary value, ends here"))
+/// D27/D28: "N goes out of scope[ here]" as "The temporary created by
+/// `X` ends here" (the expression that made it), or, where nothing names
+/// its creator, "N, a temporary value, ends here".
+pub(super) fn temporary_scope_words(text: &str, n: &str, creator: Option<&str>) -> String {
+    let ends = match creator {
+        // (A `for` loop's iterator: the loop is named, not an expression.)
+        Some(what) if what.starts_with("the for loop over ") => with_code_spans(&format!("The temporary created by the `for` loop over `{}` ends here",
+            &what["the for loop over ".len()..])),
+        Some(what) => format!("The temporary created by {} ends here", with_code_spans(&format!("`{what}`"))),
+        None => format!("{n}, a temporary value, ends here"),
+    };
+    text.replace(&format!("{n} goes out of scope here"), &ends)
+        .replace(&format!("{n} goes out of scope"), &ends)
 }
 
 fn and_list(items: &[String]) -> String {
@@ -826,6 +868,10 @@ struct DotEntry {
     lines: Vec<String>,
     /// Each line's `LineKey` (`None`: no effect of its own).
     keys: Vec<Option<LineKey>>,
+    /// Each line from a loan boundary as the fact layer worded it (before
+    /// a loan's position qualifies it), and the loans it states: one
+    /// clause per loan, though two loans word it alike.
+    loan_lines: Vec<(String, BTreeSet<usize>)>,
     drop: bool,
     /// The anchor the dot is drawn at: the first fork or join merged
     /// into it (`marks` keeps them all). (Task A marks this, and the
@@ -864,6 +910,67 @@ impl DotEntry {
     fn add_line(&mut self, line: String, key: Option<LineKey>) {
         if !self.lines.contains(&line) { self.lines.push(line); self.keys.push(key); }
     }
+
+    /// A clause about `loans` (a loan's lend or end, M5 T085). Two loans
+    /// of one place on one mark word their clauses alike (`r = &s;
+    /// read(r); s.clear(); r = &s; read(r);` issues two borrows of `s`,
+    /// each lent, last used and ended): each is stated, qualified by
+    /// where its borrow is written, keyed by loan id, never merged by
+    /// text. `position` names a loan's source position.
+    fn add_loan_line(&mut self, line: String, key: Option<LineKey>, loans: &BTreeSet<usize>, position: &dyn Fn(usize) -> Option<String>,
+        same_holders: &dyn Fn(&BTreeSet<usize>, &BTreeSet<usize>) -> bool) {
+        let label = |set: &BTreeSet<usize>| set.iter().next().and_then(|&l| position(l));
+        let same: Vec<usize> = (0..self.loan_lines.len()).filter(|&i| self.loan_lines[i].0 == line).collect();
+        if same.is_empty() {
+            if !self.lines.contains(&line) {
+                self.loan_lines.push((line.clone(), loans.clone()));
+                self.lines.push(line);
+                self.keys.push(key);
+            }
+            return;
+        }
+        let Some(new) = label(loans) else { return };
+        let others: Vec<Option<String>> = same.iter().map(|&i| label(&self.loan_lines[i].1)).collect();
+        if others.iter().any(|o| o.as_ref().is_none_or(|o| *o == new)) || same.iter().any(|&i| !self.loan_lines[i].1.is_disjoint(loans)) { return; }
+        // (Only loans that one holder takes in turn: where another holder
+        // is the other loan's, the text is not about both.)
+        if same.iter().any(|&i| !same_holders(&self.loan_lines[i].1, loans)) { return; }
+        for &i in &same {
+            // (The first loan's clause gets its qualifier now.)
+            if let Some(at) = self.lines.iter().position(|l| *l == line) {
+                if let Some(old) = label(&self.loan_lines[i].1) { self.lines[at] = loan_sentence(&old, &line); }
+            }
+        }
+        let qualified = loan_sentence(&new, &line);
+        if !self.lines.contains(&qualified) {
+            self.loan_lines.push((line, loans.clone()));
+            self.lines.push(qualified);
+            self.keys.push(key);
+        }
+    }
+}
+
+/// D25: a loan's clause with the loan's source position as its subject
+/// ("The borrow written at L109:C9 keeps `s` borrowed while `held` is in
+/// use"). Never a prefix and a colon before another full sentence.
+fn loan_sentence(at: &str, line: &str) -> String {
+    let site = format!("The borrow written at {at}");
+    if let Some(rest) = line.strip_prefix("This borrow ends") { return format!("{site} ends{rest}"); }
+    if let Some(rest) = line.strip_prefix("The borrow checker keeps ") { return format!("{site} keeps {rest}"); }
+    if let Some(who) = line.strip_suffix(" uses this borrow for the last time here.") { return format!("{site} is used by {who} for the last time here."); }
+    if let Some((place, rest)) = line.split_once(" is no longer ") { return format!("{site} has ended, so {place} is no longer {rest}"); }
+    for kind in ["immutably", "mutably"] {
+        if let Some((place, rest)) = line.split_once(&format!(" is {kind} borrowed by ")) {
+            let place = place.strip_prefix("The ").map_or(place.to_owned(), |p| format!("the {p}"));
+            return format!("{site} makes {place} {kind} borrowed by {rest}");
+        }
+    }
+    let mut chars = line.chars();
+    let lowered = match chars.next() {
+        Some(c) if ["The ", "This ", "A "].iter().any(|w| line.starts_with(w)) => c.to_lowercase().chain(chars).collect::<String>(),
+        _ => line.to_owned(),
+    };
+    format!("For the borrow written at {at}, {lowered}")
 }
 
 impl MarkIdentity {
@@ -1160,6 +1267,8 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches"),
         PathKind::LetElseFails => ("If the pattern doesn't match", "if the pattern doesn't match"),
         PathKind::InMacro => ("On one path inside this macro invocation", "on one path inside this macro invocation"),
+        // (Said once, where the part's own test is the whole path.)
+        PathKind::Chain => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
         // (Named by its labels, above.)
         PathKind::Arm => return None,
     };
@@ -1194,7 +1303,7 @@ fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
 /// only that it is an outgoing branch.
 fn on_end_path(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, row: usize, text: &str) -> String {
     match end_path_words(body, end, row) {
-        Some(words) if end.conditional || end.qualify_path => format!("{words}: {text}"),
+        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::Chain) => format!("{words}: {text}"),
         None if end.conditional => format!("On an outgoing branch, {}", lower_first(text)),
         _ => text.to_owned(),
     }
@@ -1230,8 +1339,11 @@ fn end_why_line(why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw
             if going_on { format!("; {continues}") } else { String::new() }),
         EndWhy::Dead(h) => format!("The borrow ended here; {} doesn't use it again on this path.", its_holder(&h.name)),
         // (Where the loan goes on, a call's return ends nothing.)
-        EndWhy::CallReturns(_) if going_on => return None,
-        EndWhy::CallReturns(call) => format!("This borrow ends when {} returns.", styled_name_html(call)),
+        EndWhy::CallReturns(..) if going_on => return None,
+        // (D19: an operator is evaluated, its expression as written; it has no
+        // method the student called.)
+        EndWhy::CallReturns(_, Some(operator)) => format!("This borrow ends when {} has been evaluated.", with_code_spans(operator)),
+        EndWhy::CallReturns(call, None) => format!("This borrow ends when {} returns.", styled_name_html(call)),
     })
 }
 
@@ -1252,6 +1364,12 @@ fn by_holder(name: &str) -> String {
 }
 
 /// A holder as a sentence's subject (the `for` loop's iterator has no name).
+/// A phrase whose backticked parts are set in code font (D22's "the `?`
+/// operator").
+fn with_code_spans(text: &str) -> String {
+    text.split('`').enumerate().map(|(i, part)| if i % 2 == 1 { styled_name_html(part) } else { part.to_owned() }).collect()
+}
+
 fn shown_holder(name: &str) -> String {
     if name == "<iterator>" { upper_first(crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER) } else { styled_name_html(name) }
 }
@@ -1383,7 +1501,7 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     let (source, destination) = match (same, source_local, destination_local) {
         (true, Some(s), Some(d)) if s != d => (told_apart(body, &transfer.source, Some(s), &BTreeSet::new()),
             told_apart(body, &transfer.destination, Some(d), &BTreeSet::new())),
-        _ => (styled_name_html(&transfer.source), styled_name_html(&transfer.destination)),
+        _ => (styled_name_html(&transfer.source), if transfer.destination.contains('`') { with_code_spans(&transfer.destination) } else { styled_name_html(&transfer.destination) }),
     };
     let destination = if transfer.staged { format!("the value being prepared for {destination}") } else { destination };
     let mut text = match transfer.how {
@@ -1407,7 +1525,9 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
     }
     if let Some(cond) = exit { text = format!("{cond}: {text}"); }
     else if !leg.is_empty() {
-        let labels: Vec<_> = leg_arms(leg).into_iter().filter_map(|(branch, arm)|
+        // (A branch inside a macro, `assert_eq!`'s own `if`, is no path the
+        // student wrote: its arm is no label.)
+        let labels: Vec<_> = leg_arms(leg).into_iter().filter(|(branch, _)| !body.macro_branches.contains(branch)).filter_map(|(branch, arm)|
             body.arm_labels.get(&branch)?.get(arm).cloned()).collect();
         if !labels.is_empty() { text = format!("On the {} path: {text}", styled_name_html(&labels.join(" / "))); }
     }
@@ -1497,7 +1617,7 @@ fn model_arrow_events(
                 ResourceAccessPoint::Function(crate::svg_generator::data::Function {
                     call_kind: Some(identity), mir_result: is_result && named_call, mir_constructor: identity == crate::facts::semantics::CallKind::Constructor, operator: false, call_receiver: None, receiver_has_empty_args: false,
                     inline_closure: false, callable_result: false, result_path: Vec::new(), result_is_resource: false, result_try: None,
-                    name, hash, drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None, written: None,
+                    name, hash, drops_arg: Default::default(), rc_call: None, cast_to: None, inside: None, written: None, operator_phrase: None,
                 })
             });
             if let ResourceAccessPoint::Function(ref mut f) = rap {
@@ -1649,8 +1769,21 @@ fn model_arrow_events(
                 None => format!("{noun} {}() returns", styled_name_html(&from_name)),
             };
             let no_source = from_ty.is_none();
-            let (Some(mut from_base), Some(to_base)) = (from_ty, to_ty) else { skip(arrow, if no_source { "no_source_endpoint" } else { "no_destination_endpoint" }); continue };
+            let (Some(mut from_base), Some(mut to_base)) = (from_ty, to_ty) else { skip(arrow, if no_source { "no_source_endpoint" } else { "no_destination_endpoint" }); continue };
             if let ResourceTy::Value(ResourceAccessPoint::Function(f)) = &mut from_base { f.written = written.clone(); }
+            // (D19: the call a borrow goes to is, for an operator the student
+            // wrote, its expression: `the comparison `a == b``.)
+            if let (ResourceTy::Value(ResourceAccessPoint::Function(f)), Arrow::Borrow { holder, .. }) = (&mut to_base, arrow) {
+                f.operator_phrase = recs.iter().filter_map(|r| r.at.clone())
+                    .chain(recs.iter().filter_map(|r| r.effect.as_ref()).map(|e| format!("{:?}", e.occurrence.at)))
+                    .find_map(|at| body.operator_borrows_at.get(&(at, holder.clone())))
+                    .and_then(|(method, expression)| match expression {
+                        Some(e) => Some(crate::facts::draw_model::operator_phrase(method, e)),
+                        // (A string pattern's comparison: no operator is written.)
+                        None if matches!(method.as_str(), "eq" | "ne") => Some("the pattern comparison".to_owned()),
+                        None => None,
+                    });
+            }
             // (`Rc::clone`'s result is another owner of the same value, #373:
             // from the producer call's resolved callee.)
             if let Some(rc) = recs.iter().find_map(|r| r.call_result.as_ref()).and_then(|o| body.model.rc_calls.get(&o.at)) {
@@ -3469,6 +3602,22 @@ impl<'a> Ctx<'a> {
     /// A holder as the student can read it: an enum payload named without
     /// its variant (`o.0`, E0609) by its typed words; one of several
     /// holders (the facts' `a|b`) as "a or b".
+    /// The places that keep the references of `loans`: the loans' direct
+    /// holders that are places (not the calls a reference passes through).
+    fn keepers(&self, loans: &BTreeSet<usize>) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        for l in loans {
+            let info = self.table.loan(self.body.function, *l)?;
+            // (The place the reference is first stored in: the places it is
+            // copied on to hold it only later.)
+            for h in info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<')) {
+                let part = self.body.model.payload_holders.get(h).cloned().or_else(|| shown(h))?;
+                if !parts.contains(&part) { parts.push(part); }
+            }
+        }
+        (!parts.is_empty()).then(|| parts.join(" or "))
+    }
+
     fn holder_text(&self, holder: &str, loans: &BTreeSet<usize>) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         // fx1's `current_holders` decides which holders the list has;
@@ -4287,7 +4436,12 @@ impl<'a> Ctx<'a> {
                         // (S2: moved into an initializer's value a `let` binding
                         // gets only where its `let` finishes.)
                         let staged_to = self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
-                            Arrow::Move { from, to, row } if from == name && *row == b.row => r.staged_binding.zip(shown(to)),
+                            Arrow::Move { from, to, row } if from == name && *row == b.row => r.staged_binding.zip(shown(to).map(|to| {
+                                // (A part in a `let`'s value, `Some(..)` or a
+                                // tuple: the binding is what gets the value.)
+                                let base = crate::facts::draw_model::payload_base(&to);
+                                if base.len() == to.len() { to } else { base.split(['.', '[']).next().unwrap_or(base).to_owned() }
+                            })),
                             _ => None,
                         });
                         // (D19: an operand an overloaded operator takes by value
@@ -4298,8 +4452,9 @@ impl<'a> Ctx<'a> {
                                 || matches!(d, "eq" | "ne" | "lt" | "le" | "gt" | "ge")))
                             .cloned();
                         lines.push(match (to.as_deref(), folded) {
-                            (_, Some(Protocol::ForLoop)) => format!("{n}'s {res} is moved into the `for` loop's iterator{via}"),
-                            (_, Some(Protocol::Try)) => format!("{n}'s {res} is moved into the `?` operator{via}"),
+                            // (D22: not `into_iter` or `branch`, the calls the desugaring makes.)
+                            (_, Some(Protocol::ForLoop)) => format!("{n}'s {res} is moved into the `for` loop's iterator"),
+                            (_, Some(Protocol::Try)) => format!("{n}'s {res} is moved into the `?` operator"),
                             (_, Some(Protocol::Call)) => format!("{n} is moved into the call {}{via}: a closure called by value (`FnOnce`) is used up by the call", styled_name_html(&format!("{name}()"))),
                             (_, Some(Protocol::Index)) => format!("{n}'s {res} is moved into the indexing{via}"),
                             (_, Some(Protocol::Deref)) => unreachable!("filtered above"),
@@ -4562,9 +4717,9 @@ impl<'a> Ctx<'a> {
                             let how = if mutable { "mutably" } else { "immutably" };
                             let via = format!(" ({})", styled_name_html(holder.trim_end_matches("()")));
                             let what = match p {
-                                Protocol::ForLoop => format!("the `for` loop's iterator{via}"),
+                                Protocol::ForLoop => "the `for` loop's iterator".to_owned(),
                                 Protocol::Call => format!("the call {}{via}", styled_name_html(&format!("{name}()"))),
-                                Protocol::Try => format!("the `?` operator{via}"),
+                                Protocol::Try => "the `?` operator".to_owned(),
                                 Protocol::Index => format!("the indexing{via}"),
                                 Protocol::Deref => unreachable!("filtered above"),
                             };
@@ -4651,6 +4806,12 @@ impl<'a> Ctx<'a> {
                             .or_else(|| (calls.len() == 1).then(|| operator_by.clone().map(|(_, words)| words)
                                 .unwrap_or_else(|| format!("the call {}()", calls.first().unwrap().trim_end_matches("()")))))
                             .or_else(|| self.holder_text(&holder, &lend_loans)).unwrap_or_else(|| "a reference".to_owned());
+                        // (D23: a reference an implicit dereference made and a place
+                        // keeps is borrowed by that place, `d.a`; the dereference is
+                        // named only where nothing keeps its reference.)
+                        let by = if by == "an implicit dereference" {
+                            self.keepers(&lend_loans).unwrap_or(by)
+                        } else { by };
                         if let Some(text) = iterated {
                             lines.push(text);
                         } else if self.rap.is_ref() {
@@ -5132,7 +5293,7 @@ impl<'a> Ctx<'a> {
                                 || l.contains(&format!("{n} was last used at L{line} ")) || l.contains(&format!("at L{line} by {n} on this path"))
                                 || l.contains(&format!("{n}'s last use"));
                             let mut told = false;
-                            for why in end.why.iter().filter(|why| !matches!(why, EndWhy::CallReturns(_) | EndWhy::Named(..))) {
+                            for why in end.why.iter().filter(|why| !matches!(why, EndWhy::CallReturns(..) | EndWhy::Named(..))) {
                                 if let EndWhy::LastUse(h, line) | EndWhy::LastUsedAt(h, line) = why {
                                     if h.name == *name && end_lines.iter().chain(&lines).any(|l| own(l, *line)) {
                                         told = true;
@@ -5144,7 +5305,7 @@ impl<'a> Ctx<'a> {
                                 if !end_lines.iter().chain(&lines).any(|l| l.contains(&text)) { end_lines.push(text); }
                             }
                             if !told {
-                                for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(_))) {
+                                for why in end.why.iter().filter(|why| matches!(why, EndWhy::CallReturns(..))) {
                                     let Some(text) = end_why_line(why, end, name, b.row) else { continue };
                                     if !end_lines.iter().chain(&lines).any(|l| l.contains(&text)) { end_lines.push(text); }
                                 }
@@ -5524,7 +5685,25 @@ impl<'a> Ctx<'a> {
         }
         if b.selection == Selection::Unexplained && b.effects.is_empty() {
             events.push("unexplained");
-            lines.push(format!("{n}'s access changes here"));
+            // (A part's access changes with the place that contains it: say
+            // which, and what happens to it on this line. The unexplained
+            // clause alone gives no reason; it stays for a mark with nothing
+            // else to say.)
+            let parent = name.rfind('.').map(|i| &name[..i])
+                .and_then(|parent| self.body.model.places.get(parent).map(|place| (parent, place)))
+                .and_then(|(parent, place)| place.boundaries.iter().find(|pb| pb.row == b.row && pb.leg == b.leg
+                    && (pb.effects.contains(&Fx::Move) || pb.effects.contains(&Fx::Drop))).map(|pb| (parent, pb.effects.contains(&Fx::Move))));
+            match parent {
+                Some((parent, true)) => lines.push(format!("{n} is part of {}, which is moved on this line, so {n} is moved with it", styled_name_html(parent))),
+                Some((parent, false)) => lines.push(format!("{n} is part of {}, which is dropped on this line, so {n} is dropped with it", styled_name_html(parent))),
+                // (A temporary's storage ends with its scope, and a
+                // value that needs a drop has a drop fact of its own: this
+                // one has nothing left in it to drop.)
+                None => match self.place.locals.iter().find_map(|l| self.body.temp_sources.get(l)).filter(|_| b.structure == "cleanup") {
+                    Some(what) => lines.push(format!("The temporary created by {} goes out of scope here; nothing is left in it to drop", with_code_spans(&format!("`{what}`")))),
+                    None => lines.push(format!("{n}'s access changes here")),
+                },
+            }
         }
         // (geoB: a two-phase reservation the row's `?` can abandon before
         // the call starts. On a place the `?` doesn't divide, that reserved
@@ -6267,14 +6446,14 @@ fn render_with(
                     && o.edge == crate::facts::draw_model::EdgeKind::Runtime && o.id.occurrence.exit.is_none()))
                     .then(|| acting.iter().map(|o| {
                         let at = o.id.occurrence.successor.unwrap_or(o.id.occurrence.at);
-                        body.try_success.get(&at.block)
+                        body.try_success.get(&at)
                     }).collect::<Option<Vec<_>>>()).flatten()
                     .map(|sets| sets.into_iter().flatten().collect());
                 if let Some(mut labels) = labels {
                     // (Only the `?`s that dominate every effect of the dot.)
                     labels.retain(|l| acting.iter().all(|o| {
                         let at = o.id.occurrence.successor.unwrap_or(o.id.occurrence.at);
-                        body.try_success.get(&at.block).is_some_and(|ls| ls.contains(*l))
+                        body.try_success.get(&at).is_some_and(|ls| ls.contains(*l))
                     }));
                     // (In source order: "successful `?` at L4:C18", then each
                     // later one as "`?` at L5:C18".)
@@ -6320,7 +6499,29 @@ fn render_with(
                 entry.scope_legs.push((b.leg.clone(), lines.clone()));
             }
             for e in events { if !entry.events.contains(&e) { entry.events.push(e); } }
-            for (l, key) in lines.into_iter().zip(keys) { entry.add_line(l, key); }
+            // (A loan clause is per loan, by id: the text alone never says
+            // two loans are one. A clause's loan is the loan effect at its
+            // own MIR occurrence (its `LineKey`) that restricts this
+            // column; a clause with no single such loan stays as it is.)
+            let position = |loan: usize| vd.state_table.loan(body.function, loan).filter(|l| l.line > 0).map(|l| format!("L{}:C{}", l.line, l.col));
+            let holders = |set: &BTreeSet<usize>| -> Option<Vec<String>> {
+                let mut all = set.iter().map(|&loan| vd.state_table.loan(body.function, loan).map(|info| info.direct_holders.clone()));
+                let first = all.next()??;
+                all.all(|h| h.as_ref() == Some(&first)).then_some(first).filter(|h| !h.is_empty())
+            };
+            let same_holders = |a: &BTreeSet<usize>, b: &BTreeSet<usize>| holders(a).is_some() && holders(a) == holders(b);
+            for (l, key) in lines.into_iter().zip(keys) {
+                let loans: BTreeSet<usize> = key.filter(|_| l.contains("borrow")).into_iter().flat_map(|(x, y, phase)|
+                    body.model.effect_ids.iter().filter(move |(id, _)| body.model.exec_key(id.occurrence.at) == (x, y)
+                        && match phase {
+                            0 => id.role == crate::facts::draw_model::EffectKind::Borrow,
+                            1 => matches!(id.role, crate::facts::draw_model::EffectKind::BorrowEnd | crate::facts::draw_model::EffectKind::HoldEnd),
+                            _ => false,
+                        }).filter_map(|(id, _)| match &id.slot { crate::facts::draw_model::EffectSlot::Loan(l) => Some(l.loan), _ => None }))
+                    .filter(|&loan| vd.state_table.loan(body.function, loan).is_some_and(|info| info.columns.iter().any(|c| c == rap.name())))
+                    .collect();
+                if loans.len() == 1 { entry.add_loan_line(l, key, &loans, &position, &same_holders); } else { entry.add_line(l, key); }
+            }
             entry.drop |= draw_drop;
             entry.at.extend(b.at);
             entry.projected_access |= b.assigned_part.is_some();
@@ -7200,7 +7401,7 @@ fn render_with(
                 for line in store { entry.add_line(line, None); }
             }
         }
-        for ((leg, row), DotEntry { mut events, mut lines, mut keys, drop, mark, at: locations, projected_access, identity, marks, stated_ends, scope_legs }) in at {
+        for ((leg, row), DotEntry { mut events, mut lines, mut keys, drop, mark, at: locations, projected_access, identity, marks, stated_ends, scope_legs, .. }) in at {
             let drop = drop || exit_drops.get(&(leg.clone(), row)).is_some_and(|ends| ends.iter().any(|e| stated_ends.contains(e)));
             // Task C: scope ends of two arms the dot's lane doesn't divide
             // (an `if let` chain's failed test and its body, both drawn on
@@ -7233,6 +7434,7 @@ fn render_with(
                     events.remove(i);
                     let unexplained = format!("{}'s access changes here", styled_name_html(rap.name()));
                     if let Some(i) = lines.iter().position(|l| *l == unexplained) { lines.remove(i); keys.remove(i); }
+                    // (Said with its reason, the part's own clause stays.)
                 }
             }
             // A clause another clause of the mark already states in full
@@ -7557,9 +7759,17 @@ fn render_with(
             }
         }
         for (row, entries) in margin {
-            let mut grouped: BTreeMap<String, (Vec<String>, Vec<usize>, MarkIdentity)> = BTreeMap::new();
+            // D25: a mark stands for an effect or an edge, never for a
+            // spelling. Notes that state different fact effects keep their
+            // own diamonds even when their destinations read alike (two
+            // producers that spell a "caller" part the same); clauses of
+            // one effect, and clauses with no effect of their own (an
+            // argument passed to a call, a statement note), share the
+            // diamond of their name.
+            let mut grouped: BTreeMap<(String, String), (Vec<String>, Vec<usize>, MarkIdentity)> = BTreeMap::new();
             for (name, texts, transfer, identity) in entries {
-                let (clauses, transfers, merged) = grouped.entry(name).or_default();
+                let key = identity.effects.join(" ");
+                let (clauses, transfers, merged) = grouped.entry((name, key)).or_default();
                 for text in texts { if !clauses.contains(&text) { clauses.push(text); } }
                 transfers.extend(transfer);
                 merged.extend(&identity);
@@ -7568,12 +7778,12 @@ fn render_with(
                 if contract::enabled() { for (_, (_, transfers, _)) in grouped { for index in transfers { contract::transport(body, &body.model.transfers[index], None); } } }
                 continue;
             };
-            for (index, (name, (texts, transfers, identity))) in grouped.iter().enumerate() {
+            for (index, ((name, effects), (texts, transfers, identity))) in grouped.iter().enumerate() {
                 if contract::enabled() {
                     let line = rv_attrs::line_of(display_row, &vd.panel_lines).unwrap_or(row);
                     let kind = if !transfers.is_empty() { "note:transfer" } else { texts.iter().find_map(|t| margin_kinds.get(t).copied()).unwrap_or("note:drop") };
-                    contract::statement_note(body.fn_line, line, name, kind);
-                    for index in transfers { contract::transport(body, &body.model.transfers[*index], Some((name, line, None, &[]))); }
+                    contract::statement_note(body.fn_line, line, name, kind, effects);
+                    for index in transfers { contract::transport_in(body, &body.model.transfers[*index], Some((name, line, None, &[])), Some(effects)); }
                 }
                 let title = texts.join("&lt;br&gt;");
                 let x = width + 12 + index as i32 * 18;
@@ -7625,7 +7835,9 @@ fn render_with(
             let mut lines = exit_scope_subsumed(ordered_lines(dot.lines, &dot.keys));
             // D27: a temporary has no scope the student can see.
             if dot.var == "(temporary)" || (dot.var.starts_with("(temporary ") && dot.var.ends_with(')')) {
-                lines = temporary_scope_lines(lines, &styled_name_html(&dot.var));
+                let creator = bodies.iter().find(|b| b.function.body.index == dot.body)
+                    .and_then(|b| dot.locals.iter().find_map(|l| b.temp_sources.get(l)));
+                lines = temporary_scope_lines(lines, &styled_name_html(&dot.var), creator.map(String::as_str));
             }
             let base = merged_dot_title(&lines.into_iter().map(|l| (None, l)).collect::<Vec<_>>());
             titles::with_approx_notes(base, &dot.notes)
