@@ -734,6 +734,16 @@ thread_local! {
     static BODIES: RefCell<Vec<SingleBody>> = const { RefCell::new(Vec::new()) };
 }
 
+/// D41: unwind notes ("if this operation unwinds, x is dropped here") are
+/// off unless `RV_UNWIND_NOTES=1`, and then only in tooltips.
+pub(crate) fn unwind_notes() -> bool {
+    std::env::var_os("RV_UNWIND_NOTES").is_some_and(|v| v == "1")
+}
+
+fn is_unwind_note(text: &str) -> bool {
+    text.contains("unwinds") || text.contains("unwind completes") || text.contains("unwinds,")
+}
+
 pub(crate) fn enabled() -> bool {
     std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1")
 }
@@ -2108,10 +2118,22 @@ fn model_arrow_events(
         // (RV3_CONTRACT: the model arrows drawn, and why each other one isn't.)
         let mut drawn: BTreeSet<Arrow> = BTreeSet::new();
         let mut skipped: BTreeMap<Arrow, &'static str> = BTreeMap::new();
-        let mut skip = |arrow: &Arrow, why: &'static str| { skipped.entry(arrow.clone()).or_insert(why); };
+        let mut skip = |arrow: &Arrow, why: &'static str| { if std::env::var_os("RV3_SKIP_DUMP").is_some() { eprintln!("RV3_SKIP {why} {:?}", arrow); } skipped.entry(arrow.clone()).or_insert(why); };
         let mut return_titles: BTreeMap<(usize, u64, bool), usize> = BTreeMap::new();
         // (M0: the model arrows drawn, by identity, for the dispositions.)
-        for arrow in &body.model.arrows {
+        // D42: a call's result held by a compiler temporary (`t.summarize()` in
+        // `println!`) is drawn into the temporary's column, from the call.
+        let synth: Vec<(Arrow, String)> = body.model.temporaries.values()
+            .filter_map(|t| t.returned_by.as_ref().filter(|c| !t.iterator && !c.ends_with('!')
+                && !crate::facts::draw_model::macro_creates(c) && !c.is_empty()).map(|c| (t, c)))
+            .filter(|(t, _)| !body.model.arrows.iter().any(|a| matches!(a, Arrow::Move { to, row, .. } if *to == t.name && *row == t.row)))
+            .filter_map(|(t, c)| {
+                // (The temporary's column, by the MIR local its place is.)
+                let column = columns.keys().filter(|(b, n)| *b == body.function.body.index && n.starts_with("(temporary"))
+                    .find(|(_, n)| bound(n).and_then(|(_, p)| p).is_some_and(|p| p.locals.iter().any(|l| l.index() == t.local)))?;
+                Some((Arrow::Move { from: c.clone(), to: column.1.clone(), row: t.row }, c.clone()))
+            }).collect();
+        for arrow in body.model.arrows.iter().chain(synth.iter().map(|(a, _)| a)) {
             let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.records_of(arrow).collect();
             // (A reference to a constant holds no loan: nothing is released.)
             // (D34: nor does a holder's reborrow of static data, `*t` of a
@@ -2131,7 +2153,8 @@ fn model_arrow_events(
             // (A call's result exists only where the call returns: a
             // normal return edge, not `std::process::exit`.)
             let result_call = recs.iter().filter(|r| r.edge.is_some())
-                .find_map(|r| r.from_call.clone().or_else(|| r.call.clone()));
+                .find_map(|r| r.from_call.clone().or_else(|| r.call.clone()))
+                .or_else(|| synth.iter().find(|(a, _)| a == arrow).map(|(_, c)| c.clone()));
             let rec = recs.iter().find(|r| r.call_result.as_ref().is_some_and(|o| !o.projection.is_empty() || o.borrow.is_some()))
                 .or_else(|| recs.iter().find(|r| r.from_call.is_some() || r.via.is_some() || r.call.is_some() || r.projected))
                 .or(recs.first()).copied();
@@ -2225,12 +2248,23 @@ fn model_arrow_events(
                     None => to,
                 }
             } else { to };
-            if callee(&from).ends_with('!') || callee(&to).ends_with('!') { skip(arrow, "macro"); continue; }
+            // D42: a column lent to a macro (`println!("{}", s)`) is drawn as rv3
+            // draws it, the call's mark on the lender's dot; the macro's other
+            // arrows (its result, its release) stay folded into that mark.
+            let lent_to_macro = matches!(arrow, Arrow::Borrow { .. }) && column(&from).is_some() && callee(&to).ends_with('!');
+            if (callee(&from).ends_with('!') || callee(&to).ends_with('!')) && !lent_to_macro { skip(arrow, "macro"); continue; }
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.function.body.index, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
             if column(&from).is_some() && from_dots.is_none() || column(&to).is_some() && to_dots.is_none() { skip(arrow, if column(&from).is_some() && from_dots.is_none() { "no_source_dot" } else { "no_destination_dot" }); continue; }
             let from_ty = column(&from).or_else(|| function(&from, result_call.as_deref(), true));
-            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false)) };
+            // D42: a column handed to a call the student wrote whose producer record
+            // names no callee (`add_one(5)` on a closure, `s1 + &s2`) still gets the
+            // call's mark; the callee is the written name.
+            let written_callee = || matches!(arrow, Arrow::Borrow { .. } | Arrow::Move { .. } | Arrow::Copy { .. })
+                && column(&from).is_some() && to.ends_with("()") && !to.starts_with(['<', '(', '*']) && !callee(&to).ends_with('!')
+                && !callee(&to).is_empty();
+            let to_ty = if is_caller(&to) { Some(ResourceTy::Caller) } else { column(&to).or_else(|| function(&to, record_call.as_deref(), false))
+                .or_else(|| written_callee().then(|| function(&to, Some(callee(&to).as_str()), false)).flatten()) };
             let (from_name, to_name) = (if rec.is_some_and(|r| r.from_call.is_some()) { callee(&from) } else { from.clone() }, to.clone());
             // D17: a call's result, named by its callee as written.
             let written = rec.and_then(|r| r.producer_at())
@@ -2270,6 +2304,10 @@ fn model_arrow_events(
             // A shared function icon identifies a callee, not an invocation:
             // `f(f(x))` still transfers between two distinct MIR calls.
             let distinct_calls = from_fn && to_fn && recs.iter().any(|r| r.consumer.is_some() && r.consumer != r.at);
+            // D43: every arrow has an end on a drawn column. A call's result
+            // handed straight to another call (`spawn(..).join()`) is stated in
+            // the transfer's note, not drawn between two marks in the margin.
+            if from_fn && to_fn { skip(arrow, "call_to_call"); continue; }
             if !matches!(arrow, Arrow::Release { .. }) && !distinct_calls
                 && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { skip(arrow, "same_endpoint"); continue; }
             // Distinct producer calls into the same outer call on one row
@@ -2938,6 +2976,11 @@ fn model_arrow_events(
                     if let (1, Some(Some((place, value)))) = (conditions.len(), conditions.first()) {
                         paths.insert(id, format!("When {} is {value}", styled_name_html(place)));
                     }
+                }
+                // D42: a call's result held by a temporary says so, as the
+                // temporary's own dot does.
+                if let Some((_, call)) = synth.iter().find(|(a, _)| a == arrow) {
+                    titles.insert(id, format!("The value {} returns is held by {}", styled_name_html(call), styled_name_html(&to_name)));
                 }
                 out.push((r, ev));
             }
@@ -5353,6 +5396,9 @@ impl<'a> Ctx<'a> {
                     // (Its exit's condition qualifies the dot's lines below.)
                     if let Some(dropped) = self.temporary_drop_lines(b, exit_cond.is_some()) {
                         events.push("temporary_drop");
+                        // D42: a temporary that holds a resource needing drop gets
+                        // the drop marker, as rv3 drew it.
+                        if !dropped.is_empty() && self.value_type(name, self.column_key().local).is_some_and(|t| t.needs_drop) { draw_drop = true; }
                         if dropped.is_empty() { lines.push("The temporary value is dropped here".to_owned()); }
                         lines.extend(dropped);
                     }
@@ -9699,7 +9745,21 @@ fn render_with(
                     contract::statement_note(body.fn_line, line, name, kind, effects);
                     for index in transfers { contract::transport_in(body, &body.model.transfers[*index], Some((name, line, None, &[])), Some(effects)); }
                 }
-                let title = texts.join("&lt;br&gt;");
+                // D41/D42: unwind notes have no diamond: off by default, and with
+                // RV_UNWIND_NOTES=1 only in the tooltip of a mark on their row. A
+                // reference lent to a macro (`println!("{}", s)`) is now the lender's
+                // ƒ mark, which states the borrow: its margin duplicate is gone.
+                let lent_to_macro = |t: &str| t.contains("!. The reference itself is transferred");
+                let has_dot_here = pending_dots.iter().any(|d| d.body == body.function.body.index && d.row == display_row);
+                let home = pending_dots.iter().position(|d| d.body == body.function.body.index && d.row == display_row && d.var == *name)
+                    .or_else(|| pending_dots.iter().enumerate().filter(|(_, d)| d.body == body.function.body.index && d.row == display_row)
+                        .min_by_key(|(_, d)| d.x).map(|(i, _)| i));
+                if unwind_notes() {
+                    if let Some(h) = home { for t in texts.iter().filter(|t| is_unwind_note(t)) { append_drop_note(&mut pending_dots, h, t, identity, None); } }
+                }
+                let shown: Vec<&String> = texts.iter().filter(|t| !is_unwind_note(t) && !(has_dot_here && lent_to_macro(t))).collect();
+                if shown.is_empty() { continue; }
+                let title = shown.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("&lt;br&gt;");
                 let x = width + 12 + index as i32 * 18;
                 let rv = Rv::new(rv_attrs::NOTE).var(name).row(display_row).identity(&if enabled() { identity.attrs(body.function.body.index.as_u32()) } else { String::new() }).attrs();
                 let svg = format!("<text x=\"{x}\" y=\"{}\" class=\"tooltip-trigger\"{rv} data-tooltip-text=\"{title}\">◆</text>", y + 4);

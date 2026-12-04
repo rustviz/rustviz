@@ -247,7 +247,13 @@ impl DotLayer {
     fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars) {
         let mut rendered: BTreeMap<(i64, bool), String> = BTreeMap::new();
         for dot in self.dots {
-            let svg = render_pending_dot(&dot, registry);
+            // D42 (the line's drawing only): the ƒ stands on the side of the dot
+            // away from an arrow that leaves or enters it toward the right, and
+            // not where a call's logo is drawn.
+            let left = single::enabled() && (self.lanes.ends.values().any(|(head, tail, _)|
+                    (*head == (dot.x, dot.y) && tail.0 > dot.x) || (*tail == (dot.x, dot.y) && head.0 > dot.x))
+                && !self.lanes.drawn.iter().any(|d| d.logo.is_some_and(|(lx, ly)| lx < dot.x as f64 && dot.x as f64 - lx < 40.0 && (ly - dot.y as f64).abs() < 12.0)));
+            let svg = render_pending_dot(&dot, registry, left);
             rendered.entry((dot.owner_key, dot.is_member)).or_default().push_str(&svg);
         }
         // Dots go before anything the arrow pass already put in the
@@ -345,7 +351,7 @@ struct WithRv<'a, T: Serialize> {
     rv: String,
 }
 
-fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
+fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> String {
     // D27 (the line's drawing only): a temporary has no scope the student
     // can see. Its lines say it is dropped here (and why), never "goes out
     // of scope".
@@ -387,7 +393,8 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
     };
     let rv = Rv::new(kind).events(&dot.events).var(&dot.var).row(dot.row).drop(dot.drop).identity(&identity).attrs();
     if !dot.event {
-        let data = FunctionDotData { hash: dot.hash, x: cx, y: cy, title };
+        // D42 (the line's drawing only): beside the dot, never over it.
+        let data = FunctionDotData { hash: dot.hash, x: if single::enabled() { if left { cx - 12 } else { cx + 12 } } else { cx }, y: cy, title };
         return registry.render("function_dot_template", &WithRv { data: &data, rv }).unwrap();
     }
     if !dot.call {
@@ -408,6 +415,19 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars) -> String {
     // usual white triangle inside it (it would be hidden). Draw the drop
     // mark just below the dot instead, in the column's colour: a
     // downward triangle where the column ends.
+    // D42 (the line's drawing only): the ƒ stands beside the dot, never
+    // over it, as a mark of its own (kind `call`) next to the ordinary dot.
+    if single::enabled() {
+        let mut plain = dot.clone();
+        plain.call = false;
+        let dot_svg = render_pending_dot(&plain, registry, left);
+        let ids: Vec<usize> = dot.operation_ids.clone();
+        let parts: Vec<String> = ids.into_iter().map(arrow_identity).collect();
+        let identity = rv_attrs::merge_identity(parts.iter().map(String::as_str));
+        let call_rv = Rv::new(rv_attrs::CALL).events(&dot.events).var(&dot.var).row(dot.row).drop(false).identity(&identity).attrs();
+        let data = FunctionDotData { hash: dot.hash, x: if left { cx - 12 } else { cx + 12 }, y: cy, title };
+        return dot_svg + &registry.render("function_dot_template", &WithRv { data: &data, rv: call_rv }).unwrap();
+    }
     let triangle = if dot.drop {
         format!(
             "            <polygon class=\"drop-mark\" data-hash=\"{}\" points=\"{},{} {},{} {},{}\"/>\n",
@@ -8223,6 +8243,13 @@ fn render_generic_arrow(
                 return;
             }
 
+            // D42: a closure called by its own name (`add_one(5)`) borrows
+            // itself: the mark says the closure is called, not "passed to itself".
+            if single::enabled() && function.name == from_variable.name().as_str() {
+                let mutable = matches!(external_event, ExternalEvent::PassByMutableReference { .. });
+                title = format!("{n} is called here. The call {} {n} through a {} reference", if mutable { "may read or write" } else { "may read" },
+                    if mutable { "mutable" } else { "shared" }, n = styled_name_html(&function.name));
+            }
             // The call icon shares the dot of the borrow it makes
             // (see `DotLayer::add_call`).
             dots.add_call(

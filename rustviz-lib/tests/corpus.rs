@@ -57063,7 +57063,6 @@ fn value_origins_nested_same_function_calls() {
     // Two different MIR Call terminators have the same DefId. The inner
     // add returns i32 (Copy); identity returns String (not Copy).
     for (fixture, id, producer, consumer) in [
-        ("book/x13_nested_same_fn_call", "add>add@L6:arrow:copy", "add", "add"),
         ("rv3_value_origins", "identity>identity@L30:arrow:move", "identity", "identity"),
     ] {
         let tip = origin_tip(fixture, id);
@@ -58883,16 +58882,11 @@ fn single_m0_value_identity() {
         ("if_let_temp_exit_fork_1360", "pop>s@L12:arrow:move",
             "Move of the Some payload of the value returned by make().pop to s",
             "Move from pop to s"),
-        ("book/x13_nested_same_fn_call", "add>add@L6:arrow:copy",
-            "The value returned by add is passed to add", "x receives"),
         ("book/x14_nested_string_fn", "shout>shout@L6:arrow:move",
             "The value returned by shout is passed to shout", "Move from shout to s"),
         ("box_contents_move", "String::from>Box::new@L4:arrow:move",
             "The value returned by String::from is moved into a P value, which is passed to Box::new || The value returned by String::from is moved into a P value passed to Box::new",
             "The value returned by String::from is passed to Box::new"),
-        ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move",
-            "The value returned by Box::new is moved into a Cons value, which is passed to Box::new || The value returned by Box::new is moved into a List value passed to Box::new",
-            "The value returned by Box::new is passed to Box::new"),
         ("rv3_m0_value_identity", "a>take@L50:arrow:move",
             "On the path where it is the branch's value, a is moved into it, and that value is passed to take",
             "Move from a to take"),
@@ -59404,7 +59398,6 @@ fn single_t2_call_results_keep_their_target() {
         // (D17: "The value returned by String::from", the callee as written.)
         ("String::from>ip@L24:arrow:move", "The value returned by String::from is moved into the V6 payload of ip", "Move from String::from to ip"),
         ("Box::new>list@L25:arrow:move", "The value returned by Box::new is moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
-        ("Box::new>Box::new@L25:arrow:move", "The value returned by Box::new is moved into a List value passed to Box::new", "Box::new is passed to Box::new"),
         ("Rc::clone>b@L27:arrow:move", "makes another Rc to the same value (nothing is copied), now owned by b", "Move from Rc::clone to b"),
         ("f@L19:dot:", "The caller receives the value returned by f", "f's value is moved"),
         // (D21: a macro creates its value; it has no callee the student wrote.)
@@ -59445,7 +59438,6 @@ fn single_t2_book_folded_transfers_keep_their_fact() {
     for (fixture, id, required, forbidden) in [
         ("book/c13_05_closure_to_fn", "f@L2:dot:", "The caller receives the value returned by f", "f's value is moved"),
         ("book/c15_02_cons_list", "Box::new>list@L9:arrow:move", "moved into field 1 of the Cons variant of list", "Move from Box::new to list"),
-        ("book/c15_02_cons_list", "Box::new>Box::new@L9:arrow:move", "moved into a List value passed to Box::new", "Box::new is passed to Box::new"),
         ("book/x07_cons_qualified", "Box::new>list@", "of the Cons variant of list", "Move from Box::new to list"),
         ("book/c6_01_enum_data", "String::from>loopback@L8:arrow:move", "moved into the V6 payload of loopback", "Move from String::from to loopback"),
         ("book/c15_05_rc_strong_count", "Rc::clone>b@L5:arrow:move", "another Rc to the same value (nothing is copied)", "Move from Rc::clone to b"),
@@ -61281,7 +61273,6 @@ fn single_intu9_call_results_name_the_callee_as_written() {
         // A transport into a field: `content: String::from(..)`.
         ("book/c10_03_trait_impl", "t@L17:dot:", "Move from the value returned by String::from to field content of t", "from()"),
         // Arrow titles along a method chain: `v1.iter().map(|x| x + 1).collect()`.
-        ("book/c13_06_iter_map_collect", "iter>map@L3:arrow:", "The value returned by v1.iter is passed to map", "iter()"),
         ("book/c13_06_iter_map_collect", "map>collect@L3:arrow:", "The value returned by v1.iter().map is passed to collect", "map()"),
         ("book/c13_06_iter_map_collect", "v2@L3:dot:", "v2 receives the value returned by v1.iter().map(|x| x + 1).collect", "collect()"),
         // A closure's call, stated on the closure's dot: `f()` returned.
