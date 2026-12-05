@@ -33,6 +33,8 @@ pub struct SvgMark {
     /// Which of several marks sharing one `data-rv-id` base this element
     /// belongs to (`#2` in `x@L3-4:line:full_privilege#2/side1`; 1 if none).
     pub ordinal: usize,
+    /// The fact effects the mark stands for (`data-rv-effect`, D25).
+    pub effects: Vec<String>,
     pub text: String,
 }
 
@@ -78,6 +80,7 @@ pub fn svg_marks(svg: &str) -> Vec<SvgMark> {
             incoming: n.attribute("data-rv-incoming") == Some("true"),
             ordinal: n.attribute("data-rv-id").and_then(|id| id.split('/').next())
                 .and_then(|base| base.rsplit_once('#')).and_then(|(_, n)| n.parse().ok()).unwrap_or(1),
+            effects: n.attribute("data-rv-effect").unwrap_or("").split_whitespace().map(str::to_owned).collect(),
             text: clean(t),
         });
     }
@@ -263,6 +266,15 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             // C028; not "removed".)
             _ => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
         },
+        // D53: a loan's end, on its lender's or holder's mark: the borrow
+        // ends, or the holder's last use, or that it is never used.
+        "loan_end" => any(&lc, &["no longer", " ends", "ended", "is over", "can be used again", "isn't borrowed",
+            "last use", "last time", "stops using", "isn't used", "never used", "doesn't use it again", "does not use it again"]),
+        // D53, D14: a caller's loan in the callee: its holder stops using it
+        // (or never does), and the caller's borrow goes on.
+        "caller_hold_end" => lc.contains("caller") && any(&lc, &["last use", "last time", "stops using", "isn't used", "not used", "never used", "doesn't use"]),
+        // D53: a parameter's value (or a part of it) comes from the caller.
+        "from_caller" => lc.contains("caller"),
         "moved" => lc.match_indices("move").any(|(i, _)| !lc[..i].ends_with("re")),
         "copied" => any(&lc, &["copy", "copied", "copies"]),
         "result" => any(&lc, &["return", "result", "receives", "move", "cop", "given"]),
@@ -838,6 +850,22 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                     if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) { stated_by = Some(format!("stated by {}@L{}", m.var, m.line)); }
                 }
             }
+            // D53: or the marks that stand for its effect (`data-rv-effect`),
+            // wherever the drawing put them in its body: one states a
+            // target's facts.
+            if stated_by.is_none() {
+                if let Some(token) = c["token"].as_str() {
+                    'carriers: for m in marks.iter().filter(|m| m.effects.iter().any(|e| e == token)).filter(in_body) {
+                        let text = format!("{} || {}", m.text, neighbours(&m.var, m.line, false));
+                        for (_, _, facts, _, _) in &targets {
+                            if facts.iter().all(|(_, _, fact, args)| states(fact, args, &text)) {
+                                stated_by = Some(format!("stated by its effect's mark {}@L{}", m.var, m.line));
+                                break 'carriers;
+                            }
+                        }
+                    }
+                }
+            }
             // (A transport fold names its carrying mark; one with no target
             // can't be verified.)
             let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow")
@@ -859,11 +887,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             if stated_by.is_none() && status.ends_with("not_drawn:call_to_call") {
                 stated_by = home_text(&c["home"]).filter(|t| d43(t)).map(|_| format!("stated by its home {}@L{line} (D46)", c["home"]["elem"].as_str().unwrap_or("")));
             }
-            let ok = drawn || exempt || stated_by.is_some();
+            // (D53: an unstated transfer of a listed limitation is reported
+            // as that limitation, not as a missing statement.)
+            let limitation = c["limitation"].as_str().filter(|_| !drawn && stated_by.is_none());
+            let ok = drawn || exempt || stated_by.is_some() || limitation.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
-            let mut info: Vec<String> = if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] }
+            let mut info: Vec<String> = if status.ends_with(" dest_unnamed") { vec!["destination not in the model: its kind is owed".to_owned()] }
                 else { c["why"].as_str().map(|w| vec![format!("why: {w}")]).unwrap_or_default() };
             info.extend(stated_by);
+            info.extend(limitation.map(|l| format!("limitation:{l}")));
             if !ok && !targets.is_empty() {
                 info.push(format!("targets: {}", targets.iter().map(|(v, l, ..)| format!("{v}@L{l}")).collect::<Vec<_>>().join(", ")));
             }
@@ -962,6 +994,10 @@ pub struct Tally {
     /// fixture -> (drawn marks that carry required facts, those facts),
     /// so a coverage gain can't come from a mark disappearing.
     pub carrying: BTreeMap<String, (usize, usize)>,
+    /// D53: the transfer census by class (`move`, `copy`, `store`,
+    /// `borrow`, `end`, `param`) and outcome (`drawn`, `stated`,
+    /// `exempt:<why>`, `unstated`).
+    pub transfer_classes: BTreeMap<(String, String), usize>,
 }
 
 impl Tally {
@@ -980,6 +1016,15 @@ impl Tally {
         for r in &j.required {
             let e = self.rules.entry((book, r.0.clone())).or_default();
             e.0 += 1;
+        }
+        if j.elem == "census" && j.kinds.iter().any(|k| k == "census:transfer") {
+            let (class, status) = j.text.split_once(' ').unwrap_or((j.text.as_str(), ""));
+            let outcome = if !j.missing.is_empty() { "unstated".to_owned() }
+                else if status == "drawn" { "drawn".to_owned() }
+                else if j.info.iter().any(|i| i.starts_with("stated by")) { "stated".to_owned() }
+                else if let Some(l) = j.info.iter().find(|i| i.starts_with("limitation:")) { l.clone() }
+                else { status.to_owned() };
+            *self.transfer_classes.entry((class.to_owned(), outcome)).or_default() += 1;
         }
         if j.elem != "census" && !j.required.is_empty() {
             let e = self.carrying.entry(j.fixture.clone()).or_default();
@@ -1020,6 +1065,12 @@ impl Tally {
             let a = self.rules.get(&(false, r.clone())).copied().unwrap_or_default();
             let b = self.rules.get(&(true, r.clone())).copied().unwrap_or_default();
             s.push_str(&format!("{:<18} {:>7} {:>7} {:>6}   {:>5} {:>5} {:>4}\n", r, a.0, a.1, a.2, b.0, b.1, b.2));
+        }
+        s.push_str("\nTransfer census by class (D53): outcome count\n");
+        let classes: BTreeSet<&String> = self.transfer_classes.keys().map(|(c, _)| c).collect();
+        for class in classes {
+            let row: Vec<String> = self.transfer_classes.iter().filter(|((c, _), _)| c == class).map(|((_, o), n)| format!("{o} {n}")).collect();
+            s.push_str(&format!("{class:<8} {}\n", row.join(", ")));
         }
         let carrying = self.carrying.values().fold((0, 0), |(m, r), c| (m + c.0, r + c.1));
         s.push_str(&format!("\ncontract-carrying: marks {} required {}\n", carrying.0, carrying.1));
