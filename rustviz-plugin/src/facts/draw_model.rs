@@ -831,6 +831,9 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
         assign = next.clone();
         store = next_at;
     }
+    // (tr2: an aggregate a macro's expansion builds, `dbg!(c)`'s, is the
+    // macro's, not one the student wrote.)
+    if is_macro_expansion(body.source_info(store).span) { return transfer_census::written_macro(body.source_info(store).span); }
     let Rvalue::Aggregate(kind, _) = &assign.1 else { unreachable!() };
     // Fn* dispatch packages written arguments in a compiler-created tuple.
     // D13 folds that protocol; it is not a tuple literal the student wrote.
@@ -2122,14 +2125,24 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
     let columns = lender_columns(lenders.into_iter(), |path| column_of(facts, path));
     if columns.is_empty() { return None; }
     let id = body.location_to_hir_id(at);
-    let (lhs_span, update) = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
+    let (lhs_span, update, rhs) = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
         let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
         match expr.kind {
-            rustc_hir::ExprKind::AssignOp(_, l, _) => Some((l.span, true)),
-            rustc_hir::ExprKind::Assign(l, ..) => Some((l.span, false)),
+            rustc_hir::ExprKind::AssignOp(_, l, _) => Some((l.span, true, None)),
+            rustc_hir::ExprKind::Assign(l, r, _) => Some((l.span, false, Some(r))),
             _ => None,
         }
     })?;
+    // (tr2: the replacement as written: a call's result by its callee, a
+    // variable by its name.)
+    let snippet = |span: rustc_span::Span| (!span.from_expansion()).then(|| tcx.sess.source_map().span_to_snippet(span).ok()).flatten()
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "));
+    let value = rhs.and_then(|r| match r.kind {
+        rustc_hir::ExprKind::Call(func, _) => snippet(func.span).map(|f| format!("the value {f} returns")),
+        rustc_hir::ExprKind::MethodCall(seg, ..) => Some(format!("the value {} returns", seg.ident)),
+        rustc_hir::ExprKind::Path(rustc_hir::QPath::Resolved(None, path)) if matches!(path.res, rustc_hir::def::Res::Local(_)) => snippet(r.span),
+        _ => None,
+    });
     if lhs_span.from_expansion() { return None; }
     let place = tcx.sess.source_map().span_to_snippet(lhs_span).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
     let ty = lhs.ty(body, tcx).ty;
@@ -2141,7 +2154,7 @@ fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, fl
         .and_then(|v| v.origin.call()).is_some_and(|call| matches!(&body[call.block].terminator().kind,
             TerminatorKind::Call { func, .. } if func.const_fn_def().is_some_and(|(def, _)|
                 tcx.trait_of_assoc(def).is_some_and(|t| tcx.is_lang_item(t, rustc_hir::LangItem::IndexMut)))));
-    Some(OwnerWrite { row, at, columns, place, drops_old, update, indexed })
+    Some(OwnerWrite { row, at, columns, place, drops_old, update, indexed, value })
 }
 
 /// One body's indexes for the attachment rules.
@@ -4190,6 +4203,9 @@ pub(crate) struct OwnerWrite {
     /// The reference comes from an `IndexMut` call, which panics instead of
     /// returning for an index out of bounds: the store runs only if it returns.
     pub indexed: bool,
+    /// tr2: the replacement as the student wrote it, where it is a call's
+    /// result (`the value String::from returns`) or a variable (`s`).
+    pub value: Option<String>,
 }
 
 /// A pattern binding borrows a projected payload at this assignment. Its

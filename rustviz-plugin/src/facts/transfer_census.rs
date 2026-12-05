@@ -226,7 +226,7 @@ pub(crate) fn argument_part_words(arrival: &ParamArrival, function: &str) -> Str
 
 /// The outermost function-like macro the student wrote that `span` comes
 /// from (`println!`), if any.
-fn written_macro(span: rustc_span::Span) -> Option<String> {
+pub(crate) fn written_macro(span: rustc_span::Span) -> Option<String> {
     let (mut span, mut written) = (span, None);
     while span.from_expansion() {
         let data = span.ctxt().outer_expn_data();
