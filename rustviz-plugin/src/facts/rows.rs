@@ -124,6 +124,20 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         if drop && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop) {
             return self.tcx.sess.source_map().lookup_char_pos(sp.hi()).line;
         }
+        // The storage end of what a pass of a `for` loop binds (its
+        // pattern's bindings, its `next()` value) runs at the body's closing
+        // `}`, where the desugaring spans it; its call site is the whole
+        // loop, whose first row is the loop's head. (On the pass's way back
+        // to the head: its block jumps back to a block that dominates it.
+        // A `break` runs the same storage ends on its way out, rule 4.)
+        // (The single renderer's rows: the default's are left as they are.)
+        let back_edge = crate::svg_generator::svg_frontend::timeline_panel::single::enabled()
+            && matches!(data.terminator().kind, TerminatorKind::Goto { target }
+                if self.body.basic_blocks.dominators().dominates(target, l.block));
+        if back_edge && sp.desugaring_kind() == Some(rustc_span::DesugaringKind::ForLoop)
+            && matches!(data.statements.get(l.statement_index).map(|s| &s.kind), Some(StatementKind::StorageDead(_))) {
+            return self.tcx.sess.source_map().lookup_char_pos(sp.lo()).line;
+        }
         // vec![a, b] allocates uninitialized storage before evaluating a.
         // The allocation's span covers the entire macro. Giving it the last
         // row would push every intervening element past its actual move.

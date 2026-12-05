@@ -286,6 +286,8 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             || names(text, arg(0)) && any(&lc, &["this is the last use", "this is its last use"]),
         "unused_holder" => clauses(text).any(|c| names(c, arg(0))
             && any(&c.to_lowercase(), &["unused", "never used", "not used", "isn't used", "no use",
+                // (A replaced reference: "nothing uses this borrow after that", gd2.)
+                "nothing uses this borrow",
                 // (The holder's end said by its last use: "m2 doesn't use it again", C09/C24.)
                 "doesn't use it again", "doesn't use this borrow again", "does not use it again"])),
         // (An operator the student wrote is "evaluated", not "returns", D19.)
@@ -628,6 +630,11 @@ fn key(elem: &str, var: &str, to: &str, line: usize, end: Option<usize>, detail:
 /// records.
 pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judged> {
     let marks = svg_marks(svg);
+    // (D43: the calls' own marks, logos and icons, by line: where a call's
+    // result passed straight into another call is stated.)
+    let call_marks: Vec<(usize, String)> = roxmltree::Document::parse(svg).ok().map(|doc| doc.descendants()
+        .filter(|n| matches!(n.attribute("data-rv-kind"), Some("fn" | "call")))
+        .filter_map(|n| Some((n.attribute("data-rv-line")?.parse().ok()?, clean(n.attribute("data-tooltip-text")?)))).collect()).unwrap_or_default();
     let records: Vec<&serde_json::Value> = contract["marks"].as_array().map(|v| v.iter().collect()).unwrap_or_default();
     let mut by_key: HashMap<String, Vec<&serde_json::Value>> = HashMap::new();
     for r in &records {
@@ -784,6 +791,14 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // can't be verified.)
             let exempt = targets.is_empty() && !status.ends_with(" drawn") && !status.contains(" not_drawn") && !status.ends_with(" no_model_arrow")
                 && !status.ends_with(" folded:transport");
+            // D43: a call's result passed straight into another call has no
+            // arrow; the receiving call's logo or icon on the row states it
+            // ("The value returned by s.trim is passed to len").
+            let callee = |c: &str| c.trim_end_matches("()").rsplit("::").next().unwrap_or(c).to_owned();
+            if stated_by.is_none() && status.ends_with("not_drawn:call_to_call") {
+                stated_by = call_marks.iter().find(|(l, t)| *l == line && t.contains("returned by") && names(t, &callee(from)) && names(t, &callee(to)))
+                    .map(|_| format!("stated by the call {to}@L{line} (D43)"));
+            }
             let ok = drawn || exempt || stated_by.is_some();
             let req = (rule.clone(), kind.clone(), "transfer".to_owned(), vec![from.to_owned(), to.to_owned(), status.clone()]);
             let mut info: Vec<String> = if status.ends_with(" dest_unknown") { vec!["destination not in the model".to_owned()] }
@@ -799,8 +814,11 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             });
             continue;
         }
-        if rule == "CENSUS.DROP" && (c["required"]["fact"] == "drop_outcome" || c["disposition"] == "proven_no_op") {
-            let no_op = c["disposition"] == "proven_no_op";
+        // (D41: an unwind-only drop with unwind notes off is optional,
+        // `optional:unwind_note_off`; nothing is required of it.)
+        let optional = c["disposition"].as_str().is_some_and(|d| d.starts_with("optional:"));
+        if rule == "CENSUS.DROP" && (c["required"]["fact"] == "drop_outcome" || c["disposition"] == "proven_no_op" || optional) {
+            let no_op = c["disposition"] == "proven_no_op" || optional;
             let q = req_of(&c["required"]);
             let mut texts = Vec::new();
             for target in c["targets"].as_array().into_iter().flatten() {

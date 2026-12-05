@@ -9,11 +9,17 @@ use rustc_middle::ty::{TyCtxt, TypeVisitableExt};
 use crate::facts::schema::{BodyFacts, DropRoute, Ev, Fact, ScopeEnd, ScopeEnds};
 use crate::facts::draw_model::ModelBoundary;
 
+/// A move into a call's operand temporary (`_5 = move f` for `f(arg?)`)
+/// on a path where the call doesn't run: the temporary, not the call,
+/// has the value there, and the row its normal drop on that path is on.
+#[derive(Clone, Copy)]
+struct Staged { dropped: Option<usize> }
+
 pub(crate) struct DropFacts {
     ends: ScopeEnds,
     facts: Vec<(usize, Ev)>,
     generic: BTreeSet<Local>,
-    moves: BTreeMap<(Local, String, Location), (usize, String)>,
+    moves: BTreeMap<(Local, String, Location), (usize, String, Option<Staged>)>,
     named_columns: BTreeSet<(Local, String)>,
     /// The bindings that share a display name (`same_name_bindings`).
     same_names: BTreeMap<String, Vec<(Local, (usize, usize))>>,
@@ -48,11 +54,35 @@ impl DropFacts {
                 .map(|w| format!("`{w}()`"));
             let to = crate::facts::draw_model::operator_consumer_at(tcx, body, *moved_at, to).map(|e| format!("`{e}`"))
                 .or_else(receiver_call).unwrap_or_else(|| to.clone());
+            // (A move into the temporary a call later takes, `_5 = move f`
+            // before `f(arg?)`'s `?`: the call, its MIR terminator.)
+            let staged_into = to.ends_with("()").then(|| body[moved_at.block].statements.get(moved_at.statement_index)).flatten()
+                .and_then(|st| match &st.kind {
+                    rustc_middle::mir::StatementKind::Assign(a) if matches!(a.1, rustc_middle::mir::Rvalue::Use(rustc_middle::mir::Operand::Move(_))) => a.0.as_local(),
+                    _ => None,
+                })
+                .and_then(|temp| body.basic_blocks.iter_enumerated().find_map(|(bb, data)| match &data.terminator().kind {
+                    rustc_middle::mir::TerminatorKind::Call { func, args, .. }
+                        if std::iter::once(func).chain(args.iter().map(|a| &a.node)).any(|op| matches!(op, rustc_middle::mir::Operand::Move(p) if p.as_local() == Some(temp))) =>
+                        Some((temp, bb)),
+                    _ => None,
+                }));
+            let dominates = |from: Location, at: Location| dominators.is_reachable(from.block) && dominators.is_reachable(at.block) && dominators.dominates(from.block, at.block)
+                && (from.block != at.block || from.statement_index <= at.statement_index);
             for at in facts.rows.iter().flat_map(|r| &r.facts).flat_map(|e|
                 [Some(e.occurrence.at), e.occurrence.exit, e.occurrence.successor].into_iter().flatten()) {
-                if dominators.is_reachable(moved_at.block) && dominators.is_reachable(at.block) && dominators.dominates(moved_at.block, at.block)
-                    && (moved_at.block != at.block || moved_at.statement_index <= at.statement_index) {
-                    known_moves.insert((local, name.clone(), at), (*row, to.clone()));
+                if dominates(*moved_at, at) {
+                    // (Where the call doesn't run on the way here, its
+                    // temporary is dropped instead: the elaborated drop of
+                    // it that this path runs.)
+                    let staged = staged_into.filter(|&(_, call)| !dominators.dominates(call, at.block)).map(|(temp, call)| Staged {
+                        dropped: facts.rows.iter().find_map(|r| r.facts.iter().any(|ev| ev.drop_route != DropRoute::Unwind
+                            && ev.place_local == Some(temp) && matches!(ev.fact, Fact::Drop { .. } | Fact::TempDrop { .. })
+                            && dominates(*moved_at, ev.occurrence.at) && !dominators.dominates(call, ev.occurrence.at.block)
+                            && (dominators.dominates(ev.occurrence.at.block, at.block) || dominators.dominates(at.block, ev.occurrence.at.block)))
+                            .then_some(r.line)),
+                    });
+                    known_moves.insert((local, name.clone(), at), (*row, to.clone(), staged));
                 }
             }
         }
@@ -97,9 +127,13 @@ impl DropFacts {
     /// `moved`, when the place's one move site is known.
     pub(super) fn moved_site(&self, local: Option<Local>, name: &str, at: Option<Location>, source_to_panel: &BTreeMap<usize, usize>) -> Option<String> {
         use crate::svg_generator::hover_messages::styled_name_html;
-        let (row, to) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
+        let (row, to, staged) = local.zip(at).and_then(|(l, at)| self.moves.get(&(l, name.to_owned(), at)))?;
         let line = source_to_panel.get(row).map(|row| format!(" at L{row}")).unwrap_or_default();
-        let reason = if to == "<return>" {
+        let reason = if let Some(staged) = staged {
+            let dropped = staged.dropped.and_then(|r| source_to_panel.get(&r))
+                .map(|r| format!("; the temporary holding it is dropped at L{r}")).unwrap_or_default();
+            format!("its value was moved out{line} for the call {}, which doesn't start on this path{dropped}", styled_name_html(to))
+        } else if to == "<return>" {
             format!("its value was moved to the caller{line}")
         } else if let Some(expression) = crate::facts::draw_model::operator_written(to) {
             format!("its value was moved into {}{line}", styled_name_html(expression))
