@@ -5546,7 +5546,7 @@ impl<'a> Ctx<'a> {
             let path = if breaks.len() > 1 {
                 let own = |e: &&crate::facts::draw_model::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
                     .any(|l| format!("{l:?}") == *x));
-                match breaks.iter().find(own) {
+                match breaks.iter().copied().find(own) {
                     Some(e) => format!("on the path through the `break` at L{at}:C{}", e.written.1),
                     None => return None,
                 }
