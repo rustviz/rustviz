@@ -177,6 +177,31 @@ pub(crate) struct Construction {
     /// The binding gets one operand of the new value, not the value
     /// (`if let Some(x) = Some(n)`): `parts` are that operand's.
     pub inside: bool,
+    /// D42: the operands of a struct or tuple literal that are evaluated
+    /// on an earlier row than the store, for fields with a column of their
+    /// own (`FieldPrep`).
+    pub prepared: Vec<FieldPrep>,
+    /// D42: operands moved or copied out of a drawn place into a field
+    /// with a column of its own (`..user1` gives `user2.username` the
+    /// value of `user1.username`): (the source's column, the field's).
+    pub fed: Vec<(String, String)>,
+}
+
+/// D42: one operand of a struct or tuple literal a binding gets, evaluated
+/// on an earlier row than the store (`username: String::from(..),` above
+/// the `};` where `let user1 = User { .. };` stores the value): the field's
+/// column, the operand's row (its call's, or a constant's own span) and
+/// what it is. The field gets its value at the store, not on that row.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct FieldPrep {
+    pub column: String,
+    /// The field, as the transfers name a component (`field username of user1`).
+    pub destination: String,
+    pub row: usize,
+    /// The call whose result it is, when it is one.
+    #[serde(skip)]
+    pub call: Option<Location>,
+    pub part: Part,
 }
 
 /// The constructors written in a body (not its closures), by expression
@@ -411,6 +436,53 @@ impl<'tcx> Labels<'_, 'tcx> {
     }
 
     /// A constant operand as written (`2`, `"a"`), else as MIR prints it.
+    /// D42: `FieldPrep`s of the struct or tuple literal built at `built`
+    /// and stored in `place`.
+    fn field_preps(&self, place: Place<'tcx>, built: Location) -> (Vec<FieldPrep>, Vec<(String, String)>) {
+        let tcx = self.tcx;
+        let Some(StatementKind::Assign(a)) = self.body[built.block].statements.get(built.statement_index).map(|s| &s.kind) else { return Default::default() };
+        let Rvalue::Aggregate(kind, ops) = &a.1 else { return Default::default() };
+        let plain = match &**kind {
+            rustc_middle::mir::AggregateKind::Tuple => true,
+            rustc_middle::mir::AggregateKind::Adt(def, _, _, _, None) => tcx.adt_def(*def).is_struct(),
+            _ => false,
+        };
+        if !plain { return Default::default(); }
+        let line = |sp: rustc_span::Span| tcx.sess.source_map().lookup_char_pos(sp.source_callsite().lo()).line;
+        // (The store takes effect on its expression's last row, rows' rule 2.)
+        let store_row = tcx.sess.source_map().lookup_char_pos(self.body.source_info(built).span.source_callsite().hi()).line;
+        let Some(name) = self.place(place, built, BTreeSet::new()) else { return Default::default() };
+        let mut fed = Vec::new();
+        let prepared = ops.iter_enumerated().filter_map(|(f, op)| {
+            let field = tcx.mk_place_field(place, f, op.ty(self.body, tcx));
+            let column = column_of_place(tcx, self.facts, field)?;
+            if let Operand::Move(p) | Operand::Copy(p) = op {
+                if self.stop.contains(&p.local) {
+                    if let Some(source) = column_of_place(tcx, self.facts, *p) { fed.push((source, column.clone())); }
+                }
+            }
+            let (row, call, part) = match op {
+                Operand::Constant(c) if !c.span.from_expansion() => (line(c.span), None, Part::Constant(self.literal(c)?)),
+                Operand::Move(p) | Operand::Copy(p) if !self.stop.contains(&p.local) => {
+                    match &self.flow.flow.value(*p, built, crate::facts::flow::Stop::At(&self.stop)).definite()?.origin {
+                        crate::facts::flow::Origin::CallResult { call, projection } if projection.is_empty() => {
+                            let callee = self.written_call(*call)?;
+                            let resource = op.ty(self.body, tcx).needs_drop(tcx, self.body.typing_env(tcx));
+                            (line(self.body.source_info(*call).span), Some(*call), Part::Returned { callee, resource })
+                        }
+                        // (A value computed for it, `width: dbg!(30 * scale),`.)
+                        crate::facts::flow::Origin::New { at, .. } => (line(self.body.source_info(*at).span), None, Part::Unknown),
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+            let label = self.aggregate_part(kind, f.as_usize())?;
+            (row < store_row).then(|| FieldPrep { column, destination: component(&name, &[label]), row, call, part })
+        }).collect();
+        (prepared, fed)
+    }
+
     fn literal(&self, c: &rustc_middle::mir::ConstOperand<'tcx>) -> Option<String> {
         (!c.span.from_expansion()).then(|| self.tcx.sess.source_map().span_to_snippet(c.span).ok()).flatten()
             .or_else(|| self.constant(c))
@@ -1172,7 +1244,8 @@ pub(crate) fn constructions<'a, 'tcx>(tcx: TyCtxt<'tcx>, body: &'a Body<'tcx>, f
                     _ => continue,
                 },
             };
-            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some() });
+            let (prepared, fed) = if field.is_none() { labels.field_preps(a.0, built_loc) } else { (Vec::new(), Vec::new()) };
+            out.push(Construction { at, local: a.0.local, column, built, parts, inside: field.is_some(), prepared, fed });
         }
     }
     out

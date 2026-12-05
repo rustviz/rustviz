@@ -246,12 +246,24 @@ impl DotLayer {
 
     fn flush(self, output: &mut BTreeMap<i64, (TimelinePanelData, TimelinePanelData)>, registry: &Handlebars) {
         let mut rendered: BTreeMap<(i64, bool), String> = BTreeMap::new();
+        // (D42: the arrow heads already painted, by their tips: a call's ƒ
+        // beside a dot stands away from a head that arrives from that side.)
+        let tips: Vec<(f64, f64)> = if single::enabled() { output.values().flat_map(|(a, b)| [&a.arrows, &b.arrows])
+            .flat_map(|svg| svg.match_indices("<polygon points=\"").filter_map(|(i, m)| {
+                let rest = &svg[i + m.len()..];
+                let (points, tail) = rest.split_once('"')?;
+                if !tail.trim_start().starts_with("class=\"arrow-head\"") { return None; }
+                let p: Vec<(f64, f64)> = points.split_whitespace().filter_map(|xy| xy.split_once(',')
+                    .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))).collect();
+                p.get(1).copied()
+            })).collect() } else { Vec::new() };
         for dot in self.dots {
             // D42 (the line's drawing only): the ƒ stands on the side of the dot
             // away from an arrow that leaves or enters it toward the right, and
             // not where a call's logo is drawn.
-            let left = single::enabled() && (self.lanes.ends.values().any(|(head, tail, _)|
-                    (*head == (dot.x, dot.y) && tail.0 > dot.x) || (*tail == (dot.x, dot.y) && head.0 > dot.x))
+            // (The lanes' arrow ends are spent by the time dots are flushed:
+            // the painted heads, `tips`, say where arrows arrive.)
+            let left = single::enabled() && (tips.iter().any(|&(x, y)| x > dot.x as f64 && x - dot.x as f64 <= 25.0 && (y - dot.y as f64).abs() <= 6.0)
                 && !self.lanes.drawn.iter().any(|d| d.logo.is_some_and(|(lx, ly)| lx < dot.x as f64 && dot.x as f64 - lx < 40.0 && (ly - dot.y as f64).abs() < 12.0)));
             let svg = render_pending_dot(&dot, registry, left);
             rendered.entry((dot.owner_key, dot.is_member)).or_default().push_str(&svg);
