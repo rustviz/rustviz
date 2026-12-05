@@ -1090,6 +1090,28 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             }
         }
 
+        // A compiler temporary's storage end on the way out of a desugared
+        // construct (the `while` condition's value, `StorageDead(_5)` after
+        // the loop), spanned at the whole construct, runs after every path
+        // that reaches it: never above the rows those paths leave from.
+        // (Single renderer only.)
+        if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
+            let doms = body.basic_blocks.dominators();
+            for (bb, data) in body.basic_blocks.iter_enumerated() {
+                if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK { continue; }
+                let l = Location { block: bb, statement_index: 0 };
+                let Some(StatementKind::StorageDead(local)) = data.statements.first().map(|st| &st.kind) else { continue };
+                if body.local_decls[*local].is_user_variable() || !self.span_of(l).from_expansion() { continue; }
+                let preds: Vec<Location> = preds[bb].iter().filter(|p| !body.basic_blocks[**p].is_cleanup)
+                    .map(|p| body.terminator_loc(*p)).collect();
+                if preds.is_empty() || preds.iter().any(|p| doms.dominates(bb, p.block)) { continue; }
+                let Some(from) = preds.iter().map(|p| row.get(p).copied()).collect::<Option<Vec<usize>>>().and_then(|r| r.into_iter().min()) else { continue };
+                if row.get(&l).is_some_and(|r| *r < from) {
+                    row.insert(l, from);
+                    event_row.insert(l, from);
+                }
+            }
+        }
         RowModel { rpo, row, event_row, early_exit, exit_site, shared_exits, exit_only, col, exits, arms }
     }
 }

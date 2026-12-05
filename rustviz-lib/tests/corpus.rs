@@ -67411,3 +67411,17 @@ fn lf1_a_break_drops_a_body_local_where_it_leaves_and_the_line_ends_there() {
     assert!(rv_elements_by_id(&svg, "w@L21-22").is_empty(), "w's line runs on past its drop at the `break`");
     assert!(rv_elements_by_id(&svg, "w@L22:dot").is_empty(), "w's `break` drop is stated twice");
 }
+
+/// cx-rv3-lf1 (K46, K47): `while { drop(x); go() } { .. }`: x holds its
+/// value through the condition's first row until `drop(x)` moves it at L4.
+/// The condition temporary's storage end after the loop (spanned at the
+/// whole `while`) is drawn no higher than the exits that reach it, so it no
+/// longer puts x's after-the-loop state on the `while` row. intR1 ended
+/// x's stroke bare at L3 and drew the move at L4 on a dead column.
+#[test]
+fn lf1_a_while_block_condition_keeps_the_value_until_it_moves() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("p4_loop_review").timeline_panel_string();
+    check_review_tip(&svg, "x@L3-4:line:full_privilege", &["x is the owner of the resource"], &[]);
+    check_review_tip(&svg, "x@L4:dot:move", &["x's resource is moved into drop, which drops it"], &[]);
+}
