@@ -35972,7 +35972,12 @@ fn read_contract_baseline() -> BTreeMap<(String, String), (usize, usize)> {
 /// its listed limitations, by class, as this round left them; each class may
 /// only go down. The items are the report's: `try_value`, `union_field` and
 /// `caller_hold_unmarked` transfers are listed limitations, not counted here.
-const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 12), ("copy", 9), ("end", 4), ("move", 1)];
+// (tr2: the census now credits a statement by effect identity and role,
+// not by phrase family, so it finds transfers tr1's census counted as
+// stated: a sentence that names the wrong holder, or no holder, or one
+// tagged with another effect. These are the round's known gaps, named in
+// its report: they may only go down.)
+const TRANSFER_UNSTATED: &[(&str, usize)] = &[("borrow", 81), ("copy", 10), ("end", 135), ("move", 1)];
 
 /// The teaching contract's coverage of the single-source renderer
 /// (`RV3_SINGLE=1` only; the contract is the maintainer's of 12-02). For
@@ -67459,6 +67464,94 @@ fn tr1_the_transfer_census_types_each_class() {
         let items: Vec<_> = judged.iter().filter(|j| j.elem == "census" && j.kinds.iter().any(|k| k == "census:transfer")
             && j.text.starts_with(&format!("{class} ")) && j.var == var).collect();
         assert!(!items.is_empty(), "{fixture}: no {class} census item for {var}");
+        assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
+    }
+}
+
+/// cx-rv3-tr2 (D53, tr1 §6 class 1): a reference stored through another
+/// one, `*el = &t1`, `*q = &v`, is kept in what that one points to, not by
+/// it (rustc: E0505 moving `t1` while `refs` is used later, compiles after
+/// refs's last use; E0505 moving `v` while `z` is used; `probes/q1*`, `q2`).
+/// At L48 the later `let Some(e4) = it4.next() else` doesn't keep t1's
+/// borrow: t1 stays borrowed past e4's last use, while refs is in use
+/// (`probes/q6`), so "e4 keeps this borrow" was false.
+#[test]
+fn tr2_a_reference_stored_through_another_is_kept_where_it_points() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("iter_mut_holder_1399").timeline_panel_string();
+    check_review_tip(&svg, "t1@L14:dot:", &["t1's resource is immutably borrowed by the reference stored in an element of refs through el"],
+        &["immutably borrowed by el;"]);
+    check_review_tip(&svg, "t1@L48:dot:", &["t1's resource is immutably borrowed by the reference stored in an element of refs through e3"],
+        &["e4 keeps this borrow", "If the pattern matches", "immutably borrowed by e3;"]);
+    let svg = run_with_local_backend("mut_ref_to_ref_write_end_904").timeline_panel_string();
+    check_review_tip(&svg, "v@L36:dot:", &["v's resource is immutably borrowed by the reference stored in z through q"], &["immutably borrowed by q;"]);
+}
+
+/// cx-rv3-tr2 (labels already wrong on base): a lender MIR names through a
+/// downcast of a temporary is the place the temporary's reference reaches,
+/// `match (&mut left, &mut right) { (Some(first), _) .. }` borrows the Some
+/// payload of left; a `for ref word in words` binding borrows the item the
+/// loop takes; `dbg!(c)` moves c into dbg!, which builds no tuple the
+/// student wrote; `u[0] = String::from(..)` stores the value String::from
+/// returns (`probes/q5`: made, old dropped, new stored).
+#[test]
+fn tr2_garbled_temporary_labels_name_what_is_borrowed() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("rv3_1957_shared_payload_swap").timeline_panel_string();
+    check_review_tip(&svg, "first@L21:dot:", &["first mutably borrows the Some payload of left"], &["temporary created by", " as Some"]);
+    check_review_tip(&svg, "first@L23:dot:", &["first's mutable borrow of the Some payload of left ends"], &["temporary created by", "borrow of a temporary", " as Some"]);
+    let svg = run_with_local_backend("p4_iterator_review").timeline_panel_string();
+    check_review_tip(&svg, "word@L3:dot:", &["word immutably borrows the item the `for` loop takes from its iterator for this pass"],
+        &["temporary created by for ref word", "assert_e as Some"]);
+    let svg = run_with_local_backend("macro_dbg").timeline_panel_string();
+    check_review_tip(&svg, "c@L18:dot:", &["c's value is moved"], &["moved to a tuple", "b.0"]);
+    check_review_tip(&svg, "a@L14:dot:", &["a's value is moved"], &["moved to a tuple", "moved to b.0"]);
+    let svg = run_with_local_backend("element_write_in_arm").timeline_panel_string();
+    check_review_tip(&svg, "u@L29:dot:", &["The old value at u[0] is dropped and the value String::from returns is stored there, only if indexing succeeds"],
+        &["the replacement is stored there"]);
+}
+
+/// cx-rv3-tr2 (tr1 §6 class 4): a `_` parameter takes the caller's
+/// argument with no binding and no column: its function's header says so
+/// (rustc: `fn consume(_: D)` drops the argument when it returns, after
+/// "in consume"; E0382 using the argument after the call; `probes/q4*`).
+#[test]
+fn tr2_a_wildcard_parameter_states_the_callers_argument() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("folded_join_1966").timeline_panel_string();
+    check_review_tip(&svg, "consume@L1:fn_header", &["the value the caller passes for the _ parameter goes into a parameter that binds no name: consume never uses it, and it is dropped when consume returns"], &[]);
+}
+
+/// cx-rv3-tr2 (D53, tr1 §6 class 2): an end on an arm's path names whose
+/// borrow it was (the holder the facts prove, or the call that took it).
+#[test]
+fn tr2_an_end_on_an_arm_path_names_its_holder() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("arm_local_lender_outer_holder_1498").timeline_panel_string();
+    check_review_tip(&svg, "s2@L53:dot:", &["On the [] path, vr held this borrow."], &[]);
+    let svg = run_with_local_backend("assign_branch_ref_arms_1393").timeline_panel_string();
+    check_review_tip(&svg, "b@L16:dot:", &["On the Else path, this was the borrow len took."], &[]);
+}
+
+/// cx-rv3-tr2 (D53): the transfer census credits a statement by effect
+/// identity and role. `*el = &t1`'s borrow is drawn as an arrow to `*el`,
+/// which names its lender but not refs, the holder that keeps the
+/// reference: the census needs a sentence tagged with that borrow naming
+/// refs, and finds it on t1's dot. The `_` parameter's arrival is typed the
+/// same way, by its header sentence.
+#[test]
+fn tr2_the_census_types_statements_by_effect_and_role() {
+    if !single_mode() { return; }
+    use common::contract::check;
+    for (fixture, class, var, role) in [("iter_mut_holder_1399", "borrow", "t1", "holder named by dot t1@L14 (refs)"),
+        ("folded_join_1966", "param", "_", "destination named by fn_header")] {
+        let rv = run_with_local_backend(fixture);
+        let Some(contract) = rv.facts().map(|f| &f["contract"]).filter(|c| c.is_object()) else { panic!("{fixture}: no contract records (RV3_CONTRACT)") };
+        let judged = check(fixture, &rv.timeline_panel_string(), contract);
+        let items: Vec<_> = judged.iter().filter(|j| j.elem == "census" && j.kinds.iter().any(|k| k == "census:transfer")
+            && j.text.starts_with(&format!("{class} ")) && j.var == var && j.info.iter().any(|i| i.contains(role))).collect();
+        assert!(!items.is_empty(), "{fixture}: no {class} census item for {var} stated with {role:?}: {:#?}",
+            judged.iter().filter(|j| j.elem == "census" && j.var == var).collect::<Vec<_>>());
         assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
     }
 }

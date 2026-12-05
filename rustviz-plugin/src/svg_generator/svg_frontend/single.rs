@@ -3568,9 +3568,11 @@ fn model_arrow_events(
             for (i, (_, consumers, title, _)) in folded.iter().enumerate() { groups.entry((title.clone(), consumers.clone())).or_default().push(i); }
             const ORDINALS: [&str; 10] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
             for (_, mut members) in groups.into_iter().filter(|(_, m)| m.len() > 1) {
-                let key = |i: &usize| folded[*i].0.iter().next().and_then(|at| at.strip_prefix("bb")).and_then(|t| {
-                    let (b, rest) = t.split_once('[')?; Some((b.parse::<usize>().ok()?, rest.trim_end_matches(']').parse::<usize>().ok()?)) });
-                if members.iter().any(|i| key(i).is_none() || folded[*i].0.len() != 1) { continue; }
+                let key = |i: &usize| folded[*i].0.iter().filter_map(|at| at.strip_prefix("bb")).filter_map(|t| {
+                    let (b, rest) = t.split_once('[')?; Some((b.parse::<usize>().ok()?, rest.trim_end_matches(']').parse::<usize>().ok()?)) }).min();
+                // (Distinct producing calls only: no MIR location shared.)
+                let distinct = members.iter().enumerate().all(|(k, i)| members[k + 1..].iter().all(|j| folded[*i].0.is_disjoint(&folded[*j].0)));
+                if !distinct || members.iter().any(|i| key(i).is_none()) { continue; }
                 members.sort_by_key(key);
                 let n = members.len();
                 for (k, &i) in members.iter().enumerate() {
@@ -4575,7 +4577,7 @@ fn stroke_loan_lines(
                     Some(format!("the data behind {}", styled_name_html(info.lender.trim_start_matches('*')))),
                 _ => titles::display_loan_sources(table, body.function, rap.name(), &BTreeSet::from([info.loan]), columns)
                     .into_iter().next().flatten()
-                    .or_else(|| (info.source == "temporary").then(|| argument_lender_words(body, info).unwrap_or_else(|| "a temporary".to_owned()))),
+                    .or_else(|| (info.source == "temporary").then(|| argument_lender_words(body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_else(|| "a temporary".to_owned()))),
             };
             let Some(shown) = shown else { continue };
             let lender = info.lender.trim_start_matches('*');
@@ -4648,6 +4650,16 @@ pub(super) fn end_holder_names(body: &SingleBody, table: &StateTable, end: &crat
 /// know (a caller's value, a constant).
 pub(super) fn deref_store_targets<'a>(body: &'a SingleBody, holder: &str, row: usize)
     -> Option<(String, Vec<&'a crate::facts::draw_model::ReferenceTarget>)> {
+    let (base, targets) = reference_targets(body, holder, row)?;
+    if targets.iter().any(|t| t.caller || t.constant) { return None; }
+    Some((base, targets))
+}
+
+/// tr2: what the reference `holder` dereferences (`*r`) points to on `row`,
+/// by the model's reference contents (a caller's value and a constant
+/// included).
+pub(super) fn reference_targets<'a>(body: &'a SingleBody, holder: &str, row: usize)
+    -> Option<(String, Vec<&'a crate::facts::draw_model::ReferenceTarget>)> {
     let deref = holder.starts_with('*') || holder.starts_with("(*");
     if !deref { return None; }
     let base = contract::root_of(holder);
@@ -4656,7 +4668,7 @@ pub(super) fn deref_store_targets<'a>(body: &'a SingleBody, holder: &str, row: u
     let at = place.contents.iter().filter(|((_, r), c)| *r <= row && c.is_some()).map(|((_, r), _)| *r).max()?;
     let mut targets: Vec<&crate::facts::draw_model::ReferenceTarget> = Vec::new();
     for t in place.contents.iter().filter(|((_, r), _)| *r == at).filter_map(|(_, c)| c.as_ref()).flatten() {
-        if t.caller || t.constant || t.place.name == base { return None; }
+        if t.place.name == base { return None; }
         if !targets.iter().any(|o| o.place.name == t.place.name && o.element == t.element && o.within == t.within) { targets.push(t); }
     }
     (!targets.is_empty()).then_some((base, targets))
@@ -7848,7 +7860,7 @@ impl<'a> Ctx<'a> {
                                         && matches!(&rec.arrow, Arrow::Release { lender: Some(Lender::Column(_) | Lender::Deref(_)), .. }));
                                     let lender = info.filter(|_| !arrow && holder.proven)
                                         .and_then(|info| match info.source {
-                                            "temporary" => Some(argument_lender_words(self.body, info).unwrap_or_else(|| "a temporary".to_owned())),
+                                            "temporary" => Some(argument_lender_words(self.body, info).or_else(|| temporary_lender_words(&info.lender)).unwrap_or_else(|| "a temporary".to_owned())),
                                             "borrow" | "untracked" => Some(info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                                 Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
                                                 Some(Lender::Column(l)) if info.part_of.contains(l) => format!("part of {}", styled_name_html(l)),
@@ -10034,6 +10046,15 @@ fn render_with(
                     if !held.is_empty() {
                         let who = held.iter().map(|h| styled_name_html(h)).collect::<Vec<_>>().join(" or ");
                         entry.add_line(format!("{}, {who} held this borrow.", condition), None);
+                    } else if end.holders.is_empty() {
+                        // (A loan a call took, `b.len()`: that call's, D52's
+                        // construct for a desugared one.)
+                        let call = vd.state_table.loan(body.function, end.loan).and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()))
+                            .or_else(|| loan_call(body, end.loan)).filter(|c| !c.starts_with("closure "));
+                        if let Some(call) = call {
+                            let took = protocol_construct(body, end.loan).map_or_else(|| styled_name_html(&call), |c| with_code_spans(&c));
+                            entry.add_line(format!("{}, this was the borrow {took} took.", condition), None);
+                        }
                     }
                 }
                 // (Lent again where this path joins one that still carries

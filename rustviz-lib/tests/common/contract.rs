@@ -882,7 +882,7 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                         let ok = match elem {
                             "arrow" => drawn,
                             // (A code span's backticks are no part of the name.)
-                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).filter(in_body).any(|m| names(&m.text.replace('`', ""), name)),
+                            "dot" => marks.iter().filter(|m| m.elem == "dot" && m.var == var && m.line == at).filter(in_body).any(|m| m.var == name || names(&m.text.replace('`', ""), name)),
                             _ => home_text(&serde_json::json!({"elem": elem, "var": var, "line": at})).is_some_and(|t| names(&t.replace('`', ""), name)),
                         };
                         ok.then(|| format!("{role_name} named by {elem} {var}@L{at} ({name})"))

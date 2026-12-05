@@ -829,7 +829,7 @@ fn aggregate_destination<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &Bod
     }
     // (tr2: an aggregate a macro's expansion builds, `dbg!(c)`'s, is the
     // macro's, not one the student wrote.)
-    if is_macro_expansion(body.source_info(store).span) { return None; }
+    if is_macro_expansion(body.source_info(store).span) { return transfer_census::written_macro(body.source_info(store).span); }
     let Rvalue::Aggregate(kind, _) = &assign.1 else { unreachable!() };
     // Fn* dispatch packages written arguments in a compiler-created tuple.
     // D13 folds that protocol; it is not a tuple literal the student wrote.

@@ -480,7 +480,9 @@ pub(crate) fn take() -> Option<serde_json::Value> {
             for r in c.roles.iter_mut() {
                 for &i in by_token.get(&(c.fn_line, token)).into_iter().flatten().chain(hold.as_deref().and_then(|h| by_token.get(&(c.fn_line, h))).into_iter().flatten()) {
                     let st = &statements[i];
-                    if let Some(n) = r.names.iter().find(|n| names_place(&st.text, n)) {
+                    // (A dot's own column is the subject of its sentences:
+                    // "This borrow ends here" on m's dot is m's.)
+                    if let Some(n) = r.names.iter().find(|n| names_place(&st.text, n) || (st.elem == "dot" && st.var == **n)) {
                         let at = (st.elem.to_owned(), st.var.clone(), st.line, n.clone());
                         if !r.stated.contains(&at) { r.stated.push(at); }
                         tags.push((i, token.to_owned(), r.role));
@@ -2146,7 +2148,11 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
     // stops using it, or never uses it, and the caller's borrow goes on.)
     let caller = matches!(&id.slot, crate::facts::draw_model::EffectSlot::Loan(l) if l.origin == "caller");
     // (STATIC.F1, D34: a constant's reference is no loan; nothing ends.)
-    let constant = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|info| info.is_constant());
+    // (tr2: also a reborrow through a reference to constant data only,
+    // `longest(.., string2)` with `string2 = "xyz"`: no variable is lent.)
+    let constant = loan.and_then(|l| table.loan(body.function, l)).is_some_and(|info| info.is_constant())
+        || ends.iter().any(|&i| matches!(&body.model.ends[i].lender, Some(crate::facts::draw_model::Lender::Deref(r))
+            if super::reference_targets(body, &format!("*{r}"), row).is_some_and(|(_, t)| !t.is_empty() && t.iter().all(|t| t.constant))));
     let ended = census_req(if caller { "caller_hold_end" } else { "loan_end" }, &[]);
     // (The holders the end resolves to, `EndOccurrence::holders`, else the
     // fact's own: a union `a|b` names several.)
@@ -2215,7 +2221,7 @@ fn loan_end(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, pane
             lender_names.extend(ends.iter().flat_map(|&i| &body.model.ends[i].columns).filter_map(|c| endpoint(c)).filter(|c| !held.contains(c)));
         }
         // (A loan through a reference: what that reference points to.)
-        if let Some((_, targets)) = lenders.first().and_then(|(_, l)| super::deref_store_targets(body, &format!("*{l}"), end_row)) {
+        if let Some((_, targets)) = lenders.first().and_then(|(_, l)| super::reference_targets(body, &format!("*{l}"), end_row)) {
             lender_names.extend(targets.iter().filter_map(|t| endpoint(&t.place.name)));
         }
     }
