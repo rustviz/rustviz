@@ -119,6 +119,8 @@ pub(crate) struct ExitInputs<'a, 'tcx, C> {
     /// The switch facts (`BodyFacts::switches`): each test's location,
     /// branch and the arm it commits to.
     pub switches: Vec<(Location, HirId, Option<usize>)>,
+    /// The branches that test a loop each pass (`loop_branches`).
+    pub loop_tests: &'a [HirId],
 }
 
 /// The exit points of a body (`ExitPoint`): every written exit's, and
@@ -306,52 +308,184 @@ pub(crate) fn normal_paths(body: &Body<'_>, exits: &[ExitPoint]) -> BTreeSet<Loc
 /// after its last pass), past the end of a block a `break` in the arm
 /// leaves, or past the arm's own edge out (where its branch has no join,
 /// the arm that goes on runs on as the leg the branch left).
-pub(crate) fn route_samples<C>(x: &ExitInputs<'_, '_, C>, exits: &mut [ExitPoint]) -> Vec<RoutedSample> {
+/// How a path leaves an arm (`Routing::left`): past the loop the arm's
+/// branch is in, past the end of a block a `break` in the arm leaves, or
+/// past the arm's own edge out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum LeftBy { Loop, Break, Edge }
+
+/// The routes of a body's samples, with where their paths leave arms.
+pub(crate) struct Routing {
+    pub routed: Vec<RoutedSample>,
+    /// Per arm (branch, index), the locations its paths have left it from.
+    left_at: BTreeMap<(rustc_hir::ItemLocalId, usize), Vec<(Location, LeftBy)>>,
+    /// The arms some sample's path has left past their loop: the path goes
+    /// on as the leg the loop left (the arms of a `while` or `for` test
+    /// that ends the loop, a loop's `if c { break; }` arm).
+    pub going_on: Vec<SourceArm>,
+    /// The arms some sample's path has left by the arm's own edge out,
+    /// where the arm's branch is no longer what divides it (the other arms
+    /// leave): from `to` on, its path is the leg the branch left.
+    pub rejoins: Vec<(SourceArm, Location)>,
+    /// geo6c (D13): the exit arms of loop heads (`head_exit_arm`): no route
+    /// runs in them; their path is the leg the loop leaves, after its last
+    /// pass.
+    pub head_exits: Vec<SourceArm>,
+}
+
+/// geo6c (D13): the arm by which a `while` or `for` head leaves its loop:
+/// the `else { break }` a `while` (or `while let`) lowers to, and a `for`
+/// loop's `None => break`. No code of the student's runs in it: its path
+/// is the leg the loop leaves, drawn after the loop's last pass.
+pub(crate) fn head_exit_arm(tcx: TyCtxt<'_>, arm: &SourceArm) -> bool {
+    match tcx.hir_node(arm.branch) {
+        rustc_hir::Node::Expr(e) => match e.kind {
+            // (The facts key a `while`'s test by its loop: arm 1 breaks.)
+            rustc_hir::ExprKind::Loop(_, _, rustc_hir::LoopSource::While, _) => arm.index == 1,
+            rustc_hir::ExprKind::If(..) => arm.index == 1 && e.span.is_desugaring(rustc_span::DesugaringKind::WhileLoop),
+            rustc_hir::ExprKind::Match(_, arms, rustc_hir::MatchSource::ForLoopDesugar) =>
+                arms.get(arm.index).is_some_and(|a| matches!(a.body.kind, rustc_hir::ExprKind::Break(..))),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+impl Routing {
+    /// Whether the path at `at` has left `arm`, and how.
+    pub(crate) fn left(&self, body: &Body<'_>, arm: &SourceArm, at: Location) -> Option<LeftBy> {
+        if self.head_exits.contains(arm) { return Some(LeftBy::Loop); }
+        let doms = body.basic_blocks.dominators();
+        let dominates = |a: Location, b: Location| if a.block == b.block { a.statement_index <= b.statement_index } else { doms.dominates(a.block, b.block) };
+        self.left_at.get(&(arm.branch.local_id, arm.index))?.iter().filter(|(l, _)| dominates(*l, at)).map(|(_, by)| *by).min()
+    }
+
+    /// A leg's arms the path at `at` is still in.
+    pub(crate) fn route_at(&self, tcx: TyCtxt<'_>, body: &Body<'_>, leg: &[SourceArm], at: Location) -> Vec<SourceArm> {
+        let mut route: Vec<SourceArm> = leg.iter().copied().filter(|a| self.left(body, a, at).is_none()).collect();
+        sort_leg(tcx, &mut route);
+        route
+    }
+}
+
+/// The routes of a body's samples (`RoutedSample`): a sample on an exit's
+/// tail that no path without an exit runs is on that exit's route (D47);
+/// any other sample is on its path's arms, less those it has left. A path
+/// has left an arm once it is past a point every path out of the arm goes
+/// through and that isn't in it: past the loop the arm's branch is in
+/// (D13: a loop's exits run after its last pass), past the end of a block
+/// a `break` in the arm leaves, or past the arm's own edge out (where the
+/// branch's other arms leave, the arm that goes on runs on as the leg the
+/// branch left).
+pub(crate) fn route_samples<C>(x: &ExitInputs<'_, '_, C>, exits: &mut [ExitPoint]) -> Routing {
     let (tcx, body) = (x.tcx, x.body);
     let doms = body.basic_blocks.dominators();
-    let dominates = |a: Location, b: Location| if a.block == b.block { a.statement_index <= b.statement_index } else { doms.dominates(a.block, b.block) };
     let normal = normal_paths(body, exits);
+    let hir_of: BTreeMap<Location, HirId> = normal.iter().map(|&l| (l, body.location_to_hir_id(l))).collect();
     // Where each arm is left.
-    let mut left_at: BTreeMap<(rustc_hir::ItemLocalId, usize), Vec<Location>> = BTreeMap::new();
+    let mut left_at: BTreeMap<(rustc_hir::ItemLocalId, usize), Vec<(Location, LeftBy)>> = BTreeMap::new();
     let mut arms: Vec<SourceArm> = x.samples.iter().flat_map(|s| s.leg.iter().copied()).collect();
     sort_leg(tcx, &mut arms);
     for &arm in &arms {
         let (branch, index) = (arm.branch, arm.index);
-        let mut at: Vec<Location> = Vec::new();
+        let mut at: Vec<(Location, LeftBy)> = Vec::new();
         // (The arm's switch: the blocks of the arm's entry edges' sources.)
         let switch: Vec<Location> = x.legs.arm(arm).into_iter().flat_map(|a| a.entries.iter())
             .filter_map(|p| match *p { SegmentPoint::Edge { from, .. } => Some(from), _ => None }).collect();
         for lp in &x.order.loops {
-            if switch.iter().any(|s| lp.blocks.contains(&s.block)) { at.extend(lp.exit_at.iter().copied()); }
+            if switch.iter().any(|s| lp.blocks.contains(&s.block)) { at.extend(lp.exit_at.iter().map(|l| (*l, LeftBy::Loop))); }
         }
-        for e in exits.iter().filter(|e| matches!(e.target, ExitTarget::BlockEnd(_)) && e.route.contains(&arm)) {
-            if let ExitTarget::BlockEnd(t) = e.target { if within(tcx, branch, t) { at.extend(e.stops.iter().copied()); } }
+        // (A `break` leaves every arm inside the loop or block it targets at
+        // its target: past there its path is the leg that loop or block is
+        // on, even where the loop never goes round, `loop { if c { break; }
+        // …; return; }`. geo6c, D47: a break route draws nothing past it.)
+        for e in exits.iter().filter(|e| matches!(e.target, ExitTarget::BlockEnd(_) | ExitTarget::LoopExit(_)) && e.route.contains(&arm)) {
+            let inside = match e.target {
+                ExitTarget::BlockEnd(t) => within(tcx, branch, t),
+                ExitTarget::LoopExit(i) => x.loops[i].span.contains(tcx.hir_span(branch).source_callsite()),
+                _ => false,
+            };
+            if inside { at.extend(e.stops.iter().map(|l| (*l, LeftBy::Break))); }
         }
-        {
-            at.extend(x.legs.arm(arm).into_iter().flat_map(|a| a.exits.iter()).filter_map(|p| match *p {
-                SegmentPoint::Edge { from, to } if from.block == to.block || !doms.dominates(to.block, from.block) => Some(to),
-                _ => None,
-            }));
+        let edges: Vec<(Location, LeftBy)> = x.legs.arm(arm).into_iter().flat_map(|a| a.exits.iter()).filter_map(|p| match *p {
+            SegmentPoint::Edge { from, to } if from.block == to.block || !doms.dominates(to.block, from.block) => Some((to, LeftBy::Edge)),
+            _ => None,
+        }).collect();
+        // (An arm the facts give no edge out of, a `?`'s value arm, ends
+        // where its own MIR does: the edges from it to code it doesn't
+        // enclose. Not a loop test's, whose arms go round.)
+        if edges.is_empty() && !x.loop_tests.contains(&branch) {
+            let region: BTreeSet<Location> = hir_of.iter().filter(|(_, h)| super::super::control::enclosing_arms(tcx, **h, false).contains(&arm))
+                .map(|(l, _)| *l).collect();
+            // (Not an exit's way out of it: its path leaves by that exit.)
+            let departures: BTreeSet<(Location, Location)> = exits.iter().flat_map(|e| e.departure.iter().copied()).collect();
+            // (Nor a location MIR interleaves with the arm's own code, a
+            // temporary's storage end, from which the path comes back into
+            // it: one from which no forward path gets back.)
+            let comes_back = |from: Location| {
+                let (mut seen, mut work) = (BTreeSet::new(), vec![from]);
+                while let Some(at) = work.pop() {
+                    if region.contains(&at) { return true; }
+                    if !seen.insert(at) { continue; }
+                    work.extend(location_successors(body, at).into_iter()
+                        .filter(|n| n.block == at.block || !doms.dominates(n.block, at.block)));
+                }
+                false
+            };
+            at.extend(region.iter().flat_map(|&l| location_successors(body, l).into_iter().map(move |s| (l, s)))
+                .filter(|(l, s)| !region.contains(s) && !departures.contains(&(*l, *s)) && !comes_back(*s)).map(|(_, s)| (s, LeftBy::Edge)));
         }
+        at.extend(edges);
         at.sort();
         at.dedup();
         left_at.insert((branch.local_id, index), at);
     }
-    let left = |a: &SourceArm, at: Location| left_at.get(&(a.branch.local_id, a.index)).is_some_and(|ls| ls.iter().any(|l| dominates(*l, at)));
+    let head_exits: Vec<SourceArm> = arms.iter().copied().filter(|a| x.loop_tests.contains(&a.branch) && head_exit_arm(tcx, a)).collect();
+    let mut routing = Routing { routed: Vec::new(), left_at, going_on: Vec::new(), rejoins: Vec::new(), head_exits };
     // (An exit departs from its path's arms there, the ones it hasn't left.)
     for e in exits.iter_mut() {
         let Some(&(from, _)) = e.departure.first() else { continue };
-        e.route.retain(|a| !left(a, from));
+        e.route.retain(|a| routing.left(body, a, from).is_none());
     }
-    let mut out = Vec::new();
     for (index, sample) in x.samples.iter().enumerate() {
         let Some(at) = point_locations(sample.output).first().copied() else { continue };
         let on: Vec<&ExitPoint> = exits.iter().filter(|e| e.tail.contains(&at)).collect();
-        for e in &on { out.push(RoutedSample { sample: index, route: e.route.clone(), exit: Some(e.id) }); }
+        for e in &on { routing.routed.push(RoutedSample { sample: index, route: e.route.clone(), exit: Some(e.id) }); }
         if !on.is_empty() && !normal.contains(&at) { continue; }
-        let mut route: Vec<SourceArm> = sample.leg.iter().copied().filter(|a| !left(a, at)).collect();
-        sort_leg(tcx, &mut route);
-        out.push(RoutedSample { sample: index, route, exit: None });
+        for a in &sample.leg {
+            match routing.left(body, a, at) {
+                Some(LeftBy::Loop) if !routing.going_on.contains(a) => routing.going_on.push(*a),
+                Some(LeftBy::Edge) if !routing.rejoins.iter().any(|(r, _)| r == a) => {
+                    let to = routing.left_at[&(a.branch.local_id, a.index)].iter().filter(|(_, by)| *by == LeftBy::Edge).map(|(l, _)| *l)
+                        .find(|l| if l.block == at.block { l.statement_index <= at.statement_index } else { doms.dominates(l.block, at.block) });
+                    if let Some(to) = to { routing.rejoins.push((*a, to)); }
+                }
+                _ => {}
+            }
+        }
+        let route = routing.route_at(tcx, body, &sample.leg, at);
+        routing.routed.push(RoutedSample { sample: index, route, exit: None });
     }
-    out
+    // (An arm entered by several edges, a pattern's alternatives, whose
+    // path is the only one past its edge out (`let (A(x) | B(x)) = t else {
+    // return };`): it rejoins the leg the branch left there too, though no
+    // one entry edge dominates the code after it.)
+    // (Its path goes on there: the first point every path to which takes one
+    // of its entries while none of them alone dominates it.)
+    for &arm in &arms {
+        if routing.rejoins.iter().any(|(r, _)| *r == arm) || x.loop_tests.contains(&arm.branch) { continue; }
+        let entries: BTreeSet<(Location, Location)> = x.legs.arm(arm).into_iter().flat_map(|a| a.entries.iter())
+            .filter_map(|p| match *p { SegmentPoint::Edge { from, to } => Some((from, to)), _ => None }).collect();
+        if entries.len() < 2 { continue; }
+        let (mut avoided, mut work) = (BTreeSet::new(), vec![Location::START]);
+        while let Some(at) = work.pop() {
+            if !avoided.insert(at) { continue; }
+            work.extend(location_successors(body, at).into_iter().filter(|s| !entries.contains(&(at, *s))));
+        }
+        let alone = |l: &Location| entries.iter().any(|(_, to)| if to.block == l.block { to.statement_index <= l.statement_index } else { doms.dominates(to.block, l.block) });
+        let to = normal.iter().filter(|l| !avoided.contains(l) && !alone(l))
+            .min_by_key(|l| (x.order.key(SegmentPoint::Before(**l)), **l)).copied();
+        if let Some(to) = to { routing.rejoins.push((arm, to)); }
+    }
+    routing
 }

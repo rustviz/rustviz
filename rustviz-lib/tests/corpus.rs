@@ -67084,3 +67084,38 @@ fn geo6_a1_code_after_a_loop_is_drawn_below_its_pass() {
     let obs = routed_observations(&f, 37);
     assert!(!obs.is_empty() && obs.iter().all(|(_, _, row)| *row >= 10), "{obs:?}");
 }
+
+/// cx-rv3-geo6a (A2): the samples on an exit's tail are on the route the
+/// exit departs from, drawn at its row (D47), so a `continue`'s, `break`'s
+/// or `?`'s way out no longer sits on the leg the arm left: K23
+/// (`Err(_) => continue`), K45 (an or-pattern `while let`'s `break`), K26
+/// and K28 (an `if let`'s temporary at its exit), and with the exits'
+/// terminals K34 and K58, and K46 and K47 (`while { drop(x); go() } {…}`,
+/// whose post-loop block no longer sorts onto the pass's head row).
+#[test]
+fn geo6_a2_exit_tails_are_on_their_routes() {
+    if !single_mode() { return; }
+    for (fixture, invariant) in [("exit_continue_in_match", "event-on-dead-column"), ("or_pattern_while_let_different_places", "line-ends-nowhere"),
+        ("if_let_temp_exit_fork_1360", "drop-without-value"), ("if_let_temp_exit_fork_1360", "line-ends-nowhere"),
+        ("loop_break_join_1296", "line-ends-nowhere"), ("scope_drop_review", "line-ends-nowhere"),
+        ("p4_loop_review", "event-on-dead-column"), ("p4_loop_review", "line-ends-nowhere")] {
+        let rv = run_with_local_backend(fixture);
+        let found: Vec<String> = common::invariants::check(&common::invariants::parse(&rv.timeline_panel_string()), &read_corpus(fixture))
+            .into_iter().filter(|(inv, _)| *inv == invariant).map(|(_, what)| what).collect();
+        assert!(found.is_empty(), "{fixture}: {invariant}: {found:#?}");
+    }
+}
+
+/// cx-rv3-geo6a (A2, K23): on the `Err(_) => continue` path `guess` is
+/// dropped where the `continue` is (L20: MIR's `drop(_4)` on that path,
+/// before the jump to the loop's head), not at the loop body's brace. The
+/// brace's dot said "On normal completion of this scope: If the loop goes
+/// on through the `continue` at L20, guess goes out of scope here", which
+/// contradicts itself: the `continue`'s path never reaches the brace.
+#[test]
+fn geo6_a2_a_continue_drops_where_it_departs() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("exit_continue_in_match").timeline_panel_string();
+    check_review_tip(&svg, "guess@L20:dot:", &["If the loop goes on through the `continue` at L20", "goes out of scope here"], &[]);
+    check_review_tip(&svg, "guess@L25:dot:", &["goes out of scope"], &["through the `continue`", "On normal completion of this scope"]);
+}
