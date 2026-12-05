@@ -44438,7 +44438,8 @@ fn ref_passed_into_an_adapter_stays_borrowed_until_the_loop_ends() {
     let single_rows = [
         ("b", zips[0], "b's reference is copied (not the resource it points to)"),
         ("b", closes[0], "b stops using its reference derived from the caller's borrow"),
-        ("b", zips[1], "b's mutable reference is moved (not the resource it points to)"),
+        // (cn2w2: the move names where it goes, `zip(b)`.)
+        ("b", zips[1], "b's mutable reference is moved to zip (not the resource it points to)"),
         ("b", chain, "The loan continues through another holder"),
         ("b", chain, "b stops using its shared reference; the caller's value stays borrowed"),
         ("q", writes[1], "q's resource is modified through y"),
@@ -67090,4 +67091,63 @@ fn intq_a_remaining_loan_the_for_iterator_holds_is_named_by_it() {
     assert!(named >= 3 && missing == 0, "{fixture}: the iterator names the remaining holder ({named}, {missing})");
     let (_, missing) = rel_c1(&svg.replace("iterator", "holder"));
     assert!(missing >= 3, "{fixture}: with no name for the holder, REL.C1 is owed ({missing})");
+}
+
+/// cx-rv3-cn2w2 (cn2 W2.0, producer batch B): marks state facts the MIR
+/// facts already hold (fixture `edition2024/cn2w2_producers_batch_b`, run under rustc
+/// in the report). Each assertion fails on intQ's build.
+#[test]
+fn cn2w2_producer_batch_b_states_its_facts() {
+    if !single_mode() { return; }
+    let fixture = "edition2024/cn2w2_producers_batch_b";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    // (D46.2: `match n { 0 => take(s) }` with `n = 1`: that arm never runs,
+    // so s is never moved there; the borrow checker still checks it.)
+    check_review_tip(&svg, "s@L24:dot:move", &["s's resource would be moved to take here, but this code never runs"], &["s's resource is moved"]);
+    // (A store through a pointer, `*r = 0`, before the switch: the arm runs,
+    // so its move is drawn and named.)
+    check_review_tip(&svg, "t>take@L35:arrow:move", &["Move from t to take"], &[]);
+    check_review_tip(&svg, "t@L35:dot:move", &["t's resource is moved to take"], &["never runs"]);
+    // (A part moved with its whole: where the whole went.)
+    check_review_tip(&svg, "value.0.0@L42:dot:move", &["value.0.0's resource is moved into drop with value, which drops it"], &[]);
+    check_review_tip(&svg, "o.inner@L44:dot:move", &["o.inner's resource is moved into o.take_inner() with o"], &[]);
+    check_review_tip(&svg, "h.part@L47:dot:move", &["h.part's immutable reference is moved into drop with h (not the resource it points to)"], &[]);
+    // (A field's value, from its variable's call.)
+    check_review_tip(&svg, "got.0@L57:dot:acquire", &["got.0 acquires ownership of a resource, part of the value returned by pair"], &[]);
+    // (REASSIGN.R2, D5: the facts' `nothing_to_drop`, never "the initialized parts".)
+    check_review_tip(&svg, "t@L63:dot:", &["t acquires ownership of a new resource. The right-hand side moved t.1 and t.0 out of t's previous value before this assignment, so the assignment drops nothing"],
+        &["t acquires ownership of a resource."]);
+    check_review_tip(&svg, "x@L68:dot:", &["Its previous value has nothing left to drop here, so nothing is dropped"],
+        &["Rust drops the initialized parts of its previous value"]);
+    // (REF.R2: an arm's lane says what the reference refers to.)
+    check_review_tip(&svg, "m@L78-79:branch_line:full_privilege", &["m is a mutable reference to the caller's value"], &[]);
+    // (tr3, D51: a `?`'s value passed into a call is stated where it goes, a
+    // copy as a copy; the transfer census is met by that statement.)
+    check_review_tip(&svg, "o@L51-52:line:", &["if the `?` succeeds, consume_copy receives a copy of the Some value of o"], &["is copied into consume_copy"]);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let owed: Vec<String> = common::contract::check(fixture, &svg, &contract).iter()
+        .filter(|j| j.missing.iter().any(|m| matches!(m.0.as_str(), "MOVE.R3" | "INIT.R2" | "REASSIGN.R2" | "CENSUS.TRANSFER")))
+        .map(|j| format!("{}@L{}: {:?}", j.var, j.line, j.missing)).collect();
+    assert!(owed.is_empty(), "{fixture}: {owed:#?}");
+}
+
+/// cx-rv3-cn2w2 (T293): `fn grow(ref mut v: Vec<i32>)`: the argument v
+/// borrows is passed in by value from the caller (rustc: E0382 on a use
+/// of the caller's vector after `grow(w)`).
+#[test]
+fn cn2w2_a_ref_parameter_names_the_callers_argument() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("param_ref_binding_own").timeline_panel_string();
+    check_review_tip(&svg, "v@L11:dot:", &["The caller passes the argument for this parameter to grow by value, so grow owns it while v borrows it"], &[]);
+}
+
+/// cx-rv3-cn2w2 (T122): `r.take(\n r.len()\n)`: the value r.len returns is
+/// passed to take, stated on take's mark on its row (D43). (Already true on
+/// intQ; pinned so the transfer census item stays stated.)
+#[test]
+fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("reference_two_phase_reservation_1861").timeline_panel_string();
+    check_review_tip(&svg, "r@L35:call:pass_by_mutable_reference", &["The value returned by r.len is passed to take"], &[]);
 }

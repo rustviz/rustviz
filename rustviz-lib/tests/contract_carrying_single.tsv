@@ -37,6 +37,7 @@
 # D21's "created by" for a macro's result. Coverage totals 1,113 / 10 -> 553 / 10 (Book 5 / 0 -> 3 / 0, 2 of them closure-body
 # drops). No fixture-rule row rises. Per rule: MOVE.R3 -98, CENSUS.RESULT -90, REL.C2 -79, REL.R2 -68, REL.H1 -34, LEND.R2 -31, OWN.C5 -30, OWN.C1 -25, COPY.R3 -23, HOLD.R2 -23, COPY.R1 -21, PART.R3 -14, CENSUS.TRANSFER -7, LEND.R1 -6, LEND.R3 -3, DROP.R2 -2, COPY.R2 -2, PART.R1 -1, REL.R1 -1, ARROW.R2 -1, REL.C3 -1. Per cause: cx-rv3-cn1.report.md.
 # intQ (cx-rv3-intQ: intP + cn1; D46.2): regenerated, carrying marks 186,492 (intP) / 186,661 (cn1) -> 186,880.
+# cn2w2: regenerated with the coverage baseline (no fixture loses a carrying mark; the new fixture edition2024/cn2w2_producers_batch_b is added).
 adapter_loops_on_mut_1066	157	379
 advanced_deref	44	105
 advanced_deref2	25	63
@@ -551,6 +552,7 @@ edition2024/chain_multiline_split_1291	373	790
 edition2024/chain_stores_borrow_1769	71	178
 edition2024/chain_write_then_move_603	30	70
 edition2024/closure_keeps_param_borrow_1419	147	394
+edition2024/cn2w2_producers_batch_b	324	603
 edition2024/ctor_let_chain_949	53	126
 edition2024/d462_runtime_store_control	30	64
 edition2024/dead_else_987	139	256

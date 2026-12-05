@@ -712,10 +712,17 @@ fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures:
     let constant_of = |data: &rustc_middle::mir::BasicBlockData<'tcx>, op: &Operand<'tcx>| -> Option<u128> {
         let c = match op {
             Operand::Constant(c) => c.clone(),
+            // (The block's last write of the local, if nothing after it can
+            // write it: a store through a pointer (`*r = 0` after `let r =
+            // &mut n`) may, so it ends the search unproven.)
             Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => data.statements.iter().rev().find_map(|st| match &st.kind {
-                StatementKind::Assign(a) if a.0 == *p => match &a.1 { Rvalue::Use(Operand::Constant(c)) => Some(c.clone()), _ => None },
-                _ => None,
-            })?,
+                StatementKind::Assign(a) if a.0 == *p => Some(match &a.1 { Rvalue::Use(Operand::Constant(c)) => Some(c.clone()), _ => None }),
+                StatementKind::Assign(a) if a.0.local == p.local || a.0.is_indirect() => Some(None),
+                StatementKind::FakeRead(..) | StatementKind::PlaceMention(..) | StatementKind::StorageLive(..) | StatementKind::StorageDead(..)
+                    | StatementKind::AscribeUserType(..) | StatementKind::Retag(..) | StatementKind::Coverage(..) | StatementKind::Nop
+                    | StatementKind::Assign(..) => None,
+                _ => Some(None),
+            })??,
             _ => return None,
         };
         c.const_.try_eval_bits(tcx, body.typing_env(tcx))
