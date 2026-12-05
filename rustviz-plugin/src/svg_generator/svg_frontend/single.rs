@@ -8284,7 +8284,11 @@ impl<'a> Ctx<'a> {
         // (Task C: the boundary states the scope ends whose input is its own
         // MIR occurrence (`scope_end_binds`), never the ends of its row.)
         let scope_ends: Vec<_> = self.place.locals.iter().flat_map(|&local|
-            self.body.scope_ends.for_place(local, name)).filter(|end| scope_end_binds(self.body, self.place, b, end)).collect();
+            self.body.scope_ends.for_place(local, name)).filter(|end| scope_end_binds(self.body, self.place, b, end))
+            // (Not an end on a path where the binding's `let` never
+            // finished: there it never existed, `Err(_) => continue`.)
+            .filter(|end| !self.place.boundaries.iter().any(|u| u.unbound && u.at.is_some_and(|at| end.effect_locations.contains(&at))))
+            .collect();
         let exit_ends: Vec<_> = scope_ends.iter().copied().filter(|end| {
             let Some(site) = end.site else { return false };
             !end.optional_unwind
@@ -10953,6 +10957,11 @@ fn render_with(
         let mut scope_targets = Vec::new();
         for (local, name, end) in &body.drops.scope_notes {
             let Some((display_row, _)) = y_of(end.row) else { continue };
+            // (An exit taken before the binding's `let` finishes, `let n =
+            // match … { Err(_) => continue }`: the binding never existed
+            // on that path, so it has no scope to leave there.)
+            if body.model.places.get(name).is_some_and(|p| p.boundaries.iter()
+                .any(|b| b.unbound && b.at.is_some_and(|at| end.effect_locations.contains(&at)))) { continue; }
             // The place's dot stating this end's MIR effect, else its dot
             // on the end's row.
             let column = |d: &&SingleDot| d.body == body.function.body.index && d.locals.contains(local) && d.var == *name;

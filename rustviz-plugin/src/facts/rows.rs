@@ -167,7 +167,14 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
             let hir_id = self.body.location_to_hir_id(l);
             if let hir::Node::Expr(e @ hir::Expr { kind: hir::ExprKind::Assign(..) | hir::ExprKind::AssignOp(..), .. }) = self.tcx.hir_node(hir_id) {
                 if !e.span.from_expansion() {
-                    return self.line_hi(e.span).max(self.line_lo(sp));
+                    // (A destructuring assignment `(a, _) = rhs;` is
+                    // lowered to `{ let (lhs, _) = rhs; a = lhs; }`, its
+                    // `a = lhs` spanned at the `a` it writes: it runs once
+                    // the whole right-hand side is done, on the row where
+                    // the lowered block ends. Single renderer only.)
+                    let whole = crate::svg_generator::svg_frontend::timeline_panel::single::enabled()
+                        .then(|| self.assign_desugar_block(e.hir_id)).flatten().unwrap_or(e.span);
+                    return self.line_hi(whole).max(self.line_lo(sp));
                 }
             }
         }
@@ -192,6 +199,31 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
                 None => matches!(data.terminator().kind, TerminatorKind::Call { .. } | TerminatorKind::Drop { .. }),
             };
         if effect_at_end { self.line_hi(sp) } else { self.line_lo(sp) }
+    }
+
+    /// For an assignment a destructuring assignment with a conditional
+    /// right-hand side lowers to (`a = lhs` in `{ let (lhs, _) = if c { .. }
+    /// else { .. }; a = lhs; }`), the lowered block's span: the whole
+    /// `(a, _) = if ..` the student wrote.
+    fn assign_desugar_block(&self, assign: hir::HirId) -> Option<Span> {
+        for (_, n) in self.tcx.hir_parent_iter(assign).take(4) {
+            match n {
+                hir::Node::Stmt(_) => {}
+                hir::Node::Block(b) => {
+                    // (Only a conditional right-hand side: its arms run on
+                    // the rows in between. A `loop`'s or labelled block's
+                    // value is complete at its `break` or tail, which the
+                    // staged rows already place.)
+                    let branch = b.stmts.iter().any(|s| matches!(s.kind,
+                        hir::StmtKind::Let(l) if matches!(l.source, hir::LocalSource::AssignDesugar)
+                            && l.init.is_some_and(|init| matches!(init.kind,
+                                hir::ExprKind::If(..) | hir::ExprKind::Match(_, _, hir::MatchSource::Normal)))));
+                    return (branch && !b.span.from_expansion()).then_some(b.span);
+                }
+                _ => return None,
+            }
+        }
+        None
     }
 
     /// For a binding a `let .. else { .. };` makes (`x2 = (o2 as Some).0`,

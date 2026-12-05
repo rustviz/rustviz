@@ -67349,3 +67349,47 @@ fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
     let svg = run_with_local_backend("reference_two_phase_reservation_1861").timeline_panel_string();
     check_review_tip(&svg, "r@L35:call:pass_by_mutable_reference", &["The value returned by r.len is passed to take"], &[]);
 }
+
+/// cx-rv3-lf1 (K05): `(a, _) = if c { (make(), make()) } else { .. };`
+/// assigns a once the whole conditional is done (rustc lowers it to
+/// `{ let (lhs, _) = if ..; a = lhs; }`): a acquires on the `};` row and
+/// holds its value down to its use. intR1 drew a lone dot on the `if` row
+/// with no stroke after it (a gap while a holds a value).
+#[test]
+fn lf1_a_destructuring_assignment_from_a_conditional_acquires_where_it_ends() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("destructure_assign_literal_temp_1387").timeline_panel_string();
+    check_review_tip(&svg, "a@L48:dot:acquire", &["a acquires ownership of a resource"], &[]);
+    check_review_tip(&svg, "a@L48-49:line:full_privilege", &["a is the owner of the resource"], &[]);
+    assert!(rv_elements_by_id(&svg, "a@L44:dot").is_empty(), "a is drawn acquiring on the `if` row, above its arms");
+}
+
+/// cx-rv3-lf1 (K23): `let n: u32 = match parse(&guess) { Ok(num) => num,
+/// Err(_) => continue };`: the `continue` path's drops run as it leaves
+/// (L20), not on the `};` row the Ok path goes on through, so n's stroke
+/// runs on from its `let` to its use. n never exists on the `continue`
+/// path (its `let` never finishes), so nothing says it goes out of scope
+/// there. intR1 left a gap in n's stroke at L21-22.
+#[test]
+fn lf1_a_continue_arm_leaves_on_its_own_row_and_the_binding_has_no_gap() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("exit_continue_in_match").timeline_panel_string();
+    check_review_tip(&svg, "n@L21-22:line:full_privilege", &["n holds a copyable value"], &[]);
+    assert!(rv_elements_by_id(&svg, "n@L20:dot").is_empty(), "n has no scope to leave on the `continue` path");
+    check_review_tip(&svg, "guess@L20:dot:exit_path_drop",
+        &["If the loop goes on through the `continue` at L20, guess goes out of scope here; guess's resource is dropped here"], &[]);
+    check_review_tip(&svg, "guess@L25:dot:", &["guess goes out of scope at the end of each pass"], &["continue"]);
+}
+
+/// cx-rv3-lf1 (K36): `return loop { break b; };` leaves the function only
+/// once the loop's value is ready: the `if` arm's lane runs on to b's move
+/// at the `break` (L33) instead of stopping at the `return` keyword's row.
+/// intR1 drew a stop bar at L32 and b's move dot after its lane had ended.
+#[test]
+fn lf1_a_return_with_a_loop_value_leaves_after_the_loop() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("loop_value_returned_1171").timeline_panel_string();
+    check_review_tip(&svg, "b@L31-33:branch_line:full_privilege", &["b is the owner of the resource"], &[]);
+    check_review_tip(&svg, "b@L33:dot:move", &["b's resource is moved to the caller"], &[]);
+    assert!(rv_elements_by_id(&svg, "b@L32:stop_bar").is_empty(), "the `if` arm is drawn stopping at the `return` keyword, before b moves");
+}

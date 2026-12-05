@@ -1210,7 +1210,15 @@ pub(crate) fn hir_exits(tcx: TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId,
             // `for` loop's head desugars to.)
             if let Some((kind, target)) = exit.filter(|_| kind_written(e)) {
                 let pos = self.tcx.sess.source_map().lookup_char_pos(e.span.source_callsite().lo());
-                let row = pos.line;
+                // (A `return` or `break` with a value leaves once its value
+                // is evaluated: `return loop { break b; };` runs the loop's
+                // rows first, so its path departs on the value's last row,
+                // never above where the keyword is written.)
+                let operand = match e.kind {
+                    ExprKind::Ret(Some(v)) | ExprKind::Break(_, Some(v)) if !v.span.from_expansion() && !e.span.from_expansion() => Some(v.span),
+                    _ => None,
+                };
+                let row = operand.map_or(pos.line, |v| pos.line.max(self.tcx.sess.source_map().lookup_char_pos(v.hi()).line));
                 let arm = super::control::enclosing_arms(self.tcx, e.hir_id, false).into_iter().find(|a| self.decided.contains(&a.branch));
                 self.out.push(HirExit { hir: e.hir_id, site: e.span.source_callsite().with_parent(None), kind, row, at: (pos.line, pos.col.0 + 1), target, arm });
             }
@@ -8322,6 +8330,7 @@ impl BodyModel {
         // the branch left. A sample inside the region that only one arm's
         // entries reach runs on that arm.
         let mut exit_paths: BTreeMap<usize, SourceArm> = BTreeMap::new();
+        let mut bare_arms: Vec<SourceArm> = Vec::new();
         for (branch, switch_block, join) in &regions {
             let mut entries: Vec<(SourceArm, rustc_middle::mir::BasicBlock)> = Vec::new();
             for sample in samples {
@@ -8340,11 +8349,67 @@ impl BodyModel {
                 seen
             };
             let reached: Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)> = entries.iter().map(|(arm, b)| (*arm, reach(*b))).collect();
+            // (An arm whose body runs no MIR of its own, `Err(_) =>
+            // continue`, has no entry sample, and the switch edge into it
+            // commits to no arm. When it is the branch's only arm with no
+            // entry, the edges that commit to none enter it, up to the
+            // branch's other tests and the other arms' entries; a block
+            // only that path runs is on it. Its paths are followed on real
+            // edges only (a `match` arm's false edge to the next arm's test
+            // never runs) and never back through the branch's own switch (a
+            // loop's next pass decides the branch again).)
+            let arm_count = match tcx.hir_node(*branch) {
+                rustc_hir::Node::Expr(e) => match e.kind {
+                    rustc_hir::ExprKind::Match(_, arms, rustc_hir::MatchSource::Normal) => arms.len(),
+                    rustc_hir::ExprKind::If(..) => 2,
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            let missing: Vec<usize> = (0..arm_count).filter(|i| !entries.iter().any(|(a, _)| a.index == *i)).collect();
+            let mut bare: Option<(SourceArm, Vec<(SourceArm, BTreeSet<rustc_middle::mir::BasicBlock>)>)> = None;
+            // (Only an arm that ends in its jump: an empty arm, `[] => {}`,
+            // goes on to the join with the others.)
+            if let Some(arm) = missing.first().filter(|_| missing.len() == 1).map(|&index| SourceArm { branch: *branch, index })
+                .filter(|arm| arm_jump_row(tcx, *arm).is_some()) {
+                let tests: BTreeSet<rustc_middle::mir::BasicBlock> = facts.switches.iter().filter(|s| s.branch == Some(*branch))
+                    .map(|s| s.edge.switch.block).collect();
+                let real_reach = |from: rustc_middle::mir::BasicBlock, stop: &BTreeSet<rustc_middle::mir::BasicBlock>| {
+                    let (mut seen, mut queue) = (BTreeSet::new(), vec![from]);
+                    while let Some(b) = queue.pop() {
+                        if body.basic_blocks[b].is_cleanup || b == *switch_block || stop.contains(&b) || !seen.insert(b) { continue; }
+                        queue.extend(super::rows::real_successor_blocks(body, b));
+                    }
+                    seen
+                };
+                let mut real: Vec<_> = entries.iter().map(|(a, b)| (*a, real_reach(*b, &BTreeSet::new()))).collect();
+                let stop: BTreeSet<_> = tests.iter().copied().chain(entries.iter().map(|(_, b)| *b)).collect();
+                for switch in facts.switches.iter().filter(|s| s.branch == Some(*branch) && s.arm.is_none()) {
+                    if stop.contains(&switch.edge.successor) { continue; }
+                    real.push((arm, real_reach(switch.edge.successor, &stop)));
+                }
+                bare = Some((arm, real));
+            }
             for (index, sample) in samples.iter().enumerate() {
                 if sample.leg.iter().any(|a| a.branch == *branch) { continue; }
                 let Some(at) = point_locations(sample.output).first().copied() else { continue };
                 if !dominates(*switch_block, at.block) || after_join(at, *join) || at.block == *switch_block { continue; }
+                if let Some((arm, real)) = &bare {
+                    if only_reaching(real, &at.block) == Some(*arm) {
+                        exit_paths.insert(index, *arm);
+                        if !bare_arms.contains(arm) { bare_arms.push(*arm); }
+                        continue;
+                    }
+                }
                 if let Some(arm) = only_reaching(&reached, &at.block) { exit_paths.insert(index, arm); }
+            }
+        }
+        // (A bare arm's path ends with its jump, `continue`, too.)
+        for arm in &bare_arms {
+            if arm_jumps.iter().any(|(a, _)| a == arm) { continue; }
+            if let Some((row, target)) = arm_jump_row(tcx, *arm) {
+                arm_jumps.push((*arm, row));
+                jump_targets.push((*arm, target));
             }
         }
         // What runs on an arm's leg after the `break` or `continue` the arm
