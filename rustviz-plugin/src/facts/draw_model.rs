@@ -2499,6 +2499,11 @@ pub(crate) struct ModelBoundary {
     /// edges that enter that join, whose union is what its merged state states.
     #[serde(skip)]
     pub entering: Vec<SegmentPoint>,
+    /// geo6c (D13): a `loop_end` mark on a pass arm's lane whose run reaches
+    /// the latch in another state than a whole value: that state (`maybe`,
+    /// `partly`).
+    #[serde(skip)]
+    pub round_state: Option<&'static str>,
     /// geoM: that join is a loop's exit row, where its exits meet.
     pub looped_exit: Option<LoopSpan>,
     /// geoM: that entry join is the borrow checker's path from an earlier
@@ -2529,7 +2534,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, round_state: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -3596,7 +3601,11 @@ pub(crate) fn lane_plan(
         let through_sibling = leg_arm_list(leg).iter().filter(|(b, _)| *b == key).count() > 1;
         let fork = branches.get(&key).and_then(|b| b.fork).filter(|f| *f <= first.row).unwrap_or(first.row.saturating_sub(1));
         if let Some(prev) = ancestors.iter().filter(|_| !through_sibling).find_map(|anc| per_leg.get(anc)?.iter().rfind(|o| o.row <= fork && o.row < first.row.max(1))) {
-            if let (Some(state), true) = (prev.state.as_ref(), prev.state == first.state) {
+            // (geo6c, D13: not across a loop that lies between them, which
+            // the arm's path left before entering it: the state at its
+            // head isn't the one the arm is entered with.)
+            let across_loop = loops.iter().any(|lp| prev.row <= lp.head && lp.end < first.row);
+            if let (Some(state), true, false) = (prev.state.as_ref(), prev.state == first.state, across_loop) {
                 runs.push(Run { leg, kind: RunKind::Entry, from: prev.row.max(forked_at), to: first.row, state: state.clone(),
                     sites: RowSites { from: Some(prev.site), to: Some(first.site), rule: "entry" } });
             }
@@ -10344,7 +10353,6 @@ impl BodyModel {
         // (A dividing test's own join there already states it, D37.2.)
         if tracked {
             for (i, lp) in routes.loops.iter().enumerate().filter(|(_, lp)| lp.ends) {
-                if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LOOP_EXIT_TRY end {} exits {:?}", lp.end, routes.loop_exits.get(&i).map(|(_, e)| e)); }
                 // (A loop that never goes round, every pass leaving by a
                 // `break`, has no MIR loop: its rows past its brace are past
                 // it.)
@@ -10353,7 +10361,6 @@ impl BodyModel {
                 let unlooped = blocks.is_empty();
                 if boundaries.iter().any(|b| b.structure == "join" && b.row == lp.end
                     && (b.looped_exit.is_some() || b.branch.as_ref().and_then(|k| plan_branches.get(k)).is_some_and(|pb| pb.fork == Some(lp.head)))) {
-                    if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LOOP_EXIT_SKIP end {} joined", lp.end); }
                     continue;
                 }
                 let post = |o: &Observation| if unlooped { o.row > lp.end } else { o.row >= lp.end && o.at.is_some_and(|l| !blocks.contains(&l.block)) };
@@ -10361,7 +10368,6 @@ impl BodyModel {
                 // loop is on.)
                 let Some((_, _, parent, first_at, first_state)) = lane_points.iter().filter_map(|(l, ps)| ps.iter().find(|o| post(o) && o.state.is_some())
                     .map(|o| (o.row, leg_arm_list(l).len(), l.clone(), o.at, o.state.clone()))).min_by_key(|x| (x.0, x.1)) else {
-                    if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LOOP_EXIT_SKIP end {} no point past it", lp.end); }
                     continue
                 };
                 // (The state where the exits meet: the cells at the first
@@ -10374,7 +10380,6 @@ impl BodyModel {
                 // (Else the state the leg arrives past the loop with.)
                 if cells.is_empty() { cells = first_state.map(|p| Permission { reference_live: None, ..p }).into_iter().collect(); }
                 let Some(merged) = merge_permissions(&cells) else {
-                    if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LOOP_EXIT_SKIP end {} no cell at {first_at:?}", lp.end); }
                     continue
                 };
                 // (The pass's state at its latch: the last point of the loop's
@@ -10382,7 +10387,6 @@ impl BodyModel {
                 let latch = lane_points.iter().filter(|(l, _)| **l == parent || leg_arm_list(l).starts_with(&leg_arm_list(&parent)))
                     .flat_map(|(_, ps)| ps.iter()).filter(|o| o.row >= lp.head && o.row <= lp.end && !post(o) && !join_sites.values().any(|s| s.contains(&o.site)))
                     .max_by_key(|o| o.row).and_then(|o| o.state.clone());
-                if std::env::var_os("RV3_LANE_DEBUG").is_some() { eprintln!("RV3_LOOP_EXIT_JOIN end {} parent {parent:?} merged {merged:?} latch {latch:?}", lp.end); }
                 let same = |a: &Permission, b: &Permission| (a.init, a.partial, a.shared, a.mutable) == (b.init, b.partial, b.shared, b.mutable);
                 if latch.as_ref().is_none_or(|l| same(l, &merged)) { continue; }
                 let point = exit_at.iter().next().map(|at| SegmentPoint::Before(*at));
@@ -10707,11 +10711,15 @@ impl BodyModel {
                 if std::env::var_os("RV3_LANE_DEBUG").is_some() {
                     eprintln!("RV3_LOOP_END {name} lane {lane:?} end {} span {}..{} {} marked {marked} ended {ended} ends {}", lp.end, span.from, span.to, span.state.init, lp.ends);
                 }
-                if marked || ended || span.state.init != "own" { continue; }
+                // (geo6c, D13: a pass arm's lane reaches its latch in
+                // whatever state the pass leaves: its line ends there with
+                // the goes-round mark, which says that state.)
+                let round_state = (span.state.init != "own" || span.state.partial).then_some(if span.state.partial { "partly" } else { span.state.init });
+                if marked || ended || round_state.is_some() && !(pass_arm && lp.ends && matches!(round_state, Some("maybe" | "partly"))) { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.site(place_ix, SiteOrigin::Control { branch: None, role: "loop_end", point: lp.head_at.map(SegmentPoint::Before) }, route, lp.end, None, None, Vec::new());
                 if let Some(from) = span.sites.from { arena.edge(from, site, FlowRole::Derived, false); }
-                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, sites: vec![site], ..Default::default() });
+                boundaries.push(ModelBoundary { row: lp.end, leg: span.leg.clone(), structure: "loop_end", looped: Some(*lp), pass_scope, round_state, sites: vec![site], ..Default::default() });
             }
         }
         if std::env::var_os("RV3_SEAM_CENSUS").is_some() {

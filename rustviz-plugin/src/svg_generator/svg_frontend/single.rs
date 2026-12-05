@@ -5937,6 +5937,11 @@ impl<'a> Ctx<'a> {
                         // (D33: not every pass creates it, past a guard.)
                         let pass = if self.place.locals.iter().any(|l| self.body.model.pass_locals_partial.contains(l)) { "each pass that gets this far" } else { "each pass" };
                         lines.push(format!("{n} goes out of scope at the end of {pass}; {dropped}"));
+                    } else if b.round_state == Some("maybe") {
+                        // (geo6c, D13: the pass's state at its latch.)
+                        lines.push(format!("On this path the loop goes back to its start here, at L{}; {n} holds its {what} on only some of the paths that reach this point", lp.end));
+                    } else if b.round_state == Some("partly") {
+                        lines.push(format!("On this path the loop goes back to its start here, at L{}; part of {n}'s value was moved out, and {n} still holds the rest", lp.end));
                     } else {
                         lines.push(format!("{n} still holds its {what} where the loop goes back to its start"));
                     }
