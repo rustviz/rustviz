@@ -27,6 +27,12 @@ pub(crate) struct EndHolder {
     /// A store gives the holder a new value later on this mark (`best =
     /// match … { _ => best }`), maybe the same reference again.
     pub reassigned_here: bool,
+    /// The end's own store gives the holder this loan (`h.r = &u`), by the
+    /// stored value's provenance.
+    pub stores_loan: bool,
+    /// The holder's value before the end's store carries the loan, so the
+    /// store replaces the reference that held it (`h.r = &t; h.r = &u`).
+    pub held_before: bool,
     pub before: CellRef,
     pub after: CellRef,
     /// The holder keeps the loan only through its referent (`it = &mut
@@ -57,6 +63,11 @@ pub(crate) enum EndWhy {
     /// The holder is given the reference here and isn't used while it
     /// holds it: the loan ends right after the store.
     Unused(EndPlace),
+    /// The store here gives the holder another reference, replacing the
+    /// one that held the loan, and nothing uses the loan after it
+    /// (`h.r = &t; h.r = &u;`: the loan of `t` lasts until the second
+    /// store, a use of `h`, then ends).
+    Replaced(EndPlace),
     /// The loan borrowed through the holder itself (`*slice`) and the store
     /// that gives the holder a new reference overwrites it (`slice = &mut
     /// slice[1..]`): the borrow checker kills a loan of the data behind a
@@ -498,7 +509,21 @@ pub(super) fn resolve<'tcx>(
             || same_lender;
         let last_at = last.filter(|_| !read_after);
         let last_use = last_at.map(|at| tcx.sess.source_map().lookup_char_pos(body.source_info(at).span.source_callsite().lo()).line);
-        EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here,
+        // (Replacing: the holder's value before the store carries the loan,
+        // the stored one doesn't, through any call either.)
+        let carries = |p: Place<'tcx>, issue| flow.flow.carries(p, at, issue, crate::facts::flow::Stop::Contents)
+            || flow.flow.always_carries(p, at, issue, crate::facts::flow::Stop::Contents);
+        let held_before = info.issue.zip(mir_place(tcx, body, &TransientPlace { local, projection: place.projection.clone() }))
+            .is_some_and(|(issue, slot)| issue != at && carries(slot, issue));
+        let stores_loan = body[at.block].statements.get(at.statement_index).is_none_or(|st| match &st.kind {
+            StatementKind::Assign(a) if place.matches(tcx, a.0) => match (&a.1, info.issue) {
+                (Rvalue::Ref(..), Some(issue)) => issue == at,
+                (Rvalue::Use(Operand::Copy(p) | Operand::Move(p)), Some(issue)) => carries(*p, issue),
+                _ => true,
+            },
+            _ => true,
+        });
+        EndHolder { place, proofs, live: available, last_use, last_at, proven, reassigned_here, stores_loan, held_before,
             before: CellRef::Point(before), after: CellRef::Point(after), through_referent: false }
     };
     let mut holders: Vec<_> = candidates.into_iter().map(&mut holder).collect();
@@ -629,7 +654,17 @@ fn end_why<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, ev: &Ev, row: usize, reas
                 why.push(if borrowed.is_some_and(|p| p.local.index() == h.place.local && h.place.projection.is_empty()
                     && p.projection.first() == Some(&rustc_middle::mir::ProjectionElem::Deref)) {
                     EndWhy::Overwritten(h.place.clone())
-                } else { EndWhy::Unused(h.place.clone()) }),
+                } else if h.stores_loan || !h.held_before && h.place.projection.is_empty() {
+                    EndWhy::Unused(h.place.clone())
+                } else if h.held_before {
+                    EndWhy::Replaced(h.place.clone())
+                } else {
+                    // (An earlier store already replaced the reference that
+                    // held it, `h.r = &t` after `h = Holder { r: &s }`: the
+                    // loan lasted on in h's one lifetime until h's last use,
+                    // this store.)
+                    EndWhy::Region(h.place.name.split(['.', '[']).next().unwrap_or(&h.place.name).to_owned())
+                }),
             // (No single earlier read reaches this end; the holder that
             // provably held the loan is dead here.)
             None if h.proven && !h.live => why.push(EndWhy::Dead(h.place.clone())),

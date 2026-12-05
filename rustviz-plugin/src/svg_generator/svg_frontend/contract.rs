@@ -787,7 +787,12 @@ fn end_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndOccurr
             // reborrowed through, `slice = &mut slice[1..]`: the holder is
             // used later; the overwrite ends the loan, `EndWhy::Overwritten`.)
             && !end.why.iter().any(|w| matches!(w, crate::facts::draw_model::EndWhy::Overwritten(p) if *p == h.place)) {
-            m.required.push(req("REL.C3", kind, "unused_holder", &[&h.place.name]));
+            // (An earlier store replaced the reference that held it: the
+            // holder's variable's one lifetime kept it, `EndWhy::Region`.)
+            match end.why.iter().find_map(|w| match w { crate::facts::draw_model::EndWhy::Region(r) => Some(r), _ => None }) {
+                Some(r) if end.region_holder.is_none() => m.required.push(req("REL.C3", kind, "region_end", &[r])),
+                _ => m.required.push(req("REL.C3", kind, "unused_holder", &[&h.place.name])),
+            }
         }
     }
     match &end.reason {
@@ -849,6 +854,10 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
     let effects: BTreeSet<Fx> = members.iter().flat_map(|b| b.effects.iter().copied()).collect();
     with_index(ctx.body.function.body, |ix| {
         ix.facts.get(&row).into_iter().flatten().filter(|(fact, at, ends)| {
+            // (Nothing is owed for an effect in code that never runs, after
+            // a call that never returns: `running_blocks`.)
+            if ix.evidence.diverged_blocks.contains(&at.at.block) && matches!(fact, Fact::Borrow { .. } | Fact::BorrowEnd { .. }
+                | Fact::HoldEnd { .. } | Fact::Repoint { .. } | Fact::Move { .. } | Fact::Copy { .. } | Fact::Init { .. }) { return false; }
             let mine = |p: &str| p == name || is_part_of(p, &name);
             // (A field column's value comes, goes and ends with its
             // variable's: `inherited_end`.)
@@ -1185,7 +1194,9 @@ pub(super) fn dot(
                     m.required.push(req("REL.C2", kind, "still_borrowed", &[]));
                     m.forbidden.push(req("REL.F2", kind, "borrow_ends", &end_args));
                 }
-            } else if lender && end.reason == EndReason::LoanEnds {
+            } else if lender && end.reason == EndReason::LoanEnds
+                // (No release is owed in code that never runs: `running_blocks`.)
+                && !with_index(ctx.body.function.body, |ix| ix.evidence.diverged_blocks.contains(&end.occurrence.at.block)).unwrap_or(false) {
                 if !m.kinds.contains(&kind) { m.kinds.push(kind); }
                 m.required.push(req("REL.R1", kind, "released", &[]));
                 if folded { continue; }
@@ -1360,7 +1371,10 @@ pub(super) fn dot(
     // itself gets a new value is false there.)
     // (Through any number of derefs: `**b = …`.)
     let part_init = facts.iter().any(|(f, _, _)| matches!(f, Fact::Init { path, .. }
-        if is_part_of(path, &name) || path.starts_with('*') && is_part_of(&format!("*{}", path.trim_start_matches('*')), &name)));
+        if is_part_of(path, &name) || path.starts_with('*') && is_part_of(&format!("*{}", path.trim_start_matches('*')), &name)))
+        // (Or a store through a reference no variable holds into what this
+        // column owns, `v[0] = …`, `OwnerWrite`.)
+        || ctx.body.model.owner_writes.iter().any(|w| w.row == row && w.columns.contains(&name));
     // (An assignment the model draws on another row than its span's, a
     // store after a late join, runs where its boundary is: the members'
     // own MIR locations.)

@@ -1620,6 +1620,7 @@ fn end_why_line(why: &crate::facts::draw_model::EndWhy, end: &crate::facts::draw
         EndWhy::LastUsedAt(h, line) if h.name == column => format!("This borrow was last used at L{line} by {} on this path.", styled_name_html(&h.name)),
         EndWhy::LastUsedAt(h, line) => format!("The borrow ended here; it was last used at L{line} by {} on this path.", its_holder(&h.name)),
         EndWhy::Unused(h) => format!("{} isn't used while it holds this borrow, so the borrow ends right away.", shown_holder(&h.name)),
+        EndWhy::Replaced(h) => format!("{} is given another reference here, and nothing uses this borrow after that, so it ends.", shown_holder(&h.name)),
         EndWhy::Overwritten(h) => format!("Assigning {} ends this borrow of {}: the borrow checker ends a loan of the data behind a reference when that reference is overwritten.",
             shown_holder(&h.name), styled_name_html(&format!("*{}", h.name))),
         EndWhy::Dead(h) if going_on || h.name == column => format!("{} doesn't use this borrow again on this path{}.", shown_holder(&h.name),
@@ -2024,6 +2025,7 @@ fn model_arrow_events(
     let mut identities: BTreeMap<usize, String> = BTreeMap::new();
     let mut call_titles: BTreeMap<usize, String> = BTreeMap::new();
     let mut reference_arguments = BTreeMap::new();
+    let mut call_store_notes = BTreeMap::new();
     // (Task E: the ends no painted dot stands for, for the census.)
     let mut unbound: Vec<String> = Vec::new();
     let mut next_id = GIVEN_ARROW_IDS;
@@ -2269,10 +2271,11 @@ fn model_arrow_events(
             let distinct_calls = from_fn && to_fn && recs.iter().any(|r| r.consumer.is_some() && r.consumer != r.at);
             if !matches!(arrow, Arrow::Release { .. }) && !distinct_calls
                 && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { skip(arrow, "same_endpoint"); continue; }
-            // Distinct producer calls into the same outer call on one row
-            // (`one_and_two(true, String::new(), String::new(), String::new())`)
-            // each emit their own arrow.
-            let count = if from_fn && to_fn {
+            // Distinct producer calls into the same destination on one row
+            // (`one_and_two(true, String::new(), String::new(), String::new())`,
+            // a tuple of three `String::new()` returned) each emit their own
+            // arrow (D25: distinct effects keep distinct marks).
+            let count = if from_fn {
                 let distinct: BTreeSet<&str> = recs.iter()
                     .filter(|r| r.from_call.is_some() && r.call.is_some())
                     .filter_map(|r| r.at.as_deref()).collect();
@@ -2482,6 +2485,9 @@ fn model_arrow_events(
                             .map(|e| (e, vd.row_layout.mem_transfers.get(&a.event).cloned())))
                         {
                             reference_arguments.insert(id, effect);
+                        }
+                        if let Some(note) = anns.iter().find_map(|a| vd.row_layout.call_store_notes.get(&a.event)) {
+                            call_store_notes.insert(id, note.clone());
                         }
                         ExternalEvent::PassByMutableReference {
                             manually_takes: has_flag(&anns, "manually_takes"),
@@ -2891,7 +2897,7 @@ fn model_arrow_events(
                         title.push_str(&format!(". {}", crate::svg_generator::hover_messages::staged_binding_gets(&dst, staged_pattern(body, sb), sb.init)));
                     }
                 }
-                if matches!(arrow, Arrow::Return { .. }) {
+                if matches!(arrow, Arrow::Return { .. }) && count == 1 {
                     let (from, _) = ResourceAccessPoint_extract(&ev);
                     let mut clauses = Vec::new();
                     for transfer in body.model.transfers.iter().filter(|t| t.returned && t.column == from.name()) {
@@ -2924,7 +2930,7 @@ fn model_arrow_events(
                 // Several projected returns can share a drawn source column
                 // and row. Give that endpoint one arrow with every clause;
                 // stacking identical shafts would hide both arrowheads.
-                if matches!(arrow, Arrow::Return { .. }) {
+                if matches!(arrow, Arrow::Return { .. }) && count == 1 {
                     let (from, _) = ResourceAccessPoint_extract(&ev);
                     if let Some((rap, title)) = from.extract_rap().zip(titles.get(&id).cloned()) {
                         let key = (r, *rap.hash(), copied);
@@ -2961,6 +2967,7 @@ fn model_arrow_events(
     }
     super::set_given_call_titles(call_titles);
     super::set_given_reference_arguments(reference_arguments);
+    super::set_given_call_store_notes(call_store_notes);
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
@@ -4372,15 +4379,25 @@ impl<'a> Ctx<'a> {
         // moves can share one, `One(x) | Two(x, _)`.)
         let at: BTreeSet<rustc_middle::mir::Location> = self.place.boundaries.iter().filter(|o| o.row == b.row && o.leg == b.leg)
             .flat_map(|o| &o.occurrences).filter(|o| o.id.role == Fx::Move).map(|o| o.id.occurrence.at).collect();
-        let mut moves: Vec<((bool, Option<String>, Option<String>), Vec<TempValue>)> = Vec::new();
+        type MoveKey = (bool, Option<String>, Option<String>, Option<(String, bool)>);
+        let mut moves: Vec<(MoveKey, Vec<TempValue>)> = Vec::new();
         for m in t.moves.iter().filter(|m| at.contains(&m.at)) {
-            let key = (m.whole, m.part.clone(), m.to.clone());
+            let key = (m.whole, m.part.clone(), m.to.clone(), m.staged_in.clone());
             match moves.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, afters)) => if !afters.contains(&m.after) { afters.push(m.after); },
                 None => moves.push((key, vec![m.after])),
             }
         }
-        moves.into_iter().map(|((whole, part, to), afters)| {
+        moves.into_iter().map(|((whole, part, to, staged), afters)| {
+            // (Into a larger temporary: the value lives on in it, so what
+            // it leaves in this one is not its fate.)
+            if let Some((noun, dropped_with)) = staged {
+                let rest = if dropped_with {
+                    let that = noun.split_once(' ').map_or(noun.clone(), |(_, rest)| format!("that {rest}"));
+                    format!("; what isn't moved out of it later is dropped with {that}")
+                } else { String::new() };
+                return format!("{n}'s value is moved into {noun}{rest}");
+            }
             let to = to.as_deref().map(|to| format!(" into {}", styled_name_html(to.strip_suffix("()").unwrap_or(to)))).unwrap_or_default();
             let what = match (part, whole) {
                 (_, true) => format!("{n}'s value is moved out{to}"),
@@ -4895,7 +4912,12 @@ impl<'a> Ctx<'a> {
                 && before.is_some_and(has_value)
                 && !self.place.legs.values().flatten().any(|iv| iv.from == row && iv.to > row && iv.state.init == "own")
             {
-                hm::event_dot_branch_merge_move(name, self.rap.holds_value(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(cell))
+                // (D18: what the incoming paths did, from the join's change:
+                // an arm's move, or one above the branches; every arm's, or
+                // one a path follows with a new value.)
+                let change = &jc.change;
+                hm::event_dot_branch_merge_move_on_paths(name, self.rap.holds_value(), self.rap.is_mut(), &self.rap.drop_note(), None, Some(cell),
+                    change.moved && !change.test_moved, change.moves_on_all_paths || change.replaces_moved)
             } else if cell.init == Init::Maybe {
                 // `state_maybe_init` distinguishes moved, unassigned,
                 // and imaginary paths from the cell's cause.
@@ -5578,9 +5600,26 @@ impl<'a> Ctx<'a> {
                     let was_empty = before_cell.is_some_and(|c| {
                         c.parts.as_ref().is_some_and(|p| p.moved.contains(&star) || p.maybe.contains(&star))
                     });
+                    // (What the store drops is what drop elaboration drops
+                    // there, its at-reassign drop records: nothing, where
+                    // the parts that need it were moved out.)
+                    let reassign_drops: Vec<_> = self.place.boundaries.iter().filter(|o| o.row == b.row && o.leg == b.leg)
+                        .flat_map(|o| &o.drops).filter(|d| d.at_reassign && d.how != "nothing_to_drop").collect();
+                    let moved_parts: Vec<String> = before_cell.and_then(|c| c.parts.as_ref())
+                        .map(|p| p.moved.iter().filter(|m| m.trim_start_matches('*').starts_with(name.as_str()) && m.trim_start_matches('*') != name.as_str())
+                            .map(|m| m.trim_start_matches('*').to_owned()).collect()).unwrap_or_default();
                     if was_empty {
                         lines.push(hm::event_dot_box_contents_write_after_move(&star, None, maybe));
+                    } else if reassign_drops.is_empty() && !moved_parts.is_empty() {
+                        events.push("reassign_no_drop");
+                        let moved: Vec<String> = moved_parts.iter().map(|m| styled_name_html(m)).collect();
+                        lines.push(format!("{} is given a new value. Its previous {} {} moved out earlier. The previous value needs no further drop at this store",
+                            styled_name_html(&star), moved.join(" and "), if moved.len() > 1 { "were" } else { "was" }));
                     } else {
+                        if !reassign_drops.is_empty() {
+                            events.push("owner_drop_at_reassign");
+                            if before.is_some_and(|p| p.init == "own" && !p.partial) { draw_drop = true; }
+                        }
                         lines.push(self.box_payload_overwrite(name, b.row));
                     }
                 }
@@ -6180,6 +6219,10 @@ impl<'a> Ctx<'a> {
                         // named only where nothing keeps its reference.)
                         let by = if by == "an implicit dereference" {
                             self.keepers(&lend_loans).unwrap_or(by)
+                        // (A closure lent to its own call, `add_one(5)`: the
+                        // borrower is the call, not the closure.)
+                        } else if by.trim_end_matches("()") == name.as_str() && holder.ends_with("()") {
+                            format!("the call to {by}", by = by.trim_end_matches("()"))
                         } else { by };
                         let said_iterator = iterated.is_some();
                         if let Some(text) = iterated {
@@ -8333,7 +8376,7 @@ fn render_with(
                 }
                 // (REL.C3: whose last use or store ends it, `EndWhy`.)
                 use crate::facts::draw_model::EndWhy;
-                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_))) {
+                for why in end.why.iter().filter(|why| matches!(why, EndWhy::LastUse(..) | EndWhy::LastUsedAt(..) | EndWhy::Named(..) | EndWhy::Unused(_) | EndWhy::Replaced(_) | EndWhy::Overwritten(_) | EndWhy::Dead(_))) {
                     let Some(text) = end_why_line(why, end, rap.name(), *row) else { continue };
                     let text = format!("{}, {}", condition, lower_first(&text));
                     entry.add_line(text, None);
@@ -8427,12 +8470,16 @@ fn render_with(
             let row = write.site.row;
             // (The loans the writing reference holds as the row begins: its
             // last use can be this write, so nothing after the row.)
+            // (What this column lends as the row begins, too: the write can be
+            // the reference's last use, which ends the loan on this row.)
             let Some(own) = vd.state_table.cell(body.function, rap.name(), row, 0) else { continue };
+            let lent_before = vd.state_table.cell(body.function, rap.name(), row.saturating_sub(1), 0);
             let held: BTreeSet<usize> = vd.state_table.cell(body.function, &write.column, row.saturating_sub(1), 0)
                 .map(|c| c.holds.iter().copied().collect()).unwrap_or_default();
             let exclusive: Vec<&crate::facts::LoanInfo> = held.iter().filter_map(|&id| vd.state_table.loan(body.function, id))
                 .filter(|info| matches!(info.source, "borrow" | "caller") && matches!(info.kind, "mut" | "unique")).collect();
-            let Some(mine) = exclusive.iter().find(|info| own.lent.iter().any(|l| l.loan == info.loan)) else { continue };
+            let Some(mine) = exclusive.iter().find(|info| own.lent.iter().chain(lent_before.iter().flat_map(|c| &c.lent))
+                .any(|l| l.loan == info.loan)) else { continue };
             let lender_of = |info: &crate::facts::LoanInfo| info.part_of.first().cloned().or_else(|| shown(&info.lender));
             let lenders: BTreeSet<String> = exclusive.iter().filter_map(|info| lender_of(info)).collect();
             if !lenders.contains(rap.name()) { continue; }
@@ -8486,6 +8533,27 @@ fn render_with(
             entry.identity.origin("lender_write");
             if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
             entry.add_line(text, Some({ let (x, y) = body.model.exec_key(write.site.at); (x, y, 0) }));
+        }
+        // A store through a reference no variable holds (a call's result,
+        // `*v.get_mut(0).unwrap() = ..`, `v[0] = ..`) into what this column
+        // owns: the place as written, and whether the old value there is
+        // dropped (`OwnerWrite`).
+        for write in body.model.owner_writes.iter().filter(|w| w.columns.iter().any(|c| c == rap.name())) {
+            let Some(lane) = place.live.get(&write.row).map(|live| lane_at(&live.leg, write.row)) else { continue };
+            let written = styled_name_html(&write.place);
+            let text = if write.update {
+                format!("{}'s {} is modified through {written}", styled_name_html(rap.name()),
+                    if rap.holds_value() { "value" } else { "resource" })
+            } else if write.drops_old {
+                format!("The old value at {written} is dropped and the replacement is stored there")
+            } else {
+                format!("{written} is assigned a new value")
+            };
+            let text = if write.indexed { format!("{text}, only if indexing succeeds") } else { text };
+            let entry = at.entry((lane, write.row)).or_default();
+            entry.identity.origin("lender_write");
+            if !entry.events.contains(&"write_through_ref") { entry.events.push("write_through_ref"); }
+            entry.add_line(text, Some({ let (x, y) = body.model.exec_key(write.at); (x, y, 0) }));
         }
         // The join of a branch whose arms give the place its value: where
         // the lanes meet, the place holds the value the arm that ran gave

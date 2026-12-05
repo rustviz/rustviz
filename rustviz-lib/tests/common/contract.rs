@@ -286,6 +286,8 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
             || names(text, arg(0)) && any(&lc, &["this is the last use", "this is its last use"]),
         "unused_holder" => clauses(text).any(|c| names(c, arg(0))
             && any(&c.to_lowercase(), &["unused", "never used", "not used", "isn't used", "no use",
+                // (A replaced reference: "nothing uses this borrow after that", gd2.)
+                "nothing uses this borrow",
                 // (The holder's end said by its last use: "m2 doesn't use it again", C09/C24.)
                 "doesn't use it again", "doesn't use this borrow again", "does not use it again"])),
         // (An operator the student wrote is "evaluated", not "returns", D19.)

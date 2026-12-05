@@ -48314,7 +48314,9 @@ fn join_review_conditional_writes_test_the_value_at_the_write() {
 #[test]
 fn join_review_let_chain_accounts_for_optional_reassignment() {
     let svg = run_with_local_backend("edition2024/join_write_review").timeline_panel_string();
-    check_review_tip(&svg, "s@L9:dot:", &["when s is assigned again", mode_text("when s goes out of scope", "execution reaches the end of s's scope with the resource still held, it is dropped there")],
+    // (Single, gd2: s is moved and reassigned in the let chain's tests, not
+    // in an arm, so the scope-end clause doesn't condition on the branch.)
+    check_review_tip(&svg, "s@L9:dot:", &["when s is assigned again", mode_text("when s goes out of scope", "execution reaches the end of s's scope while it still holds its resource, it is dropped there")],
         &["If it has one, its resource is dropped when s goes out of scope."]);
 }
 
@@ -50003,7 +50005,11 @@ fn short_circuit_else_has_a_drop_loan_on_both_entries_1916() {
     // E0502. b can be written after assignment completes.
     let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit").timeline_panel_string();
     let elements = rv_elements(&svg, "b@");
-    for id in ["b@L11-13:branch_line:partial_privilege", "b@L14:branch_line:partial_privilege"] {
+    // (D45: single forks at `c && d` and draws the shared else arm as one
+    // lane from its `else` row to the join; the old layout's rows are gone.)
+    let ids: &[&str] = if single_mode() { &["b@L12-14:branch_line:partial_privilege"] }
+        else { &["b@L11-13:branch_line:partial_privilege", "b@L14:branch_line:partial_privilege"] };
+    for &id in ids {
         let (_, tip, ..) = elements.iter().find(|(got, ..)| got == id).unwrap_or_else(|| panic!("missing {id}"));
         assert_review_title(tip, &[
             "b's resource is being shared by one or more variables",
@@ -50018,7 +50024,15 @@ fn short_circuit_else_can_also_enter_after_release_1916() {
     // right operand comes after it. Rustc accepts the write in the then arm and
     // rejects the same write in the shared else arm with E0502.
     let svg = run_with_local_backend("rv3_1916_drop_holder_short_circuit_release").timeline_panel_string();
-    for id in ["b@L10-11:branch_line:partial_privilege", "b@L12:branch_line:partial_privilege"] {
+    // (D45: single draws the shared else arm as one lane, L10 to the join at
+    // L12; its stretch into the join carries the path qualification.)
+    if single_mode() {
+        check_review_tip(&svg, "b@L10-11:branch_line:partial_privilege",
+            &["borrow checker keeps b borrowed until the old value of h is dropped"], &["b stays borrowed while h.0 is in use"]);
+    }
+    let ids = if single_mode() { ["b@L11-12:branch_line:partial_privilege"].as_slice() }
+        else { ["b@L10-11:branch_line:partial_privilege", "b@L12:branch_line:partial_privilege"].as_slice() };
+    for &id in ids {
         let tip = tooltip_of_id(&svg, id).unwrap_or_else(|| panic!("missing {id}"));
         assert_review_title(&tip, &[
             "The borrow checker counts a shared borrow of b here",
@@ -50897,8 +50911,11 @@ fn p4_conditional_join_can_drop_a_replacement_after_a_move() {
         "runtime drop flag",
     ] }, &["only if no branch above moved it"]);
     let joins = rv_elements(&svg, "after@L59:dot:branch_join");
+    // (Single, gd2: the outer join's c path moved after and assigned it
+    // again, so its scope-end clause is the place's state, not "the branch
+    // that ran didn't move it"; the inner `if d` join's clause stays true.)
     assert!(joins.iter().any(|(_, tip, ..)| {
-        tip.contains("If after still holds a value")
+        tip.contains(mode_text("If after still holds a value", "If execution reaches the end of after's scope while it still holds its resource"))
             && !tip.contains("If the branch that ran didn't move it")
     }), "{joins:?}");
 }
@@ -54131,12 +54148,23 @@ fn p4_call_returns_keep_constraints_and_effective_origins() {
         assert!(case["sources"].as_array().unwrap().contains(&json!({"kind": "absent"})));
     }
     let tips = timeline_tooltips(&rv.timeline_panel_string());
+    if single_mode() {
+        // D45 (single): the same facts on the holders' and lenders' strokes:
+        // only points into alpha, the checker keeps beta borrowed while only
+        // is in use, and each variant of branch holds its own lender's reference.
+        assert!(tips.iter().any(|tip| tip.contains("only is a shared reference to alpha")));
+        assert!(tips.iter().any(|tip| tip.contains("The borrow checker keeps beta borrowed while only is in use")));
+        assert!(tips.iter().any(|tip| tip.contains("The borrow checker tracks borrowed data from alpha and beta through branch")
+            && tip.contains("the reference stored in field 0 of the Left payload of branch refers to alpha")
+            && tip.contains("the reference stored in field 0 of the Right payload of branch refers to beta")));
+    } else {
     assert!(tips.iter().any(|tip| tip.contains("The reference first returns points into alpha.")
         && tip.contains("At the caller, both stay borrowed while only is in use")));
     assert!(tips.iter().any(|tip| tip.contains("If choose returns Left, its result contains a reference into alpha.")
         && tip.contains("If choose returns Right, its result contains a reference into beta.")
         && tip.contains("both stay borrowed while branch is in use")));
     assert!(tips.iter().any(|tip| tip.contains("The borrow checker tracks a shared borrow of beta through only")));
+    }
     for wrong in ["branch isn't a reference, but its value holds one",
         "branch holds a value that borrows from alpha and beta",
         "branch holds a value that immutably borrows alpha",
@@ -54149,7 +54177,10 @@ fn p4_call_returns_keep_constraints_and_effective_origins() {
     // loan can reach the join but cannot come from this call.
     let fixed = run_with_local_backend("known_bugs/1662_arm_loan_kinds").timeline_panel_string();
     let tips = timeline_tooltips(&fixed);
-    assert!(tips.iter().any(|tip| tip == "v receives the value fixed() returns"));
+    // (Single: the arm's value is staged and stored in v at the join, D17's
+    // wording for the call.)
+    assert!(tips.iter().any(|tip| if single_mode() { tip.contains("receives the value returned by fixed") }
+        else { tip == "v receives the value fixed() returns" }));
     assert!(!tips.iter().any(|tip| tip.contains("borrow from s to v: fixed's signature")));
 }
 
@@ -54965,8 +54996,11 @@ fn issue_1957_exchange_of_a_shared_reference_payload_preserves_the_copyable_hold
     let tips = timeline_tooltips(&svg);
     assert!(tips.iter().any(|tip| tip.contains("std::mem::swap puts the reference from *payload")
         && tip.contains("in other.")));
+    // (Single: the same end, naming the borrowed part less exactly: payload
+    // borrows slot's Some payload, part of slot.)
     check_review_tip(&svg, "payload>slot@L8:arrow:mutable_die",
-        &["payload's mutable borrow of the value inside slot ends. This borrow no longer restricts access to slot."], &[]);
+        &[mode_text("payload's mutable borrow of the value inside slot ends. This borrow no longer restricts access to slot.",
+            "payload's mutable borrow of part of slot ends. This borrow no longer restricts access to part of slot.")], &[]);
     assert!(rv_elements(&svg, "other>").iter().any(|(id, tip, ..)| id.contains("@L12:arrow:static_die")
         && tip.contains("other") && tip.contains("shared borrow") && tip.contains("ends")), "missing shared holder end at other’s last use");
     for wrong in ["If other holds a shared borrow affecting slot", "other's shared borrow of b ends",
@@ -55022,7 +55056,14 @@ fn issue_1957_swaps_through_aliases_update_both_reference_slots() {
     ] {
         check_review_tip(&svg, &format!("{holder}>{lender}@L{row}:arrow:static_die"),
             &["shared borrow", "ends"], &[&format!("borrow of {stale}"), "what it borrows from isn't shown"]);
-        assert!(rv_elements(&svg, &format!("{holder}>{stale}@L{row}:arrow:")).is_empty());
+        // D45: after the swap the borrow checker keeps both lenders borrowed
+        // through the holder (invariance merges the regions; E0502 on each,
+        // gd1's probe p1.rs), so the stale lender's release is true too.
+        if single_mode() {
+            check_review_tip(&svg, &format!("{holder}>{stale}@L{row}:arrow:static_die"), &["shared borrow", "ends"], &[]);
+        } else {
+            assert!(rv_elements(&svg, &format!("{holder}>{stale}@L{row}:arrow:")).is_empty());
+        }
     }
     check_review_tip(&svg, "via>left@L58:arrow:mutable_die",
         &["via's mutable borrow of the reference slot left ends", "Ending the borrow doesn't move the value"], &[]);
@@ -55046,7 +55087,12 @@ fn issue_1957_every_guard_lowering_swaps_its_operands() {
     }
     let svg = rv.timeline_panel_string();
     check_review_tip(&svg, "right>a@L92:arrow:static_die", &["shared borrow", "ends"], &[]);
-    assert!(rv_elements(&svg, "right>b@L92:arrow:").is_empty());
+    // D45: right keeps b borrowed too (merged regions), so its release is true.
+    if single_mode() {
+        check_review_tip(&svg, "right>b@L92:arrow:static_die", &["shared borrow", "ends"], &[]);
+    } else {
+        assert!(rv_elements(&svg, "right>b@L92:arrow:").is_empty());
+    }
 }
 
 #[test]
@@ -55057,7 +55103,13 @@ fn issue_1957_copied_options_carry_the_post_swap_references() {
     for row in [30, 42] {
         check_review_tip(&svg, &format!("copied_right>a@L{row}:arrow:static_die"),
             &["shared borrow", "ends"], &["borrow affecting b"]);
-        assert!(rv_elements(&svg, &format!("copied_right>b@L{row}:arrow:")).is_empty());
+        // D45: copied_right keeps b borrowed too (E0502 on b, gd1's probe
+        // p1.rs), so its release is true.
+        if single_mode() {
+            check_review_tip(&svg, &format!("copied_right>b@L{row}:arrow:static_die"), &["shared borrow", "ends"], &[]);
+        } else {
+            assert!(rv_elements(&svg, &format!("copied_right>b@L{row}:arrow:")).is_empty());
+        }
     }
     for function in ["swap_matched_payloads", "swap_whole_holders"] {
         let b = facts["bodies"].as_array().unwrap().iter().find(|b| b["func"] == function).unwrap();
@@ -64127,4 +64179,102 @@ fn single_intl_checked_merge_states_no_initialized_other_path() {
     }
     let svg = run_with_local_backend("basic_if12").timeline_panel_string();
     check_review_tip(&svg, "c@L17-19:line:", &["On a path with an assignment, c holds the assigned value; the other incoming paths leave it initialized"], &[]);
+}
+
+/// gd2: the drawn marks of `id` (a prefix) in single mode: one must
+/// contain every `must` text, and none may contain a `never` text.
+fn gd2_tip(svg: &str, id: &str, must: &[&str], never: &[&str]) {
+    let tips = rv_elements(svg, id);
+    assert!(tips.iter().any(|(_, tip, ..)| must.iter().all(|m| tip.contains(m))), "{id} must say {must:?}, got {tips:?}");
+    for (got, tip, ..) in &tips {
+        assert!(!never.iter().any(|n| tip.contains(n)), "{got}: {tip}");
+    }
+}
+
+/// gd2 (gm1's false-text defects): `f(arg?)` moves the closure into the
+/// call's operand temporary before the `?`; on the early return that
+/// temporary, and the captured s with it, is dropped (rustc probe
+/// `maybe_call_drop.rs` prints "drop s" for `maybe_call(N, None)`), and the
+/// call never starts. A temporary moved whole into the scrutinee tuple keeps
+/// living in it: the String the arm doesn't take is dropped after the match
+/// (`nested_pair_remainder.rs` prints "drop b" after "arm end"). And
+/// `h.r = &t; h.r = &u;` keeps s and t borrowed until the second store, a use
+/// of h (the fact oracle: s and t are shared between the two statements).
+#[test]
+fn gd2_false_text_staged_callee_temporary_remainder_and_replaced_holder() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
+    gd2_tip(&svg, "f@L50:dot:", &["its value was moved out at L50 for the call", "which doesn't start on this path",
+        "the temporary holding it is dropped at L50"], &["its value was moved to f() at L50"]);
+    let svg = run_with_local_backend("rv3_temporary_review").timeline_panel_string();
+    for row in [7, 13] {
+        gd2_tip(&svg, &format!("(temporary)@L{row}:dot:"), &["value is moved into a tuple; what isn't moved out of it later is dropped with that tuple"],
+            &["nothing that needs dropping is left in"]);
+    }
+    let svg = run_with_local_backend("rv3_issues/1718_field_two_writes_one_line").timeline_panel_string();
+    // (s's loan, made at L4, outlived the first store's replacement of h.r
+    // in h's one lifetime; t's loan from the first store is replaced by the
+    // second.)
+    gd2_tip(&svg, "s@L6:dot:", &["The borrow checker kept it borrowed until h's last use"],
+        &["isn't used while it holds this borrow, so the borrow ends right away"]);
+    gd2_tip(&svg, "t@L6:dot:", &["h.r is given another reference here, and nothing uses this borrow after that, so it ends"],
+        &["isn't used while it holds this borrow, so the borrow ends right away"]);
+    // (The last store's own loan is the one nothing uses: h is dead after it.)
+    gd2_tip(&svg, "u@L6:dot:", &["h.r isn't used while it holds this borrow, so the borrow ends right away"], &["is given another reference here"]);
+}
+
+/// gd2 (writes): a store through a reference no variable holds states the
+/// store and the old value's drop on the column it writes into. A
+/// Drop-printing probe (gd2 `probes/writes.rs`) prints the old value's
+/// drop at `v[0] = ..`, `*v.get_mut(1).unwrap() = ..` and `*r = ..`, and
+/// nothing at `*b2 = ..` after `b2.0` was moved out.
+#[test]
+fn gd2_writes_through_unnamed_references_state_store_and_drop() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("get_mut_write_861").timeline_panel_string();
+    gd2_tip(&svg, "names@L22:dot:", &["The old value at *names.get_mut(0).unwrap() is dropped and the replacement is stored there"], &[]);
+    gd2_tip(&svg, "v@L9:dot:", &["v's resource is modified through *v.get_mut(0).unwrap()"], &["dropped"]);
+    gd2_tip(&svg, "m@L20:dot:", &["*m.get_mut(&quot;k&quot;).unwrap() is assigned a new value"], &["dropped"]);
+    gd2_tip(&svg, "names@L24:dot:", &["the old value at *n is dropped first; this changes names's resource"], &[]);
+    let svg = run_with_local_backend("edition2024/rv3_1969_00002").timeline_panel_string();
+    gd2_tip(&svg, "v@L17:dot:", &["The old value at v[0] is dropped and the replacement is stored there, only if indexing succeeds"], &[]);
+    let svg = run_with_local_backend("move_into_deref_one_dot_1192").timeline_panel_string();
+    gd2_tip(&svg, "p@L12:dot:", &["the old value at *r is dropped first; this changes p's resource"], &[]);
+    let svg = run_with_local_backend("box_deref_write_1345").timeline_panel_string();
+    for id in ["b@L12:dot:acquire+owner_drop_at_reassign", "b3@L14:dot:acquire+owner_drop_at_reassign"] {
+        gd2_tip(&svg, id, &["is dropped and the replacement is stored there"], &[]);
+    }
+    gd2_tip(&svg, "b2@L18:dot:acquire+reassign_no_drop", &["Its previous b2.0 was moved out earlier", "The previous value needs no further drop at this store"],
+        &["The old value at *b2 is dropped"]);
+}
+
+/// gd2 (D25): three `String::new()` results returned in one tuple are three
+/// calls and three moves: three arrows, not one merged by its text.
+#[test]
+fn gd2_distinct_calls_on_a_row_keep_their_arrows() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("rv3_1907_function_result_extent").timeline_panel_string();
+    let arrows = rv_elements(&svg, "String::new>caller@L1:arrow:");
+    assert_eq!(arrows.len(), 3, "{arrows:?}");
+}
+
+/// gd2: `vec![x, (|| -> i32 { panic!("stop") })(), x]` never gets past the
+/// closure call (its MIR has no return), so nothing is stored in v and
+/// `consume(v)` never runs: no transfer arrow for either.
+#[test]
+fn gd2_never_returning_closure_call_ends_the_runtime_path() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("move_evaluation_review").timeline_panel_string();
+    assert!(rv_elements(&svg, "x>v@L42:arrow:").is_empty());
+    assert!(rv_elements(&svg, "v>consume@L43:arrow:").is_empty());
+}
+
+/// gd2 (D23, Book c13_01): calling a closure borrows it for the call; the
+/// borrower is the call, not the closure itself.
+#[test]
+fn gd2_closure_call_is_the_borrower_of_its_closure() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("book/c13_01_closure_param").timeline_panel_string();
+    gd2_tip(&svg, "add_one@L3:dot:", &["add_one's value is immutably borrowed by the call to add_one"],
+        &["immutably borrowed by add_one;"]);
 }

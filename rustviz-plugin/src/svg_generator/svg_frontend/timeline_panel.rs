@@ -5885,6 +5885,7 @@ thread_local! {
     /// `replace`, `take`) and where the old value goes, from the walk
     /// event it was matched to (`RowLayout::reference_arguments`).
     static ARROW_REFERENCE_ARGUMENTS: std::cell::RefCell<BTreeMap<usize, (ReferenceArgument, Option<String>)>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    static ARROW_CALL_STORE_NOTES: std::cell::RefCell<BTreeMap<usize, String>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Loan id(s) of each given release arrow (`Arrow::Release`), read beside
     /// `state_table.end_loans` in `render_arrow`.
     static ARROW_LOANS: std::cell::RefCell<BTreeMap<usize, Vec<usize>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
@@ -5924,6 +5925,13 @@ pub(super) const GIVEN_ARROW_IDS: usize = 1 << 40;
 /// tr3: the call icon titles of the next `render_given_arrows`.
 pub(super) fn set_given_call_titles(titles: BTreeMap<usize, String>) {
     ARROW_CALL_TITLES.with(|t| *t.borrow_mut() = titles);
+}
+
+/// gd2: what the given calls store through their reference arguments
+/// (`std::mem::swap puts the reference from left in right.`), from the
+/// calls' MIR stores (`call_store_notes`).
+pub(super) fn set_given_call_store_notes(notes: BTreeMap<usize, String>) {
+    ARROW_CALL_STORE_NOTES.with(|t| *t.borrow_mut() = notes);
 }
 
 /// gd1: the given calls' effects on their reference arguments.
@@ -6048,6 +6056,7 @@ pub(super) fn render_given_arrows(
     ARROW_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_CALL_TITLES.with(|t| t.borrow_mut().clear());
     ARROW_REFERENCE_ARGUMENTS.with(|t| t.borrow_mut().clear());
+    ARROW_CALL_STORE_NOTES.with(|t| t.borrow_mut().clear());
     ARROW_IDENTITY.with(|t| t.borrow_mut().clear());
     ARROW_PATHS.with(|t| t.borrow_mut().clear());
     ARROW_LOANS.with(|t| t.borrow_mut().clear());
@@ -8211,7 +8220,8 @@ fn render_generic_arrow(
             } else {
                 hover_messages::arrow_call_title(external_event, function, from_variable, None, None)
             };
-            if let Some(note) = layout.call_store_notes.get(&id) {
+            let given_note = given_arrow(id).then(|| ARROW_CALL_STORE_NOTES.with(|t| t.borrow().get(&id).cloned())).flatten();
+            if let Some(note) = layout.call_store_notes.get(&id).or(given_note.as_ref()) {
                 // The call's own text may end mid-sentence or at a parenthesis.
                 if !title.ends_with('.') { title.push('.'); }
                 title.push(' ');

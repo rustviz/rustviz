@@ -26,6 +26,8 @@ pub(super) struct Evidence {
     pub protocol_calls: BTreeSet<Location>,
     pub protocol_consumers: BTreeMap<(usize, Location), BTreeSet<String>>,
     pub unrun_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
+    /// The blocks past a call that never returns (`blocks_after_never_returning_calls`).
+    pub diverged_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
     pub synthetic_places: BTreeMap<String, TransientPlace>,
     pub return_shared: bool,
     pub still_live_ends: BTreeSet<(Occurrence, usize)>,
@@ -465,6 +467,7 @@ impl Evidence {
         let body = &bwf.body;
         let running = crate::facts::draw_model::running_blocks(tcx, body);
         let mut out = Self {
+            diverged_blocks: crate::facts::draw_model::blocks_after_never_returning_calls(tcx, body),
             unrun_blocks: body.basic_blocks.indices().filter(|bb| !running.contains(bb)
                 || facts.skipped_closure_returns.contains_key(bb)).collect(),
             events: facts.rows.iter().flat_map(|r| r.facts.iter()

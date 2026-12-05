@@ -5625,6 +5625,19 @@ pub fn event_dot_branch_merge_move(
     my_name: &String, value: bool, mutable: bool, note: &str, by_cond: Option<&str>,
     cell: Option<&crate::facts::table::Cell>,
 ) -> String {
+    event_dot_branch_merge_move_on_paths(my_name, value, mutable, note, by_cond, cell, true, false)
+}
+
+/// `event_dot_branch_merge_move`, from the join's per-path facts: whether an
+/// arm moved the place (`moved_in_arm`; else it was moved above the
+/// branches, in a test or before them), and whether the scope-end clause
+/// can't be conditioned on "the branch that ran didn't move it" (`any_path`:
+/// every arm moved it, or a path moved it and assigned it again).
+#[expect(clippy::too_many_arguments, reason = "the join's facts")]
+pub fn event_dot_branch_merge_move_on_paths(
+    my_name: &String, value: bool, mutable: bool, note: &str, by_cond: Option<&str>,
+    cell: Option<&crate::facts::table::Cell>, moved_in_arm: bool, any_path: bool,
+) -> String {
     let my_name_fmt = styled_name_html(my_name);
     let reassigned = cell.and_then(|c| c.reassigned);
     let again = if reassigned.is_some() { " until it's assigned again" }
@@ -5636,6 +5649,8 @@ pub fn event_dot_branch_merge_move(
     let moved = if partial {
         let place = by_cond.unwrap_or("branches");
         format!("{my_name_fmt} may be partially moved above, so it can't be used as a whole after the {place}")
+    } else if !moved_in_arm && by_cond.is_none() {
+        format!("{my_name_fmt} may have been moved above, so it can't be used after the branches")
     } else {
         branch_merge_moved(&my_name_fmt, by_cond)
     };
@@ -5650,7 +5665,7 @@ pub fn event_dot_branch_merge_move(
         out.push_str(&format!(" If a panic unwinds before the assignment, cleanup can drop the resource {my_name_fmt} still holds."));
     }
     if reassigned != Some(true) {
-        let condition = if partial || by_cond.is_some() {
+        let condition = if partial || by_cond.is_some() || any_path || !moved_in_arm {
             format!("If execution reaches the end of {my_name_fmt}'s scope while it still holds its resource{holds}")
         } else {
             format!("If the branch that ran didn't move it, and execution reaches the end of {my_name_fmt}'s scope with the resource{holds} still held")

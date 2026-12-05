@@ -693,6 +693,21 @@ pub(crate) fn running_blocks<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTre
 pub(crate) fn running_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
     -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
 {
+    running_successors_with(tcx, body, true)
+}
+
+/// The blocks that run only past a call of a local closure that never
+/// returns: no path reaches them at runtime, though the borrow checker
+/// checks them (unlike an arm a constant switch never takes, which the
+/// drawing shows as checked).
+pub(crate) fn blocks_after_never_returning_calls<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> BTreeSet<rustc_middle::mir::BasicBlock> {
+    let running = running_successors_with(tcx, body, true);
+    running_successors_with(tcx, body, false).into_keys().filter(|b| !running.contains_key(b)).collect()
+}
+
+fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures: bool)
+    -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
+{
     use rustc_middle::mir::{Operand, START_BLOCK};
     let constant_of = |data: &rustc_middle::mir::BasicBlockData<'tcx>, op: &Operand<'tcx>| -> Option<u128> {
         let c = match op {
@@ -716,6 +731,9 @@ pub(crate) fn running_successors<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>)
                 None => targets.all_targets().to_vec(),
             },
             TerminatorKind::Unreachable => Vec::new(),
+            // (A call of a local closure whose MIR never returns, `(|| -> i32
+            // { panic!() })()`: nothing after it runs, `skipped_closure_returns`.)
+            TerminatorKind::Call { func, .. } if closures && super::body::closure_has_no_return(tcx, func) => Vec::new(),
             other => other.successors().filter(|s| !body.basic_blocks[*s].is_cleanup).collect(),
         };
         queue.extend(next.iter().copied());
@@ -1885,6 +1903,41 @@ pub(crate) fn lender_columns<'l>(lenders: impl Iterator<Item = &'l str>, column_
     out.sort();
     out.dedup();
     out
+}
+
+/// `OwnerWrite`: a store through `lhs` (`*_t = ..`) where `_t` is no
+/// variable, by the mutable loans every value `_t` holds here carries
+/// (following calls whose signature ties the result to the borrow:
+/// `get_mut`, `unwrap`, `index_mut`) and the drop elaboration of `*_t`.
+fn owner_write<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, flow: &ModelFlow<'_, 'tcx>,
+    lhs: Place<'tcx>, at: rustc_middle::mir::Location, row: usize) -> Option<OwnerWrite> {
+    let reference = Place::from(lhs.local);
+    let lenders: Vec<&str> = facts.loans.iter().filter(|l| l.kind == "mut")
+        .filter(|l| l.issue.is_some_and(|issue| flow.flow.always_carries(reference, at, issue, super::flow::Stop::Contents)))
+        .map(|l| l.lender.as_str()).collect();
+    let columns = lender_columns(lenders.into_iter(), |path| column_of(facts, path));
+    if columns.is_empty() { return None; }
+    let id = body.location_to_hir_id(at);
+    let (lhs_span, update) = std::iter::once(id).chain(tcx.hir_parent_id_iter(id)).find_map(|id| {
+        let rustc_hir::Node::Expr(expr) = tcx.hir_node(id) else { return None };
+        match expr.kind {
+            rustc_hir::ExprKind::AssignOp(_, l, _) => Some((l.span, true)),
+            rustc_hir::ExprKind::Assign(l, ..) => Some((l.span, false)),
+            _ => None,
+        }
+    })?;
+    if lhs_span.from_expansion() { return None; }
+    let place = tcx.sess.source_map().span_to_snippet(lhs_span).ok()?.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ty = lhs.ty(body, tcx).ty;
+    let drops_old = tcx.erase_and_anonymize_regions(ty).needs_drop(tcx, body.typing_env(tcx)) && body.basic_blocks.iter().any(|bb| {
+        !bb.is_cleanup && matches!(bb.terminator().kind, TerminatorKind::Drop { place, target, .. }
+            if super::places::same_place(place, lhs) && super::places::replacement_store(body, place, target) == Some(at))
+    });
+    let indexed = flow.flow.value(reference, at, super::flow::Stop::Contents).definite()
+        .and_then(|v| v.origin.call()).is_some_and(|call| matches!(&body[call.block].terminator().kind,
+            TerminatorKind::Call { func, .. } if func.const_fn_def().is_some_and(|(def, _)|
+                tcx.trait_of_assoc(def).is_some_and(|t| tcx.is_lang_item(t, rustc_hir::LangItem::IndexMut)))));
+    Some(OwnerWrite { row, at, columns, place, drops_old, update, indexed })
 }
 
 /// One body's indexes for the attachment rules.
@@ -3775,6 +3828,28 @@ pub(crate) struct ModelWrite {
     pub replacing_how: Option<&'static str>,
 }
 
+/// A store through a reference no variable holds (`*v.get_mut(0).unwrap() = ..`,
+/// `v[0] = ..`: a call's result), into what the columns it mutably borrows
+/// own: the written place as the student wrote it, and, from drop
+/// elaboration, whether the store drops the old value there first.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct OwnerWrite {
+    pub row: usize,
+    #[serde(skip)]
+    pub at: rustc_middle::mir::Location,
+    /// The columns whose values the reference mutably borrows (the lenders
+    /// of the mutable loans every value of the reference carries).
+    pub columns: Vec<String>,
+    /// The assignment's left side as written (`v[0]`, `*names.get_mut(0).unwrap()`).
+    pub place: String,
+    pub drops_old: bool,
+    /// A compound update (`+=`) rather than a store of a new value.
+    pub update: bool,
+    /// The reference comes from an `IndexMut` call, which panics instead of
+    /// returning for an index out of bounds: the store runs only if it returns.
+    pub indexed: bool,
+}
+
 /// A pattern binding borrows a projected payload at this assignment. Its
 /// parent loan may have started at the match head; that is a different effect.
 #[derive(Clone, Debug, Serialize)]
@@ -3824,6 +3899,28 @@ pub(crate) struct TempMoveModel {
     pub to: Option<String>,
     /// What the temporary still owns after it.
     pub after: super::schema::TempValue,
+    /// The whole value moves into a larger temporary this move creates
+    /// (`(z, ((pair(), 0), 0))`'s tuples): how a text names that value, and
+    /// whether what stays of it there is dropped with the outermost one
+    /// (no later move takes that one whole).
+    pub staged_in: Option<(String, bool)>,
+}
+
+/// `TempMoveModel::staged_in`: a whole move into an aggregate temporary
+/// that the move itself creates, followed through each enclosing
+/// temporary built the same way (`TempInfo::created_at`).
+fn staged_in<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, m: &super::schema::TempMove) -> Option<(String, bool)> {
+    let staging = |m: &super::schema::TempMove| m.from.projection.is_empty().then_some(m.into.as_ref()).flatten()
+        .and_then(|into| facts.temporary(into.local)).filter(|c| c.created_at == [m.at]);
+    let container = staging(m)?;
+    let noun = aggregate_noun(tcx, body.local_decls[container.local].ty)?;
+    let mut outer = container;
+    let mut seen = BTreeSet::from([outer.local]);
+    while let Some(next) = outer.moves.iter().find_map(|m| staging(m)) {
+        if !seen.insert(next.local) { break; }
+        outer = next;
+    }
+    Some((noun, !outer.moves.iter().any(|m| m.from.projection.is_empty())))
 }
 
 /// A fact effect the model does not place, and why.
@@ -4013,6 +4110,8 @@ pub(crate) struct BodyModel {
     pub return_paths: Vec<edge_truth::ReturnPath>,
     /// Explicit and write-through-reference writes in this body.
     pub writes: Vec<ModelWrite>,
+    /// Writes through a reference no variable holds (`OwnerWrite`).
+    pub owner_writes: Vec<OwnerWrite>,
     pub payload_borrows: Vec<PayloadBorrow>,
     /// Tracked temporaries keyed by MIR local index (`Lender::Temporary`).
     pub temporaries: BTreeMap<usize, TempPlaceModel>,
@@ -6243,6 +6342,7 @@ impl BodyModel {
         // Explicit writes from `facts.writes`, plus MIR indirect writes
         // through `&mut` references, carried into the model.
         let mut writes: Vec<ModelWrite> = Vec::new();
+        let mut owner_writes: Vec<OwnerWrite> = Vec::new();
         let mut payload_borrows = Vec::new();
         for group in facts.writes.values() {
             for w in group {
@@ -6311,6 +6411,9 @@ impl BodyModel {
                                 direct: false,
                                 replacing_how: None,
                             });
+                        } else if let Some(w) = owner_write(tcx, body, facts, &flow, lhs, at, row) {
+                            found.extend(w.columns.iter().cloned().map(|c| (c, "Init")));
+                            owner_writes.push(w);
                         }
                     }
                 } else {
@@ -8026,7 +8129,7 @@ impl BodyModel {
                 moves: temp.moves.iter().filter(|m| m.from.local == temp.local).map(|m| TempMoveModel {
                     at: m.at, whole: m.from.projection.is_empty(),
                     part: m.field.clone().filter(|_| !m.from.projection.is_empty()),
-                    to: m.to.clone(), after: m.after,
+                    to: m.to.clone(), after: m.after, staged_in: staged_in(tcx, body, facts, m),
                 }).collect(),
             });
         }
@@ -8587,7 +8690,7 @@ impl BodyModel {
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
-            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, payload_borrows, temporaries, synthetic_types, identity,
+            return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, constructions, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
