@@ -733,59 +733,115 @@ fn chain_bindings_side_by_side(evs: &[ExternalEvent], pairs: &[(u64, u64)]) -> b
     })
 }
 
+/// An arrow's two ends, for comparing arrows of one line: a column (or a
+/// call's function) by its hash, the caller as `None`.
+type ArrowEnds = (Option<u64>, Option<u64>);
+
+fn arrow_ends(e: &ExternalEvent) -> Option<ArrowEnds> {
+    let end = |t: &ResourceTy| match t {
+        ResourceTy::Caller => Some(None),
+        t => t.extract_rap().map(|r| Some(*r.hash())),
+    };
+    let (from, to) = ResourceAccessPoint_extract(e);
+    Some((end(from)?, end(to)?))
+}
+
 /// Whether two arrows of one line can be drawn on one track: arrows of
 /// the same kind going the same way out of one variable (a fan-out, `z`
 /// lending to `p.a` and `p.b`) or into one (a fan-in, `p.a` and `p.b`
 /// giving `z` its resource back). Their shared stretch then reads as one
 /// arrow that forks. Columns are laid out in declaration (hash) order,
 /// with a struct's fields right after it, so the hashes give the
-/// direction.
+/// direction. (The walk's arrows: two with both ends the same are one
+/// arrow of the default renderer's. The single renderer's instances, one
+/// per distinct effect, never share one: `Tracks::Instances`.)
 fn arrows_share_track(a: &ExternalEvent, b: &ExternalEvent) -> bool {
-    let ends = |e: &ExternalEvent| -> Option<(u64, u64)> {
-        let (from, to) = ResourceAccessPoint_extract(e);
-        Some((*from.extract_rap()?.hash(), *to.extract_rap()?.hash()))
-    };
-    let (Some((af, at)), Some((bf, bt))) = (ends(a), ends(b)) else { return false };
+    let (Some((Some(af), Some(at))), Some((Some(bf), Some(bt)))) = (arrow_ends(a), arrow_ends(b)) else { return false };
     std::mem::discriminant(a) == std::mem::discriminant(b)
         && (af < at) == (bf < bt)
         && (af == bf || at == bt)
 }
 
-/// The tracks of the arrows on one line of a struct write with reference
-/// fields (#624). `p = P { a: &z, b: &z };` over `P { a: &x, b: &y }` has
-/// four arrows (x's and y's borrows returned from `p.a` and `p.b`, `z`
-/// lent to both), and each arrow after the first used to dip a whole row
-/// lower, with a row inserted for it: the line grew four rows tall, and
-/// the code below it moved away from its rows. Here arrows that fan out
-/// of or into one variable share a track (`arrows_share_track`), and
-/// tracks are half a row apart, so that line takes two rows.
+/// Which arrows of a line `line_tracks` puts on tracks.
+#[derive(Clone, Copy)]
+pub(super) enum Tracks<'a> {
+    /// Every arrow of a struct write with reference fields (#624).
+    StructWrite,
+    /// geo6 (d), D50: the single renderer's arrow instances (one per
+    /// distinct effect, `ArrowInstance`) drawn with the same kind, ends
+    /// and row; by event id, whether two are distinct transfers.
+    Instances(&'a dyn Fn(usize, usize) -> bool),
+}
+
+/// The tracks of the arrows on one line, half a row apart (the rows they
+/// take below it: `half_row_tracks_extra_rows`). Returns each tracked
+/// arrow's id with its track (0 is the line's own row), and the number of
+/// tracks.
 ///
-/// Applies when every arrow on the line is between two variables and has
-/// a struct field at one end. Returns each arrow's id with the id of its
-/// track's first arrow, and the number of tracks.
-fn struct_write_tracks(evs: &[ExternalEvent]) -> Option<(Vec<(usize, usize)>, usize)> {
+/// - `StructWrite`: `p = P { a: &z, b: &z };` over `P { a: &x, b: &y }`
+///   has four arrows (x's and y's borrows returned from `p.a` and `p.b`,
+///   `z` lent to both), and each arrow after the first used to dip a whole
+///   row lower, with a row inserted for it: the line grew four rows tall,
+///   and the code below it moved away from its rows. Here arrows that fan
+///   out of or into one variable share a track (`arrows_share_track`), so
+///   that line takes two rows. Applies when every arrow on the line is
+///   between two variables and has a struct field at one end.
+/// - `Instances`: arrows with the same kind and both ends the same that
+///   are distinct transfers (`Self { width: size, height: size }` copies
+///   `size` to the caller twice): drawn on one track they would lie on
+///   each other, so each takes a track of its own, in the line's order.
+///   Function endpoints (a call, the caller) are tracked too. One that is
+///   no other's distinct instance isn't tracked; two events of one
+///   transfer share a track.
+pub(super) fn line_tracks(evs: &[ExternalEvent], which: Tracks<'_>) -> Option<(Vec<(usize, usize)>, usize)> {
     if evs.len() < 2 {
         return None;
     }
     let mut tracks: Vec<Vec<&ExternalEvent>> = Vec::new();
     let mut out = Vec::new();
+    if let Tracks::Instances(distinct) = which {
+        // (Per kind and ends, its tracks: the ids on each.)
+        let mut groups: Vec<((std::mem::Discriminant<ExternalEvent>, ArrowEnds), Vec<Vec<usize>>)> = Vec::new();
+        for e in evs {
+            let Some(ends) = arrow_ends(e) else { continue };
+            let (key, id) = ((std::mem::discriminant(e), ends), e.get_id());
+            let Some((_, group)) = groups.iter_mut().find(|(k, _)| *k == key) else {
+                groups.push((key, vec![vec![id]]));
+                continue;
+            };
+            match group.iter_mut().find(|t| t.iter().any(|&o| !distinct(o, id))) {
+                Some(t) => t.push(id),
+                None => group.push(vec![id]),
+            }
+        }
+        let n = groups.iter().map(|(_, t)| t.len()).max().filter(|&n| n > 1)?;
+        out.extend(groups.iter().filter(|(_, t)| t.len() > 1)
+            .flat_map(|(_, t)| t.iter().enumerate().flat_map(|(k, ids)| ids.iter().map(move |&id| (id, k)))));
+        return Some((out, n));
+    }
     for e in evs {
         let (ResourceTy::Value(from), ResourceTy::Value(to)) = ResourceAccessPoint_extract(e) else { return None };
         if from.is_fn() || to.is_fn() || !(from.is_member() || to.is_member()) || from.hash() == to.hash() {
             return None;
         }
-        match tracks.iter_mut().find(|t| t.iter().all(|o| arrows_share_track(o, e))) {
+        match tracks.iter().position(|t| t.iter().all(|o| arrows_share_track(o, e))) {
             Some(t) => {
-                out.push((e.get_id(), t[0].get_id()));
-                t.push(e);
+                out.push((e.get_id(), t));
+                tracks[t].push(e);
             }
             None => {
-                out.push((e.get_id(), e.get_id()));
+                out.push((e.get_id(), tracks.len()));
                 tracks.push(vec![e]);
             }
         }
     }
     Some((out, tracks.len()))
+}
+
+/// `VisualizationData::arrow_tracks`'s entries for a line's tracks
+/// (`line_tracks`): each arrow with the id of its track's first arrow.
+fn track_firsts(tracks: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    tracks.iter().map(|&(id, t)| (id, tracks.iter().find(|&&(_, u)| u == t).map_or(id, |&(first, _)| first))).collect()
 }
 
 /// Rows a line's arrows on `n` tracks half a row apart reach below the
@@ -1439,8 +1495,8 @@ pub fn mutate_branch_lines(
                             }
                         }
                         let mut ev_len = if back.is_empty() { stacked_arrow_rows(&front, false) } else { ev.len() - 1 };
-                        if let Some((tracks, n)) = struct_write_tracks(&front).filter(|_| back.is_empty()) {
-                            arrow_tracks.extend(tracks);
+                        if let Some((tracks, n)) = line_tracks(&front, Tracks::StructWrite).filter(|_| back.is_empty()) {
+                            arrow_tracks.extend(track_firsts(&tracks));
                             ev_len = half_row_tracks_extra_rows(n);
                         }
                         if is_param_value_line(&ev) {
@@ -2262,8 +2318,8 @@ fn place_external_events(source_rs_str: &str, visualization_data: &mut Visualiza
                     // the same job — reuse them instead of stacking our
                     // own on top, which produces an awkward double gap.
                     let mut needed = if back.is_empty() { stacked_arrow_rows(&front, true) } else { ev.len() - 1 };
-                    if let Some((tracks, n)) = struct_write_tracks(&front).filter(|_| back.is_empty()) {
-                        visualization_data.arrow_tracks.extend(tracks);
+                    if let Some((tracks, n)) = line_tracks(&front, Tracks::StructWrite).filter(|_| back.is_empty()) {
+                        visualization_data.arrow_tracks.extend(track_firsts(&tracks));
                         needed = half_row_tracks_extra_rows(n);
                     }
                     if is_param_value_line(&ev) {
