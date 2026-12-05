@@ -2504,6 +2504,11 @@ pub(crate) struct ModelBoundary {
     /// `partly`).
     #[serde(skip)]
     pub round_state: Option<&'static str>,
+    /// geo6e: a loop test's own join where the loop's exits meet: the
+    /// state they merge into, read before the exits' tails drop the place
+    /// (a scrutinee temporary dropped on the way out).
+    #[serde(skip)]
+    pub exits_state: Option<Permission>,
     /// geoM: that join is a loop's exit row, where its exits meet.
     pub looped_exit: Option<LoopSpan>,
     /// geoM: that entry join is the borrow checker's path from an earlier
@@ -2534,7 +2539,7 @@ impl Default for ModelBoundary {
         Self { sample: None, ends: Vec::new(), last_uses: Vec::new(), row: 0, leg: String::new(), changed: false, selection: Selection::Effect, attachment: None, at: None,
             effects: BTreeSet::new(), drops: Vec::new(), reassigned_value: false,
             structure: "row", arms: Vec::new(), point: None, rank: 0, branch: None, route: None, loans: BTreeSet::new(),
-            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, round_state: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, sites: Vec::new() }
+            occurrences: Vec::new(), parent_store: false, assigned_part: None, unbound: false, staged: None, binds: None, looped: None, pass_scope: false, jumps_to: None, merge: false, entry: false, entering: Vec::new(), looped_exit: None, round_state: None, exits_state: None, imaginary: false, merge_cause: None, after_join: None, call: None, never_returns: None, sites: Vec::new() }
     }
 }
 
@@ -10285,9 +10290,41 @@ impl BodyModel {
         // join row) is where the loop's exits meet: the test's false edge
         // and every `break`. Its mark states the state they merge into
         // (text only: `looped_exit` is read by the dot's sentence).
+        let tail_drops: Vec<(String, usize, rustc_middle::mir::Location)> = boundaries.iter()
+            .filter(|o| o.effects.iter().any(|e| matches!(e, EffectKind::Drop | EffectKind::TempDrop | EffectKind::StorageDead)))
+            .filter_map(|o| Some((o.leg.clone(), o.row, o.at?))).collect();
         for b in boundaries.iter_mut().filter(|b| b.structure == "join" && !b.merge && b.looped_exit.is_none()) {
             let Some(pb) = b.branch.as_ref().and_then(|key| plan_branches.get(key)) else { continue };
-            b.looped_exit = routes.loops.iter().find(|lp| lp.ends && !lp.bare && Some(lp.head) == pb.fork && lp.end == b.row).copied();
+            let Some((i, lp)) = routes.loops.iter().enumerate().find(|(_, lp)| lp.ends && !lp.bare && Some(lp.head) == pb.fork && lp.end == b.row) else { continue };
+            b.looped_exit = Some(*lp);
+            // (geo6e: the state they merge into is the table's cell where
+            // they have met: the leg's first point past the loop, outside
+            // its blocks (an exit edge drawn on the closing row runs inside
+            // it, a let-chain test's failing part's), and, where the loop
+            // has several first locations past it, one no one of them
+            // dominates.)
+            // (Its state merges the leg's points from the closing row to
+            // there, less those at or past a drop of the place the dot
+            // states, the exits' tails: what they merge is what reaches it.)
+            if let Some((blocks, exit_at)) = routes.loop_exits.get(&i).filter(|_| b.point.is_none()) {
+                let Some(points) = lane_points.get(&b.leg) else { continue };
+                let met = |at: &rustc_middle::mir::Location| !blocks.contains(&at.block) && (exit_at.len() < 2 || !exit_at.iter().any(|e| after_join(*at, *e)));
+                // (On the join's own row: past it the leg runs the code
+                // after the loop, and an exit that leaves the function, a
+                // `?` in the head, never meets the others.)
+                let Some(end) = points.iter().position(|o| o.row == b.row && o.at.as_ref().is_some_and(met)) else { continue };
+                b.point = points[end].at.map(SegmentPoint::Before);
+                let dropped = |at: rustc_middle::mir::Location| tail_drops.iter().any(|(leg, row, d)| *leg == b.leg && *row == b.row && after_join(at, *d));
+                // (Nor an exit's tail, `DrawObs::exit`: a `?` or `return`
+                // in the loop never reaches where its exits meet.)
+                let on_tail = |o: &Observation| match arena.get(o.site).origin {
+                    sites::SiteOrigin::Mir { sample, .. } => observations.iter().any(|d| d.sample == sample && d.exit.is_some()),
+                    _ => false,
+                };
+                let states: Vec<Permission> = points[..=end].iter().filter(|o| o.row >= b.row && o.at.is_some_and(|at| !dropped(at)) && !on_tail(o))
+                    .filter_map(|o| o.state.clone()).map(|p| Permission { reference_live: None, ..p }).collect();
+                b.exits_state = merge_permissions(&states);
+            }
         }
         let cover = cover_spans(&legs, &plan_branches, &unobserved_rows, &cell_after, &carried);
         // geoM (M1): a loop's test that divides the place (`while`, `while

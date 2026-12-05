@@ -67173,3 +67173,27 @@ fn geo6e_a_break_targets_merge_where_the_routes_meet() {
         }
     }
 }
+
+/// cx-rv3-geo6e (REASSIGN.F2): in `while let Some(x) = it.next() && { let
+/// w = s; drop(w); x > 0 } { s = … }` the body runs only after the test's
+/// block moved s, so the store at L16 drops nothing (a Drop-printing probe
+/// prints nothing there; reading s before it is E0382). The dot also said
+/// "Its previous resource is dropped here if it still holds it", from the
+/// drawn state that merges the test's exit path. And where the loop's
+/// exits meet (L17), s may have been moved (E0382 on a use there), not
+/// "On every path that reaches this point, s holds its resource": the
+/// join's state is the merge of the exits on its row, before the exits'
+/// tails drop the place, not the row's first point (one exit's edge).
+#[test]
+fn geo6e_a_loop_test_join_states_where_its_exits_meet() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("edition2024/while_cond_move_968").timeline_panel_string();
+    check_review_tip(&svg, "s@L16:dot:", &["Its previous value was moved out earlier, so nothing is dropped"], &["dropped here if it still holds it"]);
+    check_review_tip(&svg, "s@L17:dot:branch_join", &["may have been moved out"], &["On every path that reaches this point, s holds"]);
+    let svg = run_with_local_backend("geor_break_port").timeline_panel_string();
+    check_review_tip(&svg, "s@L15:dot:branch_join", &["can't prove that s holds a value"], &["On every path that reaches this point, s holds"]);
+    let svg = run_with_local_backend("p4_loop_continuation").timeline_panel_string();
+    check_review_tip(&svg, "item@L19:dot:branch_join", &["Part of item may have been moved out"], &[]);
+    let svg = run_with_local_backend("rv3_issues/1792_while_let_failed_pattern_temp").timeline_panel_string();
+    check_review_tip(&svg, "(temporary)@L7:dot:", &["holds its resource"], &["moved out on every path"]);
+}

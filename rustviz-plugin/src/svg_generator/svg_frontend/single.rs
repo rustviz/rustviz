@@ -5642,7 +5642,10 @@ impl<'a> Ctx<'a> {
             .and_then(|o| o.cell.ok()));
         // (The join's own observation, by its site; else the stroke that
         // goes on from it, on the lane a jump into it arrives on.)
-        let merged = exits_meet.and_then(|o| o.state.clone())
+        // (geo6e: the model's merge of the loop's exits, `exits_state`,
+        // first: the row's first point can be one exit's edge before the
+        // others meet it.)
+        let merged = b.exits_state.clone().or_else(|| exits_meet.and_then(|o| o.state.clone()))
             .or_else(|| self.place.observations.values().flatten().find(|o| b.sites.contains(&o.site)).and_then(|o| o.state.clone()))
             .or_else(|| self.place.observations.get(&b.leg).and_then(|ps| ps.iter().filter(|o| o.row == b.row && o.state.is_some()).last())
                 .and_then(|o| o.state.clone()).filter(|_| !b.sites.iter().any(|s| self.place.observations.values().flatten().any(|o| o.site == *s)) && b.looped_exit.is_none()))
@@ -7810,7 +7813,13 @@ impl<'a> Ctx<'a> {
                             } else { "" };
                             lines.push(format!("{n} acquires ownership of a new resource. Rust drops the initialized parts of its previous value.{flag}"));
                             if can_draw_drop { draw_drop = true; }
-                        } else if how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe") {
+                        // (geo6e, REASSIGN.F2: the drawn state before
+                        // the row can merge paths the store is not on, a
+                        // `while` test's exit; where the facts' drop at the
+                        // store finds nothing to drop on every path that
+                        // reaches it, that is what is stated, REASSIGN.R2.)
+                        } else if how == Some("drops_if_init") || before.is_some_and(|p| p.init == "maybe")
+                            && !b.drops.iter().filter(|d| d.at_reassign).all(|d| d.how == "nothing_to_drop") {
                             let mut text = hm::event_dot_owner_drop_at_reassign_if_initialized(name, &self.drop_note_for(local));
                             if flagged { text.push_str(" Rust tracks this with a runtime drop flag."); }
                             lines.push(text);
