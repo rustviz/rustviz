@@ -1600,7 +1600,10 @@ impl<'a, 'tcx> Cx<'a, 'tcx> {
                     },
                     _ => None,
                 };
-                if let (Some(part), Rvalue::Use(o), true) = (part, rv, single) {
+                // (A part of a temporary aggregate goes only where that field
+                // goes, a move's too: `let (x, _) = (s, q)` moves q into the
+                // tuple's unbound field 1, not into x.)
+                if let (Some(part), Rvalue::Use(o), true) = (part, rv, crate::svg_generator::svg_frontend::timeline_panel::single::enabled()) {
                     if let Some((f, exact)) = field_read(o) {
                         if f != part { continue; }
                         if exact && best.is_none() {

@@ -559,11 +559,13 @@ pub(super) fn holder_req(ctx: &Ctx<'_>, cell: Option<&Cell>, kind: &'static str,
     }
 }
 
-fn holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeSet<String> {
+fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
         let info = ctx.table.loan(ctx.body.function, lent.loan);
-        let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_names.get(&lent.loan).cloned()).flatten();
+        // (The `for` loop's iterator holds it only inside the loop.)
+        let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_names.get(&lent.loan).cloned()
+            .filter(|_| ix.evidence.in_iterator_rows(lent.loan, row))).flatten();
         if let Some(names) = iterator {
             let holder = crate::expr_visitor_utils::display_text(&lent.holder);
             let written = with_index(ctx.body.function.body, |ix| ix.vars.iter().any(|v| v.name == lent.holder)
@@ -728,7 +730,7 @@ pub(super) fn stroke(
         if u != "full" { m.required.push(req("OWN.R2", kind, "usable", &[u])); }
         if let Some(cell) = cell {
             if state.shared || state.mutable {
-                let hs = holders(ctx, cell);
+                let hs = holders(ctx, cell, row);
                 if hs.len() == 1 {
                     let h = hs.iter().next().cloned().unwrap_or_default();
                     m.required.push(holder_req(ctx, Some(cell), kind, &h));
@@ -1240,6 +1242,13 @@ pub(super) fn dot(
                         // say which kept it here.)
                         let ever = ctx.table.loan(ctx.body.function, end.loan).map(|info| info.holders.clone()).unwrap_or_default();
                         let live: Vec<String> = ever.iter().filter(|n| end.holders.iter().any(|h| h.live && h.place.name == **n)).cloned().collect();
+                        // (Not a binding never bound on the end's path: the `else`
+                        // of `if let Some(x) = v.first()`, where the call's
+                        // borrow ends, below.)
+                        let scrutinee = end.holders.is_empty() && ctx.body.scrutinee_loans.contains_key(&end.loan);
+                        let bound: Vec<String> = ever.iter().filter(|h| !scrutinee && super::bound_on_path(ctx.body, h, &end.leg)).cloned().collect();
+                        let unbound = !ever.is_empty() && bound.is_empty();
+                        let ever = bound;
                         let kept = if !live.is_empty() { live } else if end.holders.is_empty() && ever.len() == 1 { ever } else { Vec::new() };
                         if named.is_empty() && consumers.is_some() && !kept.is_empty() {
                             kept
@@ -1247,7 +1256,8 @@ pub(super) fn dot(
                             consumers.unwrap().into_iter().collect()
                         } else if named.is_empty() && !with_index(ctx.body.function.body,
                             |ix| ix.evidence.protocol_calls.contains(&end.occurrence.at)).unwrap_or(false) {
-                            ctx.table.loan(ctx.body.function, end.loan).and_then(|info| info.to_call.clone()).into_iter().collect()
+                            ctx.table.loan(ctx.body.function, end.loan).and_then(|info| info.to_call.clone())
+                                .or_else(|| unbound.then(|| super::loan_call(ctx.body, end.loan)).flatten()).into_iter().collect()
                         } else { named }
                     }
                 };
