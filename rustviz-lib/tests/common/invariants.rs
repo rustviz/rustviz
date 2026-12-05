@@ -107,6 +107,10 @@ pub const INVARIANTS: &[(&str, &str)] = &[
       reference or what it was copied/moved from, no mutable lend on the lender)"),
     ("self-borrow",
      "a borrow arrow from a column to itself"),
+    ("arrow-effects-folded",
+     "one arrow states two transfers that are not one (two reads of one place, two calls' results) \
+      with no decision folding them cited (`data-rv-fold`), or two arrows draw one effect: arrows \
+      with the same ends number the distinct effects (D50)"),
     ("field-outlives-moved-struct",
      "a struct column is moved away as a whole, but a field's column goes on as if it still \
       held its value"),
@@ -225,6 +229,9 @@ struct Arrow {
     tip: String,
     columns: Option<(String, String)>,
     identity: LoanIdentity,
+    /// `data-rv-effect`'s tokens, and the decision `data-rv-fold` cites.
+    effects: Vec<String>,
+    fold: Option<String>,
 }
 
 /// Compiler loan identities are local to a body. Keep the effect role:
@@ -391,6 +398,8 @@ pub fn parse(svg: &str) -> Fig {
                     tip: plain(&a("data-tooltip-text")),
                     columns,
                     identity: LoanIdentity::read(n),
+                    effects: a("data-rv-effect").split_whitespace().map(str::to_owned).collect(),
+                    fold: n.attribute("data-rv-fold").map(str::to_owned),
                 });
             }
             "header" => {
@@ -659,6 +668,44 @@ fn is_for_head(src: &str, line: u32) -> bool {
 }
 
 /// Every violation in one timeline: (invariant, what and where).
+/// D50 (`arrow-effects-folded`): an arrow draws one transfer. From its
+/// `data-rv-effect` tokens (`{role}@{location}[~{successor}][^{exit}]/{slot}`),
+/// two transfers that can't be one are two reads of one place (a `Move` or
+/// `Copy` of the same place slot at two locations: `Self { width: size,
+/// height: size }`) or two calls' results (`Init`s of `result` at two
+/// call locations), unless a decision folding them is cited
+/// (`data-rv-fold`). A value carried through a temporary (`_5 = move s`
+/// then `take(move _5)`) reads `s` once, its call operand `op0` after:
+/// one transfer. And no two arrows with the same id draw one effect.
+fn effects_folded(arrows: &[Arrow]) -> Vec<String> {
+    let mut out = Vec::new();
+    let parse = |t: &str| -> Option<(String, String, String)> {
+        let (role, rest) = t.split_once('@')?;
+        let (occurrence, slot) = rest.rsplit_once('/')?;
+        let at = occurrence.split(['~', '^']).next()?;
+        Some((role.to_owned(), at.to_owned(), slot.to_owned()))
+    };
+    for a in arrows.iter().filter(|a| a.fold.is_none()) {
+        let tokens: Vec<_> = a.effects.iter().filter_map(|t| Some((t, parse(t)?))).collect();
+        let two = |(role, at, slot): &(String, String, String), (r, l, s): &(String, String, String)| l != at && s == slot && r == role
+            && (matches!(role.as_str(), "Move" | "Copy") && slot.starts_with(['_', '(']) || role == "Init" && slot == "result");
+        if let Some((x, y)) = tokens.iter().enumerate()
+            .find_map(|(i, (x, p))| tokens[i + 1..].iter().find(|(_, q)| two(p, q)).map(|(y, _)| (x, y))) {
+            out.push(format!("{} folds {x} and {y}: {}", a.id, short(&a.tip)));
+        }
+    }
+    let mut drawn: HashMap<(String, &str), &str> = HashMap::new();
+    for a in arrows {
+        let base = a.id.split('#').next().unwrap_or(&a.id).to_owned();
+        for t in &a.effects {
+            if let Some(other) = drawn.insert((base.clone(), t.as_str()), a.id.as_str()) {
+                if other != a.id { out.push(format!("{other} and {} both draw {t}", a.id)); }
+            }
+        }
+    }
+    out
+}
+
 pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = super::geometry::check(&fig.geo);
     if !fig.missing_boundaries.is_empty() {
@@ -894,6 +941,7 @@ pub fn check(fig: &Fig, src: &str) -> Vec<(&'static str, String)> {
     }
 
     // Arrows.
+    out.extend(effects_folded(&fig.arrows).into_iter().map(|w| ("arrow-effects-folded", w)));
     let mut arrows: Vec<&Arrow> = fig.arrows.iter().collect();
     arrows.sort_by_key(|a| a.line);
     let is_borrow = |e: &str| e == "static_borrow" || e == "mutable_borrow";
@@ -1461,5 +1509,30 @@ mod unit {
         // dot the column really ends on.
         let after = [diverges.replace("y2=\"155\"", "y2=\"215\""), dot("n", 1, 215, "static_lend static_reacquire", false, "r")].concat();
         assert_eq!(invs(&after), vec!["column-ends-without-scope-end"]);
+    }
+
+    /// D50 (`arrow-effects-folded`), with the mutation control: c5_08's
+    /// `Self { width: size, height: size }` drawn as one arrow of both
+    /// copies (the folded drawing before geo6b1) is caught; as two arrows,
+    /// or one citing a decision that folds them, it isn't.
+    #[test]
+    fn an_arrow_folding_two_transfers_is_caught() {
+        let with = |mark: String, attrs: &str| mark.replace("/>", &format!(" {attrs}/>"));
+        let folded = |attrs: &str| invs(&with(arrow("size", "caller", "copy", 8), attrs)).contains(&"arrow-effects-folded");
+        // (Two copies of one place, two calls' results.)
+        assert!(folded(r#"data-rv-effect="Copy@bb0[1]/_1 Copy@bb0[3]/_1""#));
+        assert!(folded(r#"data-rv-effect="Init@bb0[2]~bb1[0]/result Init@bb1[1]~bb2[0]/result""#));
+        // (One copy each; a value carried into a call; a reborrow's two loans.)
+        assert!(!folded(r#"data-rv-effect="Copy@bb0[1]/_1""#));
+        assert!(!folded(r#"data-rv-effect="Move@bb0[1]/_1 Move@bb0[2]~bb1[0]/op0""#));
+        assert!(!folded(r#"data-rv-effect="Borrow@bb0[1]/loan1 Borrow@bb0[2]/loan2""#));
+        // (Alternatives on exclusive paths, D10.)
+        assert!(!folded(r#"data-rv-effect="Copy@bb1[1]/_1 Copy@bb4[1]/_1" data-rv-fold="D10""#));
+        let two = [with(arrow("size", "caller", "copy", 8), r#"data-rv-effect="Copy@bb0[1]/_1""#),
+                   with(arrow("size", "caller", "copy", 8), r#"data-rv-effect="Copy@bb0[3]/_1""#).replace(":arrow:copy\"", ":arrow:copy#2\"")].concat();
+        assert!(!invs(&two).contains(&"arrow-effects-folded"));
+        // (One effect drawn by two arrows.)
+        let twice = two.replace("Copy@bb0[3]/_1", "Copy@bb0[1]/_1");
+        assert!(invs(&twice).contains(&"arrow-effects-folded"));
     }
 }

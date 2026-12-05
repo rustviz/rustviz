@@ -61,9 +61,10 @@ pub struct Rv {
 /// on its marks: the sites (`{body}:{site}` tokens of the body's site
 /// arena), effects (`draw_model::sites::effect_token`) and loans
 /// (borrowck indices) a mark stands for, a stroke's or arrow's endpoint
-/// sites, the source of a clause with no site, and a stroke's planner
-/// rules. The default renderer writes none.
-pub const IDENTITY_ATTRS: [&str; 7] = ["site", "effect", "loan", "from-site", "to-site", "origin", "rule"];
+/// sites, the source of a clause with no site, a stroke's planner rules,
+/// and the decision that folds an arrow's transfers. The default renderer
+/// writes none.
+pub const IDENTITY_ATTRS: [&str; 8] = ["site", "effect", "loan", "from-site", "to-site", "origin", "rule", "fold"];
 
 /// The identity attributes for `Rv::identity`, each written only when it
 /// has a value.

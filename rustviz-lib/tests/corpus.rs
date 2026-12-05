@@ -67569,3 +67569,109 @@ fn tr1_the_transfer_census_types_each_class() {
         assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
     }
 }
+
+/// The arrows of a timeline whose id starts with `prefix` (`#n` suffixes
+/// kept): id, tooltip, `data-rv-effect`, `data-rv-fold` and the shaft's
+/// points.
+fn geo6b1_arrows(svg: &str, prefix: &str) -> Vec<(String, String, String, Option<String>, String)> {
+    let doc = roxmltree::Document::parse(svg).expect("timeline svg parses");
+    doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("arrow")
+        && n.attribute("data-rv-id").is_some_and(|id| id.starts_with(prefix)))
+        .map(|n| {
+            let tip = n.attribute("data-tooltip-text").unwrap_or("");
+            let mut plain = String::new();
+            let mut tag = false;
+            for c in tip.chars() {
+                match c { '<' => tag = true, '>' => tag = false, c if !tag => plain.push(c), _ => {} }
+            }
+            let shaft = n.descendants().find(|c| c.attribute("class").is_some_and(|k| k.contains("arrow-shaft")))
+                .and_then(|c| c.attribute("points").or(c.attribute("d"))).unwrap_or("").to_owned();
+            (n.attribute("data-rv-id").unwrap_or("").to_owned(), plain, n.attribute("data-rv-effect").unwrap_or("").to_owned(),
+                n.attribute("data-rv-fold").map(str::to_owned), shaft)
+        }).collect()
+}
+
+/// cx-rv3-geo6b1 (geo6 B1, D50): distinct effects with the same kind,
+/// ends and row are distinct arrows, each stating its own transfer, on
+/// parallel shafts (no two coincide).
+/// - c5_08 (Book): `Self { width: size, height: size }` copies `size` twice
+///   (`_0 = Rectangle { width: copy _1, height: copy _1 }`, probe
+///   `copies.mir`); one arrow used to state both.
+/// - 1572: `if c { s2.len() } else { m2.len() }` gives n the value of one
+///   of two calls; one arrow said "returned by s2.len" for both paths.
+/// - 1285: `[String::from("a"), String::from("b"), String::from("c")]`:
+///   three results into three elements, each its own arrow.
+/// - 1805: an or-pattern's guard runs once per matching alternative (probe
+///   `guard_twice.rs` prints "drop first", then "drop second" in the second
+///   run), so `drop(s)` in `0 | 0..=1 if { .. }` is two moves.
+/// - Alternatives on exclusive paths (`Ok(s) | Err(s)`) are one arrow that
+///   cites the decision folding them (D10).
+#[test]
+fn geo6b1_distinct_effects_with_the_same_ends_are_parallel_arrows() {
+    if !single_mode() { return; }
+    let shafts_differ = |arrows: &[(String, String, String, Option<String>, String)]| {
+        let shafts: BTreeSet<&str> = arrows.iter().map(|a| a.4.as_str()).collect();
+        assert_eq!(shafts.len(), arrows.len(), "two shafts coincide: {arrows:?}");
+    };
+    let svg = run_with_local_backend("book/c5_08_assoc_fn_square").timeline_panel_string();
+    let arrows = geo6b1_arrows(&svg, "size>caller@L8:");
+    assert_eq!(arrows.len(), 2, "{arrows:?}");
+    for field in ["width", "height"] {
+        let text = format!("Copy from size to field {field} of the return value for the caller");
+        assert!(arrows.iter().any(|a| a.1 == text && a.2.split_whitespace().count() == 1), "{text}: {arrows:?}");
+    }
+    assert!(arrows.iter().all(|a| !a.1.contains("; Copy from size")), "{arrows:?}");
+    shafts_differ(&arrows);
+
+    let svg = run_with_local_backend("rv3_issues/1572_oneline_if_end_order_b").timeline_panel_string();
+    let arrows = geo6b1_arrows(&svg, "len>n@L4:");
+    assert_eq!(arrows.len(), 2, "{arrows:?}");
+    for call in ["s2.len", "m2.len"] {
+        assert!(arrows.iter().filter(|a| a.1 == format!("n receives the value returned by {call}")).count() == 1, "{call}: {arrows:?}");
+    }
+
+    let svg = run_with_local_backend("slice_elem_moves_1285").timeline_panel_string();
+    let arrows = geo6b1_arrows(&svg, "String::from>arr@L24:");
+    assert_eq!(arrows.len(), 3, "{arrows:?}");
+    for k in 0..3 {
+        let text = format!("The value returned by String::from is moved into element {k} of arr");
+        assert!(arrows.iter().any(|a| a.1 == text), "{text}: {arrows:?}");
+    }
+
+    let svg = run_with_local_backend("rv3_issues/1805_guard_move_then_reassign").timeline_panel_string();
+    let arrows = geo6b1_arrows(&svg, "s>drop@L4:");
+    assert_eq!(arrows.len(), 2, "{arrows:?}");
+    assert!(arrows.iter().all(|a| a.1 == "Move from s to drop" && a.3.is_none()), "{arrows:?}");
+
+    let svg = run_with_local_backend("or_pattern_arm").timeline_panel_string();
+    let arrows = geo6b1_arrows(&svg, "r>s@L4:");
+    assert_eq!(arrows.len(), 1, "{arrows:?}");
+    assert_eq!(arrows[0].3.as_deref(), Some("D10"), "{arrows:?}");
+}
+
+/// cx-rv3-geo6b1: a column lent through a deref coercion is drawn lent to
+/// the written call its `deref` call's result goes into, by MIR call
+/// occurrence, not to the row's first such call. In `v.first() && ..
+/// v.last()` the second `deref` feeds `last`; in
+/// `s.to_uppercase().starts_with('A')`, `starts_with` takes the temporary
+/// `to_uppercase` returns, never a reference through `s`.
+#[test]
+fn geo6b1_a_deref_coercion_lends_to_the_call_its_result_goes_into() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("edition2024/progen_1906_1127_44_event_on_dead_column").timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).expect("timeline svg parses");
+    let marks: Vec<(String, String)> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with("v@L15:call:")))
+        .map(|n| (n.attribute("data-rv-effect").unwrap_or("").to_owned(), n.attribute("data-tooltip-text").unwrap_or("").to_owned())).collect();
+    let last = marks.iter().find(|(effects, _)| effects.contains("Borrow@bb18[6]")).expect("the mark of v.last()'s deref");
+    assert!(last.1.contains("passed to") && last.1.contains("last") && !last.1.contains("first"), "{marks:?}");
+    let svg = run_with_local_backend("match_guard_temporary_1167").timeline_panel_string();
+    for (id, tip, ..) in rv_elements_by_id(&svg, "s@L26:") {
+        assert!(!tip.contains("through s is passed to starts_with"), "{id}: {tip}");
+    }
+    // (A call icon states each clause once: in `pick(&self.items,
+    // &self.other)` the operand that carries `&self.items` and the borrow
+    // of `self.items` are one transfer, drawn by two model arrows.)
+    let svg = run_with_local_backend("two_field_borrow_through_ref_1080").timeline_panel_string();
+    let tips = rv_elements_by_id(&svg, "self@L39:call:");
+    assert!(!tips.is_empty() && tips.iter().all(|(_, tip, ..)| tip.matches("is passed to pick").count() == 2), "{tips:?}");
+}

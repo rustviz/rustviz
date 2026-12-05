@@ -854,6 +854,116 @@ pub(crate) enum Arrow {
     Return { from: String, row: usize },
 }
 
+/// geo6 (d), D50: one drawn arrow per distinct effect behind an `Arrow`
+/// (D25). Arrows with the same kind, ends and row are one `Arrow`; its
+/// instances are drawn on parallel shafts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ArrowInstance {
+    /// Index into `BodyModel::arrows`.
+    pub arrow: usize,
+    /// Its records (`BodyModel::arrow_records`), in their order there.
+    pub records: Vec<usize>,
+    /// The effect it draws: its first record's that has one.
+    pub effect: Option<EffectIx>,
+    /// Its track among its arrow's instances, in execution order.
+    pub slot: u8,
+    pub of: u8,
+    /// It folds alternatives on exclusive paths, transfers that are not
+    /// one (`one_transfer`), into one arrow (D10).
+    pub folded: bool,
+}
+
+/// geo6 (d): whether two arrow records are one transfer: one carries the
+/// value the other reads (its store is among the other's `source_stores`,
+/// a reborrow's `&(*_2)` of `_2 = &x.0`), or stages the other's call
+/// operand (`operand_of`: `_5 = move s` for `take(move _5)`), or they are
+/// the same effect.
+pub(crate) fn one_transfer(x: &ArrowRecord, y: &ArrowRecord) -> bool {
+    let carries = |x: &ArrowRecord, y: &ArrowRecord| x.at.as_ref().is_some_and(|a| y.source_stores.contains(a))
+        || x.effect.as_ref().is_some_and(|e| matches!(e.slot, EffectSlot::Operand(k) if y.operand_of.contains(&(e.occurrence, k))));
+    x.at.is_some() && x.at == y.at && (x.effect == y.effect || x.effect.is_none() || y.effect.is_none())
+        || carries(x, y) || carries(y, x)
+}
+
+/// The transfers of a body's arrow records: each record's component of
+/// `one_transfer`, by the index of its first record.
+pub(crate) fn transfer_components(records: &[ArrowRecord]) -> Vec<usize> {
+    let mut of: Vec<usize> = (0..records.len()).collect();
+    fn root(of: &mut [usize], i: usize) -> usize {
+        let mut r = i;
+        while of[r] != r { r = of[r]; }
+        of[i] = r;
+        r
+    }
+    for i in 0..records.len() {
+        for j in 0..i {
+            if one_transfer(&records[i], &records[j]) {
+                let (a, b) = (root(&mut of, i), root(&mut of, j));
+                of[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    (0..records.len()).map(|i| root(&mut of, i)).collect()
+}
+
+/// geo6 (d): the instances of each arrow. Two records of an arrow are one
+/// instance when they are one transfer (`one_transfer`), or they are alternatives on paths no one pass runs both of
+/// (`Ok(s) | Err(s)`'s moves into `s`, `&t` in two arms), into the same
+/// part of the destination and not calls' results: one arrow states the
+/// transfer for whichever path runs (D10). (MIR decides: an or-pattern's
+/// guard that can run once per alternative, `0 | 0..=1 if { drop(s); ..
+/// }`, runs both of its copies in one pass.) Every other pair is two transfers:
+/// `Self { width: size, height: size }` copies size twice, and two calls'
+/// results on exclusive paths (`if c { s2.len() } else { m2.len() }` into
+/// one `n`) are two values, each instance naming its own call (D25). A
+/// release stays one per holder, lender, row and loan kind (arrj1,
+/// `records_of`).
+fn arrow_instances(
+    body: &Body<'_>, arrows: &[Arrow], records: &[ArrowRecord], ends: &[EndOccurrence],
+    effect_ids: &[(EffectId, EdgeKind)], locations: &BTreeMap<String, rustc_middle::mir::Location>, rpo: &[usize],
+) -> Vec<ArrowInstance> {
+    let at = |r: &ArrowRecord| r.at.as_ref().and_then(|a| locations.get(a)).copied();
+    let order = |r: &ArrowRecord| at(r).map(|l| (rpo.get(l.block.index()).copied().unwrap_or(usize::MAX), l.statement_index));
+    let one = |x: &ArrowRecord, y: &ArrowRecord| {
+        let (Some(a), Some(b)) = (at(x), at(y)) else { return true };
+        // (Alternative transfers between the same two places, on exclusive paths.)
+        let alternatives = a != b && x.from_call.is_none() && y.from_call.is_none() && x.destination_part == y.destination_part
+            && !reaches_in_pass(body, a, b) && !reaches_in_pass(body, b, a);
+        one_transfer(x, y) || alternatives
+    };
+    let mut out = Vec::new();
+    for (index, arrow) in arrows.iter().enumerate() {
+        let kind = release_kind(records, ends, arrow);
+        let mine: Vec<usize> = (0..records.len()).filter(|&i| match (&records[i].arrow, arrow) {
+            (Arrow::Release { holder: h1, lender: l1, row: r1, .. }, Arrow::Release { holder: h2, lender: l2, row: r2, .. }) =>
+                h1 == h2 && l1 == l2 && r1 == r2 && release_kind(records, ends, &records[i].arrow) == kind,
+            (a, b) => a == b,
+        }).collect();
+        // (Components of the `one` relation; the instances in execution order.)
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for &i in &mine {
+            let joined: Vec<usize> = (0..groups.len()).filter(|&g| matches!(arrow, Arrow::Release { .. })
+                || groups[g].iter().any(|&j| one(&records[i], &records[j]))).collect();
+            let mut group = vec![i];
+            for &g in joined.iter().rev() { group.extend(groups.remove(g)); }
+            group.sort_unstable();
+            groups.push(group);
+        }
+        groups.sort_by_key(|g| g.iter().map(|&i| order(&records[i])).min());
+        if groups.is_empty() { groups.push(Vec::new()); }
+        let of = groups.len().min(u8::MAX as usize) as u8;
+        for (slot, group) in groups.into_iter().enumerate() {
+            let effect = group.iter().find_map(|&i| records[i].effect.as_ref())
+                .and_then(|e| effect_ids.iter().position(|(id, _)| id == e)).map(|i| EffectIx(i as u32));
+            // (Some record no other's transfer reaches: an alternative.)
+            let folded = !matches!(arrow, Arrow::Release { .. }) && group.len() > 1
+                && transfer_components(&group.iter().map(|&i| records[i].clone()).collect::<Vec<_>>()).iter().any(|&c| c != 0);
+            out.push(ArrowInstance { arrow: index, records: group, effect, slot: slot.min(u8::MAX as usize) as u8, of, folded });
+        }
+    }
+    out
+}
+
 /// The kind of the loan a release arrow ends, from its end occurrence.
 fn release_kind(records: &[ArrowRecord], ends: &[EndOccurrence], arrow: &Arrow) -> Option<super::semantics::LoanKind> {
     if !matches!(arrow, Arrow::Release { .. }) { return None; }
@@ -4315,6 +4425,9 @@ pub(crate) struct BodyModel {
     pub arrows: Vec<Arrow>,
     /// One occurrence record per arrow emitted (`ArrowRecord`).
     pub arrow_records: Vec<ArrowRecord>,
+    /// geo6 (d): each arrow's drawn instances, one per distinct effect
+    /// (`arrow_instances`).
+    pub arrow_instances: Vec<ArrowInstance>,
     /// Ends on a different path from the holder's drawn continuation (D10/D12).
     pub release_notes: Vec<ReleaseNote>,
     /// Exact source/receiver clauses keyed by MIR local and occurrence.
@@ -9328,6 +9441,13 @@ impl BodyModel {
             rec.source_stores = stores.into_iter().map(|l| format!("{l:?}")).collect();
         }
         let effect_ids: Vec<(EffectId, EdgeKind)> = ctx.ids.iter().map(|(id, edge, _)| (id.clone(), *edge)).collect();
+        let arrow_instances = arrow_instances(body, &arrows, &arrow_records, &end_occurrences, &effect_ids, &locations, &rpo);
+        if std::env::var_os("RV3_INSTANCE_DUMP").is_some() {
+            for i in &arrow_instances {
+                let ats: Vec<_> = i.records.iter().map(|&r| (arrow_records[r].at.clone(), arrow_records[r].from_call.clone(), arrow_records[r].destination_part.clone())).collect();
+                eprintln!("RV3_INSTANCE {} {:?} {}/{} {ats:?}", tcx.def_path_str(function.body), arrows[i.arrow], i.slot, i.of);
+            }
+        }
         let rows = facts.rows.iter().map(|row| row.line);
         // D53: every runtime transfer, typed; a compiler temporary's
         // destination by where the MIR takes the value.
@@ -9384,7 +9504,7 @@ impl BodyModel {
             drop_records, call_kinds, rc_calls, written_calls, pass_locals: routes.pass_locals.clone(), pass_locals_partial: routes.pass_locals_partial.clone(), function: tcx.def_path_str(function.body),
             first_line: rows.clone().min().unwrap_or(function.line).min(function.line),
             last_line: rows.max().unwrap_or(function.line),
-            ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
+            ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
             transfers, constructions, transfer_exemptions, transfer_inventory, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),

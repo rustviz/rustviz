@@ -1993,6 +1993,10 @@ struct ModelArrows {
     events: Vec<(usize, ExternalEvent)>,
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
+    /// geo6 (d): the transfers each arrow draws (`transfer_components`),
+    /// by arrow id: arrows with the same kind, ends and row are distinct
+    /// instances, on parallel tracks, where these don't meet.
+    transfers: BTreeMap<usize, BTreeSet<(rustc_hir::def_id::DefIndex, usize)>>,
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
@@ -2345,6 +2349,7 @@ fn model_arrow_events(
     let mut out = Vec::new();
     let mut ends: BTreeMap<(usize, u64), i64> = BTreeMap::new();
     let mut titles: BTreeMap<usize, String> = BTreeMap::new();
+    let mut transfers: BTreeMap<usize, BTreeSet<(rustc_hir::def_id::DefIndex, usize)>> = BTreeMap::new();
     let mut loans: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     let mut named_ends: BTreeMap<usize, bool> = BTreeMap::new();
     let mut paths: BTreeMap<usize, String> = BTreeMap::new();
@@ -2443,7 +2448,6 @@ fn model_arrow_events(
         let mut drawn: BTreeSet<Arrow> = BTreeSet::new();
         let mut skipped: BTreeMap<Arrow, &'static str> = BTreeMap::new();
         let mut skip = |arrow: &Arrow, why: &'static str| { if std::env::var_os("RV3_SKIP_DUMP").is_some() { eprintln!("RV3_SKIP {why} {:?}", arrow); } skipped.entry(arrow.clone()).or_insert(why); };
-        let mut return_titles: BTreeMap<(usize, u64, bool), usize> = BTreeMap::new();
         // D43: the transfers from a call into a call (no column at either
         // end), by the MIR locations of the producing calls and of the
         // receiving one, with their titles; and the drawn arrows that leave
@@ -2492,8 +2496,20 @@ fn model_arrow_events(
             .flat_map(|(_, c)| whole_part_transfers(body, columns, c).into_iter().map(move |t| (c.clone(), t)))
             .map(|(field, (parent, dest, row, copy))| (if copy { Arrow::Copy { from: field, to: dest, row } } else { Arrow::Move { from: field, to: dest, row } }, parent))
             .collect();
-        for arrow in body.model.arrows.iter().chain(synth.iter().map(|(a, _)| a)).chain(part_arrows.iter().map(|(a, _)| a)) {
-            let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.records_of(arrow).collect();
+        // geo6 (d), D50: one drawn arrow per instance of a model arrow (one
+        // per distinct effect, `ArrowInstance`), with only its records.
+        // (Each record's transfer, `transfer_components`: arrows drawn with
+        // the same ends are parallel instances where their transfers differ.)
+        let components = crate::facts::draw_model::transfer_components(&body.model.arrow_records);
+        let instances: Vec<(&Arrow, Vec<usize>, bool)> = body.model.arrow_instances.iter()
+            .map(|i| (&body.model.arrows[i.arrow], i.records.clone(), i.folded))
+            .chain(synth.iter().chain(&part_arrows).map(|(a, _)| {
+                let recs: Vec<&crate::facts::draw_model::ArrowRecord> = body.model.records_of(a).collect();
+                (a, (0..body.model.arrow_records.len()).filter(|&i| recs.iter().any(|r| std::ptr::eq(*r, &body.model.arrow_records[i]))).collect(), false)
+            }))
+            .collect();
+        for (arrow, indices, alternatives) in instances {
+            let recs: Vec<&crate::facts::draw_model::ArrowRecord> = indices.iter().map(|&i| &body.model.arrow_records[i]).collect();
             // (A reference to a constant holds no loan: nothing is released.)
             // (D34: nor does a holder's reborrow of static data, `*t` of a
             // string literal's reference.)
@@ -2565,15 +2581,27 @@ fn model_arrow_events(
             // D42: a column lent through a deref coercion (`largest(&v)`
             // passes `&v` as a `&[T]`): lent to the written call the coerced
             // reference goes to, through the desugaring's `deref` calls.
+            // (Hop by hop, by the call occurrence each value goes into, where
+            // the facts say: the result of that `deref` call, `producer_at`,
+            // goes on into the next. `v.first() && .. v.last()` on one row
+            // are two `deref` calls, into two calls. Else the row's first
+            // hop out of the call.)
             let to = if matches!(arrow, Arrow::Borrow { .. }) && column(&from).is_some() && column(&to).is_none()
                 && protocol(body, row, &to) == Some(Protocol::Deref) {
                 let mut next = to.clone();
+                let mut into: BTreeSet<String> = recs.iter().filter_map(|r| r.consumer.clone()).collect();
                 for _ in 0..4 {
-                    let Some(n) = body.model.arrows.iter().find_map(|a| match a {
-                        Arrow::Move { from: f, to: t, row: r } if *r == row && callee(f) == callee(&next) && *t != next => Some(t.clone()),
+                    let by_occurrence = body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                        Arrow::Move { from: f, to: t, row: r_row } if *r_row == row && callee(f) == callee(&next)
+                            && r.producer_at().is_some_and(|at| into.contains(at)) => Some((t.clone(), r.consumer.clone())),
                         _ => None,
-                    }) else { break };
+                    });
+                    let Some((n, consumer)) = by_occurrence.or_else(|| body.model.arrows.iter().find_map(|a| match a {
+                        Arrow::Move { from: f, to: t, row: r } if *r == row && callee(f) == callee(&next) && *t != next => Some((t.clone(), None)),
+                        _ => None,
+                    })) else { break };
                     next = n;
+                    into = consumer.into_iter().collect();
                     if protocol(body, row, &next) != Some(Protocol::Deref) { break; }
                 }
                 if next.ends_with("()") && protocol(body, row, &next).is_none() { next } else { to }
@@ -2754,16 +2782,6 @@ fn model_arrow_events(
             if call_to_call { skip(arrow, "call_to_call"); }
             if !matches!(arrow, Arrow::Release { .. }) && !distinct_calls
                 && from_base.extract_rap().zip(to_base.extract_rap()).is_some_and(|(a, b)| a.hash() == b.hash()) { skip(arrow, "same_endpoint"); continue; }
-            // Distinct producer calls into the same destination on one row
-            // (`one_and_two(true, String::new(), String::new(), String::new())`,
-            // a tuple of three `String::new()` returned) each emit their own
-            // arrow (D25: distinct effects keep distinct marks).
-            let count = if from_fn {
-                let distinct: BTreeSet<&str> = recs.iter()
-                    .filter(|r| r.from_call.is_some() && r.call.is_some())
-                    .filter_map(|r| r.at.as_deref()).collect();
-                distinct.len().max(1)
-            } else { 1 };
             let return_reborrow = matches!(arrow, Arrow::Return { .. })
                 && rec.is_some_and(|r| matches!(r.transfer_kind(), TransferKind::Borrow(_)));
             let copied = matches!(arrow, Arrow::Move { .. } | Arrow::Return { .. })
@@ -2810,12 +2828,10 @@ fn model_arrow_events(
             let (identity, from_sites, to_sites) = arrow_identity(&body.model, body.function.body.index.as_u32(), &recs,
                 bound(&from_name).and_then(|(r, p)| Some((r.name().as_str(), p?))), bound(&to_name).and_then(|(r, p)| Some((r.name().as_str(), p?))),
                 matches!(arrow, Arrow::Borrow { .. }), &vd.state_table, body.function);
-            // (Distinct calls into one call on a row are drawn as `count`
-            // arrows the drawing doesn't tell apart: each states every one
-            // of their effects, and says it is one of them, rather than
-            // guess which.)
-            let identity = if count > 1 { rv_attrs::merge_identity([identity.as_str(), " data-rv-origin=\"one_of_calls\""]) } else { identity };
-            for _ in 0..count {
+            // (D10: alternatives on exclusive paths folded into one arrow,
+            // `ArrowInstance::folded`, cite the decision.)
+            let identity = if alternatives { rv_attrs::merge_identity([identity.as_str(), " data-rv-fold=\"D10\""]) } else { identity };
+            {
                 let (from, to) = (from_base.clone(), to_base.clone());
                 // (One move, one arrow, `moved_into_call`: a later record of a
                 // move already drawn into a call on this row isn't drawn.)
@@ -3432,7 +3448,7 @@ fn model_arrow_events(
                         title.push_str(&format!(". {}", crate::svg_generator::hover_messages::staged_binding_gets(&dst, staged_pattern(body, sb), sb.init)));
                     }
                 }
-                if matches!(arrow, Arrow::Return { .. }) && count == 1 {
+                if matches!(arrow, Arrow::Return { .. }) {
                     let (from, _) = ResourceAccessPoint_extract(&ev);
                     let mut clauses = Vec::new();
                     for transfer in body.model.transfers.iter().filter(|t| t.returned && t.column == from.name()) {
@@ -3461,21 +3477,6 @@ fn model_arrow_events(
                     let line = rv_attrs::line_of(r, &vd.panel_lines).unwrap_or(row);
                     contract::arrow(body, arrow, rec, &f.name(), &t.name(), line, copied, &vd.state_table);
                     drawn.insert(arrow.clone());
-                }
-                // Several projected returns can share a drawn source column
-                // and row. Give that endpoint one arrow with every clause;
-                // stacking identical shafts would hide both arrowheads.
-                if matches!(arrow, Arrow::Return { .. }) && count == 1 {
-                    let (from, _) = ResourceAccessPoint_extract(&ev);
-                    if let Some((rap, title)) = from.extract_rap().zip(titles.get(&id).cloned()) {
-                        let key = (r, *rap.hash(), copied);
-                        if let Some(previous) = return_titles.get(&key) {
-                            let text = titles.get_mut(previous).expect("recorded return title");
-                            if *text != title { text.push_str("; "); text.push_str(&title); }
-                            continue;
-                        }
-                        return_titles.insert(key, id);
-                    }
                 }
                 // G3: a transfer on one outcome of a boolean test (an
                 // or-pattern's alternative) says which.
@@ -3538,6 +3539,7 @@ fn model_arrow_events(
                     end_ys.retain(|(i, _), _| *i != id);
                     continue;
                 }
+                transfers.insert(id, indices.iter().map(|&i| (body.function.body.index, components[i])).collect());
                 if from_fn {
                     logos.push((body.function.body.index, row, id, ats.clone()));
                     from_call.push((id, ats));
@@ -3595,7 +3597,7 @@ fn model_arrow_events(
     if std::env::var_os("RV3_ARROW_ENDPOINTS").is_some() {
         for u in &unbound { eprintln!("RV3_UNBOUND_ENDPOINT\t{u}"); }
     }
-    ModelArrows { events: out, ends, titles, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, census }
+    ModelArrows { events: out, ends, titles, transfers, loans, named_ends, end_ys, identities, paths, logos, logo_notes, unhomed, census }
 }
 
 /// RV3_CONTRACT: the transfer and drop censuses of each body, once every
@@ -11793,7 +11795,7 @@ fn render_with(
     super::set_given_logo_notes(logo_notes);
     painted.positions = dot_points.iter().copied().collect();
     (painted.legs, painted.cols) = strokes.iter().copied().partition(|((x1, _), (x2, _))| (x1 - x2).abs() > 0.5);
-    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width);
+    let (painted, width) = render_given_arrows(output, vd, layout, registry, arrows.events, arrows.ends, arrows.titles, &arrows.transfers, arrows.loans, arrows.named_ends, arrows.end_ys, arrows.identities, arrows.paths, col_lanes, painted, width);
     (bottom.max(painted.ceil() as i64), width)
 }
 

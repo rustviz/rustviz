@@ -386,6 +386,14 @@ fn render_pending_dot(dot: &PendingDot, registry: &Handlebars, left: bool) -> St
         } else {
             format!("A preceding closure call never returns, so {name} is never initialized and has no value to drop")
         }
+    } else if !dot.event && single::enabled() {
+        // (geo6 (d): the single renderer's call icon states each clause
+        // once. One transfer drawn by two model arrows, `self` and
+        // `self.items` both lent to `pick` in `pick(&self.items, ..)`,
+        // gives it the same clause twice, not always one after the other.)
+        let mut seen = BTreeSet::new();
+        let lines: Vec<(Option<usize>, String)> = dot.lines.iter().filter(|(_, t)| seen.insert(t.clone())).cloned().collect();
+        with_approx_notes(merged_dot_title(&lines), &dot.notes)
     } else if dot.staged_drop_lines.is_empty() && dot.replacement_drop_lines.is_empty() {
         with_approx_notes(merged_dot_title(&dot.lines), &dot.notes)
     } else {
@@ -5939,6 +5947,10 @@ thread_local! {
     /// The lane x's each column draws (its own and its arms'), for a given
     /// arrow's logo side.
     static ARROW_LANES: std::cell::RefCell<BTreeMap<u64, BTreeSet<i64>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    /// geo6 (d), D50: a given arrow's track among the instances drawn with
+    /// its kind, ends and row (`line_tracks`), with the id of that group's
+    /// first instance (on track 0).
+    static ARROW_TRACKS: std::cell::RefCell<BTreeMap<usize, (i64, usize)>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     /// Where the given arrows' ends are drawn: the column at the x of its
     /// dot on that row (an arm's dot is off the column's own x), by
     /// (event id, column hash).
@@ -6012,6 +6024,13 @@ fn given_arrow(id: usize) -> bool {
     id >= GIVEN_ARROW_IDS && ARROW_EVENTS.with(|e| e.get()).is_some()
 }
 
+/// geo6 (d), D50: a given arrow's track among the instances with its
+/// kind, ends and row, half a row apart, and its group's first instance
+/// (`ARROW_TRACKS`). `None` for one no other instance coincides with.
+fn given_track(id: usize) -> Option<(i64, usize)> {
+    given_arrow(id).then(|| ARROW_TRACKS.with(|t| t.borrow().get(&id).copied())).flatten()
+}
+
 /// How many probe drawings the given arrows' searches may make per figure.
 const ARROW_PROBES: usize = 300;
 
@@ -6039,6 +6058,7 @@ pub(super) fn render_given_arrows(
     events: Vec<(usize, ExternalEvent)>,
     ends: BTreeMap<(usize, u64), i64>,
     titles: BTreeMap<usize, String>,
+    transfers: &BTreeMap<usize, BTreeSet<(rustc_hir::def_id::DefIndex, usize)>>,
     loans: BTreeMap<usize, Vec<usize>>,
     named_ends: BTreeMap<usize, bool>,
     end_ys: BTreeMap<(usize, u64), i64>,
@@ -6050,6 +6070,28 @@ pub(super) fn render_given_arrows(
 ) -> (f64, i32) {
     let mut line_map: BTreeMap<usize, Vec<ExternalEvent>> = BTreeMap::new();
     for (row, ev) in &events { line_map.entry(*row).or_default().push(ev.clone()); }
+    // geo6 (d), D50: distinct effects drawn with the same kind, ends and
+    // row (their transfers don't meet) each take a track of their own.
+    let distinct = |a: usize, b: usize| match (transfers.get(&a), transfers.get(&b)) {
+        (Some(a), Some(b)) => !a.is_empty() && !b.is_empty() && a.is_disjoint(b),
+        _ => false,
+    };
+    let mut tracks = BTreeMap::new();
+    for evs in line_map.values() {
+        let Some((tracked, _)) = super::svg_generation::line_tracks(evs, super::svg_generation::Tracks::Instances(&distinct)) else { continue };
+        // (Each group's instances are listed together, track by track, its
+        // first on track 0.)
+        let (mut first, mut last) = (0, None);
+        for (id, track) in tracked {
+            if track == 0 && last != Some(0) { first = id; }
+            last = Some(track);
+            if std::env::var_os("RV3_TRACK_DUMP").is_some() {
+                eprintln!("RV3_TRACK {id} {track} {first} {:?}", evs.iter().find(|e| e.get_id() == id).map(|e| { let (f, t) = ResourceAccessPoint_extract(e); (rv_attrs::external_event_name(e), f.name(), t.name()) }));
+            }
+            tracks.insert(id, (track as i64, first));
+        }
+    }
+    ARROW_TRACKS.with(|t| *t.borrow_mut() = tracks);
     let line_map: &'static BTreeMap<usize, Vec<ExternalEvent>> = Box::leak(Box::new(line_map));
     let events: &'static [(usize, ExternalEvent)] = Box::leak(events.into_boxed_slice());
     ARROW_EVENTS.with(|e| e.set(Some(events)));
@@ -6093,6 +6135,7 @@ pub(super) fn render_given_arrows(
     ARROW_NAMED_ENDS.with(|t| t.borrow_mut().clear());
     ARROW_END_YS.with(|t| t.borrow_mut().clear());
     ARROW_LANES.with(|t| t.borrow_mut().clear());
+    ARROW_TRACKS.with(|t| t.borrow_mut().clear());
     (painted, width)
 }
 
@@ -7788,8 +7831,13 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64
         let (from, to) = (column(from), column(to));
         from.is_some() && to.is_some() || to.is_some() && to == own_from || from.is_some() && from == own_to
     };
+    // (geo6 (d): coincident instances are one place of the line's, each on
+    // a track of it, `given_track`: counted at their group's first.)
+    let first = given_track(ev.get_id()).map(|(_, first)| first);
+    let at = |x: &ExternalEvent| match first { Some(first) => x.get_id() == first, None => x == ev };
+    let later_instance = |x: &ExternalEvent| given_track(x.get_id()).is_some_and(|(track, _)| track > 0);
     let order = line_map.get(&row)
-        .and_then(|evs| evs.iter().filter(|x| !arrow_left_out(vd, x) && (*x == ev || tracked(x))).position(|x| x == ev))
+        .and_then(|evs| evs.iter().filter(|x| !arrow_left_out(vd, x) && !later_instance(x) && (at(x) || tracked(x))).position(at))
         .unwrap_or(0) as i64;
     match ev {
         ExternalEvent::StaticDie { from, to, .. } | ExternalEvent::MutableDie { from, to, .. }
@@ -7801,7 +7849,9 @@ fn arrow_order_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64
 /// How far below its line's row an arrow runs: a whole row per arrow
 /// before it on the line (`arrow_order_of`), or, on a struct write whose
 /// arrows share tracks (`VisualizationData::arrow_tracks`), half a row
-/// per track before its own (#624). 0 means drawn level on the row.
+/// per track before its own (#624); a given arrow coinciding with other
+/// instances, half a row more per track before its own (D50,
+/// `given_track`). 0 means drawn level on the row.
 fn arrow_dip_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64 {
     // The arrows between `(parameter)` columns and their `ref` bindings
     // (#747): all on one level, the borrows half a row below the row, so
@@ -7823,7 +7873,7 @@ fn arrow_dip_of(vd: &VisualizationData, row: usize, ev: &ExternalEvent) -> i64 {
             }
             firsts.iter().position(|&f| f == track).unwrap_or(0) as i64 * LINE_SPACE / 2
         }
-        _ => LINE_SPACE * arrow_order,
+        _ => LINE_SPACE * arrow_order + given_track(ev.get_id()).map_or(0, |(track, _)| track * LANE_STEP),
     }
 }
 
@@ -8172,13 +8222,16 @@ fn render_generic_arrow(
             // arm's leg (#1309, `diamond_arm_outer_left`).
             let key = (external_event.get_id(), *line_number);
             // (Or half a row off its dot, the arrow from it slanting:
-            // `untangle`.)
-            let y2 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y2);
+            // `untangle`. geo6 (d), D50: instances with these ends take the
+            // dot's two sides, `ArrowLanes`'s #1307 flip, a pair of
+            // tracks half a row apart at a time, `given_track`.)
+            let track_dip = given_track(external_event.get_id()).map_or(0, |(track, _)| track / 2 * LANE_STEP);
+            let y2 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y2 + track_dip);
             let right = (x1 as f64 + 5.0, (x1 + arrow_length + clearance + 15) as f64);
             let left = (x1 as f64 - (arrow_length + 15) as f64, x1 as f64 - 5.0);
             let prefer_left = diamond_arm_outer_left(to_variable.hash(), visualization_data, resource_owners_layout, external_event.get_id(), x1) == Some(true);
             let (preferred, other) = if prefer_left { (left, right) } else { (right, left) };
-            dots.lanes.record(key, y1, preferred.0, preferred.1, LaneKind::Logo { alt: other });
+            dots.lanes.record(key, y1 + track_dip, preferred.0, preferred.1, LaneKind::Logo { alt: other });
             if dots.lanes.recording {
                 dots.lanes.logo_rows.insert(key, y1);
             }
@@ -8327,7 +8380,9 @@ fn render_generic_arrow(
             let right = (cx as f64 + 5.0, (cx + 5 + arrow_length + 15) as f64);
             let prefer_right = diamond_arm_outer_left(from_variable.hash(), visualization_data, resource_owners_layout, external_event.get_id(), cx) == Some(false);
             let (preferred, other) = if prefer_right { (right, left) } else { (left, right) };
-            dots.lanes.record(key, y1, preferred.0, preferred.1, LaneKind::Logo { alt: other });
+            // (geo6 (d): as the logo of a call's result, `given_track`.)
+            let track_dip = given_track(external_event.get_id()).map_or(0, |(track, _)| track / 2 * LANE_STEP);
+            dots.lanes.record(key, y1 + track_dip, preferred.0, preferred.1, LaneKind::Logo { alt: other });
             if dots.lanes.recording {
                 dots.lanes.logo_rows.insert(key, y1);
             }
@@ -8340,7 +8395,7 @@ fn render_generic_arrow(
             };
             // (Or half a row off its dot, the arrow to it slanting:
             // `untangle`.)
-            let y1 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y1);
+            let y1 = dots.lanes.lane_y.get(&key).copied().unwrap_or(y1 + track_dip);
             data.coordinates.push((x1 as f64, y1 as f64));
             data.coordinates.push((x2 as f64, y2 as f64));
     
@@ -8673,15 +8728,26 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
             bend_x = bend_x.max(GUTTER_SQUEEZED_ARM_BEND_X);
         }
         let vertical_line: f64 = leg / 2.0;
-        let head_end_y = cy - vertical_line;
-        dots.lanes.record((*id, *line_number), cy as i64, source_x, bend_x + side * 6.0, LaneKind::CallerL);
+        // geo6 (d), D50: another instance with these ends (`given_track`)
+        // runs on its own track, half a row lower per track, bending
+        // `FN_RESULT_SLOT_DX` farther out, round the one above; its tail
+        // leaves the dot's edge at 45 degrees down to the track.
+        let track = given_track(*id).map_or(0, |(track, _)| track);
+        let track_y = cy + (track * LANE_STEP) as f64;
+        bend_x += side * track as f64 * FN_RESULT_SLOT_DX;
+        let head_end_y = track_y - vertical_line;
+        let tail: Vec<(f64, f64)> = if track == 0 {
+            vec![(source_x, cy)]
+        } else {
+            let edge = 5.25 * std::f64::consts::FRAC_1_SQRT_2;
+            vec![(cx + side * edge, cy + edge), (cx + side * (track_y - cy), track_y)]
+        };
+        dots.lanes.record((*id, *line_number), track_y as i64, tail[0].0, bend_x + side * 6.0, LaneKind::CallerL);
 
-        let polyline_pts = format!(
-            "{} {} {} {} {} {}",
-            source_x, cy,        // source = dot's right edge (open end)
-            bend_x, cy,          // bend
-            bend_x, head_end_y,  // head end (top of vertical line)
-        );
+        let route: Vec<(f64, f64)> = tail.iter().copied().chain([(bend_x, track_y), (bend_x, head_end_y)]).collect();
+        // (source = dot's edge (open end), bend, head end: the top of the
+        // vertical line.)
+        let polyline_pts = route.iter().map(|(x, y)| format!("{x} {y}")).collect::<Vec<_>>().join(" ");
 
         // Arrowhead at the top of the vertical, pointing UP.
         // Direction at endpoint = (0, -1), tip extends 12.75
@@ -8751,7 +8817,7 @@ fn render_return_to_caller_arrow(line_number: &usize, external_event: &ExternalE
         dots.lanes.capture(Drawn {
             key: (*id, *line_number), tip: title.clone(), var: rap.name().to_string(), to: "caller".into(),
             columns: (Some(*rap.hash()), None),
-            pieces: vec![((source_x, cy), (bend_x, cy)), ((bend_x, cy), (bend_x, head_end_y))],
+            pieces: route.windows(2).map(|w| (w[0], w[1])).collect(),
             tri: vec![head_v1, head_v2, head_v3], logo: None, arcs: Vec::new(), track_hops: 0,
         });
         let rendered = format!(
