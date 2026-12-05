@@ -812,6 +812,10 @@ pub(super) fn stroke(
                 super::resolve_cell(ctx.table, ctx.body.function, column, site))
         } else { ctx.cell_after_at(leg, r) }
     };
+    // (cn2 F6: a reference stroke's span cell, whose observation its text
+    // reads what it refers to at; a bracket spans several strokes.)
+    let spanned = state.filter(|_| elem != rv_attrs::BRACKET && synthetic.is_none() && k.reference)
+        .and_then(|st| super::span_cell(ctx.body, ctx.table, ctx.place, ctx.column_key(), leg, row, st));
     let observed_row = (row..=source_end).find(|&r| observation(r).is_some());
     let observed = observed_row.and_then(observation);
     let cell = observed.and_then(|o| o.cell.ok());
@@ -860,7 +864,11 @@ pub(super) fn stroke(
             .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name) || matches!(f, Fact::Repoint { holder, .. } if *holder == name)))
             .unwrap_or(false);
         let rows = if elem == rv_attrs::BRACKET { row..=if assigned_last { last - 1 } else { last } } else { let r = observed_row.unwrap_or(row); r..=r };
-        let contents: Vec<_> = rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect();
+        let contents: Vec<_> = match &spanned {
+            // (cn2 F6: what the span cell's own observation refers to.)
+            Some((_, at)) if super::span_contents(ctx.place, at).is_some() => super::span_contents(ctx.place, at).into_iter().collect(),
+            _ => rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect(),
+        };
         let unknown = contents.iter().any(Option::is_none);
         let ls: BTreeSet<String> = if unknown { BTreeSet::new() } else {
             contents.iter().flatten().flat_map(|targets| targets.iter()).map(|target|
@@ -923,8 +931,12 @@ pub(super) fn stroke(
                 // the same dataflow's "moved", "unassigned" (E0381,
                 // possibly-uninitialized, never E0382) or "imaginary" after
                 // the row, where that row is "maybe" too, cn2 N1.)
+                // (cn2 F1: else the join's `JoinWhy`, which the stroke's
+                // text reads too; the E0381 rule below, N1, is only the
+                // last resort for a cell no join explains.)
                 let cause = cell.cause.or_else(|| ctx.table.cell(ctx.body.function, &name, row, row)
-                    .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause));
+                    .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause))
+                    .or_else(|| super::join_why(ctx.body, ctx.table, ctx.place, ctx.rap, row, state));
                 let why = if cell.borrowck_maybe || cause == Some("imaginary") { "checked" }
                     else if cause == Some("unassigned") || cause.is_none() && cell.init == crate::facts::table::Init::Unassigned { "unassigned" }
                     else { "moved" };

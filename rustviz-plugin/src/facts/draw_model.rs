@@ -3224,6 +3224,35 @@ pub(crate) struct LaneSpan {
     /// drawn beside those rows, not on them (no state is painted on a row
     /// with no fact of the path's).
     pub jump: bool,
+    /// cn2 F6: each row's run's first site (the observation whose state
+    /// the row is drawn in), in row order (`lane_plan`).
+    #[serde(skip)]
+    pub row_sites: Vec<(usize, SiteId)>,
+    /// cn2 F6: the cell each row's state is drawn from, by the row it
+    /// starts on (`span_cells`, a post-pass over the plan): what the
+    /// stroke's text and the contract's lookup both read.
+    #[serde(skip)]
+    pub cells: Vec<(usize, SpanCell)>,
+}
+
+/// cn2 F6: one cell a stroke is drawn from: its first site's cell (the
+/// site's state after, or before for an entry observation; a join's
+/// snapshot), and the observation key `(leg, row)` the model's contents
+/// of that site are read at.
+#[derive(Clone, Debug)]
+pub(crate) struct SpanCell {
+    pub site: SiteId,
+    pub cell: CellRef,
+    pub key: (String, usize),
+}
+
+impl LaneSpan {
+    /// cn2 F6: the cell the stroke from `row` (a row of the span) is drawn
+    /// from: its row's run's, or the nearest row above's in the span.
+    pub(crate) fn cell_at(&self, row: usize) -> Option<&SpanCell> {
+        if row < self.from || row >= self.to { return None; }
+        self.cells.iter().rev().find(|(r, _)| *r <= row).map(|(_, c)| c)
+    }
 }
 
 /// The sites one row of a lane is drawn from (`lane_plan`): the
@@ -4126,6 +4155,7 @@ pub(crate) fn lane_plan(
                 // (A run coalesces the observations of its rows: kept, so
                 // task B can tell an equal-state run from one connected chain.)
                 last.sites.absorb(sites);
+                if let Some(site) = sites.from { last.row_sites.push((row, site)); }
                 continue;
             }
             let continues = spans.last().is_some_and(|s| s.to == row);
@@ -4137,10 +4167,12 @@ pub(crate) fn lane_plan(
                 else if joined { Arrival::Join }
                 else if !continues && carried.get(&leg).is_some_and(|c| c.iter().any(|c| c.row == row)) { Arrival::Carried }
                 else { Arrival::Seam };
-            spans.push(LaneSpan { from: row, to: row + 1, state, leg, arrival, jump: false, sites: SpanSites::of(sites) });
+            spans.push(LaneSpan { from: row, to: row + 1, state, leg, arrival, jump: false, sites: SpanSites::of(sites),
+                row_sites: sites.from.map(|s| vec![(row, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         for (from, to, state, leg, sites) in jumps.remove(&lane).unwrap_or_default().into_iter().filter(|(_, _, s, _, _)| live_value(s)) {
-            spans.push(LaneSpan { from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites) });
+            spans.push(LaneSpan { from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites),
+                row_sites: sites.from.map(|s| vec![(from, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         spans.sort_by_key(|sp| (sp.from, sp.to));
         entry.spans = spans;
@@ -4149,11 +4181,30 @@ pub(crate) fn lane_plan(
     for (lane, list) in jumps {
         let Some(entry) = out.get_mut(&lane) else { continue };
         for (from, to, state, leg, sites) in list.into_iter().filter(|(_, _, s, _, _)| live_value(s)) {
-            entry.spans.push(LaneSpan { from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites) });
+            entry.spans.push(LaneSpan { from, to, state, leg, arrival: Arrival::Boundary, jump: true, sites: SpanSites::of(sites),
+                row_sites: sites.from.map(|s| vec![(from, s)]).unwrap_or_default(), cells: Vec::new() });
         }
         entry.spans.sort_by_key(|sp| (sp.from, sp.to));
     }
     out
+}
+
+/// cn2 F6 (a post-pass over `lane_plan`'s spans, which it doesn't
+/// change): the cell each row of a span is drawn from, its run's first
+/// site's. A site's cell is its state after (an observation's output, a
+/// join's snapshot), or before where it has no after (an entry); its
+/// contents are read at the site's own leg and row.
+pub(crate) fn span_cells(arena: &SiteArena, lanes: &mut BTreeMap<String, PlaceLane>) {
+    for lane in lanes.values_mut() {
+        for span in &mut lane.spans {
+            span.cells = span.row_sites.iter().filter_map(|&(row, site)| {
+                let s = arena.get(site);
+                let cell = s.after.or(s.before)?;
+                let leg = arena.routes.get(s.route.0 as usize).map(|r| r.drawn.clone())?;
+                Some((row, SpanCell { site, cell, key: (leg, s.preferred_row) }))
+            }).collect();
+        }
+    }
 }
 
 /// A row a leg's state is carried to: from the MIR cell at `from` on the
@@ -4409,6 +4460,10 @@ pub(crate) struct InventoryTransfer {
 pub(crate) struct BodyModel {
     /// Task A: the body's site arena.
     pub sites: SiteArena,
+    /// geo6a A1 (computed only, D54): the body's ways out of its scopes.
+    /// cn2 F7 names an exit by its `ExitPoint`.
+    #[serde(skip)]
+    pub exit_points: Vec<exits::ExitPoint>,
     /// Task A: every fact effect's identity and edge, indexed by
     /// `EffectIx`.
     pub effect_ids: Vec<(EffectId, EdgeKind)>,
@@ -9596,7 +9651,7 @@ impl BodyModel {
                 }).map(|t| t.id.clone()).collect();
         }
         Self {
-            sites: arena, effect_ids,
+            sites: arena, effect_ids, exit_points: exit_points.clone(),
             column_places: {
                 let mut columns: BTreeMap<String, BTreeSet<TransientPlace>> = BTreeMap::new();
                 for (&local, name) in &facts.bindings.locals {
@@ -11108,6 +11163,9 @@ impl BodyModel {
             }
             staged_branches = done.inner.iter().map(|key| (key.clone(), staging)).collect();
         }
+        // cn2 F6: each span row's cell, from its run's first site.
+        let mut lanes = lanes;
+        span_cells(arena, &mut lanes);
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
         PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, checked_loan_cells, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources, live_within, plan,
             contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches,

@@ -226,6 +226,9 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
         let mut alternatives: BTreeMap<Location, BTreeSet<(Vec<crate::facts::schema::EndProjection>, &'static str)>> = BTreeMap::new();
         // (The row's facts, as `row_facts` reads them for a dot whose
         // boundaries are structural: a function exit's.)
+        // (cn2 F7: not a branch's fork dot, which states no drop: the exits'
+        // own dots on the row state theirs.)
+        let fork_only = members.iter().any(|b| b.structure == "fork") && members.iter().all(|b| b.effects.is_empty() && b.drops.is_empty());
         let drops_here: Vec<&Ev> = if members.iter().all(|b| b.effects.is_empty() && b.drops.is_empty()) {
             e.events.iter().filter(|(r, _)| *r == row).map(|(_, ev)| ev).collect()
         } else { e.events_at(members).collect() };
@@ -234,7 +237,7 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
                 if e.overlaps_column(ctx, place) { alternatives.entry(exit).or_default().insert((place.projection.clone(), *how)); }
             }
         }
-        if alternatives.len() > 1 && alternatives.values().collect::<BTreeSet<_>>().len() > 1 {
+        if !fork_only && alternatives.len() > 1 && alternatives.values().collect::<BTreeSet<_>>().len() > 1 {
             let conditions: Vec<(Location, &Vec<(String, bool)>)> = alternatives.keys()
                 .filter_map(|at| e.boolean_paths.get(at).map(|c| (*at, c))).collect();
             for (at, paths) in &conditions {

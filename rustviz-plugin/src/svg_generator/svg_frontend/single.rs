@@ -99,6 +99,9 @@ pub(crate) struct SingleBody {
     /// Storage/drop boundaries keyed by MIR local and projection.
     pub scope_ends: crate::facts::ScopeEnds,
     pub exit_positions: BTreeMap<rustc_span::Span, (usize, usize)>,
+    /// cn2 F7: an exit written on a row with another of its kind, by its
+    /// written position: the words that tell it apart (`exit_words`).
+    pub exit_words: BTreeMap<(usize, usize), String>,
     pub exit_scope_locals: BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>>,
     /// Every loan's typed kind, including incoming and untracked loans.
     /// A release's kind is its loan's, never the binding's mutability.
@@ -377,6 +380,63 @@ impl Exit {
             Exit::Try => "If the `?` here returns early".to_owned(),
         }
     }
+}
+
+impl SingleBody {
+    /// cn2 F7: the D10 condition of the exit written at `at`, where its row
+    /// has another exit of its kind (`exit_words`).
+    fn exit_words_at(&self, at: Option<(usize, usize)>) -> Option<String> {
+        self.exit_words.get(&at?).cloned()
+    }
+}
+
+/// cn2 F7: the D10 condition of each exit that shares its written row with
+/// another exit of its kind (`if c { …; return; } else { return; }`), by its
+/// written position (`ExitPoint::written`): its column, and the test that
+/// selects its innermost arm where that arm is an `if` on a plain boolean
+/// place ("If c is true and the function returns through the `return` at
+/// L107:C23"). Other exits keep `Exit::condition`'s row-only words.
+pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::draw_model::exits::ExitPoint]) -> BTreeMap<(usize, usize), String> {
+    use crate::facts::draw_model::ExitKind;
+    use rustc_hir::{ExprKind, UnOp};
+    // (The tested place of an `if`'s arm, as written, and whether that arm
+    // runs when it is true.)
+    let test = |arm: &crate::facts::SourceArm| -> Option<(String, bool)> {
+        let rustc_hir::Node::Expr(e) = tcx.hir_node(arm.branch) else { return None };
+        let ExprKind::If(cond, ..) = e.kind else { return None };
+        if e.span.from_expansion() || arm.index > 1 { return None; }
+        let mut cond = cond;
+        let mut negated = false;
+        loop {
+            match cond.kind {
+                ExprKind::DropTemps(inner) => cond = inner,
+                ExprKind::Unary(UnOp::Not, inner) => { negated = !negated; cond = inner; }
+                _ => break,
+            }
+        }
+        let ExprKind::Path(rustc_hir::QPath::Resolved(None, path)) = cond.kind else { return None };
+        if !matches!(path.res, rustc_hir::def::Res::Local(_)) || !tcx.typeck(cond.hir_id.owner.def_id).expr_ty(cond).is_bool() { return None; }
+        let name = tcx.sess.source_map().span_to_snippet(cond.span).ok()?;
+        Some((name, (arm.index == 0) != negated))
+    };
+    let mut out = BTreeMap::new();
+    for p in points {
+        if p.kind == ExitKind::Diverge || !points.iter().any(|q| q.id != p.id && q.kind == p.kind && q.written.0 == p.written.0) { continue; }
+        let (row, col) = p.written;
+        let how = match p.kind {
+            ExitKind::Return => format!("the function returns through the `return` at L{row}:C{col}"),
+            ExitKind::Break => format!("its path leaves through the `break` at L{row}:C{col}"),
+            ExitKind::Continue => format!("the loop goes on through the `continue` at L{row}:C{col}"),
+            ExitKind::Try => format!("the `?` at L{row}:C{col} returns early"),
+            ExitKind::Diverge => continue,
+        };
+        let words = match p.route.last().and_then(test) {
+            Some((name, value)) => format!("If {} is {value} and {how}", styled_name_html(&name)),
+            None => format!("If {how}"),
+        };
+        out.insert((row, col), words);
+    }
+    out
 }
 
 /// The exits written in a body (not its closures), by source line.
@@ -991,6 +1051,7 @@ pub(crate) fn single_body<'tcx>(
         exits: exit_rows(tcx, def_id),
         scope_ends: facts.scope_ends.clone(),
         exit_positions: exit_positions(tcx, facts),
+        exit_words: exit_words(tcx, &model.exit_points),
         exit_scope_locals: exit_scope_locals(tcx, facts, def_id),
         loan_kinds: loan_kinds(facts),
         writes: reference_writes(tcx, body, facts),
@@ -4005,6 +4066,63 @@ fn resolve_cell<'a>(
     }
 }
 
+/// cn2 F6: the cell a stroke from `row` on `lane` is drawn from: its lane
+/// span's (`LaneSpan::cell_at`, the first site of the row's run), where it
+/// is in the drawn `state` (S1, ignoring liveness). The stroke's text and
+/// the contract read this one cell; `None` leaves both to their search.
+pub(super) fn span_cell<'a, 'p>(
+    body: &SingleBody,
+    table: &'a StateTable,
+    place: &'p crate::facts::draw_model::PlaceModel,
+    column: RowPlanColumn<'_>,
+    lane: &str,
+    row: usize,
+    state: &Permission,
+) -> Option<(ObservedCell<'a>, &'p crate::facts::draw_model::SpanCell)> {
+    let spans = &place.plan.lanes.get(lane)?.spans;
+    let span = spans.iter().filter(|s| !s.jump).find(|s| s.cell_at(row).is_some())
+        .or_else(|| spans.iter().find(|s| s.cell_at(row).is_some()))?;
+    let at = span.cell_at(row)?;
+    let obs = resolve_cell(table, body.function, column, at.cell)?;
+    let unlive = |p: Permission| Permission { reference_live: None, ..p };
+    if unlive(permission_of(obs.cell)) != unlive(state.clone()) {
+        if std::env::var_os("RV3_SPAN_CELL_CENSUS").is_some() {
+            eprintln!("RV3_SPAN_CELL_MISMATCH\t{}\t{}\t{lane}\t{row}\t{:?}", body.model.function, place.name, at.key);
+        }
+        return None;
+    }
+    Some((obs, at))
+}
+
+/// cn2 F6: what a reference stroke from `row` on `lane` refers to, at its
+/// span cell's own observation (`SpanCell::key`); `None` where the span
+/// has no cell in `state` or the model doesn't know the contents there.
+fn span_lenders(
+    body: &SingleBody,
+    table: &StateTable,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    lane: &str,
+    row: usize,
+    state: &Permission,
+) -> Option<BTreeSet<String>> {
+    if !rap.is_ref() { return None; }
+    let (_, at) = span_cell(body, table, place, place_column(body, place, rap), lane, row, state)?;
+    let labels = titles::reference_target_labels(span_contents(place, at)??);
+    (!labels.is_empty()).then_some(labels)
+}
+
+/// cn2 F6: the model's contents at a span cell's observation, as
+/// `reference_contents_at` gives them (`Some(None)`: not known there);
+/// `None` where it has none, or where one target is constant data (D34:
+/// said by the stroke's own constant wording, not as a loan).
+pub(super) fn span_contents<'p>(place: &'p crate::facts::draw_model::PlaceModel, at: &crate::facts::draw_model::SpanCell)
+    -> Option<Option<&'p Vec<crate::facts::draw_model::ReferenceTarget>>> {
+    let contents = place.contents.get(&at.key)?.as_ref();
+    if contents.is_some_and(|ts| ts.iter().any(|t| t.constant)) { return None; }
+    Some(contents)
+}
+
 /// Resolves the `StateTable` `ObservedCell` matching a stroke's `(leg, row, state)`.
 #[allow(clippy::too_many_arguments)]
 fn stroke_cell<'a>(
@@ -4778,7 +4896,73 @@ fn entry_join_maybe(body: &SingleBody, table: &StateTable, place: &crate::facts:
             .and_then(|o| o.cell.ok()).is_some_and(|c| c.init == crate::facts::table::Init::Own && !titles::has_partial_move(c))))
 }
 
+/// cn2 F1 (`JoinWhy`, D18's follow-up): why the place may hold nothing on
+/// a stroke from `row` in a "maybe" state: the cause its join or merge
+/// records (`moved`, `unassigned`, `imaginary`), from the incoming paths'
+/// cells there (`ModelBoundary::merge_cause`, or the branch's join cell),
+/// where the stroke runs on from that join with no effect of the place in
+/// between. The stroke's text and the contract's OWN.C3 both read it.
+pub(super) fn join_why(body: &SingleBody, table: &StateTable, place: &crate::facts::draw_model::PlaceModel, rap: &ResourceAccessPoint,
+    row: usize, state: &Permission) -> Option<&'static str> {
+    if state.init != "maybe" || rap.is_ref() { return None; }
+    let join = place.boundaries.iter().filter(|b| b.row <= row && (b.structure == "join" || b.merge)).max_by_key(|b| b.row)?;
+    // (Nothing of the place's own happens between the join and the stroke.)
+    if place.boundaries.iter().any(|b| b.row > join.row && b.row <= row
+        && b.effects.iter().any(|e| matches!(e, Fx::Init | Fx::Move | Fx::Repoint | Fx::Drop))) { return None; }
+    // (A loop's head, where a later time round comes back: maybe moved where
+    // the loop's body moves the place, else not yet given a value, as the
+    // head's own dot says, `event_dot_loop_head_maybe_*`.)
+    if let Some(lp) = join.looped.as_ref().filter(|_| join.structure == "join" && join.changed && join.branch.is_none()) {
+        let moves = place.boundaries.iter().any(|o| o.row >= lp.head && o.row <= lp.end && o.effects.contains(&Fx::Move));
+        if moves { return Some("moved"); }
+        // (Entered without one: what last left it empty above the loop, a
+        // move, or no assignment at all.)
+        let above = place.boundaries.iter().filter(|o| o.row < lp.head && o.effects.iter().any(|e| matches!(e, Fx::Move | Fx::Init)))
+            .max_by_key(|o| o.row);
+        return match above {
+            Some(o) if o.effects.contains(&Fx::Move) => Some("moved"),
+            Some(_) => None,
+            None => Some("unassigned"),
+        };
+    }
+    join.merge_cause.or_else(|| {
+        let branch = *body.branch_hirs.get(join.branch.as_ref()?)?;
+        let jc = table.join_cell(body.function.body, branch, rap)?;
+        (jc.cell.init == crate::facts::table::Init::Maybe).then_some(jc.cell.cause).flatten()
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn stroke_title(
+    body: &SingleBody,
+    vd: &VisualizationData,
+    columns: &BodyColumns<'_>,
+    place: &crate::facts::draw_model::PlaceModel,
+    rap: &ResourceAccessPoint,
+    leg: &str,
+    row: usize,
+    state: &Permission,
+    shown_state: &State,
+    lane_of: &dyn Fn(&str, usize) -> String,
+    source: Option<&str>,
+    entering: bool,
+    gives_value: bool,
+    through: usize,
+) -> String {
+    let title = stroke_title_inner(body, vd, columns, place, rap, leg, row, state, shown_state, lane_of, source, entering, gives_value, through);
+    // (cn2 F1: a stroke that runs on from a join whose incoming paths say
+    // why the place may hold nothing says so, as the join's dot does,
+    // instead of only that the borrow checker can't prove it holds one.)
+    let vague = crate::svg_generator::hover_messages::state_maybe(rap.name(), None);
+    match join_why(body, &vd.state_table, place, rap, row, state).filter(|c| matches!(*c, "moved" | "unassigned")) {
+        Some(cause) if title.contains(&vague) =>
+            title.replacen(&vague, &crate::svg_generator::hover_messages::state_maybe(rap.name(), Some(cause)), 1),
+        _ => title,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stroke_title_inner(
     body: &SingleBody,
     vd: &VisualizationData,
     columns: &BodyColumns<'_>,
@@ -4810,7 +4994,10 @@ fn stroke_title(
             let copy = table.place_value_type(body.function, rap.name(), &place.locals).is_some_and(|t| t.copy);
             // (What the arm's reference refers to, as the binding's would say.)
             let kind = if rap.is_mutref() { "mutable" } else { "shared" };
-            let what = match reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns) {
+            // (cn2 F6: what the span's own cell refers to first, as the
+            // contract reads it.)
+            let what = match span_lenders(body, table, place, rap, leg, row, state)
+                .or_else(|| reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns)) {
                 Some(lenders) if lenders.len() == 1 => Some(format!("is a {kind} reference to {}", lenders.first().expect("one"))),
                 Some(lenders) => Some(format!("is a {kind} reference to {}", lenders.into_iter().collect::<Vec<_>>().join(" or "))),
                 None => staged_holds(table, body.function, rap,
@@ -4942,7 +5129,9 @@ fn stroke_title(
         let labels = titles::reference_target_labels(place.contents.get(key)?.as_ref()?);
         (!labels.is_empty()).then_some(labels)
     };
-    let title = match reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns).or_else(observed) {
+    // (cn2 F6: what the span's own cell refers to, as the contract reads it.)
+    let title = match span_lenders(body, table, place, rap, leg, row, state)
+        .or_else(|| reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns)).or_else(observed) {
         Some(lenders) => format!("{title}. {}", titles::reference_lender_title(rap, &lenders)),
         // (A reference's stroke says which kind it is, REF.R1, where its
         // other clauses don't: "y is mutably borrowed by z" doesn't.)
@@ -5437,7 +5626,8 @@ impl<'a> Ctx<'a> {
         };
         let subject = if t.iterator { format!("{n}, the `for` loop's iterator ({label})") } else { format!("{n}, {label}") };
         let exit = d.id.occurrence.exit.and_then(|_| self.body.exits.get(&d.row)).and_then(|exits| match exits.as_slice() {
-            [exit] => Some(exit.condition(*self.source_to_panel.get(&d.row).unwrap_or(&d.row))),
+            [exit] => Some(self.body.exit_words_at(self.body.drops.exit_position_of(d.id.occurrence))
+                .unwrap_or_else(|| exit.condition(*self.source_to_panel.get(&d.row).unwrap_or(&d.row)))),
             _ => None,
         });
         // (Where: the loop's end for its iterator, the end of the statement
@@ -6501,7 +6691,7 @@ impl<'a> Ctx<'a> {
             && self.place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit");
         let leaves_undivided = leaves_undivided || exit_scope_end;
         let exit_cond = leaves_undivided.then(|| match self.body.exits.get(&b.row).map(Vec::as_slice) {
-            Some([exit]) => Some(exit.condition(b.row)),
+            Some([exit]) => Some(self.body.exit_words_at(b.route.as_ref().and_then(|r| r.written)).unwrap_or_else(|| exit.condition(b.row))),
             _ => None,
         }).flatten();
         let reassigned_val = (reassigned || gains_value && before.is_some_and(has_value)
@@ -9091,7 +9281,8 @@ impl<'a> Ctx<'a> {
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}"),
                         None => "On an early-return path through `?` here".to_owned(),
                     },
-                    Some([exit]) => exit.condition(end.row),
+                    Some([exit]) => self.body.exit_words_at(end.site.and_then(|s| self.body.exit_positions.get(&s).copied()))
+                        .unwrap_or_else(|| exit.condition(end.row)),
                     _ => "On this exit path".to_owned(),
                 };
                 let text = format!("{cond}, {text}");
@@ -11351,7 +11542,8 @@ fn render_with(
             }
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
             let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
-                Some([exit]) => format!("{}, {}", exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row)), lower_first(&text)),
+                Some([exit]) => format!("{}, {}", body.exit_words_at(end.site.and_then(|s| body.exit_positions.get(&s).copied()))
+                    .unwrap_or_else(|| exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row))), lower_first(&text)),
                 // (fx8: the cleanup of an exit written on another row.)
                 _ => match end.site.and_then(|site| body.exit_positions.get(&site)).and_then(|(row, _)| match body.exits.get(row).map(Vec::as_slice) {
                     Some([exit]) => exit.path_words(*source_to_panel.get(row).unwrap_or(row)),
@@ -11496,7 +11688,8 @@ fn render_with(
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}, {}", lower_first(&text)),
                         None => format!("On an early-return path through `?`, {}", lower_first(&text)),
                     },
-                    Some([exit]) => format!("{}, {}", exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row)), lower_first(&text)),
+                    Some([exit]) => format!("{}, {}", body.exit_words_at(body.drops.exit_position_of(drop.id.occurrence))
+                        .unwrap_or_else(|| exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row))), lower_first(&text)),
                     // (fx8: the cleanup of an exit written on another row: the
                     // one exit whose scope end this drop's MIR location is.)
                     _ => {

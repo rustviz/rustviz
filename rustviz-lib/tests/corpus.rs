@@ -67908,3 +67908,58 @@ fn cn2w3_a_block_or_loop_value_names_its_source_where_the_let_finishes() {
     check_review_tip(&svg, "found@L44:dot:acquire", &["found gets the loop's value: on the path through the `break` at L42, p's resource"], &[]);
     vague(&svg, "found@L44:dot:acquire");
 }
+
+/// cx-rv3-cn2w3 (W2.2, cn2 F7): two `return`s written on one row leave
+/// different parts of p to drop, so each D10 mark names its exit by its
+/// column and the test that selects its arm (`ExitPoint`). It used to say
+/// "If the function returns through the `return` at L107" on both, which
+/// doesn't tell the student which path drops what (run: with c true, a is
+/// dropped by `drop`, then b at the return; with c false, a and b at the
+/// return: `probes/f7_run.rs`).
+#[test]
+fn cn2w3_two_exits_on_one_row_are_named_by_column_and_condition() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("drop_exit_sites_1904").timeline_panel_string();
+    check_review_tip(&svg, "p@L107:dot:owner_go_out_of_scope",
+        &["If c is true and the function returns through the `return` at L107:C23, p goes out of scope. p.a was moved out earlier, so only p.b is dropped"],
+        &["If the function returns through the `return` at L107,"]);
+    check_review_tip(&svg, "p@L107:dot:owner_go_out_of_scope#2",
+        &["If c is false and the function returns through the `return` at L107:C40, p goes out of scope here; p's resource is dropped here"],
+        &["If the function returns through the `return` at L107,"]);
+}
+
+/// cx-rv3-cn2w3 (W2.1, cn2 F6): a staged branch value's stroke and the
+/// contract read one cell, the stroke's span cell, and say what that cell's
+/// reference refers to: the `else` arm's value is a reference to s (rustc:
+/// after `c = &z` on an arm, `x` can be assigned while `c` is used,
+/// `probes/f6_ok.rs`; before it, E0506, `f6_err.rs`).
+#[test]
+fn cn2w3_a_stroke_says_what_its_own_cell_refers_to() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("branch_extended_temp_1397").timeline_panel_string();
+    check_review_tip(&svg, "r@L214-215:branch_line:partial_privilege",
+        &["This branch's value is a shared reference to s; it is stored in r after the branches join"],
+        &["This branch's value is a shared reference; it is stored"]);
+}
+
+/// cx-rv3-cn2w3 (W2.3, cn2 F1 `JoinWhy`, D18's follow-up): a stroke that
+/// runs on from a join where an incoming path moved the place says so, as
+/// the join's dot does, instead of only "The borrow checker can't prove that
+/// u holds a value here". A loop's head that the place enters already moved
+/// says "moved", never "hasn't been assigned" (rustc: E0382 using u after a
+/// block whose code moved it but whose `break` skipped the move; E0382
+/// using w at a loop's head after `drop(w)` above it: `probes/f1_err.rs`,
+/// `f1_loop_err.rs`).
+#[test]
+fn cn2w3_a_stroke_after_a_join_says_why_the_place_may_be_empty() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("block_break_skips_move_1286").timeline_panel_string();
+    check_review_tip(&svg, "u@L29-30:line", &["u may have been moved out, so it can't be used here"],
+        &["The borrow checker can't prove that u holds a value here"]);
+    let svg = run_with_local_backend("p4_loop_continuation").timeline_panel_string();
+    check_review_tip(&svg, "value@L46-47:line", &["value may have been moved out, so it can't be used here"],
+        &["The borrow checker can't prove that value holds a value here"]);
+    let svg = run_with_local_backend("loop_given_round_1001").timeline_panel_string();
+    check_review_tip(&svg, "w@L54-55:line", &["w may have been moved out, so it can't be used here"],
+        &["The borrow checker can't prove that w holds a value here", "hasn't been assigned on every path"]);
+}
