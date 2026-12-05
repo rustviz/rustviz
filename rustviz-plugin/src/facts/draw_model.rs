@@ -2667,6 +2667,12 @@ pub(crate) struct PlaceModel {
     /// in MIR order, including samples that are no dot of their own.
     #[serde(skip)]
     pub occurrences: BTreeMap<(String, usize), Vec<EffectOccurrence>>,
+    /// The `(leg, row)`s where a reference place is stored by alternatives
+    /// none of which runs after another in one pass (an or-pattern's
+    /// `(Some(ref x), _) | (_, Some(ref x))`): its `contents` there are any
+    /// of theirs, G5.
+    #[serde(skip)]
+    pub alternative_stores: BTreeSet<(String, usize)>,
 }
 
 impl PlaceModel {
@@ -3937,6 +3943,14 @@ pub(crate) struct TempPlaceModel {
     pub returned_by: Option<String>,
     /// A `for` loop's iterator.
     pub iterator: bool,
+    /// D22: the call a `for` loop makes (`IntoIterator::into_iter`, which
+    /// the student didn't write) whose result it holds from its creation.
+    #[serde(skip)]
+    pub for_loop_call: Option<rustc_middle::mir::Location>,
+    /// The stores that make that call's operand (`_5 = Range { start: 0,
+    /// end: copy n }`, `_7 = move v`): what the loop takes in.
+    #[serde(skip)]
+    pub for_loop_inputs: Vec<rustc_middle::mir::Location>,
     /// Dropped where its enclosing statement ends (`TempInfo::statement_scope`).
     pub statement_scope: bool,
     /// Its type needs drop (G2: it owns a resource).
@@ -4279,6 +4293,80 @@ pub(crate) fn mir_place<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: &Tran
 
 /// The MIR location a sample point reads state at: after a statement is
 /// before the next one; an edge is the successor's start.
+/// D34: a loan of static data: a constant's, or a shared reborrow made
+/// only through such loans (`StateTable::static_data`).
+fn static_loan(facts: &BodyFacts, loan: usize, depth: usize) -> bool {
+    facts.loans.iter().find(|i| i.loan == loan).is_some_and(|info| info.is_constant()
+        || depth < 8 && info.kind == "shared" && !info.made_through.is_empty()
+        && info.made_through.iter().all(|&l| static_loan(facts, l, depth + 1)))
+}
+
+/// The call whose result the store at `at` puts in its place: the call
+/// itself, or the call whose destination a plain `_t = move _d` moves on
+/// (a `for` loop's `iter = into_iter(..)`).
+fn producing_call(body: &Body<'_>, at: rustc_middle::mir::Location) -> Option<rustc_middle::mir::Location> {
+    let data = &body[at.block];
+    if at.statement_index == data.statements.len() {
+        return matches!(data.terminator().kind, TerminatorKind::Call { .. }).then_some(at);
+    }
+    let StatementKind::Assign(assign) = &data.statements[at.statement_index].kind else { return None };
+    let Rvalue::Use(rustc_middle::mir::Operand::Move(moved) | rustc_middle::mir::Operand::Copy(moved)) = &assign.1 else { return None };
+    let moved = moved.as_local()?;
+    body.basic_blocks.iter_enumerated().find_map(|(block, data)| match &data.terminator().kind {
+        TerminatorKind::Call { destination, .. } if destination.as_local() == Some(moved) =>
+            Some(rustc_middle::mir::Location { block, statement_index: data.statements.len() }),
+        _ => None,
+    })
+}
+
+/// The statements that make the operands of the call at `call`: each
+/// operand temporary's stores, and the stores of the temporaries those
+/// build it from (`_6 = copy n; _5 = Range { start: 0, end: move _6 }`).
+fn call_operand_stores(body: &Body<'_>, call: rustc_middle::mir::Location) -> Vec<rustc_middle::mir::Location> {
+    use rustc_middle::mir::Operand;
+    let TerminatorKind::Call { args, .. } = &body[call.block].terminator().kind else { return Vec::new() };
+    let temporary = |l: rustc_middle::mir::Local| !body.local_decls[l].is_user_variable();
+    let mut work: Vec<rustc_middle::mir::Local> = args.iter().filter_map(|a| a.node.place()?.as_local()).filter(|&l| temporary(l)).collect();
+    let (mut seen, mut out) = (BTreeSet::new(), Vec::new());
+    while let Some(local) = work.pop() {
+        if !seen.insert(local) { continue; }
+        for (block, data) in body.basic_blocks.iter_enumerated() {
+            for (i, st) in data.statements.iter().enumerate() {
+                let StatementKind::Assign(a) = &st.kind else { continue };
+                if a.0.as_local() != Some(local) { continue; }
+                out.push(rustc_middle::mir::Location { block, statement_index: i });
+                let operands: Vec<&Operand<'_>> = match &a.1 {
+                    Rvalue::Use(op) => vec![op],
+                    Rvalue::Aggregate(_, ops) => ops.iter().collect(),
+                    _ => Vec::new(),
+                };
+                work.extend(operands.into_iter().filter_map(|op| op.place()?.as_local()).filter(|&l| temporary(l)));
+                // (A reborrow of a temporary reference, `_45 = &(*_46)`.)
+                if let Rvalue::Ref(_, _, place) = &a.1 {
+                    if temporary(place.local) { work.push(place.local); }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether control gets from `a` to `b` within one pass of every loop: on
+/// a path that takes no back edge (an edge into a block that dominates its
+/// source).
+fn reaches_in_pass(body: &Body<'_>, a: rustc_middle::mir::Location, b: rustc_middle::mir::Location) -> bool {
+    if a.block == b.block { return a.statement_index < b.statement_index; }
+    let doms = body.basic_blocks.dominators();
+    let forward = |from: rustc_middle::mir::BasicBlock| body[from].terminator().successors().filter(move |&to| !doms.dominates(to, from));
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<_> = forward(a.block).collect();
+    while let Some(block) = work.pop() {
+        if block == b.block { return true; }
+        if seen.insert(block) { work.extend(forward(block)); }
+    }
+    false
+}
+
 fn point_location(body: &Body<'_>, point: SegmentPoint) -> Option<rustc_middle::mir::Location> {
     match point {
         SegmentPoint::Before(l) => Some(l),
@@ -5465,6 +5553,23 @@ pub(super) fn std_impl<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, func: &rustc_
     !id.is_local() && matches!(tcx.crate_name(id.krate).as_str(), "std" | "core" | "alloc")
 }
 
+/// The one place of `ev`'s local an operator at `ev`'s statement reads
+/// (`AddWithOverflow(copy (*_1), const 1)` for `*r += 1`), which
+/// `transfer_at` doesn't read: an operator's operands are no transfer.
+fn operator_operand<'tcx>(body: &Body<'tcx>, ev: &Ev) -> Option<Place<'tcx>> {
+    let at = ev.occurrence.at;
+    let Some(StatementKind::Assign(assign)) = body[at.block].statements.get(at.statement_index).map(|s| &s.kind) else { return None };
+    let operands: Vec<&rustc_middle::mir::Operand<'tcx>> = match &assign.1 {
+        Rvalue::BinaryOp(_, ops) => vec![&ops.0, &ops.1],
+        Rvalue::UnaryOp(_, op) | Rvalue::Cast(_, op, _) => vec![op],
+        _ => return None,
+    };
+    let mut places: Vec<Place<'tcx>> = operands.into_iter().filter_map(|op| op.place())
+        .filter(|p| ev.place_local.is_none_or(|local| p.local == local)).collect();
+    places.dedup();
+    match places.as_slice() { [one] => Some(*one), _ => None }
+}
+
 /// The typed place or loan a fact acts on (M0 item 1's slot).
 fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, facts: &BodyFacts, ev: &Ev, body_name: &str) -> EffectSlot {
     if matches!(ev.fact, Fact::Move { .. } | Fact::Copy { .. }) {
@@ -5496,7 +5601,7 @@ fn effect_slot<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, bwf: &BodyWithBorrowc
     };
     let place = match &ev.fact {
         Fact::Borrow { loan: l, .. } | Fact::BorrowEnd { loan: l, .. } | Fact::HoldEnd { loan: l, .. } => return loan(*l),
-        Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, facts, ev).map(|(p, _)| p),
+        Fact::Move { .. } | Fact::Copy { .. } => fact_transfer(tcx, body, facts, ev).map(|(p, _)| p).or_else(|| operator_operand(body, ev)),
         Fact::Init { .. } => stored(),
         Fact::Drop { .. } => {
             if let Some(place) = &ev.drop_place { return EffectSlot::Place(place.clone()); }
@@ -7068,8 +7173,10 @@ impl BodyModel {
                         result_slots.insert((slot.place.name.clone(), call.row));
                         let referent = slot_referent(tcx, body, &flow, call.location, func, args, result, slot, call.return_sources.as_ref());
                         let provenance_known = referent.is_some();
+                        // (D34: a loan of static data, a literal's `*text`,
+                        // restricts nothing: no lender to name.)
                         let candidates: Vec<_> = slot.loans.intersection(&result.argument_loans)
-                            .filter(|id| !superseded.contains(id)).collect();
+                            .filter(|id| !superseded.contains(id) && !static_loan(facts, **id, 0)).collect();
                         // More than one region loan is a restriction, not a
                         // field-origin proof. Keep only a proven input flow.
                         if candidates.len() > 1 && referent.is_none() {
@@ -7079,7 +7186,7 @@ impl BodyModel {
                         }
 
                         for &loan_id in slot.loans.intersection(&result.argument_loans) {
-                            if superseded.contains(&loan_id) { continue; }
+                            if superseded.contains(&loan_id) || static_loan(facts, loan_id, 0) { continue; }
                             let child_prefix = format!("{}.", slot.place.name);
                             let has_child = result.slots.iter().any(|other| other.place.name.starts_with(&child_prefix)
                                 && other.loans.contains(&loan_id)
@@ -7088,6 +7195,13 @@ impl BodyModel {
                             let Some(info) = facts.loans.iter().find(|i| i.loan == loan_id && i.runs && matches!(i.source, "borrow" | "untracked")) else { continue };
                             let (Some(lender_col), original_place) = loan_lender(info) else { continue };
                             let referent = referent.or_else(|| loan_argument_referent(tcx, body, &flow, call.location, info));
+                            // (Through an earlier call's result a compiler
+                            // temporary holds, `map.entry(word).or_insert(0)`:
+                            // the temporary lends nothing; the one loan the
+                            // result carries is borrowck's, of its lender.)
+                            let through_temporary = referent.is_some_and(|p| Some(p.local) != info.lender_local
+                                && !body.local_decls[p.local].is_user_variable()) && candidates.len() == 1;
+                            let referent = referent.filter(|_| !through_temporary);
                             if let Some(p) = referent {
                                 if Some(p.local) != info.lender_local { continue; }
                                 // Different fields of one local must not be cross-paired.
@@ -8253,6 +8367,25 @@ impl BodyModel {
             for (key, points) in staged {
                 if let (Ok(targets), _, _) = resolve(&points) { contents.insert(key, Some(targets)); }
             }
+            // (An or-pattern's alternatives each store the binding on one
+            // row and leg, `(Some(ref x), _) | (_, Some(ref x))`: the row's
+            // cell after is one of them, sampled last; what the binding can
+            // refer to after the row is any of theirs.)
+            let mut stores: BTreeMap<(String, usize), Vec<rustc_middle::mir::Location>> = BTreeMap::new();
+            for b in model.boundaries.iter().filter(|b| b.staged.is_none() && (b.effects.contains(&EffectKind::Init) || b.effects.contains(&EffectKind::Repoint))) {
+                if let Some(at) = b.at { stores.entry((b.leg.clone(), b.row)).or_default().push(at); }
+            }
+            for (key, ats) in stores {
+                let alternatives = ats.len() > 1 && ats.iter().enumerate().all(|(i, &a)| ats[i + 1..].iter().all(|&b|
+                    !reaches_in_pass(body, a, b) && !reaches_in_pass(body, b, a)));
+                if !alternatives { continue; }
+                let points: Vec<_> = ats.iter().filter_map(|&at| point_location(body, SegmentPoint::After(at))).collect();
+                if points.len() != ats.len() { continue; }
+                if let (Ok(targets), _, _) = resolve(&points) {
+                    contents.insert(key.clone(), Some(targets));
+                    model.alternative_stores.insert(key);
+                }
+            }
             model.contents = contents;
         }
         let synthetic = facts.temporary_places();
@@ -8261,6 +8394,8 @@ impl BodyModel {
             let place = TransientPlace { local: temp.local, projection: Vec::new() };
             let name = synthetic_name(&place);
             let extended = temp.extended || temp.extension.is_some();
+            let for_loop_call = temp.created_at.iter().filter_map(|&at| producing_call(body, at))
+                .find(|&call| occurrence_protocol(tcx, body, call) == Some("for-loop"));
             temporaries.insert(temp.local.index(), TempPlaceModel {
                 local: temp.local.index(),
                 name,
@@ -8270,6 +8405,8 @@ impl BodyModel {
                 what: temp.what.clone(),
                 returned_by: temp.returned_by.clone(),
                 iterator: temp.iterator_binding.is_some(),
+                for_loop_call,
+                for_loop_inputs: for_loop_call.map(|call| call_operand_stores(body, call)).unwrap_or_default(),
                 statement_scope: temp.statement_scope,
                 needs_drop: temp.needs_drop,
                 created: created_temps.contains(&temp.local),
@@ -8295,7 +8432,7 @@ impl BodyModel {
                 what: facts.rows.iter().flat_map(|r| &r.facts).find_map(|ev| match &ev.fact {
                     Fact::TempDrop { place: p, what, .. } if p.local == place.local => Some(what.clone()), _ => None,
                 }).unwrap_or_default(),
-                returned_by: None, iterator: false, statement_scope: false, needs_drop: true, created: false, moves: Vec::new(),
+                returned_by: None, iterator: false, for_loop_call: None, for_loop_inputs: Vec::new(), statement_scope: false, needs_drop: true, created: false, moves: Vec::new(),
             });
             let column = RowPlanColumn { name: &name, local: None, locals: None, synthetic: Some(place) };
             let locals = BTreeSet::from([place.local]);
@@ -10336,7 +10473,8 @@ impl BodyModel {
         }
         let plan = PlacePlan { branches: plan_branches, cover, lanes };
         PlaceModel { name: name.to_owned(), place_ix, observations: lane_points, local: (locals.len() == 1).then(|| locals.iter().next().map(|l| l.index())).flatten(), locals: locals.clone(), cell_after, join_cells, cell_before, legs, selections, attachments, unexplained, borrow_receipts, boundaries, forks: joins, holes, arm_forks: arm_joins, unobserved: unobserved_rows, live, carried, holder_sources, live_within, plan,
-            contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches }
+            contents: BTreeMap::new(), carried_contents: BTreeMap::new(), iterator_contents: BTreeMap::new(), occurrences: row_occurrences, staged_branches,
+            alternative_stores: BTreeSet::new() }
     }
 }
 

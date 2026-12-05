@@ -820,11 +820,17 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
         if rule == "CENSUS.DROP" && (c["required"]["fact"] == "drop_outcome" || c["disposition"] == "proven_no_op" || optional) {
             let no_op = c["disposition"] == "proven_no_op" || optional;
             let q = req_of(&c["required"]);
+            // (cx-rv3-mf8, D41: an unwind note, when the option is on, adds no
+            // mark: it is tooltip text on the column's existing mark across
+            // the row, a stroke where no dot is drawn.)
+            let unwind = c["why"].as_str().is_some_and(|w| w.starts_with("route:unwind"));
             let mut texts = Vec::new();
             for target in c["targets"].as_array().into_iter().flatten() {
                 let var = target["var"].as_str().unwrap_or("");
                 let line = target["line"].as_u64().unwrap_or(0) as usize;
-                for m in marks.iter().filter(|m| m.var == var && m.line == line && matches!(m.elem.as_str(), "dot" | "note")) {
+                let across = |m: &&SvgMark| unwind && matches!(m.elem.as_str(), "line" | "branch_line")
+                    && m.line <= line && line <= m.line_end.unwrap_or(m.line);
+                for m in marks.iter().filter(|m| m.var == var && (m.line == line && matches!(m.elem.as_str(), "dot" | "note") || across(m))) {
                     texts.push(format!("{} || {}", m.text, neighbours(var, line, false)));
                 }
             }

@@ -85,6 +85,15 @@
 # vis3's (CENSUS.RESULT +647, CENSUS.STORE +297, CENSUS.DROP +109, G3 +8, NOTE.UNREACHABLE +8, NOTE.CHECKED +4, ARROW.R1 +3, ARROW.R2 +1, REL.H1 +1);
 # forbidden G6.F1 -2. Against vis3's file, 3 rows rise: bk1's two accepted PART.R2 rows (above) and borrow_through_aggregate_1340 G3 +1 (hv@L67's
 # release doesn't name its early-return `?` path; nothing false). Per rule: codexfix-cx-rv3-intO.md.
+# mf8 (cx-rv3-mf8, on intO: ver11's text must-fix items N1, N2, N4-N6, P01, D22, D41, the Book D42 regressions, 1742/1743,
+# and the "If ... holds" hedge for single-loan reference holders). Same check: missing 2,220 -> 2,222, forbidden 10 -> 10
+# (Book 13 / 0 unchanged). Rises, each true text the check doesn't credit (D18): CENSUS.STORE +4 in issue_1909_skipped_tail,
+# issue_1909_review_exits, rv3_1969_00009 (N2: a store in code that never runs is no runtime fact of a jump stroke or
+# a running lane; the checked-only note covers it); REL.C1 +3 call_in_iter_loop (D22: the remaining holder is "the `for`
+# loop's iterator", not into_iter); OWN.C2 +1 if_let_chain_box_move (an else lane after a maybe entry join says "Part of y
+# may have been moved out", without the part); COPY.R1 +1 struct_update_return (u's new part-move dot at L6 states
+# u.active as returned, not copied). Falls: nested_sibling_exit_1876 CENSUS.TRANSFER -2 and MOVE.R3 -2 (N5 arrows), CENSUS.DROP -1 in
+# dead_else_987 and rv3_temporary_places, operator_result_struct_fields PART.R2 -1.
 adapter_loops_on_mut_1066	CENSUS.RESULT	11	0
 advanced_deref	REF.R2	1	0
 advanced_deref3	REF.R2	1	0
@@ -207,6 +216,7 @@ call_arg_before_try_1195	CENSUS.STORE	1	0
 call_arg_before_try_1195	CENSUS.TRANSFER	3	0
 call_arg_inner_call_1161	CENSUS.RESULT	2	0
 call_in_iter_loop	CENSUS.RESULT	4	0
+call_in_iter_loop	REL.C1	3	0
 call_result_len_and_tuple_field	CENSUS.STORE	1	0
 call_result_len_and_tuple_field	MOVE.R3	1	0
 chain_writes_1082	CENSUS.DROP	2	0
@@ -296,13 +306,12 @@ edition2024/chain_block_if_1287	OWN.C3	4	0
 edition2024/chain_move_then_reassign_247	OWN.C3	1	0
 edition2024/chain_write_then_move_603	CENSUS.DROP	1	0
 edition2024/ctor_let_chain_949	CENSUS.RESULT	4	0
-edition2024/dead_else_987	CENSUS.DROP	1	0
 edition2024/dead_else_987	MOVE.R3	1	0
 edition2024/dead_else_review_1873	CENSUS.STORE	2	0
 edition2024/dead_else_review_1873	REL.H1	1	0
 edition2024/fork_edge_places_1884	REL.C2	8	0
 edition2024/if_let_chain_box_move	CENSUS.DROP	1	0
-edition2024/if_let_chain_box_move	OWN.C2	2	0
+edition2024/if_let_chain_box_move	OWN.C2	3	0
 edition2024/if_let_chain_else_reassign	REASSIGN.R2	1	0
 edition2024/if_let_chain_else_try	CENSUS.RESULT	1	0
 edition2024/if_let_chain_else_try	DROP.R1	1	0
@@ -390,6 +399,7 @@ edition2024/rv3_1955_nested_let_else	REL.R2	1	0
 edition2024/rv3_1969_00000	CENSUS.STORE	3	0
 edition2024/rv3_1969_00001	CENSUS.STORE	1	0
 edition2024/rv3_1969_00008	CENSUS.RESULT	2	0
+edition2024/rv3_1969_00009	CENSUS.STORE	1	0
 edition2024/rv3_1969_00011	CENSUS.RESULT	1	0
 edition2024/rv3_1969_00011	REL.R2	1	0
 edition2024/rv3_1969_00016	CENSUS.RESULT	1	0
@@ -579,6 +589,8 @@ inline_exit_nested_body	NOTE.UNREACHABLE	1	0
 intj_d33_pass_guard	CENSUS.RESULT	1	0
 issue_1909_forwarded_origin	CENSUS.STORE	1	0
 issue_1909_review_drop	PART.R2	3	0
+issue_1909_review_exits	CENSUS.STORE	2	0
+issue_1909_skipped_tail	CENSUS.STORE	1	0
 iter_mut_holder_1399	CENSUS.RESULT	2	0
 iter_mut_holder_1399	OWN.C4	1	0
 iter_mut_holder_1399	REL.C2	1	0
@@ -744,8 +756,6 @@ nested_arm_lender_end_1418	REL.R2	5	0
 nested_ext_temp_field_1346	CENSUS.STORE	2	0
 nested_fields_params_patterns	MOVE.R3	2	0
 nested_let_else_1935	OWN.C1	1	0
-nested_sibling_exit_1876	CENSUS.TRANSFER	2	0
-nested_sibling_exit_1876	MOVE.R3	2	0
 nested_sibling_exit_1876	NOTE.LOOP	1	0
 nested_struct_moved_into_fn	MOVE.R3	2	0
 never_fn_call_1553	NOTE.LOOP	1	0
@@ -767,7 +777,6 @@ oneline_if_repoint_1188	REL.H1	1	0
 operator_not_actor_908	CENSUS.RESULT	1	0
 operator_result_destination_1351	CENSUS.RESULT	1	0
 operator_result_struct_fields	CENSUS.RESULT	2	0
-operator_result_struct_fields	PART.R2	1	0
 or_pattern_arms	COPY.R2	1	0
 or_pattern_arms	LEND.R1	1	0
 or_pattern_join_review	CENSUS.DROP	1	0
@@ -1009,7 +1018,6 @@ rv3_review_value_results	CENSUS.STORE	3	0
 rv3_stacked_owner_title_1875	LEND.R1	2	0
 rv3_stacked_owner_title_1875	LEND.R2	1	0
 rv3_table_titles_1848	CENSUS.RESULT	11	0
-rv3_temporary_places	CENSUS.DROP	1	0
 rv3_temporary_places	CENSUS.RESULT	1	0
 rv3_temporary_places	CENSUS.STORE	2	0
 rv3_temporary_places	REL.H1	2	0
@@ -1087,6 +1095,7 @@ struct_ref_field_param_moved_1506	CENSUS.RESULT	1	0
 struct_refilled_partial_drop_1577	CENSUS.RESULT	1	0
 struct_refilled_partial_drop_1577	G3	1	0
 struct_update_after_return_1530	CENSUS.RESULT	1	0
+struct_update_return	COPY.R1	1	0
 temp_ref_ends_one_row_1364	HOLD.R2	3	0
 temporary_drop_early_exit	CENSUS.RESULT	2	0
 temporary_drop_early_exit	CENSUS.STORE	2	0

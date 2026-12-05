@@ -67,6 +67,13 @@ impl DropFacts {
                         Some((temp, bb)),
                     _ => None,
                 }));
+            // (D22: a move into the call a `for` loop makes, `into_iter`,
+            // which the student didn't write: into the loop's iterator.)
+            let into_call = if moved_at.statement_index == body[moved_at.block].statements.len() { Some(*moved_at) }
+                else { staged_into.map(|(_, bb)| Location { block: bb, statement_index: body[bb].statements.len() }) };
+            let to = if into_call.is_some_and(|call| crate::facts::draw_model::occurrence_protocol(tcx, body, call) == Some("for-loop")) {
+                crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER.to_owned()
+            } else { to };
             let dominates = |from: Location, at: Location| dominators.is_reachable(from.block) && dominators.is_reachable(at.block) && dominators.dominates(from.block, at.block)
                 && (from.block != at.block || from.statement_index <= at.statement_index);
             for at in facts.rows.iter().flat_map(|r| &r.facts).flat_map(|e|
@@ -135,6 +142,8 @@ impl DropFacts {
             format!("its value was moved out{line} for the call {}, which doesn't start on this path{dropped}", styled_name_html(to))
         } else if to == "<return>" {
             format!("its value was moved to the caller{line}")
+        } else if to == crate::svg_generator::hover_messages::LOOP_ITERATOR_HOLDER {
+            format!("its value was moved into {to}{line}")
         } else if let Some(expression) = crate::facts::draw_model::operator_written(to) {
             format!("its value was moved into {}{line}", styled_name_html(expression))
         } else if self.named_columns.iter().any(|(_, name)| name == to) || to.ends_with("()") {

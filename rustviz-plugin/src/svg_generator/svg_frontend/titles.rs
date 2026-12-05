@@ -1774,6 +1774,10 @@ impl DotNote {
         match self {
             DotNote::Loop(t) => t.clone(),
             DotNote::Other(t) => t.clone(),
+            // (D41: in the single renderer, the unwind sentence is an
+            // option, `RV_UNWIND_NOTES=1`.)
+            DotNote::UnreachedScopeExit if super::timeline_panel::single::enabled() && !super::timeline_panel::single::unwind_notes() =>
+                "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs.".to_owned(),
             DotNote::UnreachedScopeExit => "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs. If the call panics, values still owned at the call are dropped if unwinding reaches their cleanup.".to_owned(),
             DotNote::LetElseSuccess => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),
         }

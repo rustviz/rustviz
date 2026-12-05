@@ -30977,10 +30977,20 @@ fn move_join_accounts_for_unwind_before_assignment_1904() {
     let svg = run_with_local_backend("drop_paths_1904").timeline_panel_string();
     // Reading s at the join gives E0382. Without consume, fail unwinds
     // and the old String is dropped during cleanup before any write.
+    // (cx-rv3-mf8, D41: in single mode the unwind clause is an option,
+    // off by default; with `RV_UNWIND_NOTES=1` it is on the same mark.)
+    let cleanup = "If a panic unwinds before the assignment, cleanup can drop the resource s still holds.";
+    let overwrite = "If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again.";
+    if single_mode() {
+        check_review_tip(&svg, "s@L17:dot:branch_join", &["was moved in at least one branch above", overwrite],
+            &["if s is never assigned again, when s goes out of scope", cleanup]);
+        check_review_tip(&mf8_with_unwind_notes("drop_paths_1904"), "s@L17:dot:branch_join", &[overwrite, cleanup], &[]);
+        return;
+    }
     check_review_tip(&svg, "s@L17:dot:branch_join", &[
         "was moved in at least one branch above",
-        "If the assignment runs and s still holds its old resource, that resource is dropped when s is assigned again.",
-        "If a panic unwinds before the assignment, cleanup can drop the resource s still holds.",
+        overwrite,
+        cleanup,
     ], &["if s is never assigned again, when s goes out of scope"]);
 }
 
@@ -31035,7 +31045,13 @@ fn overwrite_paths_1904() {
     let false_scope = "if x is never assigned again, when x goes out of scope";
     // The first guard's destructor can unwind before x is overwritten.
     // MIR cleanup stores the new guard and then reaches the drop of x.
-    check_review_tip(&svg, "x@L17:dot:branch_join", &[overwrite, cleanup], &[false_scope]);
+    // (cx-rv3-mf8, D41: single mode's unwind clause is an option.)
+    if single_mode() {
+        check_review_tip(&svg, "x@L17:dot:branch_join", &[overwrite], &[false_scope, cleanup]);
+        check_review_tip(&mf8_with_unwind_notes("drop_exit_sites_1904"), "x@L17:dot:branch_join", &[overwrite, cleanup], &[false_scope]);
+    } else {
+        check_review_tip(&svg, "x@L17:dot:branch_join", &[overwrite, cleanup], &[false_scope]);
+    }
     // The loop's FalseUnwind edge is for borrow checking. Its executable
     // path moves an already-constructed replacement into x.
     check_review_tip(&svg, "x@L28:dot:branch_join", &[overwrite], &[false_scope, cleanup, "end of x's scope"]);
@@ -48387,7 +48403,12 @@ fn vec_closure_unwind_drops_the_unevaluated_element_1779() {
     let normal_exit = tooltip_lines(&svg).into_iter().find(|lines|
         lines.iter().any(|line| line.contains("call_s goes out of scope"))).unwrap();
     assert!(normal_exit.first().unwrap().contains("this exit never runs"), "{normal_exit:?}");
-    assert!(normal_exit.first().unwrap().contains("if unwinding reaches their cleanup"), "{normal_exit:?}");
+    // (cx-rv3-mf8, D41: single mode's unwind sentence is an option.)
+    assert_eq!(normal_exit.first().unwrap().contains("if unwinding reaches their cleanup"), !single_mode(), "{normal_exit:?}");
+    if single_mode() {
+        let with = mf8_with_unwind_notes("rv3_issues/1779_vec_macro_loop_and_closure_elements");
+        assert!(tooltip_lines(&with).into_iter().flatten().any(|line| line.contains("this exit never runs") && line.contains("if unwinding reaches their cleanup")));
+    }
     assert!(!normal_exit.first().unwrap().contains("If it unwinds, values still owned here are dropped"), "{normal_exit:?}");
 }
 
@@ -49225,6 +49246,13 @@ fn join_review_let_chain_accounts_for_optional_reassignment() {
 #[test]
 fn join_review_panic_can_skip_a_write() {
     let svg = run_with_local_backend("edition2024/join_write_review").timeline_panel_string();
+    // (cx-rv3-mf8, D41: single mode's unwind clause is an option.)
+    if single_mode() {
+        check_review_tip(&svg, "s@L33:dot:", &["when s is assigned again", "execution reaches the end of s's scope"],
+            &["its resource is dropped when s is assigned again.", "cleanup can drop the resource s still holds"]);
+        check_review_tip(&mf8_with_unwind_notes("edition2024/join_write_review"), "s@L33:dot:", &["cleanup can drop the resource s still holds"], &[]);
+        return;
+    }
     check_review_tip(&svg, if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { "s@L33:dot:" } else { "s@L33:dot:branch_join" }, &["when s is assigned again", "cleanup can drop the resource s still holds", "execution reaches the end of s's scope"],
         &["its resource is dropped when s is assigned again."]);
 }
@@ -49512,8 +49540,15 @@ fn nested_closure_result_field_returns_its_loan_1689() {
         let next = code_row_y(&code, next);
         let tip = format!("After package_nested returns, nested.inner.0 may hold a reference from the closure argument. The borrow checker keeps the mutable borrow of {lender} live while nested.inner.0 is in use");
         assert_closure_arrow(&svg, &tip, lender, "nested.inner.0", call - 4.0..last_use - 4.0);
-        assert_closure_arrow(&svg, &format!("If nested.inner.0 holds a {end_kind} affecting {lender}, that borrow ends here. It no longer restricts access to {lender}"), "nested.inner.0", lender,
-            last_use - 4.0..next - 4.0);
+        // (cx-rv3-mf8, contract answer 1: in single mode nested.inner.0 is a
+        // reference whose only loan there is this one, so its end is stated,
+        // not hedged; the next read compiling is the witness.)
+        // (The second loan is issued on one path of a branch: "On this path".)
+        let path = if lender == "new_item" { "On this path, " } else { "" };
+        let end = if single_mode() { format!("{path}nested.inner.0's mutable borrow of {lender} ends") }
+            else { format!("If nested.inner.0 holds a {end_kind} affecting {lender}, that borrow ends here. It no longer restricts access to {lender}") };
+        assert_closure_arrow(&svg, &end, "nested.inner.0", lender, last_use - 4.0..next - 4.0);
+        if single_mode() { assert!(!timeline_tooltips(&svg).iter().any(|t| t.contains(&format!("If nested.inner.0 holds a mutable borrow affecting {lender}"))), "{lender}"); }
     }
 }
 
@@ -56618,9 +56653,13 @@ fn issue_1969_named_borrow_end() {
 fn issue_1969_loop_iterator_acquisition() {
     let svg = run_with_local_backend("edition2024/rv3_1969_00113").timeline_panel_string();
     // MIR uses the acquired iterator at next and on the backedge.
+    // (cx-rv3-mf8, D22: in single mode the iterator is the `for` loop's;
+    // the student never wrote `into_iter`.)
+    let made = if single_mode() { "A temporary holds the `for` loop's iterator" } else { "A temporary holds the iterator that into_iter returns" };
     check_review_tip(&svg, "(temporary)@L9:dot:acquire",
-        &["A temporary holds the iterator that into_iter returns", "The iterator lives through the loop and is dropped when the loop exits"],
+        &[made, "The iterator lives through the loop and is dropped when the loop exits"],
         &["statement (or enclosing expression)"]);
+    if single_mode() { check_review_tip(&svg, "(temporary)@L9:dot:acquire", &[made], &["into_iter"]); }
 }
 
 #[test]
@@ -63607,7 +63646,8 @@ fn single_fx1_item5_closure_results_name_the_callee_as_written() {
 fn st1_for_iterator_temporary_has_a_stroke_between_creation_and_drop() {
     if !single_mode() { return; }
     let svg = run_with_local_backend("book/c8_15_vec_for_by_value").timeline_panel_string();
-    check_review_tip(&svg, "(temporary)@L3:dot:acquire", &["A temporary holds the iterator that into_iter returns"], &["holds a value"]);
+    // (cx-rv3-mf8, D22: the `for` loop's iterator, never `into_iter`.)
+    check_review_tip(&svg, "(temporary)@L3:dot:acquire", &["A temporary holds the `for` loop's iterator"], &["holds a value", "into_iter"]);
     check_review_tip(&svg, "(temporary)@L5:dot:temporary_drop",
         &["the `for` loop's iterator", "is dropped here, when the `for` loop ends"], &["goes out of scope"]);
     let strokes: Vec<_> = rv_elements(&svg, "(temporary)@L").into_iter().filter(|(id, ..)| id.contains(":line:")).collect();
@@ -65350,7 +65390,11 @@ fn single_fx8_mf6_follow_ups() {
     // 3. A cleanup MIR places on the closing brace names the exit it belongs to.
     let svg = run_with_local_backend("rv3_issues/1743_return_if_rebox").timeline_panel_string();
     // (D44: each on a mark of L8, as its own clause.)
-    for place in ["_old", "b", "q"] {
+    // (cx-rv3-mf8, ver11 item 13: _old is dropped on the `return` at L5,
+    // where its own exit mark says so; L8 doesn't repeat it.)
+    assert!(d44_marks_stating(&svg, 8, "the value held in _old").is_empty(), "_old's drop is repeated at L8");
+    check_review_tip(&svg, "_old@L5:dot:", &["If the function returns through the `return` at L5, _old goes out of scope here; _old's resource is dropped here"], &[]);
+    for place in ["b", "q"] {
         let text = format!("On the path through the `return` at L5, the value held in {place}");
         let parts = format!("On the path through the `return` at L5, any initialized parts still held in {place}");
         assert!(!d44_marks_stating(&svg, 8, &text).is_empty() || !d44_marks_stating(&svg, 8, &parts).is_empty(), "{place}");
@@ -66379,7 +66423,10 @@ fn d41_written_panic_decided_on_its_own_row_is_optional() {
     assert!(!timeline_tooltips(&svg).iter().any(|t| t.contains("As the panic unwinds, s3")), "no unconditioned panic drop of s3");
     let json = render_with_env("arm_value_after_early_exit_1501", &[("RV_UNWIND_NOTES", "1")]);
     let tips = timeline_tooltips(json["timeline_panel"].as_str().unwrap());
-    assert!(tips.iter().any(|t| t.contains("If panic! runs, then as the panic unwinds, s3 goes out of scope here")), "{tips:?}");
+    // (cx-rv3-mf8, D41: on a stroke, which spans rows, the note names its
+    // row: "At L35: if panic! runs, …".)
+    assert!(tips.iter().any(|t| t.contains("If panic! runs, then as the panic unwinds, s3 goes out of scope here")
+        || t.contains("if panic! runs, then as the panic unwinds, s3 goes out of scope here")), "{tips:?}");
 }
 
 /// cx-rv3-intO (WRITE.R2): `*q += 1` with `q = &mut *h.r` and `h.r = &mut n`
@@ -66398,4 +66445,194 @@ fn into_write_through_a_reborrowed_field_reference_changes_the_referent_not_the_
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("h's value is modified through q")), "h only holds the reference");
     assert!(rv_elements_by_id(&svg, "q>h@L57:arrow:").is_empty(), "no release into h, which q's reborrow never took from h's own value");
+}
+
+/// cx-rv3-mf8 (D41): `fixture`'s single-mode timeline with unwind notes on.
+fn mf8_with_unwind_notes(fixture: &str) -> String {
+    render_with_env(fixture, &[("RV_UNWIND_NOTES", "1")])["timeline_panel"].as_str().unwrap().to_owned()
+}
+
+/// cx-rv3-mf8: the tooltips of `fixture`'s drawn marks whose id starts with
+/// `prefix`, in single mode.
+fn mf8_tips(fixture: &str, prefix: &str) -> Vec<(String, String)> {
+    let svg = run_with_local_backend(fixture).timeline_panel_string();
+    rv_elements_by_id(&svg, prefix).into_iter().map(|(id, tip, ..)| (id, tip)).collect()
+}
+
+/// cx-rv3-mf8 (ver11 N2): a jump stroke (D15) is the path that runs none of
+/// the rows it goes around, so what the dead code would do is no runtime
+/// fact of it. ver11's `probes/n2/skipped_tail.rs` prints `s3 = x`, then
+/// drops tp.0 at the end: nothing moves out of tp.0. The jump's own note
+/// stays; the transfer and the return path's temporary drop (1909_review_closure
+/// L22, which happens on the `return None` path, not on the `break` the
+/// stroke jumps along) don't go on it.
+#[test]
+fn mf8_no_dead_code_transfer_on_a_jump_stroke() {
+    if !single_mode() { return; }
+    for (fixture, prefix, false_text) in [
+        ("issue_1909_skipped_tail", "tp.0@L4-7:line:", "Move from tp.0 to the value being prepared for s3"),
+        ("issue_1909_review_exits", "b@L10-13:line:", "Copy from b to the value being prepared for z"),
+        ("issue_1909_review_exits", "t@L23-26:line:", "Move from t to the value being prepared for z"),
+        ("issue_1909_review_closure", "b@L22-25:line:", "the temporary created by c is dropped here"),
+    ] {
+        let tips = mf8_tips(fixture, prefix);
+        assert!(!tips.is_empty() && tips.iter().all(|(_, tip)| tip.contains("code that never runs")), "{fixture} {prefix}: {tips:?}");
+        for (id, tip) in &tips { assert!(!tip.contains(false_text), "{fixture} {id}: {tip}"); }
+    }
+}
+
+/// cx-rv3-mf8 (ver11 N6, G5): `(Some(ref x), _) | (_, Some(ref x)) = t`
+/// stores x on either alternative. ver11's `probes/k39/a.rs` prints `x = a`
+/// (t.0's payload), and assigning t.0 or t.1 while x is live is E0506 for
+/// each (this round's `probes/n6/b.rs`, `c.rs`): x can refer to either and
+/// both stay borrowed, never "a shared reference to the Some payload of t.1".
+#[test]
+fn mf8_or_pattern_ref_binding_names_every_alternative_lender() {
+    if !single_mode() { return; }
+    for fixture in ["or_pattern_if_let_ref_different_places", "or_pattern_let_else_ref_different_places", "or_pattern_while_let_ref_different_places"] {
+        let tips = mf8_tips(fixture, "x@L3:dot:");
+        assert!(tips.iter().any(|(_, tip)| tip.contains("x can refer to the Some payload of t.0 or the Some payload of t.1")
+            && tip.contains("the value inside t.0 and the value inside t.1 borrowed while x is in use")), "{fixture}: {tips:?}");
+        for (id, tip) in &tips {
+            assert!(!tip.contains("x is a shared reference to the Some payload of t.1"), "{fixture} {id}: {tip}");
+            assert!(!tip.contains("keeps the value inside t.1 borrowed"), "{fixture} {id}: {tip}");
+        }
+    }
+}
+
+/// cx-rv3-mf8 (ver11 N5): `if c { return n; } else if d { take(s); } else
+/// { drop(s); }` moves s into take on one path and into drop on another:
+/// two moves into two calls, two arrows (D25), and each path's clause names
+/// its own callee (the source: `take(s)` on the `else if d` path).
+#[test]
+fn mf8_moves_into_different_calls_keep_their_arrows_and_callees() {
+    if !single_mode() { return; }
+    for row in [6, 11] {
+        let tips = mf8_tips("nested_sibling_exit_1876", &format!("s>take@L{row}:arrow:"));
+        assert_eq!(tips.len(), 1, "L{row}: {tips:?}");
+        let tips = mf8_tips("nested_sibling_exit_1876", &format!("s@L{row}:dot:"));
+        assert!(tips.iter().any(|(_, tip)| tip.contains("moved to take (on the Else / If path)")), "L{row}: {tips:?}");
+        for (id, tip) in &tips { assert!(!tip.contains("moved into drop, which drops it (on the Else / If path)"), "{id}: {tip}"); }
+    }
+}
+
+/// cx-rv3-mf8 (ver11 N1): `fn bump(r: &mut i32) -> bool { *r += 1; *r > 2 }`
+/// reads `*r`: its MIR is `copy (*_1)` (ver11 `probes/s093`), a copy of the
+/// value r points to, not of the reference.
+#[test]
+fn mf8_a_deref_read_copies_the_value_not_the_reference() {
+    if !single_mode() { return; }
+    for (fixture, prefix, name) in [("edition2024/chain_last_use_borrow_end_1279", "r@L6:dot:", "r"), ("mut_ref_passed_as_shared_1329", "x@L6:dot:", "x"),
+        ("exchange_two_mut_refs_1249", "y@L7:dot:", "y")] {
+        let tips = mf8_tips(fixture, prefix);
+        assert!(tips.iter().any(|(_, tip)| tip.contains(&format!("*{name}'s value is copied"))), "{fixture}: {tips:?}");
+        for (id, tip) in &tips { assert!(!tip.contains(&format!("{name}'s reference is copied (not the value it points to)")), "{fixture} {id}: {tip}"); }
+    }
+}
+
+/// cx-rv3-mf8 (ver11 Book D42 regressions):
+/// - c8_15: `for s in v` moves v into the loop's iterator, a compiler
+///   temporary with a column of its own: the arrow goes into that column, and
+///   nothing names `into_iter`, which the student didn't write (D22);
+/// - c8_14: count holds map's loan through `or_insert`'s signature: map>count;
+/// - c5_07: `self.name` returned takes self's only field: self's mark there
+///   says nothing of self is left.
+#[test]
+fn mf8_book_d42_elements_restored() {
+    if !single_mode() { return; }
+    let tips = mf8_tips("book/c8_15_vec_for_by_value", "v>(temporary)@L3:arrow:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("Move from v into (temporary), the `for` loop's iterator")), "{tips:?}");
+    for (id, tip) in mf8_tips("book/c8_15_vec_for_by_value", "") {
+        assert!(!tip.contains("into_iter") && !id.contains("into_iter"), "{id}: {tip}");
+    }
+    let tips = mf8_tips("book/c8_14_hashmap_entry", "map>count@L7:arrow:");
+    assert_eq!(tips.len(), 1, "{tips:?}");
+    let tips = mf8_tips("book/c5_07_method_self_consume", "self@L7:dot:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("nothing is left in self to drop")), "{tips:?}");
+}
+
+/// cx-rv3-mf8 (D22): a `for` loop's own call (`IntoIterator::into_iter`) is
+/// never named where the program doesn't write it: what goes into it goes
+/// into the loop's iterator. `for i in 0..n` copies n into the range the
+/// loop takes (folded, D13, onto n's dot); `for v in v` moves v.
+#[test]
+fn mf8_for_loop_iterator_is_never_called_into_iter() {
+    if !single_mode() { return; }
+    // (Not yet `for r in vec![&g]` (literal_holds_refs_1433 L17), whose
+    // loan reaches the loop through `vec!`'s allocation: a follow-up.)
+    for fixture in ["for_var_range", "loop_exit_texts_1043", "box_deref_call_lender_1505", "call_in_iter_loop", "for_moved_mut_binding_1511"] {
+        assert!(!read_corpus(fixture).contains("into_iter"), "{fixture} writes into_iter");
+        let tips = mf8_tips(fixture, "");
+        assert!(!tips.is_empty(), "{fixture}");
+        for (id, tip) in &tips { assert!(!tip.contains("into_iter") && !id.contains(">into_iter"), "{fixture} {id}: {tip}"); }
+    }
+    let tips = mf8_tips("for_var_range", "n@L8:dot:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("n's value is copied into the for loop's iterator")), "{tips:?}");
+    let tips = mf8_tips("loop_exit_texts_1043", "v@L34:dot:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("its value was moved into the `for` loop's iterator at L30")), "{tips:?}");
+}
+
+/// cx-rv3-mf8 (ver11 P01): while kept's reborrow of `*slot` is live, slot
+/// itself can be given a new reference and used through it (this round's
+/// `probes/p01/a.rs` compiles and prints `2 0 1`); only the reference slot
+/// held can't be used (`b.rs`: E0503).
+#[test]
+fn mf8_a_reborrowed_reference_can_be_given_a_new_one() {
+    if !single_mode() { return; }
+    let tips = mf8_tips("p4_reference_segments", "slot@L67:dot:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("the reference slot holds can't be used while the borrow is live, but slot itself can be given a new reference")), "{tips:?}");
+    for (id, tip) in &tips { assert!(!tip.contains("through slot; slot can't be used while the borrow is live"), "{id}: {tip}"); }
+}
+
+/// cx-rv3-mf8 (D41): unwind notes are off by default and, with
+/// `RV_UNWIND_NOTES=1`, only add tooltip text: the same marks are drawn.
+#[test]
+fn mf8_unwind_notes_are_optional_and_add_no_marks() {
+    if !single_mode() { return; }
+    for (id, tip) in mf8_tips("exit_maybe_moved_1194", "") {
+        assert!(!tip.contains("If a panic unwinds before the assignment"), "{id}: {tip}");
+    }
+    let ids = |svg: &str| rv_elements_by_id(svg, "").into_iter().map(|(id, ..)| id).collect::<Vec<_>>();
+    for fixture in ["exit_maybe_moved_1194", "match_arm_let_owned_move", "reborrow_through_local_mut_ref_1152"] {
+        let plain = run_with_local_backend(fixture).timeline_panel_string();
+        let json = render_with_env(fixture, &[("RV_UNWIND_NOTES", "1")]);
+        let with = json["timeline_panel"].as_str().unwrap();
+        assert_eq!(ids(&plain), ids(with), "{fixture}: the option adds or removes marks");
+        if fixture == "exit_maybe_moved_1194" {
+            assert!(timeline_tooltips(with).iter().any(|t| t.contains("If a panic unwinds before the assignment")), "{fixture}: the option's note");
+        }
+    }
+}
+
+/// cx-rv3-mf8 (ver11 item 13, imprecise):
+/// - N4: `(Some(x), _) | (_, Some(x)) = ta` moves one payload or the other,
+///   never both: each is a possibility;
+/// - if_let_chain_field_move: the `else` is entered when the pattern fails
+///   (nothing moved) or when `a.len() > 5` fails (p.name moved): may;
+/// - 1742_c: `x = y` of a shared reference is the copy the student wrote (D36);
+/// - 1743: `_old` is dropped on the `return` at L5, where its own mark says
+///   so; the closing brace doesn't repeat it;
+/// - c8_14: count's only loan is map's (contract answer 1): no "If count holds".
+#[test]
+fn mf8_imprecise_templates_say_what_is_known() {
+    if !single_mode() { return; }
+    for part in ["ta.0", "ta.1"] {
+        let tips = mf8_tips("known_bugs/1595_struct_arm_parts_moved", &format!("{part}@L175:dot:"));
+        assert!(tips.iter().any(|(_, tip)| tip.contains(&format!("the Some payload of {part} may have been moved to x at L173"))), "{part}: {tips:?}");
+        for (id, tip) in &tips { assert!(!tip.contains(&format!("the Some payload of {part} was moved to x")), "{id}: {tip}"); }
+        let tips = mf8_tips("known_bugs/1595_struct_arm_parts_moved", &format!("{part}@L173:dot:move"));
+        assert!(tips.iter().all(|(_, tip)| tip.contains("depending on which alternative of the pattern matches")), "{part}: {tips:?}");
+    }
+    let tips = mf8_tips("edition2024/if_let_chain_field_move", "p@L11-13:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("Part of p may have been moved out")), "{tips:?}");
+    for (id, tip) in &tips { assert!(!tip.contains("part of p.name was moved out"), "{id}: {tip}"); }
+    let tips = mf8_tips("rv3_issues/1742_copy_chain_over_four_c", "y@L5:dot:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("Copy from y to x; x refers to a, like y")), "{tips:?}");
+    for (id, tip) in &tips { assert!(!tip.contains("The resource y points to is immutably borrowed by x"), "{id}: {tip}"); }
+    for (id, tip) in mf8_tips("rv3_issues/1743_return_if_rebox", "c@L8:") {
+        assert!(!tip.contains("the value held in _old is dropped here"), "{id}: {tip}");
+    }
+    let tips = mf8_tips("book/c8_14_hashmap_entry", "count>map@L8:arrow:");
+    assert!(tips.iter().any(|(_, tip)| tip.contains("count's mutable borrow of map ends")), "{tips:?}");
+    for (id, tip) in &tips { assert!(!tip.contains("If count holds"), "{id}: {tip}"); }
 }

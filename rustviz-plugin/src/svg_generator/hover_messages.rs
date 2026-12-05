@@ -2081,9 +2081,15 @@ pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
 // and mutate X through the shared borrow, so "read-only" would be
 // false.
 // `holds_value`: X is a Copy-typed owner, so its "value" is borrowed (#274).
+/// A borrower's name as a clause says it: a place or call in code font,
+/// the `for` loop's iterator as words (D22).
+fn borrower_html(name: &str) -> String {
+    if name == LOOP_ITERATOR_HOLDER { name.to_owned() } else { styled_name_html(name) }
+}
+
 pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_only: bool, holds_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
-    let target_name_fmt = styled_name_html(target_name);
+    let target_name_fmt = borrower_html(target_name);
     if omit_read_only {
         format!(
             "{0}'s {2} is immutably borrowed by {1}",
@@ -2289,7 +2295,7 @@ pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable
 // distinction by hovering both kinds.
 pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
-    let target_name_fmt = styled_name_html(target_name);
+    let target_name_fmt = borrower_html(target_name);
     format!(
         "{0}'s {2} is mutably borrowed by {1}; {0} can't be used while the borrow is live",
         my_name_fmt, target_name_fmt, held(holds_value)
