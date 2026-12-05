@@ -864,8 +864,12 @@ pub(super) fn stroke(
             .any(|(f, _, _)| matches!(f, Fact::Init { path, .. } if *path == name) || matches!(f, Fact::Repoint { holder, .. } if *holder == name)))
             .unwrap_or(false);
         let rows = if elem == rv_attrs::BRACKET { row..=if assigned_last { last - 1 } else { last } } else { let r = observed_row.unwrap_or(row); r..=r };
+        // (cn2 F6: a stroke reads what its text reads: its own rows'
+        // contents, `row..source_end`, else its span cell's observation's.)
+        let own: Vec<_> = if elem == rv_attrs::BRACKET { Vec::new() }
+            else { (row..source_end.max(row + 1)).filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect() };
         let contents: Vec<_> = match &spanned {
-            // (cn2 F6: what the span cell's own observation refers to.)
+            _ if !own.is_empty() => own,
             Some((_, at)) if super::span_contents(ctx.place, at).is_some() => super::span_contents(ctx.place, at).into_iter().collect(),
             _ => rows.filter_map(|r| super::reference_contents_at(ctx.place, leg, r)).collect(),
         };

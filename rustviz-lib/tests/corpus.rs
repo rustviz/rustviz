@@ -38190,9 +38190,10 @@ fn progen_1906_statement_boundaries() {
         let name = format!("edition2024/progen_1906_{case}");
         let svg = run_with_local_backend(&name).timeline_panel_string();
         let elements = common::svg::rv_elements(&svg);
-        // (Single: the stroke after a maybe-moved join says what the checker can't prove; the
-        // "may have been moved out" cause is on the join's dot.)
-        let clause = if single_mode() && clause == "may have been moved" { "can't prove that c holds a value here" } else { clause };
+        // (Single: the stroke after a maybe-moved join says why, as the join's dot does.
+        // Migrated, D39, cx-rv3-cn2w3 F1: it used to say only "can't prove that c holds a value
+        // here"; `break 'blk c()` consumes c on one path, rustc E0382 "`c` moved due to this call".)
+        let clause = if single_mode() && clause == "may have been moved" { "c may have been moved out, so it can't be used here" } else { clause };
         let covers = |e: &common::svg::RvElement| matches!(e.kind.as_str(), "line" | "branch_line")
             && e.var.as_deref() == Some(var)
             && e.line.as_ref().and_then(|n| n.parse::<usize>().ok()).is_some_and(|n| n <= row)
@@ -38536,7 +38537,8 @@ fn progen_1906_reassignment_and_capture_titles() {
         // stroke after it, and the closure's one captured resource on the stroke before the join
         // and in the scope end's drop clause (checked below).
         check_review_tip(&original, "c@L20:dot:", &["may have been moved out", "can't be used here"], &["not assigned yet"]);
-        check_review_tip(&original, "c@L20-21:line:", &["can't prove that c holds a value here"], &["not assigned yet"]);
+        // (Migrated, D39, cx-rv3-cn2w3 F1: the stroke after the join now states the join's cause too.)
+        check_review_tip(&original, "c@L20-21:line:", &["c may have been moved out, so it can't be used here"], &["not assigned yet", "can't prove that c holds a value here"]);
         check_review_tip(&original, "c@L19-20:line:", &["owns 1 captured resource"], &["not assigned yet"]);
     } else {
     check_review_tip(&original, "c@L20-21:line:", &["may have been moved out", "can't be used here",
@@ -46745,7 +46747,9 @@ fn copy_locals_end_at_the_exit_1348() {
     // (Single: one-line undivided arms, so one dot states both returns, path-labelled.)
     if single_mode() {
         let ends = rv_elements(&timeline, "n@L47:dot:owner_go_out_of_scope");
-        assert!(matches!(ends.as_slice(), [(_, tip, ..)] if tip.contains("If the function returns through the `return` at L47, n goes out of scope here")), "{ends:?}");
+        // (Migrated, D39, cx-rv3-cn2w3 F7: two `return`s on L47, each named by its column and its arm's test.)
+        assert!(matches!(ends.as_slice(), [(_, tip, ..)] if tip.contains("If d is true and the function returns through the `return` at L47:C16, n goes out of scope here")
+            && tip.contains("If d is false and the function returns through the `return` at L47:C33, n goes out of scope here")), "{ends:?}");
     } else {
         assert!(timeline.contains("data-rv-id=\"n@L47:dot:owner_go_out_of_scope#2\""), "n ends in one inner branch only");
     }
@@ -64087,8 +64091,9 @@ fn single_terminal_clauses_bind_their_exit() {
     // into `drop` (nothing left of it), on the `else` return it is dropped
     // (Drop control: "drop p.a" before "after drop(p.a)" on the first,
     // after "else" on the second). Each return's mark states its own.
-    let moved = "If the function returns through the `return` at L107, p.a goes out of scope here; no resource is dropped because its value was moved out";
-    let dropped = "If the function returns through the `return` at L107, p.a goes out of scope here; p.a's resource is dropped here";
+    // (Migrated, D39, cx-rv3-cn2w3 F7: each return is named by its column and its arm's test.)
+    let moved = "If c is true and the function returns through the `return` at L107:C23, p.a goes out of scope here; no resource is dropped because its value was moved out";
+    let dropped = "If c is false and the function returns through the `return` at L107:C40, p.a goes out of scope here; p.a's resource is dropped here";
     let rows = dot_clauses(&sites, "p.a", 107);
     assert!(rows.iter().any(|m| m.iter().any(|l| l.trim_end_matches('.') == moved)) && rows.iter().any(|m| m.iter().any(|l| l.trim_end_matches('.') == dropped)), "{rows:?}");
     assert!(!rows.iter().any(|m| m.iter().any(|l| l.trim_end_matches('.') == moved) && m.iter().any(|l| l.trim_end_matches('.') == dropped)),

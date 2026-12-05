@@ -101,7 +101,7 @@ pub(crate) struct SingleBody {
     pub exit_positions: BTreeMap<rustc_span::Span, (usize, usize)>,
     /// cn2 F7: an exit written on a row with another of its kind, by its
     /// written position: the words that tell it apart (`exit_words`).
-    pub exit_words: BTreeMap<(usize, usize), String>,
+    pub exit_words: BTreeMap<(usize, usize), ExitWords>,
     pub exit_scope_locals: BTreeMap<rustc_span::Span, BTreeSet<rustc_middle::mir::Local>>,
     /// Every loan's typed kind, including incoming and untracked loans.
     /// A release's kind is its loan's, never the binding's mutability.
@@ -382,11 +382,37 @@ impl Exit {
     }
 }
 
+/// cn2 F7: what tells an exit apart from another of its kind written on
+/// its row: its kind, where it goes, and its arm's test where that arm is
+/// an `if` on a plain boolean place (the place as written, and its value).
+pub(crate) struct ExitWords {
+    kind: crate::facts::draw_model::ExitKind,
+    target: crate::facts::draw_model::exits::ExitTarget,
+    test: Option<(String, bool)>,
+}
+
 impl SingleBody {
     /// cn2 F7: the D10 condition of the exit written at `at`, where its row
-    /// has another exit of its kind (`exit_words`).
-    fn exit_words_at(&self, at: Option<(usize, usize)>) -> Option<String> {
-        self.exit_words.get(&at?).cloned()
+    /// has another exit of its kind (`exit_words`), said on `row` (the row
+    /// the caller names it on) and its written column.
+    fn exit_words_at(&self, at: Option<(usize, usize)>, row: usize) -> Option<String> {
+        use crate::facts::draw_model::{exits::ExitTarget, ExitKind};
+        let at = at?;
+        let w = self.exit_words.get(&at)?;
+        let col = at.1;
+        let how = match (w.kind, w.target) {
+            (ExitKind::Return, _) => format!("the function returns through the `return` at L{row}:C{col}"),
+            (ExitKind::Break, ExitTarget::LoopExit(_)) => format!("the loop ends through the `break` at L{row}:C{col}"),
+            (ExitKind::Break, ExitTarget::BlockEnd(_)) => format!("the block ends through the `break` at L{row}:C{col}"),
+            (ExitKind::Break, _) => format!("the path leaves through the `break` at L{row}:C{col}"),
+            (ExitKind::Continue, _) => format!("the loop goes on through the `continue` at L{row}:C{col}"),
+            (ExitKind::Try, _) => format!("the `?` at L{row}:C{col} returns early"),
+            (ExitKind::Diverge, _) => return None,
+        };
+        Some(match &w.test {
+            Some((name, value)) => format!("If {} is {value} and {how}", styled_name_html(name)),
+            None => format!("If {how}"),
+        })
     }
 }
 
@@ -396,7 +422,7 @@ impl SingleBody {
 /// selects its innermost arm where that arm is an `if` on a plain boolean
 /// place ("If c is true and the function returns through the `return` at
 /// L107:C23"). Other exits keep `Exit::condition`'s row-only words.
-pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::draw_model::exits::ExitPoint]) -> BTreeMap<(usize, usize), String> {
+pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::facts::draw_model::exits::ExitPoint]) -> BTreeMap<(usize, usize), ExitWords> {
     use crate::facts::draw_model::ExitKind;
     use rustc_hir::{ExprKind, UnOp};
     // (The tested place of an `if`'s arm, as written, and whether that arm
@@ -422,19 +448,7 @@ pub(crate) fn exit_words(tcx: rustc_middle::ty::TyCtxt<'_>, points: &[crate::fac
     let mut out = BTreeMap::new();
     for p in points {
         if p.kind == ExitKind::Diverge || !points.iter().any(|q| q.id != p.id && q.kind == p.kind && q.written.0 == p.written.0) { continue; }
-        let (row, col) = p.written;
-        let how = match p.kind {
-            ExitKind::Return => format!("the function returns through the `return` at L{row}:C{col}"),
-            ExitKind::Break => format!("its path leaves through the `break` at L{row}:C{col}"),
-            ExitKind::Continue => format!("the loop goes on through the `continue` at L{row}:C{col}"),
-            ExitKind::Try => format!("the `?` at L{row}:C{col} returns early"),
-            ExitKind::Diverge => continue,
-        };
-        let words = match p.route.last().and_then(test) {
-            Some((name, value)) => format!("If {} is {value} and {how}", styled_name_html(&name)),
-            None => format!("If {how}"),
-        };
-        out.insert((row, col), words);
+        out.insert(p.written, ExitWords { kind: p.kind, target: p.target, test: p.route.last().and_then(test) });
     }
     out
 }
@@ -4087,7 +4101,7 @@ pub(super) fn span_cell<'a, 'p>(
     let unlive = |p: Permission| Permission { reference_live: None, ..p };
     if unlive(permission_of(obs.cell)) != unlive(state.clone()) {
         if std::env::var_os("RV3_SPAN_CELL_CENSUS").is_some() {
-            eprintln!("RV3_SPAN_CELL_MISMATCH\t{}\t{}\t{lane}\t{row}\t{:?}", body.model.function, place.name, at.key);
+            eprintln!("RV3_SPAN_CELL_MISMATCH\t{}\t{}\t{lane}\t{row}\t{:?}\tsite {}", body.model.function, place.name, at.key, at.site.0);
         }
         return None;
     }
@@ -4996,7 +5010,8 @@ fn stroke_title_inner(
             let kind = if rap.is_mutref() { "mutable" } else { "shared" };
             // (cn2 F6: what the span's own cell refers to first, as the
             // contract reads it.)
-            let what = match span_lenders(body, table, place, rap, leg, row, state)
+            let own_rows = rows.clone().any(|r| reference_contents_at(place, leg, r).is_some());
+            let what = match (if own_rows { None } else { span_lenders(body, table, place, rap, leg, row, state) })
                 .or_else(|| reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns)) {
                 Some(lenders) if lenders.len() == 1 => Some(format!("is a {kind} reference to {}", lenders.first().expect("one"))),
                 Some(lenders) => Some(format!("is a {kind} reference to {}", lenders.into_iter().collect::<Vec<_>>().join(" or "))),
@@ -5129,8 +5144,10 @@ fn stroke_title_inner(
         let labels = titles::reference_target_labels(place.contents.get(key)?.as_ref()?);
         (!labels.is_empty()).then_some(labels)
     };
-    // (cn2 F6: what the span's own cell refers to, as the contract reads it.)
-    let title = match span_lenders(body, table, place, rap, leg, row, state)
+    // (cn2 F6: what its rows' contents say, else what the span's own cell
+    // refers to, as the contract reads them.)
+    let own_rows = rows.clone().any(|r| reference_contents_at(place, leg, r).is_some());
+    let title = match (if own_rows { None } else { span_lenders(body, table, place, rap, leg, row, state) })
         .or_else(|| reference_lenders_over(body, table, place, rap, leg, rows.clone(), columns)).or_else(observed) {
         Some(lenders) => format!("{title}. {}", titles::reference_lender_title(rap, &lenders)),
         // (A reference's stroke says which kind it is, REF.R1, where its
@@ -5522,7 +5539,18 @@ impl<'a> Ctx<'a> {
                 format!("{}'s {}", styled_name_html(from), if resource { "resource" } else { "value" })
             };
             let exits = self.body.exits.get(&at).map(Vec::as_slice).unwrap_or(&[]);
-            let path = if exits.iter().filter(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock)).count() == 1 {
+            // (Two `break`s written on the row: the one whose code makes
+            // this record, by its column (cn2 F7); say nothing if unknown.)
+            let breaks: Vec<_> = self.body.model.exit_points.iter()
+                .filter(|e| e.kind == crate::facts::draw_model::ExitKind::Break && e.written.0 == at).collect();
+            let path = if breaks.len() > 1 {
+                let own = |e: &&crate::facts::draw_model::exits::ExitPoint| r.at.as_ref().is_some_and(|x| e.own.iter().chain(e.departure.iter().map(|(f, _)| f))
+                    .any(|l| format!("{l:?}") == *x));
+                match breaks.iter().find(own) {
+                    Some(e) => format!("on the path through the `break` at L{at}:C{}", e.written.1),
+                    None => return None,
+                }
+            } else if exits.iter().filter(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock)).count() == 1 {
                 format!("on the path through the `break` at L{at}")
             } else if exits.is_empty() && sb.init == LetInit::Block {
                 format!("on the path that ends with the block's last expression, at L{at}")
@@ -5626,7 +5654,7 @@ impl<'a> Ctx<'a> {
         };
         let subject = if t.iterator { format!("{n}, the `for` loop's iterator ({label})") } else { format!("{n}, {label}") };
         let exit = d.id.occurrence.exit.and_then(|_| self.body.exits.get(&d.row)).and_then(|exits| match exits.as_slice() {
-            [exit] => Some(self.body.exit_words_at(self.body.drops.exit_position_of(d.id.occurrence))
+            [exit] => Some(self.body.exit_words_at(self.body.drops.exit_position_of(d.id.occurrence), *self.source_to_panel.get(&d.row).unwrap_or(&d.row))
                 .unwrap_or_else(|| exit.condition(*self.source_to_panel.get(&d.row).unwrap_or(&d.row)))),
             _ => None,
         });
@@ -6691,7 +6719,7 @@ impl<'a> Ctx<'a> {
             && self.place.boundaries.iter().any(|o| o.leg == b.leg && o.row == b.row && o.structure == "fn_exit");
         let leaves_undivided = leaves_undivided || exit_scope_end;
         let exit_cond = leaves_undivided.then(|| match self.body.exits.get(&b.row).map(Vec::as_slice) {
-            Some([exit]) => Some(self.body.exit_words_at(b.route.as_ref().and_then(|r| r.written)).unwrap_or_else(|| exit.condition(b.row))),
+            Some([exit]) => Some(self.body.exit_words_at(b.route.as_ref().and_then(|r| r.written), b.row).unwrap_or_else(|| exit.condition(b.row))),
             _ => None,
         }).flatten();
         let reassigned_val = (reassigned || gains_value && before.is_some_and(has_value)
@@ -9281,7 +9309,7 @@ impl<'a> Ctx<'a> {
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}"),
                         None => "On an early-return path through `?` here".to_owned(),
                     },
-                    Some([exit]) => self.body.exit_words_at(end.site.and_then(|s| self.body.exit_positions.get(&s).copied()))
+                    Some([exit]) => self.body.exit_words_at(end.site.and_then(|s| self.body.exit_positions.get(&s).copied()), end.row)
                         .unwrap_or_else(|| exit.condition(end.row)),
                     _ => "On this exit path".to_owned(),
                 };
@@ -11542,7 +11570,7 @@ fn render_with(
             }
             let text = scope::scope_text(name, end, body.drops.generic(Some(*local)));
             let text = match end.site.and_then(|_| body.exits.get(&end.row)).map(Vec::as_slice) {
-                Some([exit]) => format!("{}, {}", body.exit_words_at(end.site.and_then(|s| body.exit_positions.get(&s).copied()))
+                Some([exit]) => format!("{}, {}", body.exit_words_at(end.site.and_then(|s| body.exit_positions.get(&s).copied()), *source_to_panel.get(&end.row).unwrap_or(&end.row))
                     .unwrap_or_else(|| exit.condition(*source_to_panel.get(&end.row).unwrap_or(&end.row))), lower_first(&text)),
                 // (fx8: the cleanup of an exit written on another row.)
                 _ => match end.site.and_then(|site| body.exit_positions.get(&site)).and_then(|(row, _)| match body.exits.get(row).map(Vec::as_slice) {
@@ -11688,7 +11716,7 @@ fn render_with(
                         Some((row, col)) => format!("On the early-return path through the `?` expression at L{row}:C{col}, {}", lower_first(&text)),
                         None => format!("On an early-return path through `?`, {}", lower_first(&text)),
                     },
-                    Some([exit]) => format!("{}, {}", body.exit_words_at(body.drops.exit_position_of(drop.id.occurrence))
+                    Some([exit]) => format!("{}, {}", body.exit_words_at(body.drops.exit_position_of(drop.id.occurrence), *source_to_panel.get(&drop.row).unwrap_or(&drop.row))
                         .unwrap_or_else(|| exit.condition(*source_to_panel.get(&drop.row).unwrap_or(&drop.row))), lower_first(&text)),
                     // (fx8: the cleanup of an exit written on another row: the
                     // one exit whose scope end this drop's MIR location is.)
