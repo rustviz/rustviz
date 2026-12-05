@@ -8463,7 +8463,8 @@ impl BodyModel {
             };
             let Some(local) = ends_local(at) else { continue };
             let others = samples.iter().any(|o| o.row > row && o.row <= sample.row
-                && point_locations(o.output).first().is_some_and(|l| !dominators.dominates(at.block, l.block) && ends_local(*l) == Some(local)));
+                && point_locations(o.output).first().is_some_and(|l| dominators.is_reachable(at.block) && dominators.is_reachable(l.block)
+                    && !dominators.dominates(at.block, l.block) && ends_local(*l) == Some(local)));
             if !others { routes.exit_rows.entry(index).or_insert(row); }
         }
         // Branch rows for the renderer (see `BodyModel::branch_rows`).

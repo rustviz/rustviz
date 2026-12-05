@@ -57314,9 +57314,13 @@ fn issue_1966_owned_value_reaches_its_break_drop() {
     let single = std::env::var_os("RV3_SINGLE").is_some_and(|v| v == "1");
     // (Single, geoC: the drop at the body's `}` is the `break`'s, stated
     // with its exit: "…, w goes out of scope here; w's resource is dropped".)
+    // (Migrated, D39, cx-rv3-lf1: in single mode the `break`'s drop of w, a
+    // local of the loop's body, is drawn once, on the `break` row (L21),
+    // where intR1 already drew its exit dot; w's line ends there. intR1
+    // stated it a second time at L22 with the line running on to it.)
     let drop = if single { "w's resource is dropped" } else { "Its resource is dropped" };
     let svg = run_with_local_backend("loop_body_local_drop").timeline_panel_string();
-    let marks = drawn_clauses(&svg, "w", "22");
+    let marks = drawn_clauses(&svg, "w", if single { "21" } else { "22" });
     let (x, y, title) = marks.iter().find(|(_, _, title)| title.contains(drop))
         .expect("the String is dropped on the break's cleanup path");
     assert_review_title(title, &["w goes out of scope", drop], &["nothing to drop"]);
@@ -64941,12 +64945,16 @@ fn single_geof1_columns_end_where_no_scope_end_follows_t5() {
         // `panic!` at L32: guard is dropped only by the unwind (a note).
         ("diverging_field_holder_1884", "guard@L31:dot:", "runs_no_further"),
         // `if let Some(p) = it.next() { break p; }`: the body always breaks.
-        ("wt1_destructuring_lets", "p.0@L53:dot:", "exits_only"),
+        // (Migrated, D39, cx-rv3-lf1: the `break`'s drop of p, a body local,
+        // is drawn on the `break` row, so p.0's column ends there on an
+        // ordinary scope end that names the `break`: `owner_go_out_of_scope`.)
+        ("wt1_destructuring_lets", "p.0@L53:dot:", "owner_go_out_of_scope"),
         // `return if b { s } else { t };` is the function's only way out.
         ("return_if_value", "s@L6:dot:", "exits_only"),
         // An irrefutable `if let t = s { return t.len(); }` in a loop body.
         ("inline_exit_nested_1013", "s@L64:dot:", "exits_only"),
-        ("or_pattern_while_let_different_places", "x@L5:dot:", "exits_only"),
+        // (Migrated, D39, cx-rv3-lf1: as p.0 above, the `break` row's drop.)
+        ("or_pattern_while_let_different_places", "x@L5:dot:", "owner_go_out_of_scope"),
     ] {
         let svg = run_with_local_backend(name).timeline_panel_string();
         let ids: Vec<String> = rv_elements(&svg, id).into_iter().map(|(id, ..)| id).collect();

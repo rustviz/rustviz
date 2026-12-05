@@ -1098,11 +1098,11 @@ impl<'a, 'tcx> Rows<'a, 'tcx> {
         if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
             let doms = body.basic_blocks.dominators();
             for (bb, data) in body.basic_blocks.iter_enumerated() {
-                if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK { continue; }
+                if data.is_cleanup || bb == rustc_middle::mir::START_BLOCK || !doms.is_reachable(bb) { continue; }
                 let l = Location { block: bb, statement_index: 0 };
                 let Some(StatementKind::StorageDead(local)) = data.statements.first().map(|st| &st.kind) else { continue };
                 if body.local_decls[*local].is_user_variable() || !self.span_of(l).from_expansion() { continue; }
-                let preds: Vec<Location> = preds[bb].iter().filter(|p| !body.basic_blocks[**p].is_cleanup)
+                let preds: Vec<Location> = preds[bb].iter().filter(|p| !body.basic_blocks[**p].is_cleanup && doms.is_reachable(**p))
                     .map(|p| body.terminator_loc(*p)).collect();
                 if preds.is_empty() || preds.iter().any(|p| doms.dominates(bb, p.block)) { continue; }
                 let Some(from) = preds.iter().map(|p| row.get(p).copied()).collect::<Option<Vec<usize>>>().and_then(|r| r.into_iter().min()) else { continue };
