@@ -2081,9 +2081,15 @@ pub fn event_dot_ref_copied(my_name: &String, pointee_copy: bool) -> String {
 // and mutate X through the shared borrow, so "read-only" would be
 // false.
 // `holds_value`: X is a Copy-typed owner, so its "value" is borrowed (#274).
+/// A borrower's name as a clause says it: a place or call in code font,
+/// the `for` loop's iterator as words (D22).
+fn borrower_html(name: &str) -> String {
+    if name == LOOP_ITERATOR_HOLDER { name.to_owned() } else { styled_name_html(name) }
+}
+
 pub fn event_dot_static_lend(my_name: &String, target_name: &String, omit_read_only: bool, holds_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
-    let target_name_fmt = styled_name_html(target_name);
+    let target_name_fmt = borrower_html(target_name);
     if omit_read_only {
         format!(
             "{0}'s {2} is immutably borrowed by {1}",
@@ -2289,7 +2295,7 @@ pub fn event_dot_branch_value_borrows(dest: &String, lenders: &[String], mutable
 // distinction by hovering both kinds.
 pub fn event_dot_mut_lend(my_name: &String, target_name: &String, holds_value: bool) -> String {
     let my_name_fmt = styled_name_html(my_name);
-    let target_name_fmt = styled_name_html(target_name);
+    let target_name_fmt = borrower_html(target_name);
     format!(
         "{0}'s {2} is mutably borrowed by {1}; {0} can't be used while the borrow is live",
         my_name_fmt, target_name_fmt, held(holds_value)
@@ -4562,11 +4568,17 @@ pub fn state_holder_tracks(name: &str, sources: &[Option<String>]) -> String {
 }
 
 pub fn state_imaginary_borrow(name: &str, exclusive: bool) -> String {
-    format!(
-        "The borrow checker treats {} as {}borrowed here, even though the alternative that takes the borrow never runs",
-        styled_name_html(name),
+    let n = styled_name_html(name);
+    let mut text = format!(
+        "The borrow checker treats {n} as {}borrowed here, even though the alternative that takes the borrow never runs",
         if exclusive { "exclusively " } else { "immutably " }
-    )
+    );
+    // (t5b, single renderer: and what that leaves the place able to do, as
+    // the borrow checker sees it, E0499/E0502 on a use there.)
+    if crate::svg_generator::svg_frontend::timeline_panel::single::enabled() {
+        text.push_str(&format!(", so {n} {}", if exclusive { "can't be used here" } else { "is read-only here" }));
+    }
+    text
 }
 
 /// RustViz 3: added to the title of a column borrowed on some paths only:

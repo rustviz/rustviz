@@ -867,6 +867,10 @@ pub(crate) fn owner_loan_title(
     } else if let Some(parent) = subject
         .filter(|p| *p != name && rap.is_member())
         .and_then(|p| display_place(fn_line, name, p, columns))
+        // (t5b: a loan of something inside the column, an or-pattern
+        // alternative's `Some` payload of t.1, displays as the column
+        // itself: it is not a parent the column is borrowed along with.)
+        .filter(|parent| parent != name)
     {
         hover_messages::state_lent_with_parent(name, &parent, exact_holder, exclusive, read_only)
     } else if iterator && loans.iter().any(|l| table.iterator_restricts(fn_line, l)) {
@@ -1774,6 +1778,10 @@ impl DotNote {
         match self {
             DotNote::Loop(t) => t.clone(),
             DotNote::Other(t) => t.clone(),
+            // (D41: in the single renderer, the unwind sentence is an
+            // option, `RV_UNWIND_NOTES=1`.)
+            DotNote::UnreachedScopeExit if super::timeline_panel::single::enabled() && !super::timeline_panel::single::unwind_notes() =>
+                "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs.".to_owned(),
             DotNote::UnreachedScopeExit => "This dot describes normal scope exit. A preceding closure call never returns, so this exit never runs. If the call panics, values still owned at the call are dropped if unwinding reaches their cleanup.".to_owned(),
             DotNote::LetElseSuccess => LET_ELSE_SUCCESS_TOOLTIP.trim_end().to_owned(),
         }

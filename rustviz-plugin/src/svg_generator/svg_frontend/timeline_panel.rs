@@ -767,6 +767,9 @@ fn prepare_registry(registry: &mut Handlebars) {
     
     let label_template =
         "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle\" data-hash=\"{{hash}}\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
+    // D46: a function's header, set apart from its columns' labels.
+    let fn_header_template =
+        "        <text x=\"{{x_val}}\" y=\"{{y_val}}\" style=\"text-anchor:middle; font-style:italic; fill:var(--rv-comment)\" class=\"label tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}>{{name}}</text>\n";
     let dot_template =
         "        <circle cx=\"{{dot_x}}\" cy=\"{{dot_y}}\" r=\"5\" data-hash=\"{{hash}}\" class=\"tooltip-trigger\" data-tooltip-text=\"{{title}}\"{{rv}}/>\n";
     // Used for Owner end-of-scope dots when the owner is still
@@ -841,6 +844,9 @@ fn prepare_registry(registry: &mut Handlebars) {
     );
     assert!(
         registry.register_template_string("label_template", label_template).is_ok()
+    );
+    assert!(
+        registry.register_template_string("fn_header_template", fn_header_template).is_ok()
     );
     assert!(
         registry.register_template_string("dot_template", dot_template).is_ok()
@@ -5992,6 +5998,16 @@ pub(super) fn set_given_logo_notes(notes: BTreeMap<usize, Vec<String>>) {
     ARROW_LOGO_NOTES.with(|t| *t.borrow_mut() = notes);
 }
 
+/// D43/D46: a call's logo title with the statements it carries in the
+/// single renderer: the results of calls passed straight into it, and its
+/// row's statements that have no mark of their function there.
+fn with_logo_notes(title: String, id: usize) -> String {
+    match given_arrow(id).then(|| ARROW_LOGO_NOTES.with(|t| t.borrow().get(&id).cloned())).flatten() {
+        Some(notes) if !notes.is_empty() => format!("{title}: {}", notes.join(". ")),
+        _ => title,
+    }
+}
+
 fn given_arrow(id: usize) -> bool {
     id >= GIVEN_ARROW_IDS && ARROW_EVENTS.with(|e| e.get()).is_some()
 }
@@ -8177,13 +8193,12 @@ fn render_generic_arrow(
             data.coordinates.push((x2 as f64, y2 as f64));
     
             // (D43: the calls whose results went into this one, stated here.)
-            let notes = given_arrow(external_event.get_id()).then(|| ARROW_LOGO_NOTES.with(|t| t.borrow().get(&external_event.get_id()).cloned())).flatten();
-            let logo = hover_messages::function_logo_title(from_function);
+            let logo = with_logo_notes(hover_messages::function_logo_title(from_function), external_event.get_id());
             let function_data = FunctionLogoData {
                 x: logo_x,
                 y: y2 + 5,
                 hash: from_function.hash.to_owned() as u64,
-                title: match notes { Some(notes) if !notes.is_empty() => format!("{logo}: {}", notes.join(". ")), _ => logo },
+                title: logo,
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
                     .var(&from_function.name).to(&rv_attrs::party_name(to_variable)).row(*line_number)
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
@@ -8334,7 +8349,7 @@ fn render_generic_arrow(
                 x: logo_x,  
                 y: y1 + 5,
                 hash: to_function.hash.to_owned() as u64,
-                title: styled_fn_name,
+                title: with_logo_notes(styled_fn_name, external_event.get_id()),
                 rv: Rv::new(rv_attrs::FN).event(rv_attrs::external_event_name(external_event))
                     .var(&rv_attrs::party_name(from_variable)).to(&to_function.name).row(*line_number)
                     .identity(&arrow_identity(external_event.get_id())).attrs(),
@@ -8596,7 +8611,7 @@ fn render_function_result_arrow(line_number: &usize, external_event: &ExternalEv
             x: logo_x as i64,
             y: y as i64 + 5,
             hash: f.hash as u64,
-            title: hover_messages::function_logo_title(f),
+            title: with_logo_notes(hover_messages::function_logo_title(f), external_event.get_id()),
             rv: Rv::new(rv_attrs::FN).event(ev).var(&f.name).to("caller").row(*line_number)
                 .identity(&arrow_identity(external_event.get_id())).attrs(),
         };
