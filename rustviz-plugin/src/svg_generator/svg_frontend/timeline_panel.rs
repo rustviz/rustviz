@@ -678,7 +678,10 @@ pub fn render_timeline_panel(visualization_data : & mut VisualizationData) -> (S
         // arrows; the walk's column headers.
         let (bottom, width) = single::render(&mut output, visualization_data, &resource_owners_layout, &registry, width);
         if std::env::var_os("RV3_ARROW_TIMING").is_some() { eprintln!("RV3_ARROW_TIMING single done, bottom {bottom}"); }
-        render_labels_string(&mut output, &resource_owners_layout, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
+        // (No header over a column with nothing drawn, `single::hidden_columns`.)
+        let hidden = single::hidden_columns(visualization_data);
+        let labelled: BTreeMap<u64, TimelineColumnData> = resource_owners_layout.iter().filter(|(h, _)| !hidden.contains(h)).map(|(h, c)| (*h, c.clone())).collect();
+        render_labels_string(&mut output, &labelled, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         render_struct_box(&mut output, &structs_info, &visualization_data.fn_start_lines, &visualization_data.raised_headers, &registry);
         let mut output_string = String::new();
         for (hash, (timelinepanel, member_timelinepanel)) in output {

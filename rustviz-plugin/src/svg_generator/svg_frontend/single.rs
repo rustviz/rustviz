@@ -753,7 +753,7 @@ fn deref_calls<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, body: &rustc_middle::m
             else if tcx.is_lang_item(trait_id, LangItem::Deref) { false } else { return None };
         let target = destination.ty(body, tcx).ty.builtin_deref(true)?;
         let target = tcx.erase_and_anonymize_regions(target);
-        Some((format!("{:?}", body.terminator_loc(bb)), (mutable, rustc_middle::ty::print::with_forced_trimmed_paths!(target.to_string()))))
+        Some((format!("{:?}", body.terminator_loc(bb)), (mutable, crate::expr_visitor_utils::without_closure_paths(tcx, target, rustc_middle::ty::print::with_forced_trimmed_paths!(target.to_string())))))
     }).collect()
 }
 
@@ -1037,7 +1037,7 @@ pub(crate) fn single_body<'tcx>(
     let branch_hirs = facts.switches.iter().filter_map(|s| s.branch.map(|b| (format!("{:?}", b.local_id), b))).collect();
     let running = crate::facts::draw_model::running_successors(tcx, body);
     let mut out = SingleBody {
-        drops: scope::DropFacts::new(tcx, body, facts),
+        drops: scope::DropFacts::new(tcx, body, facts, &model.never_returning),
         fn_line,
         function,
         // (The model's branch rows: the fork is the first test's row, the
@@ -2332,6 +2332,23 @@ fn transfer_title(body: &SingleBody, transfer: &crate::facts::draw_model::transf
         "holds" => format!("The referent, {destination}, holds {source}"),
         _ => format!("Move from {source} to {destination}"),
     };
+    // (D46.2: past a call that never returns, `NeverReturning`, the
+    // transport never happens; the borrow checker still checks it.)
+    if body.model.never_returning.cuts_transfer(transfer) {
+        return match transfer.how {
+            "receipt" | "return" if !body.model.never_returning.after.contains(&transfer.at.block) =>
+                format!("{destination} would receive {source} here, but the call never returns"),
+            how => {
+                let text = match how {
+                    "move" => format!("{source} would be moved to {destination} here"),
+                    "copy" => format!("{source} would be copied to {destination} here"),
+                    "shared" | "mut" => format!("{destination} would receive a {} reference to {source} here", if how == "mut" { "mutable" } else { "shared" }),
+                    _ => format!("If this code ran, {}", lower_first(&text)),
+                };
+                format!("{text}, but this code never runs; the borrow checker still checks it as if it could run")
+            }
+        };
+    }
     if transfer.alternative && transfer.how != "constant" { text = format!("Depending on the path, {text}"); }
     if transfer.reference { text.push_str(". The reference itself is transferred; the data it points to is not copied"); }
     // (A static's value: the static itself stays, for the whole program.)
@@ -6480,8 +6497,14 @@ impl<'a> Ctx<'a> {
         let generic_drop = self.body.drops.generic(drop_local)
             && !(name.contains('.') && self.value_type(name, local).is_some_and(|t| t.resource));
         let destination_copy = self.value_type(name, local).is_some_and(|t| t.copy);
+        // (A path that ends at a local closure's call that never returns:
+        // no scope ends there; its mark says why the line does. Where the
+        // line goes on for another path, it ends nothing, as at any call
+        // that never returns.)
+        let closure_end = b.structure == "fn_exit" && b.never_returns.is_some_and(|(at, _)| self.body.model.never_returning.calls.contains(&at));
+        let closure_mark = closure_end && !continues_on_drawing;
 
-        match b.structure {
+        match if closure_mark { "never_returns" } else { b.structure } {
             "fork" => {
                 events.push("branch");
                 lines.push(format!("{n} has a separate timeline path for each branch of this conditional"));
@@ -6540,7 +6563,11 @@ impl<'a> Ctx<'a> {
                 if let Some(t) = self.temporary() {
                     let mut text = format!("The timeline for {n} ends here because this call never returns.");
                     if t.extended { text.push_str(" A let binding kept this temporary alive past the end of its statement."); }
-                    let cleanup: Vec<_> = b.never_returns.map(|(at, _)| self.body.model.drop_records.iter().filter(|d| d.temporary
+                    // (A closure call's cleanup is an unwind note, D41, and
+                    // without it nothing is said of a drop.)
+                    let closure = b.never_returns.is_some_and(|(at, _)| self.body.model.never_returning.calls.contains(&at));
+                    let cleanup: Vec<_> = b.never_returns.filter(|_| unwind_notes() || !closure)
+                        .map(|(at, _)| self.body.model.drop_records.iter().filter(|d| d.temporary
                         && d.route == crate::facts::schema::DropRoute::Unwind && d.how != "nothing_to_drop"
                         && d.place.local.index() == t.local && d.id.occurrence.exit == Some(at)).collect()).unwrap_or_default();
                     // (The cleanup's own margin note states each drop record.)
@@ -6548,7 +6575,7 @@ impl<'a> Ctx<'a> {
                         let panics = b.never_returns.is_some_and(|(_, panics)| panics);
                         text.push_str(if panics { " As the panic unwinds, the temporary is dropped during cleanup." }
                             else { " If the call unwinds, the temporary is dropped during cleanup." });
-                    } else if t.needs_drop && before.is_some_and(has_value) {
+                    } else if t.needs_drop && before.is_some_and(has_value) && !closure {
                         text.push_str(" Whatever it holds is never dropped.");
                     }
                     lines.push(text);
@@ -6556,7 +6583,11 @@ impl<'a> Ctx<'a> {
                 // (What its cleanup drops of the place: the call's own
                 // unwind drop records, which know a part already moved.)
                 let (at, panics) = b.never_returns.map_or((None, false), |(at, panics)| (Some(at), panics));
-                let drops = at.map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
+                // (A local closure whose MIR has no return, `NeverReturning`:
+                // MIR goes on past its call, but nothing after it runs. What
+                // its cleanup drops is an unwind note, D41.)
+                let closure = at.is_some_and(|at| self.body.model.never_returning.calls.contains(&at));
+                let drops = at.filter(|_| !closure || unwind_notes()).map_or_else(Vec::new, |at| self.cleanup_drops_at(at));
                 let stated: Vec<(String, bool)> = drops.iter().map(|d| self.cleanup_drop_clause(d)).collect();
                 let whole = stated.iter().all(|(_, whole)| *whole);
                 let clauses: Vec<String> = stated.into_iter().map(|(clause, _)| clause).collect();
@@ -6564,7 +6595,17 @@ impl<'a> Ctx<'a> {
                     self.stated_effects.borrow_mut().push(d.id.clone());
                     self.stated_cleanup.borrow_mut().insert(effect_token(&d.id));
                 }
-                lines.push(if self.rap.is_ref() || self.rap.drops_nothing() {
+                let called = if b.call.as_deref().is_some_and(|c| !c.is_empty()) { format!("The call {}", styled_name_html(&format!("{}()", b.call.as_deref().unwrap_or_default()))) }
+                    else { "This closure call".to_owned() };
+                let closure_text = format!("{called} never returns: no path through the closure's body returns, so the code after the call never runs");
+                lines.push(if closure && (self.rap.is_ref() || self.rap.drops_nothing()) {
+                    format!("{closure_text}. {n} holds no resource to drop")
+                } else if closure && drops.is_empty() {
+                    format!("{closure_text}, and {n}'s timeline ends here")
+                } else if closure {
+                    let rest = if whole { "it is never dropped".to_owned() } else { format!("whatever {n} still holds is never dropped") };
+                    format!("{closure_text}. If it panics, {} as the panic unwinds; if it never ends or ends the program, {rest}", clauses.join("; "))
+                } else if self.rap.is_ref() || self.rap.drops_nothing() {
                     format!("{call} doesn't return here, so the code after it never runs. {n} holds no resource to drop")
                 } else {
                     // (Without a record of its own (a cleanup shared with an
@@ -8889,7 +8930,7 @@ impl<'a> Ctx<'a> {
             && self.place.boundaries.iter().any(|o| o.row > b.row
                 && o.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 && crate::facts::draw_model::lane_of(&self.place.plan.branches, &o.leg, o.row, true) == lane_of_b);
-        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit
+        let ends = !early_exit && !path_end_only && exit_ends.is_empty() && !exit_path && !diverging_exit && !closure_end
             && (b.structure == "fn_exit" || b.effects.iter().any(|e| matches!(e, Fx::ScopeEnd | Fx::StorageDead))
                 || b.effects.contains(&Fx::Drop) && !drop_reassigns);
         if ends && !events.iter().any(|e| *e == "owner_drop_at_reassign") {
@@ -9732,6 +9773,23 @@ pub(super) fn column_extents(vd: &VisualizationData) -> BTreeMap<u64, (i64, i64)
             let body = bodies.iter().find(|b| b.function.body == start.body)?;
             let (place, _) = body.model.column_place(t.resource_access_point.name(), vd.row_layout.column_locals.get(&hash), vd.row_layout.synthetic_places.get(&hash))?;
             Some((hash, layout::extent(&lane_tree(&place.plan.branches, ""))))
+        }).collect()
+    })
+}
+
+/// The columns of bindings that never get a value because every write of
+/// them lies past a call that never returns (`never_initialized`): they
+/// have no line and no mark, so no column; their rows' marks say why.
+pub(super) fn hidden_columns(vd: &VisualizationData) -> BTreeSet<u64> {
+    BODIES.with(|cell| {
+        let bodies = cell.borrow();
+        vd.timelines.iter().filter(|(_, t)| !t.resource_access_point.is_fn()).filter_map(|(&hash, t)| {
+            let start = vd.fn_source_lines.get(&hash)?;
+            let body = bodies.iter().find(|b| b.function.body == start.body)?;
+            let name = t.resource_access_point.name();
+            if !body.model.never_initialized.contains_key(name) { return None; }
+            let (place, _) = body.model.column_place(name, vd.row_layout.column_locals.get(&hash), vd.row_layout.synthetic_places.get(&hash))?;
+            place.observations.values().flatten().all(|o| o.state.as_ref().is_none_or(|p| !p.has_value())).then_some(hash)
         }).collect()
     })
 }
@@ -11940,6 +11998,18 @@ fn render_with(
             margin.entry(cd.row).or_default().push(("(closure)".to_owned(), vec![text.clone()], None, identity));
             note_drops.entry((cd.row, "(closure)".to_owned(), text)).or_default().push(cd.effect.clone());
         }
+        // A binding whose every write lies past a call that never returns
+        // (`never_initialized`) has no line: its row's marks say why.
+        // (Only a binding the drawing names: not `?`'s `val`.)
+        let registered = BodyColumns::from_registration(vd);
+        for (row, name) in body.model.never_initialized.iter().filter(|(name, _)| registered.column_in_body(body.function.body, name).is_some())
+            .flat_map(|(name, rows)| rows.iter().map(move |row| (row, name))) {
+            let text = format!("A preceding closure call never returns, so {} is never initialized and holds no value", styled_name_html(name));
+            let mut identity = MarkIdentity::default();
+            identity.origin("never_initialized");
+            margin.entry(*row).or_default().push((name.clone(), vec![text.clone()], None, identity));
+            margin_kinds.insert(text, "note:unreachable");
+        }
         // D53: a loan's end no mark stands for (no dot's or arrow's effect
         // identity carries it) is stated where D46's homes put a statement
         // on its row, of the column it is about first.
@@ -12013,6 +12083,8 @@ fn render_with(
                 // homed as any note.)
                 let dead_row = body.dead_regions.iter().any(|r| (r.rows.0..=r.rows.1).contains(&row));
                 for (text, transfer) in texts.iter().zip(of) {
+                    // (Likewise a transport past a call that never returns.)
+                    let dead_row = dead_row || transfer.is_some_and(|t| body.model.never_returning.cuts_transfer(&body.model.transfers[t]));
                     if is_unwind_note(text) && !unwind_notes() { continue; }
                     // (A column as the drawing names it, `data-rv-var`.)
                     let at_home = |elem: &'static str, var: &str| contract::Home { elem, var: crate::expr_visitor_utils::display_text(var), line };

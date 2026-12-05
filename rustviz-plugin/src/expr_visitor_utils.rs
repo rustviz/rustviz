@@ -373,7 +373,7 @@ impl ColumnKind {
       _ => false,
     };
     if fields {
-      ColumnKind::Fields(ty.to_string())
+      ColumnKind::Fields(without_closure_paths(tcx, ty, ty.to_string()))
     } else if tcx.type_is_copy_modulo_regions(typing_env(tcx, owner), ty) {
       ColumnKind::Copy
     } else if crate::expr_visitor::ty_is_plain(tcx, ty, owner) {
@@ -2296,4 +2296,27 @@ pub fn deferred_slot(id: HirId) -> String {
 /// Whether the `in_scope` entry `n` is a `deferred_slot`.
 pub fn is_deferred_slot(n: &str) -> bool {
   n.starts_with('\u{0}')
+}
+
+/// `printed`, rustc's rendering of `ty`, with each closure, coroutine or
+/// async block type in it written as the student can find it in their
+/// code, `closure at L36`: rustc prints `{closure@/path/to/src/main.rs:36:26:
+/// 36:33}`, a filesystem path the student never wrote, which also differs
+/// between checkouts. (Every printing mode prints it on its own the same
+/// way it prints it inside `ty`.)
+pub fn without_closure_paths<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, printed: String) -> String {
+  use rustc_middle::ty::TyKind;
+  let mut out = printed;
+  for part in ty.walk().filter_map(|arg| arg.as_type()) {
+    let (TyKind::Closure(did, _) | TyKind::Coroutine(did, _) | TyKind::CoroutineClosure(did, _)) = *part.kind() else { continue };
+    if !did.is_local() { continue; }
+    let line = tcx.sess.source_map().lookup_char_pos(tcx.def_span(did).lo()).line;
+    let forms = [part.to_string(), rustc_middle::ty::print::with_forced_trimmed_paths!(part.to_string()),
+      rustc_middle::ty::print::with_no_trimmed_paths!(part.to_string())];
+    for form in forms {
+      let Some((what, _)) = form.strip_prefix('{').and_then(|f| f.split_once('@')) else { continue };
+      out = out.replace(&form, &format!("{what} at L{line}"));
+    }
+  }
+  out
 }

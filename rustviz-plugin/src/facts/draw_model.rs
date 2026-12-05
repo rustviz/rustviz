@@ -712,6 +712,47 @@ pub(crate) fn blocks_after_never_returning_calls<'tcx>(tcx: TyCtxt<'tcx>, body: 
     running_successors_with(tcx, body, false).into_keys().filter(|b| !running.contains_key(b)).collect()
 }
 
+/// What the calls of local closures whose MIR never returns (`(|| -> T {
+/// panic!() })()`) cut off: MIR gives each a return edge, which never
+/// runs, so neither does the code only that edge reaches
+/// (`blocks_after_never_returning_calls`), nor the call's write of its
+/// result.
+#[derive(Debug, Default)]
+pub(crate) struct NeverReturning {
+    pub calls: BTreeSet<rustc_middle::mir::Location>,
+    pub after: BTreeSet<rustc_middle::mir::BasicBlock>,
+}
+
+impl NeverReturning {
+    pub(crate) fn of<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> Self {
+        let calls = body.basic_blocks.iter_enumerated().filter(|(_, data)| !data.is_cleanup).filter_map(|(bb, data)| match &data.terminator().kind {
+            TerminatorKind::Call { func, target: Some(_), .. } if super::body::closure_has_no_return(tcx, func) => Some(body.terminator_loc(bb)),
+            _ => None,
+        }).collect();
+        Self { calls, after: blocks_after_never_returning_calls(tcx, body) }
+    }
+
+    /// Whether an effect at `occurrence` would happen only once such a
+    /// call returned: in the code after it, on its return edge, or (for
+    /// `result`, an `Init`) the call's write of its result.
+    pub(crate) fn cuts(&self, occurrence: Occurrence, result: bool) -> bool {
+        self.after.contains(&occurrence.at.block) || occurrence.successor.is_some_and(|s| self.after.contains(&s.block))
+            || result && self.calls.contains(&occurrence.at)
+    }
+
+    /// Whether a transport happens only past such a call: its code is
+    /// after the call, or it carries the call's result.
+    pub(crate) fn cuts_transfer(&self, transfer: &transfers::Transfer) -> bool {
+        self.after.contains(&transfer.at.block)
+            || transfer.producer.as_deref().is_some_and(|p| self.calls.iter().any(|call| format!("{call:?}") == p))
+    }
+
+    /// Whether code at all of `locations` (some) runs only past such a call.
+    pub(crate) fn cuts_all(&self, locations: &BTreeSet<rustc_middle::mir::Location>) -> bool {
+        !locations.is_empty() && locations.iter().all(|l| self.after.contains(&l.block))
+    }
+}
+
 fn running_successors_with<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, closures: bool)
     -> BTreeMap<rustc_middle::mir::BasicBlock, Vec<rustc_middle::mir::BasicBlock>>
 {
@@ -1425,6 +1466,14 @@ pub(crate) struct Routes {
     pub dead_arms: BTreeMap<String, BTreeSet<usize>>,
     /// Each branch's MIR join row (`PlaceBranch::compiler_join`).
     pub compiler_joins: BTreeMap<String, usize>,
+    /// The branches whose MIR join lies past calls that never return
+    /// (`NeverReturning`): every arm ends in one, so nothing joins.
+    pub cut_joins: BTreeSet<String>,
+    /// The calls of local closures that never return (`NeverReturning`).
+    pub never_returning_calls: BTreeSet<rustc_middle::mir::Location>,
+    /// The arms (branch key, index) every edge of which into the branch's
+    /// join lies past such a call: they never reach it.
+    pub cut_arms: BTreeSet<(String, usize)>,
     /// Per returning arm (by leg label), the blocks its path runs through
     /// from its last edge to the function's `return` (single successors).
     pub return_chains: BTreeMap<String, BTreeSet<rustc_middle::mir::BasicBlock>>,
@@ -4514,6 +4563,13 @@ pub(crate) struct BodyModel {
     pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
     pub transfer_inventory: Vec<InventoryTransfer>,
+    /// What the body's calls that never return cut off.
+    #[serde(skip)]
+    pub never_returning: NeverReturning,
+    /// The bindings every write of which lies past such a call: they never
+    /// get a value. With the rows of those writes that run (the call's).
+    #[serde(skip)]
+    pub never_initialized: BTreeMap<String, Vec<usize>>,
     /// D53: the parts of parameters the body's patterns bind, from the
     /// caller (`transfer_census::param_arrivals`).
     #[serde(skip)]
@@ -6129,7 +6185,15 @@ impl BodyModel {
         // arm is no leg (the leg labels then agree with the branch keys,
         // `BodyModel::branches`). (An irrefutable `if let` keeps its
         // checked-only `else`: borrowck checks that path.)
-        let reachable = reachable_blocks(body);
+        // (c) Nor past a call that never returns although MIR gives it a
+        // return edge, a local closure whose MIR has none (`(|| -> T {
+        // panic!() })()`): borrowck checks the code after it, but none of
+        // it runs, so no lane goes on past the call (`routes.diverging`
+        // ends them there).
+        // (Nor the state after such a call: it never completes, so its
+        // result is never written and the borrows it was passed never end.)
+        let never_returning = NeverReturning::of(tcx, body);
+        let reachable: BTreeSet<_> = reachable_blocks(body).into_iter().filter(|b| !never_returning.after.contains(b)).collect();
         let one_arm = |b: rustc_hir::HirId| matches!(tcx.hir_node(b), rustc_hir::Node::Expr(rustc_hir::Expr { kind: rustc_hir::ExprKind::Match(_, [_], _), .. }));
         let decided: Vec<rustc_hir::HirId> = facts.switches.iter().filter_map(|s| s.branch)
             .chain(facts.legs.samples.iter().flat_map(|s| s.leg.iter().map(|a| a.branch)))
@@ -6139,11 +6203,32 @@ impl BodyModel {
             });
         let samples: Vec<Sample> = facts.legs.samples.iter()
             .filter(|s| point_locations(s.input).iter().chain(point_locations(s.output).iter()).all(|l| reachable.contains(&l.block)))
+            .filter(|s| !matches!(s.output, SegmentPoint::After(at) if never_returning.calls.contains(&at)))
             .map(|s| decided_sample(s, &decided)).collect();
         let samples = &samples[..];
+        // (The bindings every write of which is cut off, `never_initialized`.)
+        let never_initialized: BTreeMap<String, Vec<usize>> = {
+            let mut inits: BTreeMap<Local, Vec<(usize, bool)>> = BTreeMap::new();
+            for row in &facts.rows {
+                for ev in row.facts.iter().filter(|ev| matches!(ev.fact, Fact::Init { .. }) && ev.drop_route != DropRoute::Unwind) {
+                    let Some(local) = ev.place_local.filter(|l| facts.bindings.locals.contains_key(l)) else { continue };
+                    inits.entry(local).or_default().push((row.line, never_returning.cuts(ev.occurrence, true)));
+                }
+            }
+            // (Said on a row some code of which runs, the call's: on a row
+            // none of which runs, nothing is, D15.)
+            inits.into_iter().filter(|(_, writes)| writes.iter().all(|(_, cut)| *cut)).map(|(local, writes)| {
+                let mut rows: Vec<usize> = writes.into_iter().map(|(row, _)| row).filter(|row| samples.iter().any(|s| s.row == *row)).collect();
+                rows.dedup();
+                (facts.bindings.locals[&local].clone(), rows)
+            }).collect()
+        };
         let continuing = edge_truth::continuations(body, facts);
         let return_paths = edge_truth::returns(tcx, body, facts);
+        // (Nor a path's end past a call that never returns: a `?`'s return
+        // on the value the call would give, `stop()?`, never runs.)
         let terminals: Vec<(usize, Vec<SourceArm>, SegmentPoint)> = facts.legs.terminals.iter()
+            .filter(|(_, _, point)| !point_locations(*point).iter().any(|l| never_returning.after.contains(&l.block)))
             .map(|(row, leg, point)| (*row, leg.iter().copied().filter(|a| decided.contains(&a.branch)).collect(), *point)).collect();
         // Fact effects, with the samples they occupy.
         // (Each effect's place name, kind, and MIR local when the fact names it.)
@@ -6477,6 +6562,14 @@ impl BodyModel {
                     slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: kind };
                 if census {
                     eprintln!("RV3_EFFECT\t{body_name}\t{}\t{}\t{:?}", row.line, sites::effect_token(&fact_effect), ev.drop_route);
+                }
+                // (Past a call that never returns, `NeverReturning`: the
+                // borrow checker checks the effect, but it never happens,
+                // so nothing draws or states it.)
+                if ev.drop_route != DropRoute::Unwind && never_returning.cuts(ev.occurrence, matches!(ev.fact, Fact::Init { .. })) {
+                    coverage.not_drawn += 1;
+                    ctx.ids.push((fact_effect, EdgeKind::CheckedOnly, ev.order));
+                    continue;
                 }
                 if let Some(drop) = drop_record(tcx, body, facts, &flow, row.line, ev, fact_effect.clone()) {
                     drop_records.push(drop);
@@ -7879,8 +7972,9 @@ impl BodyModel {
                     }
                     true
                 };
+                // (Nor on a return only a call that never returns leads to.)
                 let exits: Vec<usize> = param_end_rows.iter().copied().filter(|&row| body.basic_blocks.iter_enumerated().any(|(bb, data)| !data.is_cleanup
-                    && matches!(data.terminator().kind, TerminatorKind::Return) && line_of(data.terminator().source_info.span) == row && !dropped_before(bb))).collect();
+                    && !never_returning.after.contains(&bb) && matches!(data.terminator().kind, TerminatorKind::Return) && line_of(data.terminator().source_info.span) == row && !dropped_before(bb))).collect();
                 extra.entry(name.clone()).or_default().extend(exits.iter().map(|&row| (row, EffectKind::ScopeEnd, "fn_exit", None)));
                 let fields: Vec<String> = facts.columns.iter().filter(|c| c.local == arg && c.kind == "field").map(|c| c.name.clone()).collect();
                 for field in fields {
@@ -8222,6 +8316,11 @@ impl BodyModel {
                 .find_map(|id| exits.iter().position(|e| e.hir == id))
         }).collect();
         routes.runs = runs.clone();
+        routes.never_returning_calls = never_returning.calls.clone();
+        routes.cut_arms = facts.switches.iter().filter_map(|sw| Some(SourceArm { branch: sw.branch?, index: sw.arm? }))
+            .filter(|arm| facts.legs.arm(*arm).is_some_and(|a| !a.exits.is_empty()
+                && a.exits.iter().all(|p| point_locations(*p).iter().any(|l| never_returning.after.contains(&l.block)))))
+            .map(|arm| (branch_key(arm.branch), arm.index)).collect();
         let loop_heads = for_loop_heads(tcx, &decided);
         routes.loop_heads = loop_heads.keys().cloned().collect();
         routes.loop_body = loop_heads.clone();
@@ -8249,6 +8348,14 @@ impl BodyModel {
                 TerminatorKind::Call { target: None, func, fn_span, .. } =>
                     Some((line_of(data.terminator().source_info.span), written_call(tcx, func, *fn_span),
                         body.terminator_loc(bb), starts_panic(tcx, func))),
+                // (A call of a local closure whose MIR never returns, `h()`
+                // for `let h = || -> String { panic!() }`, has a return edge
+                // that never runs: it diverges too. It is named by the
+                // closure's name as written, if any: never by `Fn::call`.)
+                TerminatorKind::Call { fn_span, .. } if never_returning.calls.contains(&body.terminator_loc(bb)) =>
+                    Some((line_of(data.terminator().source_info.span),
+                        tcx.sess.source_map().span_to_snippet(*fn_span).ok().and_then(|s| written_callee(&s)).unwrap_or_default(),
+                        body.terminator_loc(bb), false)),
                 _ => None,
             }).collect();
         {
@@ -8687,9 +8794,13 @@ impl BodyModel {
             let loop_end = (loop_branches.contains(branch) && !all_jump).then(|| samples.iter().enumerate()
                 .filter(|(_, s)| s.leg.iter().any(|a| a.branch == *branch && !continuations.contains(a)))
                 .map(|(i, s)| routes.exit_rows.get(&i).copied().unwrap_or(s.row)).max()).flatten();
-            // (Only where MIR has a join: when every arm returns, nothing joins.)
+            // (Only where MIR has a join: when every arm returns, nothing joins.
+            // Nor where every arm ends in a call that never returns, past
+            // which MIR's join lies, `NeverReturning`.)
+            let cut = facts.legs.join(*branch).is_some_and(|at| never_returning.after.contains(&at.block));
+            if cut { routes.cut_joins.insert(branch_key(*branch)); }
             let end = end_rows.iter().find(|(b, _)| b == branch).map(|(_, end)| *end).filter(|_| facts.legs.join(*branch).is_some());
-            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end)
+            let join = table.join_row(function.body, *branch).or(resumed_exit).or(loop_end).or(end).filter(|_| !cut)
                 .map(|join| join_below_arms(*branch, join, &arm_ends, &end_rows));
             branch_rows.insert(format!("{:?}", branch.local_id), (Some(*fork), join));
         }
@@ -8722,7 +8833,7 @@ impl BodyModel {
                     routes.arm_rows.insert((branch_key(*branch), index), rows);
                 }
             }
-            let Some(at) = facts.legs.join(*branch) else { continue };
+            let Some(at) = facts.legs.join(*branch).filter(|at| !never_returning.after.contains(&at.block)) else { continue };
             routes.compiler_joins.insert(branch_key(*branch), line_of(body.source_info(at).span));
             let Some((_, Some(join))) = branch_rows.get(&branch_key(*branch)) else { continue };
             // (Only a conditional's join moved below its arms to the
@@ -8736,14 +8847,7 @@ impl BodyModel {
         // from it. (Step A1: computed and dumped, `RV3_ROUTE_DUMP`; nothing
         // is drawn from them yet.)
         let exec_order = exec::ExecOrder::build(body, &routes.loops);
-        let mut diverging_at: Vec<(rustc_middle::mir::Location, usize)> = routes.diverging.iter().map(|(row, _, at, _)| (*at, *row)).collect();
-        // (A call of a local closure whose MIR never returns, `h()` for
-        // `let h = || -> ! { panic!() }`: nothing after it runs.)
-        for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| !d.is_cleanup && runs.contains(b)) {
-            if let TerminatorKind::Call { func, target: Some(_), .. } = &data.terminator().kind {
-                if super::body::closure_has_no_return(tcx, func) { diverging_at.push((body.terminator_loc(bb), line_of(data.terminator().source_info.span))); }
-            }
-        }
+        let diverging_at: Vec<(rustc_middle::mir::Location, usize)> = routes.diverging.iter().map(|(row, _, at, _)| (*at, *row)).collect();
         let exit_inputs = exits::ExitInputs { tcx, body, legs: &facts.legs, decided: &decided, exits: &exits, loops: &routes.loops,
             diverging: diverging_at, samples, order: &exec_order,
             switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm))).collect() };
@@ -9628,7 +9732,8 @@ impl BodyModel {
                 Some(InventoryTransfer { row: row.line, from, to, how, loan_kind, id: EffectId {
                     body: body_name.clone(), occurrence: ev.occurrence,
                     slot: effect_slot(tcx, body, bwf, facts, ev, &body_name), role: EffectKind::of(&ev.fact),
-                }, runs: runs.contains(&ev.occurrence.at.block) && !body[ev.occurrence.at.block].is_cleanup, consumer })
+                }, runs: runs.contains(&ev.occurrence.at.block) && !body[ev.occurrence.at.block].is_cleanup
+                    && !never_returning.cuts(ev.occurrence, false), consumer })
             })).collect();
         // (A part of a parameter a pattern binds: its Init, from the caller.)
         for row in &facts.rows {
@@ -9667,7 +9772,7 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, arrow_instances, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
-            transfers, constructions, transfer_exemptions, transfer_inventory, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
+            transfers, constructions, transfer_exemptions, transfer_inventory, never_returning, never_initialized, param_arrivals, unused_args: transfer_census::unused_args(body), union_reads: transfer_census::union_reads(tcx, body),
             running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
@@ -10263,7 +10368,14 @@ impl BodyModel {
                 cell_before.entry((leg_label(&leg), *row)).or_insert(*point);
                 cell_after.entry((leg_label(&leg), *row)).or_insert(CellRef::Point(*point));
                 let route = routes.terminal_route(terminal, *row);
-                boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, sites: vec![site], ..Default::default() });
+                // (A call of a local closure that never returns ends the
+                // path as any call that never returns does, but MIR goes on
+                // past it: the place's scope doesn't end here; its mark says
+                // why its line does, `never_returns`.)
+                let (call, never_returns) = exit_at.and_then(|at| routes.diverging.iter().find(|d| d.2 == at && routes.never_returning_calls.contains(&at)))
+                    .map_or((None, None), |(_, call, at, panics)| (Some(call.clone()), Some((*at, *panics))));
+                boundaries.push(ModelBoundary { unbound, row: *row, leg: leg_label(&leg), structure: "fn_exit", point: Some(*point), route, call, never_returns,
+                    sites: vec![site], ..Default::default() });
             }
         }
         let mut joins = Vec::new();
@@ -10292,7 +10404,7 @@ impl BodyModel {
             let join_row = match (table.join_row(function.body, *branch), end_row) {
                 (Some(row), Some(end)) => Some(row.min(end)),
                 (row, end) => row.or(end),
-            }.map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
+            }.filter(|_| !routes.cut_joins.contains(&branch_key(*branch))).map(|join| join_below_arms(*branch, join, arm_ends, end_rows));
             // A resumed/undivided arm can suppress the geometric join
             // seam, but not the compiler join's explanation on its stroke.
             if let Some(join) = join_row {
@@ -10747,7 +10859,10 @@ impl BodyModel {
             let count = routes.arm_counts.get(&branch_key(*branch)).copied().unwrap_or(0).max(seen.iter().map(|a| a.index + 1).max().unwrap_or(0));
             for index in 0..count {
                 let arm = SourceArm { branch: *branch, index };
-                let cell = |joining| table.row_plan_arm(function, column, arm, joining).map(|c| Drawn::of(c.cell).permission());
+                // (No edge into the join from an arm that ends in a call
+                // that never returns, `Routes::cut_arms`.)
+                let cut = routes.cut_arms.contains(&(branch_key(*branch), index));
+                let cell = |joining| table.row_plan_arm(function, column, arm, joining).filter(|_| !joining || !cut).map(|c| Drawn::of(c.cell).permission());
                 arm_cells.insert((branch_key(*branch), index), (cell(false), cell(true)));
             }
         }
@@ -11064,7 +11179,11 @@ impl BodyModel {
                 // (geoR: `painted`, the one notion of a drawn mark.)
                 let marked = boundaries.iter().any(|b| b.row == *row && painted(b, &plan_branches) && (b.selection.is_dot() || !b.effects.is_empty() || b.changed || b.call.is_some())
                     && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
-                if marked { continue; }
+                // (A local closure's call that never returns: MIR goes on past
+                // it, so a mark of the row, the place's lend to the call, says
+                // nothing of the end. Its mark says why the line ends.)
+                let stated = boundaries.iter().any(|b| b.row == *row && b.never_returns.is_some() && lane_of(&plan_branches, &b.leg, b.row, true) == *lane);
+                if stated || marked && !routes.never_returning_calls.contains(at) { continue; }
                 let route = arena.route(leg_arm_list(&span.leg).into_iter().map(|(branch, index)| ArmId { branch, index }).collect(), &span.leg);
                 let site = arena.derived(place_ix, "never_returns", span.sites.to.or(span.sites.from), route, *row);
                 boundaries.push(ModelBoundary { row: *row, leg: span.leg.clone(), structure: "never_returns", call: Some(call.clone()),

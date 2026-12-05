@@ -938,8 +938,10 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             continue;
         }
         // (D41: an unwind-only drop with unwind notes off is optional,
-        // `optional:unwind_note_off`; nothing is required of it.)
-        let optional = c["disposition"].as_str().is_some_and(|d| d.starts_with("optional:"));
+        // `optional:unwind_note_off`; nothing is required of it. Nor of a
+        // drop in code that never runs, past a call that never returns,
+        // D46.2's `exempt:not_runtime`.)
+        let optional = c["disposition"].as_str().is_some_and(|d| d.starts_with("optional:") || d == "exempt:not_runtime");
         if rule == "CENSUS.DROP" && (c["required"]["fact"] == "drop_outcome" || c["disposition"] == "proven_no_op" || optional) {
             let no_op = c["disposition"] == "proven_no_op" || optional;
             let q = req_of(&c["required"]);

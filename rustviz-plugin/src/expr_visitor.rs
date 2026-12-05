@@ -1851,7 +1851,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx>{
       // rustc prints `{closure@src/main.rs:5:13: 5:20}`: no name a
       // student wrote or can read.
       TyKind::Closure(..) => String::from("closure"),
-      _ => rustc_middle::ty::print::with_no_trimmed_paths!(ty.to_string()),
+      _ => crate::expr_visitor_utils::without_closure_paths(tcx, ty, rustc_middle::ty::print::with_no_trimmed_paths!(ty.to_string())),
     }
   }
 
