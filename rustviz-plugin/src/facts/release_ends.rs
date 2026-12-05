@@ -123,6 +123,10 @@ pub(crate) enum PathKind {
     /// The right side of a `&&` or `||` the student wrote: it runs only
     /// where the left side is true (`&&`) or false (`||`).
     Chain,
+    /// F2 (cn2): a match guard's false edge, the test that commits to no
+    /// arm (the match goes on to the next arm's test). Its words name the
+    /// guard ("the guard `x < 0` is false").
+    TestFails,
 }
 
 /// The path of a switch successor edge (`at` -> `to`), when the switch
@@ -130,7 +134,7 @@ pub(crate) enum PathKind {
 pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, at: Location, to: Option<Location>) -> Option<PathId> {
     use rustc_hir::{ExprKind, LoopSource, MatchSource, Node};
     if at != body.terminator_loc(at.block) || !matches!(body[at.block].terminator().kind, TerminatorKind::SwitchInt { .. }) { return None; }
-    let arm = facts.entered(at, to)?;
+    let Some(arm) = facts.entered(at, to) else { return guard_fails(tcx, body, at, to) };
     // (A `let … else`'s test: its second arm is the match, its first the
     // `else` block, `control::switch_exits`.)
     if let Node::LetStmt(stmt) = tcx.hir_node(arm.branch) {
@@ -150,6 +154,66 @@ pub(crate) fn switch_path(tcx: TyCtxt<'_>, body: &Body<'_>, facts: &BodyFacts, a
         _ => return arm_path(tcx, arm),
     };
     Some(PathId { branch: format!("{:?}", arm.branch.local_id), arm: arm.index, kind, words: None })
+}
+
+/// F2 (cn2): a switch edge that enters no arm, where the switch tests a
+/// match guard the student wrote and the edge is its false one (the
+/// `0` target of the guard's `bool` switch): `TestFails`, worded by the
+/// guard's source (at most 30 characters; else "the guard").
+fn guard_fails(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, to: Option<Location>) -> Option<PathId> {
+    use rustc_hir::Node;
+    // (A `bool` switch: one value, `0`, its false target.)
+    let TerminatorKind::SwitchInt { targets, .. } = &body[at.block].terminator().kind else { return None };
+    if targets.iter().map(|(v, _)| v).collect::<Vec<_>>() != [0] || targets.target_for_value(0) != to?.block { return None; }
+    let start = body.location_to_hir_id(at);
+    let mut child = start;
+    for (parent, node) in tcx.hir_parent_iter(start) {
+        match node {
+            Node::Arm(arm) if arm.guard.is_some_and(|g| g.hir_id == child) => {
+                let guard = arm.guard?;
+                if super::is_macro_expansion(guard.span) || guard.span.from_expansion() { return None; }
+                let snippet = tcx.sess.source_map().span_to_snippet(guard.span).ok()
+                    .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|t| t.len() <= 30 && !t.contains('`'));
+                let words = match snippet {
+                    Some(t) => format!("the guard `{t}` is false"),
+                    None => "the guard is false".to_owned(),
+                };
+                return Some(PathId { branch: format!("{:?}", parent.local_id), arm: 0, kind: PathKind::TestFails, words: Some(words) });
+            }
+            Node::Expr(e) if matches!(e.kind, rustc_hir::ExprKind::Closure(..)) => return None,
+            Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_) => return None,
+            _ => {}
+        }
+        child = parent;
+    }
+    None
+}
+
+/// F2 (cn2): a borrow made for a match guard's binding (`RefForGuard`:
+/// the guard reads the binding through a reference to the scrutinee's
+/// place): the binding's name and the guard's source (at most 30
+/// characters).
+pub(crate) fn guard_binding_loan(tcx: TyCtxt<'_>, body: &Body<'_>, at: Location, assigned: rustc_middle::mir::Place<'_>) -> Option<(String, Option<String>)> {
+    if !assigned.projection.is_empty() || !body.local_decls[assigned.local].is_ref_for_guard() { return None; }
+    let name = body.var_debug_info.iter().find(|v| matches!(v.value, rustc_middle::mir::VarDebugInfoContents::Place(p) if p.local == assigned.local))?.name.to_string();
+    // (The borrow's span is the binding's, in the arm's pattern.)
+    let span = body.source_info(at).span;
+    struct Arms<'tcx> { span: rustc_span::Span, found: Option<&'tcx rustc_hir::Arm<'tcx>> }
+    impl<'tcx> rustc_hir::intravisit::Visitor<'tcx> for Arms<'tcx> {
+        fn visit_arm(&mut self, arm: &'tcx rustc_hir::Arm<'tcx>) {
+            if arm.guard.is_some() && arm.pat.span.contains(self.span) { self.found = Some(arm); }
+            rustc_hir::intravisit::walk_arm(self, arm);
+        }
+    }
+    let mut arms = Arms { span, found: None };
+    rustc_hir::intravisit::Visitor::visit_body(&mut arms, tcx.hir_body_owned_by(body.source.def_id().as_local()?));
+    let guard = arms.found?.guard?;
+    if guard.span.from_expansion() { return None; }
+    let snippet = tcx.sess.source_map().span_to_snippet(guard.span).ok()
+        .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|t| t.len() <= 30 && !t.contains('`'));
+    Some((name, snippet))
 }
 
 /// The path of a written branch's arm (an `if`/`else`, an `if let`, a

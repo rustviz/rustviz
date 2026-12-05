@@ -1956,12 +1956,14 @@ fn sentence(line: &str, terminate: bool) -> String {
     for (k, (code, text)) in parts.iter_mut().enumerate() {
         // (Code font is left as written, also a label set in it whole.)
         if *code { continue; }
-        // A doubled period (not an ellipsis, not a range `[1..3]`).
+        // A doubled period (not an ellipsis, not a range `[1..3]`, not a
+        // pattern's rest `P { a, .. }` or `(x, ..)`: a sentence's period
+        // follows a word, cn2).
         let mut from = 0;
         while let Some(i) = text[from..].find("..").map(|i| from + i) {
             let run = text[i..].chars().take_while(|&c| c == '.').count();
             let after = text[i + run..].chars().next();
-            if run == 2 && after.is_none_or(|c| c == ' ') && !text[..i].ends_with(|c: char| c.is_ascii_digit()) {
+            if run == 2 && after.is_none_or(|c| c == ' ') && !text[..i].ends_with(|c: char| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',')) {
                 text.replace_range(i..i + 2, ".");
             }
             from = i + run.min(2).max(1);

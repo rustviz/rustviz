@@ -44438,7 +44438,8 @@ fn ref_passed_into_an_adapter_stays_borrowed_until_the_loop_ends() {
     let single_rows = [
         ("b", zips[0], "b's reference is copied (not the resource it points to)"),
         ("b", closes[0], "b stops using its reference derived from the caller's borrow"),
-        ("b", zips[1], "b's mutable reference is moved (not the resource it points to)"),
+        // (cn2w2: the move names where it goes, `zip(b)`.)
+        ("b", zips[1], "b's mutable reference is moved to zip (not the resource it points to)"),
         ("b", chain, "The loan continues through another holder"),
         ("b", chain, "b stops using its shared reference; the caller's value stays borrowed"),
         ("q", writes[1], "q's resource is modified through y"),
@@ -62167,7 +62168,11 @@ fn single_d2_unmodeled_cleanup_is_explicit() {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let rv = run_with_local_backend("book/c9_08_unwrap_or_else");
     let census = rv.facts().unwrap()["contract"]["census"].as_array().unwrap();
-    assert!(census.iter().any(|c| c["disposition"] == "unresolved:no_body_model" && c["var"] == "e"));
+    // (cn2 F8, D46.3: the closure body's drop of e, which has no panel,
+    // is still an explicit census record: now stated on the closure's row
+    // in main, so it is emitted there rather than unresolved.)
+    assert!(census.iter().any(|c| c["disposition"].as_str().is_some_and(|d| d.starts_with("emitted:")) && c["var"] == "e"
+        && c["why"].as_str().is_some_and(|w| w.starts_with("route:normal"))), "{census:?}");
     assert!(common::contract::claims("drop_word", &["r".into()], "r is dropped here").is_some());
     assert!(common::contract::claims("drop_word", &["r".into()], "The previous value of *r is dropped here").is_none());
 }
@@ -67090,4 +67095,257 @@ fn intq_a_remaining_loan_the_for_iterator_holds_is_named_by_it() {
     assert!(named >= 3 && missing == 0, "{fixture}: the iterator names the remaining holder ({named}, {missing})");
     let (_, missing) = rel_c1(&svg.replace("iterator", "holder"));
     assert!(missing >= 3, "{fixture}: with no name for the holder, REL.C1 is owed ({missing})");
+}
+
+// cn2 W1.1: the census's checker noise (cn2-design §4, N1-N5) closes by the
+// facts the rule already has, each with a mutation control: take the true
+// clause out of the timeline and the row is owed again.
+#[test]
+fn cn2_checker_noise_rows_are_judged_by_their_facts() {
+    if !single_mode() { return; }
+    type Row = (String, String, String, Vec<String>);
+    let judge = |fixture: &str, svg: &str, contract: &serde_json::Value, var: &str, rule: &str| -> (Vec<Row>, Vec<Row>) {
+        let js = common::contract::check(fixture, svg, contract);
+        let on = |j: &&common::contract::Judged| j.var == var;
+        (js.iter().filter(on).flat_map(|j| j.required.clone()).filter(|r| r.0 == rule).collect(),
+         js.iter().filter(on).flat_map(|j| j.missing.clone()).filter(|r| r.0 == rule).collect())
+    };
+    // N1: s is never moved; after the loop it may be unassigned (E0381,
+    // probes/n1). OWN.C3 owes "not assigned", which the stroke states.
+    let fixture = "deferred_init_loop_break";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let svg = rv.timeline_panel_string();
+    let (required, missing) = judge(fixture, &svg, &contract, "s", "OWN.C3");
+    assert!(!required.is_empty() && required.iter().all(|r| r.3 == ["unassigned"]) && missing.is_empty(),
+        "{fixture}: OWN.C3 owes the unassigned path, not a move ({required:?}, {missing:?})");
+    let (_, missing) = judge(fixture, &svg.replace("may have no value here because it hasn't been assigned on every path", "may be empty here"), &contract, "s", "OWN.C3");
+    assert!(!missing.is_empty(), "{fixture}: with the reason taken out, OWN.C3 is owed");
+    // N3: `x => …` on `match *b1` moves the Box's whole payload; its field
+    // b1.0 went with it. "b1's contents were moved out" states the part.
+    let fixture = "box_payload_whole_move_898";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let svg = rv.timeline_panel_string();
+    let (required, missing) = judge(fixture, &svg, &contract, "b1", "OWN.C2");
+    assert!(required.iter().any(|r| r.3 == ["*b1"]) && missing.is_empty(), "{fixture}: the payload is the part ({required:?}, {missing:?})");
+    let (_, missing) = judge(fixture, &svg.replace("'s contents were moved out", " changed"), &contract, "b1", "OWN.C2");
+    assert!(!missing.is_empty(), "{fixture}: with the contents clause taken out, OWN.C2 is owed");
+    // N4: a `ref` parameter borrows the argument's own slot.
+    let fixture = "param_ref_binding_own";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let svg = rv.timeline_panel_string();
+    let (required, missing) = judge(fixture, &svg, &contract, "s", "HOLD.R2");
+    assert!(required.iter().any(|r| r.3 == ["<temporary>"]) && missing.is_empty(), "{fixture}: s names the argument it borrows ({missing:?})");
+    let (_, missing) = judge(fixture, &svg.replace("the argument passed in for this parameter", "a value"), &contract, "s", "HOLD.R2");
+    assert!(!missing.is_empty(), "{fixture}: with the argument unnamed, HOLD.R2 is owed");
+    // N4: o holds None at the return: nothing to drop.
+    let fixture = "let_tuple_branch_value_1007";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let svg = rv.timeline_panel_string();
+    let (required, missing) = judge(fixture, &svg, &contract, "o", "DROP.R2");
+    assert!(required.iter().any(|r| r.3 == ["nothing_to_drop"]) && missing.is_empty(), "{fixture}: o's no-op drop is stated ({missing:?})");
+    let (_, missing) = judge(fixture, &svg.replace("no payload remains to drop", "it ends"), &contract, "o", "DROP.R2");
+    assert!(!missing.is_empty(), "{fixture}: with the no-op unstated, DROP.R2 is owed");
+    // N2 (D41, D46.3): a closure body's unwind-only drop is an optional
+    // note while RV_UNWIND_NOTES is off; its normal-route drop is still owed.
+    let fixture = "book/c9_08_unwrap_or_else";
+    let rv = run_with_local_backend(fixture);
+    let census = rv.facts().unwrap()["contract"]["census"].clone();
+    let closure_drops: Vec<(String, String)> = census.as_array().unwrap().iter()
+        .filter(|c| c["rule"] == "CENSUS.DROP" && c["why"].as_str().is_some_and(|w| w.starts_with("route:")))
+        .filter(|c| c["fn_line"] == 0)
+        .map(|c| (c["why"].as_str().unwrap_or("").to_owned(), c["disposition"].as_str().unwrap_or("").to_owned())).collect();
+    assert!(closure_drops.iter().any(|(w, d)| w.starts_with("route:unwind") && d == "optional:unwind_note_off"), "{fixture}: {closure_drops:?}");
+    assert!(closure_drops.iter().all(|(w, d)| !w.starts_with("route:normal") || d != "optional:unwind_note_off"), "{fixture}: {closure_drops:?}");
+    // N5 (D51): a Copy operand fed to `?` is an operator's operand; the
+    // `?`'s success value passed into a call is still owed (control).
+    let fixture = "known_bugs/1736_try_call_arguments";
+    let rv = run_with_local_backend(fixture);
+    let census = rv.facts().unwrap()["contract"]["census"].clone();
+    let transfers: Vec<(String, String, String)> = census.as_array().unwrap().iter().filter(|c| c["rule"] == "CENSUS.TRANSFER")
+        .map(|c| (c["var"].as_str().unwrap_or("").to_owned(), c["to"].as_str().unwrap_or("").to_owned(), c["disposition"].as_str().unwrap_or("").to_owned())).collect();
+    assert!(transfers.iter().any(|(_, to, d)| to == "branch" && d == "exempt:operator"), "{fixture}: {transfers:?}");
+    assert!(transfers.iter().any(|(v, to, d)| v == "val" && to == "make" && d.starts_with("folded:")), "{fixture}: {transfers:?}");
+}
+
+/// cn2 pins: (fixture, mark id prefix, must_contain fragments, must_not_contain
+/// fragments), read on the single renderer's plain tooltips of the marks
+/// whose `data-rv-id` starts with the prefix (`""`: every mark).
+fn cn2_pin(fixture: &str, mark: &str, must: &[&str], must_not: &[&str]) {
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let tips: Vec<String> = doc.descendants().filter(|n| n.attribute("data-rv-id").is_some_and(|id| id.starts_with(mark)))
+        .filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
+    for m in must {
+        assert!(tips.iter().any(|t| t.contains(m)), "{fixture} {mark}: missing {m:?} in {tips:#?}");
+    }
+    for m in must_not {
+        let all: Vec<String> = doc.descendants().filter_map(|n| n.attribute("data-tooltip-text").map(common::contract::clean)).collect();
+        assert!(!all.iter().any(|t| t.contains(m)), "{fixture}: forbidden {m:?} present");
+    }
+}
+
+// cn2 W1.2 (F2, `TestFails`): a match guard's false edge is named by the
+// guard, and the borrow the guard's binding reads the scrutinee through is
+// held by that binding while the guard runs (MIR's `RefForGuard`, `_5 =
+// &_1`; probes/f2/g1: E0506 "`n` is borrowed" at the binding inside the
+// guard; g2: a loan taken in a guard ends on its false edge).
+#[test]
+fn cn2_a_guards_false_edge_and_its_binding_are_named() {
+    if !single_mode() { return; }
+    cn2_pin("book/c6_10_match_guard", "n@L4:dot",
+        &["n's value is immutably borrowed while the guard x < 0 runs: x refers to n there",
+          "If the guard x < 0 is false: n's value is no longer immutably borrowed"],
+        &["On an outgoing branch", "n's value is immutably borrowed by a reference"]);
+    cn2_pin("edition2024/chain_multiline_split_1291", "o@L97:dot",
+        &["If the guard bump(r) is false, the shared borrow of the value inside o ends"], &["If this match guard fails"]);
+    cn2_pin("or_pattern_arms", "n@L14:dot", &["If the guard k > 0 is false, the shared borrow of the value inside n ends"],
+        &["the shared borrow of a part of n ends"]);
+}
+
+// cn2: the sentence joiner keeps a pattern's rest `..` (it turned "P { a,
+// .. }" into "P { a, . }"); the doubled period it removes follows a word.
+#[test]
+fn cn2_a_patterns_rest_survives_the_sentence_joiner() {
+    if !single_mode() { return; }
+    cn2_pin("partial_move_one_arm_struct", "p.a@L18:dot", &["On the P { a, .. } path: p.a's resource is no longer immutably borrowed"],
+        &["P { a, . }"]);
+}
+
+// cn2: `alias = &mut item; *alias = &mut other;` writes item, the reference
+// slot alias points to, never values (what item's loan borrows, which
+// alias's type also carries). The old text said alias may point into values.
+#[test]
+fn cn2_a_write_through_a_reference_to_a_reference_changes_the_slot() {
+    if !single_mode() { return; }
+    cn2_pin("copy_write_contract_1966", "alias@L27:dot", &["*alias is assigned a new value through alias, changing item"],
+        &["when alias points into values", "alias points into the value item points to or values"]);
+    // (`k = &mut m; *k = &mut h;` the same: m changes, g doesn't.)
+    cn2_pin("mut_ref_to_ref_write_end_904", "m@L46", &[], &["when k points into g's resource"]);
+}
+
+// cn2 D52: an end names a desugared protocol call by its construct.
+#[test]
+fn cn2_an_end_names_a_desugared_call_by_its_construct() {
+    if !single_mode() { return; }
+    cn2_pin("book/c8_07_vec_index_copy", "v@L3:dot", &["This is the end of the borrow the indexing v[0] took"],
+        &["the borrow index took", "the borrow index_mut took", "the borrow deref took"]);
+}
+
+// cn2 W1.3 (F3, `ComponentDest`): a part of an operand moved into a
+// temporary aggregate goes where the MIR moves that field, or is dropped
+// with the temporary (probes/run/or1: `match (s, u) { (p, (x, _) | (_,
+// x)) => .. }` prints x=u0, and u1 is dropped when the match ends; the
+// second alternative never matches). Where the part's way depends on the
+// path (`(true, (x, _), y) | (false, y, (x, _))`), no binding is named.
+#[test]
+fn cn2_a_tuple_part_goes_where_its_field_goes() {
+    if !single_mode() { return; }
+    cn2_pin("or_pattern_tuple_scrutinee_nested", "u.0@L4:dot", &["u.0 goes into the temporary created by (s, u), and x takes it from there"], &[]);
+    cn2_pin("or_pattern_tuple_scrutinee_nested", "u.1@L4:dot",
+        &["u.1 goes into the temporary created by (s, u); no binding takes it, so it is dropped with the temporary"], &["u.1 goes into the temporary created by (s, u), and x"]);
+    cn2_pin("tuple_scrutinee_part_columns", "u.1@L9:dot", &["u.1 goes into the temporary created by (s, u); no binding takes it"], &[]);
+    cn2_pin("or_pattern_join_review", "", &[], &["a.0 goes into the temporary created by (flag, a, b), and x takes it", "b.0 goes into the temporary created by (flag, a, b), and x takes it"]);
+    cn2_pin("constructor_provenance_st2", "", &[], &["• t.0 goes into the temporary", "• q.1 goes into the temporary"]);
+}
+
+// cn2 W1.4 (F4, `ResultKeeper`): the binding a call's result goes to keeps
+// the call's loan on the path where it is bound: through a `?`
+// (probes/f4/tk1: `let r = v.first()?; v.push(..); r.len()` is E0502) or
+// an arm's pattern. The `?`'s early-return dot owes only the end there.
+#[test]
+fn cn2_a_call_results_keeper_is_named_on_its_path() {
+    if !single_mode() { return; }
+    cn2_pin("rv3_1935_53", "v@L17:dot:static_lend", &["If the ? succeeds, r5 keeps this borrow: v stays borrowed while r5 is in use"], &[]);
+    cn2_pin("rv3_1935_53", "v@L17:dot:owner_go_out_of_scope", &[], &["early-return path through the `?` expression at L17:C18, r5 keeps"]);
+    cn2_pin("one_line_else_if_rows_1426", "v1@L13:dot", &["If the pattern matches, x1 keeps this borrow: v1 stays borrowed while x1 is in use"], &[]);
+    cn2_pin("book/c9_04_question_option", "v@L2:dot", &["If the ? succeeds, x keeps this borrow: the resource v points to stays borrowed while x is in use"],
+        &["x keeps this borrow: v stays borrowed"]);
+}
+
+// cn2 W1.5 (F8, D46.3): a closure body with no panel states its drops on
+// the closure expression's row, "If the closure runs, …" (probes/run/cl1:
+// with `Err`, e is dropped when the closure returns; with `Ok` the closure
+// never runs). Never for an `async` block, which is no closure.
+#[test]
+fn cn2_a_closure_bodys_drops_are_stated_if_it_runs() {
+    if !single_mode() { return; }
+    cn2_pin("book/c9_08_unwrap_or_else", "", &["if the closure runs, e is dropped before the closure returns"], &[]);
+    cn2_pin("closure_mutex_795", "", &["if the closure runs, the temporary created by m.lock().unwrap() is dropped before the closure returns"], &[]);
+    cn2_pin("approx_async_135", "", &[], &["if the closure runs", "If the closure runs"]);
+}
+
+// cn2 W1.6: an end names whose borrow ended: a binding that keeps a loan a
+// macro's expansion made (`let vr = vec![&s];`), the call that took a loan
+// a later comparison reads (`match b.as_str() { "" => .. }`).
+#[test]
+fn cn2_an_end_names_the_holder_or_call_of_its_borrow() {
+    if !single_mode() { return; }
+    cn2_pin("param_pushed_into_vec_in_arm_1512", "s@L5:dot", &["On the If path: The borrow ended here; its holder vr doesn't use it again on this path"], &[]);
+    cn2_pin("known_bugs/1686_match_unused_ref", "b@L7:dot", &["This is the end of the borrow as_str took"], &[]);
+    // (Never by the facts' name for a closure passed to a call.)
+    cn2_pin("book/c13_05_closure_to_fn", "k@L7:dot", &["The closure passed to apply no longer borrows k"], &["the borrow closure apply took"]);
+}
+
+/// cx-rv3-cn2w2 (cn2 W2.0, producer batch B): marks state facts the MIR
+/// facts already hold (fixture `edition2024/cn2w2_producers_batch_b`, run under rustc
+/// in the report). Each assertion fails on intQ's build.
+#[test]
+fn cn2w2_producer_batch_b_states_its_facts() {
+    if !single_mode() { return; }
+    let fixture = "edition2024/cn2w2_producers_batch_b";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    // (D46.2: `match n { 0 => take(s) }` with `n = 1`: that arm never runs,
+    // so s is never moved there; the borrow checker still checks it.)
+    check_review_tip(&svg, "s@L24:dot:move", &["s's resource would be moved to take here, but this code never runs"], &["s's resource is moved"]);
+    // (A store through a pointer, `*r = 0`, before the switch: the arm runs,
+    // so its move is drawn and named.)
+    check_review_tip(&svg, "t>take@L35:arrow:move", &["Move from t to take"], &[]);
+    check_review_tip(&svg, "t@L35:dot:move", &["t's resource is moved to take"], &["never runs"]);
+    // (A part moved with its whole: where the whole went.)
+    check_review_tip(&svg, "value.0.0@L42:dot:move", &["value.0.0's resource is moved into drop with value, which drops it"], &[]);
+    check_review_tip(&svg, "o.inner@L44:dot:move", &["o.inner's resource is moved into o.take_inner() with o"], &[]);
+    check_review_tip(&svg, "h.part@L47:dot:move", &["h.part's immutable reference is moved into drop with h (not the resource it points to)"], &[]);
+    // (A field's value, from its variable's call.)
+    check_review_tip(&svg, "got.0@L57:dot:acquire", &["got.0 acquires ownership of a resource, part of the value returned by pair"], &[]);
+    // (REASSIGN.R2, D5: the facts' `nothing_to_drop`, never "the initialized parts".)
+    check_review_tip(&svg, "t@L63:dot:", &["t acquires ownership of a new resource. The right-hand side moved t.1 and t.0 out of t's previous value before this assignment, so the assignment drops nothing"],
+        &["t acquires ownership of a resource."]);
+    check_review_tip(&svg, "x@L68:dot:", &["Its previous value has nothing left to drop here, so nothing is dropped"],
+        &["Rust drops the initialized parts of its previous value"]);
+    // (REF.R2: an arm's lane says what the reference refers to.)
+    check_review_tip(&svg, "m@L78-79:branch_line:full_privilege", &["m is a mutable reference to the caller's value"], &[]);
+    // (tr3, D51: a `?`'s value passed into a call is stated where it goes, a
+    // copy as a copy; the transfer census is met by that statement.)
+    check_review_tip(&svg, "o@L51-52:line:", &["if the `?` succeeds, consume_copy receives a copy of the Some value of o"], &["is copied into consume_copy"]);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let owed: Vec<String> = common::contract::check(fixture, &svg, &contract).iter()
+        .filter(|j| j.missing.iter().any(|m| matches!(m.0.as_str(), "MOVE.R3" | "INIT.R2" | "REASSIGN.R2" | "CENSUS.TRANSFER")))
+        .map(|j| format!("{}@L{}: {:?}", j.var, j.line, j.missing)).collect();
+    assert!(owed.is_empty(), "{fixture}: {owed:#?}");
+}
+
+/// cx-rv3-cn2w2 (T293): `fn grow(ref mut v: Vec<i32>)`: the argument v
+/// borrows is passed in by value from the caller (rustc: E0382 on a use
+/// of the caller's vector after `grow(w)`).
+#[test]
+fn cn2w2_a_ref_parameter_names_the_callers_argument() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("param_ref_binding_own").timeline_panel_string();
+    check_review_tip(&svg, "v@L11:dot:", &["The caller passes the argument for this parameter to grow by value, so grow owns it while v borrows it"], &[]);
+}
+
+/// cx-rv3-cn2w2 (T122): `r.take(\n r.len()\n)`: the value r.len returns is
+/// passed to take, stated on take's mark on its row (D43). (Already true on
+/// intQ; pinned so the transfer census item stays stated.)
+#[test]
+fn cn2w2_a_call_result_passed_into_a_multiline_call_is_stated() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("reference_two_phase_reservation_1861").timeline_panel_string();
+    check_review_tip(&svg, "r@L35:call:pass_by_mutable_reference", &["The value returned by r.len is passed to take"], &[]);
 }

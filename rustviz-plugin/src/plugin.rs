@@ -296,6 +296,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
               let annotations = visitor.annotations.iter().cloned().collect();
               single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
                 tcx, body, bwf, facts, &state_table, local_def_id, fn_start_line, &shared, annotations));
+              if let Some(single_body) = single_bodies.last_mut() {
+                single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, local_def_id, &crate_facts.bodies);
+              }
             }
             visitor.emit_borrow_ends();
             visitor.mark_temp_moves(0);
@@ -368,6 +371,9 @@ pub fn rv_visitor(tcx: TyCtxt, args: &RVPluginArgs) {
           let annotations = visitor.annotations.iter().cloned().collect();
           single_bodies.push(crate::svg_generator::svg_frontend::timeline_panel::single::single_body(
             tcx, body, bwf, facts, &state_table, def_id, fn_start_line, &shared, annotations));
+          if let Some(single_body) = single_bodies.last_mut() {
+            single_body.closure_drops = crate::svg_generator::svg_frontend::timeline_panel::single::closure_drops(tcx, def_id, &crate_facts.bodies);
+          }
         }
         visitor.emit_borrow_ends();
         visitor.mark_temp_moves(0);

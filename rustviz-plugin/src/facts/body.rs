@@ -6,6 +6,7 @@
 
 use super::direct_holders::{self, DirectHolders, Installation};
 mod temporaries;
+pub(crate) use temporaries::{component_dests, ComponentDest};
 
 use super::places::{borrows_part_of, column_projection, place_under, replacement_store, same_place, Capture, Names};
 use super::rows::{is_unreachable, real_successor_blocks, RowModel, Rows};
@@ -3307,6 +3308,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             holder_stores: Vec::new(),
             via_call: Vec::new(),
             implicit: !cx.borrow_spelling.is_written(tcx, body, *loc),
+            guard: super::draw_model::guard_binding_loan(tcx, body, *loc, assigned),
         });
     }
     for (i, u) in untracked.iter().enumerate() {
@@ -3386,6 +3388,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             holder_stores: Vec::new(),
             via_call: Vec::new(),
             implicit: u.place.is_some() && u.at.is_some_and(|loc| !cx.borrow_spelling.is_written(tcx, body, loc)),
+            guard: None,
         });
     }
     // The variable holding the loan (`h` for `h.r`): the one a column's
