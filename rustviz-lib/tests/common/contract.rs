@@ -747,6 +747,15 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
                     .map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
                 t = format!("{t} || {p}");
             }
+            // (A whole's dot, and its parts' columns on the row: the dot and
+            // the arrows of a part with a column of its own, `pair.1`, state
+            // that part's move, copy or loan, as a part's dot reads its
+            // parent's, G4.)
+            let part_of = |v: &str| v.strip_prefix(m.var.as_str()).is_some_and(|rest| rest.starts_with(['.', '[']));
+            let parts = marks.iter().filter(|n| !ownership || !n.incoming)
+                .filter(|n| n.line == m.line && (n.elem == "dot" && part_of(&n.var) || n.elem == "arrow" && (part_of(&n.var) || part_of(&n.to))))
+                .map(|n| n.text.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" || ");
+            if !parts.is_empty() { t = format!("{t} || {parts}"); }
             t
         } else { String::new() };
         let with_neighbours = format!("{text} || {}", around(false));
@@ -834,8 +843,10 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             // ("The value returned by s.trim is passed to len").
             let callee = |c: &str| c.trim_end_matches("()").rsplit("::").next().unwrap_or(c).to_owned();
             // (D19: an operator's result is named by its expression, "the
-            // result of s + "!"", not as returned by a call.)
-            let d43 = |t: &str| (t.contains("returned by") || t.contains("result of")) && names(t, &callee(from)) && names(t, &callee(to));
+            // result of s + "!"", not as returned by a call; D21: a macro
+            // creates its value, "the value created by vec!".)
+            let d43 = |t: &str| (t.contains("returned by") || t.contains("result of") || from.ends_with('!') && t.contains("created by"))
+                && names(t, &callee(from)) && names(t, &callee(to));
             if stated_by.is_none() && status.ends_with("not_drawn:call_to_call") {
                 stated_by = call_marks.iter().find(|(l, t)| *l == line && d43(t))
                     .map(|_| format!("stated by the call {to}@L{line} (D43)"));
@@ -893,6 +904,16 @@ pub fn check(fixture: &str, svg: &str, contract: &serde_json::Value) -> Vec<Judg
             continue;
         }
         let q = req_of(&c["required"]);
+        // (D46.2: a store in code that never runs, `exempt:not_runtime`, is
+        // no runtime transfer and requires nothing, as the transfer census's.)
+        if rule == "CENSUS.STORE" && c["disposition"].as_str().is_some_and(|d| d.starts_with("exempt:")) {
+            out.push(Judged {
+                fixture: fixture.to_owned(), elem: "census".to_owned(), var, line, line_end: lines.last().copied().filter(|&l| l != line),
+                kinds: vec![q.1.clone()], text: String::new(), required: Vec::new(), missing: Vec::new(), forbidden: Vec::new(),
+                info: c["disposition"].as_str().map(str::to_owned).into_iter().collect(),
+            });
+            continue;
+        }
         let fn_line = c["fn_line"].as_u64().unwrap_or(0);
         // Candidates: the place's marks on those lines (any mark there, for
         // a temporary or a note), in this body.

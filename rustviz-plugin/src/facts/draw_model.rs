@@ -4302,6 +4302,10 @@ pub(crate) struct BodyModel {
     pub transfer_exemptions: Vec<(Occurrence, &'static str)>,
     /// Every `Move`, `Copy` and `Borrow` fact (the transfer census's inventory).
     pub transfer_inventory: Vec<InventoryTransfer>,
+    /// The blocks that run (`running_blocks`, no cleanup): a transport
+    /// elsewhere is in code that never runs (D46.2).
+    #[serde(skip)]
+    pub running: BTreeSet<rustc_middle::mir::BasicBlock>,
     pub coverage: Coverage,
     /// The function's first line, as the annotation census names it.
     pub fn_line: usize,
@@ -9239,7 +9243,8 @@ impl BodyModel {
             last_line: rows.max().unwrap_or(function.line),
             ends: end_occurrences, places, places_by_local, arrows, arrow_records, release_notes, coverage, fn_line: function.line, effects, branch_rows,
             return_is_unit, return_is_copy, return_is_ref: ret_ty.is_ref(), return_type: super::semantics::ValueType::of(tcx, typing_env, body.return_ty()), return_paths, params, writes, owner_writes, payload_borrows, temporaries, synthetic_types, identity,
-            transfers, constructions, transfer_exemptions, transfer_inventory, statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
+            transfers, constructions, transfer_exemptions, transfer_inventory,
+            running: runs.iter().copied().filter(|b| !body[*b].is_cleanup).collect(), statics: statics.values().cloned().collect(), payload_holders: facts.payload_holders.clone(),
             stored_in_receiver: facts.call_relationships.calls.iter().filter_map(|call| {
                     let TerminatorKind::Call { func, fn_span, .. } = &body[call.location.block].terminator().kind else { return None };
                     let callee = callee_name(tcx, func, *fn_span)?;

@@ -17,6 +17,9 @@ pub(super) struct Evidence {
     pub continuation_names: BTreeSet<String>,
     pub iterator_loans: BTreeSet<usize>,
     pub iterator_names: BTreeMap<usize, BTreeSet<String>>,
+    /// The source rows of each `for` loop whose iterator holds a loan, by
+    /// loan: where the iterator is the loan's holder (it is dead outside).
+    pub iterator_rows: BTreeMap<usize, Vec<(usize, usize)>>,
     pub iterator_items: BTreeSet<String>,
     pub decision_rows: BTreeMap<Location, usize>,
     pub or_pattern_bindings: BTreeSet<Local>,
@@ -92,7 +95,7 @@ pub(super) fn stroke(ctx: &Ctx<'_>, mark: &mut Mark, cell: Option<&Cell>, leg: &
         if let Some(c) = ctx.place.cell_after.get(&(leg.to_owned(), r))
             .and_then(|&site| super::resolve_cell(ctx.table, ctx.body.function, ctx.column_key(), site))
             .and_then(|o| o.cell.ok()) {
-            hs.extend(holders(ctx, c).into_iter().filter(|name| with_index(ctx.body.function.body,
+            hs.extend(holders(ctx, c, r).into_iter().filter(|name| with_index(ctx.body.function.body,
                 |ix| ix.evidence.holder_in_scope(name, r)).unwrap_or(false)));
             held.extend(c.holds.iter().copied());
         }
@@ -341,7 +344,9 @@ pub(super) fn dot(ctx: &Ctx<'_>, mark: &mut Mark, _leg: &str, row: usize, member
         for q in &mut mark.required {
             if matches!(q.rule, "OWN.C1" | "LEND.R2" | "REL.R2") {
                 let loans: BTreeSet<_> = members.iter().flat_map(|b| b.loans.iter().copied()).collect();
-                if !loans.is_empty() && loans.iter().all(|l| e.iterator_loans.contains(l)) {
+                // (Only inside the loop: before it, or after it ends, the
+                // iterator holds nothing, `shared` of `vec![&c, &d]`.)
+                if !loans.is_empty() && loans.iter().all(|l| e.iterator_loans.contains(l) && e.in_iterator_rows(*l, row)) {
                     q.fact = "names_any";
                     q.args = loans.iter().filter_map(|l| e.iterator_names.get(l)).flatten().cloned().collect();
                 }
@@ -461,6 +466,11 @@ pub(super) struct Transfer {
 }
 
 impl Evidence {
+    /// Whether `row` is inside a `for` loop whose iterator holds `loan`.
+    pub fn in_iterator_rows(&self, loan: usize, row: usize) -> bool {
+        self.iterator_rows.get(&loan).is_some_and(|rows| rows.iter().any(|&(a, b)| a <= row && row <= b))
+    }
+
     pub fn new(tcx: TyCtxt<'_>, facts: &BodyFacts) -> Self {
         let Some(def) = facts.def_id.as_local() else { return Self::default() };
         let bwf = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
@@ -546,6 +556,10 @@ impl Evidence {
             let name = facts.bindings.locals.get(&iterator.storage)
                 .map(|n| crate::expr_visitor_utils::display_text(n)).unwrap_or_else(|| "<iterator>".to_owned());
             for loan in &iterator.loans { out.iterator_names.entry(*loan).or_default().insert(name.clone()); }
+            let sm = tcx.sess.source_map();
+            let site = iterator.site.source_callsite();
+            let rows = (sm.lookup_char_pos(site.lo()).line, sm.lookup_char_pos(site.hi()).line);
+            for loan in &iterator.loans { out.iterator_rows.entry(*loan).or_default().push(rows); }
             // A written iterator moved into the for-loop's hidden storage
             // is still its named holder before that move. A collection
             // converted into an iterator is not: require equal MIR types.

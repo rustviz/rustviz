@@ -34518,7 +34518,7 @@ fn write_through_ref_comes_before_its_borrow_end() {
             // use stops y's use of it and the borrow continues (HoldEnd).
             // "y's mutable borrow ends" was false. MIR: `y = move ((_ as
             // Some).0)` from `next(&mut it)`; no loan is issued for y.)
-            let end = if r == "y" { "y stops using its mutable reference; the borrow continues.".to_owned() } else { end };
+            let end = if r == "y" { "y stops using its mutable reference; the borrow continues".to_owned() } else { end };
             // The read, the write and the end, in that order, on one dot.
             let dots: Vec<&Vec<String>> = tips.iter().filter(|t| t.iter().any(|l| l.starts_with(&end))).collect();
             assert_eq!(dots.len(), 1, "{r}: dots ending its borrow: {:?}", dots);
@@ -45631,7 +45631,11 @@ fn a_ref_field_ends_where_its_struct_is_moved_into_a_call() {
     // immutable borrow ends" there.)
     if env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") {
         for (field, lender, copy, drop) in [("e.part", "novel", "p", "drop(e);"), ("f.part", "book", "q", "drop(f);"), ("o.ex.part", "text", "w", "drop(o);")] {
-            assert_eq!(ys(&format!("{field} stops using its shared reference; the borrow continues.")), vec![row(drop)], "{field}");
+            // (cx-rv3-intQ, cn1's REL.C2 hand-off: the bullet goes on with
+            // the lender and who keeps it, both true by the E0502 above.)
+            assert_eq!(ys(&format!("{field} stops using its shared reference; the borrow continues: {lender} stays borrowed while {copy} is in use.")),
+                vec![row(drop)], "{field}");
+            assert!(ys(&format!("{field} stops using its shared reference; the borrow continues.")).is_empty(), "{field}: the bullet names who keeps the loan");
             assert_eq!(ys(&format!("{lender} stays borrowed while {copy} is in use.")), vec![row(drop)], "{field}");
             assert!(ys(&format!("{field}'s immutable borrow ends")).is_empty(), "{field}: the loan goes on in {copy}");
         }
@@ -62831,7 +62835,7 @@ fn single_ends1_end_reasons_and_paths() {
             &["iterator, was last used at"]),
         // D2 where the loan goes on: present tense (rustc: c.push between
         // h2's and o2's last uses is E0499).
-        ("borrow_end_nll", "h2@L44:dot:", &["h2 stops using its mutable reference; the borrow continues.",
+        ("borrow_end_nll", "h2@L44:dot:", &["h2 stops using its mutable reference; the borrow continues",
             "The borrow checker keeps this loan live until o2's last use, because o2's single lifetime also covers the reference o2 held before."],
             &["The borrow checker kept it borrowed until"]),
         // A caller's loan goes on (D14), on the `?`'s early return.
@@ -66970,4 +66974,120 @@ fn intp_a_store_in_code_that_never_runs_is_not_stated_on_the_header() {
     for (id, tip, ..) in rv_elements_by_id(&svg, "") {
         assert!(!tip.contains("p.a to s5"), "{id}: {tip}");
     }
+}
+
+/// cx-rv3-cn1: statements the contract census found stated nowhere, from
+/// their producers (fixture `cn1_census_producers`). Each assertion fails
+/// on hm1's plugin. rustc: `vec![1, 2]` is moved into `take`; on the
+/// `else` of `if let Some(y) = v.get(1)` the borrow `get` took ends at the
+/// switch (y is never bound there); `let (s, t) = (x, y)` moves x into s
+/// and y into t; `drop((left, right).0)` moves only left into drop (right
+/// is dropped with the tuple, probes/repoint in the cn1 artifacts for the
+/// loan facts); `let len = v.len()` copies the call's result into len,
+/// nothing is moved into a call.
+#[test]
+fn cn1_census_producers_state_their_facts() {
+    if !single_mode() { return; }
+    let rv = run_with_local_backend("cn1_census_producers");
+    let svg = rv.timeline_panel_string();
+    // (D46.1, D21: a macro's value passed into a call, on the call's logo.)
+    check_review_tip(&svg, "take>n@L14:fn:", &["The value created by vec! is passed to take"], &[]);
+    // (REL.R2: the call's borrow ends on the path where the pattern doesn't
+    // match; the binding y is never bound there.)
+    check_review_tip(&svg, "v@L21:dot:static_reacquire", &["On the Else path: This is the end of the borrow get took"], &["borrow y took"]);
+    // (A tuple's parts go only where each field goes.)
+    check_review_tip(&svg, "x>s@L25:arrow:", &["Move from x to s"], &[]);
+    check_review_tip(&svg, "y>t@L25:arrow:", &["Move from y to t"], &[]);
+    assert!(!svg.contains("data-rv-id=\"right&gt;drop@L27:arrow:move\"") && !svg.contains("data-rv-id=\"right>drop@L27:arrow:move\""),
+        "right goes into the tuple's field 1, not into drop");
+    // (REL.C2: a hand-off names the lender and who keeps the loan.)
+    check_review_tip(&svg, "pair@L32:dot:", &["A holder stops keeping this loan live", "a stays borrowed while p is in use"], &[]);
+    // (HOLD.R2, D28: a borrowed temporary by its creator.)
+    check_review_tip(&svg, "r@L37:dot:", &["r immutably borrows the temporary created by make()"], &["r immutably borrows a value"]);
+    // (OWN.C5: a closure's lane says what it captures.)
+    check_review_tip(&svg, "c@L43-44:branch_line:full_privilege/side1", &["This segment leads into the if branch", "The closure captures s by value"], &["c is the owner of the resource"]);
+    // (LEND.R2, P12: the let-else binding keeps its call's loan.)
+    check_review_tip(&svg, "v@L49:dot:static_lend", &["If the pattern matches, x keeps this borrow: v stays borrowed while x is in use"], &[]);
+    // (A call's result bound to a variable of the same name: no call takes len.)
+    check_review_tip(&svg, "len>len@L56:arrow:", &["len receives the value returned by v.len"], &["len is called here", "len is moved into the call"]);
+}
+
+/// cx-rv3-intQ (D46.2): a store in code that never runs is no runtime
+/// transfer. L11 of rv3_1955_04 never runs (`if true { return; }` above it;
+/// MIR's switch on the constant only takes the `return` edge), so the store
+/// census exempts the move from p.a to s5 (`exempt:not_runtime`, as the
+/// transfer census does) and owes nothing for it. The control,
+/// d462_runtime_store_control, is the same program with `if false`: there
+/// the store runs, the census requires it on its marks, and it goes missing
+/// once the timeline's tooltips are blanked.
+#[test]
+fn intq_a_store_in_code_that_never_runs_is_exempt_from_the_store_census() {
+    if !single_mode() { return; }
+    let s5 = |c: &serde_json::Value| c["rule"] == "CENSUS.STORE" && c["from"] == "p.a" && c["to"] == "s5";
+    let judged_s5 = |fixture: &str, svg: &str, contract: &serde_json::Value| -> (usize, usize) {
+        let js = common::contract::check(fixture, svg, contract);
+        let js: Vec<_> = js.iter().filter(|j| j.elem == "census" && j.kinds.iter().any(|k| k == "census:receipt")
+            && j.info.iter().all(|i| i != "exempt:not_runtime") && j.required.iter().any(|r| r.3.iter().any(|a| a == "p.a") && r.3.iter().any(|a| a == "s5"))).collect();
+        (js.len(), js.iter().map(|j| j.missing.len()).sum())
+    };
+    let blank = |svg: &str| {
+        let mut out = String::new();
+        let mut rest = svg;
+        while let Some(i) = rest.find("data-tooltip-text=\"") {
+            let (head, tail) = rest.split_at(i + "data-tooltip-text=\"".len());
+            out.push_str(head);
+            rest = &tail[tail.find('"').unwrap_or(tail.len())..];
+        }
+        out.push_str(rest);
+        out
+    };
+    let fixture = "edition2024/rv3_1955_04";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
+    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "exempt:not_runtime"), "{fixture}: {stores:?}");
+    let svg = rv.timeline_panel_string();
+    assert_eq!(judged_s5(fixture, &svg, &contract), (0, 0), "{fixture}: the store at L11 is required nowhere");
+    let missing: usize = common::contract::check(fixture, &blank(&svg), &contract).iter()
+        .filter(|j| j.kinds.iter().any(|k| k == "census:receipt")).filter(|j| j.info.iter().any(|i| i == "exempt:not_runtime"))
+        .map(|j| j.missing.len()).sum();
+    assert_eq!(missing, 0, "{fixture}: an exempt store owes nothing, whatever the marks say");
+    // (The control: the store runs.)
+    let fixture = "edition2024/d462_runtime_store_control";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let stores: Vec<&serde_json::Value> = contract["census"].as_array().into_iter().flatten().filter(|c| s5(c)).collect();
+    assert!(!stores.is_empty() && stores.iter().all(|c| c["disposition"] == "verify:carrying_mark"), "{fixture}: {stores:?}");
+    let svg = rv.timeline_panel_string();
+    let (required, missing) = judged_s5(fixture, &svg, &contract);
+    assert!(required > 0 && missing == 0, "{fixture}: the runtime store is required and stated ({required}, {missing})");
+    let (required, missing) = judged_s5(fixture, &blank(&svg), &contract);
+    assert!(required > 0 && missing == required, "{fixture}: with its statement gone the census fires ({required}, {missing})");
+}
+
+/// cx-rv3-intQ (D22, mf8's accepted REL.C1 rise): in `for c in s.chars() {
+/// println!("{} {}", c, s.len()); }` the loan `s.len()` takes ends while
+/// another loan of s, the one the `for` loop's iterator holds, is still
+/// live; mf8 names that holder "the `for` loop's iterator" (true: MIR moves
+/// `s.chars()` into the loop's iterator storage, which keeps s borrowed).
+/// The contract accepts that name inside the loop, as OWN.C1 does. The
+/// control: with "iterator" taken out of the timeline, nothing names the
+/// holder and REL.C1 goes missing again.
+#[test]
+fn intq_a_remaining_loan_the_for_iterator_holds_is_named_by_it() {
+    if !single_mode() { return; }
+    let fixture = "call_in_iter_loop";
+    let rv = run_with_local_backend(fixture);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let rel_c1 = |svg: &str| -> (usize, usize) {
+        let js = common::contract::check(fixture, svg, &contract);
+        let on = |j: &&common::contract::Judged| j.elem == "dot" && ["s", "u", "w"].contains(&j.var.as_str());
+        (js.iter().filter(on).flat_map(|j| &j.required).filter(|r| r.0 == "REL.C1" && r.3.iter().any(|a| a == "<iterator>")).count(),
+         js.iter().filter(on).flat_map(|j| &j.missing).filter(|r| r.0 == "REL.C1").count())
+    };
+    let svg = rv.timeline_panel_string();
+    let (named, missing) = rel_c1(&svg);
+    assert!(named >= 3 && missing == 0, "{fixture}: the iterator names the remaining holder ({named}, {missing})");
+    let (_, missing) = rel_c1(&svg.replace("iterator", "holder"));
+    assert!(missing >= 3, "{fixture}: with no name for the holder, REL.C1 is owed ({missing})");
 }

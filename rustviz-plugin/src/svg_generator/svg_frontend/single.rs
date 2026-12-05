@@ -2598,6 +2598,17 @@ fn model_arrow_events(
             // draws it, the call's mark on the lender's dot; the macro's other
             // arrows (its result, its release) stay folded into that mark.
             let lent_to_macro = matches!(arrow, Arrow::Borrow { .. }) && column(&from).is_some() && callee(&to).ends_with('!');
+            // D46.1: a macro's value passed straight into a call the student
+            // wrote (`RefCell::new(vec![1])`) is a result handed from call to
+            // call (D43): stated on the receiving call's mark on its row, else
+            // at D46's home there. (D21: `vec!` creates its value.)
+            if !lent_to_macro && column(&from).is_none() && callee(&from).ends_with('!') && to.ends_with("()") && !callee(&to).ends_with('!') {
+                skip(arrow, "call_to_call");
+                let value = crate::facts::draw_model::result_noun_words("value", &callee(&from), &|n: &str| styled_name_html(n));
+                folded.push((recs.iter().filter_map(|r| r.at.clone()).collect(), recs.iter().filter_map(|r| r.consumer.clone()).collect(),
+                    format!("The {value} is passed to {}", styled_name_html(&callee(&to))), arrow.clone()));
+                continue;
+            }
             if (callee(&from).ends_with('!') || callee(&to).ends_with('!')) && !lent_to_macro { skip(arrow, "macro"); continue; }
             let dots_of = |name: &str| shown(name).and_then(|n| col_dots.get(&(body.function.body.index, n, y)));
             let (from_dots, to_dots) = (dots_of(&from), dots_of(&to));
@@ -3423,7 +3434,11 @@ fn model_arrow_events(
                     titles.insert(id, format!("{receiver} receives the value returned by {}", styled_name_html(f)));
                 }
                 // (A closure moved into its own call, `f()` of an `FnOnce`.)
-                if matches!(arrow, Arrow::Move { .. }) && column(&from_name).is_some() && shown(&from_name).is_some_and(|n| n == callee(&to_name)) {
+                // (Not a call's result into a column of the same name, `let
+                // len = v.len()` or `let eq = r == &b`: the source is the call,
+                // by the record, not the column.)
+                if matches!(arrow, Arrow::Move { .. }) && !rec.is_some_and(|r| r.from_call.is_some()) && column(&from_name).is_some()
+                    && shown(&from_name).is_some_and(|n| n == callee(&to_name)) {
                     let n = styled_name_html(&from_name);
                     titles.insert(id, format!("{n} is called here. The call takes {n} by value: {n} is moved into the call and can't be used after it"));
                 }
@@ -3639,6 +3654,45 @@ fn leg_arms(leg: &str) -> Vec<(String, usize)> {
         let (branch, index) = c.rsplit_once('.')?;
         Some((branch.to_owned(), index.parse().ok()?))
     }).collect()
+}
+
+/// Whether `place` can have been given a value on the path `leg`: no Init
+/// of it is on another arm of a branch `leg` takes (`x` of `if let Some(x)
+/// = v.first()` is never bound on the `else` path).
+pub(super) fn bound_on_path(body: &SingleBody, place: &str, leg: &str) -> bool {
+    let arms = leg_arms(leg);
+    let places: Vec<&crate::facts::draw_model::PlaceModel> = body.model.places.get(place).into_iter()
+        .chain(body.model.places_by_local.values().filter(|p| p.name == place)).collect();
+    let inits: Vec<_> = places.iter().flat_map(|p| &p.boundaries).filter(|b| b.effects.contains(&Fx::Init)).collect();
+    inits.is_empty() || inits.iter().any(|b| !leg_arms(&b.leg).iter().any(|(branch, arm)| arms.iter().any(|(br, a)| br == branch && a != arm)))
+}
+
+/// D28: a temporary a loan borrows, in words, from its loan's lender
+/// (`(String::from("x"))`, `((i, j)).1`): "the temporary created by
+/// `String::from("x")`", "field 1 of the temporary created by `(i, j)`".
+pub(super) fn temporary_lender_words(lender: &str) -> Option<String> {
+    let mut depth = 0usize;
+    let close = lender.char_indices().find(|&(_, c)| { match c { '(' => depth += 1, ')' => depth -= 1, _ => {} } depth == 0 })?.0;
+    let (inner, rest) = (lender.get(1..close)?, &lender[close + 1..]);
+    // (A `ref` parameter's binding borrows the argument's own slot, which
+    // no expression creates.)
+    if inner.starts_with("ref ") { return rest.is_empty().then(|| "the argument passed in for this parameter".to_owned()); }
+    let mut words = format!("the temporary created by {}", styled_name_html(inner));
+    for field in rest.split('.').skip(1) {
+        if field.is_empty() || !field.chars().all(|c| c.is_alphanumeric() || c == '_') { return Some(format!("part of {words}")); }
+        words = format!("field {field} of {words}");
+    }
+    (rest.is_empty() || rest.starts_with('.')).then_some(words)
+}
+
+/// The call a loan was made for, the borrow fact's own holder (`first`
+/// for `v.first()`), when one written call took it.
+pub(super) fn loan_call(body: &SingleBody, loan: usize) -> Option<String> {
+    let calls: BTreeSet<String> = body.model.arrow_records.iter().filter(|r| r.loan == Some(loan)).filter_map(|r| match &r.arrow {
+        Arrow::Borrow { holder, row, .. } if holder.ends_with("()") && protocol(body, *row, holder).is_none() => Some(holder.trim_end_matches("()").to_owned()),
+        _ => None,
+    }).collect();
+    (calls.len() == 1).then(|| calls.into_iter().next()).flatten()
 }
 
 fn state_of(rap: &ResourceAccessPoint, p: &Permission) -> State {
@@ -4226,7 +4280,11 @@ fn loan_keeper(body: &SingleBody, table: &StateTable, columns: &BodyColumns<'_>,
     // arm: held by the match, D23.)
     if place.is_some_and(|p| p.boundaries.iter().any(binds)
         && !p.boundaries.iter().any(|b| binds(b) && b.row <= until && on_path(&b.leg)) && !holds_value(p)) {
-        return body.scrutinee_loans.get(&lent.loan).map(|w| Keeper::Construct(w));
+        // (A `let … else`'s binding, drawn where the `let` finishes (D18):
+        // on the lane that carries the loan, the path where the pattern
+        // matched, it holds the loan from the match on.)
+        let let_else = place.is_some_and(|p| body.let_else_stores.iter().any(|s| p.locals.contains(&s.local)));
+        return body.scrutinee_loans.get(&lent.loan).map(|w| Keeper::Construct(w)).or_else(|| let_else.then(|| Keeper::Place(name.clone())));
     }
     Some(Keeper::Place(name))
 }
@@ -6741,8 +6799,11 @@ impl<'a> Ctx<'a> {
                         let Arrow::Borrow { lender, kind, .. } = a else { continue };
                         if kinds.contains(kind) { continue; }
                         kinds.push(*kind);
+                        let temporary = self.body.model.arrow_records.iter().filter(|r| r.arrow == *a).filter_map(|r| r.loan)
+                            .filter_map(|l| self.table.loan(self.body.function, l)).find(|info| info.source == "temporary")
+                            .and_then(|info| temporary_lender_words(&info.lender));
                         holds.push((*kind, staged_value(a).map(|_| staged.clone()).or_else(|| b.staged.map(|_| Vec::new())),
-                            arrow_borrow_facts(self.body, self.table, a, None, lender).1, arrow_key(a)));
+                            arrow_borrow_facts(self.body, self.table, a, None, lender).1, arrow_key(a), temporary));
                     }
                     for (holder, kind, target, value_type, lend_key, lend_loans) in lends.iter().cloned() {
                         if lend_key.is_some() { checkpoints.push((lines.len(), lend_key)); }
@@ -6986,6 +7047,18 @@ impl<'a> Ctx<'a> {
                             let text = with_code_spans(&text);
                             if !lines.contains(&text) { lines.push(text); }
                         }
+                        // (LEND.R2, P12/D23: a loan a call makes whose result a
+                        // `let … else` binding keeps, `let Some(x) = v.first()
+                        // else { .. }`: who keeps it on the path that goes on.)
+                        let keepers: BTreeSet<String> = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l))
+                            .flat_map(|info| info.holders.iter()).filter(|h| *h != name && self.body.model.places.values().chain(self.body.model.places_by_local.values())
+                                .any(|p| p.name == **h && self.body.let_else_stores.iter().any(|s| p.locals.contains(&s.local))))
+                            .filter_map(|h| shown(h)).filter(|h| !lines.iter().any(|l| l.contains(&styled_name_html(h)))).collect();
+                        if !keepers.is_empty() {
+                            let keepers = keepers.iter().map(|k| styled_name_html(k)).collect::<Vec<_>>().join(" or ");
+                            let text = format!("If the pattern matches, {keepers} keeps this borrow: {n} stays borrowed while {keepers} is in use");
+                            if !lines.contains(&text) { lines.push(text); }
+                        }
                         // (tr3: a loan made for a `Deref` call, a deref coercion
                         // `Two { a: &s1 }` into `&str`, `hello(&m)`: what the
                         // reference goes to, from the call's result type.)
@@ -7065,7 +7138,7 @@ impl<'a> Ctx<'a> {
                         }
                     }
                     if !holds.is_empty() {
-                        for (kind, staged, borrowed_type, hold_key) in holds {
+                        for (kind, staged, borrowed_type, hold_key, temporary) in holds {
                             if hold_key.is_some() { checkpoints.push((lines.len(), hold_key)); }
                             let kind = LoanKind::from_fact(kind);
                             let mutable = kind.exclusive();
@@ -7086,10 +7159,12 @@ impl<'a> Ctx<'a> {
                                 if from.is_empty() { format!("Closure {n} captures a {how} reference") }
                                 else { format!("Closure {n} captures a {how} reference to {from}") }
                             } else {
-                                match borrowed_type.map(|t| !t.resource).or(pointee_value) {
-                                    Some(value) if mutable => hm::event_dot_mut_borrow(name, value),
-                                    Some(value) => hm::event_dot_static_borrow(name, value),
-                                    None => format!("{n} holds a {} reference", if mutable { "mutable" } else { "shared" }),
+                                // (HOLD.R2, D28: a borrowed temporary, by its creator.)
+                                match (borrowed_type.map(|t| !t.resource).or(pointee_value), temporary) {
+                                    (Some(_), Some(t)) => format!("{n} {} borrows {t}", if mutable { "mutably" } else { "immutably" }),
+                                    (Some(value), None) if mutable => hm::event_dot_mut_borrow(name, value),
+                                    (Some(value), None) => hm::event_dot_static_borrow(name, value),
+                                    (None, _) => format!("{n} holds a {} reference", if mutable { "mutable" } else { "shared" }),
                                 }
                             });
                         }
@@ -7182,6 +7257,22 @@ impl<'a> Ctx<'a> {
                             .and_then(|(pb, index)| pb.arms.iter().find(|x| x.index == index).map(|arm| (pb, arm)))
                             .is_some_and(|(pb, arm)| pb.fork.is_some_and(|f| f < b.row) && inactive_entry(self.place, pb, arm).is_some())
                         || self.place.boundaries.iter().any(|o| o.row == b.row && o.leg == b.leg && o.effects.contains(&Fx::Init));
+                    // (REL.C2: who keeps a loan a holder hands on: the reference
+                    // slots whose origins still carry it past this end, in the
+                    // borrow checker's words (G5: what they can refer to isn't
+                    // claimed); and the loan by its lender, G1. Not a caller's
+                    // loan, which every reference of its lifetime carries.)
+                    let goes_on = |end: &crate::facts::draw_model::EndOccurrence| -> Option<String> {
+                        let info = self.table.loan(self.body.function, end.loan).filter(|info| info.source != "caller")?;
+                        let lender = info.projected.as_ref().map(hm::projected_place_html).or_else(|| match &end.lender {
+                            Some(Lender::Column(l)) => Some(styled_name_html(l)),
+                            Some(Lender::Deref(l)) => Some(format!("the data behind {}", styled_name_html(l))),
+                            _ => None,
+                        })?;
+                        let holders: Vec<String> = end.continuing.iter().filter_map(|p| shown(&p.name)).map(|p| styled_name_html(&p)).collect();
+                        let by = if !holders.is_empty() { holders.join(" or ") } else if end.continuing_iterator { hm::LOOP_ITERATOR_HOLDER.to_owned() } else { return Some(format!("the borrow continues: {lender} stays borrowed")) };
+                        Some(format!("the borrow continues: {lender} stays borrowed while {by} is in use"))
+                    };
                     for &index in &b.ends {
                         let end = &self.body.model.ends[index];
                         // (A folded end is stated by its note, on the end's own
@@ -7344,7 +7435,7 @@ impl<'a> Ctx<'a> {
                                 // the caller's value stays borrowed.)
                                 EndReason::HolderStopsUsing if matches!(end.lender, Some(Lender::Caller)) =>
                                     end_lines.push(format!("{n} stops using {what}; the caller's value stays borrowed.")),
-                                EndReason::HolderStopsUsing => end_lines.push(format!("{n} stops using {what}; the borrow continues.")),
+                                EndReason::HolderStopsUsing => end_lines.push(format!("{n} stops using {what}; {}.", goes_on(end).unwrap_or_else(|| "the borrow continues".to_owned()))),
                             }
                             // Its last read is on this mark (whatever happens to the
                             // loan): the same clause as an earlier last-use mark.
@@ -7408,7 +7499,7 @@ impl<'a> Ctx<'a> {
                                 events.push("hold_end");
                                 end_lines.push(if matches!(end.lender, Some(Lender::Caller)) {
                                     format!("{n} was last used at L{last} on this path; the caller's value stays borrowed.")
-                                } else { format!("{n} was last used at L{last} on this path; the borrow continues.") });
+                                } else { format!("{n} was last used at L{last} on this path; {}.", goes_on(end).unwrap_or_else(|| "the borrow continues".to_owned())) });
                             }
                         } else if !lender_side && end.columns.contains(name)
                             // (mf7: not on a holder repointed away from the loan, D12.)
@@ -7426,7 +7517,8 @@ impl<'a> Ctx<'a> {
                                 end_lines.push(format!("This{word} borrow ends here; that loan no longer restricts access. Ending the borrow does not move the borrowed data."));
                             } else {
                                 events.push("borrow_end");
-                                end_lines.push("A holder stops keeping this loan live; the loan continues through another holder".to_owned());
+                                end_lines.push(format!("A holder stops keeping this loan live; the loan continues through another holder{}",
+                                    goes_on(end).and_then(|g| g.split_once(": ").map(|(_, who)| format!(": {who}"))).unwrap_or_default()));
                                 // (REL.H1: this column, one of the end's holders, by
                                 // its last read on this path, where the facts have one.)
                                 if let Some(last) = end.holders.iter().filter(|h| h.place.name == *name).find_map(|h| h.last_use).filter(|&l| l != b.row) {
@@ -7546,6 +7638,21 @@ impl<'a> Ctx<'a> {
                                         else { format!("This is the end of the borrow {} took.", styled_name_html(&h)) });
                                 }
                             }
+                            // (A loan given to a call whose result no binding holds
+                            // on this path, the `else` of `if let Some(x) = v.get(0)`:
+                            // the call's borrow is the one that ends, REL.R2.)
+                            if end.why.is_empty() && end.reason == EndReason::LoanEnds && end.holders.is_empty()
+                                && matches!(end.endpoint, EndEndpoint::LenderOnly)
+                                && !end_lines.iter().any(|l| l.starts_with("This is the end of the borrow")) {
+                                // (A scrutinee's loan no binding holds here is the
+                                // construct's, tr3: no binding was bound on this path.)
+                                let bound = !self.body.scrutinee_loans.contains_key(&end.loan)
+                                    && info.is_some_and(|i| i.holders.iter().any(|h| bound_on_path(self.body, h, &end.leg)));
+                                if let Some(call) = info.filter(|i| i.in_macro.is_none() && !bound)
+                                    .and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()).or_else(|| loan_call(self.body, end.loan))) {
+                                    end_lines.push(format!("This is the end of the borrow {} took.", styled_name_html(&call)));
+                                }
+                            }
                             // (The loan ends on this path but is lent again where
                             // the path joins one that still carries it: it stops
                             // restricting this place only until that join. The
@@ -7596,6 +7703,7 @@ impl<'a> Ctx<'a> {
                             if let Some(lender) = info.map(|info| info.projected.as_ref().map(hm::projected_place_html).unwrap_or_else(|| match &end.lender {
                                 Some(Lender::Column(l)) => styled_name_html(l),
                                 Some(Lender::Deref(l)) => format!("the data behind {}", styled_name_html(l)),
+                                _ if info.source == "temporary" => temporary_lender_words(&info.lender).unwrap_or_default(),
                                 _ => String::new(),
                             })).filter(|l| !l.is_empty()) {
                                 for text in &mut end_lines {
@@ -9938,7 +10046,8 @@ fn render_with(
                             let path = crate::svg_generator::hover_messages::state_arm_split(label);
                             // (OWN.C3, OWN.C2, mf7: a maybe or partly moved state says
                             // why, or which part left, as its stroke does.)
-                            if staged || rap.is_ref() || state.init == "maybe" || state.partial { return format!("{path} {}", seg_title()); }
+                            // (OWN.C5: a closure's, what it captures, as its stroke does.)
+                            if staged || rap.is_ref() || rap.is_closure() || state.init == "maybe" || state.partial { return format!("{path} {}", seg_title()); }
                             with_stroke_loans(body, &vd.state_table, &body_cols, place, rap, lane, p..q, state,
                                 format!("{path} {}", fallback_permission_title(rap, state)))
                         });
@@ -9980,7 +10089,7 @@ fn render_with(
                                 // the arm's value, as its stroke says it.)
                                 let staged = place.boundaries.iter().any(|b| b.staged.is_some_and(|sb| b.row <= p && p < sb.row));
                                 let unnamed = out.partial && entry_join_maybe(body, &vd.state_table, place, rap, lane, p, &lane_of_cell);
-                                if staged || rap.is_ref() || out.init == "maybe" || out.partial && !unnamed { format!("{path} {}", seg_title()) } else {
+                                if staged || rap.is_ref() || rap.is_closure() || out.init == "maybe" || out.partial && !unnamed { format!("{path} {}", seg_title()) } else {
                                     // (intK: after an entry join some way into which
                                     // leaves the place whole, a part may have been moved.)
                                     let held = if out.partial && entry_join_maybe(body, &vd.state_table, place, rap, lane, p, &lane_of_cell) {

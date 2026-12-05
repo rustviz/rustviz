@@ -559,11 +559,13 @@ pub(super) fn holder_req(ctx: &Ctx<'_>, cell: Option<&Cell>, kind: &'static str,
     }
 }
 
-fn holders(ctx: &Ctx<'_>, cell: &Cell) -> BTreeSet<String> {
+fn holders(ctx: &Ctx<'_>, cell: &Cell, row: usize) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for lent in &cell.lent {
         let info = ctx.table.loan(ctx.body.function, lent.loan);
-        let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_names.get(&lent.loan).cloned()).flatten();
+        // (The `for` loop's iterator holds it only inside the loop.)
+        let iterator = with_index(ctx.body.function.body, |ix| ix.evidence.iterator_names.get(&lent.loan).cloned()
+            .filter(|_| ix.evidence.in_iterator_rows(lent.loan, row))).flatten();
         if let Some(names) = iterator {
             let holder = crate::expr_visitor_utils::display_text(&lent.holder);
             let written = with_index(ctx.body.function.body, |ix| ix.vars.iter().any(|v| v.name == lent.holder)
@@ -728,7 +730,7 @@ pub(super) fn stroke(
         if u != "full" { m.required.push(req("OWN.R2", kind, "usable", &[u])); }
         if let Some(cell) = cell {
             if state.shared || state.mutable {
-                let hs = holders(ctx, cell);
+                let hs = holders(ctx, cell, row);
                 if hs.len() == 1 {
                     let h = hs.iter().next().cloned().unwrap_or_default();
                     m.required.push(holder_req(ctx, Some(cell), kind, &h));
@@ -1240,6 +1242,13 @@ pub(super) fn dot(
                         // say which kept it here.)
                         let ever = ctx.table.loan(ctx.body.function, end.loan).map(|info| info.holders.clone()).unwrap_or_default();
                         let live: Vec<String> = ever.iter().filter(|n| end.holders.iter().any(|h| h.live && h.place.name == **n)).cloned().collect();
+                        // (Not a binding never bound on the end's path: the `else`
+                        // of `if let Some(x) = v.first()`, where the call's
+                        // borrow ends, below.)
+                        let scrutinee = end.holders.is_empty() && ctx.body.scrutinee_loans.contains_key(&end.loan);
+                        let bound: Vec<String> = ever.iter().filter(|h| !scrutinee && super::bound_on_path(ctx.body, h, &end.leg)).cloned().collect();
+                        let unbound = !ever.is_empty() && bound.is_empty();
+                        let ever = bound;
                         let kept = if !live.is_empty() { live } else if end.holders.is_empty() && ever.len() == 1 { ever } else { Vec::new() };
                         if named.is_empty() && consumers.is_some() && !kept.is_empty() {
                             kept
@@ -1247,7 +1256,8 @@ pub(super) fn dot(
                             consumers.unwrap().into_iter().collect()
                         } else if named.is_empty() && !with_index(ctx.body.function.body,
                             |ix| ix.evidence.protocol_calls.contains(&end.occurrence.at)).unwrap_or(false) {
-                            ctx.table.loan(ctx.body.function, end.loan).and_then(|info| info.to_call.clone()).into_iter().collect()
+                            ctx.table.loan(ctx.body.function, end.loan).and_then(|info| info.to_call.clone())
+                                .or_else(|| unbound.then(|| super::loan_call(ctx.body, end.loan)).flatten()).into_iter().collect()
                         } else { named }
                     }
                 };
@@ -1261,8 +1271,12 @@ pub(super) fn dot(
                 }
                 if end.remaining.as_ref().is_some_and(|loans| !loans.is_empty()) {
                     m.required.push(req("REL.C1", kind, "still_borrowed", &[]));
-                    for h in end.remaining.iter().flatten().filter_map(|l| shown(&l.holder)).filter(|h| *h != var) {
-                        m.required.push(req("REL.C1", kind, "name", &[&h]));
+                    for (l, h) in end.remaining.iter().flatten().filter_map(|l| shown(&l.holder).map(|h| (l, h))).filter(|(_, h)| *h != var) {
+                        // (D22: a loan the `for` loop's iterator holds inside its
+                        // loop may be named by that iterator, as OWN.C1's.)
+                        let iterator = with_index(ctx.body.function.body,
+                            |ix| ix.evidence.iterator_loans.contains(&l.loan) && ix.evidence.in_iterator_rows(l.loan, row)).unwrap_or(false);
+                        m.required.push(if iterator { req("REL.C1", kind, "names_any", &[&h, "<iterator>"]) } else { req("REL.C1", kind, "name", &[&h]) });
                     }
                 }
             } else if !folded && end.columns.contains(&name) {
@@ -1949,6 +1963,12 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
     // (A destination's code spans, the `for` loop, are set in code font: no backticks in the text.)
     let destination = crate::expr_visitor_utils::display_text(&transfer.destination).replace('`', "");
     let required = req(rule, "census:receipt", "transport_clause", &[transfer.how, &source, &destination]);
+    // (D46.2: a store in code that never runs is no runtime transfer: the
+    // checked-only note states that code. Exempt, as the transfer census's
+    // `exempt:not_runtime`, by the same fact effects; else by its block.
+    // A mark that states it is still checked.)
+    let effects: Vec<_> = body.model.transfer_inventory.iter().filter(|i| transfer.proof.effects.contains(&i.id)).collect();
+    let runs = if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) };
     if let Some((var, line, hash, events)) = target {
         let var = crate::expr_visitor_utils::display_text(var);
         let detail = events.join(" ");
@@ -1966,7 +1986,7 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
         lines: target.map(|(_, line, _, _)| line).into_iter().collect(), required: Some(required),
         from: Some(source), to: Some(destination),
         status: Some(format!("{:?}", transfer.at)), effect: transfer.proof.effects.first().cloned(),
-        disposition: Some(if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
+        disposition: Some(if !runs { "exempt:not_runtime" } else if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
         why: None, targets: Vec::new(),
         target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
         producer: transfer.producer.clone(), home: None,
