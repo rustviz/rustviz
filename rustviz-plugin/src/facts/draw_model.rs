@@ -8451,10 +8451,19 @@ impl BodyModel {
             let span = body.source_info(at).span.source_callsite();
             let Some(&row) = early_drops.get(&at).filter(|&&row| row < sample.row
                 && jump_rows.get(&row).is_some_and(|targets| targets.iter().any(|t| t.contains(span)))) else { continue };
-            // (Only where no other path runs the rows in between: a
-            // `continue` arm's drop on the closing brace keeps them.)
+            // (Only where no other path ends the same value on the rows in
+            // between: a `continue` arm's drop of it on the closing brace
+            // keeps them.)
+            let ends_local = |l: rustc_middle::mir::Location| -> Option<Local> {
+                let data = &body.basic_blocks[l.block];
+                match data.statements.get(l.statement_index) {
+                    Some(st) => match st.kind { StatementKind::StorageDead(local) => Some(local), _ => None },
+                    None => match &data.terminator().kind { TerminatorKind::Drop { place, .. } => Some(place.local), _ => None },
+                }
+            };
+            let Some(local) = ends_local(at) else { continue };
             let others = samples.iter().any(|o| o.row > row && o.row <= sample.row
-                && point_locations(o.output).first().is_some_and(|l| !dominators.dominates(at.block, l.block)));
+                && point_locations(o.output).first().is_some_and(|l| !dominators.dominates(at.block, l.block) && ends_local(*l) == Some(local)));
             if !others { routes.exit_rows.entry(index).or_insert(row); }
         }
         // Branch rows for the renderer (see `BodyModel::branch_rows`).

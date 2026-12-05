@@ -6666,8 +6666,8 @@ impl<'a> Ctx<'a> {
                         let res = if self.rap.is_ref() { "reference" } else { res };
                         // (S2: moved into an initializer's value a `let` binding
                         // gets only where its `let` finishes.)
-                        let staged_to = self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
-                            Arrow::Move { from, to, row } if from == name && *row == b.row => r.staged_binding.zip(shown(to).map(|to| {
+                        let staged_of = |source: &str| self.body.model.arrow_records.iter().find_map(|r| match &r.arrow {
+                            Arrow::Move { from, to, row } if from == source && *row == b.row => r.staged_binding.zip(shown(to).map(|to| {
                                 // (A part in a `let`'s value, `Some(..)` or a
                                 // tuple: the binding is what gets the value.)
                                 let base = crate::facts::draw_model::payload_base(&to);
@@ -6675,6 +6675,7 @@ impl<'a> Ctx<'a> {
                             })),
                             _ => None,
                         });
+                        let staged_to = staged_of(name);
                         // (D19: an operand an overloaded operator takes by value
                         // goes into the expression as written, `s1 + &s2`, not to
                         // the trait's method.)
@@ -6692,6 +6693,16 @@ impl<'a> Ctx<'a> {
                                 let what = if self.rap.is_ref() { reference } else { res };
                                 let into = fact_move.and_then(|i| self.fact_destination(&i.to)).map(|t| format!(" to {}", styled_name_html(&t))).unwrap_or_default();
                                 format!("{n}'s {what} would be moved{into} here, but this code never runs; the borrow checker still checks it as if it could run")
+                            }
+                            // (A part moved with its whole into a `let`'s
+                            // staged value, `let (a, b) = loop { .. break p; }`:
+                            // where the whole goes, the loop's value, and which
+                            // bindings get it, never one of them alone.)
+                            (_, None) if with_parent.as_ref().is_some_and(|(parent, _)| staged_of(parent).is_some()) => {
+                                let (parent, _) = with_parent.clone().expect("guarded");
+                                let (sb, to) = staged_of(&parent).expect("guarded");
+                                let what = format!("{n}'s {res} is moved with {} into", styled_name_html(&parent));
+                                hm::staged_binding_move(&what, &to, staged_pattern(self.body, sb), sb.init)
                             }
                             (_, None) if with_parent.is_some() => {
                                 let (parent, to) = with_parent.clone().expect("guarded");

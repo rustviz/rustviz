@@ -67425,3 +67425,26 @@ fn lf1_a_while_block_condition_keeps_the_value_until_it_moves() {
     check_review_tip(&svg, "x@L3-4:line:full_privilege", &["x is the owner of the resource"], &[]);
     check_review_tip(&svg, "x@L4:dot:move", &["x's resource is moved into drop, which drops it"], &[]);
 }
+
+/// cx-rv3-lf1 (wt1 `field-outlives-moved-struct`): `let (a, b) = loop {
+/// if let Some(p) = it.next() { break p; } };`: `break p` moves p whole
+/// into the loop's value and p, a local of the loop's body, leaves scope as
+/// the `break` leaves, so p.0 and p.1 have no line past L53 and p's scope
+/// end isn't stated again at L54. A part moved with its whole into a
+/// `let`'s staged value says where the whole goes and which bindings get
+/// it: p.1 goes to b, so "p.1's resource is moved to a with p" (intR1) was
+/// false.
+#[test]
+fn lf1_parts_moved_with_their_whole_by_a_break_end_with_it() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("wt1_destructuring_lets").timeline_panel_string();
+    for part in ["p.0", "p.1"] {
+        check_review_tip(&svg, &format!("{part}@L53:dot:"),
+            &[&format!("{part}'s resource is moved with p into the loop's value; a and b get their values from it when the loop ends")],
+            &["moved to a with p"]);
+        assert!(rv_elements_by_id(&svg, &format!("{part}@L53-54")).is_empty(), "{part} is drawn owning its resource after p moved");
+    }
+    assert!(rv_elements_by_id(&svg, "p@L54:dot").is_empty(), "p's scope end at the `break` is stated twice");
+    let svg = run_with_local_backend("let_tuple_branch_value_1007").timeline_panel_string();
+    check_review_tip(&svg, "t.1@L10:dot:move", &["t.1's resource is moved with t into this branch's value"], &["moved to a with t"]);
+}
