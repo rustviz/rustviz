@@ -165,7 +165,9 @@ fn dropped(lc: &str, how: &str) -> bool {
         "drops" => drop,
         "nothing_to_drop" => any(lc, &["nothing is dropped", "nothing to drop", "no resource is dropped", "no value is dropped", "isn't dropped",
             "not dropped", "drops nothing", "nothing left to drop", "was moved", "already moved", "moved out", "no value to drop",
-            "no resource to drop", "nothing is freed", "has no value", "holds no", "was never"]),
+            "no resource to drop", "nothing is freed", "has no value", "holds no", "was never",
+            // (An enum whose selected variant has no fields, cn2 N4.)
+            "no payload remains to drop"]),
         "drops_rest" => drop && any(lc, &["rest", "remaining", "other field", "still-owned", "initialized part", "field", "parts", "what's left", "allocation",
             "so only", "values that are still there"]),
         "drops_if_init" => drop && any(lc, &["if ", "only", "still", "whether", "flag", "may", "on the path", "path"]),
@@ -180,7 +182,9 @@ pub fn states(fact: &str, args: &[String], text: &str) -> bool {
     let name = |n: &str| match n {
         "<caller>" => lc.contains("caller") || lc.contains("return") && !any(&lc, &["isn't returned", "not returned"]),
         "<static>" => any(&lc, &["literal", "constant", "static", "\""]),
-        "<temporary>" => any(&lc, &["temporar"]),
+        // (A `ref` parameter's slot, the argument local the binding
+        // borrows: "the argument passed in for this parameter", cn2 N4.)
+        "<temporary>" => any(&lc, &["temporar", "the argument passed in for this parameter"]),
         "<iterator>" => lc.contains("iterator"),
         // (A closure passed to a call, the facts' `closure apply`, is "the
         // closure passed to apply", as the lend that made the borrow says.)

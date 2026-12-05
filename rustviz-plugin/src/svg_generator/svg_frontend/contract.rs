@@ -382,10 +382,21 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 let effect = EffectId { body: ix.body_name.clone(), occurrence: ev.occurrence,
                     slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role: if matches!(ev.fact, Fact::TempDrop { .. }) { EffectKind::TempDrop } else { EffectKind::Drop } };
                 if out.census.iter().any(|c| c.rule == "CENSUS.DROP" && c.effect.as_ref() == Some(&effect)) { continue; }
+                // (D41, D46.3: a closure body's unwind-only drop is an
+                // optional note while `RV_UNWIND_NOTES` is off, as in a
+                // modeled body; cn2 N2.)
+                let optional = !modeled && route == "unwind" && !super::single::unwind_notes();
+                // (F8, D46.3: a closure body's drop stated in the enclosing
+                // body, on the closure expression's row: checked there.)
+                let homed = (!modeled && !no_op && !optional).then(|| out.drop_targets.get(&effect).cloned()).flatten();
+                let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how, route, if homed.is_some() { "" } else { &label }, ""]));
+                let targets = homed.as_ref().map(|(var, line, home)| FoldTarget { var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None, home: home.clone() }).into_iter().collect();
+                let disposition = if no_op { "proven_no_op".to_owned() } else if optional { "optional:unwind_note_off".to_owned() }
+                    else if let Some((var, line, home)) = &homed { format!("emitted:{}{var}@L{line}", home.as_ref().map_or(String::new(), |h| format!("{}:", h.elem))) }
+                    else if modeled { "unresolved:no_drop_record".to_owned() } else { "unresolved:no_body_model".to_owned() };
                 out.census.push(Census { rule: "CENSUS.DROP", fn_line: 0, var: label.clone(), lines: vec![*row],
-                    required: (!no_op).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how, route, &label, ""])),
-                    from: None, to: None, status: None, why: Some(format!("route:{route};no selected drop record")), targets: Vec::new(),
-                    effect: Some(effect), disposition: Some(if no_op { "proven_no_op" } else if modeled { "unresolved:no_drop_record" } else { "unresolved:no_body_model" }.to_owned()),
+                    required, from: None, to: None, status: None, why: Some(format!("route:{route};no selected drop record")), targets,
+                    effect: Some(effect), disposition: Some(disposition),
                     target: None, producer: None, home: None });
             }
         }
@@ -738,15 +749,28 @@ pub(super) fn stroke(
             }
             if let Some(parts) = &cell.parts {
                 if u == "partial" {
-                    for p in &parts.moved { m.required.push(req("OWN.C2", kind, "part", &[&part_words(p)])); }
+                    // (A Box whose payload `*b` moved as a whole: the payload's
+                    // fields, the columns `b.0`, went with it, and "b's
+                    // contents were moved out" states them, cn2 N3.)
+                    let payload = format!("*{name}");
+                    let whole_payload = parts.moved.contains(&payload);
+                    for p in parts.moved.iter().filter(|p| !(whole_payload && p.strip_prefix(name.as_str()).is_some_and(|f| f.starts_with('.')))) {
+                        m.required.push(req("OWN.C2", kind, "part", &[&part_words(p)]));
+                    }
                 }
             }
             if state.init == "maybe" {
                 // (The cell's own state where it records no cause: a stroke
                 // drawn "maybe" over a cell that is unassigned on its path
                 // owes "not assigned", not "moved", M18.)
-                let why = if cell.borrowck_maybe || cell.cause == Some("imaginary") { "checked" }
-                    else if cell.cause == Some("unassigned") || cell.cause.is_none() && cell.init == crate::facts::table::Init::Unassigned { "unassigned" }
+                // (A point's cell that records no cause takes its row's:
+                // the same dataflow's "moved", "unassigned" (E0381,
+                // possibly-uninitialized, never E0382) or "imaginary" after
+                // the row, where that row is "maybe" too, cn2 N1.)
+                let cause = cell.cause.or_else(|| ctx.table.cell(ctx.body.function, &name, row, row)
+                    .filter(|c| c.init == crate::facts::table::Init::Maybe).and_then(|c| c.cause));
+                let why = if cell.borrowck_maybe || cause == Some("imaginary") { "checked" }
+                    else if cause == Some("unassigned") || cause.is_none() && cell.init == crate::facts::table::Init::Unassigned { "unassigned" }
                     else { "moved" };
                 m.required.push(req("OWN.C3", kind, "maybe_why", &[why]));
             }
@@ -846,6 +870,13 @@ fn end_path_requirements(body: &SingleBody, end: &crate::facts::draw_model::EndO
     // an end placed inside its selected arm is already located by that row.
     let shared_boundary = with_index(body.function.body, |ix|
         ix.evidence.decision_rows.get(&end.occurrence.at) == Some(&m.line)).unwrap_or(false);
+    // (F2: a guard's false edge is named by the guard, never by the arm
+    // whose guard it is: that arm is the path not taken.)
+    if let Some(words) = end.path.as_ref().filter(|p| p.kind == crate::facts::draw_model::PathKind::TestFails).and_then(|p| p.words.as_deref()) {
+        let test = words.split('`').nth(1).unwrap_or("guard");
+        m.required.push(req("G3", kind, "end_path", &[test]));
+        return;
+    }
     if end.qualify_path || end.conditional && shared_boundary {
         let arms = leg_arms(&end.leg);
         let mut labels: Vec<_> = arms.iter().filter_map(|(branch, arm)|
@@ -1024,7 +1055,23 @@ pub(super) fn dot(
                     if k.mutable_ref { m.required.push(req("MOVE.C1", kind, "reference", &["mut"])); }
                     "MOVE.R3"
                 };
-                match named_endpoint(ctx.body, to, *occurrence) {
+                // (F3: an operand moved into a temporary aggregate goes into
+                // it; each of its parts goes on to the bindings that take it
+                // at runtime, or is dropped with the temporary.)
+                // (Where no binding takes the whole operand, a part's, a
+                // residue's or the tuple's words; else the move's own.)
+                let component = ctx.body.component_dests.iter().find(|c| c.at == occurrence.at && c.part == name && root_of(path) == c.source)
+                    .filter(|c| !c.dests.is_empty() && !c.around && c.dests.len() == 1 || c.part != c.source && c.residue_line.is_some() || c.part == c.source && c.dests.is_empty() && c.through_part && c.tuple);
+                if let Some(c) = component {
+                    if !c.dests.is_empty() {
+                        let dests: Vec<&str> = c.dests.iter().map(String::as_str).collect();
+                        m.required.push(req(dest_rule, kind, "names_all", &dests));
+                    } else if c.residue_line.is_some() {
+                        m.required.push(req(dest_rule, kind, "dropped", &["drops"]));
+                    } else {
+                        m.required.push(req(dest_rule, kind, "name", &["tuple"]));
+                    }
+                } else { match named_endpoint(ctx.body, to, *occurrence) {
                     Ok(dest) => {
                         // (A store through a reference, `**pp = s4`: the value
                         // goes to the referent, not into the reference slot
@@ -1036,7 +1083,7 @@ pub(super) fn dot(
                         m.required.push(req(dest_rule, kind, "name", &[&dest]))
                     }
                     Err(why) => m.info.push(format!("{dest_rule}: destination {to:?} ({why})")),
-                }
+                } }
                 if dead { m.forbidden.push(req("MOVE.F2", kind, "moved_as_fact", &[])); }
             }
             Fact::Copy { path, to, .. } if *path == name || is_part_of(path, &name) => {
@@ -1064,6 +1111,13 @@ pub(super) fn dot(
                     let info = ctx.table.loan(ctx.body.function, *loan);
                     let who = info.map(lender_words).unwrap_or_else(|| endpoint(lender).unwrap_or_default());
                     if who != var && !info.is_some_and(|i| ctx.table.static_data(ctx.body.function, i.loan)) { m.required.push(req("HOLD.R2", kind, "name", &[&who])); }
+                } else if !members.is_empty() && members.iter().all(|b| b.structure == "fn_exit") && ctx.place.boundaries.iter()
+                    .any(|b| b.row == row && b.structure != "fn_exit" && b.effects.contains(&Fx::Borrow)) {
+                    // (F4 K2/K3: an early exit's dot on the row, `?` returning
+                    // early, owes the end of the borrow on its path; the lend
+                    // and who keeps it on the path that goes on are the row's
+                    // own dot's.)
+                    m.info.push("LEND: stated by the row's own dot; this exit owes its end".to_owned());
                 } else {
                     m.required.push(req("LEND.R1", kind, "borrowed", &[lk]));
                     // (D19: an operator's call is the expression written, `v[i]`, or the
@@ -1094,6 +1148,12 @@ pub(super) fn dot(
                         }
                         Ok(h) if h != var => m.required.push(req("LEND.R2", kind, "name", &[&h])),
                         Ok(_) => {}
+                        // (F2: a match guard's binding, MIR's `RefForGuard`, holds
+                        // the borrow while the guard runs: named by the binding.)
+                        Err(_) if ctx.table.loan(ctx.body.function, *loan).is_some_and(|i| i.guard.is_some()) => {
+                            let guard = ctx.table.loan(ctx.body.function, *loan).and_then(|i| i.guard.clone()).unwrap_or_default();
+                            m.required.push(req("LEND.R2", kind, "name", &[&guard.0]));
+                        }
                         Err(why) => {
                             m.info.push(format!("LEND.R2: holder {holder:?} ({why})"));
                             // (A reference a call or an implicit dereference makes and a place
@@ -1263,8 +1323,11 @@ pub(super) fn dot(
                 };
                 for w in whose.iter().filter(|w| w.as_str() != "<iterator>").map(|w| crate::expr_visitor_utils::display_text(w)) {
                     // (An operator's call: its symbol names it as well, `&` for `bitand`.)
+                    // (D52: a desugared protocol's call is named by its construct.)
+                    let construct = match w.as_str() { "index" | "index_mut" => Some("indexing"), "deref" | "deref_mut" => Some("dereference"), _ => None };
                     match crate::facts::draw_model::operator_symbol_of(&w) {
-                        Some(symbol) if w != var => m.required.push(req("REL.R2", kind, "names_any", &[&w, symbol])),
+                        Some(symbol) if w != var => m.required.push(req("REL.R2", kind, "names_any", &[&w, symbol, construct.unwrap_or(symbol)])),
+                        _ if w != var && construct.is_some() => m.required.push(req("REL.R2", kind, "names_any", &[&w, construct.unwrap_or_default()])),
                         _ if w != var => m.required.push(req("REL.R2", kind, "name", &[&w])),
                         _ => {}
                     }
@@ -1632,6 +1695,9 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             // (An operator's or a condition's operand copy, by its MIR
             // statement or call source: no teaching fact, answer 3.)
             _ if exemption.is_some() => format!("exempt:{}", exemption.unwrap_or_default()),
+            // (D51: a Copy operand fed to `?`, `Try::branch`'s argument, is
+            // an operator's operand too.)
+            _ if transfer == "copy" && with_index(body.function.body, |ix| ix.evidence.try_branch_calls.contains(&id.occurrence.at)).unwrap_or(false) => "exempt:operator".to_owned(),
             // (fx9: the source is a variable the fixture leaves undrawn.)
             _ if undrawn(&f) => "exempt:undrawn_source".to_owned(),
             (None, _) => "dest_unknown".to_owned(),

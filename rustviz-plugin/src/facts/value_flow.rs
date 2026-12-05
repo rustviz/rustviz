@@ -191,6 +191,11 @@ pub(crate) struct ValueFlow {
     /// MIR locals extracting the Continue payload of Try::branch, including
     /// rustc's synthetic debug binding; they are transport, not source names.
     pub(crate) continuation_bindings: BTreeSet<Local>,
+    /// F4 (cn2, `ResultKeeper`): the user bindings a `?` gives its success
+    /// value to, `r` of `let r = v.first()?;` (assigned only from a
+    /// continuation binding): they keep the loans that value carries, on
+    /// the path where the `?` succeeds.
+    pub(crate) try_keepers: BTreeSet<Local>,
     operands: Operands,
     // Only argument drawing can use operands on borrowck-only paths.
     imaginary: Operands,
@@ -858,6 +863,11 @@ fn collect_blocks<'tcx>(
             .then_some(local)
     }).collect();
     out.continuation_bindings = continuation_bindings.clone();
+    out.try_keepers = definitions.iter().filter_map(|(&local, defs)| {
+        let [(_, Rvalue::Use(op))] = defs.as_slice() else { return None };
+        let from = op.place().filter(|p| p.projection.is_empty())?;
+        (continuation_bindings.contains(&from.local) && !continuation_bindings.contains(&local) && names.root(Place::from(local)).is_some()).then_some(local)
+    }).collect();
     let mut uses: BTreeMap<Local, Vec<Use<'tcx>>> = BTreeMap::new();
     let mut staged = Vec::new();
     let mut results = Vec::new();

@@ -34,7 +34,7 @@ mod release_ends;
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
 use sites::{EffectIx, FlowRole, Phase, PlaceId, PlaceIx, SiteArena, SiteId, SiteOrigin};
-pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin};
+pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin, guard_binding_loan};
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested below).

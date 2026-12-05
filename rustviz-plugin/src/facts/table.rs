@@ -2286,6 +2286,7 @@ mod tests {
                 holder_stores: Vec::new(),
                 via_call: Vec::new(),
                 implicit: false,
+                guard: None,
             }],
             rows,
             temps: Vec::new(),

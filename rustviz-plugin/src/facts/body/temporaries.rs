@@ -565,3 +565,127 @@ pub(super) fn drop_event<'tcx>(
     if route != DropRoute::Unwind { temp.drop_lines.push(row); }
     Some((row, ev))
 }
+
+/// F3 (cn2): one part of an operand moved into a temporary aggregate
+/// (`match (s, u) { (p, (x, _)) => .. }`, `let (a, (b, _)) = (m, n)`): the
+/// bindings that take exactly this part on a path that runs, or, where no
+/// binding takes it or anything around it, the aggregate's drop that
+/// disposes of it with the temporary. From MIR: the aggregate's assignment,
+/// the bindings' moves out of its fields (`x = move (_t.1.0)`), the blocks
+/// that run (an or-pattern's alternative after an irrefutable one never
+/// does) and the temporary's drop.
+#[derive(Clone, Debug)]
+pub(crate) struct ComponentDest {
+    /// The operand's move into the aggregate.
+    pub at: Location,
+    /// The operand's column and this part's (`u`, `u.0`).
+    pub source: String,
+    pub part: String,
+    /// The aggregate as written (`(s, u)`) and whether it is a tuple.
+    pub what: String,
+    pub tuple: bool,
+    /// The bindings that take this part, at runtime.
+    pub dests: Vec<String>,
+    /// A binding takes a part inside this one (not it whole).
+    pub through_part: bool,
+    /// No binding takes it, an ancestor or a part of it: the row where it
+    /// is dropped with the temporary (only for a part with drop glue).
+    pub residue_line: Option<usize>,
+    /// A binding takes a part around this one (`y` takes `a` on another
+    /// alternative): where this part goes depends on the path.
+    pub around: bool,
+}
+
+pub(crate) fn component_dests<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Vec<ComponentDest> {
+    let running = crate::facts::draw_model::running_blocks(tcx, body);
+    let sm = tcx.sess.source_map();
+    let user = |l: Local| facts.bindings.locals.get(&l);
+    // Every binding's move or copy out of a field path of a temporary, at runtime.
+    let mut takes: Vec<(Local, Vec<rustc_abi::FieldIdx>, String)> = Vec::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, d)| !d.is_cleanup && running.contains(bb)) {
+        let _ = bb;
+        for st in &data.statements {
+            let StatementKind::Assign(asg) = &st.kind else { continue };
+            // (A `ref` binding's borrow of a field counts too: the part
+            // isn't left unbound, only not moved.)
+            let (lhs, Rvalue::Use(Operand::Move(q) | Operand::Copy(q)) | Rvalue::Ref(_, _, q)) = &**asg else { continue };
+            let Some(name) = lhs.as_local().and_then(user) else { continue };
+            let name = if matches!(asg.1, Rvalue::Ref(..)) { format!("&{name}") } else { name.clone() };
+            if user(q.local).is_some() || q.projection.is_empty() { continue; }
+            let Some(path) = q.projection.iter().map(|e| match e { ProjectionElem::Field(f, _) => Some(f), _ => None }).collect::<Option<Vec<_>>>() else { continue };
+            takes.push((q.local, path, name));
+        }
+    }
+    let mut out = Vec::new();
+    for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(bb, d)| !d.is_cleanup && running.contains(bb)) {
+        for (i, st) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(asg) = &st.kind else { continue };
+            let (lhs, Rvalue::Aggregate(kind, ops)) = &**asg else { continue };
+            let Some(tmp) = lhs.as_local().filter(|l| user(*l).is_none()) else { continue };
+            let tuple = matches!(**kind, rustc_middle::mir::AggregateKind::Tuple);
+            if !tuple && !matches!(**kind, rustc_middle::mir::AggregateKind::Adt(..)) { continue; }
+            let temp = facts.temps.iter().find(|t| t.local == tmp);
+            let what = temp.map(|t| t.what.clone()).unwrap_or_else(|| sm.span_to_snippet(st.source_info.span).unwrap_or_default());
+            let residue_line = temp.and_then(|t| t.drop_lines.first().copied());
+            for (field, op) in ops.iter_enumerated() {
+                let Operand::Move(operand) = op else { continue };
+                if !operand.projection.is_empty() { continue; }
+                // (The operand is staged in a temporary first, `_5 = move u;
+                // _3 = (move _4, move _5)`: the user's place and its move.)
+                let staged = (user(operand.local).is_none()).then(|| data.statements[..i].iter().enumerate().rev().find_map(|(j, st)| match &st.kind {
+                    StatementKind::Assign(a) if a.0.as_local() == Some(operand.local) => match &a.1 {
+                        Rvalue::Use(Operand::Move(x)) if x.projection.is_empty() && user(x.local).is_some() => Some((*x, j)),
+                        _ => None,
+                    },
+                    _ => None,
+                })).flatten();
+                let (src, at) = match staged { Some((x, j)) => (x, j), None => (*operand, i) };
+                let Some(root) = user(src.local) else { continue };
+                // The operand and its parts, by type (the columns `u.0`, `u.1`).
+                let mut parts: Vec<(Vec<rustc_abi::FieldIdx>, String)> = vec![(vec![field], root.clone())];
+                let mut glue: Vec<bool> = Vec::new();
+                let mut k = 0;
+                while k < parts.len() {
+                    let (path, name) = parts[k].clone();
+                    let place = path[1..].iter().fold(Place::from(src.local), |p, f| {
+                        let ty = p.ty(body, tcx).ty;
+                        let fty = match ty.kind() {
+                            TyKind::Tuple(fs) => fs[f.index()],
+                            TyKind::Adt(def, args) if def.is_struct() => def.non_enum_variant().fields[*f].ty(tcx, args),
+                            _ => ty,
+                        };
+                        tcx.mk_place_field(p, *f, fty)
+                    });
+                    let ty = place.ty(body, tcx).ty;
+                    glue.push(ty.needs_drop(tcx, body.typing_env(tcx)));
+                    let fields: Vec<String> = match ty.kind() {
+                        TyKind::Tuple(fs) => (0..fs.len()).map(|i| i.to_string()).collect(),
+                        TyKind::Adt(def, _) if def.is_struct() && !crate::expr_visitor_utils::ty_is_special_owner(&ty) =>
+                            def.non_enum_variant().fields.iter().map(|f| f.name.to_string()).collect(),
+                        _ => Vec::new(),
+                    };
+                    for (j, f) in fields.into_iter().enumerate() {
+                        let mut sub = path.clone();
+                        sub.push(rustc_abi::FieldIdx::from_usize(j));
+                        parts.push((sub, format!("{name}.{f}")));
+                    }
+                    k += 1;
+                }
+                for ((path, name), glue) in parts.iter().zip(glue) {
+                    let mut exact: Vec<String> = takes.iter().filter(|(l, p, b)| *l == tmp && p == path && !b.starts_with('&')).map(|(_, _, b)| b.clone()).collect();
+                    exact.dedup();
+                    let borrowed = takes.iter().any(|(l, p, b)| *l == tmp && b.starts_with('&') && (p.starts_with(path) || path.starts_with(p)));
+                    let around = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() < path.len() && path.starts_with(p));
+                    let inside = takes.iter().any(|(l, p, b)| *l == tmp && !b.starts_with('&') && p.len() > path.len() && p.starts_with(path));
+                    out.push(ComponentDest {
+                        at: Location { block: bb, statement_index: at }, source: root.clone(), part: name.clone(),
+                        what: what.clone(), tuple, dests: exact.clone(), through_part: inside,
+                        residue_line: (glue && exact.is_empty() && !around && !inside && !borrowed).then_some(residue_line).flatten(),
+                        around,
+                    });
+                }
+            }
+        }
+    }
+    out
+}

@@ -37,6 +37,12 @@
 # D21's "created by" for a macro's result. Coverage totals 1,113 / 10 -> 553 / 10 (Book 5 / 0 -> 3 / 0, 2 of them closure-body
 # drops). No fixture-rule row rises. Per rule: MOVE.R3 -98, CENSUS.RESULT -90, REL.C2 -79, REL.R2 -68, REL.H1 -34, LEND.R2 -31, OWN.C5 -30, OWN.C1 -25, COPY.R3 -23, HOLD.R2 -23, COPY.R1 -21, PART.R3 -14, CENSUS.TRANSFER -7, LEND.R1 -6, LEND.R3 -3, DROP.R2 -2, COPY.R2 -2, PART.R1 -1, REL.R1 -1, ARROW.R2 -1, REL.C3 -1. Per cause: cx-rv3-cn1.report.md.
 # intQ (cx-rv3-intQ: intP + cn1; D46.2): regenerated, carrying marks 186,492 (intP) / 186,661 (cn1) -> 186,880.
+# cx-rv3-cn2w1 (cn2 W1.0-W1.6): missing 572 -> 417
+0, forbidden 10 -> 10, Book 3 -> 0. Checker noise closed by the facts the rules have (N1 E0381 row cause,
+# N2 closure-body unwind drops optional under D41, N3 a Box whole payload, N4 argument slot / no-payload words, N5 D51 Copy into `?`);
+# F2 a guard's false edge (TestFails) and its RefForGuard binding; F3 ComponentDest; F4 ResultKeeper (`?` / pattern keepers, exit dots
+# owe only the end); F8 closure-body drops on the closure row (D46.3); W1.6 end naming (macro-made loans kept by a binding, the call a
+# comparison reads). No fixture-rule row rises; no forbidden rule rises. Per step: cx-rv3-cn2w1.report.md.
 adapter_loops_on_mut_1066	157	379
 advanced_deref	44	105
 advanced_deref2	25	63
@@ -64,7 +70,7 @@ approx_runtime_borrow_685	55	134
 arm_binding_value_1327	252	762
 arm_call_borrow_end_no_blank_row	28	54
 arm_call_no_blank_row	28	54
-arm_join_boundaries_1966	348	599
+arm_join_boundaries_1966	348	600
 arm_local_lender_outer_holder_1498	254	488
 arm_local_ref_caller_end_1502	134	266
 arm_no_events_own_rows_843	22	53
@@ -214,7 +220,7 @@ book/c6_06_if_let_copy	12	25
 book/c6_07_if_let_else_string	19	37
 book/c6_08_let_else	22	51
 book/c6_09_option_unwrap_or	20	47
-book/c6_10_match_guard	25	51
+book/c6_10_match_guard	25	52
 book/c6_11_enum_method	22	70
 book/c8_01_vec_new_push	10	30
 book/c8_02_vec_index_ref	14	41
@@ -310,7 +316,7 @@ borrow_struct_moved_over	43	114
 borrow_struct_overwrite_call	249	668
 borrow_struct_overwrite_whole	163	445
 borrow_target_types_q_occ	129	313
-borrow_through_aggregate_1340	524	1377
+borrow_through_aggregate_1340	524	1374
 borrow_through_chain_1266	62	165
 borrow_wording_1909	62	195
 borrow_wording_review_1909	294	785
@@ -335,7 +341,7 @@ box_maybe_moved_branch	23	43
 box_partial_move_890	131	320
 box_partial_move_match_892	164	396
 box_payload_reassign_893	121	255
-box_payload_whole_move_898	237	448
+box_payload_whole_move_898	237	442
 box_payload_write_through_ref_941	58	161
 box_plain_contents_scope_end_929	42	68
 box_rebox_branch_1220	145	277
@@ -351,7 +357,7 @@ branch_call_ref_match	63	137
 branch_call_ref_method	35	103
 branch_dead_loan_move_1178	111	257
 branch_destructure_lenders_1405	252	495
-branch_extended_temp_1397	891	1683
+branch_extended_temp_1397	891	1684
 branch_holder_1435	522	1022
 branch_holder_lenders_1404	587	1004
 branch_hover_per_segment	30	60
@@ -381,7 +387,7 @@ chain_wording_other_fn_1002	74	121
 chain_writes_1082	91	232
 chained_field_assign	11	12
 chained_field_assign_move	24	46
-checked_only_join_1929	179	274
+checked_only_join_1929	179	272
 checked_only_macro_residual_1929	7	13
 closure_arg_move_captures	90	202
 closure_arg_ref_captures	71	166
@@ -444,7 +450,7 @@ cons_list_qualified_nested	9	21
 const_basic	9	16
 const_static_read	24	54
 constructor_articles_1950	37	58
-constructor_provenance_st2	217	373
+constructor_provenance_st2	217	377
 control_flow_try_1607	24	42
 copied_ref_end_in_arm_then_fn_1532	44	96
 copied_ref_field_end_1568	208	420
@@ -547,7 +553,7 @@ edition2024/chain_field_write_returns_1349	90	221
 edition2024/chain_last_use_borrow_end_1279	214	444
 edition2024/chain_move_then_assign_603	55	115
 edition2024/chain_move_then_reassign_247	25	54
-edition2024/chain_multiline_split_1291	373	790
+edition2024/chain_multiline_split_1291	373	791
 edition2024/chain_stores_borrow_1769	71	178
 edition2024/chain_write_then_move_603	30	70
 edition2024/closure_keeps_param_borrow_1419	147	394
@@ -578,8 +584,8 @@ edition2024/if_let_chain_else_borrows	42	87
 edition2024/if_let_chain_else_move	21	45
 edition2024/if_let_chain_else_reads	43	105
 edition2024/if_let_chain_else_reassign	24	58
-edition2024/if_let_chain_else_try	51	126
-edition2024/if_let_chain_else_try_moved	47	105
+edition2024/if_let_chain_else_try	51	120
+edition2024/if_let_chain_else_try_moved	47	103
 edition2024/if_let_chain_else_write_through	74	165
 edition2024/if_let_chain_field_move	40	74
 edition2024/if_let_chain_field_write	60	124
@@ -645,9 +651,9 @@ edition2024/progen_1906_2711_40_invalid_state	31	75
 edition2024/progen_1906_2711_42_oracle_borrowed	185	339
 edition2024/progen_1906_2711_43_oracle_borrowed	64	134
 edition2024/progen_1906_2711_44_oracle_usable	139	257
-edition2024/progen_1906_2711_45_oracle_usable	95	204
+edition2024/progen_1906_2711_45_oracle_usable	95	201
 edition2024/progen_1906_2711_remaining_01	180	320
-edition2024/progen_1906_2711_remaining_02	129	264
+edition2024/progen_1906_2711_remaining_02	129	258
 edition2024/progen_1906_2711_remaining_03	43	94
 edition2024/progen_1906_2711_remaining_04	18	44
 edition2024/progen_1906_2711_remaining_05	59	126
@@ -682,7 +688,7 @@ edition2024/rv3_1955_07	66	154
 edition2024/rv3_1955_08	127	231
 edition2024/rv3_1955_09	80	181
 edition2024/rv3_1955_12	22	49
-edition2024/rv3_1955_13	161	289
+edition2024/rv3_1955_13	161	286
 edition2024/rv3_1955_closure_join	35	71
 edition2024/rv3_1955_nested_let_else	53	138
 edition2024/rv3_1955_sibling_holders	90	186
@@ -914,7 +920,7 @@ geometry_1907/rv3_1907_2711_10_fork_without_dot	14	26
 geometry_1907/rv3_1907_2711_11_line_through_fork	81	166
 geometry_1907/rv3_1907_2711_13_arrow_along_leg	59	135
 geometry_1907/rv3_1907_2711_14_arrow_along_leg	103	219
-geometry_1907/rv3_1907_2711_15_arrow_along_leg	220	397
+geometry_1907/rv3_1907_2711_15_arrow_along_leg	220	394
 geometry_1907/rv3_1907_2711_16_arrow_along_leg	48	98
 geometry_1907/rv3_1907_2711_17_arrow_along_leg	79	158
 geometry_1907/rv3_1907_2711_18_arrow_along_leg	181	266
@@ -1084,7 +1090,7 @@ known_bugs/1580_repoint_later_use	435	817
 known_bugs/1580_repoint_nested_arm_dead_loan	300	506
 known_bugs/1580_repoint_nested_arm_live_loan	249	532
 known_bugs/1581_nested_shared_ends	125	253
-known_bugs/1582_maybe_held_assign_move_join	516	797
+known_bugs/1582_maybe_held_assign_move_join	516	794
 known_bugs/1584_maybe_held_second_returning_if	187	253
 known_bugs/1585_unused_ref_binding_nested_return	198	343
 known_bugs/1586_cond_last_use_repointed_after	99	230
@@ -1092,7 +1098,7 @@ known_bugs/1587_loop_two_conditionals	129	204
 known_bugs/1587_maybe_held_reassign_after_loop	238	378
 known_bugs/1588_field_repoint_in_arm	379	733
 known_bugs/1594_let_else_one_line_binds_at_join	379	815
-known_bugs/1595_struct_arm_parts_moved	1431	2492
+known_bugs/1595_struct_arm_parts_moved	1431	2493
 known_bugs/1596_downgraded_arm_loan	159	421
 known_bugs/1597_chain_call_use_before_end	43	161
 known_bugs/1598_else_if_let_implicit_else_join	46	85
@@ -1141,7 +1147,7 @@ known_bugs/1700_promoted_named_constant	45	84
 known_bugs/1710_conditional_borrow_before_join	83	139
 known_bugs/1711_struct_inner_move_chain	66	117
 known_bugs/1711_struct_inner_moves	195	363
-known_bugs/1715_nested_downgrade	105	283
+known_bugs/1715_nested_downgrade	105	277
 known_bugs/1717_two_phase_multiline	32	96
 known_bugs/1720_inline_else_loans	46	129
 known_bugs/1724_try_and_or_pattern_let_chains	69	122
@@ -1161,8 +1167,8 @@ known_bugs/1796_dead_loan_maybe_repoint	170	313
 known_bugs/1823_shared_ref_of_mut_hedge	341	887
 known_bugs/1823_shared_ref_of_mut_kinds	227	673
 known_bugs/1823_shared_ref_of_mut_siblings	603	1559
-known_bugs/call_slot_transfers_1898	258	661
-known_bugs/projected_receiver_loans_1898	232	554
+known_bugs/call_slot_transfers_1898	258	652
+known_bugs/projected_receiver_loans_1898	232	546
 labeled_block_move_in_arm_1531	87	161
 labeled_block_pattern_1226	82	154
 labeled_block_value_1134	230	413
@@ -1290,7 +1296,7 @@ match_guard_let_chain	52	117
 match_guard_move_then_reassign_247	28	57
 match_guard_moves_247	24	45
 match_guard_reads_binding	33	79
-match_guard_temporary_1167	87	177
+match_guard_temporary_1167	87	179
 match_if_let_guard	37	77
 match_local_ref_reborrow	36	89
 match_macro_arm_name_reused	38	78
@@ -1305,21 +1311,21 @@ match_range_pattern	20	37
 match_ref_binding_borrows	36	88
 match_ref_binding_last_use	26	63
 match_ref_binding_last_use_arms	28	60
-match_ref_guard_unused	34	65
-match_ref_mut_guard_last_use	36	73
+match_ref_guard_unused	34	66
+match_ref_mut_guard_last_use	36	74
 match_ref_param_reborrow	23	69
 match_scrutinee_move	18	58
 match_shared_ref_binding_last_use	33	83
-match_str_literal_arms	25	51
+match_str_literal_arms	25	52
 match_three_arm_columns	38	53
 match_three_arms	27	44
 match_three_arms_nested_middle	61	87
 match_tuple_destructure	24	61
-match_tuple_literal_moves	82	182
+match_tuple_literal_moves	82	185
 match_unchanged_merge	39	112
 match_whole_borrow_parts_1215	120	311
 match_with_closure_arms	38	69
-match_with_guard	31	56
+match_with_guard	31	57
 maybe_held_if_1034	295	439
 maybe_held_then_exit_1533	151	244
 maybe_init_join_1293	123	202
@@ -1376,7 +1382,7 @@ mutref_moved_on	65	205
 mutref_param_push_str	13	40
 mutref_self_method	25	57
 mv_back	18	42
-n2_note_lanes	117	204
+n2_note_lanes	117	205
 nested_arm_lender_end_1418	269	457
 nested_arm_local_borrowed_1522	367	607
 nested_arm_reads_lender_1520	186	388
@@ -1424,7 +1430,7 @@ operator_not_actor_908	117	249
 operator_result_destination_1351	139	306
 operator_result_struct_fields	75	152
 or_pattern_arm	8	29
-or_pattern_arms	55	127
+or_pattern_arms	55	128
 or_pattern_different_fields	16	43
 or_pattern_different_places	16	43
 or_pattern_different_places_copy	26	46
@@ -1432,7 +1438,7 @@ or_pattern_different_values	10	25
 or_pattern_if_let	17	37
 or_pattern_if_let_different_places	23	51
 or_pattern_if_let_different_values_else	44	75
-or_pattern_if_let_guard_ref_different_places	87	150
+or_pattern_if_let_guard_ref_different_places	87	151
 or_pattern_if_let_ref_different_places	52	97
 or_pattern_if_let_struct_different_places	42	76
 or_pattern_if_let_tuple_scrutinee	14	27
@@ -1508,11 +1514,11 @@ param_ref_binding_own	141	297
 param_ref_value_column	39	94
 param_writes_1046	119	342
 partial_move_if_branches	141	237
-partial_move_one_arm_struct	59	104
-partial_move_one_arm_tuple	70	144
+partial_move_one_arm_struct	59	106
+partial_move_one_arm_tuple	70	147
 pattern_binding_identity	49	101
 pattern_columns_lenders_1201_1222	263	627
-pattern_fixes_1169_1181_1177	107	246
+pattern_fixes_1169_1181_1177	107	248
 pattern_let_else_struct_ref	61	158
 pattern_let_tuple_call_lenders	46	129
 pattern_mutref_field_iflet	28	81
@@ -1680,26 +1686,26 @@ rv3_1935_37	22	53
 rv3_1935_38	61	120
 rv3_1935_45	34	61
 rv3_1935_46	78	138
-rv3_1935_53	120	244
+rv3_1935_53	120	241
 rv3_1935_field_alternatives	99	202
 rv3_1935_return_before_join	84	133
 rv3_1954_inline_calls	134	270
-rv3_1957_shared_payload_swap	602	1475
+rv3_1957_shared_payload_swap	602	1466
 rv3_1969_review	195	463
-rv3_arrow_operand_provenance	148	395
-rv3_call_holder_review	585	1434
-rv3_call_holders	297	728
+rv3_arrow_operand_provenance	148	392
+rv3_call_holder_review	585	1422
+rv3_call_holders	297	719
 rv3_call_relationships	185	440
 rv3_call_result_projections	61	171
 rv3_capture_body_writes	28	65
 rv3_closure_call_results	303	639
 rv3_closure_return_join	14	39
-rv3_closure_review	218	428
+rv3_closure_review	218	427
 rv3_custom_try_value_flow	33	50
 rv3_direct_value_flow	75	188
 rv3_facts_constructs	186	422
 rv3_facts_holds	179	453
-rv3_facts_review_1833	691	1472
+rv3_facts_review_1833	691	1469
 rv3_facts_review_1850	190	391
 rv3_facts_review_1851	152	291
 rv3_facts_review_1854	504	1244
@@ -1742,7 +1748,7 @@ rv3_issues/1596_borrow_in_arm_outer_mut_dead	56	151
 rv3_issues/1597_letchain_call_read_order	12	50
 rv3_issues/1598_else_if_let_implicit_else	46	85
 rv3_issues/1598_else_if_let_implicit_else_b	70	157
-rv3_issues/1601_box_contents_leg	99	146
+rv3_issues/1601_box_contents_leg	99	143
 rv3_issues/1604_field_repoint_two_lender_straight	45	126
 rv3_issues/1606_two_bindings_one_arm_dot	55	117
 rv3_issues/1609_else_if_bool_no_else	32	59
@@ -1905,7 +1911,7 @@ rv3_issues/1757_setter_through_slot	30	92
 rv3_issues/1758_closure_two_field_captures	40	107
 rv3_issues/1759_closure_copied_out_of_scope	24	72
 rv3_issues/1759_closure_moved_in_one_arm	50	112
-rv3_issues/1760_try_in_push_str_arg	16	35
+rv3_issues/1760_try_in_push_str_arg	16	33
 rv3_issues/1761_field_assign_then_whole_then_try	35	67
 rv3_issues/1762_ref_valued_field_borrows	72	167
 rv3_issues/1763_box_field_reinit_one_arm	44	79
@@ -2003,11 +2009,11 @@ rv3_table_titles_1848	259	509
 rv3_temporary_places	182	386
 rv3_temporary_review	163	393
 rv3_transfer_destinations_tr1	193	425
-rv3_v2_iterator_contents	189	455
-rv3_v2_reference_contents	265	640
+rv3_v2_iterator_contents	189	449
+rv3_v2_reference_contents	265	637
 rv3_value_origins	148	339
 rv3_wrapped_call_resources	28	63
-rv3_write_targets	131	327
+rv3_write_targets	131	324
 rv_element_ids	35	90
 s1_lifecycle_paths	137	266
 s2_binding_completion	99	210
@@ -2066,9 +2072,9 @@ skip_field_move_guards_1869	261	500
 skip_marker_let	6	16
 skipped_var_uncoloured_1313	44	99
 slice_destructure	12	30
-slice_elem_moves_1285	105	263
+slice_elem_moves_1285	105	264
 slice_pattern_arms_1144	84	272
-slice_patterns_all_elems_1302	182	482
+slice_patterns_all_elems_1302	182	483
 slice_ref_value	90	255
 staged_residual_drop_1911	344	610
 static_basic	5	9
@@ -2124,7 +2130,7 @@ struct_nested_whole_move	27	55
 struct_partial_move_all	33	81
 struct_partial_move_nested	63	134
 struct_partial_move_two	33	75
-struct_parts_follow_moves_1154_1168	254	511
+struct_parts_follow_moves_1154_1168	254	515
 struct_parts_moved_out_1157	192	438
 struct_reassign_from_self_1508	405	749
 struct_reassign_whole	24	50
@@ -2164,16 +2170,16 @@ trunk_move_row_plan_1966	12	28
 try_after_fnonce_call_1136	118	232
 try_block_drops_1656	158	266
 try_drops_owned	59	114
-try_in_branch	49	109
-try_in_if_else	63	122
-try_in_if_else_branch	51	111
+try_in_branch	49	106
+try_in_if_else	63	119
+try_in_if_else_branch	51	108
 try_in_loop_two_on_a_line	51	127
-try_in_match_arm	80	145
+try_in_match_arm	80	142
 try_in_tuple_scrutinee_arm	74	123
 try_moves_operand	53	106
 try_no_drop_glue_1137	389	629
 try_partial_move_1184	100	180
-try_reassign_1151	127	279
+try_reassign_1151	127	274
 try_two_operands_on_a_line	17	31
 tuple_create_copy	22	44
 tuple_destructure	12	30
@@ -2190,7 +2196,7 @@ tuple_scrutinee_drops	68	138
 tuple_scrutinee_exit_drops	92	171
 tuple_scrutinee_field_bind_976	23	49
 tuple_scrutinee_nested	83	240
-tuple_scrutinee_part_columns	87	223
+tuple_scrutinee_part_columns	87	225
 tuple_scrutinee_ref	32	83
 tuple_scrutinee_ref_1363	53	116
 tuple_scrutinee_var_field_977	139	265

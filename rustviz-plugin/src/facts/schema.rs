@@ -1198,6 +1198,11 @@ pub struct LoanInfo {
     /// Named locals carrying the reference directly, including MIR copies and moves.
     #[serde(skip)]
     pub direct_locals: BTreeSet<rustc_middle::mir::Local>,
+    /// F2 (cn2): the loan a match guard's binding is made from while the
+    /// guard runs (MIR's `RefForGuard` local, `_5 = &_1` for `x if x < 0`):
+    /// the binding's name and the guard as written (at most 30 characters).
+    #[serde(skip)]
+    pub(crate) guard: Option<(String, Option<String>)>,
     /// Variables that hold it through a call's result: the call was given
     /// the loan, or a reference to something holding it, and its result
     /// carries it (`let b = s.as_bytes();`, `let m = v.iter().max();`, `for

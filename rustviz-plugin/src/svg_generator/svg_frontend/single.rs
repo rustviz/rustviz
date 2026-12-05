@@ -104,6 +104,12 @@ pub(crate) struct SingleBody {
     /// A release's kind is its loan's, never the binding's mutability.
     pub loan_kinds: BTreeMap<usize, LoanKind>,
     pub writes: Vec<(crate::facts::value_flow::ReferenceWrite, String)>,
+    /// F3 (cn2): where each part of an operand moved into a temporary
+    /// aggregate goes (`ComponentDest`).
+    pub component_dests: Vec<crate::facts::ComponentDest>,
+    /// F8 (cn2, D46.3): the normal-route drops of the closures written in
+    /// this body, which have no panel of their own (set by the driver).
+    pub closure_drops: Vec<ClosureDrop>,
     pub whole_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     pub aggregate_copies: BTreeSet<(rustc_middle::mir::Location, rustc_middle::mir::Local, String)>,
     /// Box writes retain the existing Box replacement wording.
@@ -115,6 +121,8 @@ pub(crate) struct SingleBody {
     /// loops, each owed a note (`facts::notes`).
     pub dead_regions: Vec<crate::facts::notes::DeadRegion>,
     pub let_else_stores: Vec<crate::facts::notes::LetElseStore>,
+    /// F4 (cn2): the bindings a `?` gives its success value to (`ValueFlow::try_keepers`).
+    pub try_keepers: BTreeSet<rustc_middle::mir::Local>,
     pub loop_notes: Vec<crate::facts::notes::LoopNote>,
     /// The rows of joins only the borrow checker reaches with no region
     /// that never runs beside them, with why.
@@ -894,6 +902,48 @@ pub(crate) fn set_bodies(bodies: Vec<SingleBody>) {
     BODIES.with(|cell| *cell.borrow_mut() = bodies);
 }
 
+/// F8 (cn2, D46.3): one drop in a closure body that has no panel: stated
+/// on the closure expression's row in the enclosing body, "If the closure
+/// runs, …", by its census identity.
+#[derive(Clone, Debug)]
+pub(crate) struct ClosureDrop {
+    /// The closure expression's source row in the enclosing body.
+    pub row: usize,
+    pub label: String,
+    pub effect: crate::facts::draw_model::EffectId,
+}
+
+/// F8: the closures written directly in `def_id`'s body (by their MIR
+/// facts' def parent), and each normal-route drop that drops something in
+/// them. Unwind-only drops stay with `RV_UNWIND_NOTES` (D41).
+pub(crate) fn closure_drops(tcx: rustc_middle::ty::TyCtxt<'_>, def_id: rustc_span::def_id::LocalDefId, bodies: &[crate::facts::BodyFacts]) -> Vec<ClosureDrop> {
+    use crate::facts::draw_model::{EffectId, EffectKind, EffectSlot};
+    let mut out = Vec::new();
+    // (A closure the student wrote: not an `async` block's coroutine.)
+    for b in bodies.iter().filter(|b| b.kind == "closure" && tcx.coroutine_kind(b.def_id).is_none() && tcx.opt_parent(b.def_id) == Some(def_id.to_def_id())) {
+        let sm = tcx.sess.source_map();
+        let row = sm.lookup_char_pos(tcx.def_span(b.def_id).source_callsite().lo()).line;
+        for ev in b.rows.iter().flat_map(|r| &r.facts) {
+            if ev.drop_route == crate::facts::schema::DropRoute::Unwind { continue; }
+            let (label, role) = match &ev.fact {
+                crate::facts::Fact::Drop { path, how, .. } if *how != "nothing_to_drop" => (styled_name_html(&crate::expr_visitor_utils::display_text(path)), EffectKind::Drop),
+                crate::facts::Fact::TempDrop { what, remainder, .. } if remainder.value != crate::facts::schema::TempValue::Empty =>
+                    (format!("the temporary created by {}", crate::facts::draw_model::temporary_source_words(what)), EffectKind::TempDrop),
+                _ => continue,
+            };
+            let slot = match &ev.fact {
+                crate::facts::Fact::TempDrop { place, .. } => Some(place.clone()),
+                _ => ev.drop_place.clone(),
+            };
+            let effect = EffectId { body: tcx.def_path_str(b.def_id), occurrence: ev.occurrence,
+                slot: slot.map_or(EffectSlot::Structural("unresolved drop place"), EffectSlot::Place), role };
+            if out.iter().any(|d: &ClosureDrop| d.effect == effect) { continue; }
+            out.push(ClosureDrop { row, label, effect });
+        }
+    }
+    out
+}
+
 /// A body's model and the renderer's inputs beside it, built once the walk
 /// has registered the body's columns (`shared`: the columns that draw
 /// several MIR locals, which the model binds exactly).
@@ -940,12 +990,15 @@ pub(crate) fn single_body<'tcx>(
         exit_scope_locals: exit_scope_locals(tcx, facts, def_id),
         loan_kinds: loan_kinds(facts),
         writes: reference_writes(tcx, body, facts),
+        component_dests: crate::facts::component_dests(tcx, body, facts),
+        closure_drops: Vec::new(),
         whole_copies: facts.value_flow.whole_copies.clone(),
         aggregate_copies: facts.value_flow.aggregate_copies.clone(),
         deref_writes: deref_writes(tcx, body, facts),
         teaching: crate::facts::teaching::collect(tcx, body, facts),
         dead_regions: facts.dead_regions.clone(),
         let_else_stores: facts.let_else_stores.clone(),
+        try_keepers: facts.value_flow.try_keepers.clone(),
         loop_notes: crate::facts::notes::loop_notes(tcx, body, facts, def_id),
         checked_joins: facts.checked_joins.iter().filter_map(|&(hir, cause)| Some((table.join_row(def_id.to_def_id(), hir)?, cause)))
             .filter(|(row, _)| !facts.dead_regions.iter().any(|r| r.rows.0 <= row + 1 && *row <= r.rows.1 + 1)).collect(),
@@ -1760,8 +1813,9 @@ fn end_path_words(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
         PathKind::LetElseMatches => ("If the pattern matches", "if the pattern matches"),
         PathKind::LetElseFails => ("If the pattern doesn't match", "if the pattern doesn't match"),
         PathKind::InMacro => ("On one path inside this macro invocation", "on one path inside this macro invocation"),
-        // (Said once, where the part's own test is the whole path.)
-        PathKind::Chain => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
+        // (Said once, where the part's own test is the whole path; a
+        // guard's false edge by the guard, F2.)
+        PathKind::Chain | PathKind::TestFails => return path.words.as_deref().map(|w| with_code_spans(&format!("If {w}"))),
         // (Named by its labels, above.)
         PathKind::Arm => return None,
     };
@@ -1796,7 +1850,7 @@ fn end_arm_labels(body: &SingleBody, end: &crate::facts::draw_model::EndOccurren
 /// only that it is an outgoing branch.
 fn on_end_path(body: &SingleBody, end: &crate::facts::draw_model::EndOccurrence, row: usize, text: &str) -> String {
     match end_path_words(body, end, row) {
-        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| p.kind == crate::facts::draw_model::PathKind::Chain) => format!("{words}: {text}"),
+        Some(words) if end.conditional || end.qualify_path || end.path.as_ref().is_some_and(|p| matches!(p.kind, crate::facts::draw_model::PathKind::Chain | crate::facts::draw_model::PathKind::TestFails)) => format!("{words}: {text}"),
         None if end.conditional => format!("On an outgoing branch, {}", lower_first(text)),
         _ => text.to_owned(),
     }
@@ -3687,6 +3741,40 @@ pub(super) fn temporary_lender_words(lender: &str) -> Option<String> {
 
 /// The call a loan was made for, the borrow fact's own holder (`first`
 /// for `v.first()`), when one written call took it.
+/// D52: the construct a desugared protocol call that took `loan` is, as
+/// the student wrote it: "the indexing `v[0]`", "the dereference `*g`", an
+/// operator's expression (D19); else the construct alone ("the indexing",
+/// "the implicit dereference"). `None` for a call the student wrote.
+pub(super) fn protocol_construct(body: &SingleBody, loan: usize) -> Option<String> {
+    let mut words = BTreeSet::new();
+    for r in body.model.arrow_records.iter().filter(|r| r.loan == Some(loan)) {
+        let Arrow::Borrow { holder, row, .. } = &r.arrow else { continue };
+        let written = r.at.as_ref().and_then(|at| body.operator_borrows_at.get(&(at.clone(), holder.clone())))
+            .and_then(|(method, expression)| expression.as_ref().map(|e| match method.as_str() {
+                "index" | "index_mut" => format!("the indexing `{e}`"),
+                "deref" | "deref_mut" => format!("the dereference `{e}`"),
+                _ => crate::svg_generator::hover_messages::operator_borrower(method, Some(&format!("`{e}`"))),
+            }));
+        let construct = written.or_else(|| match protocol(body, *row, holder) {
+            Some(Protocol::Index) => Some("the indexing".to_owned()),
+            Some(Protocol::Deref) => Some("the implicit dereference".to_owned()),
+            Some(Protocol::Try) => Some("the `?` operator".to_owned()),
+            Some(Protocol::ForLoop) => Some("the `for` loop".to_owned()),
+            Some(Protocol::Call) | None => None,
+        });
+        match construct {
+            Some(c) => { words.insert(c); }
+            // (A call the student wrote took it, `v.first()` through its
+            // implicit `deref`: that call names it.)
+            None if holder.ends_with("()") => return None,
+            None => {}
+        }
+    }
+    // (The indexing's own words over its bare construct.)
+    if words.len() > 1 { words.retain(|w| w.contains('`')); }
+    (words.len() == 1).then(|| words.into_iter().next()).flatten()
+}
+
 pub(super) fn loan_call(body: &SingleBody, loan: usize) -> Option<String> {
     let calls: BTreeSet<String> = body.model.arrow_records.iter().filter(|r| r.loan == Some(loan)).filter_map(|r| match &r.arrow {
         Arrow::Borrow { holder, row, .. } if holder.ends_with("()") && protocol(body, *row, holder).is_none() => Some(holder.trim_end_matches("()").to_owned()),
@@ -6994,8 +7082,18 @@ impl<'a> Ctx<'a> {
                             Arrow::Borrow { lender, holder: h, row, kind: "shared" } if *row == b.row && lends_here(lender) && *h == holder => r.copied_reference.as_ref(),
                             _ => None,
                         });
+                        // (F2: the borrow a match guard's binding reads the
+                        // scrutinee through, MIR's `RefForGuard`: held by the
+                        // binding while the guard runs.)
+                        let guards: BTreeSet<(String, Option<String>)> = lend_loans.iter()
+                            .filter_map(|&l| self.table.loan(self.body.function, l)).filter_map(|i| i.guard.clone()).collect();
+                        let guard = (guards.len() == 1).then(|| guards.into_iter().next()).flatten().filter(|_| !mutable && !self.rap.is_ref());
                         if let Some(text) = iterated {
                             lines.push(text);
+                        } else if let Some((binding, test)) = guard {
+                            let test = test.map_or_else(|| "the guard".to_owned(), |t| format!("the guard `{t}`"));
+                            lines.push(with_code_spans(&format!("{n}'s {what} is immutably borrowed while {test} runs: {x} refers to {n} there; {n} is read-only while the borrow is live",
+                                what = if self.rap.holds_value() { "value" } else { "resource" }, x = styled_name_html(&binding))));
                         } else if let Some((y, y_local, x_local)) = copied.filter(|_| self.rap.is_ref()) {
                             // (The loan facts stay: what y refers to stays
                             // borrowed while x is in use, D36.)
@@ -7057,6 +7155,27 @@ impl<'a> Ctx<'a> {
                         if !keepers.is_empty() {
                             let keepers = keepers.iter().map(|k| styled_name_html(k)).collect::<Vec<_>>().join(" or ");
                             let text = format!("If the pattern matches, {keepers} keeps this borrow: {n} stays borrowed while {keepers} is in use");
+                            if !lines.contains(&text) { lines.push(text); }
+                        }
+                        // (F4, cn2 `ResultKeeper`: the binding a call's result
+                        // goes to through a `?`, `let r = v.first()?;`, or an
+                        // arm's pattern, `if let Some(x) = v.first()`: the first
+                        // place whose own value is the loan's reference.)
+                        let place_of = |h: &str| self.body.model.places.values().chain(self.body.model.places_by_local.values()).find(|p| p.name == h);
+                        let result_keepers: BTreeSet<(&'static str, String)> = lend_loans.iter().filter_map(|&l| self.table.loan(self.body.function, l).map(|i| (l, i)))
+                            .filter_map(|(l, info)| {
+                                let keeper = info.direct_holders.iter().chain(&info.via_call).find(|h| !h.ends_with("()") && !h.starts_with('<') && *h != name)?;
+                                let place = place_of(keeper)?;
+                                let how = if place.locals.iter().any(|x| self.body.try_keepers.contains(x)) { "If the `?` succeeds" }
+                                    else if self.body.scrutinee_loans.contains_key(&l) && !self.body.let_else_stores.iter().any(|s| place.locals.contains(&s.local)) { "If the pattern matches" }
+                                    else { return None };
+                                Some((how, shown(keeper)?))
+                            }).filter(|(_, k)| !lines.iter().any(|l| l.contains(&styled_name_html(k)))).collect();
+                        for (how, keeper) in &result_keepers {
+                            let k = styled_name_html(keeper);
+                            // (A reborrow through a reference keeps what it points to borrowed.)
+                            let lent = if self.rap.is_ref() { format!("the {} {n} points to", if self.rap.points_to_copy() { "value" } else { "resource" }) } else { n.clone() };
+                            let text = with_code_spans(&format!("{how}, {k} keeps this borrow: {lent} stays borrowed while {k} is in use"));
                             if !lines.contains(&text) { lines.push(text); }
                         }
                         // (tr3: a loan made for a `Deref` call, a deref coercion
@@ -7616,9 +7735,11 @@ impl<'a> Ctx<'a> {
                             // (Not a loan a `match` or `if let` scrutinee makes: on
                             // a path whose pattern doesn't bind the arm's binding,
                             // the construct keeps it, tr3.)
+                            // (W1.6: a loan a macro's expansion makes and a binding
+                            // keeps, `let vr = vec![&s];`, is that binding's.)
                             if end.why.iter().all(|w| matches!(w, EndWhy::CallReturns(..))) && end.reason == EndReason::LoanEnds
                                 && !self.body.scrutinee_loans.contains_key(&end.loan)
-                                && info.is_some_and(|i| i.to_call.is_none() && i.in_macro.is_none()) {
+                                && info.is_some_and(|i| i.to_call.is_none() && (i.in_macro.is_none() || matches!(end.endpoint, EndEndpoint::Holder(_)))) {
                                 // (A holder acting here: its use of the loan ends here.
                                 // Else, mf7's judging (#3): the loan's identity only,
                                 // never its cause, which another holder's lifetime
@@ -7641,7 +7762,11 @@ impl<'a> Ctx<'a> {
                             // (A loan given to a call whose result no binding holds
                             // on this path, the `else` of `if let Some(x) = v.get(0)`:
                             // the call's borrow is the one that ends, REL.R2.)
-                            if end.why.is_empty() && end.reason == EndReason::LoanEnds && end.holders.is_empty()
+                            // (W1.6: also where another call returning is the end's
+                            // reason, `match b.as_str() { "x" => .. }`'s comparison:
+                            // the borrow is the one the loan's own call took.)
+                            if end.why.iter().all(|w| matches!(w, EndWhy::CallReturns(c, _) if info.and_then(|i| i.to_call.as_deref()).is_some_and(|t| t.trim_end_matches("()") != c.trim_end_matches("()"))))
+                                && end.reason == EndReason::LoanEnds && end.holders.is_empty()
                                 && matches!(end.endpoint, EndEndpoint::LenderOnly)
                                 && !end_lines.iter().any(|l| l.starts_with("This is the end of the borrow")) {
                                 // (A scrutinee's loan no binding holds here is the
@@ -7649,8 +7774,16 @@ impl<'a> Ctx<'a> {
                                 let bound = !self.body.scrutinee_loans.contains_key(&end.loan)
                                     && info.is_some_and(|i| i.holders.iter().any(|h| bound_on_path(self.body, h, &end.leg)));
                                 if let Some(call) = info.filter(|i| i.in_macro.is_none() && !bound)
-                                    .and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()).or_else(|| loan_call(self.body, end.loan))) {
-                                    end_lines.push(format!("This is the end of the borrow {} took.", styled_name_html(&call)));
+                                    .and_then(|i| i.to_call.as_ref().map(|c| c.trim_end_matches("()").to_owned()).or_else(|| loan_call(self.body, end.loan)))
+                                    // (A closure passed to a call is said above: "The closure passed to apply no longer borrows k".)
+                                    .filter(|c| !c.starts_with("closure ")) {
+                                    // (D52: a desugared protocol's call by its construct,
+                                    // "the indexing `v[0]`", never the method.)
+                                    let took = match protocol_construct(self.body, end.loan) {
+                                        Some(construct) => with_code_spans(&construct),
+                                        None => styled_name_html(&call),
+                                    };
+                                    end_lines.push(format!("This is the end of the borrow {took} took."));
                                 }
                             }
                             // (The loan ends on this path but is lent again where
@@ -7959,7 +8092,29 @@ impl<'a> Ctx<'a> {
                 let part = info.projected.as_ref().or(info.payload.as_ref()).map(hm::projected_place_html)
                     .or_else(|| (!info.lender.contains(" as ") && !info.lender.contains("[_]")).then(|| styled_name_html(&info.lender)))
                     .map_or(String::new(), |part| format!(" ({part})"));
-                let line = format!("Part of {n}{part} is {} borrowed{by}", if mutable { "mutably" } else { "immutably" });
+                // (F2: a match guard's binding reads the part through this
+                // borrow while the guard runs.)
+                let line = match &info.guard {
+                    Some((binding, test)) if !mutable => with_code_spans(&format!("Part of {n}{part} is immutably borrowed while {} runs: {} refers to it there",
+                        test.as_ref().map_or_else(|| "the guard".to_owned(), |t| format!("the guard `{t}`")), styled_name_html(binding))),
+                    _ => format!("Part of {n}{part} is {} borrowed{by}", if mutable { "mutably" } else { "immutably" }),
+                };
+                if !lines.contains(&line) { lines.push(line); }
+            }
+        }
+        // F3 (cn2): a part of an operand moved into a temporary aggregate,
+        // `u.0` of `match (s, u)`: where it goes from there, the binding
+        // that takes it at runtime or the temporary's drop.
+        if b.effects.contains(&Fx::Move) {
+            for c in self.body.component_dests.iter().filter(|c| c.part == *name && c.part != c.source
+                && b.occurrences.iter().any(|o| o.id.occurrence.at == c.at)) {
+                let temp = crate::facts::draw_model::temporary_source_words(&c.what);
+                let line = if !c.dests.is_empty() && !c.around && c.dests.len() == 1 {
+                    format!("{n} goes into the temporary created by {temp}, and {} takes it from there",
+                        c.dests.iter().map(|d| styled_name_html(d)).collect::<Vec<_>>().join(" or "))
+                } else if c.residue_line.is_some() {
+                    format!("{n} goes into the temporary created by {temp}; no binding takes it, so it is dropped with the temporary")
+                } else { continue };
                 if !lines.contains(&line) { lines.push(line); }
             }
         }
@@ -9391,7 +9546,7 @@ fn render_with(
             let target = if matches!(&note.arrow, Arrow::Release { lender: Some(Lender::Deref(_)), .. }) {
                 format!("the data behind {}", styled_name_html(lender))
             } else { styled_name_html(lender) };
-            let target = info.and_then(|info| info.projected.as_ref())
+            let target = info.and_then(|info| info.projected.as_ref().or(info.payload.as_ref().filter(|_| info.guard.is_some())))
                 .map(crate::svg_generator::hover_messages::projected_place_html).unwrap_or_else(|| {
                     if info.is_some_and(|info| info.part_of.contains(lender)) { format!("a part of {target}") }
                     else { target }
@@ -9416,7 +9571,11 @@ fn render_with(
             }).collect();
             use crate::facts::draw_model::ReleaseCondition;
             let condition = match (note.condition, paths.first()) {
-                (ReleaseCondition::MatchGuardFails, _) => "If this match guard fails".to_owned(),
+                // (F2: the guard by its source, where the loan is its binding's.)
+                (ReleaseCondition::MatchGuardFails, _) => match info.and_then(|i| i.guard.as_ref()) {
+                    Some((_, Some(test))) => with_code_spans(&format!("If the guard `{test}` is false")),
+                    _ => "If this match guard fails".to_owned(),
+                },
                 (ReleaseCondition::MacroAlternative, _) => "On an alternative path inside this macro invocation".to_owned(),
                 (ReleaseCondition::Alternative, Some(Some(words))) if paths.len() == 1 => words.clone(),
                 (ReleaseCondition::Alternative, _) => "On an alternative control-flow path from this row".to_owned(),
@@ -9546,6 +9705,12 @@ fn render_with(
                 .map(|c| c.holds.iter().copied().collect()).unwrap_or_default();
             let exclusive: Vec<&crate::facts::LoanInfo> = held.iter().filter_map(|&id| vd.state_table.loan(body.function, id))
                 .filter(|info| matches!(info.source, "borrow" | "caller") && matches!(info.kind, "mut" | "unique")).collect();
+            // (Where the value flow resolves the written place to a named
+            // place, the write lands there alone: `alias = &mut item;
+            // *alias = …` changes item, never what item's loans borrow,
+            // which alias's type also carries, cn2.)
+            if !rap.is_ref() && write.referent.as_deref().is_some_and(|target| !target.starts_with(['*', '(']) && !target.contains("[_]")
+                && contract::root_of(target) != contract::root_of(rap.name())) { continue; }
             let Some(mine) = exclusive.iter().find(|info| own.lent.iter().chain(lent_before.iter().flat_map(|c| &c.lent))
                 .any(|l| l.loan == info.loan)) else { continue };
             // (A loan of data reached through a reference, `&mut *h.r`: the
@@ -10972,6 +11137,16 @@ fn render_with(
                 else { format!("the {payload} of {}", styled_name_html(written)) };
             let text = format!("If the `?` succeeds, {value} is {} {into}", if copy { "copied" } else { "moved" });
             margin.entry(row).or_default().push(("the `?` operator".to_owned(), vec![text], None, identity));
+        }
+        // F8 (cn2, D46.3): a closure body with no panel states its drops on
+        // the closure expression's row, by D46's homes there; nothing claims
+        // that the closure runs.
+        for cd in &body.closure_drops {
+            let text = format!("If the closure runs, {} is dropped before the closure returns", cd.label);
+            let mut identity = MarkIdentity::default();
+            identity.effect(effect_token(&cd.effect));
+            margin.entry(cd.row).or_default().push(("(closure)".to_owned(), vec![text.clone()], None, identity));
+            note_drops.entry((cd.row, "(closure)".to_owned(), text)).or_default().push(cd.effect.clone());
         }
         // D46: a call's result passed straight into another call whose
         // mark isn't on its row (D43) takes the same homes as any other

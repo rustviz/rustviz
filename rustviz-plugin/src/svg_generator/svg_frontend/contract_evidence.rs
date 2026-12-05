@@ -27,6 +27,9 @@ pub(super) struct Evidence {
     pub transfer_destinations: BTreeMap<Location, TransientPlace>,
     pub definitions: BTreeMap<Location, TransientPlace>,
     pub protocol_calls: BTreeSet<Location>,
+    /// D51: the `?` operator's own call, `Try::branch` (its lang item): a
+    /// Copy operand fed to it is an operator's operand, folded like `+`'s.
+    pub try_branch_calls: BTreeSet<Location>,
     pub protocol_consumers: BTreeMap<(usize, Location), BTreeSet<String>>,
     pub unrun_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
     /// The blocks past a call that never returns (`blocks_after_never_returning_calls`).
@@ -587,6 +590,18 @@ impl Evidence {
                 let at = body.terminator_loc(switch);
                 let protocol = crate::facts::draw_model::call_protocol(tcx, func).is_some();
                 if protocol { out.protocol_calls.insert(at); }
+                if func.const_fn_def().is_some_and(|(def_id, _)| tcx.is_lang_item(tcx.trait_item_of(def_id).unwrap_or(def_id), rustc_hir::LangItem::TryTraitBranch)) {
+                    out.try_branch_calls.insert(at);
+                    // (And the statement that copies the operand into the
+                    // argument's temporary, `_6 = copy _1; branch(move _6)`.)
+                    for arg in args.iter().filter_map(|a| a.node.place()).filter(|p| p.projection.is_empty()) {
+                        for (i, st) in data.statements.iter().enumerate() {
+                            if let rustc_middle::mir::StatementKind::Assign(a) = &st.kind {
+                                if a.0.local == arg.local && a.0.projection.is_empty() { out.try_branch_calls.insert(Location { block: switch, statement_index: i }); }
+                            }
+                        }
+                    }
+                }
                 // The shared MIR value-flow service follows copies and
                 // reborrows through coercions; names never identify loans.
                 for (loan, (definition, _)) in bwf.borrow_set.location_map().iter().enumerate() {
