@@ -440,7 +440,19 @@ pub(crate) fn route_samples<C>(x: &ExitInputs<'_, '_, C>, exits: &mut [ExitPoint
         at.dedup();
         left_at.insert((branch.local_id, index), at);
     }
-    let head_exits: Vec<SourceArm> = arms.iter().copied().filter(|a| x.loop_tests.contains(&a.branch) && head_exit_arm(tcx, a)).collect();
+    // (Also a head that never goes round, whose body always leaves the
+    // function, `for s in v { return s.len(); }`: no other path reaches
+    // the loop's exit, so the head's exit arm is no path of its own there;
+    // it is the leg the loop is on. Where a `break` reaches that exit too,
+    // the test is a branch like an `if`'s, whose arms meet past the loop.)
+    let breaks_to = |arm: &SourceArm| {
+        let span = tcx.hir_span(arm.branch).source_callsite();
+        let Some((i, _)) = x.loops.iter().enumerate().filter(|(_, l)| l.span.contains(span)).min_by_key(|(_, l)| l.span.hi() - l.span.lo())
+            else { return true };
+        exits.iter().any(|e| matches!(e.target, ExitTarget::LoopExit(t) if t == i) && !e.route.contains(arm))
+    };
+    let head_exits: Vec<SourceArm> = arms.iter().copied()
+        .filter(|a| head_exit_arm(tcx, a) && (x.loop_tests.contains(&a.branch) || !breaks_to(a))).collect();
     let mut routing = Routing { routed: Vec::new(), left_at, going_on: Vec::new(), rejoins: Vec::new(), head_exits };
     // (An exit departs from its path's arms there, the ones it hasn't left.)
     for e in exits.iter_mut() {

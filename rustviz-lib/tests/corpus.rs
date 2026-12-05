@@ -67119,3 +67119,32 @@ fn geo6_a2_a_continue_drops_where_it_departs() {
     check_review_tip(&svg, "guess@L20:dot:", &["If the loop goes on through the `continue` at L20", "goes out of scope here"], &[]);
     check_review_tip(&svg, "guess@L25:dot:", &["goes out of scope"], &["through the `continue`", "On normal completion of this scope"]);
 }
+
+/// cx-rv3-geo6e (DROP.F6): a `for` loop whose body always returns never
+/// goes round, but its head's `None => break` arm is still no path of its
+/// own: it is the leg the loop is on. Before, that arm kept a one-point
+/// line on the `for` row, and the function-end scope end landed there:
+/// "v goes out of scope" on the row that moves v into the iterator. v is
+/// moved there but stays in scope to the function's end (rustc accepts
+/// `v = Vec::new();` after the loop: probe p1_for_scope_ok).
+#[test]
+fn geo6e_a_for_head_exit_is_no_path_of_its_own() {
+    if !single_mode() { return; }
+    for (fixture, ids) in [
+        ("return_in_loop_1020", &["v@L11:dot:", "v@L20:dot:", "it@L20:dot:", "rows@L44:dot:", "rows@L46:dot:"][..]),
+        ("loop_exit_texts_1043", &["v@L30:dot:", "v@L65:dot:", "v@L75:dot:", "v@L98:dot:", "v@L111:dot:", "v@L120:dot:"][..]),
+        ("breakless_loop_return_1041", &["v@L77:dot:"][..]),
+        ("loop_runs_on_1057", &["v@L83:dot:"][..]),
+    ] {
+        let svg = run_with_local_backend(fixture).timeline_panel_string();
+        for id in ids {
+            for (_, tip, ..) in rv_elements(&svg, id) {
+                assert!(!tip.contains("goes out of scope"), "{fixture} {id}: {tip}");
+            }
+        }
+        if fixture == "return_in_loop_1020" {
+            check_review_tip(&svg, "v@L11:dot:", &["moved into the `for` loop's iterator"], &["goes out of scope"]);
+            check_review_tip(&svg, "v@L15:dot:", &["v goes out of scope", "moved into the `for` loop's iterator at L11"], &[]);
+        }
+    }
+}
