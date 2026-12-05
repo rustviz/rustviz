@@ -67882,3 +67882,29 @@ fn tr2_the_census_types_statements_by_effect_and_role() {
         assert!(items.iter().all(|j| j.missing.is_empty()), "{fixture}: {class} transfer of {var} unstated: {items:#?}");
     }
 }
+
+/// cx-rv3-cn2w3 (W2.0b, tr2 §6): a `let` whose initializer is a block or a
+/// loop names, where the `let` finishes, the value each path gives it: a
+/// `break`'s or the block's last expression's. It used to say only "t4
+/// acquires ownership of a resource here, where its `let` finishes"
+/// (rustc: E0382 using `s` after `break 'b s` or `break s`, using `u` after
+/// a block tail `id(u)`; with `Drop` values, the binding holds the very
+/// value of the path that ran: `probes/w0b_err.rs`, `w0b_run.rs`).
+#[test]
+fn cn2w3_a_block_or_loop_value_names_its_source_where_the_let_finishes() {
+    if !single_mode() { return; }
+    let vague = |svg: &str, id: &str| for (_, tip, ..) in rv_elements(svg, id) {
+        assert!(!tip.trim_end_matches('.').ends_with("where its `let` finishes"), "{id}: {tip}");
+    };
+    let svg = run_with_local_backend("fnonce_call_value_tail_1526").timeline_panel_string();
+    check_review_tip(&svg, "t5@L54:dot:acquire", &["t5 gets the loop's value: on the path through the `break` at L52, s9's resource; on the path through the `break` at L53, the value returned by c5"], &[]);
+    vague(&svg, "t5@L54:dot:acquire");
+    let svg = run_with_local_backend("block_break_and_tail_move_1504").timeline_panel_string();
+    check_review_tip(&svg, "t4@L39:dot:acquire", &["t4 gets the block's value: on the path through the `break` at L35, s4's resource",
+        "on the path through the `break` at L36, the value returned by String::new",
+        "on the path that ends with the block's last expression, at L38, the value returned by String::from"], &[]);
+    vague(&svg, "t4@L39:dot:acquire");
+    let svg = run_with_local_backend("break_out_after_move_1156").timeline_panel_string();
+    check_review_tip(&svg, "found@L44:dot:acquire", &["found gets the loop's value: on the path through the `break` at L42, p's resource"], &[]);
+    vague(&svg, "found@L44:dot:acquire");
+}

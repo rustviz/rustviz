@@ -5298,6 +5298,57 @@ impl<'a> Ctx<'a> {
 
     /// S2: what a `let` binding's value is, as its staged value says it
     /// ("owns a resource") and as the binding gets it.
+    /// cn2w3 W2.0b: where a `let` binding's block or loop value comes from,
+    /// per path: the moves and copies MIR stages into its slot before the
+    /// `let` finishes at `row` (`ArrowRecord::staged_binding`), each named
+    /// by the exit that gives it (a `break`, or the block's last
+    /// expression). Each clause is conditional on its path, so a source with
+    /// no record (a constant) leaves no false "or". `None` for a branch's
+    /// value (its join states its arms), a destructuring pattern, or a
+    /// source with no plain name.
+    fn staged_let_sources(&self, row: usize, local: Option<rustc_middle::mir::Local>) -> Option<String> {
+        use crate::facts::draw_model::LetInit;
+        let name = self.rap.name();
+        let mut init = None;
+        let mut clauses: Vec<(usize, String)> = Vec::new();
+        let resource = self.binding_value(local).0 == Some("owns a resource");
+        for r in &self.body.model.arrow_records {
+            let Some(sb) = r.staged_binding.filter(|sb| sb.row == row && sb.pattern.is_none()) else { continue };
+            let (from, to, at, copy) = match &r.arrow {
+                Arrow::Move { from, to, row } => (from, to, *row, false),
+                Arrow::Copy { from, to, row } => (from, to, *row, true),
+                _ => continue,
+            };
+            if to != name || !matches!(sb.init, LetInit::Block | LetInit::Loop) { continue; }
+            if init.is_some_and(|i| i != sb.init) { return None; }
+            init = Some(sb.init);
+            let what = if let Some(call) = &r.from_call {
+                let call = r.producer_at().and_then(|at| self.body.model.written_calls.get(at)).unwrap_or(call);
+                crate::facts::draw_model::result_words(call, &|n: &str| styled_name_html(n))
+            } else if from.starts_with(['(', '<', '_']) || from.contains(' ') {
+                return None;
+            } else if copy {
+                format!("a copy of {}'s value", styled_name_html(from))
+            } else {
+                format!("{}'s {}", styled_name_html(from), if resource { "resource" } else { "value" })
+            };
+            let exits = self.body.exits.get(&at).map(Vec::as_slice).unwrap_or(&[]);
+            let path = if exits.iter().filter(|x| matches!(x, Exit::BreakLoop | Exit::BreakBlock)).count() == 1 {
+                format!("on the path through the `break` at L{at}")
+            } else if exits.is_empty() && sb.init == LetInit::Block {
+                format!("on the path that ends with the block's last expression, at L{at}")
+            } else { continue };
+            let clause = format!("{path}, {what}");
+            if !clauses.iter().any(|(_, c)| *c == clause) { clauses.push((at, clause)); }
+        }
+        let init = init?;
+        if clauses.is_empty() { return None; }
+        clauses.sort();
+        let value = if init == LetInit::Loop { "the loop's value" } else { "the block's value" };
+        let list: Vec<String> = clauses.into_iter().map(|(_, c)| c).collect();
+        Some(format!("{} gets {value}: {}", styled_name_html(name), list.join("; ")))
+    }
+
     fn binding_value(&self, local: Option<rustc_middle::mir::Local>) -> (Option<&'static str>, String) {
         binding_value(self.rap, self.value_type(self.rap.name(), local).is_some_and(|t| t.copy))
     }
@@ -6387,6 +6438,9 @@ impl<'a> Ctx<'a> {
         if b.binds.is_some() {
             if b.structure != "join" { events.push("acquire"); }
             lines.insert(0, format!("{} here, where its `let` finishes", self.binding_value(local).1));
+            // (cn2w3 W2.0b: a block's or loop's value names its source on
+            // each path that gives it, a `break`'s or the block's tail's.)
+            if let Some(sources) = self.staged_let_sources(b.row, local) { lines.insert(1, sources); }
         }
 
         let is_projected_move_arrow = |a: &Arrow| -> bool {
