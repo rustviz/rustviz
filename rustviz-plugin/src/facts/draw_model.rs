@@ -33,6 +33,10 @@ mod release_ends;
 
 #[path = "draw_model/sites.rs"]
 pub(crate) mod sites;
+#[path = "draw_model/exec.rs"]
+pub(crate) mod exec;
+#[path = "draw_model/exits.rs"]
+pub(crate) mod exits;
 use sites::{EffectIx, FlowRole, Phase, PlaceId, PlaceIx, SiteArena, SiteId, SiteOrigin};
 pub(crate) use release_ends::{EndEndpoint, EndHolder, EndOccurrence, EndReason, EndWhy, PathId, PathKind, Rejoin};
 
@@ -1167,9 +1171,10 @@ fn join_below_arms(branch: rustc_hir::HirId, join: usize, arm_ends: &[(SourceArm
     end_rows.iter().find(|(b, _)| *b == branch).map_or(last, |(_, end)| (*end).max(last))
 }
 
-/// How control leaves a scope (a written exit, `hir_exits`).
+/// How control leaves a scope (a written exit, `hir_exits`; geo6: a call
+/// that never returns, `exits::ExitPoint`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(crate) enum ExitKind { Break, Continue, Return, Try }
+pub(crate) enum ExitKind { Break, Continue, Return, Try, Diverge }
 
 /// A written exit: its HIR id and row, the loop or block a `break` or
 /// `continue` leaves, and the innermost decided arm it is written in.
@@ -8138,7 +8143,7 @@ impl BodyModel {
                             };
                             let leaves_by_exit = lp.is_some_and(|lp| routes.exits.iter().any(|(e, _)| {
                                 let leaves = match e.kind {
-                                    ExitKind::Return | ExitKind::Try => true,
+                                    ExitKind::Return | ExitKind::Try | ExitKind::Diverge => true,
                                     ExitKind::Break | ExitKind::Continue => e.target
                                         .is_some_and(|t| tcx.hir_span(t).source_callsite().with_parent(None).contains(lp.span.with_parent(None))),
                                 };
@@ -8410,6 +8415,91 @@ impl BodyModel {
             // body's, not code after a join.)
             let moved = !loop_branches.contains(branch) && end_rows.iter().any(|(b, end)| b == branch && end == join);
             if moved && *join > line_of(body.source_info(at).span) { routes.late_joins.push((at, *join)); }
+        }
+        // geo6 (b): the body's exit points and the routes its samples run on;
+        // (a): the order its code runs in for drawing and the row plan read
+        // from it. (Step A1: computed and dumped, `RV3_ROUTE_DUMP`; nothing
+        // is drawn from them yet.)
+        let exec_order = exec::ExecOrder::build(body, &routes.loops);
+        let mut diverging_at: Vec<(rustc_middle::mir::Location, usize)> = routes.diverging.iter().map(|(row, _, at, _)| (*at, *row)).collect();
+        // (A call of a local closure whose MIR never returns, `h()` for
+        // `let h = || -> ! { panic!() }`: nothing after it runs.)
+        for (bb, data) in body.basic_blocks.iter_enumerated().filter(|(b, d)| !d.is_cleanup && runs.contains(b)) {
+            if let TerminatorKind::Call { func, target: Some(_), .. } = &data.terminator().kind {
+                if super::body::closure_has_no_return(tcx, func) { diverging_at.push((body.terminator_loc(bb), line_of(data.terminator().source_info.span))); }
+            }
+        }
+        let exit_inputs = exits::ExitInputs { tcx, body, legs: &facts.legs, decided: &decided, exits: &exits, loops: &routes.loops,
+            diverging: diverging_at, samples, order: &exec_order,
+            switches: facts.switches.iter().filter_map(|sw| Some((sw.edge.switch, sw.branch?, sw.arm))).collect() };
+        let (mut exit_points, exits_unmapped, normal_paths) = exits::exit_points(&exit_inputs);
+        let routed = exits::route_samples(&exit_inputs, &mut exit_points);
+        // (Where a sample's code is written: an arm entry on its arm's entry
+        // row, `place`'s `entry_row`.)
+        let preferred_row = |sample: &Sample| match sample.boundary {
+            LegBoundary::ArmEntry(arm) => {
+                let fork = fork_rows.iter().find(|(b, _)| *b == arm.branch).map(|(_, r)| *r).filter(|fork| sample.row < *fork);
+                arm_rows.iter().find(|(a, _)| *a == arm).map(|(_, r)| *r)
+                    .filter(|r| *r <= sample.row || fork.is_some()).or(fork).unwrap_or(sample.row)
+            }
+            _ => sample.row,
+        };
+        let row_inputs: Vec<exec::RowInput> = routed.iter().filter_map(|r| {
+            let sample = &samples[r.sample];
+            let at = point_locations(sample.output).first().copied()?;
+            Some(exec::RowInput { key: exec::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) }, point: sample.output,
+                preferred: preferred_row(sample), route: leg_label(&r.route), pinned: None,
+                capture: facts.capture.contains(&at), exempt: facts.floor_exempt.contains(&at) })
+        }).collect();
+        // (An exit's tail is pinned to the row its departure is drawn on.)
+        let departure_row = |e: &exits::ExitPoint, rows: &BTreeMap<exec::ObservationKey, usize>| e.departure_samples.iter()
+            .filter_map(|&s| rows.get(&exec::ObservationKey { sample: s, exit: None })).max().copied();
+        let drawn_rows = exec::DrawnRows::place(&exec_order, row_inputs, |input, rows| {
+            let e = &exit_points[input.key.exit? as usize];
+            Some(departure_row(e, rows).unwrap_or(e.row))
+        });
+        for e in &mut exit_points {
+            if let Some(row) = e.departure_samples.iter().filter_map(|&s| drawn_rows.get(exec::ObservationKey { sample: s, exit: None })).max() { e.row = row; }
+        }
+        if std::env::var_os("RV3_ROUTE_DUMP").is_some() {
+            let loc = |l: &rustc_middle::mir::Location| format!("{l:?}");
+            let locs = |ls: &BTreeSet<rustc_middle::mir::Location>| ls.iter().map(loc).collect::<Vec<_>>().join(",");
+            eprintln!("RV3_ROUTE fn {body_name} line {} acyclic {} loops {}", function.line, exec_order.acyclic,
+                exec_order.loops.iter().map(|lp| format!("{:?}:{}->{:?}", lp.head, lp.blocks.len(), lp.exits)).collect::<Vec<_>>().join(" "));
+            for (arm, point) in facts.legs.entries() { eprintln!("RV3_ARM_ENTRY {} {point:?}", leg_label(&[arm])); }
+            for (arm, point) in facts.legs.exits() { eprintln!("RV3_ARM_EXIT {} {point:?}", leg_label(&[arm])); }
+            for sw in &facts.switches { eprintln!("RV3_SWITCH {:?}->{:?} branch {:?} arm {:?}", sw.edge.switch, sw.edge.successor, sw.branch.map(|b| b.local_id), sw.arm); }
+            for e in &exit_points {
+                eprintln!("RV3_EXIT {} {:?} L{}:{} row {} target {:?} route [{}] own [{}] departure [{}] samples {:?} tail [{}] stops [{}] code_stop {} hir {:?}",
+                    e.id.0, e.kind, e.written.0, e.written.1, e.row, e.target, leg_label(&e.route), locs(&e.own),
+                    e.departure.iter().map(|(f, t)| format!("{f:?}->{t:?}")).collect::<Vec<_>>().join(","), e.departure_samples,
+                    locs(&e.tail), locs(&e.stops), e.stopped_at_code, e.hir.map(|h| h.local_id));
+            }
+            for (e, why) in &exits_unmapped {
+                eprintln!("{} {:?} L{}:{} {why}", if *why == "never runs" { "RV3_EXIT_DEAD" } else { "RV3_EXIT_UNMAPPED" }, e.kind, e.at.0, e.at.1);
+            }
+            // (Tails against rows.rs's rule 4: every location a `break`'s,
+            // `return`'s or `?`'s path runs there is on its exit's tail.)
+            for (at, owners) in &facts.row_exit_paths {
+                for x in owners {
+                    let exit = exit_points.iter().filter(|e| e.own.contains(x) || e.departure.iter().any(|(f, _)| f == x)).min_by_key(|e| e.own.len());
+                    let covered = exit.is_some_and(|e| e.tail.contains(at) || e.own.contains(at));
+                    eprintln!("RV3_ROWEXIT {at:?} exit {x:?} {} {} covered {covered}", exit.map_or("none".to_owned(), |e| format!("{:?} {}", e.kind, e.id.0)),
+                        if normal_paths.contains(at) { "shared" } else { "own" });
+                }
+            }
+            for r in &routed {
+                let s = &samples[r.sample];
+                let key = exec::ObservationKey { sample: r.sample, exit: r.exit.map(|e| e.0) };
+                let old = canonical_sample_leg(s, r.sample, &continuations, &resumes, &exit_paths, &nesting, &after_join, &routes.in_arm);
+                eprintln!("RV3_OBS {} {:?} {:?} topo {:?} raw [{}] route [{}] exit {} pref {} drawn {} old [{}]{}", r.sample, s.output, s.boundary, exec_order.key(s.output),
+                    leg_label(&s.leg), leg_label(&r.route), r.exit.map_or("-".to_owned(), |e| e.0.to_string()), preferred_row(s),
+                    drawn_rows.get(key).map_or("-".to_owned(), |r| r.to_string()), leg_label(&old),
+                    if exit_paths.contains_key(&r.sample) { " exit_path" } else { "" });
+            }
+            for (route, a, ra, b, rb) in &drawn_rows.inversions {
+                eprintln!("RV3_ROW_ORDER [{route}] {} {:?} row {ra} then {} {:?} row {rb}", a.sample, a.exit, b.sample, b.exit);
+            }
         }
         // Per place: boundaries, intervals per leg, forks, holes.
         // (Task A: every observation is a site of the body's arena.)

@@ -2299,7 +2299,7 @@ mod tests {
             dead_regions: Vec::new(),
             run_lines: BTreeSet::new(),
             checked_joins: Vec::new(),
-            dead_blocks: BTreeSet::new(),
+            dead_blocks: BTreeSet::new(), floor_exempt: BTreeSet::new(), capture: BTreeSet::new(), row_exit_paths: BTreeMap::new(),
             normal_end_dead: false,
             let_else_stores: Vec::new(),
             dead_arms: Default::default(),

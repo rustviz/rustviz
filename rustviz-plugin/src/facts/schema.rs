@@ -434,6 +434,17 @@ pub struct BodyFacts {
     /// are the rows of. Nothing that happens there is a runtime event.
     #[serde(skip)]
     pub(crate) dead_blocks: BTreeSet<rustc_middle::mir::BasicBlock>,
+    /// geo6 (a): rule 1's exemptions and captures (`RowModel::floor_exempt`,
+    /// `RowModel::capture`), for the drawing model's row plan.
+    #[serde(skip)]
+    pub(crate) floor_exempt: BTreeSet<Location>,
+    #[serde(skip)]
+    pub(crate) capture: BTreeSet<Location>,
+    /// geo6 (b): rule 4's exit paths, each location an early exit's path
+    /// runs with the exits' own locations (`RowModel::exit_site` and
+    /// `shared_exits`), for the route census (`RV3_ROUTE_DUMP`).
+    #[serde(skip)]
+    pub(crate) row_exit_paths: BTreeMap<Location, BTreeSet<Location>>,
     /// The body's normal end never runs: the code of its last statement or
     /// tail has MIR only on blocks that never run (an always-taken `return`
     /// leaves first). Its scope ends there are the checked path's.
