@@ -2337,7 +2337,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             kind: kind_of(ty),
             copy,
             needs_drop,
-            ty: format!("{}", ty),
+            ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()),
             capture: None,
         });
     }
@@ -2351,7 +2351,7 @@ pub fn body_facts<'tcx>(tcx: TyCtxt<'tcx>, bwf: &BodyWithBorrowckFacts<'tcx>, fu
             kind: kind_of(ty),
             copy,
             needs_drop,
-            ty: format!("{}", ty),
+            ty: crate::expr_visitor_utils::without_closure_paths(tcx, ty, ty.to_string()),
             capture: Some(match cap {
                 Capture::ByValue => "by_value",
                 Capture::ByRef => "by_ref",

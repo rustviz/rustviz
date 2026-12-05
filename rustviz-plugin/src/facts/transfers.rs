@@ -67,7 +67,8 @@ pub(crate) struct TransportProof {
 /// A type as the student would write it: no inference regions (`'?5`)
 /// and no module paths the program didn't spell (`Box<dyn Fn(i32)>`).
 fn student_type<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> String {
-    rustc_middle::ty::print::with_forced_trimmed_paths!(tcx.erase_and_anonymize_regions(ty).to_string())
+    let ty = tcx.erase_and_anonymize_regions(ty);
+    crate::expr_visitor_utils::without_closure_paths(tcx, ty, rustc_middle::ty::print::with_forced_trimmed_paths!(ty.to_string()))
 }
 
 type LabelledPart<'tcx> = (String, String, rustc_middle::ty::Ty<'tcx>, TransportProof);

@@ -10737,7 +10737,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
     }
     let let_else_literal = matches!(part, Some(TempPart::LetElse(None)))
       && matches!(expr.kind, ExprKind::Tup(_) | ExprKind::Struct(..) | ExprKind::Array(_));
-    let tmp = self.record_temporary_drop(expr, strip_module_paths(&ty.to_string()), fn_name, when, end_line, owner, into, part, None);
+    let tmp = self.record_temporary_drop(expr, strip_module_paths(&crate::expr_visitor_utils::without_closure_paths(self.tcx, ty, ty.to_string())), fn_name, when, end_line, owner, into, part, None);
     if let (true, Some(t)) = (let_else_literal, &tmp) {
       self.note_let_else_literal_temp(expr, t.clone());
     }
@@ -15178,7 +15178,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       self.raps.get_mut(&tmp_name).unwrap().temp_owner = self.branch_value_owner;
       let tmp = self.raps.get(&tmp_name).unwrap().rap.to_owned();
       // (Its drop is drawn after what goes into it: `pair_pat_with_value`.)
-      self.branch_temp_drops.push((end_line, tmp.clone(), strip_module_paths(&ty.to_string())));
+      self.branch_temp_drops.push((end_line, tmp.clone(), strip_module_paths(&crate::expr_visitor_utils::without_closure_paths(self.tcx, ty, ty.to_string()))));
       self.literal_temps.insert(key, tmp.clone());
       return Some(tmp);
     }
@@ -15207,7 +15207,7 @@ impl<'a, 'tcx> ExprVisitor<'a, 'tcx> {
       }
       self.raps.get_mut(&tmp_name).unwrap().temp_owner = owner;
       let tmp = self.raps.get(&tmp_name).unwrap().rap.to_owned();
-      let ty = strip_module_paths(&ty.to_string());
+      let ty = strip_module_paths(&crate::expr_visitor_utils::without_closure_paths(self.tcx, ty, ty.to_string()));
       let id = *self.unique_id;
       self.add_external_event(end_line, ExternalEvent::TemporaryDrop { ro: tmp, ty: Some(ty), when: when.to_owned(), literal: true, early: false, part: None, id });
       *self.unique_id += 1;

@@ -410,12 +410,16 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                 // optional note while `RV_UNWIND_NOTES` is off, as in a
                 // modeled body; cn2 N2.)
                 let optional = !modeled && route == "unwind" && !super::single::unwind_notes();
+                // (D46.2: a drop past a call that never returns never runs.)
+                let not_runtime = ix.evidence.diverged_blocks.contains(&ev.occurrence.at.block);
+                let optional = optional || not_runtime;
                 // (F8, D46.3: a closure body's drop stated in the enclosing
                 // body, on the closure expression's row: checked there.)
                 let homed = (!modeled && !no_op && !optional).then(|| out.drop_targets.get(&effect).cloned()).flatten();
                 let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how, route, if homed.is_some() { "" } else { &label }, ""]));
                 let targets = homed.as_ref().map(|(var, line, home)| FoldTarget { var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None, home: home.clone() }).into_iter().collect();
-                let disposition = if no_op { "proven_no_op".to_owned() } else if optional { "optional:unwind_note_off".to_owned() }
+                let disposition = if no_op { "proven_no_op".to_owned() } else if not_runtime { "exempt:not_runtime".to_owned() }
+                    else if optional { "optional:unwind_note_off".to_owned() }
                     else if let Some((var, line, home)) = &homed { format!("emitted:{}{var}@L{line}", home.as_ref().map_or(String::new(), |h| format!("{}:", h.elem))) }
                     else if modeled { "unresolved:no_drop_record".to_owned() } else { "unresolved:no_body_model".to_owned() };
                 out.census.push(Census { rule: "CENSUS.DROP", fn_line: 0, var: label.clone(), lines: vec![*row],
@@ -937,7 +941,8 @@ fn row_facts(ctx: &Ctx<'_>, row: usize, members: &[&ModelBoundary]) -> Vec<(Fact
             // (Nothing is owed for an effect in code that never runs, after
             // a call that never returns: `running_blocks`.)
             if ix.evidence.diverged_blocks.contains(&at.at.block) && matches!(fact, Fact::Borrow { .. } | Fact::BorrowEnd { .. }
-                | Fact::HoldEnd { .. } | Fact::Repoint { .. } | Fact::Move { .. } | Fact::Copy { .. } | Fact::Init { .. }) { return false; }
+                | Fact::HoldEnd { .. } | Fact::Repoint { .. } | Fact::Move { .. } | Fact::Copy { .. } | Fact::Init { .. }
+                | Fact::Drop { .. } | Fact::ScopeEnd { .. }) { return false; }
             let mine = |p: &str| p == name || is_part_of(p, &name);
             // (A field column's value comes, goes and ends with its
             // variable's: `inherited_end`.)
@@ -1471,7 +1476,10 @@ pub(super) fn dot(
     }
     // A scope end with no fact of its own: a parameter's at the return
     // (MIR has no `StorageDead` for arguments), a shared cleanup.
-    if (structures.contains("fn_exit") || structures.contains("cleanup")) && !m.kinds.contains(&"dot:drop")
+    // (Not a path's end at a local closure's call that never returns:
+    // no scope ends there, `never_returns`.)
+    let exits_fn = members.iter().any(|b| b.structure == "fn_exit" && b.never_returns.is_none());
+    if (exits_fn || structures.contains("cleanup")) && !m.kinds.contains(&"dot:drop")
         && events.iter().any(|e| e.ends_with("go_out_of_scope"))
     {
         m.kinds.push("dot:drop");
@@ -1906,13 +1914,16 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         };
         let t = endpoint(&to);
         let macro_name = |n: &str| n.trim_end_matches("()").ends_with('!') || n.starts_with("$crate");
+        // (D46.2: the result of a call that never returns is never stored.)
+        let never = r.at.as_deref().is_some_and(|at| body.model.never_returning.calls.iter().any(|c| format!("{c:?}") == at));
         let status = if drawn.contains(&r.arrow) { "drawn".to_owned() }
+            else if never { "exempt:not_runtime".to_owned() }
             else if r.callable.is_some() { "folded:closure-call".to_owned() }
             else if macro_name(&callee) && macro_name(&to) { "folded:macro_internal".to_owned() }
             else if let Some(p) = r.from_protocol.filter(|p| *p != "closure-call") { format!("folded:{p}") }
             else if r.staged_branch_result { "folded:staged".to_owned() }
             else { format!("not_drawn:{}", skipped.get(&r.arrow).copied().unwrap_or("not_converted")) };
-        let exempt = matches!(status.as_str(), "drawn" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try");
+        let exempt = matches!(status.as_str(), "drawn" | "exempt:not_runtime" | "folded:macro_internal" | "folded:index" | "folded:deref" | "folded:for-loop" | "folded:try");
         let mut targets = Vec::new();
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
@@ -2235,7 +2246,8 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
     // `exempt:not_runtime`, by the same fact effects; else by its block.
     // A mark that states it is still checked.)
     let effects: Vec<_> = body.model.transfer_inventory.iter().filter(|i| transfer.proof.effects.contains(&i.id)).collect();
-    let runs = if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) };
+    let runs = if effects.is_empty() { body.model.running.contains(&transfer.at.block) } else { effects.iter().any(|i| i.runs) }
+        && !body.model.never_returning.cuts_transfer(transfer);
     if let Some((var, line, hash, events)) = target {
         let var = crate::expr_visitor_utils::display_text(var);
         let detail = events.join(" ");

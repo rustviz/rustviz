@@ -28,7 +28,7 @@ pub(crate) struct DropFacts {
 }
 
 impl DropFacts {
-    pub(crate) fn new<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts) -> Self {
+    pub(crate) fn new<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, facts: &BodyFacts, never_returning: &crate::facts::draw_model::NeverReturning) -> Self {
         let mut moves: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for row in &facts.rows {
             for ev in &row.facts {
@@ -112,7 +112,8 @@ impl DropFacts {
                 Some((ev.occurrence, (pos.line, pos.col.0 + 1)))
             }).collect(),
             scope_notes: facts.columns.iter().flat_map(|c| facts.scope_ends.for_place(c.local, &c.name).iter()
-                .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some())
+                // (Not one only a call that never returns leads to.)
+                .filter(|end| end.effect.runs() && !end.optional_unwind && end.input().is_some() && !never_returning.cuts_all(&end.effect_locations))
                 .map(move |end| (c.local, c.name.clone(), end.clone()))).collect(),
         }
     }

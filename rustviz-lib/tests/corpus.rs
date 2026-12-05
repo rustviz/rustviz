@@ -48420,15 +48420,22 @@ fn vec_closure_unwind_drops_the_unevaluated_element_1779() {
         // D39: retired; contract fact CENSUS.STORE is stated in other words; contract fact MOVE.R1 is stated in other words (single renderer)
         &[retired("the transfer never runs"), retired("If the closure call panics and unwinding reaches call_s, call_s's resource is dropped.")],
         &["If the closure call unwinds,"]);
+    // (cx-rv3-lf2, D39 migrate: single mode ends call_s's line at the call
+    // that never returns, K67; the normal exit's "never runs" is stated
+    // there, for all the code after the call, not on a dot at the closing
+    // brace past the line's end.)
+    if single_mode() {
+        check_review_tip(&svg, "call_s@L8:dot:", &["the code after the call never runs"], &["goes out of scope", "If it panics"]);
+        assert!(rv_elements_by_id(&svg, "call_s@L12").is_empty(), "a mark past the call that never returns");
+        // (cx-rv3-mf8, D41: single mode's unwind sentence is an option.)
+        let with = mf8_with_unwind_notes("rv3_issues/1779_vec_macro_loop_and_closure_elements");
+        check_review_tip(&with, "call_s@L8:dot:", &["the code after the call never runs", "If it panics, call_s's resource is dropped as the panic unwinds"], &[]);
+        return;
+    }
     let normal_exit = tooltip_lines(&svg).into_iter().find(|lines|
         lines.iter().any(|line| line.contains("call_s goes out of scope"))).unwrap();
     assert!(normal_exit.first().unwrap().contains("this exit never runs"), "{normal_exit:?}");
-    // (cx-rv3-mf8, D41: single mode's unwind sentence is an option.)
-    assert_eq!(normal_exit.first().unwrap().contains("if unwinding reaches their cleanup"), !single_mode(), "{normal_exit:?}");
-    if single_mode() {
-        let with = mf8_with_unwind_notes("rv3_issues/1779_vec_macro_loop_and_closure_elements");
-        assert!(tooltip_lines(&with).into_iter().flatten().any(|line| line.contains("this exit never runs") && line.contains("if unwinding reaches their cleanup")));
-    }
+    assert!(normal_exit.first().unwrap().contains("if unwinding reaches their cleanup"), "{normal_exit:?}");
     assert!(!normal_exit.first().unwrap().contains("If it unwinds, values still owned here are dropped"), "{normal_exit:?}");
 }
 
@@ -67787,4 +67794,47 @@ fn geo6_a1_code_after_a_loop_is_drawn_below_its_pass() {
     let f = route_dump_fn(&route_dump("p4_loop_review"), "condition_and_break");
     let obs = routed_observations(&f, 37);
     assert!(!obs.is_empty() && obs.iter().all(|(_, _, row)| *row >= 10), "{obs:?}");
+}
+
+/// cx-rv3-lf2 (K67): a call of a local closure whose MIR has no return
+/// (its body panics, loops or exits) ends every lane at the call row. MIR
+/// still gives the call a return edge, and the borrow checker checks the
+/// code after it (E0382 there), but none of it runs: no `drop(s)`, no `?`
+/// early return, no `v` (rustc probes in cx-rv3-lf2.artifacts/probes/rustc:
+/// a Drop-printing run prints only the panic and the unwind's `drop s`).
+/// intR2 drew strokes, joins, scope ends and a `?` exit past the calls.
+/// The drop on unwind stays under `RV_UNWIND_NOTES` (D41).
+#[test]
+fn lf2_lanes_end_at_a_closure_call_that_never_returns() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("lf2_closure_never_returns").timeline_panel_string();
+    let ends = ["never returns: no path through the closure's body returns, so the code after the call never runs"];
+    check_review_tip(&svg, "s@L11:dot:", &ends, &["goes out of scope", "is dropped", "unwinds", "If it panics"]);
+    for gone in ["s@L11-", "s@L14", "s@L16", "flag@L11-", "a@L12", "b@L12", "v@L12", "owner@L20-", "owner@L21", "owner@L23", "stop@L20-", "stop@L23", "x@L26-", "x@L28"] {
+        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: drawn past a call that never returns");
+    }
+    check_review_tip(&svg, "a@L9:dot:", &["would receive the value returned by a here, but the call never returns"],
+        &["no longer immutably borrowed", "This borrow ends when a returns"]);
+    check_review_tip(&svg, "owner@L20:dot:", &["The call stop() never returns"], &["early-return path", "is dropped", "val"]);
+    check_review_tip(&svg, "x@L26:dot:", &["x would be moved to vec! here, but this code never runs", "v is never initialized"], &["Move from x"]);
+    let svg = run_with_local_backend("vec_closure_cleanup_1779").timeline_panel_string();
+    for gone in ["flag@L32-", "after_branch@L32-", "a@L33", "b@L33", "c@L32-", "c@L34", "_v@L"] {
+        assert!(rv_elements_by_id(&svg, gone).is_empty(), "{gone}: drawn past a call that never returns");
+    }
+    check_review_tip(&svg, "c@L32:dot:", &["The call b() never returns"], &["goes out of scope"]);
+    check_review_tip(&svg, "last@L15:dot:", &["last would be moved to vec! here, but this code never runs"], &["If it panics"]);
+}
+
+/// cx-rv3-lf2: a closure's type is named by where the student wrote it,
+/// never by rustc's `{closure@/path/to/main.rs:L:C: L:C}`, which shows a
+/// server path and differs between checkouts (intR2's `y2_owner_value`).
+#[test]
+fn lf2_a_closure_type_is_named_by_its_line_not_a_path() {
+    let svg = run_with_local_backend("y2_owner_value").timeline_panel_string();
+    for (_, tip, ..) in rv_elements_by_id(&svg, "") {
+        assert!(!tip.contains("{closure@") && !tip.contains(".rs:"), "{tip}");
+    }
+    if !single_mode() {
+        check_review_tip(&svg, "(temporary)@L36", &["This temporary closure at L36 is dropped at the end of this statement"], &["{closure@", "/"]);
+    }
 }
