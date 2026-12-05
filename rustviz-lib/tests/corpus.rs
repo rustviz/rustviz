@@ -67148,3 +67148,28 @@ fn geo6e_a_for_head_exit_is_no_path_of_its_own() {
         }
     }
 }
+
+/// cx-rv3-geo6e (G6.F1): in `take(loop { if c0 { break ra; } if c1 {
+/// break rb; } break &mut third; })` the `break &mut third` path never uses
+/// ra or rb, so a and b are not borrowed on its rows (rustc accepts
+/// `a.push('x')` after `&mut third` on that path: probes p6/p8). The merged
+/// state of the loop's exit (where ra's path lends a to take) starts where
+/// the routes meet, the loop's closing row, not on the row the trunk's own
+/// edge leaves from: the arriving edge is the one on the target's route.
+#[test]
+fn geo6e_a_break_targets_merge_where_the_routes_meet() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("joined_call_histories_1884").timeline_panel_string();
+    for (place, holder) in [("a", "ra"), ("b", "rb")] {
+        let covering: Vec<(String, String)> = rv_elements(&svg, &format!("{place}@L1")).into_iter()
+            .filter(|(id, ..)| id.contains(":line:")).filter(|(id, ..)| {
+                let rows = id.split('@').nth(1).and_then(|r| r.split(':').next()).unwrap_or("");
+                let mut it = rows.trim_start_matches('L').split('-').filter_map(|n| n.parse::<usize>().ok());
+                matches!((it.next(), it.next()), (Some(from), Some(to)) if from <= 14 && to >= 15)
+            }).map(|(id, tip, ..)| (id, tip)).collect();
+        assert!(!covering.is_empty(), "{place}: no trunk line across L14-15");
+        for (id, tip) in covering {
+            assert!(!tip.contains(&format!("mutably borrowed by {holder}")) && !tip.contains("mutably borrowed"), "{id}: {tip}");
+        }
+    }
+}

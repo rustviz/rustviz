@@ -9941,8 +9941,12 @@ impl BodyModel {
             // above the target's: its line keeps that edge's loans down to
             // the row where the loop or block ends and the routes meet. The
             // other routes' loans don't hold on its own rows, F014.)
-            let arriving = samples.iter().find(|s| s.row == *row && s.leg == *leg && incoming.contains(&s.output)
-                && matches!(s.output, SegmentPoint::Edge { to: t, .. } if t == *to));
+            // (geo6e: the leg is a route, `targets`' `route_at`: the
+            // arriving edge is the one on that route, whatever arms its raw
+            // path left, `break &mut third` after two `if`s.)
+            let on_leg = |i: usize| observations.iter().find(|o| o.sample == i).map_or(samples[i].leg == *leg, |o| o.route == *leg);
+            let arriving = samples.iter().enumerate().find(|(i, s)| s.row == *row && on_leg(*i) && incoming.contains(&s.output)
+                && matches!(s.output, SegmentPoint::Edge { to: t, .. } if t == *to)).map(|(_, s)| s);
             let target_row = arriving.and(routes.target_rows.get(to).copied()).filter(|target| target > row);
             let own = target_row.and(arriving).and_then(|s| table.row_plan_cell(function, column, s.output)).map(|c| Drawn::of(c.cell).permission());
             // (At the target the resumed arm is over: the leg is its parent's.)
