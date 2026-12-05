@@ -57,6 +57,7 @@ have no number; an element on one takes the line above it.
 | `bracket` | The bracket beside a reference's column while it holds a borrow. |
 | `code_line` | A numbered line of the code panel (`<text class="code">`). Only `data-rv-id`, `data-rv-kind` and `data-rv-line`. |
 | `note` | A note in the timeline's margin (◆) where no column carries it: a temporary's drop, code that never runs beside no column, a join only the borrow checker reaches. `data-rv-var` names its place (empty for none). |
+| `fn_header` | Single renderer only (D46): a function's header, `fn name`, on its columns' label row, drawn when the function has statements with no mark of it on their line and no call's logo there (a receipt, a drop, a call's result passed straight into another call). Its tooltip states each as "At L*n*: …", in source order. `data-rv-var` is the function's name; `data-rv-line` its signature's line. |
 
 ## Ids
 

@@ -216,6 +216,21 @@ pub(crate) struct Census {
     /// value, which the call-result census (`CENSUS.RESULT`) folds into.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub producer: Option<String>,
+    /// D46: the mark the statement went to when it isn't the item's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<Home>,
+}
+
+/// D46: where a statement with no mark of its own on its row went: a
+/// column's dot (`dot`) or stroke across the row (`line`), a call's icon
+/// (`call`) or logo (`fn`) on the row (any one on `line` when `var` is
+/// empty), or its function's header (`fn_header`, `var` the function), as
+/// "At L<line>: …". The coverage check reads the statement there.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub(crate) struct Home {
+    pub elem: &'static str,
+    pub var: String,
+    pub line: usize,
 }
 
 /// M0's effect-identity census for one body: how many effects carry each
@@ -248,6 +263,9 @@ pub(crate) struct FoldTarget {
     /// that mark, by itself, can state it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mark: Option<(&'static str, Option<u64>, String)>,
+    /// D46: the statement's home, when it went to no mark of `var`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<Home>,
 }
 
 #[derive(Default, Serialize)]
@@ -257,7 +275,11 @@ pub(crate) struct Output {
     pub census: Vec<Census>,
     pub identity: Vec<Identity>,
     #[serde(skip)]
-    pub drop_targets: BTreeMap<crate::facts::draw_model::EffectId, (String, usize)>,
+    pub drop_targets: BTreeMap<crate::facts::draw_model::EffectId, (String, usize, Option<Home>)>,
+    /// D46: where each note with no column beside it went, by its body's
+    /// line and kind (`note:unreachable`, `note:loop`, `note:checked`).
+    #[serde(skip)]
+    pub note_homes: Vec<(usize, &'static str, Home)>,
 }
 
 /// What the fact layer says about one body, beside its model.
@@ -364,7 +386,7 @@ pub(crate) fn take() -> Option<serde_json::Value> {
                     required: (!no_op).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome", &[how, route, &label, ""])),
                     from: None, to: None, status: None, why: Some(format!("route:{route};no selected drop record")), targets: Vec::new(),
                     effect: Some(effect), disposition: Some(if no_op { "proven_no_op" } else if modeled { "unresolved:no_drop_record" } else { "unresolved:no_body_model" }.to_owned()),
-                    target: None, producer: None });
+                    target: None, producer: None, home: None });
             }
         }
     });
@@ -1567,7 +1589,8 @@ pub(super) fn param_arrow(body: &SingleBody, param: &str, line: usize) {
 /// itself, a `()` returned) or folded: a mark must state it (G4, D13), which
 /// the coverage check verifies. A transport the renderer attached to its
 /// exact carrying mark (`transport`) is checked on that mark only.
-pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&str) -> bool) {
+pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<Arrow>, skipped: &BTreeMap<Arrow, &'static str>, panel: &dyn Fn(usize) -> Option<usize>, undrawn: &dyn Fn(&str) -> bool,
+    result_homes: &BTreeMap<&Arrow, &Home>) {
     for crate::facts::draw_model::InventoryTransfer { row, from, to, how: transfer, loan_kind, id, runs } in &body.model.transfer_inventory {
         let (row, transfer, loan_kind) = (*row, *transfer, *loan_kind);
         let Some(f) = endpoint(&from) else { continue };
@@ -1628,13 +1651,13 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         let targets = if exempt { Vec::new() } else if let Some(transport) = transport { vec![transport] }
         else if let (true, Some(t)) = (try_payload && status == "folded:try", t.as_ref().filter(|t| to.ends_with("()") || t.starts_with('<'))) {
             let kind = req("CENSUS.TRANSFER", "census:transfer", if transfer == "copy" { "copied" } else { "moved" }, &[]);
-            vec![FoldTarget { var: "the `?` operator".to_owned(), line: None, mark: None,
+            vec![FoldTarget { var: "the `?` operator".to_owned(), line: None, mark: None, home: None,
                 facts: vec![kind, Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: vec![t.clone()] }] }]
         }
         else if let Some(protocol) = written.as_ref().err().copied().filter(|p| status == format!("folded:{p}")) {
             // (A desugared protocol's call: the student wrote its source,
             // not the call. Its source's mark states it in those terms.)
-            vec![FoldTarget { var: target_var(from, &f), line: None, mark: None,
+            vec![FoldTarget { var: target_var(from, &f), line: None, mark: None, home: None,
                 facts: vec![req("CENSUS.TRANSFER", "census:transfer", "protocol_transport", &[&f, transfer, protocol])] }]
         } else {
             // The words a dot names the other endpoint with: the place or
@@ -1661,7 +1684,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
             };
             let received = req("CENSUS.TRANSFER", "census:transfer", "received", &[transfer]);
             let named = |names: &[String]| Req { rule: "CENSUS.TRANSFER", kind: "census:transfer", fact: "names_any", args: names.to_vec() };
-            let mut targets = vec![FoldTarget { var: target_var(&from, &f), line: None, facts: vec![kind, named(&destinations)], mark: None }];
+            let mut targets = vec![FoldTarget { var: target_var(&from, &f), line: None, facts: vec![kind, named(&destinations)], mark: None, home: None }];
             if let Some(t) = t.as_ref().filter(|t| !t.starts_with('<') && !t.ends_with('!') && written.is_ok() && !to.ends_with("()")) {
                 // (A value `?` or a `for` loop hands over comes from the
                 // written construct, not from the compiler's binding.)
@@ -1669,14 +1692,14 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 if matches!(status.as_str(), "folded:try" | "folded:for-loop") {
                     sources.extend(["`?`", "payload", "iterator", "item"].map(str::to_owned));
                 }
-                targets.push(FoldTarget { var: target_var(&to, t), line: None, facts: vec![received, named(&sources)], mark: None });
+                targets.push(FoldTarget { var: target_var(&to, t), line: None, facts: vec![received, named(&sources)], mark: None, home: None });
             }
             targets
         };
         push_census(Census {
             rule: "CENSUS.TRANSFER", fn_line: body.fn_line, var: f.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(f), to: t, status: Some(format!("{transfer} {status}")),
-            effect: Some(id.clone()), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") || status.starts_with("exempt:") { status } else { format!("unresolved:{status}") }), why, targets, target: None, producer: None,
+            effect: Some(id.clone()), disposition: Some(if status == "drawn" { "emitted".to_owned() } else if status.starts_with("folded:") || status.starts_with("exempt:") { status } else { format!("unresolved:{status}") }), why, targets, target: None, producer: None, home: None,
         });
     }
     // Call results (the model's T1 transport, with no fact of their own):
@@ -1705,7 +1728,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         if !exempt {
             let producer = callee.rsplit("::").next().unwrap_or(&callee).to_owned();
             if let Some(c) = &r.callable {
-                targets.push(FoldTarget { var: crate::expr_visitor_utils::display_text(c), line: None, mark: None, facts: vec![
+                targets.push(FoldTarget { var: crate::expr_visitor_utils::display_text(c), line: None, mark: None, home: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_any", args: vec![t.clone().unwrap_or_default()] },
                 ] });
@@ -1716,7 +1739,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
                 let store_row = r.result_store.as_ref().and_then(|at| body.model.places.get(&to)
                     .and_then(|p| p.boundaries.iter().find(|b| b.at.is_some_and(|l| format!("{l:?}") == *at)))).map(|b| b.row)
                     .filter(|r| *r != row).and_then(panel);
-                targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, facts: vec![
+                targets.push(FoldTarget { var: target_var(&to, t), line: store_row, mark: None, home: None, facts: vec![
                     req("CENSUS.RESULT", "census:result", "result", &[]),
                     Req { rule: "CENSUS.RESULT", kind: "census:result", fact: "names_any", args: vec![producer, "closure call".to_owned()] },
                 ] });
@@ -1729,6 +1752,8 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
         push_census(Census {
             rule: "CENSUS.RESULT", fn_line: body.fn_line, var: callee.clone(), lines: panel(row).into_iter().collect(), required: None,
             from: Some(callee), to: t, status: Some(format!("{} {status}", r.transfer)), effect: r.effect.clone(), disposition: Some(status), why: None, targets, target: None, producer: None,
+            // (D46: a result no receiving call's mark on its row states, where it went.)
+            home: result_homes.get(&r.arrow).map(|h| (*h).clone()),
         });
     }
 }
@@ -1738,7 +1763,7 @@ pub(super) fn transfers(body: &SingleBody, table: &StateTable, drawn: &BTreeSet<
 fn transports(select: impl Fn(&Census) -> bool) -> Vec<FoldTarget> {
     OUT.with(|cell| cell.borrow().census.iter()
         .filter(|c| c.rule == "CENSUS.STORE" && c.required.is_some() && c.disposition.as_deref() == Some("verify:carrying_mark") && select(c))
-        .map(|c| FoldTarget { var: c.var.clone(), line: c.lines.first().copied(), facts: c.required.iter().cloned().collect(), mark: c.target.clone() })
+        .map(|c| FoldTarget { var: c.var.clone(), line: c.lines.first().copied(), facts: c.required.iter().cloned().collect(), mark: c.target.clone(), home: c.home.clone() })
         .collect())
 }
 
@@ -1763,7 +1788,17 @@ pub(super) fn scope_end_stated(var: &str, line: usize, hash: u64, at: &BTreeSet<
 }
 
 pub(super) fn drop_target(id: &crate::facts::draw_model::EffectId, var: &str, line: usize) {
-    if enabled() { OUT.with(|cell| cell.borrow_mut().drop_targets.insert(id.clone(), (crate::expr_visitor_utils::display_text(var), line))); }
+    if enabled() { OUT.with(|cell| cell.borrow_mut().drop_targets.insert(id.clone(), (crate::expr_visitor_utils::display_text(var), line, None))); }
+}
+
+/// D46: a note with no column beside it went to `home`.
+pub(super) fn note_home(fn_line: usize, kind: &'static str, home: Home) {
+    if enabled() { OUT.with(|cell| cell.borrow_mut().note_homes.push((fn_line, kind, home))); }
+}
+
+/// D46: the drop's statement went to `home`, no mark of its own place.
+pub(super) fn drop_home(id: &crate::facts::draw_model::EffectId, home: Home) {
+    if enabled() { OUT.with(|cell| cell.borrow_mut().drop_targets.insert(id.clone(), (home.var.clone(), home.line, Some(home)))); }
 }
 
 /// The drop census and the note requirements for one body: every drop
@@ -1802,35 +1837,42 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
         let optional = drop.route == crate::facts::schema::DropRoute::Unwind && !written_panic && !super::single::unwind_notes();
         let required = (!no_op && !optional).then(|| req("CENSUS.DROP", "census:drop", "drop_outcome",
             &[how, route, &label, if drop.frees_box { "box" } else { "" }]));
-        let targets = target.as_ref().map(|(var, line)| FoldTarget {
-            var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None,
+        let targets = target.as_ref().map(|(var, line, home)| FoldTarget {
+            var: var.clone(), line: Some(*line), facts: required.iter().cloned().collect(), mark: None, home: home.clone(),
         }).into_iter().collect();
         let disposition = if no_op { "proven_no_op".to_owned() }
             else if optional { "optional:unwind_note_off".to_owned() }
-            else if let Some((var, line)) = &target { format!("emitted:{var}@L{line}") }
+            else if let Some((var, line, home)) = &target { format!("emitted:{}{var}@L{line}", home.as_ref().map_or(String::new(), |h| format!("{}:", h.elem))) }
             else { "unresolved:no_displayed_boundary".to_owned() };
         push_census(Census {
             rule: "CENSUS.DROP", fn_line: body.fn_line, var: crate::expr_visitor_utils::display_text(&drop.label),
             lines: panel_lines(vec![drop.row]), required, targets,
             from: None, to: None, status: None, effect: Some(drop.id.clone()),
-            disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None,
+            disposition: Some(disposition), why: Some(format!("route:{route};flag:{};projection:{:?}", drop.flag, drop.place.projection)), target: None, producer: None, home: None,
         });
     }
     // Dead regions: each connected region of checked code that never runs,
     // with the rows above and below it (a column's stroke or dot there is
     // beside it).
+    // (D46: a note with no column beside it, where it went.)
+    let note_home = |kinds: &[&str], lines: &[usize]| OUT.with(|cell| cell.borrow().note_homes.iter()
+        .find(|(f, k, h)| *f == body.fn_line && kinds.contains(k) && lines.contains(&h.line)).map(|(_, _, h)| h.clone()));
     for &(a, b) in &regions {
+        let lines = panel_lines((a.saturating_sub(1)..=b + 1).collect());
+        let home = note_home(&["note:unreachable"], &lines);
         push_census(Census {
-            rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a.saturating_sub(1)..=b + 1).collect()),
+            rule: "NOTE.UNREACHABLE", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.UNREACHABLE", "note:unreachable", "never_runs", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home,
         });
     }
     for (a, b) in loops {
+        let lines = panel_lines((a..=b).collect());
+        let home = note_home(&["note:loop"], &lines);
         push_census(Census {
-            rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines: panel_lines((a..=b).collect()),
+            rule: "NOTE.LOOP", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.LOOP", "note:loop", "one_pass", &[])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home,
         });
     }
     for (line, names) in let_else {
@@ -1838,7 +1880,7 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             push_census(Census {
                 rule: "NOTE.CHECKED", fn_line: body.fn_line, var: n, lines: panel_lines(vec![line]),
                 required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["let_else"])), from: None, to: None, status: None,
-                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
+                effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home: None,
             });
         }
     }
@@ -1849,10 +1891,14 @@ pub(super) fn body_census(body: &SingleBody, table: &crate::facts::table::StateT
             Some(&(a, b)) => (a.saturating_sub(1)..=b + 1).collect(),
             None => vec![line],
         };
+        let lines = panel_lines(lines);
+        // (Or the region's note beside it, which says the borrow checker
+        // still checks that code.)
+        let home = note_home(&["note:checked", "note:unreachable"], &lines);
         push_census(Census {
-            rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines: panel_lines(lines),
+            rule: "NOTE.CHECKED", fn_line: body.fn_line, var: String::new(), lines,
             required: Some(req("NOTE.CHECKED", "note:checked", "checked", &["checked_join"])), from: None, to: None, status: None,
-            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None,
+            effect: None, disposition: None, why: None, targets: Vec::new(), target: None, producer: None, home,
         });
     }
 }
@@ -1886,6 +1932,13 @@ pub(super) fn transport_homed(body: &SingleBody, transfer: &crate::facts::draw_m
     OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() { c.target = None; });
 }
 
+/// D46: `transport`, stated on `home`: a call's mark on its row, or its
+/// function's header.
+pub(super) fn transport_at(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer, home: Home) {
+    transport_in(body, transfer, Some((&home.var, home.line, None, &[])), None);
+    OUT.with(|cell| if let Some(c) = cell.borrow_mut().census.last_mut() { c.target = None; c.home = Some(home); });
+}
+
 /// `transport`, on the margin note whose `detail` (`statement_note`) is given.
 pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_model::transfers::Transfer,
     target: Option<(&str, usize, Option<u64>, &[&'static str])>, note_detail: Option<&str>) {
@@ -1916,6 +1969,6 @@ pub(super) fn transport_in(body: &SingleBody, transfer: &crate::facts::draw_mode
         disposition: Some(if target.is_some() { "verify:carrying_mark" } else { "unresolved:no_target" }.to_owned()),
         why: None, targets: Vec::new(),
         target: target.map(|(_, _, hash, events)| (if hash.is_some() { "dot" } else { "note" }, hash, events.join(" "))),
-        producer: transfer.producer.clone(),
+        producer: transfer.producer.clone(), home: None,
     });
 }

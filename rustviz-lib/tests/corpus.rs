@@ -61541,7 +61541,10 @@ fn tr1_transfer_clause(fixture: &str, required: &[&str]) {
     if !env::var_os("RV3_SINGLE").is_some_and(|v| v == "1") { return; }
     let svg = run_with_local_backend(fixture).timeline_panel_string();
     let marks = common::contract::svg_marks(&svg);
-    assert!(marks.iter().any(|m| required.iter().all(|s| has_note(&m.text, s))),
+    // (D46: or where a statement with no mark of its function on its row
+    // goes, a call's logo on the row or the function's header.)
+    let homes = common::contract::svg_homes(&svg);
+    assert!(marks.iter().map(|m| &m.text).chain(&homes).any(|t| required.iter().all(|s| has_note(t, s))),
         "{fixture}: no carrying mark states {required:?}");
 }
 
@@ -62173,10 +62176,11 @@ fn single_n2_notes_follow_compiler_reachability() {
     assert!(tip("k@L57-61:line:").contains("This path goes around L58\u{2013}L60, code that never runs"), "{}", tip("k@L57-61:line:"));
     // Nothing drawn beside the dead `else` (`nothing_beside` draws no column
     // at all): (vis3, D44) no margin glyph, and with no mark of its own row
-    // or a later one, the note isn't put on an earlier mark (G6). (Open
-    // question in cx-rv3-vis3's report: such a note has no home.)
-    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
+    // or a later one, the note isn't put on an earlier mark (G6). (D46: it
+    // is its function's header's, "At L69: …", which names its row.)
+    assert!(!common::marks::marks(&svg).iter().any(|m| m.line < 66 && m.kind != "fn_header" && m.tip.contains("L68 to L69 never runs")), "G6: the dead else's note on an earlier mark");
     assert!(common::marks::marks(&svg).iter().all(|m| m.kind != "note"), "D44: no margin glyphs");
+    assert!(tip("nothing_beside@L65:fn_header").contains("At L69: the code from L68 to L69 never runs"), "D46: {}", tip("nothing_beside@L65:fn_header"));
 }
 
 // N2 censuses: a `let … else` binding's note is owed on the row its store
@@ -66398,4 +66402,95 @@ fn into_write_through_a_reborrowed_field_reference_changes_the_referent_not_the_
     let tips = timeline_tooltips(&svg);
     assert!(!tips.iter().any(|t| t.contains("h's value is modified through q")), "h only holds the reference");
     assert!(rv_elements_by_id(&svg, "q>h@L57:arrow:").is_empty(), "no release into h, which q's reborrow never took from h's own value");
+}
+
+/// cx-rv3-hm1 (D46): a statement with no mark of its own on its row goes to
+/// a mark of its function on that row, else to the logo of a call on that
+/// row, else to its function's header, "At L<n>: …". vis3's D43/D44 left
+/// these stated nowhere (`v.len()` into `show`, `id(3)` into `show`) or on
+/// another function's mark (`make`'s receipt as "At L8: …" on show's `n`).
+#[test]
+fn d46_statements_have_a_home_in_their_function_on_their_row() {
+    if !single_mode() { return; }
+    let fixture = "d46_statement_homes";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    // (Step 2: make has no column; its receipt is on String::from's logo.)
+    check_review_tip(&svg, "String::from>caller@L8:fn:", &["The value returned by String::from is returned to the caller"], &[]);
+    check_review_tip(&svg, "n@L11:dot:", &["n is a copy of the caller's value"], &["At L8", "returned by String::from"]);
+    // (Step 1: len's result goes straight into show, on v's dot on its row.)
+    check_review_tip(&svg, "v@L27:dot:", &["The value returned by v.len is passed to show"], &[]);
+    // (Step 3: no column and no call's logo on L21: header_only's header.)
+    check_review_tip(&svg, "header_only@L20:fn_header", &["At L21: the value returned by id is passed to show"], &[]);
+    // No mark of a column states another row's statement ("At L<n>:" for
+    // another n); only a header does, and only its own function's rows.
+    for m in common::contract::svg_marks(&svg) {
+        for (i, _) in m.text.match_indices("At L") {
+            let n: String = m.text[i + 4..].chars().take_while(char::is_ascii_digit).collect();
+            let Ok(n) = n.parse::<usize>() else { continue };
+            assert!(n >= m.line && n <= m.line_end.unwrap_or(m.line), "{}@L{}: {}", m.var, m.line, m.text);
+        }
+    }
+    // The census finds each where it went.
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let missing = |judged: &[common::contract::Judged]| judged.iter().filter(|j| j.kinds.iter().any(|k| k == "census:result" || k == "census:receipt"))
+        .map(|j| j.missing.len()).sum::<usize>();
+    assert_eq!(missing(&common::contract::check(fixture, &svg, &contract)), 0, "every receipt and call result stated");
+    // (Control: without the header's statement, the census misses it.)
+    let bare = svg.replace("At L21:", "At L22:");
+    assert_eq!(missing(&common::contract::check(fixture, &bare, &contract)), 1, "the header's statement is what states it");
+}
+
+/// cx-rv3-hm1 (intO §5.2): one dot ending several loans for different
+/// reasons says in each reason which borrow it is about. At L80 of
+/// `call_rhs`, `h.r = longest(&t, &s)` ends the borrows of s and t made at
+/// L78 (h.r is given another reference and h isn't used after) and the new
+/// ones made at L80 (h.r isn't used while it holds them). gd2 stated both
+/// reasons with "this borrow" and no loan, so neither said which.
+/// (rustc: `probes/loan_ends/ok.rs` mutates s and t right after the
+/// assignment; `bad.rs`, reading h.r after it, is E0502.)
+#[test]
+fn into_one_dot_ending_several_loans_names_each_loan() {
+    if !single_mode() { return; }
+    let svg = run_with_local_backend("known_bugs/1604_field_two_lender_repoint").timeline_panel_string();
+    check_review_tip(&svg, "h@L80:dot:", &[
+        "For the shared borrow of s made at L78: h.r is given another reference here",
+        "For the shared borrow of t made at L78: h.r is given another reference here",
+        "For the shared borrow of t made at L80: h.r isn't used while it holds this borrow",
+        "For the shared borrow of s made at L80: h.r isn't used while it holds this borrow",
+    ], &[]);
+    // (Every holder dot that ends several loans so: each reason names its
+    // borrow. A lender's dot that ends one loan, s@L21, has one borrow.)
+    for svg in [svg, run_with_local_backend("edition2024/progen_1968_6607_field_release_on_sibling_leg").timeline_panel_string()] {
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        for n in doc.descendants().filter(|n| n.attribute("data-rv-kind") == Some("dot") && matches!(n.attribute("data-rv-var"), Some("h" | "h.r"))) {
+            let lines: Vec<String> = n.attribute("data-tooltip-text").unwrap_or("").split("<br>").map(common::contract::clean).collect();
+            let reasons: Vec<&String> = lines.iter().filter(|l| l.contains("is given another reference here, and nothing uses this borrow") || l.contains("isn't used while it holds this borrow")).collect();
+            if reasons.len() < 2 { continue; }
+            for line in reasons {
+                assert!(line.trim_start_matches("• ").starts_with("For the "), "{}: a reason that doesn't say which borrow: {line}", n.attribute("data-rv-id").unwrap_or(""));
+            }
+        }
+    }
+    // (Control: reasons that name their borrow themselves stay as they are.)
+    let svg = run_with_local_backend("rv3_1921_drop_holder_overwrite").timeline_panel_string();
+    assert!(timeline_tooltips(&svg).iter().any(|l| l.trim_start_matches("• ").starts_with("The old h.0's shared borrow of b ends when the old h is dropped")));
+}
+
+/// cx-rv3-hm1: a drop D44 stated on another column's mark keeps its census
+/// target there. In `box_maybe_moved_branch` the String in the Box may have
+/// been moved (`take(*b)` in one arm): "any initialized value still held by
+/// *b is dropped here" is on b's scope-end dot at L15, but the census still
+/// looked for the deleted `*b` margin note.
+#[test]
+fn d46_drop_census_follows_the_statement_to_its_mark() {
+    if !single_mode() { return; }
+    let fixture = "box_maybe_moved_branch";
+    let rv = run_with_local_backend(fixture);
+    let svg = rv.timeline_panel_string();
+    check_review_tip(&svg, "b@L15:dot:", &["any initialized value still held by *b is dropped here"], &[]);
+    let contract = rv.facts().unwrap()["contract"].clone();
+    let missing: usize = common::contract::check(fixture, &svg, &contract).iter()
+        .filter(|j| j.kinds.iter().any(|k| k == "census:drop")).map(|j| j.missing.len()).sum();
+    assert_eq!(missing, 0, "every drop stated where its statement is");
 }
